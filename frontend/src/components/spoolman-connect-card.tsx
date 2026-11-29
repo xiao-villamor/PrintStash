@@ -26,6 +26,10 @@ const INPUT_CLASS = SETTINGS_FIELD;
 
 const SECRET_MASK = "********";
 
+function isHttpUrl(value: string): boolean {
+  return URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
+}
+
 export function SpoolmanConnectCard({
   canEdit,
   actionHost,
@@ -86,6 +90,7 @@ export function SpoolmanConnectCard({
       setApiKey(status.has_api_key ? SECRET_MASK : "");
     }
   }
+  const urlInvalid = baseUrl.trim() !== "" && !isHttpUrl(baseUrl.trim());
   const connected = !!status?.connected;
   const historyChanged =
     review.phase === "ready" && review.snapshot.edit_epoch !== (draftBase ?? status)?.edit_epoch;
@@ -135,7 +140,7 @@ export function SpoolmanConnectCard({
     }
   }
   const saveConnection = (revised?: SpoolmanStatus) => {
-    if (!baseUrl.trim() || !connectionForm.current?.reportValidity()) return;
+    if (!baseUrl.trim() || !isHttpUrl(baseUrl.trim())) return;
     return mutate(
       { base_url: baseUrl.trim(), api_key: apiKey === SECRET_MASK ? undefined : apiKey },
       uiText("Saved."),
@@ -334,8 +339,19 @@ export function SpoolmanConnectCard({
                       setBaseUrl(e.target.value);
                     }}
                     placeholder="http://spoolman.local:7912"
+                    aria-invalid={urlInvalid || undefined}
+                    aria-describedby={urlInvalid ? formId + "-base-url-error" : undefined}
                     className={INPUT_CLASS}
                   />
+                  {urlInvalid && (
+                    <p
+                      id={formId + "-base-url-error"}
+                      role="alert"
+                      className="text-xs text-destructive"
+                    >
+                      {uiText("Enter a full URL such as http://spoolman.local:7912.")}
+                    </p>
+                  )}
                 </div>
                 <div className="settings-preference-row">
                   <label className="text-sm font-medium" htmlFor={formId + "-api-key"}>

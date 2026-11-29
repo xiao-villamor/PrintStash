@@ -6308,5 +6308,7 @@
   "Anything using this key stops working immediately. This cannot be undone.": "Anything using this key stops working immediately. This cannot be undone.",
   "Enter a valid value.": "Enter a valid value.",
   "Check the length of this value.": "Check the length of this value.",
-  "Enter a value within the allowed range.": "Enter a value within the allowed range."
+  "Enter a value within the allowed range.": "Enter a value within the allowed range.",
+  "Enter a whole number of days, or -1 to keep items indefinitely.": "Enter a whole number of days, or -1 to keep items indefinitely.",
+  "Enter a full URL such as http://spoolman.local:7912.": "Enter a full URL such as http://spoolman.local:7912."
 }

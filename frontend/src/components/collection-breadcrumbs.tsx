@@ -32,7 +32,7 @@ export function CollectionBreadcrumbs({
         aria-label={uiText("All Models")}
         title={uiText("All Models")}
         aria-current={!current ? "page" : undefined}
-        className={`shrink-0 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${current ? "text-muted-foreground hover:text-foreground" : "font-medium text-foreground"}`}
+        className={`inline-flex min-h-6 shrink-0 items-center py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${current ? "text-muted-foreground hover:text-foreground" : "font-medium text-foreground"}`}
       >
         <Folder className="h-4 w-4 @sm/trail:hidden" aria-hidden />
         <span className="hidden @sm/trail:inline">{uiText("All Models")}</span>
@@ -96,7 +96,7 @@ export function CollectionBreadcrumbs({
             type="button"
             title={parent.display_path}
             onClick={() => onNavigate(parent.path, parent.id)}
-            className="max-w-48 truncate py-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex min-h-6 max-w-48 items-center truncate py-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {parent.name}
           </button>

@@ -2355,6 +2355,15 @@ describe("SettingsPanel", () => {
       expect(screen.getByRole("button", { name: "Save retention" })).toBeDisabled();
       expect(app.requestsWithMethod("PUT")).toHaveLength(0);
     });
+    it("explains a negative retention below the field", async () => {
+      renderSettings({ at: "/settings?section=trash" });
+      const input = await screen.findByLabelText("Keep deleted items for");
+      await waitFor(() => expect(input).toBeEnabled());
+      await userEvent.clear(input);
+      await userEvent.type(input, "-5");
+      expect(await screen.findByRole("alert")).toHaveTextContent("Enter a whole number of days");
+      expect(input).toBeInvalid();
+    });
     it("retries a failed trash configuration read", async () => {
       let reads = 0;
       renderSettings({

@@ -2379,7 +2379,11 @@ export function SettingsPanel() {
           type="number"
           min={-1}
           inputMode="numeric"
-          aria-describedby="trash-retention-hint"
+          aria-describedby={
+            parsedTrashRetentionDays === null
+              ? "trash-retention-hint trash-retention-error"
+              : "trash-retention-hint"
+          }
           aria-invalid={parsedTrashRetentionDays === null}
           value={trashRetentionText}
           onChange={(event) => {
@@ -2401,6 +2405,11 @@ export function SettingsPanel() {
             "Items become eligible for cleanup after this many days. Use -1 to keep them indefinitely.",
           )}
         </span>
+        {parsedTrashRetentionDays === null && (
+          <span id="trash-retention-error" role="alert" className="w-full text-xs text-destructive">
+            {uiText("Enter a whole number of days, or -1 to keep items indefinitely.")}
+          </span>
+        )}
         <span className="ml-auto flex gap-2">
           {trashRetentionDraft !== null && (
             <button

@@ -6308,5 +6308,7 @@
   "Anything using this key stops working immediately. This cannot be undone.": "Todo lo que use esta clave dejará de funcionar de inmediato. No se puede deshacer.",
   "Enter a valid value.": "Introduce un valor válido.",
   "Check the length of this value.": "Revisa la longitud de este valor.",
-  "Enter a value within the allowed range.": "Introduce un valor dentro del rango permitido."
+  "Enter a value within the allowed range.": "Introduce un valor dentro del rango permitido.",
+  "Enter a whole number of days, or -1 to keep items indefinitely.": "Introduce un número entero de días, o -1 para conservar los elementos indefinidamente.",
+  "Enter a full URL such as http://spoolman.local:7912.": "Introduce una URL completa, como http://spoolman.local:7912."
 }
