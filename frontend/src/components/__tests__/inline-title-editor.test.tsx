@@ -1,3 +1,7 @@
+/*
+ * The in-place name editor never discards an empty name silently: Enter on a
+ * blank value keeps the editor open and says what is missing.
+ */
 import "@testing-library/jest-dom/vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
