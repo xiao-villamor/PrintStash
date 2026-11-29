@@ -234,7 +234,7 @@ describe("PrinterSetupForm", () => {
   it("rejects an address that is only a scheme instead of saving it", async () => {
     await openForm();
     const dialog = screen.getByRole("dialog", { name: "Add printer" });
-    await userEvent.type(within(dialog).getByLabelText("Name"), "Ender");
+    await userEvent.type(within(dialog).getByLabelText("Printer name"), "Ender");
     await userEvent.type(screen.getByLabelText("Moonraker URL"), "://");
 
     await userEvent.click(within(dialog).getByRole("button", { name: "Add printer" }));
@@ -269,9 +269,9 @@ describe("PrinterSetupForm", () => {
           ),
     );
     await openForm();
-    await userEvent.type(screen.getByLabelText("Name"), "Voron");
+    await userEvent.type(screen.getByLabelText("Printer name"), "Voron");
     await userEvent.type(screen.getByLabelText("Moonraker URL"), "http://voron.local:7125");
-    const form = screen.getByLabelText("Name").closest("form")!;
+    const form = screen.getByLabelText("Printer name").closest("form")!;
 
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -283,7 +283,7 @@ describe("PrinterSetupForm", () => {
 
   it("submits PrusaLink Digest credentials without mixing provider fields", async () => {
     await openForm();
-    await userEvent.type(screen.getByLabelText("Name"), "Prusa MK4");
+    await userEvent.type(screen.getByLabelText("Printer name"), "Prusa MK4");
     await userEvent.selectOptions(screen.getByLabelText("Integration"), "prusalink");
     await userEvent.type(screen.getByLabelText("PrusaLink URL"), "http://mk4.local");
     await userEvent.type(screen.getByLabelText("Password"), "secret");
@@ -306,7 +306,7 @@ describe("PrinterSetupForm", () => {
 
   it("maps Elegoo Neptune 4 setup to Moonraker variant", async () => {
     await openForm();
-    await userEvent.type(screen.getByLabelText("Name"), "Neptune 4 Max");
+    await userEvent.type(screen.getByLabelText("Printer name"), "Neptune 4 Max");
     await userEvent.selectOptions(screen.getByLabelText("Integration"), "elegoo_neptune4");
     await userEvent.type(screen.getByLabelText("Printer URL"), "http://neptune.local:7125");
     await userEvent.click(screen.getAllByRole("button", { name: /^add printer$/i }).at(-1)!);
@@ -332,7 +332,7 @@ describe("PrinterSetupForm", () => {
 
   it("submits Centauri Carbon 2 local MQTT credentials", async () => {
     await openForm();
-    await userEvent.type(screen.getByLabelText("Name"), "Centauri Carbon 2");
+    await userEvent.type(screen.getByLabelText("Printer name"), "Centauri Carbon 2");
     await userEvent.selectOptions(screen.getByLabelText("Integration"), "elegoo_centauri_carbon_2");
     expect(screen.getAllByText(/enable lan only/i)).toHaveLength(2);
     await userEvent.type(screen.getByLabelText("Printer host or IP"), "192.168.1.51");
@@ -351,7 +351,7 @@ describe("PrinterSetupForm", () => {
 
   it("submits OctoPrint URL and API key", async () => {
     await openForm();
-    await userEvent.type(screen.getByLabelText("Name"), "OctoPi");
+    await userEvent.type(screen.getByLabelText("Printer name"), "OctoPi");
     await userEvent.selectOptions(screen.getByLabelText("Integration"), "octoprint");
     await userEvent.type(screen.getByLabelText("OctoPrint URL"), "http://octopi.local");
     await userEvent.type(screen.getByLabelText("API key"), "secret-key");

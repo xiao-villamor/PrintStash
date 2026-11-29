@@ -178,7 +178,7 @@ const targetLabelCases = Object.entries(targetLabels).flatMap(([target, labels])
 
 describe("NotificationsPanel", () => {
   describe("field labels", () => {
-    it.each(["Name", "Type"])("focuses %s from its visible label", async (label) => {
+    it.each(["Channel name", "Type"])("focuses %s from its visible label", async (label) => {
       const user = userEvent.setup();
       renderPanel();
       await openDraft(user);
@@ -644,7 +644,7 @@ describe("NotificationsPanel", () => {
     expect(await screen.findByRole("button", { name: "Save revised changes" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Use current values" }));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Local draft");
+    expect(screen.getByRole("textbox", { name: "Channel name" })).toHaveValue("Local draft");
 
     await act(async () => {
       pending.resolve(replacement);
@@ -652,7 +652,7 @@ describe("NotificationsPanel", () => {
     });
 
     await waitFor(() =>
-      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Replacement"),
+      expect(screen.getByRole("textbox", { name: "Channel name" })).toHaveValue("Replacement"),
     );
     expect(screen.queryByDisplayValue("fake-old-secret")).not.toBeInTheDocument();
   });

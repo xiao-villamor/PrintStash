@@ -8,7 +8,7 @@
  */
 import type * as React from "react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Activity, AlertTriangle, Cpu, Layers, Server } from "lucide-react";
+import { Activity, AlertTriangle, Cpu, Layers, Server, RefreshCw } from "lucide-react";
 import { Link } from "@/lib/link";
 
 import { SettingsCard, SettingsEmptyRow, SettingsSwitch } from "@/components/settings-card";
@@ -554,6 +554,7 @@ function BackgroundWorkView({
                             loading={busy.has(`retry:${job.job_id}`)}
                             onClick={() => retry(job)}
                           >
+                            <RefreshCw className="h-4 w-4" aria-hidden />
                             {uiText("Retry")}
                           </Button>
                         )}

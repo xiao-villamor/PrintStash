@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { RefreshCw } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -148,6 +149,7 @@ export function PrinterConsole({
             disabled={!live || macros.isFetching}
             onClick={() => void macros.refetch()}
           >
+            <RefreshCw className="h-4 w-4" aria-hidden />
             {uiText("Refresh macros")}
           </Button>
         </div>

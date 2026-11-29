@@ -3783,6 +3783,7 @@ export function SettingsPanel() {
                               variant="outline"
                               onClick={() => void collectionPermissionsQuery.refetch()}
                             >
+                              <RefreshCw className="h-4 w-4" aria-hidden />
                               {uiText("Retry")}
                             </Button>
                           </div>

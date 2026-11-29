@@ -1321,7 +1321,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
         >
           <FieldErrors errors={validation.errors}>
             <div className="grid gap-4 sm:grid-cols-2">
-              <FormField htmlFor="printer-name" label={uiText("Name")}>
+              <FormField htmlFor="printer-name" label={uiText("Printer name")}>
                 <Input
                   id="printer-name"
                   value={name}

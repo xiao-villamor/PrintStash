@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { RefreshCw } from "lucide-react";
 import { SettingsSwitch } from "@/components/settings-card";
 import { Button } from "@/components/ui/button";
 import { SettingsCard } from "@/components/settings-card";
@@ -197,6 +198,7 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                 disabled={owner.busy}
                 onClick={() => void owner.query.refetch()}
               >
+                <RefreshCw className="h-4 w-4" aria-hidden />
                 {uiText("Retry")}
               </Button>
             </div>

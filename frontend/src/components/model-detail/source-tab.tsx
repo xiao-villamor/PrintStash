@@ -1,7 +1,7 @@
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import { useId, useRef, useState } from "react";
-import { ChevronLeft, ExternalLink, Image } from "lucide-react";
+import { ChevronLeft, ExternalLink, Image, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -454,6 +454,7 @@ function SourceTabContent({
           loading={editor.reviewing || editor.query.isFetching}
           onClick={() => (state.phase === "blocked" ? void editor.review() : editor.retryRead())}
         >
+          <RefreshCw className="h-4 w-4" aria-hidden />
           {uiText("Retry")}
         </Button>
       </div>

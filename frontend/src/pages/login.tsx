@@ -218,7 +218,7 @@ export default function LoginPage() {
           <Button
             type="button"
             variant="ghost"
-            className="col-start-2 row-start-1 h-auto p-0 text-xs font-normal text-muted-foreground underline-offset-2 hover:bg-transparent hover:underline"
+            className="col-start-2 row-start-1 h-auto min-h-6 p-0 text-xs font-normal text-muted-foreground underline-offset-2 hover:bg-transparent hover:underline"
             aria-expanded={recoveryOpen}
             aria-controls="login-password-recovery"
             onClick={() => setRecoveryOpen((open) => !open)}

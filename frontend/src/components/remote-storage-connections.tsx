@@ -27,6 +27,7 @@ import {
   Plus,
   Trash2,
   Server,
+  RefreshCw,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -471,6 +472,7 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
               disabled={!user?.is_superuser}
               onClick={() => void connectionQuery.refetch()}
             >
+              <RefreshCw className="h-4 w-4" aria-hidden />
               {uiText("Retry")}
             </Button>
           </div>
@@ -511,6 +513,7 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                 disabled={!user?.is_superuser}
                 onClick={() => void connectionQuery.refetch()}
               >
+                <RefreshCw className="h-4 w-4" aria-hidden />
                 {uiText("Retry")}
               </Button>
             </div>

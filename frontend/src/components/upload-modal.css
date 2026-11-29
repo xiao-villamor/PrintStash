@@ -173,6 +173,9 @@
   gap: 8px;
 }
 .upload-browse {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
   color: var(--foreground);
   text-underline-offset: 3px;
 }

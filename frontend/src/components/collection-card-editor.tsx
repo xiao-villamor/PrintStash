@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Box, Check, Folder, ImagePlus, X } from "lucide-react";
+import { Box, Check, Folder, ImagePlus, X, RefreshCw } from "lucide-react";
 import { CollectionCoverArtwork } from "@/components/collection-cover-artwork";
 import { ProtectedThumbnail } from "@/components/protected-thumbnail";
 import { Button } from "@/components/ui/button";
@@ -529,6 +529,7 @@ function CoverForm({
                         variant="outline"
                         onClick={() => void models.refetch()}
                       >
+                        <RefreshCw className="h-4 w-4" aria-hidden />
                         {uiText("Retry")}
                       </Button>
                     </div>

@@ -33,4 +33,16 @@ describe("FormField", () => {
     );
     expect(screen.getByRole("alert")).toHaveTextContent("Passwords do not match.");
   });
+
+  it("ties the error to its control without being asked", () => {
+    render(
+      <FormField label="Margin" htmlFor="m" error="Enter a margin from 0 to 99.99.">
+        <Input id="m" aria-describedby="m-hint" />
+      </FormField>,
+    );
+    const input = screen.getByLabelText("Margin");
+    expect(input).toBeInvalid();
+    expect(input).toHaveAccessibleDescription(/Enter a margin from 0 to 99.99./);
+    expect(input.getAttribute("aria-describedby")).toContain("m-hint");
+  });
 });

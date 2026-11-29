@@ -6328,5 +6328,6 @@
   "Choose a compatible remote connection.": "Choose a compatible remote connection.",
   "Choose a destination collection.": "Choose a destination collection.",
   "Enter a name for this Model.": "Enter a name for this Model.",
-  "Enter a source URL starting with http:// or https://.": "Enter a source URL starting with http:// or https://."
+  "Enter a source URL starting with http:// or https://.": "Enter a source URL starting with http:// or https://.",
+  "Channel name": "Channel name"
 }

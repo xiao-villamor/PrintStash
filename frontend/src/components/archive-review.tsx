@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, File } from "lucide-react";
+import { ChevronDown, File, RefreshCw } from "lucide-react";
 
 import { getJobStatus } from "@/lib/api/jobs";
 import { selectArchiveEntries } from "@/lib/api/models";
@@ -359,6 +359,7 @@ function ArchiveReview({
               onClick={() => void manifestQuery.refetch()}
               disabled={manifestQuery.isFetching}
             >
+              <RefreshCw className="h-4 w-4" aria-hidden />
               {uiText("Retry")}
             </Button>
             <Button variant="outline" className="self-end" onClick={onClose}>

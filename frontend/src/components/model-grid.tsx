@@ -3399,7 +3399,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                     <button
                       type="button"
                       onClick={selectAllVisible}
-                      className="font-medium text-primary hover:underline"
+                      className="inline-flex min-h-6 items-center font-medium text-primary hover:underline"
                     >
                       {uiText("Select all on screen (")}
                       {sortedModels.length +
@@ -3411,7 +3411,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                       type="button"
                       onClick={() => void selectAllMatching()}
                       disabled={selectingAll}
-                      className="font-medium text-primary hover:underline disabled:opacity-50"
+                      className="inline-flex min-h-6 items-center font-medium text-primary hover:underline disabled:opacity-50"
                     >
                       {selectingAll ? uiText("Selecting…") : uiText("library.selectAllMatching")}
                     </button>

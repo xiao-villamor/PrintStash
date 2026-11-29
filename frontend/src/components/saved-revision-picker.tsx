@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronLeft } from "lucide-react";
+import { ChevronDown, ChevronLeft, RefreshCw } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
@@ -128,6 +128,7 @@ export function SavedRevisionPicker({
                   variant="outline"
                   onClick={() => void browsed.refetch()}
                 >
+                  <RefreshCw className="h-4 w-4" aria-hidden />
                   {uiText("Retry")}
                 </Button>
               </div>
@@ -199,6 +200,7 @@ export function SavedRevisionPicker({
                     variant="outline"
                     onClick={() => void models.refetch()}
                   >
+                    <RefreshCw className="h-4 w-4" aria-hidden />
                     {uiText("Retry")}
                   </Button>
                 </div>

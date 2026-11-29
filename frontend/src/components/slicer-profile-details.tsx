@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@/lib/link";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { Input } from "@/components/ui/input";
@@ -217,6 +217,7 @@ function ProfileSettingsContent({
             onClick={() => void query.refetch()}
             loading={query.isFetching}
           >
+            <RefreshCw className="h-4 w-4" aria-hidden />
             {uiText("Refresh")}
           </Button>
         </div>

@@ -207,9 +207,6 @@
   flex: 1;
   min-width: 0;
 }
-.queue-revision-choice button[aria-haspopup] {
-  background: var(--card);
-}
 .queue-revision-choice label {
   font-weight: 500;
 }

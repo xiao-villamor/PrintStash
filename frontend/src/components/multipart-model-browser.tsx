@@ -723,8 +723,8 @@ function PartEditorRow({
       aria-labelledby={`multipart-part-${part.id}`}
     >
       <legend className="sr-only">{part.name}</legend>
-      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 border-b border-border bg-muted/30 px-4 py-3 sm:grid-cols-[auto_minmax(0,1fr)_8rem_auto] sm:items-start">
-        <span className="mb-2 flex h-6 w-6 shrink-0 items-center justify-center bg-muted text-xs font-semibold text-foreground sm:mt-6.5 sm:mb-0">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 border-b border-border bg-muted/30 px-4 py-3 sm:grid-cols-[auto_minmax(0,1fr)_8rem_auto] sm:items-end">
+        <span className="mb-2 flex h-6 w-6 shrink-0 items-center justify-center bg-muted text-xs font-semibold text-foreground">
           {index + 1}
         </span>
         <div className="min-w-0 flex-1 space-y-1">
@@ -741,17 +741,23 @@ function PartEditorRow({
             placeholder={t("multipart.partNamePlaceholder")}
           />
         </div>
-        <label className="col-start-2 block space-y-1 text-xs leading-4 text-muted-foreground sm:col-start-3 sm:row-start-1">
-          {t("build.quantity")}
+        <div className="col-start-2 min-w-0 space-y-1 sm:col-start-3 sm:row-start-1">
+          <label
+            htmlFor={`multipart-part-${part.id}-quantity`}
+            className="block text-xs leading-4 text-muted-foreground"
+          >
+            {t("build.quantity")}
+          </label>
           <Input
+            id={`multipart-part-${part.id}-quantity`}
             type="number"
             min={1}
             max={10000}
             value={part.quantity}
             onChange={(event) => onQuantity(Number(event.target.value))}
           />
-        </label>
-        <div className="col-start-2 flex items-center gap-1 sm:col-start-4 sm:row-start-1 sm:mt-5">
+        </div>
+        <div className="col-start-2 flex items-center gap-1 sm:col-start-4 sm:row-start-1">
           <Button
             type="button"
             variant="ghost"
@@ -1370,7 +1376,7 @@ function MultipartDetail({ id }: { id: number }) {
         description={t("multipart.deleteDescription")}
         confirmLabel={t("multipart.deleteConfirm")}
       />
-      <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 bg-background px-4 pb-2 pt-6 sm:px-6">
+      <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 bg-background px-4 pb-2 pt-6 sm:ps-6 sm:pe-8.5">
         <div className="flex w-full min-w-0 items-center gap-3 sm:w-auto sm:flex-1 sm:gap-4">
           <div className="min-w-0">
             <h1 className="break-words text-2xl font-semibold leading-tight text-foreground">

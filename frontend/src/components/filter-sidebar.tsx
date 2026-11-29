@@ -65,6 +65,7 @@ import {
   Search,
   Trash2,
   X,
+  RefreshCw,
 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
 import {
@@ -391,6 +392,7 @@ function PageControls({
             void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())
           }
         >
+          <RefreshCw className="h-4 w-4" aria-hidden />
           {uiText("Retry")}
         </Button>
       </div>

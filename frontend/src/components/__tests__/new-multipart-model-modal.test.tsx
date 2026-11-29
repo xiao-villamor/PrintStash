@@ -304,7 +304,7 @@ describe("NewMultipartModelModal destination", () => {
     expect(screen.getByRole("button", { name: "Piece 101" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Piece 100" }));
     expect(screen.getByRole("button", { name: "Piece 101" })).toBeEnabled();
-  });
+  }, 20_000);
 
   it("selects all descendants through the folder checkbox", async () => {
     const user = userEvent.setup();

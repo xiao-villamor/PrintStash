@@ -88,7 +88,7 @@ export function ModelMetadataFields({ editor }: { editor: ModelMetaEditor }) {
                   aria-haspopup="dialog"
                   aria-expanded={editor.catOpen}
                   aria-describedby={collectionLabelId}
-                  className={cn(inputClasses, "text-start")}
+                  className={cn(inputClasses, "dropdown-field text-start")}
                 >
                   <span className="flex h-full items-center justify-between gap-2">
                     <span

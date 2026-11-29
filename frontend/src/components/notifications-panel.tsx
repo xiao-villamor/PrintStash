@@ -990,7 +990,7 @@ function ChannelForm({
       >
         <FieldErrors errors={validation.errors}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <FormField label={uiText("Name")} htmlFor={formId + "-name"}>
+            <FormField label={uiText("Channel name")} htmlFor={formId + "-name"}>
               <input
                 id={formId + "-name"}
                 value={draft.name}

@@ -6,7 +6,7 @@ import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { useId, useState } from "react";
-import { CheckCircle2, CircleAlert, XCircle } from "lucide-react";
+import { CheckCircle2, CircleAlert, XCircle, RefreshCw } from "lucide-react";
 
 import { createManualPrintJob, getModelPrintJobs, importPrintJobsFromPrinter } from "@/lib/api";
 import { usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
@@ -537,6 +537,7 @@ export function PrintHistorySection({
                       size="sm"
                       onClick={() => void printersQuery.refetch()}
                     >
+                      <RefreshCw className="h-4 w-4" aria-hidden />
                       {uiText("Retry")}
                     </Button>
                   </div>

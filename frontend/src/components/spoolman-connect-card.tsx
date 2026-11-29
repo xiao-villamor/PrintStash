@@ -8,7 +8,7 @@ import { useUiLocale } from "@/lib/i18n";
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, CheckCircle2, Plug, Save } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Plug, Save, RefreshCw } from "lucide-react";
 
 import { useSpoolmanCommands } from "@/lib/queries/settings-spoolman";
 import { captureEditingBase } from "@/lib/api/editing";
@@ -249,6 +249,7 @@ export function SpoolmanConnectCard({
             <div role="alert">
               <p>{userMessage(query.error)}</p>
               <button type="button" onClick={() => void query.refetch()}>
+                <RefreshCw className="h-4 w-4" aria-hidden />
                 {uiText("Retry")}
               </button>
             </div>

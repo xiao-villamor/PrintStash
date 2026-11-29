@@ -13,7 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { vaultConfigOptions } from "@/lib/queries/settings-config";
 import { librarySourcesOptions } from "@/lib/queries/settings-library-sources";
-import { ChevronDown, File as FileIcon, Loader2, Plus, Upload, X } from "lucide-react";
+import { ChevronDown, File as FileIcon, Loader2, Plus, Upload, X, RefreshCw } from "lucide-react";
 import { useCollectionLookup, useCollectionSearch, useTags } from "@/lib/queries";
 import { CollectionPicker } from "@/components/collection-picker";
 import { toast } from "@/lib/toast";
@@ -1055,6 +1055,7 @@ export function UploadModal({
                       else void sources.refetch();
                     }}
                   >
+                    <RefreshCw className="h-4 w-4" aria-hidden />
                     {uiText("Retry")}
                   </Button>
                 )}
