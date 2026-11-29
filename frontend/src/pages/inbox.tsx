@@ -12,10 +12,12 @@ import {
   Inbox,
   Link2,
   RefreshCw,
+  Trash2,
   type LucideIcon,
 } from "lucide-react";
 
 import { ErrorState } from "@/components/ui/error-state";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
@@ -143,7 +145,7 @@ function ImportList({
                   {item.results.length > 0 && (
                     <span>{t("inbox.resultSummary", { count: String(item.results.length) })}</span>
                   )}
-                  <span className="text-xs text-muted-foreground">· {statusLabel(item, t)}</span>
+                  <Badge variant={statusVariant(item)}>{statusLabel(item, t)}</Badge>
                 </div>
               </div>
             </div>
@@ -190,14 +192,14 @@ function ImportList({
                 {item.state !== "importing" && item.state !== "resolving" && (
                   <Button
                     type="button"
-                    size="xs"
-                    variant="danger"
+                    size="icon-sm"
+                    variant="ghost"
                     aria-label={t("inbox.delete")}
                     title={t("inbox.delete")}
                     loading={deletingId === item.id}
                     onClick={() => onDelete(item)}
                   >
-                    {uiText("Dismiss…")}
+                    <Trash2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
                   </Button>
                 )}
               </div>
@@ -222,6 +224,13 @@ function stateIcon(item: InboxItem): LucideIcon {
   if (item.state === "failed") return CircleAlert;
   if (item.state === "review") return FileCheck2;
   return Clock3;
+}
+
+function statusVariant(item: InboxItem): "destructive" | "success" | "warning" | "secondary" {
+  if (item.state === "failed") return "destructive";
+  if (item.state === "completed") return "success";
+  if (item.state === "review") return "warning";
+  return "secondary";
 }
 
 function stateIconClass(item: InboxItem): string {

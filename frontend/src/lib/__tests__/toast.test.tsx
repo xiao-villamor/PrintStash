@@ -218,3 +218,24 @@ describe("toastCatch", () => {
     expect(await screen.findByText("This model no longer exists.")).toBeVisible();
   });
 });
+
+describe("a notice with an id", () => {
+  it("is replaced by the next notice with the same id", async () => {
+    renderApp(<p>the page</p>);
+    act(() => {
+      toast.info("Still preparing.", undefined, "job:1");
+    });
+    expect(await screen.findByText("Still preparing.")).toBeVisible();
+    act(() => {
+      toast.successAction("Ready.", "Open", () => {}, "job:1");
+    });
+    expect(await screen.findByText("Ready.")).toBeVisible();
+    await waitFor(() => expect(screen.queryByText("Still preparing.")).toBeNull());
+  });
+  it("shows a server fault as a server problem", async () => {
+    raise(new ApiError(503, "503", "down"));
+    expect(
+      await screen.findByText("The server had a problem. Try again in a moment."),
+    ).toBeVisible();
+  });
+});

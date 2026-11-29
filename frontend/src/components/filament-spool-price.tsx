@@ -54,7 +54,13 @@ export function FilamentSpoolPrice({
             onChange={(event) => setWeight(event.target.value)}
           />
         </FormField>
+        {!valid && !disabled && (
+          <p id={priceId + "-reason"} className="text-xs text-muted-foreground sm:col-span-2">
+            {uiText("Enter the spool price and net weight to calculate a cost per kg.")}
+          </p>
+        )}
         <Button
+          aria-describedby={!valid && !disabled ? priceId + "-reason" : undefined}
           className="justify-self-start"
           size="sm"
           type="button"

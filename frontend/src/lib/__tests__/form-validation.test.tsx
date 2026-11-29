@@ -39,7 +39,7 @@ describe("useFormValidation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(submit).not.toHaveBeenCalled();
-    expect(screen.getByText("This field is required.")).toBeVisible();
+    expect(screen.getByText("Name is required.")).toBeVisible();
     const name = screen.getByLabelText("Name");
     expect(name).toHaveAttribute("aria-invalid", "true");
     expect(name).toHaveFocus();
@@ -51,7 +51,7 @@ describe("useFormValidation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Benchy" } });
-    expect(screen.queryByText("This field is required.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Name is required.")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Name")).not.toHaveAttribute("aria-invalid");
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));

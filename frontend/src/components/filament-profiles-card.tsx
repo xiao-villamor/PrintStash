@@ -39,6 +39,7 @@ import {
   X,
   Pencil,
   type LucideIcon,
+  Trash2,
 } from "lucide-react";
 import { FilamentSpool } from "@/components/ui/filament-spool";
 import { Printer3D } from "@/components/ui/printer-3d";
@@ -413,6 +414,7 @@ function ProfileRow({
           </Button>
           {onDelete && (
             <Button variant="danger" size="sm" onClick={onDelete} aria-label={deleteLabel}>
+              <Trash2 className="size-3.5" aria-hidden />
               {uiText("Delete")}
             </Button>
           )}

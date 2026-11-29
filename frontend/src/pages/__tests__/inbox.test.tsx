@@ -114,7 +114,7 @@ describe("InboxPage", () => {
       expect(field).toHaveAttribute("type", "url");
       await user.click(screen.getByRole("button", { name: "Capture for review" }));
 
-      expect(await screen.findByText("This field is required.")).toBeVisible();
+      expect(await screen.findByText("Source URL is required.")).toBeVisible();
     });
 
     it("rejects malformed URL syntax before sending a request", async () => {
@@ -169,7 +169,7 @@ describe("InboxPage", () => {
     expect(
       await screen.findByRole("heading", { name: "Importaciones pendientes" }),
     ).toBeInTheDocument();
-    expect(await screen.findByText(/· Necesita revisión$/)).toBeInTheDocument();
+    expect(await screen.findByText("Necesita revisión")).toBeInTheDocument();
     expect(screen.getByText("printables.com")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Revisar" })).toHaveAttribute("href", "/inbox/1");
   });
@@ -198,7 +198,7 @@ describe("InboxPage", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText(/· Partial$/)).toBeInTheDocument();
+    expect(await screen.findByText("Partial")).toBeInTheDocument();
     const retry = screen.getByRole("button", { name: "Retry" });
     await userEvent.setup().click(retry);
     await waitFor(() => expect(retryPendingImport).toHaveBeenCalledWith(2));
@@ -269,7 +269,7 @@ describe("InboxPage", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText(/· Resolving$/)).toBeInTheDocument();
+    expect(await screen.findByText("Resolving")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete import" })).not.toBeInTheDocument();
   });
 
@@ -373,7 +373,7 @@ describe("InboxPage", () => {
       await vi.advanceTimersByTimeAsync(1_501);
     });
     expect(listPendingImports).toHaveBeenCalledTimes(2);
-    expect(screen.getByText(/· Needs review$/)).toBeInTheDocument();
+    expect(screen.getByText("Needs review")).toBeInTheDocument();
   });
 
   it("restarts polling when clearing completed imports fails while work is active", async () => {

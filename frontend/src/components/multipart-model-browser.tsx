@@ -723,8 +723,8 @@ function PartEditorRow({
       aria-labelledby={`multipart-part-${part.id}`}
     >
       <legend className="sr-only">{part.name}</legend>
-      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 border-b border-border bg-muted/30 px-4 py-3 sm:grid-cols-[auto_minmax(0,1fr)_8rem_auto] sm:items-end">
-        <span className="mb-2 flex h-6 w-6 shrink-0 items-center justify-center bg-muted text-xs font-semibold text-foreground">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 border-b border-border bg-muted/30 px-4 py-3 sm:grid-cols-[auto_minmax(0,1fr)_8rem_auto] sm:items-start">
+        <span className="mb-2 flex h-6 w-6 shrink-0 items-center justify-center bg-muted text-xs font-semibold text-foreground sm:mt-6.5 sm:mb-0">
           {index + 1}
         </span>
         <div className="min-w-0 flex-1 space-y-1">
@@ -751,7 +751,7 @@ function PartEditorRow({
             onChange={(event) => onQuantity(Number(event.target.value))}
           />
         </label>
-        <div className="col-start-2 flex items-center gap-1 sm:col-start-4 sm:row-start-1">
+        <div className="col-start-2 flex items-center gap-1 sm:col-start-4 sm:row-start-1 sm:mt-5">
           <Button
             type="button"
             variant="ghost"

@@ -488,7 +488,7 @@ describe("FilamentProfilesCard", () => {
 
       await user.click(screen.getByRole("button", { name: "Add preset" }));
 
-      expect(await screen.findByText("This field is required.")).toBeVisible();
+      expect(await screen.findByText("Name is required.")).toBeVisible();
     });
 
     it("explains an invalid filament cost beside the field", async () => {

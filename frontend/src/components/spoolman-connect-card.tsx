@@ -8,7 +8,7 @@ import { useUiLocale } from "@/lib/i18n";
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, CheckCircle2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Plug, Save } from "lucide-react";
 
 import { useSpoolmanCommands } from "@/lib/queries/settings-spoolman";
 import { captureEditingBase } from "@/lib/api/editing";
@@ -218,6 +218,7 @@ export function SpoolmanConnectCard({
           onClick={runTest}
           disabled={busy || !baseUrl.trim() || review.phase !== "idle"}
         >
+          <Plug className="h-4 w-4" aria-hidden />
           {uiText("Test connection")}
         </Button>
         <Button
@@ -227,6 +228,7 @@ export function SpoolmanConnectCard({
           loading={busy}
           disabled={busy || !baseUrl.trim() || review.phase !== "idle"}
         >
+          {!busy && <Save className="h-4 w-4" aria-hidden />}
           {uiText("Save")}
         </Button>
       </>
@@ -343,6 +345,11 @@ export function SpoolmanConnectCard({
                     aria-describedby={urlInvalid ? formId + "-base-url-error" : undefined}
                     className={INPUT_CLASS}
                   />
+                  {baseUrl.trim() === "" && (
+                    <p className="text-xs text-muted-foreground">
+                      {uiText("Enter the Spoolman URL to test or save the connection.")}
+                    </p>
+                  )}
                   {urlInvalid && (
                     <p
                       id={formId + "-base-url-error"}

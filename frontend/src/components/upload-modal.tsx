@@ -148,6 +148,7 @@ export function UploadModal({
   const bulkFiles = bulkSelection.kind === "bulk" ? bulkSelection.items : [];
   const zipFile = bulkSelection.kind === "zip" ? bulkSelection.file : null;
   const submissionKind = mode === "files" ? "files" : bulkSelection.kind;
+
   const [folderReview, setFolderReview] = useState(true);
   const folderPreparation = useRef<AbortController | null>(null);
   useEffect(() => () => folderPreparation.current?.abort(), []);
@@ -156,6 +157,12 @@ export function UploadModal({
   }, [open]);
   const hasFolder = bulkFiles.some((item) => item.relPath !== "");
   const modelFiles = bulkFiles.filter(isBulkModel);
+  const nothingToUpload =
+    submissionKind === "files"
+      ? !meshFile && !gcodeFile
+      : submissionKind === "bulk"
+        ? modelFiles.length === 0
+        : !zipFile;
   const bulkRef = useRef<HTMLInputElement>(null);
   const bulkFolderRef = useRef<HTMLInputElement>(null);
   const [modelName, setModelName] = useState("");
@@ -1062,11 +1069,21 @@ export function UploadModal({
                 )}
               </p>
             )}
+            {nothingToUpload && !submitting && (
+              <p id="upload-submit-reason" className="self-center text-xs text-muted-foreground">
+                {submissionKind === "bulk"
+                  ? uiText("Add a model file to upload.")
+                  : submissionKind === "zip"
+                    ? uiText("Choose a ZIP archive to prepare.")
+                    : uiText("Choose a model or G-code file to upload.")}
+              </p>
+            )}
             <Button type="button" variant="outline" onClick={close}>
               {uiText("Cancel")}
             </Button>
             <Button
               type="submit"
+              aria-describedby={nothingToUpload && !submitting ? "upload-submit-reason" : undefined}
               aria-busy={pendingTagCount > 0}
               disabled={
                 submitting ||
@@ -1075,11 +1092,7 @@ export function UploadModal({
                 (!user?.is_superuser && !collectionPath) ||
                 // A destination that has not resolved yet would land at the root.
                 (collectionPath !== "" && chosenCollection === null) ||
-                (submissionKind === "files"
-                  ? !meshFile && !gcodeFile
-                  : submissionKind === "bulk"
-                    ? modelFiles.length === 0
-                    : !zipFile)
+                nothingToUpload
               }
             >
               {submitting ? (

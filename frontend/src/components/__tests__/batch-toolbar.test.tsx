@@ -149,6 +149,17 @@ describe("BatchToolbar", () => {
     expect(props.onApplyTags).toHaveBeenCalledWith(["needs-supports"], []);
   });
 
+  it("says why Apply is unavailable until a tag is chosen", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(screen.getByRole("button", { name: /^tag$/i }));
+
+    const apply = screen.getByRole("button", { name: /apply/i });
+    expect(apply).toBeDisabled();
+    expect(apply).toHaveAccessibleDescription("Choose a tag to add or remove.");
+  });
+
   it("confirms before deleting", async () => {
     const user = userEvent.setup();
     const props = setup({ modelCount: 2 });

@@ -141,6 +141,9 @@ describe("UploadModal", () => {
       await user.click(mode("Bulk"));
 
       expect(screen.getByRole("button", { name: /Upload to vault/ })).toBeDisabled();
+      expect(screen.getByRole("button", { name: /Upload to vault/ })).toHaveAccessibleDescription(
+        "Add a model file to upload.",
+      );
     });
 
     it("offers an archive import", async () => {

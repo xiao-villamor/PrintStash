@@ -1955,7 +1955,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
             event.preventDefault();
             setSidebarWidth(Math.min(520, Math.max(minimumWidth, width)));
           }}
-          className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-primary/50 transition-colors z-dropdown"
+          className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-primary/50 transition-colors z-dropdown focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
       </aside>
     </Localized>

@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutGrid, List, Search } from "lucide-react";
+import { ArrowLeft, LayoutGrid, List, Search } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import { SearchFilterControls } from "@/components/search-filter-controls";
@@ -165,6 +165,7 @@ function SearchContent() {
               className="shrink-0"
               onClick={() => router.push("/")}
             >
+              <ArrowLeft className="h-4 w-4" aria-hidden />
               {t("aiSearch.backToLibrary")}
             </Button>
           }

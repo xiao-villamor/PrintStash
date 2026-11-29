@@ -295,7 +295,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
       if (getSessionVersion() === session && routeRef.current === inboxId) toast.error(error);
     }
   };
-  const title = capturedTitle(item) || t("inbox.detailTitle");
+  const title = capturedTitle(item) || item.source_hostname || t("inbox.pendingImport");
   const sourceUrl = item.source_url ? safeHttpUrl(item.source_url) : null;
   const selectedFiles = choices.filter((file) => selected.includes(file.id));
   const selectedBytes = selectedFiles.reduce((total, file) => total + (file.size ?? 0), 0);

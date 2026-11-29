@@ -3420,15 +3420,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                 <Button size="xs" variant="outline" onClick={clearSelection}>
                   {uiText("Done")}
                 </Button>
-                {selectionCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={clearSelection}
-                    className="font-medium text-muted-foreground hover:text-foreground"
-                  >
-                    {uiText("Clear")}
-                  </button>
-                )}
               </div>
             </div>
           )}

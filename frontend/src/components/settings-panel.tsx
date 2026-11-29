@@ -117,6 +117,7 @@ import {
   Globe,
   Folder,
   RefreshCw,
+  ClipboardCheck,
 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
 import { FilamentSpool } from "@/components/ui/filament-spool";
@@ -2169,6 +2170,7 @@ export function SettingsPanel() {
         (gcPlan !== null && ["preview", "quarantined", "finalizing"].includes(gcPlan.state))
       }
     >
+      <ClipboardCheck className="h-4 w-4" aria-hidden />
       {trashBusy === "gc" ? uiText("Preparing") : uiText("Review expired")}
     </Button>
   );
@@ -2853,7 +2855,7 @@ export function SettingsPanel() {
         <div
           className={
             trashPage
-              ? "settings-layout flex flex-col"
+              ? "settings-layout settings-layout-single flex flex-col"
               : "settings-layout flex flex-col lg:grid lg:grid-cols-[14.5rem_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-8 xl:grid-cols-[14.5rem_minmax(0,1fr)_10.5rem]"
           }
         >
@@ -3691,7 +3693,7 @@ export function SettingsPanel() {
                                 onClick={() => setAccessPickerOpen((open) => !open)}
                                 aria-haspopup="dialog"
                                 aria-expanded={accessPickerOpen}
-                                className={cn(INPUT, "w-full truncate text-left")}
+                                className={cn(INPUT, "dropdown-field w-full truncate text-left")}
                               >
                                 {accessCollection?.display_path ?? uiText("Select collection")}
                               </button>
@@ -3752,6 +3754,11 @@ export function SettingsPanel() {
                           {uiText("Grant")}
                         </button>
                       </div>
+                      {(!accessUserId || !accessCollection) && (
+                        <p className="settings-row-hint">
+                          {uiText("Choose a user and a collection to grant access.")}
+                        </p>
+                      )}
 
                       <div
                         role="list"
@@ -5305,6 +5312,15 @@ export function SettingsPanel() {
                     <FormField
                       label={uiText("Default profit margin (%)")}
                       hint={uiText("Profit as a share of the price before tax.")}
+                      error={
+                        pricingRates.margin_percent !== "" &&
+                        !(
+                          Number(pricingRates.margin_percent) >= 0 &&
+                          Number(pricingRates.margin_percent) <= 99.99
+                        )
+                          ? uiText("Enter a margin from 0 to 99.99.")
+                          : undefined
+                      }
                     >
                       <Input
                         type="number"
@@ -5321,6 +5337,15 @@ export function SettingsPanel() {
                     <FormField
                       label={uiText("Default sales tax (%)")}
                       hint={uiText("Applied to the price before tax.")}
+                      error={
+                        pricingRates.tax_percent !== "" &&
+                        !(
+                          Number(pricingRates.tax_percent) >= 0 &&
+                          Number(pricingRates.tax_percent) <= 100
+                        )
+                          ? uiText("Enter a tax rate from 0 to 100.")
+                          : undefined
+                      }
                     >
                       <Input
                         type="number"

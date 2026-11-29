@@ -6310,5 +6310,17 @@
   "Check the length of this value.": "Check the length of this value.",
   "Enter a value within the allowed range.": "Enter a value within the allowed range.",
   "Enter a whole number of days, or -1 to keep items indefinitely.": "Enter a whole number of days, or -1 to keep items indefinitely.",
-  "Enter a full URL such as http://spoolman.local:7912.": "Enter a full URL such as http://spoolman.local:7912."
+  "Enter a full URL such as http://spoolman.local:7912.": "Enter a full URL such as http://spoolman.local:7912.",
+  "The server had a problem. Try again in a moment.": "The server had a problem. Try again in a moment.",
+  "Enter a name.": "Enter a name.",
+  "Add a model file to upload.": "Add a model file to upload.",
+  "Choose a ZIP archive to prepare.": "Choose a ZIP archive to prepare.",
+  "Choose a model or G-code file to upload.": "Choose a model or G-code file to upload.",
+  "Enter a margin from 0 to 99.99.": "Enter a margin from 0 to 99.99.",
+  "Enter a tax rate from 0 to 100.": "Enter a tax rate from 0 to 100.",
+  "Choose a tag to add or remove.": "Choose a tag to add or remove.",
+  "Enter the spool price and net weight to calculate a cost per kg.": "Enter the spool price and net weight to calculate a cost per kg.",
+  "Choose a user and a collection to grant access.": "Choose a user and a collection to grant access.",
+  "Enter the Spoolman URL to test or save the connection.": "Enter the Spoolman URL to test or save the connection.",
+  "{value1} is required.": "{value1} is required."
 }

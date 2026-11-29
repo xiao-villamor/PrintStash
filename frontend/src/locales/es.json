@@ -6310,5 +6310,17 @@
   "Check the length of this value.": "Revisa la longitud de este valor.",
   "Enter a value within the allowed range.": "Introduce un valor dentro del rango permitido.",
   "Enter a whole number of days, or -1 to keep items indefinitely.": "Introduce un número entero de días, o -1 para conservar los elementos indefinidamente.",
-  "Enter a full URL such as http://spoolman.local:7912.": "Introduce una URL completa, como http://spoolman.local:7912."
+  "Enter a full URL such as http://spoolman.local:7912.": "Introduce una URL completa, como http://spoolman.local:7912.",
+  "The server had a problem. Try again in a moment.": "El servidor tuvo un problema. Inténtalo de nuevo en un momento.",
+  "Enter a name.": "Introduce un nombre.",
+  "Add a model file to upload.": "Añade un archivo de modelo para subir.",
+  "Choose a ZIP archive to prepare.": "Elige un archivo ZIP para preparar.",
+  "Choose a model or G-code file to upload.": "Elige un modelo o un archivo G-code para subir.",
+  "Enter a margin from 0 to 99.99.": "Introduce un margen entre 0 y 99,99.",
+  "Enter a tax rate from 0 to 100.": "Introduce un impuesto entre 0 y 100.",
+  "Choose a tag to add or remove.": "Elige una etiqueta para añadir o quitar.",
+  "Enter the spool price and net weight to calculate a cost per kg.": "Introduce el precio y el peso neto de la bobina para calcular el coste por kg.",
+  "Choose a user and a collection to grant access.": "Elige un usuario y una colección para dar acceso.",
+  "Enter the Spoolman URL to test or save the connection.": "Introduce la URL de Spoolman para probar o guardar la conexión.",
+  "{value1} is required.": "{value1} es obligatorio."
 }

@@ -14,7 +14,15 @@ export function useFieldError(id: string | undefined): string | undefined {
 
 function messageFor(control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement): string {
   const { validity } = control;
-  if (validity.valueMissing) return uiText("This field is required.");
+  if (validity.valueMissing) {
+    const label = control.labels?.[0]?.textContent
+      ?.replace(/\(optional\)|\*/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    return label
+      ? uiText("{value1} is required.", { value1: label })
+      : uiText("This field is required.");
+  }
   if (validity.customError && control.validationMessage) return control.validationMessage;
   if (validity.typeMismatch && control instanceof HTMLInputElement) {
     if (control.type === "email") return uiText("Enter a valid email address.");

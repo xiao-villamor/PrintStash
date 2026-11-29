@@ -369,6 +369,11 @@ function TagDialog({
       className="max-w-md"
       footer={
         <>
+          {add.length === 0 && remove.length === 0 && (
+            <p id="tag-apply-reason" className="mr-auto self-center text-xs text-muted-foreground">
+              {uiText("Choose a tag to add or remove.")}
+            </p>
+          )}
           <Button
             variant="outline"
             type="button"
@@ -386,6 +391,9 @@ function TagDialog({
               onConfirm(add, remove);
               reset();
             }}
+            aria-describedby={
+              add.length === 0 && remove.length === 0 ? "tag-apply-reason" : undefined
+            }
             disabled={busy || (add.length === 0 && remove.length === 0)}
           >
             {uiText("Apply")}
