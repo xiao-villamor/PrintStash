@@ -66,7 +66,6 @@ function setup({
     onRenameCollections: vi.fn<BatchToolbarProps["onRenameCollections"]>(),
     onApplyTags: vi.fn<BatchToolbarProps["onApplyTags"]>(),
     onDeleteSelection: vi.fn<BatchToolbarProps["onDeleteSelection"]>(),
-    onClear: vi.fn<BatchToolbarProps["onClear"]>(),
     ...overrides,
   };
   renderApp(<BatchToolbar {...props} />, { routes: collectionTreeRoutes(library) });
@@ -160,6 +159,17 @@ describe("BatchToolbar", () => {
     expect(apply).toHaveAccessibleDescription("Choose a tag to add or remove.");
   });
 
+  it("says why Move here is unavailable until a destination is chosen", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(screen.getByRole("button", { name: /move/i }));
+
+    expect(await screen.findByRole("button", { name: /move here/i })).toHaveAccessibleDescription(
+      "Choose a destination collection.",
+    );
+  });
+
   it("confirms before deleting", async () => {
     const user = userEvent.setup();
     const props = setup({ modelCount: 2 });
@@ -196,14 +206,6 @@ describe("BatchToolbar", () => {
       "They move to trash and can be restored until purged.",
     );
     expect(screen.getByRole("dialog")).not.toHaveTextContent("Folders cannot be restored");
-  });
-
-  it("clears the selection", async () => {
-    const user = userEvent.setup();
-    const props = setup();
-
-    await user.click(screen.getByRole("button", { name: /clear selection/i }));
-    expect(props.onClear).toHaveBeenCalledTimes(1);
   });
 
   it("adapts actions and renames selected folders", async () => {

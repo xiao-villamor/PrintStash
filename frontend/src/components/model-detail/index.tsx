@@ -565,6 +565,11 @@ function ModelDetailPresentation({
     return () => window.removeEventListener("keydown", rename, true);
   });
 
+  const editReason = !editName.trim()
+    ? uiText("Enter a name for this Model.")
+    : addingSource && !safeHttpUrl(editSourceUrl.trim())
+      ? uiText("Enter a source URL starting with http:// or https://.")
+      : null;
   function cancelEdit() {
     editLifetime.current += 1;
     setSaving(false);
@@ -1073,10 +1078,19 @@ function ModelDetailPresentation({
           bodyClassName="flex-1"
           footer={
             <>
+              {editReason && (
+                <p
+                  id="edit-save-reason"
+                  className="mr-auto self-center text-xs text-muted-foreground"
+                >
+                  {editReason}
+                </p>
+              )}
               <Button variant="outline" onClick={cancelEdit} disabled={saving}>
                 {uiText("Cancel")}
               </Button>
               <Button
+                aria-describedby={editReason ? "edit-save-reason" : undefined}
                 onClick={() => void saveEdit()}
                 loading={saving}
                 disabled={

@@ -32,7 +32,6 @@ export function BatchToolbar({
   onApplyTags,
   onDeleteSelection,
   onGroupAsMultipart,
-  onClear,
 }: {
   modelCount: number;
   multipartCount?: number;
@@ -48,7 +47,6 @@ export function BatchToolbar({
   onDeleteSelection: () => void;
   /** Offered for a plain selection of models; opens the multipart dialog with them. */
   onGroupAsMultipart?: () => void;
-  onClear: () => void;
 }) {
   useUiLocale();
   const { t } = useI18n();
@@ -129,16 +127,6 @@ export function BatchToolbar({
           >
             <Trash2 className="h-4 w-4" />
             {uiText("Delete")}
-          </button>
-          <div className="h-5 w-px bg-border" />
-          <button
-            type="button"
-            onClick={onClear}
-            disabled={busy}
-            className="rounded-full p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-50"
-            aria-label={uiText("Clear selection")}
-          >
-            <X className="h-4 w-4" />
           </button>
         </div>
       </div>
@@ -242,11 +230,17 @@ function MoveDialog({
       className="max-w-md"
       footer={
         <>
+          {target === null && (
+            <p id="move-here-reason" className="mr-auto self-center text-xs text-muted-foreground">
+              {uiText("Choose a destination collection.")}
+            </p>
+          )}
           <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
             {uiText("Cancel")}
           </Button>
           <Button
             type="button"
+            aria-describedby={target === null ? "move-here-reason" : undefined}
             onClick={() => {
               if (target === null) return;
               onConfirm(target.path, target.id);

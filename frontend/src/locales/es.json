@@ -6322,5 +6322,11 @@
   "Enter the spool price and net weight to calculate a cost per kg.": "Introduce el precio y el peso neto de la bobina para calcular el coste por kg.",
   "Choose a user and a collection to grant access.": "Elige un usuario y una colección para dar acceso.",
   "Enter the Spoolman URL to test or save the connection.": "Introduce la URL de Spoolman para probar o guardar la conexión.",
-  "{value1} is required.": "{value1} es obligatorio."
+  "{value1} is required.": "{value1} es obligatorio.",
+  "Enter a name for this source.": "Introduce un nombre para esta fuente.",
+  "Enter the folder path to scan.": "Introduce la ruta de la carpeta a escanear.",
+  "Choose a compatible remote connection.": "Elige una conexión remota compatible.",
+  "Choose a destination collection.": "Elige una colección de destino.",
+  "Enter a name for this Model.": "Introduce un nombre para este modelo.",
+  "Enter a source URL starting with http:// or https://.": "Introduce una URL de origen que empiece por http:// o https://."
 }

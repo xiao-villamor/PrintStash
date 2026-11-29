@@ -6322,5 +6322,11 @@
   "Enter the spool price and net weight to calculate a cost per kg.": "Enter the spool price and net weight to calculate a cost per kg.",
   "Choose a user and a collection to grant access.": "Choose a user and a collection to grant access.",
   "Enter the Spoolman URL to test or save the connection.": "Enter the Spoolman URL to test or save the connection.",
-  "{value1} is required.": "{value1} is required."
+  "{value1} is required.": "{value1} is required.",
+  "Enter a name for this source.": "Enter a name for this source.",
+  "Enter the folder path to scan.": "Enter the folder path to scan.",
+  "Choose a compatible remote connection.": "Choose a compatible remote connection.",
+  "Choose a destination collection.": "Choose a destination collection.",
+  "Enter a name for this Model.": "Enter a name for this Model.",
+  "Enter a source URL starting with http:// or https://.": "Enter a source URL starting with http:// or https://."
 }

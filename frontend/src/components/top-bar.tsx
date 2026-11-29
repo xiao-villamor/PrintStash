@@ -266,7 +266,10 @@ export function TopBar() {
           aria-hidden={!desktop || undefined}
           className="hidden min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap text-sm md:flex"
         >
-          <Link href={homeHref} className="shrink-0 text-muted-foreground hover:text-foreground">
+          <Link
+            href={homeHref}
+            className="inline-flex min-h-6 shrink-0 items-center text-muted-foreground hover:text-foreground"
+          >
             PrintStash
           </Link>
           {settingsBreadcrumb && (
@@ -286,7 +289,7 @@ export function TopBar() {
                 data-shell-back
                 href={modelBackHref}
                 aria-label={uiText("Back")}
-                className="shrink-0 text-muted-foreground hover:text-foreground"
+                className="inline-flex min-h-6 shrink-0 items-center text-muted-foreground hover:text-foreground"
               >
                 {uiText("Collections")}
               </LibraryBackLink>

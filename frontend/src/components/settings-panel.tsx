@@ -765,6 +765,12 @@ export function SettingsPanel() {
     tax_percent: String(remoteConfigData?.pricing_defaults?.tax_percent ?? 0),
   };
   const parsedPricing = parsePricingDraft(pricingRates);
+  const marginInvalid =
+    pricingRates.margin_percent !== "" &&
+    !(Number(pricingRates.margin_percent) >= 0 && Number(pricingRates.margin_percent) <= 99.99);
+  const taxInvalid =
+    pricingRates.tax_percent !== "" &&
+    !(Number(pricingRates.tax_percent) >= 0 && Number(pricingRates.tax_percent) <= 100);
   const pricingDisabled = !remoteConfigData || remoteConfig.isError || preferenceCommand.blocked;
   const selectedPreviewMode =
     preferenceIntent?.kind === "multi-angle"
@@ -5312,19 +5318,12 @@ export function SettingsPanel() {
                     <FormField
                       label={uiText("Default profit margin (%)")}
                       hint={uiText("Profit as a share of the price before tax.")}
-                      error={
-                        pricingRates.margin_percent !== "" &&
-                        !(
-                          Number(pricingRates.margin_percent) >= 0 &&
-                          Number(pricingRates.margin_percent) <= 99.99
-                        )
-                          ? uiText("Enter a margin from 0 to 99.99.")
-                          : undefined
-                      }
+                      error={marginInvalid ? uiText("Enter a margin from 0 to 99.99.") : undefined}
                     >
                       <Input
                         type="number"
                         value={pricingRates.margin_percent}
+                        aria-invalid={marginInvalid || undefined}
                         onChange={(event) =>
                           updatePricingDraft("margin_percent", event.target.value)
                         }
@@ -5337,19 +5336,12 @@ export function SettingsPanel() {
                     <FormField
                       label={uiText("Default sales tax (%)")}
                       hint={uiText("Applied to the price before tax.")}
-                      error={
-                        pricingRates.tax_percent !== "" &&
-                        !(
-                          Number(pricingRates.tax_percent) >= 0 &&
-                          Number(pricingRates.tax_percent) <= 100
-                        )
-                          ? uiText("Enter a tax rate from 0 to 100.")
-                          : undefined
-                      }
+                      error={taxInvalid ? uiText("Enter a tax rate from 0 to 100.") : undefined}
                     >
                       <Input
                         type="number"
                         value={pricingRates.tax_percent}
+                        aria-invalid={taxInvalid || undefined}
                         onChange={(event) => updatePricingDraft("tax_percent", event.target.value)}
                         min={0}
                         max={100}

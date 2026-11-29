@@ -4207,7 +4207,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                     }
                   : undefined
               }
-              onClear={clearSelection}
             />
           </Suspense>
         )}

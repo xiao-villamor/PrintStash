@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Close the third audit pass: Add library source and Edit details explain what is missing instead of a toast or a silent disabled button, Move here says a destination is needed, pricing percentages mark the invalid field, Selection mode has one exit, breadcrumb links are 24px tall, and Search uses the standard page title size.
 - State why a primary action is unavailable (upload, tag, access grant, spool cost, Spoolman), explain invalid pricing percentages, show Pending Imports rows with the same status chip and delete icon as their detail page, raise one toast for a ZIP, say "The server had a problem" for 5xx errors, name the field in required errors, and use one focus ring on tree rows and resize handles.
 - Report two more invalid values beside the field: a Spoolman base URL that is not a full URL, and a negative Trash retention. Breadcrumb links are 24px tall.
 - Close the second audit pass: a server error while confirming the stored login keeps you signed in, failed Pending Imports put the message and Retry in one padded block with the item title as heading and a status chip, new collection and Add source and Add revision explain what is wrong beside the field, ZIP files chosen in the Files tab point to the Bulk tab, toast descriptions and secondary text on selected rows meet 4.5:1, the rail hover is visible, checkboxes and switches have a 24px target, and header actions carry their icon.

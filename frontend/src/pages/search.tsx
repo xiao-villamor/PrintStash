@@ -156,7 +156,7 @@ function SearchContent() {
   }
   return (
     <div className="relative flex h-full flex-col overflow-y-auto bg-background pb-24 md:overflow-hidden md:pb-0">
-      <div className="shrink-0 px-4 pb-3 pt-3.5 sm:px-6 [&>div]:flex-row [&>div]:justify-between [&_h1]:text-xl [&_p]:truncate">
+      <div className="shrink-0 px-4 pb-3 pt-3.5 sm:px-6 [&>div]:flex-row [&>div]:justify-between [&_p]:truncate">
         <PageHeader
           actions={
             <Button
