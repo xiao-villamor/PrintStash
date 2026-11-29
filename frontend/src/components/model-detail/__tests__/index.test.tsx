@@ -268,8 +268,8 @@ describe("ModelDetail", () => {
       await user.clear(screen.getByRole("textbox", { name: "Model name" }));
       await user.keyboard("{Enter}");
 
-      expect(screen.queryByRole("textbox", { name: "Model name" })).toBeNull();
-      expect(screen.getByRole("heading", { name: "Benchy", level: 1 })).toBeVisible();
+      expect(screen.getByRole("alert")).toHaveTextContent("Enter a name.");
+      expect(screen.getByRole("textbox", { name: "Model name" })).toBeVisible();
       expect(app.requestsWithMethod("PATCH")).toHaveLength(0);
     });
 

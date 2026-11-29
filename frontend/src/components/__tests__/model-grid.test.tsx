@@ -2743,8 +2743,8 @@ describe("ModelBrowser", () => {
       await user.clear(name);
       await user.type(name, "   {Enter}");
 
-      expect(screen.queryByRole("textbox", { name: "Collection name" })).toBeNull();
-      expect(screen.getByRole("heading", { name: "Parts", level: 1 })).toBeVisible();
+      expect(screen.getByRole("alert")).toHaveTextContent("Enter a name.");
+      expect(screen.getByRole("textbox", { name: "Collection name" })).toBeVisible();
       expect(app.requestsWithMethod("PATCH")).toHaveLength(0);
     });
 

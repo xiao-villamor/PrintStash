@@ -170,7 +170,9 @@ describe("MaintenancePanel", () => {
       },
     });
     await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
-    expect(await screen.findByText(/This request could not be completed/)).toBeVisible();
+    expect(
+      await screen.findByText("The server had a problem. Try again in a moment."),
+    ).toBeVisible();
   });
   it("keeps failed repair confirmation open", async () => {
     renderPanel({
@@ -182,7 +184,9 @@ describe("MaintenancePanel", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Repair" }));
     const dialog = await screen.findByRole("dialog");
     await userEvent.click(within(dialog).getByRole("button", { name: "Repair" }));
-    expect(await screen.findByText(/This request could not be completed/)).toBeVisible();
+    expect(
+      await screen.findByText("The server had a problem. Try again in a moment."),
+    ).toBeVisible();
     expect(dialog).toBeVisible();
   });
   it("groups the maintenance heading with its check controls", async () => {

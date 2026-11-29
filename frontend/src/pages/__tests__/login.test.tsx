@@ -195,7 +195,7 @@ describe("LoginPage", () => {
       await user.click(screen.getByRole("button", { name: "Sign in" }));
 
       expect(await screen.findByRole("alert")).toHaveTextContent(
-        "This request could not be completed. Try again.",
+        "The server had a problem. Try again in a moment.",
       );
     });
 
