@@ -10,8 +10,8 @@ import { describe, expect, it, vi } from "vitest";
 import { InlineTitleEditor } from "@/components/inline-title-editor";
 
 function setup(value: string) {
-  const onCancel = vi.fn();
-  const onSave = vi.fn(() => Promise.resolve());
+  const onCancel = vi.fn<() => void>();
+  const onSave = vi.fn<() => Promise<void>>(() => Promise.resolve());
   render(
     <InlineTitleEditor
       title="Benchy"
