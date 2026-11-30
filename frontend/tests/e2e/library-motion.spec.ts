@@ -201,7 +201,7 @@ test.describe("Library motion", () => {
     await expect.poll(() => page.evaluate(() => window.libraryReveals.length)).toBe(1);
     await page
       .locator("header")
-      .getByRole("button", { name: "All Models", exact: true })
+      .getByRole("button", { name: "Library", exact: true })
       .first()
       .press("Enter");
     await expect(page.getByRole("heading", { name: "Root model", exact: true })).toBeVisible();

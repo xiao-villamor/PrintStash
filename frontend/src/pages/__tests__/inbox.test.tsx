@@ -174,6 +174,52 @@ describe("InboxPage", () => {
     expect(screen.getByRole("link", { name: "Revisar" })).toHaveAttribute("href", "/inbox/1");
   });
 
+  it("reserves the primary action for Add URL or a selected batch", async () => {
+    const readyImport: InboxItem = {
+      ...pendingImport,
+      manifest: {
+        kind: "model_files",
+        files: [{ id: "mesh", name: "Model.stl", size: 100, file_type: "stl" }],
+      },
+    };
+    renderApp(<InboxPage />, {
+      at: "/inbox",
+      routePath: "/inbox",
+      routes: { "GET /api/v1/inbox": json([readyImport]) },
+    });
+    const addUrl = await screen.findByRole("button", { name: "Add URL" });
+    const rowImport = screen.getByRole("button", { name: "Import" });
+
+    expect(addUrl).toHaveClass("bg-primary");
+    expect(rowImport).toHaveClass("border");
+    expect(rowImport).not.toHaveClass("bg-primary");
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select printables.com" }));
+    expect(screen.getByRole("button", { name: "Import selected" })).toHaveClass("bg-primary");
+    expect(addUrl).not.toHaveClass("bg-primary");
+  });
+
+  it.each([
+    {
+      label: "the failure reason",
+      errorCode: "resolve_failed",
+      text: "PrintStash could not read this source. Check access or attach a downloaded file.",
+    },
+    { label: "the source URL without a reason", errorCode: null, text: pendingImport.source_url! },
+  ])("shows $label inline on failed imports", async ({ errorCode, text }) => {
+    renderApp(<InboxPage />, {
+      at: "/inbox",
+      routePath: "/inbox",
+      routes: {
+        "GET /api/v1/inbox": json([{ ...pendingImport, state: "failed", error_code: errorCode }]),
+      },
+    });
+
+    const row = await screen.findByRole("listitem");
+
+    expect(within(row).getByText(text)).toBeVisible();
+  });
+
   it("shows partial and failed imports with a retry action", async () => {
     localStorage.setItem("printstash.locale", "en");
     const failedImport: InboxItem = {

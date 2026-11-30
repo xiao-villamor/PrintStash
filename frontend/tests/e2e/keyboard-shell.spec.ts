@@ -10,7 +10,9 @@ test.describe("Shared keyboard commands", () => {
 
   test("shows the authoritative two-column catalogue", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await page.keyboard.press("Shift+?");
     const help = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     for (const label of ["Find and move around", "Models", "Print results"])
@@ -57,7 +59,7 @@ test.describe("Shared keyboard commands", () => {
     await page.keyboard.press("Control+b");
     await page.keyboard.press("Control+Shift+E");
     const collection = page
-      .getByRole("complementary", { name: "Collections" })
+      .getByRole("complementary", { name: "Library" })
       .getByRole("treeitem", { name: "maraio", exact: true });
     await expect(collection).toBeFocused();
     await page.keyboard.press("ArrowRight");
@@ -80,8 +82,8 @@ test.describe("Shared keyboard commands", () => {
   }, testInfo) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto("/");
-    const pane = page.getByRole("complementary", { name: "Collections" });
-    const root = pane.getByRole("button", { name: "All Models", exact: true });
+    const pane = page.getByRole("complementary", { name: "Library" });
+    const root = pane.getByRole("button", { name: "Library", exact: true });
     const folder = pane.getByRole("treeitem", { name: "maraio", exact: true });
     const model = pane.getByRole("treeitem", { name: "skadis_kitchen-roll_screw", exact: true });
     const toggle = page.getByRole("button", { name: "Toggle sidebar", exact: true });
@@ -121,7 +123,7 @@ test.describe("Shared keyboard commands", () => {
   test("navigates filtered collections with the keyboard", async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto("/");
-    const sidebar = page.getByRole("complementary", { name: "Collections" });
+    const sidebar = page.getByRole("complementary", { name: "Library" });
     const filter = sidebar.getByPlaceholder("Filter collections");
     const collection = sidebar.getByRole("button", { name: "maraio", exact: true }).first();
     const model = sidebar.getByRole("button", { name: "skadis_kitchen-roll_screw", exact: true });
@@ -147,8 +149,8 @@ test.describe("Shared keyboard commands", () => {
   test("navigates the collection tree with compact keyboard keys", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto("/");
-    const sidebar = page.getByRole("complementary", { name: "Collections" });
-    const root = sidebar.getByRole("button", { name: "All Models", exact: true });
+    const sidebar = page.getByRole("complementary", { name: "Library" });
+    const root = sidebar.getByRole("button", { name: "Library", exact: true });
     const folder = sidebar.getByRole("treeitem", { name: "maraio", exact: true });
     const model = sidebar.getByRole("treeitem", { name: "skadis_kitchen-roll_screw", exact: true });
     await expect(folder).toBeVisible();
@@ -200,7 +202,7 @@ test.describe("Shared keyboard commands", () => {
       (await first.getAttribute("title")) === "maraio" ? "maraio" : "capture-bracket";
     await page.keyboard.press("Control+Shift+E");
     await expect(
-      page.getByRole("tree", { name: "Collections" }).getByRole("button", { name: "All Models" }),
+      page.getByRole("tree", { name: "Library" }).getByRole("button", { name: "Library" }),
     ).toBeFocused();
     await page.keyboard.press("g");
     await expect(first).toBeFocused();
@@ -214,7 +216,9 @@ test.describe("Shared keyboard commands", () => {
 
   test("preserves reserved keyboard ownership", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     const input = page.getByPlaceholder("Filter collections");
     await input.focus();
     await input.evaluate((node) =>

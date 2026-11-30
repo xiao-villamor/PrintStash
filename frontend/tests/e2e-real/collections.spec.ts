@@ -161,7 +161,7 @@ test.describe("collections", () => {
 
     // ── History retains the descendant identity across a parent heading rename ──
     await page
-      .getByRole("complementary", { name: "Collections", exact: true })
+      .getByRole("complementary", { name: "Library", exact: true })
       .getByRole("treeitem", { name: parent, exact: true })
       .click();
     await page.getByRole("button", { name: `Rename ${parent}`, exact: true }).click();

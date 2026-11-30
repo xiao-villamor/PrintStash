@@ -19,6 +19,7 @@ import {
   useSimilarityCommands,
 } from "@/lib/queries/similarity";
 import { getSessionVersion } from "@/lib/session-transport";
+import { vaultConfigOptions } from "@/lib/queries/settings-config";
 import { useI18n } from "@/lib/i18n";
 import { evidenceLabel, isSimilarityRunActive } from "@/lib/similarity";
 import { listTasks, trackSimilarityRun } from "@/lib/task-center";
@@ -279,8 +280,14 @@ export function SimilaritySettingsPanel({
   const modelChoices = useQuery(
     similarityModelChoicesOptions(debouncedQuery, modelOffset, scope.kind === "models"),
   );
-  const sources = useQuery(similaritySourcesOptions());
-  const availableSources = sources.data?.kind === "enabled" ? sources.data.items : [];
+  const config = useQuery({ ...vaultConfigOptions(), enabled: view === "scan" });
+  const sourcesEnabled = config.data?.external_libraries_enabled === true && !config.isError;
+  const sources = useQuery({
+    ...similaritySourcesOptions(),
+    enabled: view === "scan" && sourcesEnabled,
+  });
+  const availableSources =
+    sourcesEnabled && sources.data?.kind === "enabled" ? sources.data.items : [];
   const command: { scope: SimilarityRun["scope"]; ids: number[] } | null =
     scope.kind === "chooseCollection"
       ? null
@@ -449,7 +456,7 @@ export function SimilaritySettingsPanel({
             </p>
           )}
         </div>
-        {sources.isError && (
+        {sourcesEnabled && sources.isError && (
           <div role="alert" className="p-3 text-sm text-destructive">
             {t("similarity.loadError")}{" "}
             <Button variant="outline" size="sm" onClick={() => void sources.refetch()}>

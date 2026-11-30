@@ -152,11 +152,15 @@ test.describe("Continuous workbench motion", () => {
     await page.goto("/settings");
     const rail = page.getByRole("navigation", { name: "Navigation", exact: true });
     await rail.getByRole("link", { name: "Search", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await expectStationaryReveal(page, "workbench-main-content");
     await toggleFavorites(page);
     await expect(page).toHaveURL(/favorites=true/);
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     expect(
       await page.evaluate(() =>
         window.sectionReveals.filter((item) => item.surface === "workbench-main-content"),

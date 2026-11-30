@@ -2,6 +2,7 @@
 import { expect, test } from "@playwright/test";
 
 import { useMockApi } from "./_setup";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 import type { LibraryBrowsePage } from "../../src/types/library-browse";
 import type { MultipartModelCandidate, MultipartModelRead } from "../../src/types";
 
@@ -85,6 +86,22 @@ const populatedMobileDetail: MultipartModelRead = {
 };
 
 test.describe("multipart models", () => {
+  test("aligns the multipart overview with the header actions", async ({ page }) => {
+    await page.route("**/api/v1/multipart-models/90", (route) =>
+      route.fulfill({ json: populatedMobileDetail }),
+    );
+    await page.goto("/multipart-models/90");
+    await collapseNavigationSidebar(page);
+    const action = page.getByRole("link", { name: "Create build", exact: true });
+    const details = page.getByRole("region", { name: "Set details", exact: true });
+    await expect(action).toBeVisible();
+    await expect(details).toBeVisible();
+
+    const { x: actionX, width: actionWidth } = (await action.boundingBox())!;
+    const { x: cardX, width: cardWidth } = (await details.boundingBox())!;
+    expect(cardX + cardWidth).toBe(actionX + actionWidth);
+  });
+
   for (const width of [320, 390]) {
     test(`keeps the complete multipart heading above actions at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
@@ -391,7 +408,9 @@ test.describe("multipart models", () => {
     });
 
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await page
       .getByRole("main")
       .getByRole("button", { name: "New multipart set", exact: true })

@@ -376,6 +376,16 @@ describe("PrinterCard", () => {
     expect(queue.getByRole("button", { name: "Add to queue" })).toBeEnabled();
   });
 
+  it("keeps the queue header action primary when the empty state offers Add to queue", async () => {
+    renderPrintersPage();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Queue" }));
+
+    const [header, emptyState] = screen.getAllByRole("button", { name: "Add to queue" });
+    expect(header).toHaveClass("bg-primary");
+    expect(emptyState).not.toHaveClass("bg-primary");
+  });
+
   it("summarizes fleet health and filters by printer group", async () => {
     renderPrintersPage({
       printers: [

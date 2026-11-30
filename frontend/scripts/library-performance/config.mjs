@@ -21,7 +21,7 @@ function target(manifest, { path = null, expanded = false, rows = [], folders, q
     collection: path,
     query,
     expanded: expanded ? manifest.collections.map((c) => c.path) : [],
-    titles: { en: collection?.name ?? "All Models", es: collection?.name ?? "Todos los modelos" },
+    titles: { en: collection?.name ?? "Library", es: collection?.name ?? "Biblioteca" },
     branches: manifest.collections
       .filter((c) => expanded || !c.path.includes("/"))
       .map((c) => c.name),

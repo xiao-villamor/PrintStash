@@ -45,7 +45,7 @@ function renderShortcuts({ modal = false }: { modal?: boolean } = {}) {
       <CollectionsPaneHost />
       <LibraryCollectionsPane>
         <button type="button" data-outliner-root>
-          All Models
+          Library
         </button>
         <button
           type="button"

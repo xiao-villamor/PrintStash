@@ -8,7 +8,7 @@ import {
   type SimilaritySettingsView,
 } from "@/components/similarity-settings-panel";
 import { aSimilarityRun, similaritySettings, similarityStatus } from "@/test-support/similarity";
-import { aCollection, aModel, anExternalLibrary } from "@/test-support/factories";
+import { aCollection, aModel, anExternalLibrary, aVaultConfig } from "@/test-support/factories";
 import { collectionTreeRoutes } from "@/test-support/collection-tree";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import { listTasks, resetTasksForNewSetup, trackSimilarityRun } from "@/lib/task-center";
@@ -21,6 +21,7 @@ function renderSettings(options: RenderAppOptions & { view?: SimilaritySettingsV
       "GET /api/v1/similarity/status": json(similarityStatus()),
       "GET /api/v1/similarity/runs": json({ items: [], next_cursor: null }),
       ...collectionTreeRoutes([aCollection({ id: 5, name: "Parts", path: "parts" })]),
+      "GET /api/v1/config": json(aVaultConfig({ external_libraries_enabled: true })),
       "GET /api/v1/libraries": json([]),
       "POST /api/v1/similarity/selection-preview": json({ total: 0, by_class: {} }),
       "PATCH /api/v1/similarity/settings": json(similaritySettings({ enabled: false })),
@@ -162,7 +163,21 @@ describe("SimilaritySettingsPanel", () => {
       app.requestsWithMethod("POST").filter((request) => request.url.endsWith("/runs")),
     ).toEqual([]);
   });
-  it("keeps library analysis available when external sources are disabled", async () => {
+  it("skips external sources when the Vault has them disabled", async () => {
+    const app = renderSettings({
+      routes: {
+        "GET /api/v1/config": json(aVaultConfig({ external_libraries_enabled: false })),
+      },
+    });
+
+    await waitFor(() => expect(app.client.getQueryState(["vault-config"])?.status).toBe("success"));
+
+    expect(app.requestsWithMethod("GET").map((request) => request.url)).not.toContain(
+      "/api/v1/libraries",
+    );
+  });
+
+  it("keeps library analysis available if sources are disabled after reading config", async () => {
     const app = renderSettings({
       routes: { "GET /api/v1/libraries": json({ detail: "feature_disabled" }, 404) },
     });

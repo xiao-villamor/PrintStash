@@ -412,11 +412,11 @@ test.describe("Library inline inspector", () => {
   });
 
   for (const destination of ["/?c=maraio&type=all", "/"] as const) {
-    test(`keeps navigating Collections when a tree Model opens details from ${destination === "/" ? "All Models" : "its collection"}`, async ({
+    test(`keeps navigating Collections when a tree Model opens details from ${destination === "/" ? "Library" : "its collection"}`, async ({
       page,
     }, testInfo) => {
       await page.goto(destination);
-      const sidebar = page.getByRole("complementary", { name: "Collections" });
+      const sidebar = page.getByRole("complementary", { name: "Library" });
       const folder = sidebar.getByRole("treeitem", { name: "maraio", exact: true });
       const model = sidebar.getByRole("treeitem", {
         name: "skadis_kitchen-roll_screw",
@@ -451,7 +451,7 @@ test.describe("Library inline inspector", () => {
     const card = page.getByRole("main").getByRole("link", { name: "skadis_kitchen-roll_screw" });
     await expect(card).toBeVisible();
     const folder = page
-      .getByRole("complementary", { name: "Collections" })
+      .getByRole("complementary", { name: "Library" })
       .getByRole("treeitem", { name: "maraio", exact: true });
     await folder.focus();
     await page.keyboard.press("Control+Alt+b");

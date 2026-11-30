@@ -8,8 +8,10 @@ test.describe("Global collection pane", () => {
   test("starts the desktop topbar after the full-height Library tree", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
-    const pane = page.getByRole("complementary", { name: "Collections" });
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    const pane = page.getByRole("complementary", { name: "Library" });
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await expect(pane).toBeVisible();
 
     const geometry = await pane.evaluate((node) => {
@@ -52,8 +54,10 @@ test.describe("Global collection pane", () => {
     await page.goto("/");
 
     await expect(page.getByRole("main")).toBeVisible();
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
-    await expect(page.getByRole("complementary", { name: "Collections" })).toHaveCount(0);
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("complementary", { name: "Library" })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     const main = await page.getByRole("main").boundingBox();
     const navigation = await page

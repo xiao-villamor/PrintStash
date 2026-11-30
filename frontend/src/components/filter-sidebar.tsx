@@ -95,7 +95,7 @@ type DragPayload =
 
 /** Data every collection drop target in this sidebar registers with dnd-kit. */
 interface CollectionDropData {
-  /** Destination collection, or null for the "All Models" root. */
+  /** Destination collection, or null for the "Library" root. */
   collectionPath: string | null;
   collectionId: number | null;
   name: string;
@@ -138,7 +138,7 @@ function collectionDropTarget(event: DragEndEvent): CollectionDropData | null {
   const data = event.over?.data.current;
   if (data === undefined || !("collectionPath" in data)) return null;
   // SAFETY: `collectionPath` is registered by exactly two `useDroppable` calls
-  // in this file — a collection row and the "All Models" root — and both build
+  // in this file — a collection row and the "Library" root — and both build
   // their `data` with `satisfies CollectionDropData`.
   return data as CollectionDropData;
 }
@@ -152,7 +152,7 @@ const compactTreeDirections = new Map([
   ["d", "ArrowRight"],
 ]);
 
-/** Is the "All Models" group expanded? Open unless this session closed it. */
+/** Is the "Library" group expanded? Open unless this session closed it. */
 function readAllModelsExpanded(): boolean {
   try {
     return sessionStorage.getItem(ALL_EXPANDED_KEY) !== "false";
@@ -570,7 +570,7 @@ function SearchResults({
               locate(entry.collection, event.detail === 0 ? event.currentTarget : undefined)
             }
           >
-            <span className="truncate">{entry.collection_label ?? uiText("All Models")}</span>
+            <span className="truncate">{entry.collection_label ?? uiText("Library")}</span>
           </Button>
         </div>
       ))}
@@ -660,7 +660,7 @@ function CollectionTreeRow({
             <p className="text-3xs text-muted-foreground mb-1.5 leading-snug">
               {hasContent
                 ? uiText(
-                    "Folders cannot be restored. Their models can be restored from Trash to All Models.",
+                    "Folders cannot be restored. Their models can be restored from Trash to the Library root.",
                   )
                 : uiText("This folder cannot be restored.")}
             </p>
@@ -795,7 +795,7 @@ function DroppableAllModels({
   ctx: TreeContext;
 }) {
   useUiLocale();
-  const target = { collectionPath: null, collectionId: null, name: uiText("All Models") };
+  const target = { collectionPath: null, collectionId: null, name: uiText("Library") };
   const canDrop = ctx.dragging !== null && canDropOn(ctx.dragging, target);
   const receiving = ctx.pendingDestinations.has(null);
   const { setNodeRef, isOver } = useDroppable({
@@ -1332,7 +1332,7 @@ export function FilterSidebarContent({
             {!collectionsOnly && (
               <div className="flex items-center justify-between mb-2 pl-2 pr-1">
                 <h3 className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
-                  {t("Collections")}
+                  {t("Library")}
                 </h3>
                 <button
                   onClick={onCreateCollection}
@@ -1359,7 +1359,7 @@ export function FilterSidebarContent({
               <div
                 className="min-w-0 space-y-0.5 pr-2"
                 role={outlinerQ === "" ? "tree" : undefined}
-                aria-label={uiText("Collections")}
+                aria-label={uiText("Library")}
               >
                 <DroppableAllModels
                   selected={selectedCollection === null}
@@ -1790,7 +1790,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
   return (
     <Localized>
       <aside
-        aria-label={props.collectionsOnly ? uiText("Collections") : undefined}
+        aria-label={props.collectionsOnly ? uiText("Library") : undefined}
         style={{ width: sidebarWidth }}
         className={`${props.collectionsOnly ? "collections-sidebar " : ""}${pane ? "" : "bg-sidebar border-r border-border "} flex min-h-0 flex-col shrink-0 hidden md:flex relative`}
       >
@@ -1800,7 +1800,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
             className="flex h-12 w-full shrink-0 items-center justify-between gap-2 pl-4 pr-2"
           >
             <h2 className="shrink-0 whitespace-nowrap font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
-              {uiText("Collections")}
+              {uiText("Library")}
             </h2>
             <div className="flex shrink-0 items-center">
               <Button

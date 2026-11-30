@@ -43,7 +43,7 @@ export function FavoriteSavedViewRow({
   }
   const filters = view.filters;
   const summary = [
-    filters.q || uiText("All Models"),
+    filters.q || uiText("Library"),
     ...(filters.material_type ?? []),
     ...(filters.tag ?? []),
     ...(filters.revision_status ?? []),

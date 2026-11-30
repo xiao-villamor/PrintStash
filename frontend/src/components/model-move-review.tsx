@@ -41,7 +41,7 @@ export function ModelMoveReview({ moves }: { moves: ReturnType<typeof useModelMo
             <p>
               {uiText("library.moveIntent", {
                 name: source.name,
-                destination: destination ?? uiText("All Models"),
+                destination: destination ?? uiText("Library"),
               })}
             </p>
             {review.phase === "review-failed" && (
@@ -52,7 +52,7 @@ export function ModelMoveReview({ moves }: { moves: ReturnType<typeof useModelMo
                 <p>{review.model.name}</p>
                 <p>
                   {uiText("library.moveLocation", {
-                    location: review.model.collection ?? uiText("All Models"),
+                    location: review.model.collection ?? uiText("Library"),
                   })}
                 </p>
                 <div className="flex gap-2">

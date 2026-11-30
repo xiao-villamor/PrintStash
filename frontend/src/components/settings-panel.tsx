@@ -19,7 +19,6 @@ import type { PreviewMode } from "@/types/config";
 
 import { PreviewAppearanceSettings } from "@/components/preview-appearance-settings";
 import { GettingStartedReminder } from "@/components/getting-started-reminder";
-import { ProtectedThumbnail } from "@/components/protected-thumbnail";
 
 import { knownUiText } from "@/lib/locale";
 import { formatNumber, parseApiInstant } from "@/lib/format";
@@ -2550,13 +2549,12 @@ export function SettingsPanel() {
                     },
                   )}
                 />
-                <ProtectedThumbnail
-                  path={item.kind === "model" ? item.thumbnail_url : null}
-                  alt=""
-                  className="flex size-12 items-center justify-center overflow-hidden rounded-md border border-border bg-muted text-muted-foreground"
-                  imageClassName="h-full w-full object-cover"
-                  placeholder={<Boxes className="h-5 w-5" aria-hidden />}
-                />
+                <div
+                  aria-hidden
+                  className="flex size-12 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground"
+                >
+                  <Boxes className="h-5 w-5" />
+                </div>
                 <div className="min-w-0">
                   <p className="settings-list-title break-words">{item.name}</p>
                   <p className="settings-list-meta">
@@ -4430,6 +4428,7 @@ export function SettingsPanel() {
                         </Button>
                         <Button
                           size="sm"
+                          variant="outline"
                           disabled={
                             backupPolicyBusy ||
                             backupConnectionCommand.blocked ||
@@ -4519,7 +4518,7 @@ export function SettingsPanel() {
                         backupConnectionRead.isError ||
                         !backupConnectionRead.data
                       }
-                      className={BTN_PRIMARY}
+                      className={BTN_SECONDARY}
                     >
                       {backupPolicyBusy ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -4721,7 +4720,7 @@ export function SettingsPanel() {
                         preferenceCommand.blocked ||
                         backupPolicy.isPending
                       }
-                      className={BTN_PRIMARY}
+                      className={BTN_SECONDARY}
                     >
                       {backupRetentionBusy ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />

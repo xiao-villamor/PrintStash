@@ -186,7 +186,7 @@ export function BatchToolbar({
               )
             : selectedCollections.length
               ? uiText(
-                  "Folders cannot be restored. Their models can be restored from Trash to All Models.",
+                  "Folders cannot be restored. Their models can be restored from Trash to the Library root.",
                 )
               : uiText("They move to trash and can be restored until purged.")
         }

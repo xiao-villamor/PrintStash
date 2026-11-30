@@ -275,7 +275,9 @@ test.describe("motion and layering", () => {
       await route.fulfill({ json: { readme: "Folder description" } });
     });
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await page
       .getByRole("main")
       .getByRole("button", { name: /maraio/ })
@@ -283,7 +285,9 @@ test.describe("motion and layering", () => {
     await requested.promise;
 
     try {
-      await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+      ).toBeVisible();
     } finally {
       release.resolve();
     }
@@ -314,7 +318,9 @@ test.describe("motion and layering", () => {
       requestAnimationFrame(sample);
     });
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
 
     await page
       .getByRole("main")
@@ -348,7 +354,9 @@ test.describe("motion and layering", () => {
       });
     });
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await page
       .getByRole("main")
       .getByRole("button", { name: /maraio/ })
@@ -369,7 +377,9 @@ test.describe("motion and layering", () => {
       route.fulfill({ status: 500, json: { detail: "unavailable" } }),
     );
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
 
     await page
       .getByRole("main")
@@ -390,7 +400,9 @@ test.describe("motion and layering", () => {
       route.fulfill({ json: { readme: "Folder description" } }),
     );
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await page
       .getByRole("main")
       .getByRole("button", { name: /maraio/ })
@@ -399,7 +411,9 @@ test.describe("motion and layering", () => {
     await expect(image).toBeVisible();
     await expect(image.locator("..")).toHaveAttribute("data-library-thumbnail", "ready");
     await page.goBack();
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await page.evaluate(() => {
       window.revisitedThumbnailOpacities = [];
       new MutationObserver(() => {
@@ -442,7 +456,7 @@ test.describe("motion and layering", () => {
       });
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      await expect(page.getByRole("tree", { name: "Collections", exact: true })).toBeVisible();
+      await expect(page.getByRole("tree", { name: "Library", exact: true })).toBeVisible();
       const motions = await page.evaluate(() => window.panelMotions);
       expect(motions).toHaveLength(reducedMotion === "reduce" ? 0 : 1);
       if (reducedMotion === "no-preference") {
@@ -487,7 +501,7 @@ test.describe("motion and layering", () => {
 
   test("a page that loads with the collections pane open shows it in place", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("tree", { name: "Collections" })).toBeVisible();
+    await expect(page.getByRole("tree", { name: "Library" })).toBeVisible();
     await expect(page.locator("#collections-pane")).not.toHaveClass(/pane-in/);
     expect(
       (await animationStarts(page)).filter((start) => start.target.includes("pane-in")),

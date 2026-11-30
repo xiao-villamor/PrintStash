@@ -29,13 +29,13 @@ export function CollectionBreadcrumbs({
       <button
         type="button"
         onClick={() => onNavigate(null)}
-        aria-label={uiText("All Models")}
-        title={uiText("All Models")}
+        aria-label={uiText("Library")}
+        title={uiText("Library")}
         aria-current={!current ? "page" : undefined}
         className={`inline-flex min-h-6 shrink-0 items-center py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${current ? "text-muted-foreground hover:text-foreground" : "font-medium text-foreground"}`}
       >
         <Folder className="h-4 w-4 @sm/trail:hidden" aria-hidden />
-        <span className="hidden @sm/trail:inline">{uiText("All Models")}</span>
+        <span className="hidden @sm/trail:inline">{uiText("Library")}</span>
       </button>
       {ancestors.length > 0 && (
         <span

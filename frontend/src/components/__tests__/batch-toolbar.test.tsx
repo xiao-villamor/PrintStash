@@ -192,7 +192,7 @@ describe("BatchToolbar", () => {
     await user.click(screen.getByRole("button", { name: /^delete$/i }));
 
     expect(screen.getByRole("dialog")).toHaveTextContent(
-      "Folders cannot be restored. Their models can be restored from Trash to All Models.",
+      "Folders cannot be restored. Their models can be restored from Trash to the Library root.",
     );
   });
 

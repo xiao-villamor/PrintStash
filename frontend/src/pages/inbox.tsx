@@ -38,7 +38,7 @@ import {
 import { inboxApi, useInboxSnapshot, useInboxCommands } from "@/lib/queries/inbox";
 import { timeAgo } from "@/lib/format";
 import { uiText } from "@/lib/locale";
-import { userMessage } from "@/lib/errors";
+import { getErrorMessage, userMessage } from "@/lib/errors";
 import { Link } from "@/lib/link";
 import { useRouter } from "@/lib/navigation";
 import { useI18n } from "@/lib/i18n";
@@ -126,6 +126,20 @@ function ImportList({
                 <h3 className="line-clamp-2 break-words text-sm font-medium leading-5 text-foreground">
                   {title}
                 </h3>
+                {item.state === "failed" && (
+                  <>
+                    {item.error_code && (
+                      <p className="mt-1 text-sm text-destructive">
+                        {getErrorMessage(item.error_code)}
+                      </p>
+                    )}
+                    {item.source_url && (
+                      <p className="mt-1 break-all text-sm text-muted-foreground">
+                        {item.source_url}
+                      </p>
+                    )}
+                  </>
+                )}
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                   <span className="text-muted-foreground">{provider}</span>
                   <span className="inline-flex items-center gap-1">
@@ -152,7 +166,7 @@ function ImportList({
             <div className="flex min-w-0 shrink-0 items-center justify-between gap-3 border-t border-border pt-3 sm:justify-end sm:border-0 sm:pt-0">
               <div className="flex flex-wrap justify-end gap-2">
                 {inboxCanImport(item) && (
-                  <Button size="xs" onClick={() => onImport([item.id])}>
+                  <Button size="xs" variant="outline" onClick={() => onImport([item.id])}>
                     {t("inbox.import")}
                   </Button>
                 )}
@@ -180,7 +194,7 @@ function ImportList({
                 item.completion !== "partial" &&
                 item.results.length <= 1 &&
                 item.resulting_model_id ? (
-                  <Button size="xs" asChild>
+                  <Button size="xs" variant="outline" asChild>
                     <Link href={`/models/${item.resulting_model_id}`}>{t("inbox.openModel")}</Link>
                   </Button>
                 ) : (
@@ -399,7 +413,7 @@ export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDe
             </Button>
             <Button
               size="sm"
-              variant={selectedReady.length > 0 ? "outline" : "default"}
+              variant={activeTab === "queue" && selectedReady.length > 0 ? "outline" : "default"}
               onClick={() => setAddUrlOpen(true)}
             >
               <Link2 className="h-4 w-4" aria-hidden />

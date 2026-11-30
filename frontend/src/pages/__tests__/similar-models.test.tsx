@@ -3,7 +3,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import SimilarModelsPage from "@/pages/similar-models";
-import { aModel } from "@/test-support/factories";
+import { aModel, aVaultConfig } from "@/test-support/factories";
 import {
   aSimilarityCandidate,
   similaritySettings,
@@ -23,7 +23,7 @@ function renderSimilar(options: RenderAppOptions = {}) {
         items: [aSimilarityCandidate()],
         next_cursor: null,
       }),
-      "GET /api/v1/libraries": json([]),
+      "GET /api/v1/config": json(aVaultConfig({ external_libraries_enabled: false })),
       "POST /api/v1/similarity/selection-preview": json({ total: 1, by_class: {} }),
       "GET /api/v1/models": json([aModel({ id: 7, name: "Gear" })]),
       ...options.routes,

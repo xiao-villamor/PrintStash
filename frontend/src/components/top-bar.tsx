@@ -168,7 +168,7 @@ export function TopBar() {
     return () => window.removeEventListener("printstash:library-inspector-state", update);
   }, []);
   // The logo returns to the model browser, restoring the last folder the user
-  // was in rather than always resetting to "All Models", so it reflects the
+  // was in rather than always resetting to "Library", so it reflects the
   // remembered collection at click time.
   const homeHref = useSyncExternalStore(subscribeLastVaultHref, lastVaultHref);
   const modelBackHref = record?.collection
@@ -291,7 +291,7 @@ export function TopBar() {
                 aria-label={uiText("Back")}
                 className="inline-flex min-h-6 shrink-0 items-center text-muted-foreground hover:text-foreground"
               >
-                {uiText("Collections")}
+                {uiText("Library")}
               </LibraryBackLink>
             </>
           )}
@@ -349,6 +349,7 @@ export function TopBar() {
           <Button
             type="button"
             size="sm"
+            variant="outline"
             onClick={openUpload}
             disabled={!canUpload}
             aria-label={uiText("Upload")}

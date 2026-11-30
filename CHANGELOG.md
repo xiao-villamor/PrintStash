@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Keep one primary action on Pending Imports, Backups and the printer queue, align the Library title with other pages, use Library for its browsing controls, show failed import details inline, and skip unavailable Trash thumbnails and disabled external library reads.
+
 - Close the seventh audit pass: the dark sign-in panel follows the theme, disabled primary buttons stay readable, the collections filter has an accessible name, Refresh has its icon on Builds, Backups, Background work and Storage, Pending Imports and Build history use one name in the top bar, "Vault only" becomes "Not on a printer" or "No collection", and the Search header and multipart content line up with the other pages.
 - Align the Trash, Search and multipart headers with every other page, give Refresh and Retry their icon, tie every field error to its control, name the printer and channel fields in their errors, fill the Revision picker like the other pickers, keep disabled buttons readable, demote a "# Title" inside Markdown to a section heading, and give small text buttons a 24px target.
 - Close the third audit pass: Add library source and Edit details explain what is missing instead of a toast or a silent disabled button, Move here says a destination is needed, pricing percentages mark the invalid field, Selection mode has one exit, breadcrumb links are 24px tall, and Search uses the standard page title size.

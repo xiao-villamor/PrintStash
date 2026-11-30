@@ -353,7 +353,7 @@ function CollectionStrip({
           style={rowWidth > 0 ? { maxWidth: rowWidth } : undefined}
         >
           <h2 className="text-xs font-medium text-foreground">
-            {uiText("Collections")} <span className="font-mono font-normal">{total}</span>
+            {uiText("Library")} <span className="font-mono font-normal">{total}</span>
           </h2>
           {/* Always mounted: when every collection fits (e.g. the pane closed)
               it fades out in place instead of popping in and out at rest. */}
@@ -3507,7 +3507,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                   title={
                     unavailableCollection
                       ? uiText("library.collectionUnavailable")
-                      : (selectedName ?? uiText("All Models"))
+                      : (selectedName ?? uiText("Library"))
                   }
                   canEdit={canRenameCollection}
                   open={collectionRename !== null}
@@ -3824,7 +3824,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                 {!loading && visibleCollections.length > 0 && (
                   <section
                     className={`library-subcollections mx-4 sm:mx-6 ${collectionOverview ? "library-subcollections-overview" : ""}`}
-                    aria-label={uiText("Collections")}
+                    aria-label={uiText("Library")}
                   >
                     <CollectionStrip
                       total={visibleCollections.length}
