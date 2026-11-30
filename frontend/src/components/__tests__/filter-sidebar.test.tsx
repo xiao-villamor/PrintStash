@@ -357,7 +357,7 @@ describe("FilterSidebar", () => {
         ],
       });
       await openFolder(user, "Toys");
-      const source = await screen.findByRole("treeitem", { name: "Dragon figure", exact: true });
+      const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
       await dragOnto(source, await folderRow("Library"));
 
       expect(view.onMoveMultipart).toHaveBeenCalledExactlyOnceWith(
