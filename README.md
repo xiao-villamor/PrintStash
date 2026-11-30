@@ -17,7 +17,7 @@ A self-hosted library for your 3D printing workflow. Browse models from local fo
 
 </div>
 
-https://github.com/user-attachments/assets/39876cf8-8745-4298-8772-dff682bf04b4
+https://github.com/user-attachments/assets/62b11a85-ad33-407d-8043-fc969ba361d6
 
 ## Quick Start
 
