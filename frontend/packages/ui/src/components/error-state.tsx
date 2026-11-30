@@ -10,6 +10,7 @@ export interface ErrorStateProps {
   title?: string;
   /** Label of the retry button; the button shows only when `onRetry` is set. */
   retryLabel?: string;
+  primaryRetry?: boolean;
   onRetry?: () => void;
   retrying?: boolean;
   /** Extra actions shown before Retry, e.g. "Back to Library". */
@@ -27,6 +28,7 @@ export function ErrorState({
   message,
   title,
   retryLabel = "Retry",
+  primaryRetry = false,
   onRetry,
   retrying,
   actions,
@@ -62,7 +64,7 @@ export function ErrorState({
       {onRetry && (
         <Button
           type="button"
-          variant="outline"
+          variant={primaryRetry ? "default" : "outline"}
           size={layout === "block" ? "default" : "sm"}
           loading={retrying}
           onClick={onRetry}

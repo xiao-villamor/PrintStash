@@ -24,6 +24,7 @@ export function ReadFailure({
         error && <p className="mt-1 text-pretty text-muted-foreground">{userMessage(error)}</p>
       }
       retryLabel={uiText("Retry")}
+      primaryRetry
       onRetry={onRetry}
       retrying={retrying}
     />

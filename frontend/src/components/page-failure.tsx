@@ -45,6 +45,7 @@ export function PageFailure({
   description,
   onRetry,
   retrying = false,
+  stackActions = false,
   reload = false,
   fullScreen = false,
 }: {
@@ -53,6 +54,7 @@ export function PageFailure({
   description?: string;
   onRetry?: () => void;
   retrying?: boolean;
+  stackActions?: boolean;
   reload?: boolean;
   fullScreen?: boolean;
 }) {
@@ -100,7 +102,9 @@ export function PageFailure({
           <p className="mx-auto mt-4 max-w-md text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
             {description ?? uiText(presentation.descriptionKey)}
           </p>
-          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+          <div
+            className={`mt-8 flex items-center justify-center gap-3 ${stackActions ? "flex-col" : "flex-wrap"}`}
+          >
             {kind === "authentication" && (
               <Button asChild>
                 <a href="/login">{uiText("Sign in")}</a>

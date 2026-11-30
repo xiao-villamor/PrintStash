@@ -64,6 +64,7 @@ export function ModelDetailClientView({
         }
         onRetry={!notFound && !needsAuth ? () => void query.refetch() : undefined}
         retrying={query.isFetching}
+        stackActions={!notFound && !needsAuth}
       />
     );
   }
