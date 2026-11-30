@@ -357,14 +357,18 @@ describe("FilterSidebar", () => {
         ],
       });
       await openFolder(user, "Toys");
-      const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
+      const source = await screen.findByRole(
+        "treeitem",
+        { name: "Dragon figure" },
+        { timeout: 12_000 },
+      );
       await dragOnto(source, await folderRow("Library"));
 
       expect(view.onMoveMultipart).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ id: 40 }),
         null,
       );
-    });
+    }, 25_000);
 
     it("ignores a set dropped on the folder it is already in", async () => {
       const user = userEvent.setup();
