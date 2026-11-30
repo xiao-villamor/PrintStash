@@ -191,7 +191,10 @@ test.describe("Library readiness", () => {
       const released = await page.evaluate(() => performance.now());
       gate.resolve();
       await expect(
-        page.locator('aside [role="treeitem"][title="skadis_kitchen-roll_screw"]'),
+        page.locator("aside").getByRole("treeitem", {
+          name: "skadis_kitchen-roll_screw",
+          exact: true,
+        }),
       ).toBeVisible();
       await expect.poll(() => phases(page, "complete")).toHaveLength(1);
       expect((await phases(page, "complete"))[0]).toBeGreaterThan(released);
@@ -765,13 +768,14 @@ test.describe("Library readiness", () => {
       "data-outliner-collection",
       "parts",
     );
-    await expect(tree.locator('[role="treeitem"][title="Repeated"]')).toHaveAttribute(
-      "data-outliner-entry",
-      "/models/11",
-    );
-    await expect(
-      tree.locator('[role="treeitem"][title="Repeated · Multipart set"]'),
-    ).toHaveAttribute("data-outliner-entry", "/multipart-models/12");
+    const repeated = tree.getByRole("treeitem", { name: "Repeated", exact: true });
+    await expect
+      .poll(() =>
+        repeated.evaluateAll((rows) =>
+          rows.map((row) => row.getAttribute("data-outliner-entry")).sort(),
+        ),
+      )
+      .toEqual(["/models/11", "/multipart-models/12"]);
   });
 
   test("keeps the measurement clock across a document restart", async ({ page }) => {

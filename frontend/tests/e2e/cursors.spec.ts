@@ -43,7 +43,7 @@ async function cursorFixture(page: Page) {
       <button class="cursor-grab">Drag handle</button>
       <button class="cursor-col-resize">Resize handle</button>
       <span class="cursor-action">Custom action</span>
-      <span class="cursor-disabled">Custom disabled action</span>
+      <div class="has-disabled:cursor-disabled"><input type="checkbox" disabled><span>Custom disabled action</span></div>
     `;
     document.body.append(panel);
   });
@@ -208,7 +208,8 @@ test.describe("shared cursor policy", () => {
       // from the production app. Audit every user-facing action here.
       const buttons = page
         .getByRole("button")
-        .and(page.locator(':visible:not([aria-label="Open Tanstack query devtools"])'));
+        .and(page.locator(':visible:not(.sr-only, [aria-label="Open Tanstack query devtools"])'))
+        .or(page.locator('label:visible:has(input[type="file"].sr-only)'));
       await expect(buttons.first()).toBeVisible();
       let checked = 0;
       for (const button of await buttons.elementHandles()) {

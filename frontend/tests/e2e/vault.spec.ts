@@ -196,7 +196,10 @@ test.describe("vault route", () => {
     await expect
       .poll(async () =>
         (await animationStarts(page))
-          .filter((start) => start.name === "card-arrive")
+          .filter(
+            (start) =>
+              start.name === "fade-in" && start.target.split(" ").includes("animate-card-arrive"),
+          )
           .map((start) => start.text),
       )
       .toEqual([expect.stringContaining("Added bracket")]);
