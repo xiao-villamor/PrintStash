@@ -242,10 +242,9 @@ describe("FilterSidebar", () => {
   });
 
   it("keeps the gesture version when an outliner read changes during dragging", async () => {
-    const user = userEvent.setup();
+    sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["parts"]));
     const models = [aOutlinerModel({ id: 1, name: "Original model", edit_version: 7 })];
     const view = renderSidebar({ models });
-    await openFolder(user, "Parts");
     const source = await screen.findByRole("treeitem", { name: "Original model" });
     const destination = await folderRow("Toys");
     // jsdom has no geometry. Give the actual mouse sensor two separated hit regions.
@@ -275,7 +274,7 @@ describe("FilterSidebar", () => {
   });
 
   it("keeps model drag feedback visible until the move settles", async () => {
-    const user = userEvent.setup();
+    sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["parts"]));
     const move = Promise.withResolvers<void>();
     const onMoveModel = vi.fn<NonNullable<FilterSidebarProps["onMoveModel"]>>(() => move.promise);
     renderSidebar({
@@ -286,7 +285,6 @@ describe("FilterSidebar", () => {
       models: [aOutlinerModel({ id: 1, name: "Test model" })],
       onMoveModel,
     });
-    await openFolder(user, "Parts");
     const source = await screen.findByRole("treeitem", { name: "Test model" });
     const destination = await folderRow("Toys");
     const sourceRect = vi
