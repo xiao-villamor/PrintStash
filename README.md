@@ -15,10 +15,6 @@ Import models, save slicer settings, manage prints, and estimate costs in one se
 
 [**Watch the Film**](#launch-film) · [**Get Started**](#quick-start) · [**Documentation**](https://www.printstash.org/en/docs/) · [**Releases**](https://github.com/xiao-villamor/PrintStash/releases) · [**Contributing**](#contributing)
 
-<a href="screenshots/02-model-detail.png">
-  <img src="screenshots/02-model-detail.png" alt="A Model's 3D preview beside its recommended G-code, slicer settings, and printer actions" width="960" />
-</a>
-
 </div>
 
 ## Launch Film
