@@ -349,13 +349,12 @@ describe("FilterSidebar", () => {
     });
 
     it("moves a set dropped on Library to the Vault", async () => {
-      const user = userEvent.setup();
+      sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["parts"]));
       const view = renderSidebar({
         multipartModels: [
           multipartSet({ collection: "parts", collection_id: 1, collection_label: "Parts" }),
         ],
       });
-      await openFolder(user, "Parts");
       const source = await screen.findByRole(
         "treeitem",
         { name: "Dragon figure" },
