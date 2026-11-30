@@ -268,7 +268,7 @@ describe("ModelDetail", () => {
       await user.clear(screen.getByRole("textbox", { name: "Model name" }));
       await user.keyboard("{Enter}");
 
-      expect(screen.getByRole("alert")).toHaveTextContent("Enter a name.");
+      expect(screen.getByText("Enter a name.")).toHaveAttribute("role", "alert");
       expect(screen.getByRole("textbox", { name: "Model name" })).toBeVisible();
       expect(app.requestsWithMethod("PATCH")).toHaveLength(0);
     });

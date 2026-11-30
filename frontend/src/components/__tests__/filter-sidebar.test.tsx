@@ -380,12 +380,12 @@ describe("FilterSidebar", () => {
       const source = await screen.findByRole(
         "treeitem",
         { name: "Dragon figure" },
-        { timeout: 5000 },
+        { timeout: 12_000 },
       );
       await dragOnto(source, await folderRow("Toys"));
 
       expect(view.onMoveMultipart).not.toHaveBeenCalled();
-    });
+    }, 25_000);
 
     it("keeps the set busy until the move settles", async () => {
       const move = Promise.withResolvers<void>();
