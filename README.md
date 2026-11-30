@@ -13,13 +13,17 @@ Import models, save slicer settings, manage prints, and estimate costs in one se
 [![Core: stable](https://img.shields.io/badge/Core-Stable-225b48?style=flat&labelColor=252c36)](#project-status--roadmap)
 [![Integrations: beta](https://img.shields.io/badge/Integrations-Beta-714b27?style=flat&labelColor=252c36)](#printer-compatibility)
 
-[**Get Started**](#quick-start) · [**Documentation**](https://www.printstash.org/en/docs/) · [**Releases**](https://github.com/xiao-villamor/PrintStash/releases) · [**Contributing**](#contributing)
+[**Watch the Film**](#launch-film) · [**Get Started**](#quick-start) · [**Documentation**](https://www.printstash.org/en/docs/) · [**Releases**](https://github.com/xiao-villamor/PrintStash/releases) · [**Contributing**](#contributing)
 
 <a href="screenshots/02-model-detail.png">
   <img src="screenshots/02-model-detail.png" alt="A Model's 3D preview beside its recommended G-code, slicer settings, and printer actions" width="960" />
 </a>
 
 </div>
+
+## Launch Film
+
+A 45-second look at the unified model library, G-code previews, cost estimates, and print queue.
 
 ## Quick Start
 
