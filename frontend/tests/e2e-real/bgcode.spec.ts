@@ -34,19 +34,19 @@ test.describe("BGCODE toolpath", () => {
       await expect(modelCard(page, name)).toBeVisible({ timeout: 5000 });
     }).toPass({ timeout: 60000 });
     await openModelPage(page, name);
-    await page.getByRole("button", { name: "Layers", exact: true }).click();
-    const slider = page.getByRole("slider", { name: "Current layer" });
+    await page.getByRole("button", { name: "G-code", exact: true }).click();
+    const controls = page.getByRole("complementary", { name: "Toolpath controls" });
+    const slider = controls.getByRole("slider", { name: "Current layer" });
     await expect(slider).toBeVisible({ timeout: 30000 });
     // The upstream fixture has exactly 31 printed layers; travel lifts add none.
     expect(Number(await slider.getAttribute("max"))).toBe(30);
     await slider.focus();
     await slider.press("Home");
     await expect(slider).toHaveValue("0");
-    await page.getByRole("button", { name: "Travel", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Travel", exact: true })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await controls.getByRole("tab", { name: "View", exact: true }).click();
+    const travel = controls.getByRole("button", { name: "Travel", exact: true });
+    await travel.click();
+    await expect(travel).toHaveAttribute("aria-pressed", "true");
     await page.screenshot({ path: testInfo.outputPath("bgcode-toolpath.png") });
     const modelId = Number(new URL(page.url()).pathname.split("/").pop());
     const model = await (await page.request.get(`${API}/models/${modelId}`)).json();

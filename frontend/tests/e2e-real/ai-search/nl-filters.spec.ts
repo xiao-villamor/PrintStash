@@ -126,9 +126,10 @@ test.describe("AI Search", () => {
       await page.getByRole("button", { name: "Save preferences" }).click();
       expect((await preferencesSaved).ok()).toBe(true);
       await expect(page.getByRole("dialog")).toHaveCount(0);
-      const input = page.getByRole("searchbox");
-      await input.fill(`${name} never printed`);
-      await input.press("Enter");
+      // The chat-only fixture has no semantic index to enable the AI toggle.
+      // Open the submitted-search route to exercise filter parsing and persistence.
+      const submitted = new URLSearchParams({ q: `${name} never printed`, parse: "1" });
+      await page.goto(`/search?${submitted}`);
       const chip = page.getByRole("button", { name: /^Remove Has print history/ });
       await expect(chip).toBeVisible();
       await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
