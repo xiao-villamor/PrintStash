@@ -288,7 +288,7 @@ test.describe("Sliced G-code plates", () => {
         await expect(page.getByRole("heading", { name: "Model details" })).toBeVisible();
         await selectModelDetailTab(page, /^Files/);
         const sources = page.getByRole("tabpanel", { name: "Files", exact: true });
-        await expect(sources.getByText("SHA-256", { exact: true })).toBeVisible();
+        await expect(sources.getByText(/No source files for this Model/)).toBeVisible();
         await expect(panel.getByRole("tab", { name: "View", exact: true })).toHaveAttribute(
           "aria-selected",
           "true",

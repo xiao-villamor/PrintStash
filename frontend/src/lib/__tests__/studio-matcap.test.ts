@@ -40,15 +40,26 @@ describe("studioShade", () => {
 
 describe("studioMatcap", () => {
   it("writes opaque display colors into a distinct texture for each look and reuses it", () => {
-    const createImageData = vi.fn(
-      (width: number, height: number) =>
-        ({ data: new Uint8ClampedArray(width * height * 4), width, height }) as ImageData,
+    const createImageData = vi.fn<(width: number, height: number) => ImageData>(
+      (width, height) => ({
+        data: new Uint8ClampedArray(width * height * 4),
+        width,
+        height,
+        colorSpace: "srgb",
+      }),
     );
     const putImageData = vi.fn<(image: ImageData, x: number, y: number) => void>();
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      createImageData,
+    const context: Pick<CanvasRenderingContext2D, "createImageData" | "putImageData"> = {
+      createImageData: (size: ImageData | number, height?: number) =>
+        size instanceof Object
+          ? createImageData(size.width, size.height)
+          : createImageData(size, height ?? 0),
       putImageData,
-    } as unknown as CanvasRenderingContext2D);
+    };
+    // SAFETY: studioMatcap only calls createImageData and putImageData on the 2D context.
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      context as CanvasRenderingContext2D,
+    );
 
     const slate = studioMatcap("slate");
     const sand = studioMatcap("sand");
@@ -63,7 +74,7 @@ describe("studioMatcap", () => {
     const [slatePixels, sandPixels] = putImageData.mock.calls.map(([image, x, y]) => {
       expect([x, y]).toEqual([0, 0]);
       const center = (128 * image.width + 128) * 4;
-      return [...image.data.slice(center, center + 4)];
+      return image.data.slice(center, center + 4);
     });
     for (const [pixels, reference] of [
       [slatePixels, THUMBNAIL.slate[0]],

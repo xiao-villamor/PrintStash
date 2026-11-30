@@ -20,7 +20,7 @@ function stubImageDecode(decode: HTMLImageElement["decode"]) {
 describe("printMarkdown", () => {
   it("waits for attached images and prints only the rendered document", async () => {
     const decoded = Promise.withResolvers<void>();
-    const decode = vi.fn(() => decoded.promise);
+    const decode = vi.fn<HTMLImageElement["decode"]>(() => decoded.promise);
     stubImageDecode(decode);
     const print = vi.spyOn(window, "print").mockImplementation(() => {});
     const previousTitle = document.title;
