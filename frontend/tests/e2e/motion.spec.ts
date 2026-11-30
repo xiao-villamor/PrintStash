@@ -245,7 +245,7 @@ test.describe("motion and layering", () => {
       .getByRole("main")
       .getByRole("button", { name: /maraio/ })
       .click();
-    const prompt = page.getByRole("button", { name: /Add a description for this collection/ });
+    const prompt = page.getByRole("button", { name: "Add a description", exact: true });
     await expect(page.getByRole("heading", { name: "Folder model", exact: true })).toBeVisible();
     await expect(prompt).toBeVisible();
     await expect(prompt).toBeEnabled();

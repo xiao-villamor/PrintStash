@@ -678,99 +678,86 @@ test.describe("model detail route", () => {
   }
 
   test("anchors the title editor without shifting header actions at 1080p", async ({ page }) => {
-    await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto("/models/1");
     const title = page.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true });
-    const tags = page.getByRole("button", { name: "Edit tags for skadis_kitchen-roll_screw" });
     const favorite = page.getByRole("button", {
       name: "Add skadis_kitchen-roll_screw to favorites",
       exact: true,
     });
-    const actions = page.getByRole("button", { name: "Share", exact: true });
-    await expect(tags).toBeVisible();
+    const actions = page.getByRole("button", { name: "More model actions", exact: true });
+    const header = actions.locator("xpath=ancestor::header");
+    const controls = [
+      header.getByRole("button", { name: "Edit details", exact: true }),
+      favorite,
+      actions,
+    ];
+    await expect(title).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    const header = title.locator("xpath=ancestor::header");
     const originalHeader = await header.boundingBox();
-    const originalActions = await Promise.all(
-      [tags, favorite, actions].map((item) => item.boundingBox()),
-    );
+    const originalActions = await Promise.all(controls.map((item) => item.boundingBox()));
+    const titleBox = await title.boundingBox();
 
     await page.getByRole("button", { name: "Rename skadis_kitchen-roll_screw" }).click();
-    const editor = page.getByRole("dialog", {
-      name: "Rename skadis_kitchen-roll_screw",
-      exact: true,
-    });
-    await expect(editor.getByRole("textbox", { name: "Model name", exact: true })).toBeFocused();
-    await expect(title).toBeVisible();
-    await expect(editor).not.toHaveAttribute("aria-modal", "true");
+    const input = header.getByRole("textbox", { name: "Model name", exact: true });
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("skadis_kitchen-roll_screw");
     await expect(page.getByPlaceholder("Optional description")).toHaveCount(0);
-    const titleBox = await title.boundingBox();
-    const editorBox = await editor.boundingBox();
+    const inputBox = await input.boundingBox();
     expect(titleBox).not.toBeNull();
-    expect(editorBox).not.toBeNull();
-    expect(editorBox!.y).toBeGreaterThanOrEqual(titleBox!.y + titleBox!.height);
-    expect(editorBox!.y - titleBox!.y - titleBox!.height).toBeLessThanOrEqual(32);
-    expect(Math.abs(editorBox!.x - titleBox!.x)).toBeLessThanOrEqual(1);
-    expect(editorBox!.width).toBeLessThan(480);
-    expect(editorBox!.height).toBeLessThan(200);
+    expect(inputBox).not.toBeNull();
+    const textInset = await input.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+    });
+    expect(Math.abs(inputBox!.x + textInset - titleBox!.x)).toBeLessThanOrEqual(1);
+    expect(inputBox!.y).toBeLessThan(titleBox!.y + titleBox!.height);
+    expect(inputBox!.y + inputBox!.height).toBeGreaterThan(titleBox!.y);
     expect(await header.boundingBox()).toEqual(originalHeader);
-    for (const [index, action] of [tags, favorite, actions].entries()) {
+    for (const [index, action] of controls.entries()) {
       await expect(action).toBeVisible();
       await expect(action).toBeEnabled();
       expect(await action.boundingBox()).toEqual(originalActions[index]);
     }
 
-    // An ordinary header action remains usable while the title editor is open.
     await actions.click();
-    await expect(editor).toHaveCount(0);
+    await expect(input).toHaveCount(0);
+    await page.getByRole("menuitem", { name: "Share", exact: true }).click();
     await expect(
       page.getByRole("dialog", { name: "Share skadis_kitchen-roll_screw", exact: true }),
     ).toBeVisible();
   });
 
-  test("keeps missing-name feedback inside the compact title editor", async ({ page }) => {
-    await page.setViewportSize({ width: 1920, height: 1080 });
+  test("keeps missing-name feedback inside the in-place title editor", async ({ page }) => {
     await page.goto("/models/1");
     const title = page.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true });
-    await page.evaluate(() => document.fonts.ready);
-    const originalHeader = await title.locator("xpath=ancestor::header").boundingBox();
+    const header = page
+      .getByRole("button", { name: "More model actions", exact: true })
+      .locator("xpath=ancestor::header");
     await title.dblclick();
-    const editor = page.getByRole("dialog", {
-      name: "Rename skadis_kitchen-roll_screw",
-      exact: true,
-    });
-    await editor.getByRole("textbox", { name: "Model name", exact: true }).fill("");
-    await expect(editor.getByRole("alert")).toContainText("Model name is required.");
-    await expect(editor.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
-    await expect(editor.getByRole("button", { name: "Cancel", exact: true })).toBeEnabled();
-    expect(await title.locator("xpath=ancestor::header").boundingBox()).toEqual(originalHeader);
+    const input = header.getByRole("textbox", { name: "Model name", exact: true });
+    await input.fill("");
+    await input.press("Enter");
+    await expect(header.getByRole("alert")).toHaveText("Enter a name.");
+    await expect(input).toHaveAttribute("aria-invalid", "true");
+    await expect(input).toBeFocused();
+    await input.press("Escape");
+    await expect(title).toBeVisible();
   });
 
   for (const width of [320, 390]) {
-    test(`keeps the compact title editor inside a ${width}px viewport`, async ({ page }) => {
+    test(`keeps the in-place title editor inside a ${width}px viewport`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/models/1");
       const rename = page.getByRole("button", { name: "Rename skadis_kitchen-roll_screw" });
       await rename.click();
-      const editor = page.getByRole("dialog", {
-        name: "Rename skadis_kitchen-roll_screw",
-        exact: true,
-      });
-      const name = editor.getByRole("textbox", { name: "Model name", exact: true });
-      await name.fill("A long model title that still needs reachable editing controls");
+      const input = page.getByRole("textbox", { name: "Model name", exact: true });
+      await input.fill("A long model title that still needs reachable editing controls");
       await page.evaluate(() => document.fonts.ready);
-      for (const control of [
-        editor,
-        name,
-        editor.getByRole("button", { name: "Cancel", exact: true }),
-        editor.getByRole("button", { name: "Save", exact: true }),
-      ]) {
-        await expect(control).toBeInViewport();
-        const bounds = await control.boundingBox();
-        expect(bounds).not.toBeNull();
-        expect(bounds!.x).toBeGreaterThanOrEqual(0);
-        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
-      }
+      await expect(input).toBeInViewport();
+      const bounds = await input.boundingBox();
+      expect(bounds).not.toBeNull();
+      expect(bounds!.x).toBeGreaterThanOrEqual(0);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
       await expect(
         page.getByRole("button", {
           name: "Add skadis_kitchen-roll_screw to favorites",
@@ -780,8 +767,8 @@ test.describe("model detail route", () => {
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true);
-      await name.press("Escape");
-      await expect(editor).toHaveCount(0);
+      await input.press("Escape");
+      await expect(input).toHaveCount(0);
       await expect(rename).toBeFocused();
       await expect(
         page.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true }),
@@ -851,7 +838,9 @@ test.describe("model detail route", () => {
 
     await page.getByRole("button", { name: "Retry", exact: true }).click();
 
-    await expect(page.getByRole("button", { name: "Share", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "More model actions", exact: true }),
+    ).toBeVisible();
     await expect(page.getByText("Couldn’t load this model")).toHaveCount(0);
     await expect(page).toHaveURL((url) => url.pathname === "/models/1");
   });
@@ -1169,8 +1158,9 @@ test.describe("model detail route", () => {
     await expect(panel.getByRole("button", { name: "Screenshot", exact: true })).toBeEnabled();
     await expect(panel.getByRole("button", { name: "Isometric", exact: true })).toBeVisible();
     await expect(panel.getByText("10×20×30 mm", { exact: true })).toBeVisible();
-    await panel.getByRole("button", { name: "Layers", exact: true }).click();
-    await expect(panel.getByRole("button", { name: "Isometric", exact: true })).toHaveCount(0);
+    const toolpath = panel.getByRole("button", { name: "G-code", exact: true });
+    await toolpath.click();
+    await expect(toolpath).toHaveAttribute("aria-pressed", "true");
     await expect(panel.getByText("10×20×30 mm", { exact: true })).toHaveCount(0);
     await panel.getByRole("button", { name: "3D model", exact: true }).click();
     await expect(panel.getByRole("button", { name: "Screenshot", exact: true })).toBeEnabled();
@@ -1737,8 +1727,8 @@ test.describe("model detail route", () => {
     const initialHeight = (await preview.boundingBox())!.height;
     await overview.press("ArrowRight");
     await expect(files).toBeFocused();
-    await page.getByText("File details", { exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Whole source geometry" })).toBeVisible();
+    const sources = page.getByRole("tabpanel", { name: "Files", exact: true });
+    await expect(sources.getByText("SHA-256", { exact: true })).toBeVisible();
     await expect.poll(async () => (await preview.boundingBox())!.height).toBeCloseTo(initialHeight);
     await overview.click();
     await expect(page.getByRole("heading", { name: "Model details" })).toBeVisible();
@@ -1808,7 +1798,13 @@ test.describe("model detail route", () => {
     await page.goto("/models/1");
     const inspector = page.getByTestId("model-detail-sidebar");
     const navigation = inspector.locator(".model-detail-tabs");
-    await expect(navigation.getByRole("tab")).toHaveCount(4);
+    await expect(navigation.getByRole("tab")).toHaveText([
+      "Overview",
+      /^Files\b/,
+      "Documentation",
+      /^Print\b/,
+      /^Activity\b/,
+    ]);
     expect(
       await navigation.evaluate((element) => element.scrollWidth === element.clientWidth),
     ).toBe(true);

@@ -353,7 +353,7 @@ class TestDeepSuite:
         rows = job["strategy"]["matrix"]["include"]
         main = [row for row in rows if row["suite"] == "main"]
         assert main == [
-            dict(suite="main", shard=index, shards=4) for index in range(1, 5)
+            dict(suite="main", shard=index, shards=6) for index in range(1, 7)
         ]
         assert [row for row in rows if row["suite"] != "main"] == [
             dict(suite=suite, shard=1, shards=1)

@@ -285,12 +285,10 @@ test.describe("settings", () => {
     const history = page.getByRole("region", { name: "Storage over time" });
     await expect(breakdown).toHaveCSS("padding-inline-end", "24px");
     await expect(history).toHaveCSS("padding-inline-start", "24px");
-    const details = page.getByRole("button", { name: "Measurement details" });
-    await expect(details).toHaveAttribute("aria-expanded", "false");
-    await details.click();
-    await expect(page.getByRole("heading", { name: "Files by type" })).toBeVisible();
-    await details.click();
-    await expect(page.getByRole("heading", { name: "Files by type" })).toBeHidden();
+    const details = page.getByRole("region", { name: "Measurement details", exact: true });
+    await expect(
+      details.getByRole("heading", { name: "Files by type", exact: true }),
+    ).toBeVisible();
   });
 
   test("renders the responsive storage settings workflow", async ({ page }, testInfo) => {
@@ -770,7 +768,7 @@ test.describe("settings", () => {
         path: testInfo.outputPath(`maintenance-${width}.png`),
         fullPage: true,
       });
-      await form.getByRole("checkbox", { name: "Run automatically" }).click();
+      await form.getByRole("switch", { name: "Quick check Run automatically" }).click();
       await expect(form.getByLabel("Frequency")).toBeVisible();
       await expect(form.getByLabel("Day of week")).toBeVisible();
       await expect(form.getByLabel("Time zone")).toBeVisible();
@@ -778,7 +776,7 @@ test.describe("settings", () => {
       await form.screenshot({ path: testInfo.outputPath(`maintenance-schedule-${width}.png`) });
       await expect(form.getByLabel("Start delay maximum (seconds)")).toBeVisible();
       await form.screenshot({ path: testInfo.outputPath(`maintenance-advanced-${width}.png`) });
-      await full.getByRole("checkbox", { name: "Run automatically" }).click();
+      await full.getByRole("switch", { name: "Full check Run automatically" }).click();
       await expect(full.getByLabel("Frequency")).toBeVisible();
       await expect(full.getByText(/Full audits read all owned data/)).toBeVisible();
       await full.screenshot({ path: testInfo.outputPath(`maintenance-full-${width}.png`) });
@@ -993,9 +991,16 @@ test.describe("settings", () => {
     await expect(page.getByText("It will only be shown once.")).toBeVisible();
     await expect(page.getByText(keyName)).toBeVisible();
 
-    // Revoke it.
-    await page.getByRole("button", { name: "Revoke API key", exact: true }).click();
-    await expect(page.getByText(keyName)).toHaveCount(0);
+    await page.getByRole("button", { name: "Dismiss this secret", exact: true }).click();
+    const key = page.getByRole("group", { name: `API key: ${keyName}`, exact: true });
+    await key.getByRole("button", { name: "Revoke API key", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Revoke this API key?", exact: true })
+      .getByRole("button", { name: "Revoke API key", exact: true })
+      .click();
+    await expect(key).toHaveCount(0);
+    await page.reload();
+    await expect(key).toHaveCount(0);
   });
 
   test("edits a metric from its sample value on the model card", async ({ page }, testInfo) => {
@@ -1618,7 +1623,7 @@ test.describe("settings", () => {
     // The exact navigation path carried by storage notification payloads.
     await page.goto("/settings?section=maintenance");
     const form = page.getByRole("form", { name: "Quick check schedule" });
-    const enabled = form.getByRole("checkbox", { name: "Run automatically" });
+    const enabled = form.getByRole("switch", { name: "Quick check Run automatically" });
     await expect(form).toBeVisible({ timeout: 45_000 });
     if ((await enabled.getAttribute("aria-checked")) !== "true") await enabled.click();
     await form.getByLabel("Frequency").selectOption("monthly");
@@ -1640,10 +1645,9 @@ test.describe("settings", () => {
       timeout: 45_000,
     });
     expect(policyStatuses.at(-1), "audit policy API response after reload").toBe(200);
-    await expect(form.getByRole("checkbox", { name: "Run automatically" })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
+    await expect(
+      form.getByRole("switch", { name: "Quick check Run automatically" }),
+    ).toHaveAttribute("aria-checked", "true");
     await expect(form.getByRole("switch", { name: "Paused" })).toHaveAttribute(
       "aria-checked",
       "true",

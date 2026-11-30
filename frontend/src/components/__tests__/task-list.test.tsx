@@ -3,7 +3,7 @@
  * It translates controlled task state, recovery copy, and message descriptors while
  * preserving filenames and other user-owned values exactly as they were supplied.
  */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TestRouter } from "@/test-support/router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +11,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TaskList } from "@/components/task-list";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { setLocale, uiMessage } from "@/lib/locale";
-import type { TaskItem } from "@/lib/task-center";
+import { clearCompletedTasks, createTask, listTasks, type TaskItem } from "@/lib/task-center";
+import { json, renderApp, type RouteTable } from "@/test-support/render";
 
 function task(overrides: Partial<TaskItem> = {}): TaskItem {
   return {
@@ -379,6 +380,67 @@ describe("policy-cancelled Tasks", () => {
     expect(screen.queryByText("Completed")).toBeNull();
     expect(screen.queryByText("Failed")).toBeNull();
     expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+});
+
+describe("interrupted upload controls", () => {
+  const sessionId = "resumable-test-upload";
+  const uploadPath = `/api/v1/artifact-uploads/${sessionId}`;
+
+  function renderInterruptedUpload(routes: RouteTable) {
+    const id = createTask({
+      title: "Upload bracket.stl",
+      status: "failed",
+      uploadPaused: true,
+      uploadSessionId: sessionId,
+      retryable: true,
+    });
+    const savedTask = () => listTasks().find((item) => item.id === id);
+    const initial = savedTask();
+    if (!initial) throw new Error("Missing interrupted upload task");
+    const view = renderApp(<TaskList tasks={[initial]} onClear={clearCompletedTasks} />, {
+      routes,
+    });
+    return { savedTask, view };
+  }
+
+  afterEach(clearCompletedTasks);
+
+  it("clears the resumable session after cancellation succeeds", async () => {
+    const user = userEvent.setup();
+    const { savedTask, view } = renderInterruptedUpload({
+      [`DELETE ${uploadPath}`]: json({ id: sessionId, state: "aborted" }),
+    });
+    await user.click(screen.getByRole("button", { name: "Cancel upload" }));
+
+    await waitFor(() => {
+      expect(savedTask()).toMatchObject({
+        status: "failed",
+        retryable: false,
+        uploadPaused: false,
+      });
+      expect(savedTask()?.uploadSessionId).toBeUndefined();
+    });
+    expect(view.requestsWithMethod("DELETE")).toEqual([
+      { method: "DELETE", url: uploadPath, body: "" },
+    ]);
+  });
+
+  it("keeps the session recoverable when cancellation fails", async () => {
+    const user = userEvent.setup();
+    const { savedTask } = renderInterruptedUpload({
+      [`DELETE ${uploadPath}`]: json({ detail: "temporarily_unavailable" }, 503),
+    });
+    await user.click(screen.getByRole("button", { name: "Cancel upload" }));
+
+    await waitFor(() =>
+      expect(savedTask()).toMatchObject({
+        status: "failed",
+        detail: "temporarily_unavailable",
+        retryable: true,
+        uploadSessionId: sessionId,
+      }),
+    );
   });
 });
 

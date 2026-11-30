@@ -20,7 +20,7 @@ test.describe("localization", () => {
     await expect(page.getByRole("button", { name: "Appearance", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
 
-    await page.getByRole("button", { name: /^Language:/ }).click();
+    await page.getByRole("button", { name: "My workspace", exact: true }).click();
     await page.getByRole("menuitemradio", { name: "Español" }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "es");
     await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
@@ -28,13 +28,17 @@ test.describe("localization", () => {
     await expect(page.getByRole("button", { name: "Resumen" })).toBeVisible();
 
     // The profile menu's navigation links translate too.
-    await page
-      .locator(
-        'header button[data-menu-trigger][aria-haspopup="menu"]:not([aria-label^="Idioma:"]):not([aria-label^="Language:"])',
-      )
-      .click();
-    await expect(page.getByRole("menuitem", { name: "Impresoras" })).toBeVisible();
-    await expect(page.getByRole("menuitem", { name: "Ajustes" })).toBeVisible();
+    const workspace = page.getByRole("button", { name: "Mi espacio de trabajo", exact: true });
+    const menu = page.getByRole("menu").filter({
+      has: page.getByRole("menuitemradio", { name: "Español", exact: true }),
+    });
+    if (!(await menu.isVisible())) await workspace.click();
+    await expect(
+      page
+        .getByRole("navigation", { name: "Navegación" })
+        .getByRole("link", { name: "Impresoras" }),
+    ).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Ajustes" })).toBeVisible();
     await page.keyboard.press("Escape");
 
     await page.reload();
@@ -43,7 +47,7 @@ test.describe("localization", () => {
 
     // Restore English so specs that assert on English copy later in this worker
     // aren't affected.
-    await page.getByRole("button", { name: /^Idioma:/ }).click();
+    await workspace.click();
     await page.getByRole("menuitemradio", { name: "English" }).click();
     await expect(page.getByRole("button", { name: "Appearance", exact: true })).toBeVisible();
   });

@@ -1,11 +1,11 @@
 /** The config gutter counts the textarea's logical lines and follows the selected file's scroll offset. */
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PrinterConfigEditor } from "../config-editor";
-import { json, renderApp } from "@/test-support/render";
+import { json, renderApp, type RouteTable } from "@/test-support/render";
 
 const longFile = "includes/disposable.cfg";
 const shortFile = "printer.cfg";
@@ -13,8 +13,8 @@ const contents = Array.from({ length: 80 }, (_, index) => `# Source line ${index
   "",
 );
 
-function renderConfigEditor() {
-  renderApp(<PrinterConfigEditor printerId={4} />, {
+function renderConfigEditor(routes: RouteTable = {}) {
+  return renderApp(<PrinterConfigEditor printerId={4} />, {
     routePath: "/printers/:id",
     at: `/printers/4?tab=config&${new URLSearchParams({ file: longFile })}`,
     routes: {
@@ -35,6 +35,7 @@ function renderConfigEditor() {
           writable: true,
         });
       },
+      ...routes,
     },
   });
 }
@@ -90,5 +91,63 @@ describe("PrinterConfigEditor", () => {
     expect(next.scrollTop).toBe(0);
     expect(lineNumbers(next).style.transform).toBe("");
     expect(lineNumbers(next).textContent).toBe("1");
+  });
+
+  it("uses the reviewed revision when retrying a conflicted draft", async () => {
+    const user = userEvent.setup();
+    const original = {
+      path: longFile,
+      content: "[printer]\n",
+      revision: "original",
+      writable: true,
+    };
+    const current = { ...original, content: "[printer]\n# Printer edit\n", revision: "current" };
+    const draft = "[printer]\n# Browser edit\n";
+    let remote = original;
+    const editor = renderConfigEditor({
+      "GET /api/v1/printers/4/config/file?": () => json(remote),
+      "PUT /api/v1/printers/4/config/file?": (_url, init) => {
+        const request: { content: string; base_revision: string } = JSON.parse(String(init?.body));
+        if (request.base_revision !== remote.revision)
+          return json({ detail: "printer_config_conflict" }, 409);
+        remote = { ...remote, content: request.content, revision: "saved" };
+        return json(remote);
+      },
+    });
+    const input = await screen.findByRole("textbox", { name: /disposable\.cfg/ });
+    fireEvent.change(input, { target: { value: draft } });
+    remote = current;
+    const save = screen.getByRole("button", { name: "Save file" });
+    await user.click(save);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This file changed on the printer. Review the current file before saving.",
+    );
+    expect(save).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Review printer file" }));
+    expect(await screen.findByText("# Printer edit", { exact: false })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Keep draft against current revision" }));
+    expect(input).toHaveValue(draft);
+    await user.click(save);
+
+    expect(await screen.findByText("Saved to the printer")).toBeVisible();
+    expect(editor.requestsWithMethod("PUT").map(({ body }) => JSON.parse(body))).toEqual([
+      { content: draft, base_revision: "original" },
+      { content: draft, base_revision: "current" },
+    ]);
+  });
+
+  it("keeps the unsaved draft when cancelling a file switch", async () => {
+    const user = userEvent.setup();
+    const editor = renderConfigEditor();
+    const input = await screen.findByRole("textbox", { name: /disposable\.cfg/ });
+    fireEvent.change(input, { target: { value: "# Local draft" } });
+    await user.click(screen.getByRole("button", { name: shortFile }));
+    const confirm = await screen.findByRole("dialog", { name: "Discard unsaved edits?" });
+    await user.click(within(confirm).getByRole("button", { name: /^Cancel$/ }));
+
+    expect(input).toHaveValue("# Local draft");
+    expect(screen.getByRole("status")).toHaveTextContent("Unsaved edits");
+    expect(editor.requestsWithMethod("PUT")).toHaveLength(0);
   });
 });

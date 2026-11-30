@@ -485,16 +485,22 @@ jobs:
         include:
           - suite: main
             shard: 1
-            shards: 4
+            shards: 6
           - suite: main
             shard: 2
-            shards: 4
+            shards: 6
           - suite: main
             shard: 3
-            shards: 4
+            shards: 6
           - suite: main
             shard: 4
-            shards: 4
+            shards: 6
+          - suite: main
+            shard: 5
+            shards: 6
+          - suite: main
+            shard: 6
+            shards: 6
           - suite: onboarding
             shard: 1
             shards: 1
