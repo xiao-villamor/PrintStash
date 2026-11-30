@@ -37,30 +37,31 @@ def publication(make_model, make_file):
     return f"/api/v1/files/{file.id}/archive-images", photo
 
 
-def test_serves_the_original_image(client, auth_headers, publication):
-    route, photo = publication
-    response = client.get(f"{route}/0", headers=auth_headers)
+class TestArchiveImage:
+    def test_serves_the_original_image(self, client, auth_headers, publication):
+        route, photo = publication
+        response = client.get(f"{route}/0", headers=auth_headers)
 
-    assert response.status_code == 200
-    assert response.headers["content-type"] == "image/png"
-    assert response.content == photo
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/png"
+        assert response.content == photo
 
+    def test_frames_an_embedded_photo_as_webp(self, client, auth_headers, publication):
+        route, _ = publication
+        response = client.get(f"{route}/0?framing=photo", headers=auth_headers)
 
-def test_frames_an_embedded_photo_as_webp(client, auth_headers, publication):
-    route, _ = publication
-    response = client.get(f"{route}/0?framing=photo", headers=auth_headers)
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/webp"
+        with Image.open(BytesIO(response.content)) as output:
+            assert output.size == (8, 8)
 
-    assert response.status_code == 200
-    assert response.headers["content-type"] == "image/webp"
-    with Image.open(BytesIO(response.content)) as output:
-        assert output.size == (8, 8)
+    def test_refuses_an_unpublished_image_index(
+        self, client, auth_headers, publication
+    ):
+        route, _ = publication
+        response = client.get(f"{route}/1", headers=auth_headers)
 
-
-def test_refuses_an_unpublished_image_index(client, auth_headers, publication):
-    route, _ = publication
-    response = client.get(f"{route}/1", headers=auth_headers)
-
-    assert (response.status_code, response.json()["detail"]) == (
-        404,
-        "archive_image_not_found",
-    )
+        assert (response.status_code, response.json()["detail"]) == (
+            404,
+            "archive_image_not_found",
+        )
