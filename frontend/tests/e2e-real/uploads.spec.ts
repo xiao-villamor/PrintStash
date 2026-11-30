@@ -8,11 +8,13 @@
  * a queue that reports success while a render is still missing.
  */
 import { test, expect } from "./helpers";
+import { selectModelDetailTab } from "../model-detail-navigation";
 import {
   openModelPage,
   bgcodeFor,
   createCollectionViaVault,
   modelCard,
+  selectUploadCollection,
   stlFor,
   uploadModel,
 } from "./util";
@@ -275,6 +277,7 @@ test.describe("uploads", () => {
     await openModelPage(page, name);
     await expect(page.getByRole("heading", { name })).toBeVisible();
     await expect(page.getByText("PETG", { exact: true }).first()).toBeVisible();
+    await selectModelDetailTab(page, "Print settings");
     await expect(page.getByText(/PrusaSlicer/).first()).toBeVisible();
   });
 
@@ -295,21 +298,20 @@ test.describe("uploads", () => {
     await page.getByRole("button", { name: "Upload", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Upload model" });
     await dialog.getByRole("tab", { name: "Bulk", exact: true }).click();
-    await dialog
-      .locator(
-        'input[type="file"][accept=".stl,.3mf,.obj,.glb,.gltf,.ply,.3dm,.fbx,.step,.stp,.dxf,.ctb,.goo"]',
-      )
-      .setInputFiles(
-        names.map((name, index) => ({
-          name: `${name}.stl`,
-          mimeType: "model/stl",
-          buffer: Buffer.from(
-            `solid ${name}\nfacet normal 0 0 1\nouter loop\nvertex 0 0 ${index}\nvertex 1 0 ${index}\nvertex 0 1 ${index}\nendloop\nendfacet\nendsolid ${name}\n`,
-          ),
-        })),
-      );
-    await dialog.getByRole("button", { name: "None" }).click();
-    await dialog.getByRole("option", { name: new RegExp(collection) }).click();
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      dialog.getByRole("button", { name: "Choose files", exact: true }).click(),
+    ]);
+    await chooser.setFiles(
+      names.map((name, index) => ({
+        name: `${name}.stl`,
+        mimeType: "model/stl",
+        buffer: Buffer.from(
+          `solid ${name}\nfacet normal 0 0 1\nouter loop\nvertex 0 0 ${index}\nvertex 1 0 ${index}\nvertex 0 1 ${index}\nendloop\nendfacet\nendsolid ${name}\n`,
+        ),
+      })),
+    );
+    await selectUploadCollection(page, dialog, collection);
     await dialog.getByRole("button", { name: "Upload 3 models" }).click();
 
     // Bulk owns a browser-local File queue until every item has been submitted.

@@ -1,5 +1,6 @@
 /** Captures recover original bytes, expose their profiles and keep geometry evidence advisory. */
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { test, expect } from "./helpers";
 import { collapseNavigationSidebar, stlFor } from "./util";
 import { captureSequentialFiles } from "../../../browser-extension/sequential-capture";
@@ -143,23 +144,26 @@ test.describe("inbox-capture", () => {
     expect(result.state).toBe("completed");
     expect(result.results.map((r: { state: string }) => r.state)).toEqual(["imported", "imported"]);
     await page.goto(`/models/${result.results[0].model_id}`);
-    await page.setViewportSize({ width: 1265, height: 1000 });
-    await page.getByRole("tab", { name: "Source info", exact: true }).click();
-    const geometry = page.getByRole("region", { name: "Geometry checks" });
-    await expect(geometry).toBeVisible();
-    await expect(geometry.getByText(/Advisory geometry evidence only/)).toBeVisible();
-    await page.getByRole("tab", { name: "Overview", exact: true }).click();
-    await expect(geometry).toBeHidden();
-    const profiles = page.getByRole("region", { name: "Profiles from this publication" });
-    await expect(profiles.getByText("Provider estimate", { exact: true })).toHaveCount(2);
-    const sibling = result.results[1];
-    await profiles
-      .getByRole("link", { name: `Open profile file: ${candidates[1].filename}` })
-      .click();
-    await expect(page).toHaveURL(
-      new RegExp(`/models/${sibling.model_id}\\?tab=files&artifact=${sibling.file_id}`),
-    );
-    await expect(page.locator(`#artifact-${sibling.file_id}`)).toBeVisible();
+    const inspector = page.getByTestId("model-detail-sidebar");
+    const advisory = inspector.getByText(/Advisory geometry evidence only/);
+    await expect(advisory).toBeHidden();
+    await inspector.getByRole("tab", { name: /^Files\b/ }).click();
+    const files = inspector.getByRole("tabpanel", { name: /^Files\b/ });
+    await expect(files.getByText("Geometry checks", { exact: true })).toBeVisible();
+    await expect(advisory).toBeVisible();
+    const profiles = files.getByRole("region", { name: "Profiles from this publication" });
+    await expect(profiles.getByText("Estimate from Printables", { exact: true })).toHaveCount(2);
+    const sibling = candidates[1];
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      profiles
+        .getByText(sibling.profile.name, { exact: true })
+        .locator("..")
+        .getByRole("button", { name: "Download", exact: true })
+        .click(),
+    ]);
+    expect(download.suggestedFilename()).toBe(sibling.filename);
+    expect(await readFile((await download.path())!, "utf8")).toBe(stlFor(sibling.filename));
     // Revocation also denies the importer-specific read capabilities.
     if (!device.device) throw new Error("Pairing did not return its device");
     expect(

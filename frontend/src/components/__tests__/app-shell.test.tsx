@@ -23,7 +23,7 @@ import "@testing-library/jest-dom/vitest";
 import { StrictMode } from "react";
 import { createTask, listTasks, resetTasksForNewSetup } from "@/lib/task-center";
 import { storeLogin } from "@/lib/auth-store";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { useLocation } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -138,19 +138,21 @@ describe("AppShell", () => {
     });
     renderShell({ routes: { "GET /api/v1/jobs/review-toast": json(job) } });
     await screen.findByText("at /");
-    toast.error("Keep this unrelated message.");
-    window.dispatchEvent(new CustomEvent("printstash:import-job-terminal", { detail: job }));
+    act(() => {
+      toast.error("Keep this unrelated message.");
+      window.dispatchEvent(new CustomEvent("printstash:import-job-terminal", { detail: job }));
+    });
     // AppShell and renderApp each mount the real Toaster; both receive the notice.
     expect(
       (await screen.findAllByRole("button", { name: "Choose ZIP files" })).length,
     ).toBeGreaterThan(0);
-    requestArchiveReview(job.job_id);
+    act(() => requestArchiveReview(job.job_id));
     await waitFor(() =>
       expect(screen.queryAllByRole("button", { name: "Choose ZIP files" })).toHaveLength(0),
     );
     for (const notice of screen.getAllByText("Keep this unrelated message."))
       expect(notice).toBeVisible();
-    expect(await screen.findByRole("dialog")).toBeVisible();
+    expect(await screen.findByRole("dialog", { name: "Choose ZIP files" })).toBeVisible();
   });
 
   it("notifies the user when ZIP preparation fails", async () => {

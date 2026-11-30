@@ -271,7 +271,7 @@ test.describe("Model attachments", () => {
 
     await reader.getByRole("button", { name: "Close", exact: true }).click();
     await expect(reader).toBeHidden();
-    await pane.getByRole("button", { name: "Delete document" }).first().click();
+    await pane.getByRole("button", { name: "Delete build", exact: true }).click();
     const confirmation = page.getByRole("dialog", { name: "Delete document?" });
     await expect(confirmation.getByText(/"build" will be moved to trash/)).toBeVisible();
     await confirmation.getByRole("button", { name: "Delete", exact: true }).click();

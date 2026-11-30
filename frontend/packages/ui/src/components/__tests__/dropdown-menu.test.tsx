@@ -1139,6 +1139,36 @@ describe("DropdownMenu viewport placement", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it.each(["pointerUp", "pointerCancel"] as const)(
+    "keeps the pressed target in place until %s",
+    (release) => {
+      panelGeometry(180, 400);
+      openMenu(
+        <DropdownMenu portal open onOpenChange={() => {}} trigger={TRIGGER}>
+          <MenuItems />
+        </DropdownMenu>,
+      );
+      const menu = screen.getByRole("menu");
+      expect(menu).toHaveStyle({ top: "212px" });
+      fireEvent.pointerDown(screen.getByRole("menuitem", { name: "Rename" }), {
+        button: 0,
+        pointerId: 7,
+      });
+
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(100, 40, 120, 40),
+      );
+      fireEvent(window, new Event("resize"));
+      fireEvent.pointerUp(document.body, { pointerId: 8 });
+      act(() => vi.advanceTimersToNextFrame());
+      expect(menu).toHaveStyle({ top: "212px" });
+
+      fireEvent[release](document.body, { pointerId: 7 });
+      act(() => vi.advanceTimersToNextFrame());
+      expect(menu).toHaveStyle({ top: "88px" });
+    },
+  );
+
   it("follows the visual viewport while it scrolls", () => {
     class Viewport extends EventTarget {
       width = 300;

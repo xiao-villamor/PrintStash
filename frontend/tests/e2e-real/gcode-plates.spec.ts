@@ -436,12 +436,16 @@ test.describe("Sliced G-code plates", () => {
         .click();
       await expect(page.getByRole("slider")).toBeVisible();
       await page.getByRole("button", { name: "Prepare print", exact: true }).click();
-      const send = page.getByRole("dialog", { name: "Send Rev 2 to printer" });
+      const send = page.getByRole("dialog", { name: "Prepare print", exact: true });
       await expect(
         send
           .getByRole("group", { name: "Sliced plate", exact: true })
           .getByRole("radio", { name: /^Plate 02/ }),
       ).toBeChecked();
+      await send.getByRole("button", { name: "Destination", exact: true }).click();
+      const destination = page.getByRole("dialog", { name: "Destination", exact: true });
+      await destination.getByRole("option", { name: new RegExp(`^${name}-printer\\b`) }).click();
+      await destination.getByRole("button", { name: "Done", exact: true }).click();
       await send.getByRole("checkbox", { name: "Start print immediately" }).check();
       await page.screenshot({ path: test.info().outputPath("sliced-revision-send.png") });
       const sent = page.waitForResponse(

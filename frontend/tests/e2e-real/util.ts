@@ -1,6 +1,7 @@
 import {
   expect,
   type APIResponse,
+  type Locator,
   type Page,
   type Response,
   type TestInfo,
@@ -436,6 +437,16 @@ type UploadOpts = {
   gcodeFile?: FixtureUpload;
 };
 
+export async function selectUploadCollection(page: Page, dialog: Locator, collection: string) {
+  await dialog.getByRole("button", { name: "Collection", exact: true }).click();
+  // Search paginated results by leaf name, then select the full displayed path.
+  await page
+    .getByRole("textbox", { name: "Find destination", exact: true })
+    .fill(collection.slice(collection.lastIndexOf("/") + 1));
+  const path = collection.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await page.getByRole("option", { name: new RegExp(`^${path} \\(\\d+\\)$`) }).click();
+}
+
 // Upload a model through the real upload flow and wait for async ingestion to
 // surface it. With a collection it lands inside that collection, not at root.
 export async function uploadModel(page: Page, name: string, opts: UploadOpts = {}): Promise<void> {
@@ -467,17 +478,7 @@ export async function uploadModel(page: Page, name: string, opts: UploadOpts = {
   }
   await dialog.getByLabel("Model name").fill(name);
 
-  if (collection) {
-    await dialog.getByRole("button", { name: "Collection" }).click();
-    // Destination results are paginated. Search by the leaf name before selecting
-    // the full displayed path, including when earlier flows created other folders.
-    await page
-      .getByRole("textbox", { name: "Find destination", exact: true })
-      .fill(collection.slice(collection.lastIndexOf("/") + 1));
-    // Anchor the path before its count so a parent's nested folders cannot
-    // match while the debounced search still shows the previous results.
-    await page.getByRole("option", { name: new RegExp(collection + " \\(\\d+\\)$") }).click();
-  }
+  if (collection) await selectUploadCollection(page, dialog, collection);
   if (tag) {
     const tagInput = dialog.getByPlaceholder("Add tags");
     await tagInput.fill(tag);

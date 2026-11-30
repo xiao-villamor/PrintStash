@@ -181,14 +181,12 @@ test.describe("collections", () => {
     // ── Bulk rename resolves persisted Recent entries through the same identity ──
     await page.goto("/");
 
-    const folderChoice = page.getByRole("checkbox", {
+    const ancestor = page.getByRole("main").locator(`[data-collection-path="${headingName}"]`);
+    const folderChoice = ancestor.getByRole("checkbox", {
       name: `Select folder ${headingName}`,
       exact: true,
     });
-    await page
-      .getByRole("main")
-      .getByRole("button", { name: `${headingName} 1 model` })
-      .hover();
+    await ancestor.hover();
     await folderChoice.check();
     await page.getByRole("button", { name: "Rename", exact: true }).click();
     const rename = page.getByRole("dialog");
@@ -205,6 +203,7 @@ test.describe("collections", () => {
     );
     await openModelPage(page, model);
     await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
+    await page.getByRole("button", { name: "Revisions", exact: true }).click();
     await page.getByRole("button", { name: "More actions for Rev 1" }).click();
     const [download] = await Promise.all([
       page.waitForEvent("download"),

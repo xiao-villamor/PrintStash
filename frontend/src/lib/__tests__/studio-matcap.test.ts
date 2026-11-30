@@ -1,6 +1,9 @@
 /** The 3D view shades a surface exactly as the generated card thumbnail does. */
-import { describe, expect, it } from "vitest";
-import { studioShade } from "@/lib/studio-matcap";
+import { SRGBColorSpace } from "three";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { studioMatcap, studioShade } from "@/lib/studio-matcap";
+
+afterEach(() => vi.restoreAllMocks());
 
 // Reference values from printstash-core's `make_preview_shade` (the thumbnail worker).
 const NORMALS = [
@@ -32,5 +35,50 @@ describe("studioShade", () => {
         expect(channel).toBeCloseTo(THUMBNAIL[look][index]![component]!, 5),
       );
     });
+  });
+});
+
+describe("studioMatcap", () => {
+  it("writes opaque display colors into a distinct texture for each look and reuses it", () => {
+    const createImageData = vi.fn(
+      (width: number, height: number) =>
+        ({ data: new Uint8ClampedArray(width * height * 4), width, height }) as ImageData,
+    );
+    const putImageData = vi.fn<(image: ImageData, x: number, y: number) => void>();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      createImageData,
+      putImageData,
+    } as unknown as CanvasRenderingContext2D);
+
+    const slate = studioMatcap("slate");
+    const sand = studioMatcap("sand");
+    expect(studioMatcap("slate")).toBe(slate);
+    expect(sand).not.toBe(slate);
+    expect(slate.colorSpace).toBe(SRGBColorSpace);
+    expect(createImageData.mock.calls).toEqual([
+      [256, 256],
+      [256, 256],
+    ]);
+
+    const [slatePixels, sandPixels] = putImageData.mock.calls.map(([image, x, y]) => {
+      expect([x, y]).toEqual([0, 0]);
+      const center = (128 * image.width + 128) * 4;
+      return [...image.data.slice(center, center + 4)];
+    });
+    for (const [pixels, reference] of [
+      [slatePixels, THUMBNAIL.slate[0]],
+      [sandPixels, THUMBNAIL.sand[0]],
+    ] as const) {
+      expect(pixels?.[3]).toBe(255);
+      // The central texel lies half a pixel from the exact face-on reference.
+      reference.forEach((value, channel) =>
+        expect(Math.abs(pixels![channel]! - Math.round(value * 255))).toBeLessThanOrEqual(1),
+      );
+    }
+  });
+
+  it("reports an unavailable canvas for an uncached look", () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    expect(() => studioMatcap("sky")).toThrow("studio_matcap_unavailable");
   });
 });

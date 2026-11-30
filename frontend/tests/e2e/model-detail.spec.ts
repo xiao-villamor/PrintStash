@@ -1281,11 +1281,10 @@ test.describe("model detail route", () => {
     await page.getByText("Print setup", { exact: true }).click();
     await expect(page.getByText("Creality Ender-3 V3 SE").first()).toBeVisible();
     await page.getByRole("button", { name: "Prepare print", exact: true }).click();
-    await expect(
-      page
-        .getByRole("dialog", { name: "Send Rev 1 to printer" })
-        .getByRole("button", { name: "Destination", exact: true }),
-    ).toContainText("ender");
+    const prepare = page.getByRole("dialog", { name: "Prepare print", exact: true });
+    await prepare.getByRole("button", { name: "Destination", exact: true }).click();
+    const destinations = page.getByRole("dialog", { name: "Destination", exact: true });
+    await expect(destinations.getByRole("option", { name: /^ender\b/i })).toBeVisible();
     await expect(page.getByText("This page could not be found")).toHaveCount(0);
 
     const html = await page.content();
@@ -1572,11 +1571,14 @@ test.describe("model detail route", () => {
 
     await page.getByRole("tab", { name: /^Print/ }).click();
     await page.getByRole("button", { name: "Prepare print", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Send Rev 1 to printer" });
+    const dialog = page.getByRole("dialog", { name: "Prepare print", exact: true });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Destination", exact: true })).toContainText(
-      "ender",
-    );
+    const destination = dialog.getByRole("button", { name: "Destination", exact: true });
+    await destination.click();
+    const picker = page.getByRole("dialog", { name: "Destination", exact: true });
+    await picker.getByRole("option", { name: /^ender\b/i }).click();
+    await picker.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(destination).toContainText("ender");
     await expect(dialog.getByRole("button", { name: "Revision", exact: true })).toBeVisible();
     await expect(dialog.getByRole("checkbox", { name: "Start print immediately" })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Send to printer" })).toBeEnabled();

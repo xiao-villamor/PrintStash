@@ -407,19 +407,6 @@ export function LibraryFilterPicker({
         />
       </div>
       <div className="min-h-0 max-h-[45dvh] overflow-y-auto px-1.5 pb-2">
-        {loading && (
-          <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
-            {t("Loading filter values…")}
-          </p>
-        )}
-        {error && (
-          <div role="alert" className="px-3 py-2 text-xs">
-            <p>{t("Filter values could not be loaded.")}</p>
-            <Button variant="outline" size="xs" onClick={onRetry}>
-              {t("Retry")}
-            </Button>
-          </div>
-        )}
         {visible.length === 0 && (
           <p role="status" className="px-3 py-5 text-sm text-muted-foreground">
             {t("library.filters.noMatches")}
@@ -507,6 +494,19 @@ export function LibraryFilterPicker({
             );
           })}
       </div>
+      {loading && (
+        <p role="status" className="shrink-0 px-3 py-2 text-sm text-muted-foreground">
+          {t("Loading filter values…")}
+        </p>
+      )}
+      {error && (
+        <div role="alert" className="shrink-0 px-3 py-2 text-sm">
+          <p>{t("Filter values could not be loaded.")}</p>
+          <Button variant="outline" size="xs" onClick={onRetry}>
+            {t("Retry")}
+          </Button>
+        </div>
+      )}
       <div className="flex shrink-0 items-center gap-2 border-t border-border px-3 py-2">
         <Check className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="flex-1 text-xs text-muted-foreground">{t("library.filters.instant")}</span>
