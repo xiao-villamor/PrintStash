@@ -771,9 +771,9 @@
   }
 
   :root.dark .auth-split-art {
-    --auth-art-grid: color-mix(in srgb, var(--outline) 62%, transparent);
-    --auth-art-stroke: var(--outline);
-    background: var(--inverse-surface);
+    --auth-art-grid: color-mix(in srgb, var(--muted-foreground) 24%, transparent);
+    --auth-art-stroke: var(--foreground);
+    background: var(--card);
   }
 
   .auth-split-art > svg {

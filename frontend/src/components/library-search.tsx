@@ -384,7 +384,7 @@ export function LibrarySearch({
                 ) : user?.is_superuser && !status.isPending ? (
                   <Link
                     href="/settings?section=ai-search"
-                    className="mt-1 inline-block font-medium text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="mt-1 inline-flex min-h-6 items-center font-medium text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {t(aiEnabled ? "aiSearch.viewPreparation" : "AI Search setup")}
                   </Link>

@@ -445,7 +445,7 @@ function MultipartOverview({
   const cover = model.cover_thumbnail_url ?? coverMember?.thumbnail_url ?? null;
 
   return (
-    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 pb-24 sm:px-6 md:pb-6">
+    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-4 py-5 pb-24 sm:px-6 md:pb-6">
       {model.description && (
         <p className="mb-5 whitespace-pre-wrap break-words text-sm text-muted-foreground">
           {model.description}
@@ -1441,7 +1441,7 @@ function MultipartDetail({ id }: { id: number }) {
         )}
       </header>
       {isEditing ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 pb-24 sm:px-6 md:pb-6">
+        <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-4 py-5 pb-24 sm:px-6 md:pb-6">
           <div className="grid min-w-0 items-start gap-5">
             <section className="min-w-0 overflow-hidden rounded-lg border border-border bg-card [&>fieldset]:border-x-0 [&>fieldset]:border-t-0">
               <div className="border-b border-border px-5 py-4">

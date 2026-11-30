@@ -1,4 +1,12 @@
-import { ArrowLeft, ArrowRight, Boxes, CheckCircle2, Clock3, History } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Boxes,
+  CheckCircle2,
+  Clock3,
+  History,
+  RefreshCw,
+} from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -300,6 +308,7 @@ function BuildList() {
                   if (compositionId > 0) void composition.refetch();
                 }}
               >
+                <RefreshCw className="h-4 w-4" aria-hidden />
                 {t("build.refresh")}
               </Button>
             </div>
@@ -441,6 +450,7 @@ function BuildDetail({ id }: { id: number }) {
           <p role="status">{t("build.loading")}</p>
         ) : (
           <Button variant="outline" onClick={refresh}>
+            <RefreshCw className="h-4 w-4" aria-hidden />
             {t("build.refresh")}
           </Button>
         )
@@ -451,6 +461,7 @@ function BuildDetail({ id }: { id: number }) {
             description={`${build.composition_name} · ${t("build.objectCount", { count: String(build.object_quantity) })}`}
             actions={
               <Button variant="outline" onClick={refresh}>
+                <RefreshCw className="h-4 w-4" aria-hidden />
                 {t("build.refresh")}
               </Button>
             }
@@ -653,6 +664,7 @@ function BuildPart({
         <div>
           <p role="alert">{t("build.revisionRequired")}</p>
           <Button variant="outline" onClick={() => void model.refetch()}>
+            <RefreshCw className="h-4 w-4" aria-hidden />
             {t("build.refresh")}
           </Button>
         </div>

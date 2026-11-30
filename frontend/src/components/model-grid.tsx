@@ -349,7 +349,7 @@ function CollectionStrip({
     <>
       {!overview && (
         <div
-          className="mb-2.5 flex min-h-5 items-center justify-between gap-3"
+          className="mb-2.5 flex min-h-6 items-center justify-between gap-3"
           style={rowWidth > 0 ? { maxWidth: rowWidth } : undefined}
         >
           <h2 className="text-xs font-medium text-foreground">
@@ -365,7 +365,7 @@ function CollectionStrip({
             aria-hidden={!expanded && hidden === 0 ? true : undefined}
             tabIndex={!expanded && hidden === 0 ? -1 : undefined}
             onClick={() => setExpandedFor(expanded ? null : resetKey)}
-            className={`h-5 transition-opacity duration-press ease-out ${!expanded && hidden === 0 ? "pointer-events-none opacity-0" : "opacity-100"}`}
+            className={`h-6 transition-opacity duration-press ease-out ${!expanded && hidden === 0 ? "pointer-events-none opacity-0" : "opacity-100"}`}
           >
             {expanded
               ? uiText("Show fewer")
@@ -2828,7 +2828,8 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     }
     if (selectedPrinterPresence !== null) {
       items.push({
-        label: selectedPrinterPresence === "none" ? uiText("Vault only") : uiText("On a printer"),
+        label:
+          selectedPrinterPresence === "none" ? uiText("Not on a printer") : uiText("On a printer"),
         onRemove: () => setSelectedPrinterPresence(null),
       });
     }

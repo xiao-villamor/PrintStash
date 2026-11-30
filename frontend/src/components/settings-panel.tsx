@@ -2874,7 +2874,7 @@ export function SettingsPanel() {
                 user
                   ? {
                       name: user.username,
-                      role: user.is_superuser ? uiText("Vault admin") : uiText("Member"),
+                      role: user.is_superuser ? uiText("Administrator") : uiText("Member"),
                     }
                   : undefined
               }
@@ -4795,7 +4795,11 @@ export function SettingsPanel() {
                       disabled={!user?.is_superuser || backupsLoading}
                       className={BTN_SECONDARY}
                     >
-                      {backupsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      {backupsLoading ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                      ) : (
+                        <RefreshCw className="h-4 w-4" aria-hidden />
+                      )}
                       {uiText("Refresh backups")}
                     </button>
                   }

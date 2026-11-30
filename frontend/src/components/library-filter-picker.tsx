@@ -193,7 +193,7 @@ export function LibraryFilterPicker({
         },
         {
           value: "none",
-          label: t("Vault only"),
+          label: t("Not on a printer"),
           checked: filters.printer_presence === "none",
           select: (checked) => onChange("printer_presence", checked ? ["none"] : []),
         },

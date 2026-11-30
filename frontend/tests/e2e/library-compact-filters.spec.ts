@@ -29,9 +29,11 @@ test.describe("compact Library filters", () => {
     await page.goto("/");
     const menu = await openFilters(page);
     await menu.getByRole("button", { name: "Printer", exact: true }).click();
-    await menu.getByRole("checkbox", { name: "Vault only", exact: true }).check();
+    await menu.getByRole("checkbox", { name: "Not on a printer", exact: true }).check();
     await expect(page).toHaveURL(/printer_presence=none/);
-    await expect(menu.getByRole("checkbox", { name: "Vault only", exact: true })).toBeChecked();
+    await expect(
+      menu.getByRole("checkbox", { name: "Not on a printer", exact: true }),
+    ).toBeChecked();
     await menu.getByRole("checkbox", { name: "Workshop printer", exact: true }).check();
     await expect(page).toHaveURL(/printer_id=7/);
     await expect(page).not.toHaveURL(/printer_presence=/);

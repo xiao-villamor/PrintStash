@@ -341,6 +341,7 @@ function BackgroundWorkView({
           </div>
           {!overview && (
             <Button size="sm" variant="outline" onClick={() => void refresh()}>
+              <RefreshCw className="h-4 w-4" aria-hidden />
               {uiText("Refresh")}
             </Button>
           )}
@@ -393,6 +394,7 @@ function BackgroundWorkView({
                   {uiText("Disable all")}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => void refresh()}>
+                  <RefreshCw className="h-4 w-4" aria-hidden />
                   {uiText("Refresh")}
                 </Button>
               </>

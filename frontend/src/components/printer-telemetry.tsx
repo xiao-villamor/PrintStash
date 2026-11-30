@@ -95,7 +95,7 @@ export function HeaterChart({
                   aria-label={uiText("Plot {value1}", { value1: entry.label })}
                   aria-pressed={entry.shown}
                   aria-controls={id}
-                  className="flex items-center gap-2 text-xs font-medium text-muted-foreground transition-colors duration-press hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+                  className="flex min-h-6 items-center gap-2 text-xs font-medium text-muted-foreground transition-colors duration-press hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
                   onClick={() =>
                     setVisibility((previous) => ({ ...previous, [entry.id]: !previous[entry.id] }))
                   }

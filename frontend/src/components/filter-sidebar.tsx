@@ -1542,7 +1542,7 @@ export function FilterSidebarContent({
                       }`}
                     >
                       <Folder className="h-4 w-4 mr-2 text-primary" />
-                      {t("Vault only")}
+                      {t("Not on a printer")}
                     </button>
                   </div>
                 </section>
@@ -1852,6 +1852,9 @@ export function FilterSidebar(props: FilterSidebarProps) {
             </span>
             <Input
               data-tree-filter
+              aria-label={
+                props.collectionsOnly ? uiText("Filter collections") : uiText("Filter outliner...")
+              }
               className={`pl-7 pr-6 ${props.collectionsOnly ? "h-8 text-xs" : ""}`}
               placeholder={
                 props.collectionsOnly ? uiText("Filter collections") : uiText("Filter outliner...")

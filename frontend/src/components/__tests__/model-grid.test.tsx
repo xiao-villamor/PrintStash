@@ -4759,7 +4759,7 @@ describe("ModelBrowser", () => {
       renderVault({ at: "/?printer_presence=none" });
 
       expect(
-        await within(screen.getByRole("main")).findByRole("button", { name: "Vault only" }),
+        await within(screen.getByRole("main")).findByRole("button", { name: "Not on a printer" }),
       ).toBeInTheDocument();
     });
 

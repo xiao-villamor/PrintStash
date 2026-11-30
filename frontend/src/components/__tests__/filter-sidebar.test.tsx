@@ -869,7 +869,7 @@ describe("FilterSidebar", () => {
       const user = userEvent.setup();
       const { onPrinterPresenceChange } = renderSidebar();
 
-      await user.click(screen.getByRole("button", { name: /Vault only/ }));
+      await user.click(screen.getByRole("button", { name: /Not on a printer/ }));
 
       expect(onPrinterPresenceChange).toHaveBeenCalledWith("none");
     });
@@ -908,6 +908,12 @@ describe("FilterSidebar", () => {
       renderSidebar({ loading: true, collections: [] });
 
       expect(screen.getByPlaceholderText("Filter outliner...")).toBeInTheDocument();
+    });
+
+    it("names the outliner filter for assistive technology", () => {
+      renderSidebar({ collections: [] });
+
+      expect(screen.getByRole("textbox", { name: "Filter outliner..." })).toBeInTheDocument();
     });
   });
   describe("deleting a folder", () => {

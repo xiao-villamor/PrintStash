@@ -45,7 +45,7 @@ import {
 
 function pageTitle(pathname: string): MessageKey | null {
   if (pathname === "/") return "nav.vault";
-  if (pathname.startsWith("/inbox")) return "nav.inbox";
+  if (pathname.startsWith("/inbox")) return "inbox.title";
   if (pathname.startsWith("/printers")) return "nav.printers";
   if (pathname.startsWith("/profiles")) return "nav.profiles";
   if (pathname.startsWith("/statistics")) return "nav.statistics";
@@ -55,7 +55,7 @@ function pageTitle(pathname: string): MessageKey | null {
   if (pathname.startsWith("/documents")) return "nav.document";
   if (pathname.startsWith("/multipart-models")) return "nav.multipart";
   if (pathname.startsWith("/library/similar")) return "similarity.title";
-  if (pathname.startsWith("/builds")) return "build.title";
+  if (pathname.startsWith("/builds")) return "build.history";
   if (pathname.startsWith("/models/")) return "nav.model";
   return null;
 }
@@ -303,7 +303,7 @@ export function TopBar() {
               <Link
                 href="/printers"
                 aria-label={uiText("Back")}
-                className="shrink-0 text-muted-foreground hover:text-foreground"
+                className="inline-flex min-h-6 shrink-0 items-center text-muted-foreground hover:text-foreground"
               >
                 {uiText("nav.printers")}
               </Link>

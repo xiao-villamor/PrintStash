@@ -65,7 +65,8 @@ function choiceValues(key: string): string[] {
   }
 }
 function choiceLabel(key: string, value: string): string {
-  if (key === "printer_presence") return uiText(value === "any" ? "On a printer" : "Vault only");
+  if (key === "printer_presence")
+    return uiText(value === "any" ? "On a printer" : "Not on a printer");
   if (key === "printed") return uiText(value === "yes" ? "Printed" : "Not printed");
   if (key === "favorites" || key === "has_similar_candidates")
     return uiText(value === "no" ? "No" : "Yes");

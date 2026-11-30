@@ -1107,14 +1107,14 @@ export function UploadModal({
                 ) : modelFiles.length > 0 ? (
                   uiText("counts.uploadModels", { count: modelFiles.length })
                 ) : (
-                  uiText("Upload to vault")
+                  uiText("Upload to Library")
                 )
               ) : submissionKind === "zip" ? (
                 uiText("Prepare archive")
               ) : onboarding ? (
                 t("setup.addModel")
               ) : (
-                uiText("Upload to vault")
+                uiText("Upload to Library")
               )}
             </Button>
           </div>

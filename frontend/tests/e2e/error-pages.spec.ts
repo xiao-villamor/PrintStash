@@ -12,7 +12,7 @@ test.describe("Error pages", () => {
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
-    await page.getByRole("link", { name: "Back to vault" }).click();
+    await page.getByRole("link", { name: "Back to Library" }).click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("heading", { name: "Page not found" })).toHaveCount(0);
   });

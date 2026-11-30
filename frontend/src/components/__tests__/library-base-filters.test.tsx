@@ -84,7 +84,7 @@ describe("LibraryBaseFilters", () => {
   it.each([
     { label: "a specific printer", choice: "Workshop printer", value: "7" },
     { label: "any printer", choice: "On a printer", value: "any" },
-    { label: "vault only", choice: "Vault only", value: "none" },
+    { label: "vault only", choice: "Not on a printer", value: "none" },
   ])("selects $label", async ({ choice, value }) => {
     const user = userEvent.setup();
     renderApp(<Filters />);
@@ -113,7 +113,7 @@ describe("LibraryBaseFilters", () => {
     expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(1);
   });
 
-  it.each(["Workshop printer", "On a printer", "Vault only"])(
+  it.each(["Workshop printer", "On a printer", "Not on a printer"])(
     "clears %s by unchecking it",
     async (choice) => {
       const user = userEvent.setup();
@@ -129,8 +129,8 @@ describe("LibraryBaseFilters", () => {
 
   it.each([
     { from: "Workshop printer", to: "On a printer" },
-    { from: "On a printer", to: "Vault only" },
-    { from: "Vault only", to: "Workshop printer" },
+    { from: "On a printer", to: "Not on a printer" },
+    { from: "Not on a printer", to: "Workshop printer" },
   ])("replaces $from with $to", async ({ from, to }) => {
     const user = userEvent.setup();
     renderApp(<Filters />);
@@ -146,7 +146,7 @@ describe("LibraryBaseFilters", () => {
     renderApp(<Filters withPrinters={false} />);
     await user.click(screen.getByRole("button", { name: "Printer" }));
     expect(screen.getAllByRole("checkbox")).toHaveLength(3);
-    await user.click(screen.getByRole("checkbox", { name: "Vault only" }));
+    await user.click(screen.getByRole("checkbox", { name: "Not on a printer" }));
     expect(screen.getByRole("status", { name: "Selected location" })).toHaveTextContent("none");
   });
 

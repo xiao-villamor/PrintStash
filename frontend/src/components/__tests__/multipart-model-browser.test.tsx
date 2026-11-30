@@ -579,14 +579,14 @@ describe("MultipartModelDetailPage", () => {
     expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("");
   });
 
-  it("shows vault only when no collection is assigned", async () => {
+  it("shows no collection when no collection is assigned", async () => {
     renderApp(<MultipartModelDetailPage />, {
       at: "/multipart-models/7",
       routePath: "/multipart-models/:id",
       routes: { "GET /api/v1/multipart-models/7": json(aMultipart()) },
     });
 
-    expect(await screen.findByText("Vault only")).toBeVisible();
+    expect(await screen.findByText("No collection")).toBeVisible();
   });
 
   it("returns to the originating unified-library view after deleting the set", async () => {

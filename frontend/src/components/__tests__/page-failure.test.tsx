@@ -12,7 +12,7 @@ describe("PageFailure", () => {
     render(<NotFound />);
     expect(screen.getByRole("alert", { name: "Page not found" })).toBeVisible();
     expect(screen.getByText("404")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Back to vault" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Back to Library" })).toHaveAttribute("href", "/");
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
   it("offers sign-in for a missing session", () => {
@@ -51,6 +51,6 @@ describe("PageFailure", () => {
     render(<RouteError />);
     expect(screen.getByRole("heading", { name: "Page unavailable" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Reload page" })).toBeEnabled();
-    expect(screen.getByRole("link", { name: "Back to vault" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Back to Library" })).toHaveAttribute("href", "/");
   });
 });
