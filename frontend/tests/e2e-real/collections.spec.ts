@@ -10,14 +10,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { test, expect } from "./helpers";
-import {
-  openModelPage,
-  createCollectionViaVault,
-  gcodeFor,
-  modelCard,
-  openLibraryTools,
-  uploadModel,
-} from "./util";
+import { openModelPage, createCollectionViaVault, gcodeFor, modelCard, uploadModel } from "./util";
 
 // Real CRUD against the backend DB.
 
@@ -93,10 +86,11 @@ test.describe("collections", () => {
     await openModelPage(page, model);
     await expect(page).toHaveURL((url) => url.pathname === modelPath);
     await expect(page.getByRole("heading", { name: model, exact: true })).toBeVisible();
-    await page.getByRole("tab", { name: /^Revisions/ }).click();
+    await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
+    await page.getByRole("button", { name: "More actions for Rev 1" }).click();
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "Download", exact: true }).first().click(),
+      page.getByRole("menuitem", { name: "Download G-code", exact: true }).click(),
     ]);
     expect(download.suggestedFilename()).toBe(`${model}.gcode`);
     const downloadedPath = await download.path();
@@ -180,13 +174,15 @@ test.describe("collections", () => {
 
     // ── Bulk rename resolves persisted Recent entries through the same identity ──
     await page.goto("/");
-    await openLibraryTools(page);
 
     const folderChoice = page.getByRole("checkbox", {
       name: `Select folder ${headingName}`,
       exact: true,
     });
-    await folderChoice.locator("..").hover();
+    await page
+      .getByRole("main")
+      .getByRole("button", { name: `${headingName} 1 model` })
+      .hover();
     await folderChoice.check();
     await page.getByRole("button", { name: "Rename", exact: true }).click();
     const rename = page.getByRole("dialog");
@@ -202,10 +198,11 @@ test.describe("collections", () => {
       new RegExp(`^${modelPath}(?:\\?|$)`),
     );
     await openModelPage(page, model);
-    await page.getByRole("tab", { name: /^Revisions/ }).click();
+    await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
+    await page.getByRole("button", { name: "More actions for Rev 1" }).click();
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "Download", exact: true }).first().click(),
+      page.getByRole("menuitem", { name: "Download G-code", exact: true }).click(),
     ]);
     expect(await readFile((await download.path())!, "utf8")).toBe(gcodeFor(model));
 

@@ -47,7 +47,7 @@ test.describe("uploads", () => {
         mimeType: "model/stl",
         buffer: Buffer.from(stlFor(name)),
       });
-    await page.getByPlaceholder("e.g. Bracket v2").fill(name);
+    await page.getByRole("textbox", { name: "Model name", exact: true }).fill(name);
     const accepted = page.waitForResponse((response) =>
       /\/artifact-uploads\/[^/]+\/finalize$/.test(response.url()),
     );
@@ -144,7 +144,7 @@ test.describe("uploads", () => {
     await dialog
       .locator('input[accept=".stl,.3mf,.obj,.glb,.gltf,.ply,.3dm,.fbx,.step,.stp,.dxf,.ctb,.goo"]')
       .setInputFiles(file);
-    await page.getByPlaceholder("e.g. Bracket v2").fill(name);
+    await page.getByRole("textbox", { name: "Model name", exact: true }).fill(name);
     await page.getByRole("button", { name: /upload to library/i }).click();
     await expect(dialog).toHaveCount(0);
     await secondChunkSeen;
@@ -401,7 +401,7 @@ test.describe("completed upload results", () => {
     await dialog
       .locator('input[accept=".stl,.3mf,.obj,.glb,.gltf,.ply,.3dm,.fbx,.step,.stp,.dxf,.ctb,.goo"]')
       .setInputFiles(file);
-    await page.getByPlaceholder("e.g. Bracket v2").fill(requested);
+    await page.getByRole("textbox", { name: "Model name", exact: true }).fill(requested);
     await page.getByRole("button", { name: /upload to library/i }).click();
     await expect(dialog).toHaveCount(0);
     const completion = page.locator("[data-sonner-toast]").filter({

@@ -46,7 +46,7 @@ async function prepared(browser: Browser, locale: "en" | "es", token: string, us
       const observer = new MutationObserver(() => {
         const card = document.querySelector(
           distribution === "dense"
-            ? 'main article a[href^="/models/"]'
+            ? 'main article:has(a[href^="/models/"])'
             : "main [data-collection-path]",
         );
         const tree = [...document.querySelectorAll("aside button")].find((button) =>
@@ -183,7 +183,7 @@ async function sample(page: Page, label: string) {
           r.bottom > 0
         );
       };
-      const cards = [...document.querySelectorAll('main article a[href^="/models/"]')].filter(
+      const cards = [...document.querySelectorAll('main article:has(a[href^="/models/"])')].filter(
         visible,
       );
       return (
@@ -206,7 +206,7 @@ async function sample(page: Page, label: string) {
           r.bottom > 0
         );
       };
-      const cards = [...document.querySelectorAll('main article a[href^="/models/"]')].filter(
+      const cards = [...document.querySelectorAll('main article:has(a[href^="/models/"])')].filter(
         visible,
       );
       if (dense && cards.length === 0) throw new Error("Dense corpus has no visible Model cards");

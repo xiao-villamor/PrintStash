@@ -17,13 +17,16 @@ import { useMockApi } from "./_setup";
 useMockApi();
 
 test.describe("app navigation", () => {
-  test("keeps the desktop header focused on search", async ({ page }) => {
+  test("opens Library search from the desktop rail", async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto("/");
     await expect(page.locator("header").getByRole("link", { name: "Similar models" })).toHaveCount(
       0,
     );
-    await expect(page.getByRole("searchbox", { name: "Search models", exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "Search", exact: true }).click();
+    await expect(
+      page.getByRole("searchbox", { name: "Search library", exact: true }),
+    ).toBeVisible();
   });
 
   test("desktop toolbar opens Similar models", async ({ page }, testInfo) => {

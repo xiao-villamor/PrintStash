@@ -58,7 +58,7 @@ class TestLibraryBrowse:
             assert page.items[0].kind == "model"
             assert (
                 page.items[0].model.thumbnail_url
-                == f"/api/v1/models/{model.id}/cover/content?v={cover.filename}"
+                == f"/api/v1/models/{model.id}/cover/content?v={cover.filename}&size=thumbnail"
             )
             assert session.get(Model, model.id).thumbnail_file_id is None
 

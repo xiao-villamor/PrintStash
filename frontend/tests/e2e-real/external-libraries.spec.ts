@@ -140,7 +140,7 @@ test.describe("mounted library source root recovery", () => {
         mimeType: "text/plain",
         buffer: Buffer.from(`; uploaded ${uploadName}\nG28\n`),
       });
-      await dialog.getByPlaceholder("e.g. Bracket v2").fill(uploadName);
+      await dialog.getByRole("textbox", { name: "Model name", exact: true }).fill(uploadName);
       await dialog
         .getByRole("combobox")
         .filter({ hasText: "Vault storage" })
@@ -330,7 +330,7 @@ test.describe("mounted library source root recovery", () => {
         mimeType: "text/plain",
         buffer: Buffer.from(`; external root test ${name}\nG28\n`),
       });
-      await dialog.getByPlaceholder("e.g. Bracket v2").fill(name);
+      await dialog.getByRole("textbox", { name: "Model name", exact: true }).fill(name);
       const destination = dialog.getByRole("combobox").filter({ hasText: "Vault storage" });
       await destination.selectOption(String(libraryId));
       await dialog.getByRole("button", { name: /upload to library/i }).click();

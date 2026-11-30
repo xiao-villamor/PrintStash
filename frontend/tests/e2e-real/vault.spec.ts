@@ -87,7 +87,10 @@ test.describe("vault", () => {
   test("an unmatched search term yields the empty state", async ({ page }) => {
     await uploadGcodeModel(page, `e2e-model-${Date.now()}`);
     await page.goto("/");
-    await page.getByRole("searchbox", { name: "Search models" }).fill(`unmatched${Date.now()}`);
+    await page.getByRole("link", { name: "Search", exact: true }).click();
+    const search = page.getByRole("searchbox", { name: "Search library", exact: true });
+    await search.fill(`unmatched${Date.now()}`);
+    await search.press("Enter");
     await expect(page).toHaveURL(/[?&]q=/);
     await expect(page.getByText("No models found", { exact: true })).toBeVisible();
     await expect(page.locator('a[href^="/models/"]')).toHaveCount(0);

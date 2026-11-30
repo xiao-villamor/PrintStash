@@ -107,7 +107,7 @@ dev = [
     # Without a Docker daemon those tests skip, naming the prerequisite.
     "testcontainers[postgres]>=4.9,<5",
     "wsproto>=1.3,<2",
-    "WsgiDAV>=4.3,<5",
+    "WsgiDAV==4.4.1",
     "cheroot>=11,<12",
     "ty>=0.0.1",
     "fast-simplification>=0.2.0,<0.3",

@@ -92,6 +92,22 @@ afterEach(() => {
 
 describe("DropdownMenu", () => {
   describe("mounting", () => {
+    it("retains the last field options during exit", () => {
+      const panel = (open: boolean, choice: string | null) => (
+        <DropdownMenu open={open} onOpenChange={() => {}} trigger={TRIGGER} role="listbox" field>
+          {choice && <button role="option">{choice}</button>}
+        </DropdownMenu>
+      );
+      const { rerender } = openMenu(panel(true, "First collection"));
+      rerender(panel(true, "Second collection"));
+      expect(screen.getByRole("option", { name: "Second collection" })).toBeVisible();
+      rerender(panel(false, null));
+      expect(screen.getByRole("listbox", { hidden: true })).toHaveAttribute("inert");
+      expect(screen.getByText("Second collection")).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(DURATION.fast));
+      expect(screen.queryByText("Second collection")).not.toBeInTheDocument();
+    });
+
     it("renders an instant panel fully open before advancing frames", () => {
       render(
         <DropdownMenu open animate={false} onOpenChange={() => {}} trigger={TRIGGER}>

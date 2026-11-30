@@ -305,11 +305,6 @@ export async function seedExpiredStaging(): Promise<{ itemId: number; path: stri
   return JSON.parse(stdout);
 }
 
-/** Library commands are visible beside Filters at every viewport width. */
-export async function openLibraryTools(page: Page): Promise<void> {
-  await expect(page.getByRole("group", { name: "Library tools", exact: true })).toBeVisible();
-}
-
 /** Toolbar actions use native button semantics on every viewport. */
 export function libraryTool(page: Page, name: "New collection") {
   return page.getByRole("main").getByRole("button", { name, exact: true });
@@ -416,11 +411,11 @@ export async function createCollectionViaVault(
       }),
     );
   }
-  await openLibraryTools(page);
   await libraryTool(page, "New collection").click();
   const input = page
     .getByRole("dialog", { name: "New collection", exact: true })
-    .getByRole("textbox", { name: "Name", exact: true });
+    .getByRole("textbox", { name: "Name", exact: true })
+    .or(page.getByRole("textbox", { name: "Collection name", exact: true }));
   await input.fill(name);
   await input.press("Enter");
   await expect(input).toBeHidden();

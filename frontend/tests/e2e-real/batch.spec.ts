@@ -141,7 +141,7 @@ test.describe("batch actions", () => {
     await uploadModel(page, name);
     await openModelPage(page, name);
     await expect(page.getByRole("heading", { name })).toBeVisible();
-    await page.getByRole("tab", { name: /Revisions/ }).click();
+    await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
     await expect(page.getByText("Rev 1", { exact: true }).first()).toBeVisible();
 
     await page.getByRole("button", { name: "Add revision", exact: true }).click();

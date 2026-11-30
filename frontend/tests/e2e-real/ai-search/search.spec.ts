@@ -45,13 +45,14 @@ test.describe("AI Search", () => {
       const queryImage = await thumbnailResponse.body();
       const mimeType = thumbnailResponse.headers()["content-type"].split(";")[0];
       await page.goto("/settings?section=ai-search");
-      await page.getByRole("tab", { name: "Technical" }).click();
+      await page.getByRole("link", { name: "Technical settings", exact: true }).click();
       const form = page.getByRole("form", { name: "AI Search", exact: true });
       await form.getByRole("checkbox", { name: "Enable AI Search", exact: true }).check();
       await form.getByRole("checkbox", { name: "Run AI on this machine", exact: true }).check();
       await form.getByRole("button", { name: "Save search settings" }).click();
       await expect(page.getByText("AI Search settings saved", { exact: true })).toBeVisible();
-      await page.getByRole("tab", { name: "Search types" }).click();
+      await page.getByRole("link", { name: "Back to AI Search" }).click();
+      await page.getByRole("link", { name: "Manage indexes" }).click();
       const catalog: InferenceModel[] = await (
         await page.request.get(`${API}/api/v1/inference/models`)
       ).json();
@@ -72,8 +73,11 @@ test.describe("AI Search", () => {
           { timeout: 90000 },
         )
         .toEqual(expect.arrayContaining(["thumbnail", "multiview"]));
-      await page.goto("/");
-      await page.getByRole("button", { name: "Search by image" }).click();
+      await page.goto("/search");
+      await page
+        .getByRole("region", { name: "Search options" })
+        .getByRole("button", { name: "Image search", exact: true })
+        .click();
       await expect(page).toHaveURL(/\/search\?image=1$/);
       const transfer = await page.evaluateHandle(
         ({ bytes, mimeType }) => {
@@ -155,13 +159,14 @@ test.describe("AI Search", () => {
       await expect(page).toHaveURL(/\/documents\/\d+$/);
       documentId = new URL(page.url()).pathname.split("/").at(-1);
       await page.goto("/settings?section=ai-search");
-      await page.getByRole("tab", { name: "Technical" }).click();
+      await page.getByRole("link", { name: "Technical settings", exact: true }).click();
       const form = page.getByRole("form", { name: "AI Search", exact: true });
       await form.getByRole("checkbox", { name: "Enable AI Search", exact: true }).check();
       await form.getByRole("checkbox", { name: "Run AI on this machine", exact: true }).check();
       await form.getByRole("button", { name: "Save search settings" }).click();
       await expect(page.getByText("AI Search settings saved", { exact: true })).toBeVisible();
-      await page.getByRole("tab", { name: "Search types" }).click();
+      await page.getByRole("link", { name: "Back to AI Search" }).click();
+      await page.getByRole("link", { name: "Manage indexes" }).click();
       const catalog: InferenceModel[] = await (
         await page.request.get(`${API}/api/v1/inference/models`)
       ).json();
@@ -207,7 +212,7 @@ test.describe("AI Search", () => {
       await expect(page.getByText("Search currently in use").locator("..")).toContainText(
         model!.key,
       );
-      await page.getByRole("tab", { name: "Guided setup" }).click();
+      await page.getByRole("link", { name: "Back to AI Search" }).click();
       const check = page.getByRole("region", { name: "Index check" });
       await expect(check).toContainText(/(\d+) of \1 indexed/);
       await expect(check).toContainText(/Passed /);
@@ -217,19 +222,17 @@ test.describe("AI Search", () => {
       page.on("request", (request) => {
         if (request.url().includes("/api/v1/search?")) requests.push(request.url());
       });
+      await page.getByRole("link", { name: "Search", exact: true }).click();
       const box = page.getByRole("searchbox", { name: "Search library" });
+      const aiMode = page.getByRole("button", { name: "AI Search", exact: true });
       await box.fill("bike lamp attachment");
-      await expect(page.getByRole("button", { name: "Search with AI" })).toBeVisible();
-      await expect.poll(() => requests.length).toBeGreaterThan(0);
-      expect(requests.every((url) => new URL(url).searchParams.get("mode") === "lexical")).toBe(
-        true,
-      );
+      await expect(aiMode).toHaveAttribute("aria-pressed", "false");
       await box.press("Enter");
       await expect(page).toHaveURL(
         (url) => url.pathname === "/" && url.searchParams.get("q") === "bike lamp attachment",
       );
       await box.click();
-      await page.getByRole("button", { name: "Search with AI" }).click();
+      await aiMode.click();
       await expect(page).toHaveURL(/\/search\?q=bike\+lamp\+attachment/);
       await expect
         .poll(() =>
@@ -239,7 +242,6 @@ test.describe("AI Search", () => {
           }),
         )
         .toBe(true);
-      const aiMode = page.getByRole("button", { name: "Turn off AI search" });
       await expect(aiMode).toHaveAttribute("aria-pressed", "true");
       const beforeKeywordSwitch = requests.length;
       await aiMode.click();
@@ -252,7 +254,7 @@ test.describe("AI Search", () => {
           }),
         )
         .toBe(true);
-      await page.getByRole("button", { name: "Search with AI" }).click();
+      await aiMode.click();
       await expect(page).toHaveURL(/\/search\?q=bike\+lamp\+attachment/);
       const link = page.getByRole("link", { name, exact: true });
       await expect(link).toBeVisible();
@@ -287,7 +289,7 @@ test.describe("AI Search", () => {
       );
       await box.fill("bike lamp attachment");
       await box.click();
-      await page.getByRole("button", { name: "Search with AI" }).click();
+      await aiMode.click();
       await expect(page).toHaveURL(/\/search\?q=bike\+lamp\+attachment/);
       await expect(link).toBeVisible();
       await link.click();
@@ -296,9 +298,8 @@ test.describe("AI Search", () => {
         data: { enabled: false },
       });
       expect(disabled.ok()).toBe(true);
-      await page.goto("/");
-      await expect(page.getByRole("button", { name: "Search with AI" })).toHaveCount(0);
       await page.goto(`/search?q=${encodeURIComponent(name)}`);
+      await expect(aiMode).toBeDisabled();
       await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
       await expect(
         page.getByRole("button", { name: "Natural-language search", exact: true }),
@@ -336,13 +337,14 @@ test.describe("AI Search", () => {
           .at(-1),
       );
       await page.goto("/settings?section=ai-search");
-      await page.getByRole("tab", { name: "Technical" }).click();
+      await page.getByRole("link", { name: "Technical settings", exact: true }).click();
       const form = page.getByRole("form", { name: "AI Search", exact: true });
       await form.getByRole("checkbox", { name: "Enable AI Search", exact: true }).check();
       await form.getByRole("checkbox", { name: "Run AI on this machine", exact: true }).check();
       await form.getByRole("button", { name: "Save search settings" }).click();
       await expect(page.getByText("AI Search settings saved", { exact: true })).toBeVisible();
-      await page.getByRole("tab", { name: "Search types" }).click();
+      await page.getByRole("link", { name: "Back to AI Search" }).click();
+      await page.getByRole("link", { name: "Manage indexes" }).click();
       const catalog: InferenceModel[] = await (
         await page.request.get(`${API}/api/v1/inference/models`)
       ).json();

@@ -19,7 +19,7 @@ test.describe("BGCODE toolpath", () => {
       mimeType: "application/octet-stream",
       buffer: original,
     });
-    await dialog.getByPlaceholder("e.g. Bracket v2").fill(name);
+    await dialog.getByRole("textbox", { name: "Model name", exact: true }).fill(name);
     const accepted = page.waitForResponse(
       (response) =>
         response.url().includes("/api/v1/artifact-uploads/") &&

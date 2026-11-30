@@ -28,10 +28,10 @@ test.describe("fleet queue", () => {
     await page.getByRole("button", { name: "Add printer" }).click();
     await page
       .getByRole("dialog", { name: "Add printer", exact: true })
-      .getByLabel("Name", { exact: true })
+      .getByLabel("Printer name", { exact: true })
       .fill(printerName);
     await page
-      .getByPlaceholder("http://printer.local:7125")
+      .getByRole("textbox", { name: "Moonraker URL", exact: true })
       .fill(`http://127.0.0.1:${MOCK_PRINTER_PORT}`);
     await page.getByRole("button", { name: "Add printer" }).last().click();
 
@@ -113,9 +113,9 @@ test.describe("fleet queue", () => {
     await page.goto("/printers");
     await page.getByRole("button", { name: "Add printer" }).click();
     const setup = page.getByRole("dialog", { name: "Add printer" });
-    await setup.getByLabel("Name", { exact: true }).fill(printerName);
+    await setup.getByLabel("Printer name", { exact: true }).fill(printerName);
     await setup
-      .getByPlaceholder("http://printer.local:7125")
+      .getByRole("textbox", { name: "Moonraker URL", exact: true })
       .fill(`http://127.0.0.1:${MOCK_PRINTER_PORT}`);
     await setup.getByRole("button", { name: "Add printer" }).click();
     await page.getByRole("link", { name: printerName, exact: true }).click();
@@ -220,9 +220,9 @@ test.describe("Klipper printer dashboard", () => {
     await collapseNavigationSidebar(page);
     await page.getByRole("button", { name: "Add printer" }).click();
     const setup = page.getByRole("dialog", { name: "Add printer" });
-    await setup.getByLabel("Name", { exact: true }).fill(printerName);
+    await setup.getByLabel("Printer name", { exact: true }).fill(printerName);
     await setup
-      .getByPlaceholder("http://printer.local:7125")
+      .getByRole("textbox", { name: "Moonraker URL", exact: true })
       .fill(`http://127.0.0.1:${MOCK_PRINTER_PORT}`);
     await setup.getByRole("button", { name: "Add printer" }).click();
     const printerLink = page.getByRole("link", { name: printerName, exact: true });

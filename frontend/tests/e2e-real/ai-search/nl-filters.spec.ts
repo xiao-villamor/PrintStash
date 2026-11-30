@@ -69,8 +69,7 @@ test.describe("AI Search", () => {
       await uploadModel(page, name, { mesh: true, gcode: false });
       const href = await modelCard(page, name).getAttribute("href");
       modelId = Number(new URL(href!, page.url()).pathname.split("/").at(-1));
-      // Upload completion precedes the search projection Job. Wait for the
-      // indexed Model before testing the one-shot suggestion request.
+      // Upload completion precedes the search projection Job.
       await expect
         .poll(
           async () => {
@@ -79,6 +78,8 @@ test.describe("AI Search", () => {
             });
             expect(response.ok()).toBe(true);
             const result: SearchResponse = await response.json();
+            expect(result.legs).toEqual(["lexical"]);
+            expect(result.generations).toEqual([]);
             return result.items.some(
               (item) => item.subject_type === "model" && item.subject_id === modelId,
             );
@@ -86,17 +87,10 @@ test.describe("AI Search", () => {
           { timeout: 30_000 },
         )
         .toBe(true);
-      const immediate = page.waitForResponse((response) => {
-        const url = new URL(response.url());
-        return url.pathname === "/api/v1/search" && url.searchParams.get("instant") === "true";
-      });
+      await page.getByRole("link", { name: "Search", exact: true }).click();
       await page.getByRole("searchbox", { name: "Search library" }).fill(name);
-      await expect(
-        page.locator("[data-search-suggestion]").filter({ hasText: name }),
-      ).toBeVisible();
-      const instant = await (await immediate).json();
-      expect(instant.legs).toEqual(["lexical"]);
-      expect(instant.generations).toEqual([]);
+      await expect(page).toHaveURL((url) => url.searchParams.get("q") === name);
+      await expect(modelCard(page, name)).toBeVisible();
       const endpoint = await page.request.post(`${API}/api/v1/config/ai-search/endpoints`, {
         data: {
           base_url: `http://127.0.0.1:${chatPort}/v1`,

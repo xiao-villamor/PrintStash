@@ -1,6 +1,6 @@
 /** Multipart groupings link existing Models without taking ownership of their files. */
 import type { ModelPageRead, MultipartModelRead } from "../../src/types";
-import { openModelPage, openFilters, openLibraryTools } from "./util";
+import { openModelPage, openFilters } from "./util";
 import { test, expect } from "./helpers";
 import { createCollectionViaVault, modelCard, uploadModel } from "./util";
 
@@ -17,7 +17,6 @@ test.describe("multipart models", () => {
     await uploadModel(page, long, { mesh: true, gcode: true });
 
     await page.goto("/");
-    await openLibraryTools(page);
     await page.getByRole("button", { name: "New multipart set" }).first().click();
     await page.getByLabel("Name", { exact: true }).fill(group);
     await page.getByRole("button", { name: "Create multipart set" }).click();
@@ -99,8 +98,8 @@ test.describe("multipart models", () => {
     await page.getByRole("button", { name: `Add tags to ${group}` }).click();
     const tagsDialog = page.getByRole("dialog");
     const setTag = `assembly-${stamp}`;
-    await tagsDialog.getByRole("textbox", { name: "Tags to add" }).fill(setTag);
-    await tagsDialog.getByRole("button", { name: "Create tag" }).click();
+    await tagsDialog.getByRole("textbox", { name: "Find or create tag" }).fill(setTag);
+    await tagsDialog.getByRole("button", { name: /^Create tag/ }).click();
     await tagsDialog.getByRole("button", { name: "Save tags" }).click();
     await expect(page.getByText(setTag.toUpperCase())).toBeVisible();
     await expect(modelCard(page, base)).toBeVisible();
@@ -121,7 +120,7 @@ test.describe("multipart models", () => {
     await page.getByRole("link", { name: group }).click();
     const aggregateUrl = page.url();
     await page.getByRole("link", { name: new RegExp(short) }).click();
-    await page.getByRole("tab", { name: "Revisions" }).click();
+    await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
     await expect(page.getByText("Rev 1", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Recommended", { exact: true }).first()).toBeVisible();
 
@@ -160,7 +159,6 @@ test.describe("multipart models", () => {
       )
       .toContain(base);
 
-    await openLibraryTools(page);
     await page.getByRole("button", { name: "New multipart set" }).first().click();
     const create = page.getByRole("dialog", { name: "New multipart set", exact: true });
     await create.getByLabel("Name", { exact: true }).fill(group);
@@ -172,7 +170,6 @@ test.describe("multipart models", () => {
     await expect(page.getByRole("link", { name: new RegExp(base) })).toBeVisible();
 
     await page.goto("/?type=all");
-    await openLibraryTools(page);
     await page.getByRole("button", { name: "New multipart set" }).first().click();
     await page.getByLabel("Name", { exact: true }).fill(secondGroup);
     await page.getByRole("button", { name: "Create multipart set" }).click();
@@ -192,7 +189,7 @@ test.describe("multipart models", () => {
     await expect(page.getByRole("link", { name: secondGroup, exact: true })).toBeVisible();
     await openModelPage(page, base);
     await expect(page.getByRole("heading", { name: base, exact: true })).toBeVisible();
-    await page.getByRole("tab", { name: "Revisions" }).click();
+    await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
     await expect(page.getByText("Rev 1", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Recommended", { exact: true }).first()).toBeVisible();
     await page.goBack();
@@ -239,7 +236,6 @@ test.describe("multipart models", () => {
     await uploadModel(page, first, { collection: folder });
     await uploadModel(page, second, { collection: folder });
     await page.goto("/");
-    await openLibraryTools(page);
     await page.getByRole("button", { name: "New multipart set" }).first().click();
     await page.getByLabel("Name", { exact: true }).fill(group);
     await page.getByRole("button", { name: "Create multipart set" }).click();
@@ -475,7 +471,7 @@ test.describe("Multipart selection", () => {
         ).toBeVisible();
         await page.goto(`/models/${modelId}`);
         await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
-        await page.getByRole("tab", { name: "Revisions" }).click();
+        await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
         await expect(page.getByText("Rev 1", { exact: true }).first()).toBeVisible();
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),

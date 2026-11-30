@@ -39,8 +39,10 @@ test.describe("printers", () => {
     await collapseNavigationSidebar(page);
     await page.getByRole("button", { name: "Add printer" }).click();
     const setup = page.getByRole("dialog", { name: "Add printer", exact: true });
-    await setup.getByLabel("Name", { exact: true }).fill(name);
-    await setup.getByPlaceholder("http://printer.local:7125").fill(`http://127.0.0.1:${port}`);
+    await setup.getByLabel("Printer name", { exact: true }).fill(name);
+    await setup
+      .getByRole("textbox", { name: "Moonraker URL", exact: true })
+      .fill(`http://127.0.0.1:${port}`);
     await setup.getByRole("button", { name: "Add printer" }).click();
 
     const link = page.getByRole("link", { name, exact: true });
@@ -71,9 +73,11 @@ test.describe("printers", () => {
     const setup = page.getByRole("dialog", { name: "Add printer", exact: true });
     await expect(setup.getByRole("heading", { name: "Connection" })).toBeVisible();
     await expect(setup.getByText("Printer model (optional)")).toBeVisible();
-    await setup.getByLabel("Name", { exact: true }).fill(name);
+    await setup.getByLabel("Printer name", { exact: true }).fill(name);
     await setup.getByLabel("Notes (optional)").fill("A printer for visual review");
-    await page.getByPlaceholder("http://printer.local:7125").fill("http://127.0.0.1:13");
+    await page
+      .getByRole("textbox", { name: "Moonraker URL", exact: true })
+      .fill("http://127.0.0.1:13");
     await page.getByRole("button", { name: "Add printer" }).last().click();
 
     const card = page.getByRole("link", { name: new RegExp(name) });
@@ -214,7 +218,7 @@ test.describe("short-screen printer setup", () => {
       await heading.scrollIntoViewIfNeeded();
       await expect(heading).toBeInViewport();
       const name = `cancelled-printer-${Date.now()}`;
-      await dialog.getByLabel("Name", { exact: true }).fill(name);
+      await dialog.getByLabel("Printer name", { exact: true }).fill(name);
       await dialog.getByLabel("PrusaLink URL", { exact: true }).fill("http://127.0.0.1:7125");
       await dialog.getByLabel("Password", { exact: true }).fill("unused-test-password");
 
