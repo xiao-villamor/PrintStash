@@ -416,23 +416,28 @@ test.describe("Model preview browsing", () => {
 
     await card.locator("[data-model-preview]").hover();
 
-    await page.screenshot({ path: testInfo.outputPath("card-hover.png") });
-    const shadow = await card.evaluate((element) => {
-      const style = getComputedStyle(element);
-      const reference = document.createElement("span");
-      reference.style.color = "var(--border-strong)";
-      element.append(reference);
-      const neutral = getComputedStyle(reference).color;
-      reference.remove();
-      return {
-        radius: style.borderRadius,
-        overflow: getComputedStyle(element.closest(".library-virtual-row")!).overflowX,
-        neutral: style.borderTopColor === neutral,
-        shadow: style.boxShadow,
-      };
+    const readShadow = () =>
+      card.evaluate((element) => {
+        const style = getComputedStyle(element);
+        const reference = document.createElement("span");
+        reference.style.color = "var(--border-strong)";
+        element.append(reference);
+        const neutral = getComputedStyle(reference).color;
+        reference.remove();
+        return {
+          radius: style.borderRadius,
+          overflow: getComputedStyle(element.closest(".library-virtual-row")!).overflowX,
+          neutral: style.borderTopColor === neutral,
+          shadow: style.boxShadow,
+        };
+      });
+    await expect.poll(readShadow).toMatchObject({
+      radius: "6px",
+      neutral: true,
+      overflow: "visible",
+      shadow: expect.stringContaining("0px 8px 20px -10px"),
     });
-    expect(shadow).toMatchObject({ radius: "6px", neutral: true, overflow: "visible" });
-    expect(shadow.shadow).toContain("0px 8px 20px -10px");
+    await page.screenshot({ path: testInfo.outputPath("card-hover.png") });
   });
 
   test("persists a hidden card preview label across reload", async ({ page }) => {

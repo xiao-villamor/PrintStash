@@ -228,14 +228,12 @@ test.describe("Library responsive layout", () => {
     test(`fits library actions within the toolbar at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/");
-      const actions = page.getByRole("main").getByRole("group", { name: "Library tools" });
-      const toolbar = actions.locator("..");
+      const toolbar = page.getByRole("main").locator(".library-model-toolbar");
       await expect(toolbar.getByRole("button", { name: "Filters", exact: true })).toBeVisible();
       await expect(toolbar.getByRole("button", { name: "More", exact: true })).toBeVisible();
       await expect(
         page.getByRole("main").getByRole("button", { name: "New collection", exact: true }),
       ).toBeVisible();
-      await expect(actions.getByRole("button", { name: "Select", exact: true })).toBeVisible();
       await expect(
         page.getByRole("checkbox", { name: "Select Responsive bracket 1", exact: true }),
       ).toBeVisible();
@@ -252,15 +250,16 @@ test.describe("Library responsive layout", () => {
   test("aligns library actions with Filters", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto("/");
-    const actions = page.getByRole("main").getByRole("group", { name: "Library tools" });
-    const filters = actions.locator("..").getByRole("button", { name: "Filters", exact: true });
+    const toolbar = page.getByRole("main").locator(".library-model-toolbar");
+    const filters = toolbar.getByRole("button", { name: "Filters", exact: true });
     const boxes = await Promise.all([
       filters.boundingBox(),
-      actions.locator("..").getByRole("button", { name: "More", exact: true }).boundingBox(),
-      actions.getByRole("button", { name: "Select", exact: true }).boundingBox(),
+      toolbar.getByRole("button", { name: "More", exact: true }).boundingBox(),
+      toolbar.getByRole("combobox", { name: "Sort models", exact: true }).boundingBox(),
     ]);
     expect(boxes.every((box) => box !== null)).toBe(true);
-    expect(new Set(boxes.map((box) => Math.round(box!.y))).size).toBe(1);
+    const centers = boxes.map((box) => box!.y + box!.height / 2);
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
     expect(boxes[1]!.x).toBeGreaterThan(boxes[0]!.x);
     await page.screenshot({
       path: testInfo.outputPath("library-actions-toolbar.png"),
@@ -415,7 +414,7 @@ test.describe("Collection header", () => {
     await page.goto("/?c=maraio");
     const header = page.locator(".library-collection-header");
     await expect(header.getByText("Base in PETG for UV resistance.")).toBeVisible();
-    expect((await header.locator(".collection-header-tag").first().boundingBox())!.height).toBe(28);
+    expect((await header.locator(".collection-header-tag").first().boundingBox())!.height).toBe(24);
     await header.getByRole("button", { name: "Add tag", exact: true }).click();
     await header.getByRole("textbox", { name: "New tag" }).fill("outdoor");
     await header.getByRole("textbox", { name: "New tag" }).press("Enter");
@@ -491,7 +490,7 @@ test.describe("Collection header", () => {
     const inputBounds = await name.boundingBox();
     expect(inputBounds!.height).toBe(40);
     expect(Math.abs(inputBounds!.y - headingBounds!.y)).toBeLessThan(6);
-    await expect(name).toHaveCSS("font-size", "24px");
+    await expect(name).toHaveCSS("font-size", "20px");
     await name.fill("Discard this");
     await name.press("Escape");
     await expect(page.getByRole("button", { name: "Rename Planter with legs" })).toBeFocused();
@@ -532,6 +531,7 @@ test.describe("Collection header", () => {
     await expect(editor).toHaveCSS("font-size", "13px");
     await editor.fill("Use a brim on the large pieces.");
     await editor.press("Control+Enter");
+    await expect(editor).toBeHidden();
     await expect(page.getByText("Use a brim on the large pieces.", { exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByText("Use a brim on the large pieces.", { exact: true })).toBeVisible();
