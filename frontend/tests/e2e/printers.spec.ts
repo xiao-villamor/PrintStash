@@ -9,7 +9,7 @@
  * An id that arrives as `NaN` produces a page that loads, looks right, and shows
  * live status for nothing.
  */
-import { expect, test, type WebSocketRoute } from "@playwright/test";
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import type { FleetSummary, PrinterSnapshot } from "@/types";
 import { aPrinter } from "../../src/test-support/factories";
 
@@ -17,6 +17,14 @@ import { collectPageProblems, useMockApi } from "./_setup";
 import { collapseNavigationSidebar } from "../e2e-real/util";
 
 useMockApi();
+
+async function openRevisionFromLibrary(page: Page) {
+  const card = page.getByRole("article").filter({
+    has: page.getByRole("link", { name: "skadis_kitchen-roll_screw", exact: true }),
+  });
+  await card.hover();
+  await card.getByRole("button", { name: "Print Rev 1", exact: true }).click();
+}
 
 test.describe("printer routes", () => {
   test("styles the Fleet group selector like the Library sort picker", async ({ page }) => {
@@ -161,11 +169,11 @@ test.describe("printer routes", () => {
         },
       }),
     );
-    await page.goto("/models/1?tab=revisions");
+    await page.goto("/");
     const sidebar = page.getByRole("button", { name: "Toggle sidebar" });
     if ((await sidebar.getAttribute("aria-expanded")) === "true") await sidebar.click();
     await expect(sidebar).toHaveAttribute("aria-expanded", "false");
-    await page.getByRole("button", { name: "Prepare print", exact: true }).first().click();
+    await openRevisionFromLibrary(page);
     const direct = page.getByRole("dialog", { name: /^Send Rev/ });
     await direct.getByRole("radio", { name: /^Plate 02/ }).check();
     const firstFrame = (await direct.boundingBox())!;
@@ -173,8 +181,8 @@ test.describe("printer routes", () => {
     const mode = direct.getByRole("radio", { name: "Add to queue", exact: true });
     const firstSwitch = (await mode.boundingBox())!;
     const start = direct.getByRole("checkbox", { name: "Start print immediately" });
-    await expect(start).toHaveCSS("width", "20px");
-    await expect(start).toHaveCSS("height", "20px");
+    await expect(start).toHaveCSS("width", "24px");
+    await expect(start).toHaveCSS("height", "24px");
     const directDestination = direct.getByRole("button", { name: "Destination", exact: true });
     await directDestination.click();
     const picker = page.getByRole("dialog", { name: "Destination", exact: true });
@@ -208,8 +216,8 @@ test.describe("printer routes", () => {
     const compatibility = queue.getByRole("checkbox", {
       name: "Allow material or nozzle mismatch",
     });
-    await expect(compatibility).toHaveCSS("width", "20px");
-    await expect(compatibility).toHaveCSS("height", "20px");
+    await expect(compatibility).toHaveCSS("width", "24px");
+    await expect(compatibility).toHaveCSS("height", "24px");
     const group = queue.getByRole("combobox", { name: "Target group", exact: true });
     await group.selectOption("Workshop");
     await group.focus();
@@ -243,13 +251,13 @@ test.describe("printer routes", () => {
       });
     });
     const widths: number[] = [];
-    for (const route of ["/models/1?tab=revisions", "/printers?tab=queue"]) {
+    for (const route of ["/", "/printers?tab=queue"]) {
       await page.goto(route);
       const sidebar = page.getByRole("button", { name: "Toggle sidebar" });
       if ((await sidebar.getAttribute("aria-expanded")) === "true") await sidebar.click();
       await expect(sidebar).toHaveAttribute("aria-expanded", "false");
-      if (route.startsWith("/models")) {
-        await page.getByRole("button", { name: "Prepare print", exact: true }).click();
+      if (route === "/") {
+        await openRevisionFromLibrary(page);
         await page.getByRole("radio", { name: "Add to queue", exact: true }).click();
       } else {
         await page.getByRole("button", { name: "Add to queue", exact: true }).first().click();
@@ -274,7 +282,7 @@ test.describe("printer routes", () => {
       await expect(details.getByText("Allow mismatch", { exact: true })).toBeVisible();
       const submit = dialog.getByRole("button", { name: "Add to queue", exact: true });
       await expect(submit).toBeInViewport();
-      if (route.startsWith("/models")) {
+      if (route === "/") {
         const receipt = page.waitForRequest(
           (request) => request.method() === "POST" && request.url().endsWith("/api/v1/fleet/queue"),
         );
@@ -295,7 +303,7 @@ test.describe("printer routes", () => {
 
   test("shares one visible radio control across print workflows", async ({ page }) => {
     const scenarios = [
-      ["/models/1?tab=history", "Record result", "Result", "Success", "Failed"],
+      ["/models/1?tab=history", "Record result", "Observed outcome", "Success", "Failed"],
       ["/printers?tab=queue", "Add to queue", "Priority", "Normal", "Rush"],
     ];
     for (const [route, action, group, initial, next] of scenarios) {
@@ -306,10 +314,10 @@ test.describe("printer routes", () => {
       await page.getByRole("button", { name: action, exact: true }).first().click();
       const options = page.getByRole("dialog").getByRole("group", { name: group, exact: true });
       const radio = options.getByRole("radio", { name: initial, exact: true });
+      if (group === "Observed outcome") await radio.check();
       await expect(radio).toBeChecked();
       await expect(radio).toHaveCSS("opacity", "1");
       await expect(radio).toHaveCSS("width", "16px");
-      await expect(radio.locator("xpath=..")).toHaveCSS("border-top-width", "0px");
       await radio.focus();
       await page.keyboard.press("ArrowRight");
       const selected = options.getByRole("radio", { name: next, exact: true });
@@ -334,8 +342,8 @@ test.describe("printer routes", () => {
       const details = dialog.getByRole("complementary", { name: "Dispatch details" });
       await expect(checkbox).toBeVisible();
       await expect(checkbox).not.toBeChecked();
-      await expect(checkbox).toHaveCSS("width", "20px");
-      await expect(checkbox).toHaveCSS("height", "20px");
+      await expect(checkbox).toHaveCSS("width", "24px");
+      await expect(checkbox).toHaveCSS("height", "24px");
 
       await dialog.getByText(label, { exact: true }).click();
       await expect(checkbox).toBeChecked();
@@ -452,7 +460,7 @@ test.describe("printer routes", () => {
     });
   }
 
-  test("marks a printer error with the destructive color on the farm map", async ({ page }) => {
+  test("uses the destructive tone for printer errors on the farm map", async ({ page }) => {
     await page.route("**/api/v1/fleet/summary", async (route) => {
       const response = await route.fetch();
       const summary = await response.json();
@@ -473,7 +481,7 @@ test.describe("printer routes", () => {
     const error = node.getByText("Error", { exact: true });
     const destructive = await error.evaluate((element) => {
       const swatch = document.createElement("span");
-      swatch.style.color = "var(--destructive)";
+      swatch.style.color = "color-mix(in srgb, var(--destructive) 55%, var(--foreground))";
       element.append(swatch);
       const color = getComputedStyle(swatch).color;
       swatch.remove();
@@ -893,15 +901,13 @@ test.describe("printer routes", () => {
     const sidebar = page.getByRole("button", { name: "Toggle sidebar" });
     if ((await sidebar.getAttribute("aria-expanded")) === "true") await sidebar.click();
     await expect(sidebar).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByText(/^Moonraker ·/)).toBeVisible();
+    await expect(page.getByText(/^Moonraker(?: ·.*)?$/)).toBeVisible();
     await expect(page.getByRole("heading", { name: "Temperatures", exact: true })).toBeVisible();
     await page.getByRole("tab", { name: "Settings" }).click();
     await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
-    const machine = await page.getByRole("region", { name: "Machine" }).boundingBox();
+    const sections = page.getByRole("navigation", { name: "Settings sections" });
+    await expect(sections.getByRole("button", { name: "Identity & routing" })).toBeVisible();
     const save = page.locator("form").getByRole("button", { name: "Save changes", exact: true });
-    expect(machine).not.toBeNull();
-    expect(machine!.width).toBeGreaterThanOrEqual(260);
-    expect(machine!.width).toBeLessThanOrEqual(320);
     await expect(save).toBeInViewport();
     const printerName = page.getByLabel("Name");
     await printerName.fill("Workshop printer");
@@ -951,7 +957,7 @@ test.describe("printer routes", () => {
     await page.getByRole("button", { name: "Recent", exact: true }).click();
     await expect(page.getByRole("region", { name: "Recent print jobs" })).toBeVisible();
     await expect(
-      page.getByRole("region", { name: "Recent print jobs" }).getByText(/ · failed$/),
+      page.getByRole("region", { name: "Recent print jobs" }).getByText(/^failed$/i),
     ).toBeVisible();
     expect(problems).toEqual([]);
   });

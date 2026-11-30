@@ -5,7 +5,7 @@
  * routing, telemetry, persisted job history, and operator controls.
  */
 import { test, expect } from "./helpers";
-import { collapseNavigationSidebar, modelCard, openModelPage, uploadGcodeModel } from "./util";
+import { collapseNavigationSidebar, ingestModelFixture, modelCard, openModelPage } from "./util";
 
 // Fleet (0.11.0): a real, live Moonraker emulator (backend/tests/fakes/
 // mock_printer.py, booted standalone by playwright.real.config.ts's webServer
@@ -48,17 +48,17 @@ test.describe("fleet queue", () => {
     }).toPass({ timeout: 30_000 });
 
     // Queue the recommended Revision for the fleet printer.
-    await uploadGcodeModel(page, modelName);
+    await ingestModelFixture(page, modelName, "gcode");
+    await page.goto("/");
     await openModelPage(page, modelName);
     await expect(page.getByRole("heading", { name: modelName })).toBeVisible();
     await page.getByRole("tab", { name: /^Print/ }).click();
-    await page
-      .getByRole("tabpanel", { name: /^Print/ })
-      .getByRole("button", { name: "Prepare print", exact: true })
-      .click();
-    await page.getByRole("radio", { name: "Add to queue", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Add to queue", exact: true });
+    await page.getByRole("button", { name: "Prepare print", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Prepare print", exact: true });
+    await dialog.getByRole("radio", { name: "Add to queue", exact: true }).click();
     await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Printer", exact: true }).click();
+    await page.getByRole("option", { name: new RegExp(`^${printerName}\\b`) }).click();
     await dialog.getByRole("button", { name: "Add to queue", exact: true }).click();
     await expect(dialog).toHaveCount(0);
 
@@ -103,9 +103,9 @@ test.describe("fleet queue", () => {
     const modelName = `e2e-cockpit-model-${stamp}`;
 
     // ── Set up a Model and register the isolated emulator ──
+    await ingestModelFixture(page, modelName, "gcode");
     await page.goto("/");
     await collapseNavigationSidebar(page);
-    await uploadGcodeModel(page, modelName);
     const modelHref = await modelCard(page, modelName).getAttribute("href");
     const modelPath = new URL(modelHref!, page.url()).pathname;
     expect(modelPath).toMatch(/^\/models\/\d+$/);
@@ -174,7 +174,8 @@ test.describe("fleet queue", () => {
 
     // ── Use the native Queue and Maintenance pickers with the keyboard ──
     await page.goto("/printers");
-    await page.getByRole("button", { name: /^Active jobs/ }).click();
+    await page.getByRole("tab", { name: "Queue", exact: true }).click();
+    await page.getByRole("button", { name: "Active", exact: true }).click();
     await expect(page.getByRole("button", { name: "Active", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
