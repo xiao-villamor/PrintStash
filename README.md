@@ -25,6 +25,8 @@ Import models, save slicer settings, manage prints, and estimate costs in one se
 
 A 45-second look at the unified model library, G-code previews, cost estimates, and print queue.
 
+https://github.com/user-attachments/assets/39876cf8-8745-4298-8772-dff682bf04b4
+
 ## Quick Start
 
 You need **Docker with the Compose plugin**, an AMD64 or ARM64 host, and space
