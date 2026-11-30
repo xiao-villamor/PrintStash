@@ -145,7 +145,7 @@ test.describe("mounted library source root recovery", () => {
         .getByRole("combobox")
         .filter({ hasText: "Vault storage" })
         .selectOption(String(libraryId));
-      await dialog.getByRole("button", { name: /upload to vault/i }).click();
+      await dialog.getByRole("button", { name: /upload to library/i }).click();
       await expect(dialog).toHaveCount(0);
 
       await expect
@@ -333,7 +333,7 @@ test.describe("mounted library source root recovery", () => {
       await dialog.getByPlaceholder("e.g. Bracket v2").fill(name);
       const destination = dialog.getByRole("combobox").filter({ hasText: "Vault storage" });
       await destination.selectOption(String(libraryId));
-      await dialog.getByRole("button", { name: /upload to vault/i }).click();
+      await dialog.getByRole("button", { name: /upload to library/i }).click();
       await expect(dialog).toHaveCount(0);
 
       const written = path.join(root, `${name}.gcode`);

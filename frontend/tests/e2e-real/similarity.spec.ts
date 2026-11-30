@@ -157,7 +157,7 @@ test.describe("Standalone similarity", () => {
           .locator('input[accept=".gcode,.g,.gco,.bgcode,.gcode.3mf"]')
           .setInputFiles({ name: `${name}.gcode`, mimeType: "text/plain", buffer: revision });
         await page.getByPlaceholder("e.g. Bracket v2").fill(name);
-        await page.getByRole("button", { name: /upload to vault/i }).click();
+        await page.getByRole("button", { name: /upload to library/i }).click();
         await expect(dialog).toHaveCount(0);
         await page.getByRole("button", { name: "Notifications" }).click();
         const task = page.getByText(`Upload ${name}`, { exact: true }).locator("..");

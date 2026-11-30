@@ -51,7 +51,7 @@ test.describe("uploads", () => {
     const accepted = page.waitForResponse((response) =>
       /\/artifact-uploads\/[^/]+\/finalize$/.test(response.url()),
     );
-    await page.getByRole("button", { name: /upload to vault/i }).click();
+    await page.getByRole("button", { name: /upload to library/i }).click();
     const upload = await (await accepted).json();
     expect(upload.job_id).toBeTruthy();
     await expect(async () => {
@@ -145,7 +145,7 @@ test.describe("uploads", () => {
       .locator('input[accept=".stl,.3mf,.obj,.glb,.gltf,.ply,.3dm,.fbx,.step,.stp,.dxf,.ctb,.goo"]')
       .setInputFiles(file);
     await page.getByPlaceholder("e.g. Bracket v2").fill(name);
-    await page.getByRole("button", { name: /upload to vault/i }).click();
+    await page.getByRole("button", { name: /upload to library/i }).click();
     await expect(dialog).toHaveCount(0);
     await secondChunkSeen;
 
@@ -402,7 +402,7 @@ test.describe("completed upload results", () => {
       .locator('input[accept=".stl,.3mf,.obj,.glb,.gltf,.ply,.3dm,.fbx,.step,.stp,.dxf,.ctb,.goo"]')
       .setInputFiles(file);
     await page.getByPlaceholder("e.g. Bracket v2").fill(requested);
-    await page.getByRole("button", { name: /upload to vault/i }).click();
+    await page.getByRole("button", { name: /upload to library/i }).click();
     await expect(dialog).toHaveCount(0);
     const completion = page.locator("[data-sonner-toast]").filter({
       hasText: "Saved to an existing Model. Open it to review files and revisions.",
