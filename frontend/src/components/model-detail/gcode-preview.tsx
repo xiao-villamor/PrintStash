@@ -174,12 +174,14 @@ export function GcodePreview({
   let unavailable;
   if (embedded && query.isError) {
     unavailable = (
-      <ReadFailure
-        title="Couldn’t load sliced plates"
-        error={query.error}
-        onRetry={() => void query.refetch()}
-        retrying={query.isFetching}
-      />
+      <div className="toolpath-notice">
+        <ReadFailure
+          title="Couldn’t load sliced plates"
+          error={query.error}
+          onRetry={() => void query.refetch()}
+          retrying={query.isFetching}
+        />
+      </div>
     );
   } else if (embedded && query.isPending) {
     unavailable = (
