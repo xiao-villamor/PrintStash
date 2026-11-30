@@ -145,11 +145,17 @@ test.describe("collections", () => {
     const model = `e2e-history-model-${stamp}`;
     const headingName = `${parent}-heading`;
     const bulkName = `${parent}-bulk`;
-    await createCollectionViaVault(page, parent);
-    await createCollectionViaVault(page, child, parent);
+    // Collection creation has its own browser test. Seed the hierarchy here
+    // so this test's browser time goes to navigation across the two renames.
+    const root = await page.request.post("/api/v1/collections", { data: { name: parent } });
+    expect(root.status()).toBe(201);
+    const nested = await page.request.post("/api/v1/collections", {
+      data: { name: child, parent_id: (await root.json()).id },
+    });
+    expect(nested.status()).toBe(201);
+    const childId = String((await nested.json()).id);
     await uploadModel(page, model, { collection: `${parent}/${child}` });
-    await expect(page).toHaveURL((url) => url.searchParams.has("cid"));
-    const childId = new URL(page.url()).searchParams.get("cid");
+    await expect(page).toHaveURL((url) => url.searchParams.get("cid") === childId);
     const modelHref = await modelCard(page, model).getAttribute("href");
     const modelPath = new URL(modelHref!, page.url()).pathname;
 
