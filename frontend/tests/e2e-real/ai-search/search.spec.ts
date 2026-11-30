@@ -279,18 +279,22 @@ test.describe("AI Search", () => {
       await page.getByRole("button", { name: "Clear search", exact: true }).click();
       await expect(page).toHaveURL(
         (url) =>
-          url.pathname === "/" &&
-          url.searchParams.get("type") === "all" &&
-          url.searchParams.get("sort") === "date-desc",
+          url.pathname === "/search" &&
+          url.searchParams.get("mode") === "hybrid" &&
+          !url.searchParams.has("q"),
       );
       await expect(box).toHaveValue("");
       await expect(page.getByRole("heading", { name: "Search results", exact: true })).toHaveCount(
         0,
       );
       await box.fill("bike lamp attachment");
-      await box.click();
-      await aiMode.click();
-      await expect(page).toHaveURL(/\/search\?q=bike\+lamp\+attachment/);
+      await box.press("Enter");
+      await expect(page).toHaveURL(
+        (url) =>
+          url.pathname === "/search" &&
+          url.searchParams.get("mode") === "hybrid" &&
+          url.searchParams.get("q") === "bike lamp attachment",
+      );
       await expect(link).toBeVisible();
       await link.click();
       await expect(page).toHaveURL(new RegExp(`/documents/${documentId}$`));

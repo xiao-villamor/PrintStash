@@ -305,6 +305,49 @@ class TestDeepSuite:
         assert invocations
         assert all("--fail-on-flaky-tests" in command for command in invocations)
 
+    def test_mock_browser_partitions_cover_every_shard_once(self) -> None:
+        job = _workflow("deep-ci.yml")["jobs"]["browser-mock"]
+        partitions = job["strategy"]["matrix"]["partition"]
+        assert partitions == [1, 2, 3, 4, 5, 6, "production-pwa"]
+        shard = next(
+            step
+            for step in job["steps"]
+            if step.get("name") == "Run Mock-API browser shard"
+        )
+        assert shard["if"] == "matrix.partition != 'production-pwa'"
+        assert shard["env"]["SHARD"] == "${{ matrix.partition }}/6"
+        assert '--shard="$SHARD"' in shard["run"]
+        assert job["strategy"]["fail-fast"] is False
+
+    def test_production_pwa_runs_independently_from_mock_shards(self) -> None:
+        job = _workflow("deep-ci.yml")["jobs"]["browser-mock"]
+        production = next(
+            step
+            for step in job["steps"]
+            if step.get("name") == "Verify production PWA cache contracts"
+        )
+        assert production["if"] == "matrix.partition == 'production-pwa'"
+        assert production["env"] == {"PLAYWRIGHT_PRODUCTION_PWA": "1"}
+
+    @pytest.mark.parametrize("job_name", ["browser-mock", "browser-real"])
+    def test_browser_jobs_stop_within_their_time_budget(self, job_name: str) -> None:
+        job = _workflow("deep-ci.yml")["jobs"][job_name]
+        assert job["timeout-minutes"] <= 45
+        commands = _commands(job)
+        assert "--global-timeout=" in commands
+
+    def test_mock_browser_partitions_publish_distinct_reports(self) -> None:
+        job = _workflow("deep-ci.yml")["jobs"]["browser-mock"]
+        report = next(
+            step
+            for step in job["steps"]
+            if step.get("name") == "Upload Playwright report"
+        )
+        assert (
+            report["with"]["name"] == "playwright-report-mock-${{ matrix.partition }}"
+        )
+        assert report["if"] == "${{ !cancelled() }}"
+
     def test_main_browser_partitions_cover_every_shard_once(self):
         job = _workflow("deep-ci.yml")["jobs"]["browser-real"]
         rows = job["strategy"]["matrix"]["include"]

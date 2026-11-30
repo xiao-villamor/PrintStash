@@ -430,9 +430,14 @@ jobs:
       - run: pnpm coverage
 
   browser-mock:
-    name: Mock-API browser suite
+    name: Mock-API browser suite (${{ matrix.partition }})
     # Playwright 1.60 does not support Ubuntu 26.04.
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [1, 2, 3, 4, 5, 6, production-pwa]
     defaults:
       run:
         working-directory: frontend
@@ -448,16 +453,21 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:e2e --fail-on-flaky-tests
+      - name: Run Mock-API browser shard
+        if: matrix.partition != 'production-pwa'
+        env:
+          SHARD: ${{ matrix.partition }}/6
+        run: pnpm test:e2e --shard="$SHARD" --retries=1 --global-timeout=1200000 --fail-on-flaky-tests
       - name: Verify production PWA cache contracts
+        if: matrix.partition == 'production-pwa'
         env:
           PLAYWRIGHT_PRODUCTION_PWA: "1"
-        run: pnpm test:e2e --fail-on-flaky-tests
+        run: pnpm test:e2e --global-timeout=1200000 --fail-on-flaky-tests
       - name: Upload Playwright report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-mock
+          name: playwright-report-mock-${{ matrix.partition }}
           path: |
             frontend/playwright-report/
             frontend/test-results/
@@ -468,6 +478,7 @@ jobs:
     name: Real-backend browser (${{ matrix.suite }}, ${{ matrix.shard }}/${{ matrix.shards }})
     # Playwright 1.60 does not support Ubuntu 26.04.
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -520,6 +531,7 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Run isolated browser suite
         working-directory: frontend
+        timeout-minutes: 35
         env:
           SUITE: ${{ matrix.suite }}
           SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
@@ -527,7 +539,7 @@ jobs:
           case "$SUITE" in
             main)
               export PLAYWRIGHT_EXTERNAL_LIBRARY_ROOT="$(mktemp -d "${RUNNER_TEMP}/printstash-mounted.XXXXXX")"
-              pnpm exec playwright test --config=playwright.real.config.ts --shard="$SHARD" --fail-on-flaky-tests
+              pnpm exec playwright test --config=playwright.real.config.ts --shard="$SHARD" --fail-on-flaky-tests --global-timeout=1800000
               ;;
             onboarding)
               pnpm exec playwright test --config=playwright.onboarding.config.ts --fail-on-flaky-tests
