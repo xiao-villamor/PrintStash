@@ -31,6 +31,7 @@ from app.db.models import (
     Model,
 )
 from app.modules.ingestion import ingestion
+from app.modules.library.model_views.browse import revision
 from app.modules.sources import external_library
 from app.modules.storage.storage_opendal import OpenDALStorageBackend
 from app.modules.storage.storage_providers import TransportKind, TransportSpec
@@ -108,6 +109,37 @@ class TestScanLibrary:
         after = db_session.get(File, before.id)
         assert after.sha256 == old_sha  # content unchanged
         assert after.source_mtime == pytest.approx(future)  # signature refreshed
+
+    def test_keeps_browse_revision_when_only_the_mtime_changes(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        use_local_storage(tmp_path)
+        nas = tmp_path / "nas"
+        path = drop_gcode(nas, "stable.gcode", marker="browse-revision")
+        library = build_external_library(db_session, nas)
+        external_library.scan_library(library.id)
+        before = revision(db_session)
+        future = path.stat().st_mtime + 5000.0
+        os.utime(path, (future, future))
+
+        external_library.scan_library(library.id)
+
+        assert revision(db_session) == before
+
+    def test_advances_browse_revision_when_bytes_change(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        use_local_storage(tmp_path)
+        nas = tmp_path / "nas"
+        drop_gcode(nas, "changed.gcode", marker="before")
+        library = build_external_library(db_session, nas)
+        external_library.scan_library(library.id)
+        before = revision(db_session)
+        drop_gcode(nas, "changed.gcode", marker="longer after")
+
+        external_library.scan_library(library.id)
+
+        assert revision(db_session).browse_revision != before.browse_revision
 
     def test_mtime_jitter_within_tolerance_skips_rehash(
         self, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch

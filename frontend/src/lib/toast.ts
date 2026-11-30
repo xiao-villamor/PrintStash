@@ -124,8 +124,8 @@ export const toast = {
   },
 
   /** Show a neutral info toast. */
-  info(message: string, description?: string): void {
-    sonner(message, { description, duration: 4000 });
+  info(message: string, description?: string, id?: string): void {
+    sonner.info(message, { id, description, duration: 4000 });
   },
 };
 

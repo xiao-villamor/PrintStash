@@ -8,7 +8,7 @@ import { useUiLocale } from "@/lib/i18n";
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, CheckCircle2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Plug, Save, RefreshCw } from "lucide-react";
 
 import { useSpoolmanCommands } from "@/lib/queries/settings-spoolman";
 import { captureEditingBase } from "@/lib/api/editing";
@@ -25,6 +25,10 @@ import { Button } from "@/components/ui/button";
 const INPUT_CLASS = SETTINGS_FIELD;
 
 const SECRET_MASK = "********";
+
+function isHttpUrl(value: string): boolean {
+  return URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
+}
 
 export function SpoolmanConnectCard({
   canEdit,
@@ -86,6 +90,7 @@ export function SpoolmanConnectCard({
       setApiKey(status.has_api_key ? SECRET_MASK : "");
     }
   }
+  const urlInvalid = baseUrl.trim() !== "" && !isHttpUrl(baseUrl.trim());
   const connected = !!status?.connected;
   const historyChanged =
     review.phase === "ready" && review.snapshot.edit_epoch !== (draftBase ?? status)?.edit_epoch;
@@ -135,7 +140,7 @@ export function SpoolmanConnectCard({
     }
   }
   const saveConnection = (revised?: SpoolmanStatus) => {
-    if (!baseUrl.trim() || !connectionForm.current?.reportValidity()) return;
+    if (!baseUrl.trim() || !isHttpUrl(baseUrl.trim())) return;
     return mutate(
       { base_url: baseUrl.trim(), api_key: apiKey === SECRET_MASK ? undefined : apiKey },
       uiText("Saved."),
@@ -213,6 +218,7 @@ export function SpoolmanConnectCard({
           onClick={runTest}
           disabled={busy || !baseUrl.trim() || review.phase !== "idle"}
         >
+          <Plug className="h-4 w-4" aria-hidden />
           {uiText("Test connection")}
         </Button>
         <Button
@@ -222,6 +228,7 @@ export function SpoolmanConnectCard({
           loading={busy}
           disabled={busy || !baseUrl.trim() || review.phase !== "idle"}
         >
+          {!busy && <Save className="h-4 w-4" aria-hidden />}
           {uiText("Save")}
         </Button>
       </>
@@ -242,6 +249,7 @@ export function SpoolmanConnectCard({
             <div role="alert">
               <p>{userMessage(query.error)}</p>
               <button type="button" onClick={() => void query.refetch()}>
+                <RefreshCw className="h-4 w-4" aria-hidden />
                 {uiText("Retry")}
               </button>
             </div>
@@ -334,8 +342,24 @@ export function SpoolmanConnectCard({
                       setBaseUrl(e.target.value);
                     }}
                     placeholder="http://spoolman.local:7912"
+                    aria-invalid={urlInvalid || undefined}
+                    aria-describedby={urlInvalid ? formId + "-base-url-error" : undefined}
                     className={INPUT_CLASS}
                   />
+                  {baseUrl.trim() === "" && (
+                    <p className="text-xs text-muted-foreground">
+                      {uiText("Enter the Spoolman URL to test or save the connection.")}
+                    </p>
+                  )}
+                  {urlInvalid && (
+                    <p
+                      id={formId + "-base-url-error"}
+                      role="alert"
+                      className="text-xs text-destructive"
+                    >
+                      {uiText("Enter a full URL such as http://spoolman.local:7912.")}
+                    </p>
+                  )}
                 </div>
                 <div className="settings-preference-row">
                   <label className="text-sm font-medium" htmlFor={formId + "-api-key"}>
@@ -385,7 +409,7 @@ export function SpoolmanConnectCard({
                     />
                   </div>
                   {status?.native_hook_detected && (
-                    <div className="space-y-2 border border-border p-3 text-xs text-foreground">
+                    <div className="space-y-2 rounded-lg border border-border p-3 text-xs text-foreground">
                       <div className="flex items-start gap-2">
                         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-warning" />
                         <span>
@@ -411,7 +435,7 @@ export function SpoolmanConnectCard({
               {/* Inventory */}
               {enabled && connected && spools && spools.length > 0 && (
                 <div className="pt-1 border-t border-border">
-                  <h4 className="pb-2 pt-3 text-[13px] font-medium text-foreground">
+                  <h4 className="pb-2 pt-3 text-field font-medium text-foreground">
                     {uiText("Inventory")}
                   </h4>
                   <ul className="space-y-1">

@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { FileQuestion, LockKeyhole, ServerCrash, WifiOff } from "lucide-react";
+import { FileQuestion, LockKeyhole, RefreshCw, ServerCrash, WifiOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
@@ -45,6 +45,7 @@ export function PageFailure({
   description,
   onRetry,
   retrying = false,
+  stackActions = false,
   reload = false,
   fullScreen = false,
 }: {
@@ -53,6 +54,7 @@ export function PageFailure({
   description?: string;
   onRetry?: () => void;
   retrying?: boolean;
+  stackActions?: boolean;
   reload?: boolean;
   fullScreen?: boolean;
 }) {
@@ -66,19 +68,21 @@ export function PageFailure({
       aria-labelledby={heading}
       className={`flex w-full flex-col overflow-y-auto bg-background text-foreground ${fullScreen ? "min-h-dvh" : "h-full min-h-full"}`}
     >
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-6 sm:px-8">
-        <a
-          href="/"
-          className="text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          PrintStash
-        </a>
-        {presentation.code && (
-          <span className="font-mono text-xs tabular-nums text-muted-foreground">
-            {presentation.code}
-          </span>
-        )}
-      </div>
+      {fullScreen && (
+        <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-6 sm:px-8">
+          <a
+            href="/"
+            className="text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            PrintStash
+          </a>
+          {presentation.code && (
+            <span className="font-mono text-xs tabular-nums text-muted-foreground">
+              {presentation.code}
+            </span>
+          )}
+        </div>
+      )}
       <div className="flex flex-1 items-center justify-center px-6 py-12 sm:px-8">
         <div className="w-full max-w-lg text-center">
           <div
@@ -87,16 +91,20 @@ export function PageFailure({
           >
             <Icon className="h-7 w-7" strokeWidth={1.5} />
           </div>
-          <h1
-            id={heading}
-            className="text-balance text-3xl font-semibold tracking-tight sm:text-4xl"
-          >
+          {!fullScreen && presentation.code && (
+            <p className="mb-2 font-mono text-xs tabular-nums text-muted-foreground">
+              {presentation.code}
+            </p>
+          )}
+          <h1 id={heading} className="text-balance text-2xl font-semibold tracking-tight">
             {title ?? uiText(presentation.titleKey)}
           </h1>
           <p className="mx-auto mt-4 max-w-md text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
             {description ?? uiText(presentation.descriptionKey)}
           </p>
-          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+          <div
+            className={`mt-8 flex items-center justify-center gap-3 ${stackActions ? "flex-col" : "flex-wrap"}`}
+          >
             {kind === "authentication" && (
               <Button asChild>
                 <a href="/login">{uiText("Sign in")}</a>
@@ -107,6 +115,7 @@ export function PageFailure({
                 onClick={reload ? () => window.location.reload() : onRetry}
                 loading={retrying}
               >
+                {!retrying && <RefreshCw className="size-4" aria-hidden />}
                 {uiText(reload ? "Reload page" : "Retry")}
               </Button>
             )}
@@ -114,7 +123,7 @@ export function PageFailure({
               asChild
               variant={onRetry || reload || kind === "authentication" ? "outline" : "default"}
             >
-              <a href="/">{uiText("Back to vault")}</a>
+              <a href="/">{uiText("Back to Library")}</a>
             </Button>
           </div>
         </div>

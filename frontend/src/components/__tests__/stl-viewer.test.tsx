@@ -1,5 +1,6 @@
 /** The viewer renders persisted failure reasons before mounting native WebGL. */
-import { render as renderUi, screen, waitFor } from "@testing-library/react";
+import { render as renderUi, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -136,6 +137,19 @@ describe("STLViewer", () => {
     expect(screen.getByText("Failed to load 3D preview")).toBeVisible();
     expect(screen.queryByText(/PrivateProviderDetails/)).toBeNull();
     expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("restarts preview preparation after Retry", async () => {
+    const fetcher = vi
+      .fn<typeof getDerivedBlob>()
+      .mockRejectedValueOnce(new ApiError(500, "server_error", "server error"))
+      .mockResolvedValue({ ready: false });
+    render(<STLViewer url="/api/v1/files/1/stl" previewFetcher={fetcher} />);
+    const alert = await screen.findByRole("alert", { name: "Failed to load 3D preview" });
+
+    await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("status", { name: "Preparing 3D preview…" })).toBeVisible();
   });
 
   it("shows a memory refusal", async () => {

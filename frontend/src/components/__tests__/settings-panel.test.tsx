@@ -444,7 +444,7 @@ describe("SettingsPanel", () => {
       await openCreateUser();
       await user.click(screen.getByLabelText("Username"));
       await user.paste("maker");
-      await user.click(screen.getByLabelText("Email (optional)"));
+      await user.click(screen.getByLabelText(/^Email\s*\(optional\)/));
       await user.paste("maker@example.test");
       await user.click(screen.getByLabelText("Initial password"));
       await user.paste("Password123");
@@ -472,8 +472,10 @@ describe("SettingsPanel", () => {
       await user.click(screen.getByLabelText("Initial password"));
       await user.paste("short");
       await user.type(screen.getByLabelText("Confirm password"), "short");
+      await user.click(screen.getByRole("button", { name: "Create" }));
 
-      expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+      expect(screen.getByRole("dialog", { name: "Create user" })).toBeVisible();
+      expect(screen.queryByText("Passwords do not match.")).toBeNull();
     });
 
     it("blocks a password confirmation that does not match", async () => {
@@ -484,7 +486,7 @@ describe("SettingsPanel", () => {
       await userEvent.type(screen.getByLabelText("Confirm password"), "Password124");
 
       expect(screen.getByText("Passwords do not match.")).toBeVisible();
-      expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+      expect(screen.getByLabelText("Confirm password")).toBeInvalid();
     });
 
     it("keeps the account when deletion fails", async () => {
@@ -977,6 +979,9 @@ describe("SettingsPanel", () => {
       });
 
       await user.click(await screen.findByRole("button", { name: "Revoke API key" }));
+      expect(requestsWithMethod("DELETE")).toEqual([]);
+      const dialog = await screen.findByRole("dialog", { name: "Revoke this API key?" });
+      await user.click(within(dialog).getByRole("button", { name: "Revoke API key" }));
 
       await waitFor(() =>
         expect(
@@ -1362,6 +1367,16 @@ describe("SettingsPanel", () => {
       expect(await screen.findByRole("button", { name: /Backup now/ })).toBeVisible();
       expect(screen.getByLabelText("Upload backup archive")).toBeInTheDocument();
       expect(screen.getByLabelText("Retention (days)")).toHaveValue(30);
+    });
+
+    it("keeps manual backup as the single primary backup action", async () => {
+      renderSettings({ at: "/settings?section=backup" });
+
+      expect(await screen.findByRole("button", { name: /Backup now/ })).toHaveClass("bg-primary");
+      expect(screen.getByRole("button", { name: "Save backup settings" })).not.toHaveClass(
+        "bg-primary",
+      );
+      expect(screen.getByRole("button", { name: "Save retention" })).not.toHaveClass("bg-primary");
     });
 
     it("saves backup retention from the backup section", async () => {
@@ -2350,6 +2365,15 @@ describe("SettingsPanel", () => {
       expect(screen.getByRole("button", { name: "Save retention" })).toBeDisabled();
       expect(app.requestsWithMethod("PUT")).toHaveLength(0);
     });
+    it("explains a negative retention below the field", async () => {
+      renderSettings({ at: "/settings?section=trash" });
+      const input = await screen.findByLabelText("Keep deleted items for");
+      await waitFor(() => expect(input).toBeEnabled());
+      await userEvent.clear(input);
+      await userEvent.type(input, "-5");
+      expect(await screen.findByRole("alert")).toHaveTextContent("Enter a whole number of days");
+      expect(input).toBeInvalid();
+    });
     it("retries a failed trash configuration read", async () => {
       let reads = 0;
       renderSettings({
@@ -2701,6 +2725,25 @@ describe("SettingsPanel", () => {
 
       await waitFor(() => expect(requestsWithMethod("DELETE")).toHaveLength(2));
       expect(await screen.findByText("Trash is empty.")).toBeVisible();
+    });
+
+    it("omits live thumbnails from trashed Model rows", async () => {
+      const thumbnail = "/api/v1/files/8/thumbnail";
+      const app = renderSettings({
+        at: "/settings?section=trash",
+        routes: {
+          "GET /api/v1/models/trash": json([{ ...TRASHED_MODEL, thumbnail_url: thumbnail }]),
+        },
+      });
+
+      expect(await screen.findByText(TRASHED_MODEL.name)).toBeVisible();
+
+      expect(app.requestsWithMethod("GET").map((request) => request.url)).not.toContain(thumbnail);
+      expect(
+        screen
+          .getByRole("region", { name: "Deleted models and multipart sets" })
+          .querySelector("img"),
+      ).toBeNull();
     });
 
     it("shows how long each trashed item has left", async () => {
@@ -3793,7 +3836,7 @@ describe("Settings account intent", () => {
     });
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(
-      await screen.findByText("This request could not be completed. Try again."),
+      await screen.findByText("The server had a problem. Try again in a moment."),
     ).toBeVisible();
     expect(username).toHaveValue("retry-maker");
     expect(screen.getByLabelText("Initial password")).toHaveValue("FakePassword123");
@@ -4104,7 +4147,7 @@ describe("Settings resource access recovery", () => {
     await userEvent.selectOptions(within(card).getByLabelText("Role"), "edit");
     await userEvent.click(within(card).getByRole("button", { name: "Grant" }));
     expect(
-      await screen.findByText("This request could not be completed. Try again."),
+      await screen.findByText("The server had a problem. Try again in a moment."),
     ).toBeVisible();
     expect(within(card).getByLabelText("User")).toHaveValue("2");
     expect(within(card).getByLabelText("Role")).toHaveValue("edit");

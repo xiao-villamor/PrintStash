@@ -143,7 +143,9 @@ test.describe("Model preview browsing", () => {
     await expect(next).toBeFocused();
     await expect(navigation).toHaveCSS("opacity", "1");
 
-    const heading = page.getByRole("main").getByRole("heading", { name: "All Models" });
+    const heading = page
+      .getByRole("main")
+      .getByRole("heading", { name: "Library", level: 1, exact: true });
     const source = await card.locator("[data-model-preview]").boundingBox();
     const target = await heading.boundingBox();
     if (!source || !target) throw new Error("Missing gallery drag bounds");

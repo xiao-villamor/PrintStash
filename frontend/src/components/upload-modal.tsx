@@ -13,7 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { vaultConfigOptions } from "@/lib/queries/settings-config";
 import { librarySourcesOptions } from "@/lib/queries/settings-library-sources";
-import { ChevronDown, File as FileIcon, Loader2, Plus, Upload, X } from "lucide-react";
+import { ChevronDown, File as FileIcon, Loader2, Plus, Upload, X, RefreshCw } from "lucide-react";
 import { useCollectionLookup, useCollectionSearch, useTags } from "@/lib/queries";
 import { CollectionPicker } from "@/components/collection-picker";
 import { toast } from "@/lib/toast";
@@ -144,9 +144,11 @@ export function UploadModal({
   // ingest task. No mesh+G-code linking (that stays on the "Files" tab).
   // Picking/dropping a folder mirrors its subfolders into nested collections.
   const [bulkSelection, setBulkSelection] = useState<BulkSelection>(EMPTY_BULK);
+  const [archiveInFiles, setArchiveInFiles] = useState(false);
   const bulkFiles = bulkSelection.kind === "bulk" ? bulkSelection.items : [];
   const zipFile = bulkSelection.kind === "zip" ? bulkSelection.file : null;
   const submissionKind = mode === "files" ? "files" : bulkSelection.kind;
+
   const [folderReview, setFolderReview] = useState(true);
   const folderPreparation = useRef<AbortController | null>(null);
   useEffect(() => () => folderPreparation.current?.abort(), []);
@@ -155,6 +157,12 @@ export function UploadModal({
   }, [open]);
   const hasFolder = bulkFiles.some((item) => item.relPath !== "");
   const modelFiles = bulkFiles.filter(isBulkModel);
+  const nothingToUpload =
+    submissionKind === "files"
+      ? !meshFile && !gcodeFile
+      : submissionKind === "bulk"
+        ? modelFiles.length === 0
+        : !zipFile;
   const bulkRef = useRef<HTMLInputElement>(null);
   const bulkFolderRef = useRef<HTMLInputElement>(null);
   const [modelName, setModelName] = useState("");
@@ -545,7 +553,7 @@ export function UploadModal({
       open={open}
       onClose={close}
       labelledBy="upload-modal-title"
-      className={`upload-dialog border border-border bg-card shadow-lg ${onboarding ? "upload-dialog-onboarding" : "upload-dialog-standard"}`}
+      className={`upload-dialog overflow-hidden rounded-lg border border-border bg-card shadow-dialog ${onboarding ? "upload-dialog-onboarding" : "upload-dialog-standard"}`}
     >
       <>
         <div className="upload-dialog-heading flex items-start justify-between gap-4 border-b border-border px-6 py-6">
@@ -581,7 +589,7 @@ export function UploadModal({
         </div>
 
         {!auth.isAuthenticated && (
-          <div className="mx-6 mt-4 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-200 font-mono">
+          <div className="mx-6 mt-4 rounded border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning font-mono">
             {uiText("Sign in before uploading.")}{" "}
             <a href="/login" className="underline">
               {uiText("Open login")}
@@ -663,6 +671,12 @@ export function UploadModal({
                     accept={SOURCE_ACCEPT}
                     file={meshFile}
                     setFile={(f) => {
+                      if (f && isArchiveFile(f.name)) {
+                        setMeshFile(null);
+                        setArchiveInFiles(true);
+                        return;
+                      }
+                      setArchiveInFiles(false);
                       setMeshFile(f);
                       if (f) autoName(f);
                     }}
@@ -684,6 +698,27 @@ export function UploadModal({
                     dropLabel={uiText("Drop G-code or")}
                     inputRef={gcodeRef}
                   />
+                  {archiveInFiles && (
+                    <div
+                      role="alert"
+                      className="col-span-full flex flex-wrap items-center gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                    >
+                      <span className="min-w-0 flex-1">
+                        {uiText("ZIP archives are uploaded from the Bulk tab.")}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => {
+                          setArchiveInFiles(false);
+                          setMode("bulk");
+                        }}
+                      >
+                        {uiText("Open Bulk tab")}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <>
@@ -771,7 +806,7 @@ export function UploadModal({
                     onChange={(e) => setModelName(e.target.value)}
                     className={
                       onboarding
-                        ? "upload-field h-10 w-full border border-input bg-field-surface px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                        ? "upload-field h-10 w-full rounded-md border border-input bg-field-surface px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                         : "upload-field"
                     }
                     placeholder={
@@ -1020,6 +1055,7 @@ export function UploadModal({
                       else void sources.refetch();
                     }}
                   >
+                    <RefreshCw className="h-4 w-4" aria-hidden />
                     {uiText("Retry")}
                   </Button>
                 )}
@@ -1034,11 +1070,21 @@ export function UploadModal({
                 )}
               </p>
             )}
+            {nothingToUpload && !submitting && (
+              <p id="upload-submit-reason" className="self-center text-xs text-muted-foreground">
+                {submissionKind === "bulk"
+                  ? uiText("Add a model file to upload.")
+                  : submissionKind === "zip"
+                    ? uiText("Choose a ZIP archive to prepare.")
+                    : uiText("Choose a model or G-code file to upload.")}
+              </p>
+            )}
             <Button type="button" variant="outline" onClick={close}>
               {uiText("Cancel")}
             </Button>
             <Button
               type="submit"
+              aria-describedby={nothingToUpload && !submitting ? "upload-submit-reason" : undefined}
               aria-busy={pendingTagCount > 0}
               disabled={
                 submitting ||
@@ -1047,11 +1093,7 @@ export function UploadModal({
                 (!user?.is_superuser && !collectionPath) ||
                 // A destination that has not resolved yet would land at the root.
                 (collectionPath !== "" && chosenCollection === null) ||
-                (submissionKind === "files"
-                  ? !meshFile && !gcodeFile
-                  : submissionKind === "bulk"
-                    ? modelFiles.length === 0
-                    : !zipFile)
+                nothingToUpload
               }
             >
               {submitting ? (
@@ -1065,14 +1107,14 @@ export function UploadModal({
                 ) : modelFiles.length > 0 ? (
                   uiText("counts.uploadModels", { count: modelFiles.length })
                 ) : (
-                  uiText("Upload to vault")
+                  uiText("Upload to Library")
                 )
               ) : submissionKind === "zip" ? (
                 uiText("Prepare archive")
               ) : onboarding ? (
                 t("setup.addModel")
               ) : (
-                uiText("Upload to vault")
+                uiText("Upload to Library")
               )}
             </Button>
           </div>
@@ -1361,7 +1403,7 @@ export function BulkFiles({
       {archive && (
         <div
           key={`${archive.name}:${archive.size}:${archive.lastModified}`}
-          className={`flex items-center gap-2 border border-border bg-muted px-3 py-2 ${archive === initialQueue.archive ? "" : "animate-card-arrive"}`}
+          className={`flex items-center gap-2 rounded-md border border-border bg-muted px-3 py-2 ${archive === initialQueue.archive ? "" : "animate-card-arrive"}`}
         >
           <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate text-xs">{archive.name}</span>

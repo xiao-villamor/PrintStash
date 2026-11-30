@@ -69,7 +69,9 @@ test.describe("Library responsive layout", () => {
           );
         }, label);
         await page.goto("/");
-        await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+        await expect(
+          page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+        ).toBeVisible();
         if (width < 768) {
           await expect(page.getByRole("button", { name: "Recent", exact: true })).toBeHidden();
           return;

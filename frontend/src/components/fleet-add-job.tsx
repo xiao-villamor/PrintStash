@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -363,6 +364,7 @@ function AddJobForm({
                     variant="outline"
                     onClick={() => void plates.refetch()}
                   >
+                    <RefreshCw className="h-4 w-4" aria-hidden />
                     {uiText("Retry")}
                   </Button>
                 </div>

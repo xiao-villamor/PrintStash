@@ -397,7 +397,9 @@ test.describe("vault route", () => {
       if (url.pathname === "/api/v1/models/browse") views.push(url.searchParams.get("view") ?? "");
     });
     await page.goto("/?type=multipart&sort=name-asc");
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await page
       .getByRole("main")
       .getByRole("button", { name: /maraio/ })
@@ -405,7 +407,9 @@ test.describe("vault route", () => {
     await expect(page.getByRole("heading", { name: "maraio" })).toBeVisible();
     await expect(page).toHaveURL((url) => url.searchParams.get("type") === "multipart");
     await page.goBack();
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await expect(page).toHaveURL(
       (url) => !url.searchParams.has("c") && url.searchParams.get("type") === "multipart",
     );
@@ -419,7 +423,9 @@ test.describe("vault route", () => {
       .getByRole("navigation", { name: "Navigation", exact: true })
       .getByRole("link", { name: "PrintStash", exact: true })
       .click();
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
 
     await page
       .getByRole("main")
@@ -430,7 +436,9 @@ test.describe("vault route", () => {
 
     await page.goBack();
     await expect(page).toHaveURL(/\/\?type=all&sort=date-desc$/);
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
 
     await page.goBack();
     await expect(page).toHaveURL(/\/settings$/);
@@ -488,13 +496,15 @@ test.describe("vault route", () => {
     });
 
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await expect.poll(() => roots.length).toBeGreaterThan(0);
     expect(roots.every((url) => url.searchParams.get("limit") === "50")).toBe(true);
-    await expect(page.getByRole("dialog", { name: "Collections", exact: true })).toBeHidden();
+    await expect(page.getByRole("dialog", { name: "Library", exact: true })).toBeHidden();
     const restoredReads = roots.length;
     await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "Collections", exact: true })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Library", exact: true })).toBeVisible();
     await page.waitForTimeout(200);
     expect(roots).toHaveLength(restoredReads);
   });
@@ -547,7 +557,9 @@ test.describe("vault route on a phone-width viewport", () => {
   test("names the collection it is showing", async ({ page }) => {
     await gotoMobileVault(page);
 
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await expect(page.getByText(/^\d+ items? shown$/)).toBeVisible();
   });
 

@@ -66,7 +66,6 @@ function setup({
     onRenameCollections: vi.fn<BatchToolbarProps["onRenameCollections"]>(),
     onApplyTags: vi.fn<BatchToolbarProps["onApplyTags"]>(),
     onDeleteSelection: vi.fn<BatchToolbarProps["onDeleteSelection"]>(),
-    onClear: vi.fn<BatchToolbarProps["onClear"]>(),
     ...overrides,
   };
   renderApp(<BatchToolbar {...props} />, { routes: collectionTreeRoutes(library) });
@@ -149,6 +148,28 @@ describe("BatchToolbar", () => {
     expect(props.onApplyTags).toHaveBeenCalledWith(["needs-supports"], []);
   });
 
+  it("says why Apply is unavailable until a tag is chosen", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(screen.getByRole("button", { name: /^tag$/i }));
+
+    const apply = screen.getByRole("button", { name: /apply/i });
+    expect(apply).toBeDisabled();
+    expect(apply).toHaveAccessibleDescription("Choose a tag to add or remove.");
+  });
+
+  it("says why Move here is unavailable until a destination is chosen", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(screen.getByRole("button", { name: /move/i }));
+
+    expect(await screen.findByRole("button", { name: /move here/i })).toHaveAccessibleDescription(
+      "Choose a destination collection.",
+    );
+  });
+
   it("confirms before deleting", async () => {
     const user = userEvent.setup();
     const props = setup({ modelCount: 2 });
@@ -171,7 +192,7 @@ describe("BatchToolbar", () => {
     await user.click(screen.getByRole("button", { name: /^delete$/i }));
 
     expect(screen.getByRole("dialog")).toHaveTextContent(
-      "Folders cannot be restored. Their models can be restored from Trash to All Models.",
+      "Folders cannot be restored. Their models can be restored from Trash to the Library root.",
     );
   });
 
@@ -185,14 +206,6 @@ describe("BatchToolbar", () => {
       "They move to trash and can be restored until purged.",
     );
     expect(screen.getByRole("dialog")).not.toHaveTextContent("Folders cannot be restored");
-  });
-
-  it("clears the selection", async () => {
-    const user = userEvent.setup();
-    const props = setup();
-
-    await user.click(screen.getByRole("button", { name: /clear selection/i }));
-    expect(props.onClear).toHaveBeenCalledTimes(1);
   });
 
   it("adapts actions and renames selected folders", async () => {

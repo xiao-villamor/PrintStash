@@ -17,6 +17,7 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { batchTagModels, getModel } from "@/lib/api/models";
 import { onAuthChange } from "@/lib/auth-store";
 import { ApiError } from "@/lib/errors";
+import { ReadFailure } from "@/components/read-failure";
 import { toast } from "@/lib/toast";
 import { useComboboxNav } from "@/lib/use-combobox-nav";
 import type { ModelRead, TagRead } from "@/types";
@@ -59,7 +60,7 @@ export function ModelTagsDialog({
   const [reviewed, setReviewed] = useState<ModelRead | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [editDenied, setEditDenied] = useState(false);
-  const [readDenied, setReadDenied] = useState(false);
+  const [readError, setReadError] = useState<Error | null>(null);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -105,7 +106,7 @@ export function ModelTagsDialog({
     setProblem(null);
     setReviewed(null);
     setEditDenied(false);
-    setReadDenied(false);
+    setReadError(null);
     setReviewing(false);
   }
 
@@ -199,13 +200,16 @@ export function ModelTagsDialog({
     try {
       const latest = await getModel(model.id, { signal: controller.signal });
       if (!isCurrent(generation) || controller.signal.aborted) return;
-      setReadDenied(false);
+      setReadError(null);
       setReviewed(latest);
       setEditDenied(latest.effective_role !== "edit" && latest.effective_role !== "admin");
     } catch (error) {
       if (!isCurrent(generation) || controller.signal.aborted) return;
-      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
-        setReadDenied(true);
+      if (
+        error instanceof Error &&
+        (readError || (error instanceof ApiError && [401, 403, 404].includes(error.status)))
+      ) {
+        setReadError(error);
         setReviewed(null);
       } else toast.error(error);
     } finally {
@@ -223,15 +227,15 @@ export function ModelTagsDialog({
   }
 
   if (session !== currentSession) return null;
-  if (readDenied)
+  if (readError)
     return (
       <Modal open={open} onClose={close} title={uiText("Edit Model tags")} className="max-w-md">
-        <div role="alert" className="space-y-3">
-          <p>{uiText("Couldn’t load this model")}</p>
-          <Button variant="outline" loading={reviewing} onClick={() => void reviewLatest()}>
-            {uiText("Retry")}
-          </Button>
-        </div>
+        <ReadFailure
+          title={uiText("Couldn’t load this model")}
+          error={readError}
+          onRetry={() => void reviewLatest()}
+          retrying={reviewing}
+        />
       </Modal>
     );
 
@@ -302,7 +306,7 @@ export function ModelTagsDialog({
           <div>
             <label
               htmlFor={`model-tags-${model.id}`}
-              className="mb-1.5 block text-[13px] font-medium text-foreground"
+              className="mb-1.5 block text-field font-medium text-foreground"
             >
               {uiText("Find or create tag")}
             </label>
@@ -324,7 +328,7 @@ export function ModelTagsDialog({
                 <div
                   id={nav.listboxId}
                   role="listbox"
-                  className="mt-1 max-h-40 divide-y divide-border overflow-y-auto border border-border"
+                  className="mt-1 max-h-40 divide-y divide-border overflow-y-auto rounded-md border border-border"
                 >
                   {matching.map((tag, index) => (
                     <button

@@ -25,7 +25,7 @@ test.describe("collection tree", () => {
       await page.goto(`/?c=${parent}`);
 
       const sidebar = page.locator("#collections-pane");
-      const root = sidebar.getByRole("button", { name: "All Models", exact: true });
+      const root = sidebar.getByRole("button", { name: "Library", exact: true });
       const source = sidebar.getByRole("treeitem", { name: child, exact: true });
       const sourceRow = sidebar.locator(`[data-tree-node="${parent}/${child}"]`);
       const movedRow = sidebar.locator(`[data-tree-node="${child}"]`);
@@ -63,7 +63,7 @@ test.describe("collection tree", () => {
         await page.mouse.up();
         await expect(root).toHaveAttribute("aria-busy", "true");
         await expect(
-          sidebar.getByText(`Moving ${child} to All Models…`, { exact: true }),
+          sidebar.getByText(`Moving ${child} to Library…`, { exact: true }),
         ).toBeVisible();
         await expect(sourceRow).toBeVisible();
         await expect(movedRow).toHaveCount(0);

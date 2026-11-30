@@ -1,3 +1,5 @@
+import { FieldErrors } from "@/components/ui/field-errors";
+import { useFormValidation } from "@/lib/form-validation";
 import { inboxFiles, inboxProviderLabel, inboxCanImport } from "./inbox-summary";
 import { ProtectedThumbnail } from "@/components/protected-thumbnail";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -8,11 +10,13 @@ import {
   Clock3,
   FileCheck2,
   Inbox,
+  Link2,
   RefreshCw,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
 
+import { ErrorState } from "@/components/ui/error-state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -34,7 +38,7 @@ import {
 import { inboxApi, useInboxSnapshot, useInboxCommands } from "@/lib/queries/inbox";
 import { timeAgo } from "@/lib/format";
 import { uiText } from "@/lib/locale";
-import { userMessage } from "@/lib/errors";
+import { getErrorMessage, userMessage } from "@/lib/errors";
 import { Link } from "@/lib/link";
 import { useRouter } from "@/lib/navigation";
 import { useI18n } from "@/lib/i18n";
@@ -122,6 +126,20 @@ function ImportList({
                 <h3 className="line-clamp-2 break-words text-sm font-medium leading-5 text-foreground">
                   {title}
                 </h3>
+                {item.state === "failed" && (
+                  <>
+                    {item.error_code && (
+                      <p className="mt-1 text-sm text-destructive">
+                        {getErrorMessage(item.error_code)}
+                      </p>
+                    )}
+                    {item.source_url && (
+                      <p className="mt-1 break-all text-sm text-muted-foreground">
+                        {item.source_url}
+                      </p>
+                    )}
+                  </>
+                )}
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                   <span className="text-muted-foreground">{provider}</span>
                   <span className="inline-flex items-center gap-1">
@@ -141,14 +159,14 @@ function ImportList({
                   {item.results.length > 0 && (
                     <span>{t("inbox.resultSummary", { count: String(item.results.length) })}</span>
                   )}
-                  <span className="text-xs text-muted-foreground">· {statusLabel(item, t)}</span>
+                  <Badge variant={statusVariant(item)}>{statusLabel(item, t)}</Badge>
                 </div>
               </div>
             </div>
             <div className="flex min-w-0 shrink-0 items-center justify-between gap-3 border-t border-border pt-3 sm:justify-end sm:border-0 sm:pt-0">
               <div className="flex flex-wrap justify-end gap-2">
                 {inboxCanImport(item) && (
-                  <Button size="xs" onClick={() => onImport([item.id])}>
+                  <Button size="xs" variant="outline" onClick={() => onImport([item.id])}>
                     {t("inbox.import")}
                   </Button>
                 )}
@@ -168,7 +186,7 @@ function ImportList({
                         });
                     }}
                   >
-                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden />
                     {t("inbox.retry")}
                   </Button>
                 )}
@@ -176,7 +194,7 @@ function ImportList({
                 item.completion !== "partial" &&
                 item.results.length <= 1 &&
                 item.resulting_model_id ? (
-                  <Button size="xs" asChild>
+                  <Button size="xs" variant="outline" asChild>
                     <Link href={`/models/${item.resulting_model_id}`}>{t("inbox.openModel")}</Link>
                   </Button>
                 ) : (
@@ -189,15 +207,14 @@ function ImportList({
                 {item.state !== "importing" && item.state !== "resolving" && (
                   <Button
                     type="button"
-                    size="xs"
-                    variant="outline"
+                    size="icon-sm"
+                    variant="ghost"
                     aria-label={t("inbox.delete")}
                     title={t("inbox.delete")}
                     loading={deletingId === item.id}
                     onClick={() => onDelete(item)}
-                    className="text-muted-foreground hover:text-destructive"
                   >
-                    {uiText("Dismiss…")}
+                    <Trash2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
                   </Button>
                 )}
               </div>
@@ -222,6 +239,13 @@ function stateIcon(item: InboxItem): LucideIcon {
   if (item.state === "failed") return CircleAlert;
   if (item.state === "review") return FileCheck2;
   return Clock3;
+}
+
+function statusVariant(item: InboxItem): "destructive" | "success" | "warning" | "secondary" {
+  if (item.state === "failed") return "destructive";
+  if (item.state === "completed") return "success";
+  if (item.state === "review") return "warning";
+  return "secondary";
 }
 
 function stateIconClass(item: InboxItem): string {
@@ -256,6 +280,7 @@ export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDe
   const router = useRouter();
   const sourceUrlId = useId();
   const captureFormId = useId();
+  const captureValidation = useFormValidation();
   const captureInFlight = useRef(false);
   const [addUrlOpen, setAddUrlOpen] = useState(false);
   const [sourceUrl, setSourceUrl] = useState("");
@@ -369,8 +394,6 @@ export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDe
   }
 
   const visibleItems = activeTab === "queue" ? groups.queue : groups.done;
-  const tabClass =
-    "flex items-center justify-center gap-1 border-b-2 border-transparent pb-3 pt-4 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
   return (
     <PageContainer>
@@ -385,29 +408,31 @@ export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDe
               loading={snapshot.isFetching}
               onClick={() => void snapshot.refetch()}
             >
+              <RefreshCw className="h-4 w-4" aria-hidden />
               {uiText("Refresh")}
             </Button>
-            <Button size="sm" onClick={() => setAddUrlOpen(true)}>
+            <Button
+              size="sm"
+              variant={activeTab === "queue" && selectedReady.length > 0 ? "outline" : "default"}
+              onClick={() => setAddUrlOpen(true)}
+            >
+              <Link2 className="h-4 w-4" aria-hidden />
               {t("inbox.addUrl")}
             </Button>
           </>
         }
       />
       <Card className="overflow-hidden">
-        <div className="flex flex-col gap-3 border-b border-border px-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 border-b border-border px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
           <TabBar
+            variant="framed"
             tabs={[
               {
                 key: "queue",
                 label: (
                   <>
                     {t("inbox.queue")} ·
-                    <Badge
-                      variant="secondary"
-                      className="border-0 bg-transparent px-0 text-muted-foreground"
-                    >
-                      {groups.queue.length}
-                    </Badge>
+                    <span className="font-normal text-muted-foreground">{groups.queue.length}</span>
                   </>
                 ),
               },
@@ -416,22 +441,13 @@ export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDe
                 label: (
                   <>
                     {t("inbox.completed")} ·
-                    <Badge
-                      variant="secondary"
-                      className="border-0 bg-transparent px-0 text-muted-foreground"
-                    >
-                      {groups.done.length}
-                    </Badge>
+                    <span className="font-normal text-muted-foreground">{groups.done.length}</span>
                   </>
                 ),
               },
             ]}
             active={activeTab}
             onChange={setActiveTab}
-            showIndicator={false}
-            className="gap-6"
-            tabClassName={tabClass}
-            activeTabClassName="border-foreground font-semibold"
           />
           {activeTab === "queue" && selectedReady.length > 0 && (
             <Button
@@ -445,10 +461,9 @@ export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDe
             <Button
               type="button"
               size="xs"
-              variant="outline"
+              variant="danger"
               onClick={() => setClearCompletedOpen(true)}
             >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               {t("inbox.clearCompleted")}
             </Button>
           )}
@@ -462,12 +477,12 @@ export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDe
             </div>
           </div>
           {snapshot.isError ? (
-            <div role="alert" className="p-5 text-sm text-destructive">
-              <p>{userMessage(snapshot.error)}</p>
-              <Button variant="outline" onClick={() => void snapshot.refetch()}>
-                {t("inbox.retry")}
-              </Button>
-            </div>
+            <ErrorState
+              layout="block"
+              message={userMessage(snapshot.error)}
+              retryLabel={t("inbox.retry")}
+              onRetry={() => void snapshot.refetch()}
+            />
           ) : loading ? (
             <div aria-label={t("inbox.loading")} className="space-y-3 p-5">
               <Skeleton className="h-14 w-full" />
@@ -522,7 +537,7 @@ export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDe
             <Button
               type="submit"
               form={captureFormId}
-              disabled={!sourceUrl.trim() || commands.capture.isPending}
+              disabled={commands.capture.isPending}
               loading={commands.capture.isPending}
             >
               {uiText("Capture for review")}
@@ -530,26 +545,33 @@ export default function InboxPage({ deps = inboxPageDeps }: { deps?: InboxPageDe
           </>
         }
       >
-        <form id={captureFormId} onSubmit={(event) => void submitCapture(event)}>
-          <FormField
-            label={uiText("Source URL")}
-            htmlFor={sourceUrlId}
-            hintId={`${sourceUrlId}-hint`}
-            hint={uiText(
-              "Create a durable capture, then review its files and confirm or change the collection and tags.",
-            )}
-          >
-            <Input
-              id={sourceUrlId}
-              type="url"
-              inputMode="url"
-              value={sourceUrl}
-              readOnly={commands.capture.isPending}
-              onChange={(event) => setSourceUrl(event.target.value)}
-              placeholder={uiText("Model page, collection, or direct .stl/.zip link")}
-              aria-describedby={`${sourceUrlId}-hint`}
-            />
-          </FormField>
+        <form
+          id={captureFormId}
+          {...captureValidation.formProps}
+          onSubmit={(event) => captureValidation.handle(event, submitCapture)}
+        >
+          <FieldErrors errors={captureValidation.errors}>
+            <FormField
+              label={uiText("Source URL")}
+              htmlFor={sourceUrlId}
+              hintId={`${sourceUrlId}-hint`}
+              hint={uiText(
+                "Create a durable capture, then review its files and confirm or change the collection and tags.",
+              )}
+            >
+              <Input
+                id={sourceUrlId}
+                type="url"
+                inputMode="url"
+                required
+                value={sourceUrl}
+                readOnly={commands.capture.isPending}
+                onChange={(event) => setSourceUrl(event.target.value)}
+                placeholder={uiText("Model page, collection, or direct .stl/.zip link")}
+                aria-describedby={`${sourceUrlId}-hint`}
+              />
+            </FormField>
+          </FieldErrors>
         </form>
       </Modal>
       <ConfirmModal

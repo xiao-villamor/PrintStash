@@ -33,6 +33,7 @@ import { useRouter } from "@/lib/navigation";
 import { Link } from "@/lib/link";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { CollectionNodeRead, OutlinerModelRead, PrinterRead, TagRead } from "@/types";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ancestorPaths } from "@/lib/collection-tree";
 import {
@@ -64,6 +65,7 @@ import {
   Search,
   Trash2,
   X,
+  RefreshCw,
 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
 import {
@@ -93,7 +95,7 @@ type DragPayload =
 
 /** Data every collection drop target in this sidebar registers with dnd-kit. */
 interface CollectionDropData {
-  /** Destination collection, or null for the "All Models" root. */
+  /** Destination collection, or null for the "Library" root. */
   collectionPath: string | null;
   collectionId: number | null;
   name: string;
@@ -136,7 +138,7 @@ function collectionDropTarget(event: DragEndEvent): CollectionDropData | null {
   const data = event.over?.data.current;
   if (data === undefined || !("collectionPath" in data)) return null;
   // SAFETY: `collectionPath` is registered by exactly two `useDroppable` calls
-  // in this file — a collection row and the "All Models" root — and both build
+  // in this file — a collection row and the "Library" root — and both build
   // their `data` with `satisfies CollectionDropData`.
   return data as CollectionDropData;
 }
@@ -150,7 +152,7 @@ const compactTreeDirections = new Map([
   ["d", "ArrowRight"],
 ]);
 
-/** Is the "All Models" group expanded? Open unless this session closed it. */
+/** Is the "Library" group expanded? Open unless this session closed it. */
 function readAllModelsExpanded(): boolean {
   try {
     return sessionStorage.getItem(ALL_EXPANDED_KEY) !== "false";
@@ -383,13 +385,14 @@ function PageControls({
       <div role="status" className="py-1 text-xs text-muted-foreground">
         {uiText("Could not load this list.")}
         <Button
-          variant="ghost"
+          variant="outline"
           size="sm"
           disabled={query.isFetchingNextPage}
           onClick={() =>
             void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())
           }
         >
+          <RefreshCw className="h-4 w-4" aria-hidden />
           {uiText("Retry")}
         </Button>
       </div>
@@ -567,7 +570,7 @@ function SearchResults({
               locate(entry.collection, event.detail === 0 ? event.currentTarget : undefined)
             }
           >
-            <span className="truncate">{entry.collection_label ?? uiText("All Models")}</span>
+            <span className="truncate">{entry.collection_label ?? uiText("Library")}</span>
           </Button>
         </div>
       ))}
@@ -639,8 +642,8 @@ function CollectionTreeRow({
         data-tree-node={node.path}
       >
         {confirming ? (
-          <div className="my-0.5 rounded border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-2 py-1.5">
-            <p className="text-2xs font-medium text-red-700 dark:text-red-400 truncate mb-0.5">
+          <div className="my-0.5 rounded border border-destructive/30 bg-destructive/10 px-2 py-1.5">
+            <p className="text-2xs font-medium text-destructive truncate mb-0.5">
               {uiText("Delete “{value1}”?", { value1: String(node.name ?? "") })}
             </p>
             {hasContent && (
@@ -657,7 +660,7 @@ function CollectionTreeRow({
             <p className="text-3xs text-muted-foreground mb-1.5 leading-snug">
               {hasContent
                 ? uiText(
-                    "Folders cannot be restored. Their models can be restored from Trash to All Models.",
+                    "Folders cannot be restored. Their models can be restored from Trash to the Library root.",
                   )
                 : uiText("This folder cannot be restored.")}
             </p>
@@ -675,7 +678,7 @@ function CollectionTreeRow({
                   onDelete?.(node.id, hasContent);
                   setConfirming(false);
                 }}
-                className="flex-1 rounded px-1.5 py-0.5 text-3xs font-medium bg-red-600 hover:bg-red-700 text-white transition-colors"
+                className="flex-1 rounded px-1.5 py-0.5 text-3xs font-medium bg-destructive-action text-destructive-action-foreground hover:bg-destructive-action-hover transition-colors"
               >
                 {uiText("Delete")}
               </button>
@@ -792,7 +795,7 @@ function DroppableAllModels({
   ctx: TreeContext;
 }) {
   useUiLocale();
-  const target = { collectionPath: null, collectionId: null, name: uiText("All Models") };
+  const target = { collectionPath: null, collectionId: null, name: uiText("Library") };
   const canDrop = ctx.dragging !== null && canDropOn(ctx.dragging, target);
   const receiving = ctx.pendingDestinations.has(null);
   const { setNodeRef, isOver } = useDroppable({
@@ -1200,12 +1203,12 @@ export function FilterSidebarContent({
     s === "printing"
       ? "bg-primary"
       : s === "ready"
-        ? "bg-green-500"
+        ? "bg-success"
         : s === "paused"
-          ? "bg-amber-500"
+          ? "bg-warning"
           : s === "error"
-            ? "bg-red-500"
-            : "bg-slate-400";
+            ? "bg-destructive"
+            : "bg-muted-foreground";
 
   const statusLabel = (status: string) =>
     knownUiText(status.charAt(0).toUpperCase() + status.slice(1), locale);
@@ -1214,11 +1217,11 @@ export function FilterSidebarContent({
     s === "printing"
       ? "text-primary"
       : s === "error"
-        ? "text-red-500"
+        ? "text-destructive"
         : s === "ready"
-          ? "text-green-500"
+          ? "text-success"
           : s === "paused"
-            ? "text-amber-500"
+            ? "text-warning"
             : "text-muted-foreground";
 
   return (
@@ -1329,7 +1332,7 @@ export function FilterSidebarContent({
             {!collectionsOnly && (
               <div className="flex items-center justify-between mb-2 pl-2 pr-1">
                 <h3 className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
-                  {t("Collections")}
+                  {t("Library")}
                 </h3>
                 <button
                   onClick={onCreateCollection}
@@ -1356,7 +1359,7 @@ export function FilterSidebarContent({
               <div
                 className="min-w-0 space-y-0.5 pr-2"
                 role={outlinerQ === "" ? "tree" : undefined}
-                aria-label={uiText("Collections")}
+                aria-label={uiText("Library")}
               >
                 <DroppableAllModels
                   selected={selectedCollection === null}
@@ -1386,7 +1389,7 @@ export function FilterSidebarContent({
                       <div role="status" className="py-1 text-xs text-muted-foreground">
                         {t("Could not load this list.")}
                         <Button
-                          variant="ghost"
+                          variant="outline"
                           size="sm"
                           disabled={restore.isFetching}
                           onClick={() => void restore.refetch()}
@@ -1539,7 +1542,7 @@ export function FilterSidebarContent({
                       }`}
                     >
                       <Folder className="h-4 w-4 mr-2 text-primary" />
-                      {t("Vault only")}
+                      {t("Not on a printer")}
                     </button>
                   </div>
                 </section>
@@ -1556,7 +1559,7 @@ export function FilterSidebarContent({
                   </h3>
                   <div className="relative mb-2">
                     <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
-                    <input
+                    <Input
                       type="text"
                       placeholder={t("Filter tags...")}
                       value={tagFilter}
@@ -1564,7 +1567,7 @@ export function FilterSidebarContent({
                         setTagFilter(e.target.value);
                         setShowAllTags(false);
                       }}
-                      className="w-full pl-7 pr-2 py-1.5 text-sm border border-border rounded bg-field-surface text-foreground font-mono placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring focus:border-primary transition-colors"
+                      className="pl-7 pr-2 font-mono"
                     />
                     {tagFilter && (
                       <button
@@ -1787,7 +1790,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
   return (
     <Localized>
       <aside
-        aria-label={props.collectionsOnly ? uiText("Collections") : undefined}
+        aria-label={props.collectionsOnly ? uiText("Library") : undefined}
         style={{ width: sidebarWidth }}
         className={`${props.collectionsOnly ? "collections-sidebar " : ""}${pane ? "" : "bg-sidebar border-r border-border "} flex min-h-0 flex-col shrink-0 hidden md:flex relative`}
       >
@@ -1797,13 +1800,13 @@ export function FilterSidebar(props: FilterSidebarProps) {
             className="flex h-12 w-full shrink-0 items-center justify-between gap-2 pl-4 pr-2"
           >
             <h2 className="shrink-0 whitespace-nowrap font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
-              {uiText("Collections")}
+              {uiText("Library")}
             </h2>
             <div className="flex shrink-0 items-center">
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7"
+                className="w-7"
                 aria-label={uiText("New collection")}
                 onClick={props.onCreateCollection}
               >
@@ -1812,7 +1815,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7"
+                className="w-7"
                 aria-label={uiText(
                   treeModelsVisible ? "Hide models in tree" : "Show models in tree",
                 )}
@@ -1829,7 +1832,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7"
+                className="w-7"
                 aria-label={uiText("Collapse")}
                 onClick={() => setCollapseVersion((version) => version + 1)}
               >
@@ -1847,9 +1850,12 @@ export function FilterSidebar(props: FilterSidebarProps) {
             <span className="absolute inset-y-0 left-0 pl-2 flex items-center text-muted-foreground">
               <Search className="h-3.5 w-3.5" />
             </span>
-            <input
+            <Input
               data-tree-filter
-              className={`block w-full min-w-0 pl-7 pr-6 border border-border rounded text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring ${props.collectionsOnly ? "h-[34px] bg-field-surface text-xs" : "py-1.5 text-sm bg-field-surface"}`}
+              aria-label={
+                props.collectionsOnly ? uiText("Filter collections") : uiText("Filter outliner...")
+              }
+              className={`pl-7 pr-6 ${props.collectionsOnly ? "h-8 text-xs" : ""}`}
               placeholder={
                 props.collectionsOnly ? uiText("Filter collections") : uiText("Filter outliner...")
               }
@@ -1954,7 +1960,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
             event.preventDefault();
             setSidebarWidth(Math.min(520, Math.max(minimumWidth, width)));
           }}
-          className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-primary/50 transition-colors z-50"
+          className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-primary/50 transition-colors z-dropdown focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
       </aside>
     </Localized>

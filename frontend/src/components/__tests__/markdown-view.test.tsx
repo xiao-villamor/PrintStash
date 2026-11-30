@@ -117,4 +117,13 @@ describe("MarkdownView", () => {
       expect(screen.getByText("Safe text")).toBeInTheDocument();
     });
   });
+
+  describe("headings", () => {
+    it("never adds a second page title", () => {
+      render(<MarkdownView source={"# Notes\n\nBody"} />);
+
+      expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+      expect(screen.getByRole("heading", { name: "Notes", level: 2 })).toBeInTheDocument();
+    });
+  });
 });

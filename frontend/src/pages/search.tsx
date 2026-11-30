@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutGrid, List, Search } from "lucide-react";
+import { ArrowLeft, LayoutGrid, List, Search } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import { SearchFilterControls } from "@/components/search-filter-controls";
@@ -156,7 +156,7 @@ function SearchContent() {
   }
   return (
     <div className="relative flex h-full flex-col overflow-y-auto bg-background pb-24 md:overflow-hidden md:pb-0">
-      <div className="shrink-0 px-4 pb-3 pt-3.5 sm:px-6 [&>div]:flex-row [&>div]:justify-between [&_h1]:text-xl [&_p]:truncate">
+      <div className="shrink-0 px-4 pb-3 pt-6 sm:ps-6 sm:pe-8.5 [&>div]:flex-row [&>div]:justify-between [&_p]:truncate">
         <PageHeader
           actions={
             <Button
@@ -165,6 +165,7 @@ function SearchContent() {
               className="shrink-0"
               onClick={() => router.push("/")}
             >
+              <ArrowLeft className="h-4 w-4" aria-hidden />
               {t("aiSearch.backToLibrary")}
             </Button>
           }
@@ -187,14 +188,12 @@ function SearchContent() {
               <LibrarySearch />
             </div>
           )}
-          <div
-            className="flex gap-6 overflow-x-auto border-b border-border"
-            role="group"
-            aria-label={t("aiSearch.resultTypes")}
-          >
-            <button
+          <div className="flex flex-wrap gap-2" role="group" aria-label={t("aiSearch.resultTypes")}>
+            <Button
               type="button"
-              className={`shrink-0 border-b-2 pb-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${types.length === 0 ? "border-foreground font-semibold" : "border-transparent"}`}
+              variant="outline"
+              size="sm"
+              className={types.length === 0 ? "bg-accent text-accent-foreground" : undefined}
               aria-pressed={types.length === 0}
               onClick={() => {
                 const next = new URLSearchParams(params);
@@ -203,17 +202,19 @@ function SearchContent() {
               }}
             >
               {uiText("All results")}
-            </button>
+            </Button>
             {subjectTypes.map((type) => (
-              <button
+              <Button
                 key={type}
                 type="button"
-                className={`shrink-0 border-b-2 pb-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${types.includes(type) ? "border-foreground font-semibold" : "border-transparent"}`}
+                variant="outline"
+                size="sm"
+                className={types.includes(type) ? "bg-accent text-accent-foreground" : undefined}
                 aria-pressed={types.includes(type)}
                 onClick={() => changeType(type)}
               >
                 {t(`aiSearch.type.${type}`)}
-              </button>
+              </Button>
             ))}
           </div>
           <div className="mt-2">
@@ -359,7 +360,11 @@ function SearchContent() {
                   ? "aiSearch.timeout"
                   : "aiSearch.loadError",
               )}
-              action={<Button onClick={() => void results.refetch()}>{t("aiSearch.retry")}</Button>}
+              action={
+                <Button variant="outline" onClick={() => void results.refetch()}>
+                  {t("aiSearch.retry")}
+                </Button>
+              }
             />
           ) : items.length ? (
             <section aria-label={t("aiSearch.resultsTitle")}>
@@ -424,7 +429,9 @@ function SearchContent() {
               )}
               action={
                 modelId ? (
-                  <Button onClick={() => void results.refetch()}>{t("aiSearch.retry")}</Button>
+                  <Button variant="outline" onClick={() => void results.refetch()}>
+                    {t("aiSearch.retry")}
+                  </Button>
                 ) : undefined
               }
             />

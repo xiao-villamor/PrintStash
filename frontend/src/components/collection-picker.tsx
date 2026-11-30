@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { Check, Folder, Search } from "lucide-react";
+import { Check, Folder, Search, RefreshCw } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Localized } from "@/components/ui/localized";
@@ -152,6 +152,7 @@ export function CollectionPicker({
                 size="xs"
                 onClick={() => void results.refetch()}
               >
+                <RefreshCw className="h-4 w-4" aria-hidden />
                 {uiText("Retry")}
               </Button>
             </div>

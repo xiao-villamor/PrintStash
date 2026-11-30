@@ -595,7 +595,7 @@ async function captureMedia(page, seed) {
   await installExternalMocks(page, modelId, recommended.id);
 
   await page.goto(`${webBase}/?tag=featured`);
-  await page.getByRole("heading", { name: "All Models" }).waitFor();
+  await page.getByRole("heading", { name: "Library" }).waitFor();
   await page.addStyleTag({ content: "main [data-collection-path] { display: none !important; }" });
   await page.locator('a[href^="/models/"]').filter({ hasText: "Mario Coin" }).waitFor();
   await shot(page, "01-vault-overview.png");
@@ -627,7 +627,7 @@ async function captureMedia(page, seed) {
   await shot(page, "06-statistics.png");
 
   await page.goto(`${webBase}/?tag=featured`);
-  await page.getByRole("heading", { name: "All Models" }).waitFor();
+  await page.getByRole("heading", { name: "Library" }).waitFor();
   await page.addStyleTag({ content: "main [data-collection-path] { display: none !important; }" });
   await page.locator('a[href^="/models/"]').filter({ hasText: "Mario Coin" }).waitFor();
   await settle(page);
@@ -654,7 +654,7 @@ async function captureMedia(page, seed) {
   );
 
   await page.goto(`${webBase}/?tag=featured`);
-  await page.getByRole("heading", { name: "All Models" }).waitFor();
+  await page.getByRole("heading", { name: "Library" }).waitFor();
   await page.addStyleTag({ content: "main [data-collection-path] { display: none !important; }" });
   await page.locator('a[href^="/models/"]').filter({ hasText: "Mario Coin" }).waitFor();
   await record(

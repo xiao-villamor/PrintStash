@@ -44,7 +44,9 @@ test.describe("app navigation", () => {
   test("mobile tab opens Similar models", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("similar-entry-mobile.png") });
 
     await page
@@ -99,7 +101,9 @@ for (const width of [1280, 390]) {
   test(`${width === 1280 ? "desktop" : "mobile"} navigation omits Builds`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     if (width === 1280) {
       await page.getByRole("button", { name: "My workspace" }).click();
       await expect(page.getByRole("menuitem", { name: "Builds", exact: true })).toHaveCount(0);
@@ -124,7 +128,7 @@ test.describe("desktop workspace quick access", () => {
   test("keeps workspace choices within the viewport beside the rail", async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto("/");
-    const collections = page.getByRole("complementary", { name: "Collections", exact: true });
+    const collections = page.getByRole("complementary", { name: "Library", exact: true });
     await expect(collections.getByRole("treeitem", { name: "maraio", exact: true })).toBeVisible();
     const trigger = page.getByRole("button", { name: "My workspace", exact: true });
     await trigger.click();
@@ -173,11 +177,9 @@ test.describe("desktop Saved views quick access", () => {
     expect(box!.x + box!.width).toBeLessThanOrEqual(content!.x);
     await page
       .getByRole("navigation", { name: "Navigation" })
-      .getByRole("link", { name: "Collections", exact: true })
+      .getByRole("link", { name: "Library", exact: true })
       .click();
-    await expect(
-      page.getByRole("complementary", { name: "Collections", exact: true }),
-    ).toBeVisible();
+    await expect(page.getByRole("complementary", { name: "Library", exact: true })).toBeVisible();
   });
 });
 
@@ -202,7 +204,7 @@ test.describe("language choices", () => {
     ).toBeFocused();
     await page.reload();
     await expect(
-      page.getByRole("heading", { name: "Todos los modelos", exact: true }),
+      page.getByRole("heading", { name: "Biblioteca", level: 1, exact: true }),
     ).toBeVisible();
   });
 });

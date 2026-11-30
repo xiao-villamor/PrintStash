@@ -65,7 +65,7 @@ test.describe("Library readiness", () => {
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect((await toggle.boundingBox())!.x).toBe(8);
     await toggle.click();
-    const tree = page.getByRole("dialog", { name: "Collections", exact: true });
+    const tree = page.getByRole("dialog", { name: "Library", exact: true });
     await expect(tree.getByRole("treeitem", { name: "maraio", exact: true })).toBeVisible();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await page.keyboard.press("Escape");
@@ -150,9 +150,7 @@ test.describe("Library readiness", () => {
       .click();
     await expect.poll(() => phases(page, "complete")).toHaveLength(1);
     await page.keyboard.press("Escape");
-    await page
-      .getByRole("dialog", { name: "Collections", exact: true })
-      .waitFor({ state: "hidden" });
+    await page.getByRole("dialog", { name: "Library", exact: true }).waitFor({ state: "hidden" });
     await page.keyboard.press("/");
     await page.getByRole("searchbox", { name: "Search library" }).fill("skadis");
     await expect(page).toHaveURL(/q=skadis/);
@@ -247,8 +245,8 @@ test.describe("Library readiness", () => {
         .locator("header")
         .getByRole("button", { name: "Toggle sidebar", exact: true })
         .click();
-      const drawer = page.getByRole("dialog", { name: "Collections", exact: true });
-      await expect(drawer.getByRole("heading", { name: "Collections", exact: true })).toBeVisible();
+      const drawer = page.getByRole("dialog", { name: "Library", exact: true });
+      await expect(drawer.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
       await page.evaluate(
         () =>
           new Promise<void>((resolve) =>
@@ -316,8 +314,8 @@ test.describe("Library readiness", () => {
         .locator("header")
         .getByRole("button", { name: "Toggle sidebar", exact: true })
         .click();
-      const drawer = page.getByRole("dialog", { name: "Collections", exact: true });
-      await expect(drawer.getByRole("heading", { name: "Collections", exact: true })).toBeVisible();
+      const drawer = page.getByRole("dialog", { name: "Library", exact: true });
+      await expect(drawer.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
       await page.evaluate(
         () =>
           new Promise<void>((resolve) =>
@@ -452,7 +450,7 @@ test.describe("Library readiness", () => {
             .some((entry) => /^printstash:navigation:\d+:complete$/.test(entry.name))
         )
           return;
-        const drawer = document.querySelector('[role="dialog"][aria-label="Collections"]');
+        const drawer = document.querySelector('[role="dialog"][aria-label="Library"]');
         if (drawer)
           window.completedDrawer = {
             left: drawer.getBoundingClientRect().left,
@@ -586,7 +584,7 @@ test.describe("Library readiness", () => {
       await page.route("**/", (route) =>
         route.fulfill({
           contentType: "text/html",
-          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>All Models</h1><input data-model-search><div data-collection-path="folder">Folder</div></main>',
+          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>Library</h1><input data-model-search><div data-collection-path="folder">Folder</div></main>',
         }),
       );
     });
@@ -598,7 +596,7 @@ test.describe("Library readiness", () => {
         target: {
           expanded: [],
           collection: null,
-          titles: { en: "All Models", es: "Todos los modelos" },
+          titles: { en: "Library", es: "Biblioteca" },
           branches: [],
           leaves: [],
           folders: ["folder"],
@@ -632,7 +630,7 @@ test.describe("Library readiness", () => {
         target: {
           expanded: [],
           collection: null,
-          titles: { en: "All Models", es: "Todos los modelos" },
+          titles: { en: "Library", es: "Biblioteca" },
           branches: [],
           leaves: [],
           folders: ["folder"],
@@ -650,7 +648,7 @@ test.describe("Library readiness", () => {
       await page.route("**/", (route) =>
         route.fulfill({
           contentType: "text/html",
-          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>All Models</h1><input data-model-search><div data-collection-path="folder">Folder</div><article data-library-entry="/models/1"><div data-library-thumbnail="pending"><img width="80" height="80" src="/pending-image.svg"></div></article></main>',
+          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>Library</h1><input data-model-search><div data-collection-path="folder">Folder</div><article data-library-entry="/models/1"><div data-library-thumbnail="pending"><img width="80" height="80" src="/pending-image.svg"></div></article></main>',
         }),
       );
       try {
@@ -680,7 +678,7 @@ test.describe("Library readiness", () => {
       await page.route("**/", (route) =>
         route.fulfill({
           contentType: "text/html",
-          body: `<aside class="bg-sidebar" style="width:200px;height:100px"><button role="button" title="Repeated" ${attribute}="wrong" style="width:100px">Repeated</button></aside><main><h1>All Models</h1><input data-model-search></main>`,
+          body: `<aside class="bg-sidebar" style="width:200px;height:100px"><button role="button" title="Repeated" ${attribute}="wrong" style="width:100px">Repeated</button></aside><main><h1>Library</h1><input data-model-search></main>`,
         }),
       );
       await page.addInitScript(installObserver, {
@@ -689,7 +687,7 @@ test.describe("Library readiness", () => {
         target: {
           expanded: [],
           collection: null,
-          titles: { en: "All Models", es: "Todos los modelos" },
+          titles: { en: "Library", es: "Biblioteca" },
           branches: kind === "branch" ? ["Repeated"] : [],
           leaves: kind === "leaf" ? ["Repeated"] : [],
           entries: [],
@@ -785,7 +783,7 @@ test.describe("Library readiness", () => {
         body:
           documents === 1
             ? "<main><h1>Starting</h1></main><script>setTimeout(() => location.reload(), 80)</script>"
-            : '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>All Models</h1><input data-model-search></main>',
+            : '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>Library</h1><input data-model-search></main>',
       });
     });
     await page.addInitScript(installObserver, {
@@ -794,7 +792,7 @@ test.describe("Library readiness", () => {
       target: {
         expanded: [],
         collection: null,
-        titles: { en: "All Models", es: "Todos los modelos" },
+        titles: { en: "Library", es: "Biblioteca" },
         branches: [],
         leaves: [],
         entries: [],
@@ -816,13 +814,13 @@ test.describe("Library readiness", () => {
       await page.route("**/", (route) =>
         route.fulfill({
           contentType: "text/html",
-          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>All Models</h1><input data-model-search><button>Next</button></main>',
+          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>Library</h1><input data-model-search><button>Next</button></main>',
         }),
       );
       const target = {
         expanded: [],
         collection: null,
-        titles: { en: "All Models", es: "Todos los modelos" },
+        titles: { en: "Library", es: "Biblioteca" },
         branches: [],
         leaves: [],
         entries: [],
@@ -856,7 +854,7 @@ test.describe("Library readiness", () => {
       await page.route("**/", (route) =>
         route.fulfill({
           contentType: "text/html",
-          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>All Models</h1><input data-model-search hidden disabled><input data-model-search disabled><button aria-label="Filters" hidden>Filters</button><button disabled>Filters</button></main>',
+          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>Library</h1><input data-model-search hidden disabled><input data-model-search disabled><button aria-label="Filters" hidden>Filters</button><button disabled>Filters</button></main>',
         }),
       );
       await page.addInitScript(installObserver, {
@@ -865,7 +863,7 @@ test.describe("Library readiness", () => {
         target: {
           expanded: [],
           collection: null,
-          titles: { en: "All Models", es: "Todos los modelos" },
+          titles: { en: "Library", es: "Biblioteca" },
           branches: [],
           leaves: [],
           entries: [],

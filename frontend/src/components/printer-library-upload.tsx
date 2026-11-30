@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { RefreshCw } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 
 import {
@@ -144,6 +145,7 @@ export function PrinterLibraryUpload({
                   size="xs"
                   onClick={() => void plates.refetch()}
                 >
+                  <RefreshCw className="h-4 w-4" aria-hidden />
                   {uiText("Retry")}
                 </Button>
               </div>

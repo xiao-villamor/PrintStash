@@ -276,7 +276,8 @@ describe("GcodePreview", () => {
         "GET /api/v1/files/10/gcode-plates": json({ detail: "embedded_gcode_busy" }, 429),
       },
     });
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load sliced plates");
+    const panel = await screen.findByRole("alert", { name: "Couldn’t load sliced plates" });
+    expect(panel.parentElement).toHaveClass("toolpath-notice");
     view.route(platesRoute);
 
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));

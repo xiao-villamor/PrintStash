@@ -296,6 +296,7 @@ class TestLibraryContractTransfer:
     def test_preserves_versioned_library_through_database_transfer(
         self, databases, provisioned
     ):
+        from app.db import library_browse_v4
         from app.db.models import Model, ModelTagLink, MultipartModel, MultipartPart
         from app.modules.administration.database_transfer import snapshot_postgres
         from app.modules.library.model_views.browse import revision
@@ -321,6 +322,7 @@ class TestLibraryContractTransfer:
             SQLModel.metadata.create_all(target)
         transfer(source, target, dry_run=False)
         with Session(target) as session:
+            assert library_browse_v4.installed(session.connection())
             # Normal transfer retains the copied incarnation. Search rematerialization
             # can legitimately advance browse counters after row-proof verification.
             assert (
@@ -339,6 +341,7 @@ class TestLibraryContractTransfer:
         try:
             snapshot_postgres(target, snapshot)
             with Session(snapshot) as session:
+                assert library_browse_v4.installed(session.connection())
                 assert revision(session) == target_authority
                 assert session.get_one(Model, model_id).edit_epoch == editing_epoch
                 assert (

@@ -43,7 +43,7 @@ export function FavoriteSavedViewRow({
   }
   const filters = view.filters;
   const summary = [
-    filters.q || uiText("All Models"),
+    filters.q || uiText("Library"),
     ...(filters.material_type ?? []),
     ...(filters.tag ?? []),
     ...(filters.revision_status ?? []),
@@ -129,7 +129,7 @@ export function FavoriteSavedViewRow({
             {uiText("Duplicate")}
           </Button>
           <Button
-            variant="ghost"
+            variant="danger"
             size="xs"
             role="menuitem"
             className="w-full justify-start text-destructive"

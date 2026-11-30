@@ -1,3 +1,4 @@
+import { ReadFailure } from "@/components/read-failure";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import { useId, useRef, useState } from "react";
@@ -447,16 +448,12 @@ function SourceTabContent({
   if (!editor.active) return null;
   if (editor.denied || (!data && editor.query.isError))
     return (
-      <div role="alert" className="space-y-3">
-        <p>{uiText("Couldn’t load source information.")}</p>
-        <Button
-          variant="outline"
-          loading={editor.reviewing || editor.query.isFetching}
-          onClick={() => (state.phase === "blocked" ? void editor.review() : editor.retryRead())}
-        >
-          {uiText("Retry")}
-        </Button>
-      </div>
+      <ReadFailure
+        title={uiText("Couldn’t load source information.")}
+        error={editor.readError}
+        onRetry={() => (state.phase === "blocked" ? void editor.review() : editor.retryRead())}
+        retrying={editor.reviewing || editor.query.isFetching}
+      />
     );
   const blocked = state.phase !== "idle";
   const canEditSource = canEdit && !editor.editDenied;
@@ -504,10 +501,12 @@ function SourceTabContent({
       {data && (
         <div className="@container/source space-y-6">
           {editor.query.isError && (
-            <div role="alert">
-              <p>{uiText("Couldn’t load source information.")}</p>
-              <Button onClick={editor.retryRead}>{uiText("Retry")}</Button>
-            </div>
+            <ReadFailure
+              title={uiText("Couldn’t load source information.")}
+              error={editor.query.error}
+              onRetry={editor.retryRead}
+              retrying={editor.query.isFetching}
+            />
           )}
           {(onBack || (canEditSource && data.sources.length > 0)) && (
             <div className="flex items-center justify-between gap-2">

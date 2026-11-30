@@ -1,5 +1,6 @@
 "use client";
 
+import { ReadFailure } from "@/components/read-failure";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { refreshFleet } from "@/features/printers/queries";
@@ -928,12 +929,12 @@ export function SendToButtons({
                     {sliced && (
                       <div className="space-y-2">
                         {platesQuery.isError ? (
-                          <div role="alert">
-                            <p>{uiText("Couldn’t load sliced plates")}</p>
-                            <Button variant="outline" onClick={() => void platesQuery.refetch()}>
-                              {uiText("Retry")}
-                            </Button>
-                          </div>
+                          <ReadFailure
+                            title={uiText("Couldn’t load sliced plates")}
+                            error={platesQuery.error}
+                            onRetry={() => void platesQuery.refetch()}
+                            retrying={platesQuery.isFetching}
+                          />
                         ) : platesQuery.isPending ? (
                           <p role="status">{uiText("Loading sliced plates…")}</p>
                         ) : plates.length === 0 ? (

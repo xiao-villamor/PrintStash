@@ -1015,6 +1015,7 @@ describe("ExternalLibrariesPanel", () => {
       );
 
       expect(api.create).not.toHaveBeenCalled();
+      expect(screen.getByRole("alert")).toHaveTextContent("Enter the folder path to scan.");
     });
 
     it("adds the folder the operator described", async () => {

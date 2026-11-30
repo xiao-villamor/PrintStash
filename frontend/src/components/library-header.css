@@ -8,10 +8,18 @@
   gap: 4px;
 }
 .library-collection-identity h1 {
-  font-size: 20px;
+  font-size: 1.5rem;
   font-weight: 600;
   letter-spacing: -0.015em;
   line-height: 1.2;
+}
+@media (min-width: 768px) {
+  .library-collection-header {
+    padding-top: 24px;
+  }
+  .library-collection-identity h1 {
+    line-height: 1.25;
+  }
 }
 .library-collection-title > button {
   width: 30px;

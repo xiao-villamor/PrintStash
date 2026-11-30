@@ -15,6 +15,7 @@ import {
 } from "@/features/library/model-detail";
 import { useLibraryStar } from "@/features/library/mutations";
 import { ApiError } from "@/lib/errors";
+import { ReadFailure } from "@/components/read-failure";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { Modal } from "@/components/ui/modal";
 import { InlineTitleEditor } from "@/components/inline-title-editor";
@@ -195,7 +196,8 @@ export function ModelDetail({ model: initialModel }: { model: ModelRead }) {
       key={resource.data.id}
       model={resource.data}
       setModel={resource.publish}
-      readError={resource.isError}
+      readError={resource.error}
+      readRetrying={resource.isFetching}
       retryRead={() => void resource.refetch()}
     />
   );
@@ -205,11 +207,13 @@ function ModelDetailPresentation({
   model,
   setModel,
   readError,
+  readRetrying,
   retryRead,
 }: {
   model: ModelRead;
   setModel: PublishModel;
-  readError: boolean;
+  readError: Error | null;
+  readRetrying: boolean;
   retryRead: () => void;
 }) {
   useUiLocale();
@@ -250,6 +254,7 @@ function ModelDetailPresentation({
   }, [editing]);
   const [editDescription, setEditDescription] = useState(model.description || "");
   const [editSourceUrl, setEditSourceUrl] = useState(model.source_url || "");
+  const sourceUrlInvalid = editSourceUrl.trim() !== "" && !safeHttpUrl(editSourceUrl.trim());
   const [editCollection, setEditCollection] = useState(model.collection || "");
   const [editCollectionLabel, setEditCollectionLabel] = useState(model.collection_label);
   const [editTags, setEditTags] = useState<string[]>([...model.tags]);
@@ -564,6 +569,11 @@ function ModelDetailPresentation({
     return () => window.removeEventListener("keydown", rename, true);
   });
 
+  const editReason = !editName.trim()
+    ? uiText("Enter a name for this Model.")
+    : addingSource && !safeHttpUrl(editSourceUrl.trim())
+      ? uiText("Enter a source URL starting with http:// or https://.")
+      : null;
   function cancelEdit() {
     editLifetime.current += 1;
     setSaving(false);
@@ -945,14 +955,6 @@ function ModelDetailPresentation({
   return (
     <Localized>
       <div className="model-detail-page flex flex-col h-full">
-        {readError && (
-          <div role="alert" className="border-b border-border bg-muted px-4 py-3 text-sm">
-            <p>{uiText("Couldn’t load this model")}</p>
-            <Button variant="outline" size="sm" onClick={retryRead}>
-              {uiText("Retry")}
-            </Button>
-          </div>
-        )}
         <ConfirmModal
           open={confirmDeleteOpen}
           onClose={() => setConfirmDeleteOpen(false)}
@@ -1072,10 +1074,19 @@ function ModelDetailPresentation({
           bodyClassName="flex-1"
           footer={
             <>
+              {editReason && (
+                <p
+                  id="edit-save-reason"
+                  className="mr-auto self-center text-xs text-muted-foreground"
+                >
+                  {editReason}
+                </p>
+              )}
               <Button variant="outline" onClick={cancelEdit} disabled={saving}>
                 {uiText("Cancel")}
               </Button>
               <Button
+                aria-describedby={editReason ? "edit-save-reason" : undefined}
                 onClick={() => void saveEdit()}
                 loading={saving}
                 disabled={
@@ -1119,8 +1130,15 @@ function ModelDetailPresentation({
                     placeholder="https://www.printables.com/model/..."
                     onChange={(event) => setEditSourceUrl(event.target.value)}
                     disabled={saving}
+                    aria-invalid={sourceUrlInvalid ? true : undefined}
+                    aria-describedby={sourceUrlInvalid ? "source-link-error" : undefined}
                   />
                 </label>
+                {sourceUrlInvalid && (
+                  <p id="source-link-error" role="alert" className="text-xs text-destructive">
+                    {uiText("Enter a link starting with https://")}
+                  </p>
+                )}
                 <p className="text-sm text-muted-foreground">
                   {uiText(
                     "PrintStash reads the title, creator and license from the page. Nothing in this Model changes until you save.",
@@ -1130,7 +1148,7 @@ function ModelDetailPresentation({
             ) : (
               <>
                 <label className="block space-y-1.5 text-sm font-medium">
-                  {uiText("Name (required)")}
+                  {uiText("Name")}
                   <Input
                     ref={nameInput}
                     required
@@ -1387,6 +1405,16 @@ function ModelDetailPresentation({
               aria-label={uiText("Preview")}
               className="model-detail-preview relative min-h-80 overflow-hidden rounded-lg border border-outline-variant bg-surface-container-low"
             >
+              {readError && (
+                <div className="detail-preview-notice px-4">
+                  <ReadFailure
+                    title={uiText("Couldn’t load this model")}
+                    error={readError}
+                    onRetry={retryRead}
+                    retrying={readRetrying}
+                  />
+                </div>
+              )}
               <div className="detail-preview-canvas relative flex min-h-80 w-full items-center justify-center md:min-h-0">
                 {viewerMode === "gcode" && hasToolpathPreview ? (
                   <Suspense fallback={ViewerFallback}>
@@ -1503,9 +1531,9 @@ function ModelDetailPresentation({
                   meshFile?.metadata?.bbox_z_mm != null && (
                     <div className="absolute bottom-4 left-4 z-10">
                       <div className="bg-surface-container-lowest/90 backdrop-blur border border-outline-variant rounded px-2 py-1 flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                        <span className="w-2 h-2 rounded-full bg-success" />
                         <span>{uiText("Whole source geometry")}: </span>
-                        <span className="font-mono text-[13px] text-on-surface">
+                        <span className="font-mono text-field text-on-surface">
                           {uiText("{value1}×{value2}×{value3} mm", {
                             value1: formatNumber(meshFile.metadata.bbox_x_mm, {
                               maximumFractionDigits: 1,
@@ -1609,7 +1637,7 @@ function ModelDetailPresentation({
                   showIndicator={false}
                   className="model-detail-tab-list w-full flex-wrap gap-0.5 rounded-lg border border-border bg-card p-0.75"
                   tabClassName="model-detail-tab-label relative h-7.5 rounded-md px-2 py-0 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  activeTabClassName="bg-foreground/12 text-foreground"
+                  activeTabClassName="bg-accent text-accent-foreground"
                 />
               </div>
             </div>
@@ -1629,8 +1657,8 @@ function ModelDetailPresentation({
                         aria-current={section === activeTab ? "page" : undefined}
                         className={
                           section === activeTab
-                            ? "h-7.5 bg-foreground/12 px-2.5 text-foreground"
-                            : "h-7.5 px-2.5 text-muted-foreground"
+                            ? " bg-foreground/12 px-2.5 text-foreground"
+                            : " px-2.5 text-muted-foreground"
                         }
                         onClick={() => {
                           setCompareOrigin(null);

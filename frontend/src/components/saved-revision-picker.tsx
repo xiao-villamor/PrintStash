@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronLeft } from "lucide-react";
+import { ChevronDown, ChevronLeft, RefreshCw } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
@@ -61,7 +61,7 @@ export function SavedRevisionPicker({
   );
   return (
     <div className="grid grid-cols-1 gap-2">
-      <label className="text-[13px]" htmlFor={revisionId}>
+      <label className="text-field" htmlFor={revisionId}>
         {uiText("Revision")}
       </label>
       <DropdownMenu
@@ -81,7 +81,7 @@ export function SavedRevisionPicker({
             id={revisionId}
             type="button"
             variant="outline"
-            className="dropdown-field h-[38px] w-full min-w-0 justify-between text-left text-[13px] font-normal"
+            className="dropdown-field w-full min-w-0 justify-between text-left text-field font-normal"
             aria-haspopup="dialog"
             aria-expanded={pickerOpen}
             onClick={() => onOpenChange(!pickerOpen)}
@@ -128,6 +128,7 @@ export function SavedRevisionPicker({
                   variant="outline"
                   onClick={() => void browsed.refetch()}
                 >
+                  <RefreshCw className="h-4 w-4" aria-hidden />
                   {uiText("Retry")}
                 </Button>
               </div>
@@ -199,6 +200,7 @@ export function SavedRevisionPicker({
                     variant="outline"
                     onClick={() => void models.refetch()}
                   >
+                    <RefreshCw className="h-4 w-4" aria-hidden />
                     {uiText("Retry")}
                   </Button>
                 </div>

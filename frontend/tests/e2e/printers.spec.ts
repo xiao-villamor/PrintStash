@@ -1172,6 +1172,14 @@ test.describe("printer workbench", () => {
     await expect(history.getByText("Failed", { exact: true })).toBeVisible();
     const fan = thermal.getByRole("region", { name: "Part cooling fan" });
     const graph = thermal.getByRole("figure", { name: "Heater history" });
+    const [back, hotendToggle, bedToggle] = await Promise.all([
+      page.getByRole("link", { name: "Back", exact: true }).boundingBox(),
+      graph.getByRole("button", { name: "Plot Hotend", exact: true }).boundingBox(),
+      graph.getByRole("button", { name: "Plot Bed", exact: true }).boundingBox(),
+    ]);
+    expect(back!.height).toBeGreaterThanOrEqual(24);
+    expect(hotendToggle!.height).toBeGreaterThanOrEqual(24);
+    expect(bedToggle!.height).toBeGreaterThanOrEqual(24);
     const hotendPlot = graph.getByRole("group", { name: "Hotend" });
     const bedPlot = graph.getByRole("group", { name: "Bed" });
     await expect(fan).toContainText("0%");

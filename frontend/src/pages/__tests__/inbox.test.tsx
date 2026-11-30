@@ -109,10 +109,12 @@ describe("InboxPage", () => {
     }
 
     it("waits for a URL before capture", async () => {
-      const { field } = await openCapture();
+      const { field, user } = await openCapture();
 
       expect(field).toHaveAttribute("type", "url");
-      expect(screen.getByRole("button", { name: "Capture for review" })).toBeDisabled();
+      await user.click(screen.getByRole("button", { name: "Capture for review" }));
+
+      expect(await screen.findByText("Source URL is required.")).toBeVisible();
     });
 
     it("rejects malformed URL syntax before sending a request", async () => {
@@ -167,9 +169,55 @@ describe("InboxPage", () => {
     expect(
       await screen.findByRole("heading", { name: "Importaciones pendientes" }),
     ).toBeInTheDocument();
-    expect(await screen.findByText(/· Necesita revisión$/)).toBeInTheDocument();
+    expect(await screen.findByText("Necesita revisión")).toBeInTheDocument();
     expect(screen.getByText("printables.com")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Revisar" })).toHaveAttribute("href", "/inbox/1");
+  });
+
+  it("reserves the primary action for Add URL or a selected batch", async () => {
+    const readyImport: InboxItem = {
+      ...pendingImport,
+      manifest: {
+        kind: "model_files",
+        files: [{ id: "mesh", name: "Model.stl", size: 100, file_type: "stl" }],
+      },
+    };
+    renderApp(<InboxPage />, {
+      at: "/inbox",
+      routePath: "/inbox",
+      routes: { "GET /api/v1/inbox": json([readyImport]) },
+    });
+    const addUrl = await screen.findByRole("button", { name: "Add URL" });
+    const rowImport = await screen.findByRole("button", { name: "Import" });
+
+    expect(addUrl).toHaveClass("bg-primary");
+    expect(rowImport).toHaveClass("border");
+    expect(rowImport).not.toHaveClass("bg-primary");
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select printables.com" }));
+    expect(screen.getByRole("button", { name: "Import selected" })).toHaveClass("bg-primary");
+    expect(addUrl).not.toHaveClass("bg-primary");
+  });
+
+  it.each([
+    {
+      label: "the failure reason",
+      errorCode: "resolve_failed",
+      text: "PrintStash could not read this source. Check access or attach a downloaded file.",
+    },
+    { label: "the source URL without a reason", errorCode: null, text: pendingImport.source_url! },
+  ])("shows $label inline on failed imports", async ({ errorCode, text }) => {
+    renderApp(<InboxPage />, {
+      at: "/inbox",
+      routePath: "/inbox",
+      routes: {
+        "GET /api/v1/inbox": json([{ ...pendingImport, state: "failed", error_code: errorCode }]),
+      },
+    });
+
+    const row = await screen.findByRole("listitem");
+
+    expect(within(row).getByText(text)).toBeVisible();
   });
 
   it("shows partial and failed imports with a retry action", async () => {
@@ -196,7 +244,7 @@ describe("InboxPage", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText(/· Partial$/)).toBeInTheDocument();
+    expect(await screen.findByText("Partial")).toBeInTheDocument();
     const retry = screen.getByRole("button", { name: "Retry" });
     await userEvent.setup().click(retry);
     await waitFor(() => expect(retryPendingImport).toHaveBeenCalledWith(2));
@@ -267,7 +315,7 @@ describe("InboxPage", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText(/· Resolving$/)).toBeInTheDocument();
+    expect(await screen.findByText("Resolving")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete import" })).not.toBeInTheDocument();
   });
 
@@ -371,7 +419,7 @@ describe("InboxPage", () => {
       await vi.advanceTimersByTimeAsync(1_501);
     });
     expect(listPendingImports).toHaveBeenCalledTimes(2);
-    expect(screen.getByText(/· Needs review$/)).toBeInTheDocument();
+    expect(screen.getByText("Needs review")).toBeInTheDocument();
   });
 
   it("restarts polling when clearing completed imports fails while work is active", async () => {

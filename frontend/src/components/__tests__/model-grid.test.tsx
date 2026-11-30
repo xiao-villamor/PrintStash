@@ -381,7 +381,7 @@ describe("ModelBrowser", () => {
     it("opens multipart creation from the mobile More menu", async () => {
       const user = userEvent.setup();
       renderVault();
-      await within(screen.getByRole("main")).findByRole("button", { name: "All Models" });
+      await within(screen.getByRole("main")).findByRole("button", { name: "Library" });
       await user.click(screen.getAllByRole("button", { name: "More" }).at(-1)!);
       await user.click(screen.getByRole("menuitem", { name: "New multipart set" }));
       expect(screen.getByRole("dialog", { name: "New multipart set" })).toBeVisible();
@@ -396,6 +396,35 @@ describe("ModelBrowser", () => {
       expect(
         await screen.findByText("No parts yet. Pick models below.", {}, { timeout: 10_000 }),
       ).toBeVisible();
+    });
+    it("keeps chosen parts when the destination lookup refetches", async () => {
+      const user = userEvent.setup();
+      const models = [aModelListItem({ name: "Benchy", collection: "parts", collection_id: 1 })];
+      const app = renderVault({
+        models,
+        collections: [aCollection()],
+        at: "/?c=parts&cid=1",
+        routes: { "GET /api/v1/models/page": json({ items: models, total: 1, next_cursor: null }) },
+      });
+      const main = screen.getByRole("main");
+      await within(main).findByText("Benchy");
+      await user.click(within(main).getByRole("button", { name: "New multipart set" }));
+      await user.click(await screen.findByRole("button", { name: "Benchy", pressed: false }));
+      const lookup = Promise.withResolvers<Response>();
+      app.route({ "GET /api/v1/collections/lookup": () => lookup.promise });
+
+      await act(async () => {
+        void app.client.invalidateQueries({ queryKey: queryKeys.collectionLookupById(1) });
+      });
+      await waitFor(() =>
+        expect(app.client.isFetching({ queryKey: queryKeys.collectionLookupById(1) })).toBe(1),
+      );
+      await act(async () => {
+        lookup.resolve(json({ collection: aCollectionNode(), ancestors: [] }));
+      });
+
+      const summary = screen.getByRole("region", { name: "Parts in this set" });
+      expect(within(summary).getByText("Benchy")).toBeVisible();
     });
     it("puts Upload beside New multipart set in the header", async () => {
       renderVault({ models: [aModelListItem({ name: "Benchy" })] });
@@ -454,7 +483,7 @@ describe("ModelBrowser", () => {
     it("keeps the Library title when Favorites filters the results", async () => {
       renderVault({ at: "/?favorites=true" });
 
-      expect(await screen.findByRole("heading", { name: "All Models", level: 1 })).toBeVisible();
+      expect(await screen.findByRole("heading", { name: "Library", level: 1 })).toBeVisible();
     });
     it("offers a way back from an empty favorites view", async () => {
       const user = userEvent.setup();
@@ -463,7 +492,7 @@ describe("ModelBrowser", () => {
       expect(await screen.findByText("No favorites yet")).toBeVisible();
       await user.click(screen.getByRole("button", { name: "Back to library" }));
 
-      expect(await screen.findByRole("heading", { name: "All Models", level: 1 })).toBeVisible();
+      expect(await screen.findByRole("heading", { name: "Library", level: 1 })).toBeVisible();
     });
     it("keeps Favorites in quick access", async () => {
       const user = userEvent.setup();
@@ -1011,7 +1040,7 @@ describe("ModelBrowser", () => {
       await waitFor(() =>
         expect(screen.getByTestId("vault-location")).toHaveTextContent("/?type=all&sort=date-desc"),
       );
-      expect(screen.getByRole("heading", { name: "All Models" })).toBeVisible();
+      expect(screen.getByRole("heading", { name: "Library", level: 1 })).toBeVisible();
     }, 20_000);
 
     it("shows multipart sets in the collection tree", async () => {
@@ -1271,7 +1300,7 @@ describe("ModelBrowser", () => {
       });
       await screen.findByText("Displayed shelf");
       const breadcrumb = within(screen.getByRole("main")).getByRole("navigation");
-      fireEvent.click(within(breadcrumb).getByRole("button", { name: "All Models" }));
+      fireEvent.click(within(breadcrumb).getByRole("button", { name: "Library" }));
       await waitFor(() =>
         expect(
           requests().some(
@@ -1655,12 +1684,12 @@ describe("ModelBrowser", () => {
     it("follows the document tab through browser history", async () => {
       const user = userEvent.setup();
       renderVault({ historyProbe: true });
-      await screen.findByRole("heading", { name: "All Models" });
+      await screen.findByRole("heading", { name: "Library", level: 1 });
 
       await user.click(screen.getByRole("button", { name: "Open documents location" }));
       expect(await screen.findByRole("heading", { name: "Documents" })).toBeVisible();
       await user.click(screen.getByRole("button", { name: "History back" }));
-      expect(await screen.findByRole("heading", { name: "All Models" })).toBeVisible();
+      expect(await screen.findByRole("heading", { name: "Library", level: 1 })).toBeVisible();
       expect(screen.queryByRole("heading", { name: "Documents" })).not.toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "History forward" }));
 
@@ -1794,7 +1823,7 @@ describe("ModelBrowser", () => {
     it("keeps the normal workspace chrome for multipart-only bookmarks", async () => {
       renderVault({ at: "/?v=multipart", multipartModels: [aMultipartSet()] });
 
-      expect(await screen.findByRole("heading", { name: "All Models" })).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: "Library", level: 1 })).toBeInTheDocument();
       expect(screen.getAllByRole("button", { name: "Multipart sets only" })[0]).toHaveAttribute(
         "aria-pressed",
         "true",
@@ -2227,7 +2256,9 @@ describe("ModelBrowser", () => {
       await waitForLibraryActions();
       await user.click(screen.getByRole("button", { name: "New collection" }));
 
-      expect(screen.getByRole("button", { name: "Create collection" })).toBeDisabled();
+      await user.click(screen.getByRole("button", { name: "Create collection" }));
+
+      expect(await screen.findByText("Enter a collection name.")).toBeVisible();
     });
 
     it("abandons the form on cancel", async () => {
@@ -2741,8 +2772,8 @@ describe("ModelBrowser", () => {
       await user.clear(name);
       await user.type(name, "   {Enter}");
 
-      expect(screen.queryByRole("textbox", { name: "Collection name" })).toBeNull();
-      expect(screen.getByRole("heading", { name: "Parts", level: 1 })).toBeVisible();
+      expect(screen.getByRole("alert")).toHaveTextContent("Enter a name.");
+      expect(screen.getByRole("textbox", { name: "Collection name" })).toBeVisible();
       expect(app.requestsWithMethod("PATCH")).toHaveLength(0);
     });
 
@@ -2815,9 +2846,9 @@ describe("ModelBrowser", () => {
     it("offers no rename for the library root", async () => {
       const user = userEvent.setup();
       renderVault();
-      await user.dblClick(await screen.findByRole("heading", { name: "All Models", level: 1 }));
+      await user.dblClick(await screen.findByRole("heading", { name: "Library", level: 1 }));
 
-      expect(screen.queryByRole("button", { name: "Rename All Models" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Rename Library" })).toBeNull();
       expect(screen.queryByRole("dialog")).toBeNull();
     });
   });
@@ -3780,7 +3811,7 @@ describe("ModelBrowser", () => {
           app.route({ "GET /api/v1/models/browse": rejected });
           await user.click(
             within(screen.getByRole("complementary")).getByRole("button", {
-              name: "All Models",
+              name: "Library",
             }),
           );
         }
@@ -4757,7 +4788,7 @@ describe("ModelBrowser", () => {
       renderVault({ at: "/?printer_presence=none" });
 
       expect(
-        await within(screen.getByRole("main")).findByRole("button", { name: "Vault only" }),
+        await within(screen.getByRole("main")).findByRole("button", { name: "Not on a printer" }),
       ).toBeInTheDocument();
     });
 
@@ -5070,7 +5101,7 @@ describe("ModelBrowser", () => {
         expect(
           await screen.findByRole("heading", { name: "Collection unavailable", level: 1 }),
         ).toBeVisible();
-        expect(screen.queryByRole("heading", { name: "All Models", level: 1 })).toBeNull();
+        expect(screen.queryByRole("heading", { name: "Library", level: 1 })).toBeNull();
         expect(screen.queryByText("0 items shown")).toBeNull();
         expect(screen.getByRole("button", { name: "Back to library" })).toBeVisible();
       },
@@ -5122,14 +5153,14 @@ describe("ModelBrowser", () => {
     it("replaces a failed destination without retaining the departing library results", async () => {
       const user = userEvent.setup();
       renderVault({ historyProbe: true, models: [aModelListItem({ name: "Root Model" })] });
-      await screen.findByRole("heading", { name: "All Models", level: 1 });
+      await screen.findByRole("heading", { name: "Library", level: 1 });
       await user.click(screen.getByRole("button", { name: "Open missing collection" }));
       expect(
         await screen.findByRole("heading", { name: "Collection unavailable", level: 1 }),
       ).toBeVisible();
       expect(screen.queryByText("Root Model")).toBeNull();
       await user.click(screen.getByRole("button", { name: "Back to library" }));
-      expect(await screen.findByRole("heading", { name: "All Models", level: 1 })).toBeVisible();
+      expect(await screen.findByRole("heading", { name: "Library", level: 1 })).toBeVisible();
     });
   });
 });

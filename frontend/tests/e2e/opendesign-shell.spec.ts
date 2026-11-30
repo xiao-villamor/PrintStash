@@ -16,7 +16,9 @@ test.describe("OpenDesign shell", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     const rail = page.getByRole("navigation", { name: "Navigation" });
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
 
     await rail.getByRole("link", { name: "Search" }).click();
 
@@ -52,7 +54,7 @@ test.describe("OpenDesign shell", () => {
       const upload = page.getByRole("button", { name: "Upload", exact: true }).first();
       const current = page
         .getByRole("navigation", { name: "Navigation" })
-        .getByRole("link", { name: "Collections" });
+        .getByRole("link", { name: "Library" });
 
       await expect(upload).toHaveCSS("background-color", "rgb(77, 111, 155)");
       await expect(upload).toHaveCSS("border-radius", "6px");

@@ -22,9 +22,7 @@ test.describe("collection card", () => {
       expect(existing.status()).toBe(201);
       await page.goto(`/?c=${parent}&cid=${id}`);
       await collapseNavigationSidebar(page);
-      const tiles = page
-        .getByRole("main")
-        .getByRole("region", { name: "Collections", exact: true });
+      const tiles = page.getByRole("main").getByRole("region", { name: "Library", exact: true });
       await tiles.getByRole("button", { name: "New collection", exact: true }).click();
       const name = tiles.getByRole("textbox", { name: "Collection name", exact: true });
       await expect(name).toBeFocused();

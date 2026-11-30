@@ -388,6 +388,7 @@ function AdminLibrarySourcesPanel({
   }
   // Add-library draft.
   const [name, setName] = useState("");
+  const [createError, setCreateError] = useState<string | null>(null);
   const [rootPath, setRootPath] = useState(initialRootPath);
   const [sourceKind, setSourceKind] = useState<LibrarySourceKind>("mounted");
   const [connectionId, setConnectionId] = useState<number | "">("");
@@ -464,10 +465,12 @@ function AdminLibrarySourcesPanel({
     if (!commandsAllowed || busyId !== null || (sourceKind !== "mounted" && connectionRead.isError))
       return;
     if (!name.trim() || (sourceKind === "mounted" ? !rootPath.trim() : connectionId === "")) {
-      toast.error(
-        sourceKind === "mounted"
-          ? uiText("Name and folder path are required.")
-          : uiText("Name and a compatible remote connection are required."),
+      setCreateError(
+        !name.trim()
+          ? uiText("Enter a name for this source.")
+          : sourceKind === "mounted"
+            ? uiText("Enter the folder path to scan.")
+            : uiText("Choose a compatible remote connection."),
       );
       return;
     }
@@ -482,6 +485,7 @@ function AdminLibrarySourcesPanel({
       )
     )
       return;
+    setCreateError(null);
     const session = getSessionVersion();
     const revision = draftRevision.current;
     const payload: ExternalLibraryCreate = {
@@ -512,7 +516,7 @@ function AdminLibrarySourcesPanel({
       }
       toast.success(uiText("Library source added."));
     } catch (error) {
-      if (current(session)) toast.error(error);
+      if (current(session)) setCreateError(userMessage(error));
     }
   }
   async function handleScan(lib: ExternalLibrary) {
@@ -1079,8 +1083,14 @@ function AdminLibrarySourcesPanel({
                 className="space-y-3"
                 onChangeCapture={() => {
                   draftRevision.current += 1;
+                  setCreateError(null);
                 }}
               >
+                {createError && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {createError}
+                  </p>
+                )}
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="flex flex-col gap-1 text-sm font-medium text-foreground">
                     {uiText("Source name")}
@@ -1225,9 +1235,7 @@ function AdminLibrarySourcesPanel({
             </Modal>
           </div>
         ) : (
-          <div className="opacity-50">
-            <SettingsEmptyRow>{uiText("Turn on Library sources to add one.")}</SettingsEmptyRow>
-          </div>
+          <SettingsEmptyRow>{uiText("Turn on Library sources to add one.")}</SettingsEmptyRow>
         )}
       </SettingsCard>
 

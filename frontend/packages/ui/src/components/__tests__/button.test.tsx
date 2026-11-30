@@ -32,7 +32,7 @@ describe("Button", () => {
 
     expect(screen.getByRole("button", { name: "Delete" })).toHaveClass(
       "bg-destructive-action",
-      "h-[34px]",
+      "h-8",
     );
   });
 
@@ -93,5 +93,13 @@ describe("Button", () => {
 
   it("exposes its variants for callers that style their own element", () => {
     expect(buttonVariants({ variant: "ghost", size: "icon" })).toContain("h-10 w-10");
+  });
+
+  it("keeps a disabled primary button readable on a muted fill", () => {
+    const classes = buttonVariants({ variant: "default" });
+
+    expect(classes).toContain("disabled:bg-muted");
+    expect(classes).toContain("disabled:text-muted-foreground");
+    expect(classes).toContain("disabled:opacity-100");
   });
 });

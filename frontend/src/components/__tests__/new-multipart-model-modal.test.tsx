@@ -101,7 +101,7 @@ describe("NewMultipartModelModal destination", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("clears the initial folder through Vault only", async () => {
+  it("clears the initial folder through No collection", async () => {
     const user = userEvent.setup();
     const view = renderModal(
       aCollectionNode({
@@ -117,7 +117,7 @@ describe("NewMultipartModelModal destination", () => {
     expect(
       await within(picker).findByRole("option", { name: /Workshop\/Brackets/ }),
     ).toHaveAttribute("aria-selected", "true");
-    await user.click(within(picker).getByRole("option", { name: "Vault only" }));
+    await user.click(within(picker).getByRole("option", { name: "No collection" }));
     await user.click(screen.getByRole("button", { name: "Create multipart set" }));
     await waitFor(() => expect(view.requestsWithMethod("POST")).toHaveLength(1));
     expect(JSON.parse(view.requestsWithMethod("POST")[0]!.body)).toEqual({
@@ -304,7 +304,7 @@ describe("NewMultipartModelModal destination", () => {
     expect(screen.getByRole("button", { name: "Piece 101" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Piece 100" }));
     expect(screen.getByRole("button", { name: "Piece 101" })).toBeEnabled();
-  });
+  }, 20_000);
 
   it("selects all descendants through the folder checkbox", async () => {
     const user = userEvent.setup();

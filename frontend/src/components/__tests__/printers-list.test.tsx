@@ -95,15 +95,28 @@ function renderPrintersPage(
     summary?: FleetSummary;
     jobs?: PrintJobRead[];
     auth?: AuthState;
+    printersFailed?: boolean;
   } = {},
 ) {
   const client = new QueryClient({
     defaultOptions: {
       // Seeded data must stay put: nothing here may fall back to the network.
-      queries: { retry: false, staleTime: Infinity, refetchOnWindowFocus: false },
+      queries: {
+        retry: false,
+        retryOnMount: false,
+        staleTime: Infinity,
+        refetchOnWindowFocus: false,
+      },
     },
   });
-  client.setQueryData(queryKeys.printers, seed.printers ?? []);
+  if (seed.printersFailed) {
+    client
+      .getQueryCache()
+      .build(client, { queryKey: queryKeys.printers })
+      .setState({ status: "error", error: new Error("boom"), data: undefined });
+  } else {
+    client.setQueryData(queryKeys.printers, seed.printers ?? []);
+  }
   client.setQueryData([...queryKeys.fleetQueue, FLEET_QUEUE_HISTORY_LIMIT], seed.jobs ?? []);
   client.setQueryData(queryKeys.fleetSummary, seed.summary ?? EMPTY_FLEET_SUMMARY);
 
@@ -218,6 +231,20 @@ describe("PrinterSetupForm", () => {
     );
   });
 
+  it("rejects an address that is only a scheme instead of saving it", async () => {
+    await openForm();
+    const dialog = screen.getByRole("dialog", { name: "Add printer" });
+    await userEvent.type(within(dialog).getByLabelText("Printer name"), "Ender");
+    await userEvent.type(screen.getByLabelText("Moonraker URL"), "://");
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add printer" }));
+
+    expect(
+      await within(dialog).findByText("Enter an address like http://192.168.1.20:7125"),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Moonraker URL")).toHaveAttribute("aria-invalid", "true");
+  });
+
   it("explains that .local names may not resolve from the container", async () => {
     await openForm();
     expect(screen.getByLabelText("Moonraker URL")).toHaveAccessibleDescription(
@@ -242,9 +269,9 @@ describe("PrinterSetupForm", () => {
           ),
     );
     await openForm();
-    await userEvent.type(screen.getByLabelText("Name"), "Voron");
+    await userEvent.type(screen.getByLabelText("Printer name"), "Voron");
     await userEvent.type(screen.getByLabelText("Moonraker URL"), "http://voron.local:7125");
-    const form = screen.getByLabelText("Name").closest("form")!;
+    const form = screen.getByLabelText("Printer name").closest("form")!;
 
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -256,7 +283,7 @@ describe("PrinterSetupForm", () => {
 
   it("submits PrusaLink Digest credentials without mixing provider fields", async () => {
     await openForm();
-    await userEvent.type(screen.getByLabelText("Name"), "Prusa MK4");
+    await userEvent.type(screen.getByLabelText("Printer name"), "Prusa MK4");
     await userEvent.selectOptions(screen.getByLabelText("Integration"), "prusalink");
     await userEvent.type(screen.getByLabelText("PrusaLink URL"), "http://mk4.local");
     await userEvent.type(screen.getByLabelText("Password"), "secret");
@@ -279,7 +306,7 @@ describe("PrinterSetupForm", () => {
 
   it("maps Elegoo Neptune 4 setup to Moonraker variant", async () => {
     await openForm();
-    await userEvent.type(screen.getByLabelText("Name"), "Neptune 4 Max");
+    await userEvent.type(screen.getByLabelText("Printer name"), "Neptune 4 Max");
     await userEvent.selectOptions(screen.getByLabelText("Integration"), "elegoo_neptune4");
     await userEvent.type(screen.getByLabelText("Printer URL"), "http://neptune.local:7125");
     await userEvent.click(screen.getAllByRole("button", { name: /^add printer$/i }).at(-1)!);
@@ -305,7 +332,7 @@ describe("PrinterSetupForm", () => {
 
   it("submits Centauri Carbon 2 local MQTT credentials", async () => {
     await openForm();
-    await userEvent.type(screen.getByLabelText("Name"), "Centauri Carbon 2");
+    await userEvent.type(screen.getByLabelText("Printer name"), "Centauri Carbon 2");
     await userEvent.selectOptions(screen.getByLabelText("Integration"), "elegoo_centauri_carbon_2");
     expect(screen.getAllByText(/enable lan only/i)).toHaveLength(2);
     await userEvent.type(screen.getByLabelText("Printer host or IP"), "192.168.1.51");
@@ -324,7 +351,7 @@ describe("PrinterSetupForm", () => {
 
   it("submits OctoPrint URL and API key", async () => {
     await openForm();
-    await userEvent.type(screen.getByLabelText("Name"), "OctoPi");
+    await userEvent.type(screen.getByLabelText("Printer name"), "OctoPi");
     await userEvent.selectOptions(screen.getByLabelText("Integration"), "octoprint");
     await userEvent.type(screen.getByLabelText("OctoPrint URL"), "http://octopi.local");
     await userEvent.type(screen.getByLabelText("API key"), "secret-key");
@@ -347,6 +374,16 @@ describe("PrinterCard", () => {
     const queue = within(screen.getByRole("region", { name: "Queued print jobs" }));
     expect(queue.getByText("The queue is empty")).toBeVisible();
     expect(queue.getByRole("button", { name: "Add to queue" })).toBeEnabled();
+  });
+
+  it("keeps the queue header action primary when the empty state offers Add to queue", async () => {
+    renderPrintersPage();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Queue" }));
+
+    const [header, emptyState] = screen.getAllByRole("button", { name: "Add to queue" });
+    expect(header).toHaveClass("bg-primary");
+    expect(emptyState).not.toHaveClass("bg-primary");
   });
 
   it("summarizes fleet health and filters by printer group", async () => {
@@ -738,6 +775,16 @@ describe("PrintersPage", () => {
       renderPrintersPage();
 
       expect(screen.getByText("No printers configured yet.")).toBeVisible();
+    });
+  });
+
+  describe("when printers fail to load", () => {
+    it("shows one error with Retry instead of an empty fleet", async () => {
+      renderPrintersPage({ printersFailed: true });
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Printers could not be loaded.");
+      expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+      expect(screen.queryByText("No printers configured yet.")).toBeNull();
     });
   });
 

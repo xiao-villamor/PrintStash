@@ -17,10 +17,10 @@ test.describe("Library filter dropdowns", () => {
       // ── Printer location shares the same checkbox choices ──
       await filters.getByRole("button", { name: "Printer", exact: true }).click();
       const printer = filters;
-      await printer.getByRole("checkbox", { name: "Vault only", exact: true }).click();
+      await printer.getByRole("checkbox", { name: "Not on a printer", exact: true }).click();
       await expect(page).toHaveURL(/printer_presence=none/);
       await expect(
-        printer.getByRole("checkbox", { name: "Vault only", exact: true }),
+        printer.getByRole("checkbox", { name: "Not on a printer", exact: true }),
       ).toBeChecked();
       await expect(modelCard(page, name)).toBeVisible();
       await printer.getByRole("checkbox", { name: "On a printer", exact: true }).click();

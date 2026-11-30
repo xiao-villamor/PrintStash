@@ -490,7 +490,7 @@ export async function uploadModel(page: Page, name: string, opts: UploadOpts = {
     await expect(dialog.getByRole("button", { name: `Remove ${tag}`, exact: true })).toBeVisible();
   }
 
-  await page.getByRole("button", { name: /upload to vault/i }).click();
+  await page.getByRole("button", { name: /upload to library/i }).click();
   await expect(dialog).toHaveCount(0);
 
   if (mesh || gcode) {

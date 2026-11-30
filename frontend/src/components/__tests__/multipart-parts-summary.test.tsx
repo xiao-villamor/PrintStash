@@ -25,7 +25,7 @@ describe("MultipartPartsSummary", () => {
     expect(screen.getByText("No parts yet. Pick models below.")).toBeVisible();
   });
 
-  it("lists each model with its folder, falling back to Vault only", () => {
+  it("lists each model with its folder, falling back to No collection", () => {
     setup([
       aModelListItem({ id: 1, name: "Base", collection_label: "Workshop/Brackets" }),
       aModelListItem({ id: 2, name: "Lid", collection_label: null }),
@@ -34,7 +34,7 @@ describe("MultipartPartsSummary", () => {
     expect(screen.getByText("Base")).toBeVisible();
     expect(screen.getByText("Workshop/Brackets")).toBeVisible();
     expect(screen.getByText("Lid")).toBeVisible();
-    expect(screen.getByText("Vault only")).toBeVisible();
+    expect(screen.getByText("No collection")).toBeVisible();
   });
 
   it("removes the model whose button was pressed", async () => {

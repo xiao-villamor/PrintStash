@@ -560,6 +560,32 @@ div:has(> .settings-page) {
   transform-origin: center top;
 }
 
+/* The Trash page scrolls inside the same reserved gutter as every other page, so its
+   header ends where the other headers end. */
+div:has(> .settings-page .settings-layout-single) {
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+
+/* The single-column Trash page has no nav rail: its cards end where the header ends. */
+.settings-layout-single > .settings-main {
+  /* Its own scrollbar sits in the frame's reserved gutter, not over the cards. */
+  margin-inline-end: -8px;
+  padding-inline-end: 0;
+}
+
+/* Phones have overlay scrollbars: reserving a gutter only shifts the cards left. */
+@media (max-width: 767px) {
+  .settings-layout-single > .settings-main {
+    margin-inline-end: 0;
+  }
+
+  .settings-main {
+    padding-inline-end: 0;
+    scrollbar-gutter: auto;
+  }
+}
+
 .settings-main:has(> .settings-ai-subpage) {
   display: flex;
   flex-direction: column;

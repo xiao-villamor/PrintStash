@@ -237,10 +237,12 @@ describe("TopBar", () => {
       expect(screen.queryByRole("button", { name: "Upload" })).not.toBeInTheDocument();
     });
 
-    it("keeps Upload in the top bar on other screens", () => {
+    it("renders global Upload as a secondary action off the Library", () => {
       renderTopBar({ at: "/printers", auth: memberSession() });
 
-      expect(screen.getByRole("button", { name: "Upload" })).toBeVisible();
+      const upload = screen.getByRole("button", { name: "Upload" });
+      expect(upload).toHaveClass("border");
+      expect(upload).not.toHaveClass("bg-primary");
     });
   });
 
@@ -311,6 +313,20 @@ describe("TopBar", () => {
       await user.click(screen.getByRole("button", { name: "Notifications" }));
 
       expect(screen.getByRole("dialog")).toBeInTheDocument();
+    });
+
+    it("closes the task list when focus leaves it", async () => {
+      const user = userEvent.setup();
+      renderTopBar();
+      await user.click(screen.getByRole("button", { name: "Notifications" }));
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+      const outside = document.createElement("button");
+      document.body.append(outside);
+      outside.focus();
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      outside.remove();
     });
   });
 });

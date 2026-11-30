@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, File } from "lucide-react";
+import { ChevronDown, File, RefreshCw } from "lucide-react";
 
 import { getJobStatus } from "@/lib/api/jobs";
 import { selectArchiveEntries } from "@/lib/api/models";
@@ -18,7 +18,7 @@ import { listTasks, trackImportJob, updateTask } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
 import type { ArchiveEntry, ArchiveManifest, CollectionNodeRead, JobStatus } from "@/types";
 
-import { Input } from "@/components/ui/input";
+import { Input, inputClasses } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
@@ -279,7 +279,7 @@ function ArchiveReview({
                   onOpenChange={setPickerOpen}
                   align="end"
                   role="dialog"
-                  contentClassName="w-72 rounded border border-border bg-popover p-2 text-popover-foreground shadow-lg"
+                  contentClassName="w-72 border border-border bg-popover p-2 text-popover-foreground shadow-lg"
                   trigger={
                     <Button
                       type="button"
@@ -359,6 +359,7 @@ function ArchiveReview({
               onClick={() => void manifestQuery.refetch()}
               disabled={manifestQuery.isFetching}
             >
+              <RefreshCw className="h-4 w-4" aria-hidden />
               {uiText("Retry")}
             </Button>
             <Button variant="outline" className="self-end" onClick={onClose}>
@@ -415,7 +416,7 @@ function ArchiveReview({
                     <select
                       value={cover ?? ""}
                       onChange={(event) => setCover(event.target.value || null)}
-                      className="h-10 w-full rounded border border-input bg-field-surface px-3 text-foreground"
+                      className={inputClasses}
                     >
                       <option value="">{uiText("No selected cover")}</option>
                       {manifest.entries

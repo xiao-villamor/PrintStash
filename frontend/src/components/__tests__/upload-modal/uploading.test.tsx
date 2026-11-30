@@ -285,7 +285,7 @@ describe("UploadModal ingestion", () => {
     const view = renderUpload({
       preloadFiles: [new File(["mesh"], "cube.stl"), new File(["archive"], "cube.gcode.3mf")],
     });
-    await userEvent.click(await screen.findByRole("button", { name: "Upload to vault" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Upload to Library" }));
     await waitFor(() => expect(view.uploadRequests()).toHaveLength(2));
     expect(view.uploadRequests().map((request) => request.filename)).toEqual([
       "cube.stl",
@@ -333,6 +333,19 @@ describe("UploadModal ingestion", () => {
           .requestsWithMethod("GET")
           .filter((row) => ["/api/v1/config", "/api/v1/libraries"].includes(row.url)),
       ).toHaveLength(0);
+    });
+    it("sends a ZIP chosen in the Files tab to the Bulk tab", async () => {
+      const user = userEvent.setup({ applyAccept: false });
+      const result = renderUpload();
+      await user.upload(
+        fileInputs(result.container)[0],
+        new File(["x"], "pair.zip", { type: "application/zip" }),
+      );
+
+      expect(await screen.findByText("ZIP archives are uploaded from the Bulk tab.")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Open Bulk tab" }));
+
+      expect(screen.queryByText("ZIP archives are uploaded from the Bulk tab.")).toBeNull();
     });
     it("recovers a failed destination catalog", async () => {
       const result = renderUpload({
@@ -398,12 +411,12 @@ describe("UploadModal ingestion", () => {
       await screen.findByRole("alert");
       expect(screen.queryByRole("option", { name: "Private NAS (library source)" })).toBeNull();
       expect(destination).toHaveValue("4");
-      expect(screen.getByRole("button", { name: "Upload to vault" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Upload to Library" })).toBeDisabled();
       expect(result.uploadRequests()).toHaveLength(0);
       result.route({ "GET /api/v1/libraries": json([aLibrary({ name: "Private NAS" })]) });
       await userEvent.click(screen.getByRole("button", { name: "Retry" }));
       await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Upload to vault" })).toBeEnabled(),
+        expect(screen.getByRole("button", { name: "Upload to Library" })).toBeEnabled(),
       );
       expect(destination).toHaveValue("4");
       expect(screen.getByDisplayValue("cube")).toBeVisible();
@@ -422,7 +435,7 @@ describe("UploadModal ingestion", () => {
       if (!destination) throw new Error("destination select missing");
       await userEvent.selectOptions(destination, "4");
       await userEvent.upload(fileInputs(result.container)[0], new File(["x"], "cube.stl"));
-      await userEvent.click(screen.getByRole("button", { name: "Upload to vault" }));
+      await userEvent.click(screen.getByRole("button", { name: "Upload to Library" }));
       await waitFor(() => expect(result.uploadRequests()).toHaveLength(1));
       expect(result.uploadRequests()[0].target_library_id).toBe(4);
     });
@@ -463,11 +476,11 @@ describe("UploadModal ingestion", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent(
         "Choose an available destination before uploading.",
       );
-      expect(screen.getByRole("button", { name: "Upload to vault" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Upload to Library" })).toBeDisabled();
       expect(screen.getByDisplayValue("cube")).toBeVisible();
       expect(result.uploadRequests()).toHaveLength(0);
       await userEvent.selectOptions(destination, "");
-      await userEvent.click(screen.getByRole("button", { name: "Upload to vault" }));
+      await userEvent.click(screen.getByRole("button", { name: "Upload to Library" }));
       await waitFor(() => expect(result.uploadRequests()).toHaveLength(1));
       expect(result.uploadRequests()[0].target_library_id).toBeUndefined();
     });
@@ -487,7 +500,7 @@ describe("UploadModal ingestion", () => {
       const { container, onUploaded } = renderUpload();
       await screen.findByText(".stl .3mf .obj .glb .gltf .ply .3dm .fbx .step .dxf .ctb .goo");
       await user.upload(fileInputs(container)[0], new File(["x"], "requested.stl"));
-      await user.click(screen.getByRole("button", { name: "Upload to vault" }));
+      await user.click(screen.getByRole("button", { name: "Upload to Library" }));
       await waitFor(() => expect(onUploaded).toHaveBeenCalledWith({ id: 42, created }), {
         timeout: 5000,
       });
@@ -503,7 +516,7 @@ describe("UploadModal ingestion", () => {
       await screen.findByText(".stl .3mf .obj .glb .gltf .ply .3dm .fbx .step .dxf .ctb .goo");
       await user.upload(fileInputs(container)[0], new File(["x"], "cube.stl"));
 
-      await user.click(screen.getByRole("button", { name: "Upload to vault" }));
+      await user.click(screen.getByRole("button", { name: "Upload to Library" }));
 
       await waitFor(() => expect(uploadRequests()).not.toHaveLength(0), { timeout: 5000 });
       expect(uploadRequests()[0].model_name).toBe("cube");
@@ -517,7 +530,7 @@ describe("UploadModal ingestion", () => {
       await user.click(await screen.findByRole("button", { name: "Collection" }));
       await user.click(await screen.findByRole("option", { name: /Parts/ }));
 
-      await user.click(screen.getByRole("button", { name: "Upload to vault" }));
+      await user.click(screen.getByRole("button", { name: "Upload to Library" }));
 
       await waitFor(() => expect(uploadRequests()[0]?.collection).toBe("parts"), { timeout: 5000 });
     });
@@ -530,7 +543,7 @@ describe("UploadModal ingestion", () => {
       await screen.findByText(".stl .3mf .obj .glb .gltf .ply .3dm .fbx .step .dxf .ctb .goo");
       await user.upload(fileInputs(container)[0], new File(["x"], "cube.stl"));
 
-      await user.click(screen.getByRole("button", { name: "Upload to vault" }));
+      await user.click(screen.getByRole("button", { name: "Upload to Library" }));
 
       await waitFor(() => expect(onUploaded).toHaveBeenCalled(), { timeout: 5000 });
     });
@@ -544,7 +557,7 @@ describe("UploadModal ingestion", () => {
       await screen.findByText(".stl .3mf .obj .glb .gltf .ply .3dm .fbx .step .dxf .ctb .goo");
       await user.upload(fileInputs(container)[0], new File(["x"], "cube.stl"));
 
-      await user.click(screen.getByRole("button", { name: "Upload to vault" }));
+      await user.click(screen.getByRole("button", { name: "Upload to Library" }));
 
       await waitFor(() => expect(onUploaded).not.toHaveBeenCalled());
     });
@@ -559,7 +572,7 @@ describe("UploadModal ingestion", () => {
       await screen.findByText(".stl .3mf .obj .glb .gltf .ply .3dm .fbx .step .dxf .ctb .goo");
       await user.upload(fileInputs(container)[1], new File(["x"], "part.gcode"));
 
-      await user.click(screen.getByRole("button", { name: "Upload to vault" }));
+      await user.click(screen.getByRole("button", { name: "Upload to Library" }));
 
       await waitFor(() =>
         expect(
@@ -577,7 +590,7 @@ describe("UploadModal ingestion", () => {
       await user.upload(fileInputs(container)[0], new File(["x"], "cube.stl"));
       await user.upload(fileInputs(container)[1], new File(["x"], "cube.gcode"));
 
-      await user.click(screen.getByRole("button", { name: "Upload to vault" }));
+      await user.click(screen.getByRole("button", { name: "Upload to Library" }));
 
       await waitFor(() =>
         expect(JSON.parse(requestsWithMethod("POST").at(0)?.body ?? "{}").purpose).toBe("model"),
@@ -593,7 +606,7 @@ describe("UploadModal ingestion", () => {
       await user.upload(fileInputs(container)[0], new File(["x"], "cube.stl"));
       await user.upload(fileInputs(container)[1], new File(["x"], "cube.gcode"));
 
-      await user.click(screen.getByRole("button", { name: "Upload to vault" }));
+      await user.click(screen.getByRole("button", { name: "Upload to Library" }));
 
       await waitFor(() => expect(uploadRequests()).toHaveLength(2), { timeout: 5000 });
       expect(uploadRequests()[1].source_hash).toBe("a".repeat(64));
@@ -976,7 +989,7 @@ describe("pending upload tags", () => {
         new File(["x"], mode === "Archive" ? "parts.zip" : "cube.stl"),
       );
       const submit = screen.getByRole("button", {
-        name: /^(Upload to vault|Upload \d+ models?|Prepare archive)$/,
+        name: /^(Upload to Library|Upload \d+ models?|Prepare archive)$/,
       });
       await waitFor(() => expect(submit).toBeEnabled());
       try {
@@ -1000,7 +1013,7 @@ describe("pending upload tags", () => {
     await user.upload(fileInputs(view.container)[0], new File(["x"], "cube.stl"));
     try {
       await beginTag(user);
-      const submit = screen.getByRole("button", { name: "Upload to vault" });
+      const submit = screen.getByRole("button", { name: "Upload to Library" });
       expect(submit).toBeDisabled();
       await act(async () => pending.resolve(json(aTag({ id: 9, name: "spares", slug: "spares" }))));
       await waitFor(() => expect(submit).toBeEnabled());
@@ -1019,7 +1032,7 @@ describe("pending upload tags", () => {
     await user.upload(fileInputs(view.container)[0], new File(["x"], "cube.stl"));
     try {
       await beginTag(user);
-      const form = screen.getByRole("button", { name: "Upload to vault" }).closest("form");
+      const form = screen.getByRole("button", { name: "Upload to Library" }).closest("form");
       if (!form) throw new Error("Upload form is absent");
       fireEvent.submit(form);
       expect(view.onClose).not.toHaveBeenCalled();
@@ -1038,7 +1051,7 @@ describe("pending upload tags", () => {
     await act(async () => pending.resolve(json({ detail: "tag_refused" }, status)));
     expect(screen.queryByRole("button", { name: "Remove spares" })).toBeNull();
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Upload to vault" })).toBeEnabled(),
+      expect(screen.getByRole("button", { name: "Upload to Library" })).toBeEnabled(),
     );
   });
 
@@ -1058,9 +1071,9 @@ describe("pending upload tags", () => {
       await beginTag(user, "blue");
       await act(async () => second.resolve(json(aTag({ id: 10, name: "blue", slug: "blue" }))));
       expect(await screen.findByRole("button", { name: "Remove blue" })).toBeVisible();
-      expect(screen.getByRole("button", { name: "Upload to vault" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Upload to Library" })).toBeDisabled();
       await act(async () => first.resolve(json(aTag({ id: 9, name: "red", slug: "red" }))));
-      await user.click(screen.getByRole("button", { name: "Upload to vault" }));
+      await user.click(screen.getByRole("button", { name: "Upload to Library" }));
       await waitFor(() => expect(view.uploadRequests()).toHaveLength(1));
       expect(view.uploadRequests()[0].tags?.split(",").sort()).toEqual(["blue", "red"]);
     } finally {
@@ -1079,7 +1092,7 @@ describe("pending upload tags", () => {
     await user.upload(fileInputs(view.container)[0], new File(["y"], "new.stl"));
     await act(async () => pending.resolve(json(aTag({ id: 9, name: "spares", slug: "spares" }))));
     expect(screen.queryByRole("button", { name: "Remove spares" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Upload to vault" }));
+    await user.click(screen.getByRole("button", { name: "Upload to Library" }));
     await waitFor(() => expect(view.uploadRequests()).toHaveLength(1));
     expect(view.uploadRequests()[0].tags).toBeUndefined();
   });

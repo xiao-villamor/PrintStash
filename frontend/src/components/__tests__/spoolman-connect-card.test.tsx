@@ -115,6 +115,15 @@ describe("SpoolmanConnectCard", () => {
       expect(screen.getByRole("button", { name: /^Save$/ })).toBeDisabled();
     });
 
+    it("explains an invalid base URL next to the field", async () => {
+      renderCard();
+      const input = await screen.findByDisplayValue("http://spoolman.test:7912");
+      await userEvent.clear(input);
+      await userEvent.type(input, "spoolman");
+      expect(await screen.findByRole("alert")).toHaveTextContent("Enter a full URL such as");
+      expect(input).toBeInvalid();
+    });
+
     it("fills the form from the saved configuration", async () => {
       renderCard();
 

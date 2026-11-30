@@ -3,10 +3,27 @@ import { expect, test } from "@playwright/test";
 import { aSimilarityCandidate, similarityStatus } from "../../src/test-support/similarity";
 import { aSearchResult, searchResponse, searchStatus } from "../../src/test-support/search";
 import { useMockApi } from "./_setup";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 
 useMockApi();
 
 test.describe("search clarity", () => {
+  test("keeps the AI Search setup link at least 24 pixels tall", async ({ page }) => {
+    await page.route("**/api/v1/search/status", (route) =>
+      route.fulfill({ json: searchStatus({ enabled: false, semantic_ready: false }) }),
+    );
+    await page.goto("/");
+    await collapseNavigationSidebar(page);
+    await page
+      .getByRole("navigation", { name: "Navigation" })
+      .getByRole("link", { name: "Search", exact: true })
+      .click();
+
+    const setup = page.getByRole("link", { name: "AI Search setup", exact: true });
+    await expect(setup).toBeInViewport();
+    expect((await setup.boundingBox())!.height).toBeGreaterThanOrEqual(24);
+  });
+
   for (const [theme, fill] of [
     ["light", "rgb(238, 240, 243)"],
     ["dark", "rgb(54, 64, 78)"],

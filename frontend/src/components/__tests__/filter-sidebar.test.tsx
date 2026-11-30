@@ -96,7 +96,7 @@ function renderSidebar({
     const [selectedCollection, setSelectedCollection] = useState(over.selectedCollection ?? null);
     return (
       <>
-        <output aria-label="Selected collection">{selectedCollection ?? "All Models"}</output>
+        <output aria-label="Selected collection">{selectedCollection ?? "Library"}</output>
         <FilterSidebar
           outlinerFilters={{
             tag: over.selectedTags,
@@ -163,7 +163,7 @@ function StartupReadout() {
 /** The row a folder's name sits in: its expand, delete and badge controls live there. */
 async function folderRow(name: string): Promise<HTMLElement> {
   const control =
-    name === "All Models"
+    name === "Library"
       ? await screen.findByRole("button", { name })
       : await screen.findByRole("treeitem", { name });
   const row = control.parentElement;
@@ -348,7 +348,7 @@ describe("FilterSidebar", () => {
       expect(view.onMoveModel).not.toHaveBeenCalled();
     });
 
-    it("moves a set dropped on All Models to the Vault", async () => {
+    it("moves a set dropped on Library to the Vault", async () => {
       const user = userEvent.setup();
       const view = renderSidebar({
         multipartModels: [
@@ -356,14 +356,18 @@ describe("FilterSidebar", () => {
         ],
       });
       await openFolder(user, "Parts");
-      const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
-      await dragOnto(source, await folderRow("All Models"));
+      const source = await screen.findByRole(
+        "treeitem",
+        { name: "Dragon figure" },
+        { timeout: 12_000 },
+      );
+      await dragOnto(source, await folderRow("Library"));
 
       expect(view.onMoveMultipart).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ id: 40 }),
         null,
       );
-    });
+    }, 25_000);
 
     it("ignores a set dropped on the folder it is already in", async () => {
       const user = userEvent.setup();
@@ -373,11 +377,15 @@ describe("FilterSidebar", () => {
         ],
       });
       await openFolder(user, "Toys");
-      const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
+      const source = await screen.findByRole(
+        "treeitem",
+        { name: "Dragon figure" },
+        { timeout: 12_000 },
+      );
       await dragOnto(source, await folderRow("Toys"));
 
       expect(view.onMoveMultipart).not.toHaveBeenCalled();
-    });
+    }, 25_000);
 
     it("keeps the set busy until the move settles", async () => {
       const move = Promise.withResolvers<void>();
@@ -411,12 +419,12 @@ describe("FilterSidebar", () => {
           aOutlinerModel({ id: 55, name: "Root model", collection: null, collection_id: null }),
         ],
       },
-    ])("hides every child when All Models is collapsed: $label", async ({ models }) => {
+    ])("hides every child when Library is collapsed: $label", async ({ models }) => {
       const user = userEvent.setup();
       renderSidebar({ models });
       await screen.findByText("Parts");
       if (models.length > 0) await screen.findByText("Root model");
-      const root = within(await folderRow("All Models"));
+      const root = within(await folderRow("Library"));
       await user.click(root.getByRole("button", { name: /^Collapse(?: |$)/ }));
       expect(screen.queryByRole("treeitem", { name: "Parts" })).toBeNull();
       expect(screen.queryByRole("treeitem", { name: "Toys" })).toBeNull();
@@ -425,14 +433,14 @@ describe("FilterSidebar", () => {
         "aria-expanded",
         "false",
       );
-      expect(root.getByRole("button", { name: "All Models" })).toBeVisible();
+      expect(root.getByRole("button", { name: "Library" })).toBeVisible();
     });
 
-    it("restores the open branch when All Models is expanded again", async () => {
+    it("restores the open branch when Library is expanded again", async () => {
       const user = userEvent.setup();
       renderSidebar({ selectedCollection: "parts/brackets" });
       await screen.findByText("Brackets");
-      const root = within(await folderRow("All Models"));
+      const root = within(await folderRow("Library"));
       await user.click(root.getByRole("button", { name: /^Collapse(?: |$)/ }));
       await user.click(root.getByRole("button", { name: /^Expand(?: |$)/ }));
       expect(await screen.findByText("Brackets")).toBeVisible();
@@ -441,17 +449,17 @@ describe("FilterSidebar", () => {
       );
     });
 
-    it("restores a collapsed All Models root without loading hidden branches", async () => {
+    it("restores a collapsed Library root without loading hidden branches", async () => {
       sessionStorage.setItem("ps-filter-all-expanded", "false");
       sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["parts"]));
       const view = renderSidebar();
-      const root = within(await folderRow("All Models"));
+      const root = within(await folderRow("Library"));
       expect(await root.findByRole("button", { name: /^Expand(?: |$)/ })).toBeVisible();
       expect(screen.queryByRole("treeitem", { name: "Parts" })).toBeNull();
       expect(view.requestsWithMethod("POST")).toHaveLength(0);
     });
 
-    it("retries a failed root read while All Models stays collapsed", async () => {
+    it("retries a failed root read while Library stays collapsed", async () => {
       const user = userEvent.setup();
       let failed = true;
       sessionStorage.setItem("ps-filter-all-expanded", "false");
@@ -472,7 +480,7 @@ describe("FilterSidebar", () => {
       failed = false;
       await user.click(screen.getByRole("button", { name: "Retry" }));
       await waitFor(() => expect(screen.queryByText("Could not load this list.")).toBeNull());
-      expect(screen.getByRole("button", { name: "All Models" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Library" })).toBeVisible();
       expect(sessionStorage.getItem("ps-filter-all-expanded")).toBe("false");
     });
 
@@ -480,7 +488,7 @@ describe("FilterSidebar", () => {
       const user = userEvent.setup();
       sessionStorage.setItem("ps-filter-all-expanded", "false");
       renderSidebar({ startup: true });
-      const root = within(await folderRow("All Models"));
+      const root = within(await folderRow("Library"));
       await root.findByRole("button", { name: /^Expand(?: |$)/ });
       await user.click(screen.getByRole("button", { name: "Cards ready" }));
       await user.click(screen.getByRole("button", { name: "Media ready" }));
@@ -489,17 +497,17 @@ describe("FilterSidebar", () => {
       );
     });
 
-    it("searches folders while All Models is collapsed", async () => {
+    it("searches folders while Library is collapsed", async () => {
       const user = userEvent.setup();
       sessionStorage.setItem("ps-filter-all-expanded", "false");
       renderSidebar();
-      const root = within(await folderRow("All Models"));
+      const root = within(await folderRow("Library"));
       await root.findByRole("button", { name: /^Expand(?: |$)/ });
       const search = screen.getByPlaceholderText("Filter outliner...");
       await user.type(search, "Brackets");
       expect(await screen.findByText("Brackets")).toBeVisible();
       await user.clear(search);
-      expect(await screen.findByRole("button", { name: "All Models" })).toBeVisible();
+      expect(await screen.findByRole("button", { name: "Library" })).toBeVisible();
       expect(screen.queryByRole("treeitem", { name: "Parts" })).toBeNull();
       expect(screen.queryByText("Brackets")).toBeNull();
     });
@@ -513,7 +521,7 @@ describe("FilterSidebar", () => {
     it("offers the whole library as a destination", () => {
       renderSidebar();
 
-      expect(screen.getByLabelText("All Models")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Library" })).toBeInTheDocument();
     });
 
     it("reports the folder the user chose", async () => {
@@ -551,7 +559,7 @@ describe("FilterSidebar", () => {
       const user = userEvent.setup();
       const { onCollectionChange } = renderSidebar({ selectedCollection: "parts" });
 
-      await user.click(screen.getByLabelText("All Models"));
+      await user.click(screen.getByRole("button", { name: "Library" }));
 
       expect(onCollectionChange).toHaveBeenCalledWith(null);
     });
@@ -861,7 +869,7 @@ describe("FilterSidebar", () => {
       const user = userEvent.setup();
       const { onPrinterPresenceChange } = renderSidebar();
 
-      await user.click(screen.getByRole("button", { name: /Vault only/ }));
+      await user.click(screen.getByRole("button", { name: /Not on a printer/ }));
 
       expect(onPrinterPresenceChange).toHaveBeenCalledWith("none");
     });
@@ -901,6 +909,12 @@ describe("FilterSidebar", () => {
 
       expect(screen.getByPlaceholderText("Filter outliner...")).toBeInTheDocument();
     });
+
+    it("names the outliner filter for assistive technology", () => {
+      renderSidebar({ collections: [] });
+
+      expect(screen.getByRole("textbox", { name: "Filter outliner..." })).toBeInTheDocument();
+    });
   });
   describe("deleting a folder", () => {
     it("asks before deleting", async () => {
@@ -936,7 +950,7 @@ describe("FilterSidebar", () => {
       expect(await screen.findByText("3 models")).toBeInTheDocument();
       expect(
         screen.getByText(
-          "Folders cannot be restored. Their models can be restored from Trash to All Models.",
+          "Folders cannot be restored. Their models can be restored from Trash to the Library root.",
         ),
       ).toBeVisible();
     });

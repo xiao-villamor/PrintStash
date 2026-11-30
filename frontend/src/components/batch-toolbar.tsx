@@ -32,7 +32,6 @@ export function BatchToolbar({
   onApplyTags,
   onDeleteSelection,
   onGroupAsMultipart,
-  onClear,
 }: {
   modelCount: number;
   multipartCount?: number;
@@ -48,7 +47,6 @@ export function BatchToolbar({
   onDeleteSelection: () => void;
   /** Offered for a plain selection of models; opens the multipart dialog with them. */
   onGroupAsMultipart?: () => void;
-  onClear: () => void;
 }) {
   useUiLocale();
   const { t } = useI18n();
@@ -64,7 +62,7 @@ export function BatchToolbar({
 
   return (
     <>
-      <div className="fixed inset-x-0 bottom-20 z-50 md:bottom-4 flex justify-center px-4 pointer-events-none">
+      <div className="fixed inset-x-0 bottom-20 z-dropdown md:bottom-4 flex justify-center px-4 pointer-events-none">
         <div
           data-state={state}
           className="pointer-events-auto flex items-center gap-2 rounded-full border border-border bg-background/95 px-3 py-2 shadow-lg backdrop-blur transition-[opacity,transform] duration-fast ease-out data-[state=closed]:translate-y-2 data-[state=closed]:opacity-0 motion-reduce:data-[state=closed]:translate-y-0"
@@ -120,6 +118,7 @@ export function BatchToolbar({
               {uiText(" Rename")}
             </button>
           )}
+          <div className="h-5 w-px bg-border" />
           <button
             type="button"
             onClick={() => setDeleteOpen(true)}
@@ -128,16 +127,6 @@ export function BatchToolbar({
           >
             <Trash2 className="h-4 w-4" />
             {uiText("Delete")}
-          </button>
-          <div className="h-5 w-px bg-border" />
-          <button
-            type="button"
-            onClick={onClear}
-            disabled={busy}
-            className="rounded-full p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-50"
-            aria-label={uiText("Clear selection")}
-          >
-            <X className="h-4 w-4" />
           </button>
         </div>
       </div>
@@ -197,7 +186,7 @@ export function BatchToolbar({
               )
             : selectedCollections.length
               ? uiText(
-                  "Folders cannot be restored. Their models can be restored from Trash to All Models.",
+                  "Folders cannot be restored. Their models can be restored from Trash to the Library root.",
                 )
               : uiText("They move to trash and can be restored until purged.")
         }
@@ -241,11 +230,17 @@ function MoveDialog({
       className="max-w-md"
       footer={
         <>
+          {target === null && (
+            <p id="move-here-reason" className="mr-auto self-center text-xs text-muted-foreground">
+              {uiText("Choose a destination collection.")}
+            </p>
+          )}
           <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
             {uiText("Cancel")}
           </Button>
           <Button
             type="button"
+            aria-describedby={target === null ? "move-here-reason" : undefined}
             onClick={() => {
               if (target === null) return;
               onConfirm(target.path, target.id);
@@ -368,6 +363,11 @@ function TagDialog({
       className="max-w-md"
       footer={
         <>
+          {add.length === 0 && remove.length === 0 && (
+            <p id="tag-apply-reason" className="mr-auto self-center text-xs text-muted-foreground">
+              {uiText("Choose a tag to add or remove.")}
+            </p>
+          )}
           <Button
             variant="outline"
             type="button"
@@ -385,6 +385,9 @@ function TagDialog({
               onConfirm(add, remove);
               reset();
             }}
+            aria-describedby={
+              add.length === 0 && remove.length === 0 ? "tag-apply-reason" : undefined
+            }
             disabled={busy || (add.length === 0 && remove.length === 0)}
           >
             {uiText("Apply")}

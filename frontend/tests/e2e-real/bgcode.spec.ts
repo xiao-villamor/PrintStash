@@ -26,7 +26,7 @@ test.describe("BGCODE toolpath", () => {
         response.url().endsWith("/finalize") &&
         response.request().method() === "POST",
     );
-    await dialog.getByRole("button", { name: /upload to vault/i }).click();
+    await dialog.getByRole("button", { name: /upload to library/i }).click();
     expect((await accepted).status()).toBe(200);
     await expect(dialog).toHaveCount(0);
     await expect(async () => {

@@ -300,6 +300,7 @@ const ERROR_MESSAGES = {
   network_unreachable: "Couldn't reach the server. Check that PrintStash is running and try again.",
   browser_error: "Something went wrong in this browser tab. Reload the page and try again.",
   unknown: "This request could not be completed. Try again.",
+  server_error: "The server had a problem. Try again in a moment.",
 } satisfies Record<string, string>;
 
 /** A server detail code the vault ships copy for. */
@@ -319,5 +320,7 @@ export function getErrorMessage(code: string): string {
 /** Return a user-presentable message for any caught error. */
 export function userMessage(cause: unknown): string {
   const api = parseApiError(cause);
+  if (api.status >= 500 && getErrorMessage(api.code) === getErrorMessage("unknown"))
+    return getErrorMessage("server_error");
   return getErrorMessage(api.code);
 }

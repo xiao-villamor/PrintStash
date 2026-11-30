@@ -45,7 +45,7 @@ from sqlmodel import Session, SQLModel
 
 import app.db.models  # noqa: F401 — register all tables on SQLModel.metadata
 from alembic import command
-from app.db import library_browse_v3
+from app.db import library_browse_v3, library_browse_v4
 from app.db import migrate as migrate_mod
 from app.db.session import _is_alembic_managed, init_db
 from tests.factories import build_user
@@ -1094,6 +1094,7 @@ class TestUpgrade:
             command.upgrade(config, "head")
             with engine.connect() as connection:
                 assert library_browse_v3.installed(connection)
+                assert library_browse_v4.installed(connection)
                 assert (
                     connection.execute(
                         text(

@@ -7,12 +7,33 @@ import { aCollectionNode, aModelListItem } from "../../src/test-support/factorie
 useMockApi();
 
 test.describe("Collection header preview", () => {
+  test("aligns the Library heading with the document heading below its breadcrumb", async ({
+    page,
+  }) => {
+    await page.goto("/inbox");
+    await collapseNavigationSidebar(page);
+    const inboxHeading = page.getByRole("heading", { name: "Pending Imports", level: 1 });
+    await expect(inboxHeading).toBeVisible();
+    const documentTop = (await inboxHeading.boundingBox())!.y;
+
+    await page.goto("/");
+    await collapseNavigationSidebar(page);
+    const heading = page.getByRole("heading", { name: "Library", level: 1, exact: true });
+    const crumbs = page.getByRole("navigation", { name: "Breadcrumbs", exact: true });
+    await expect(heading).toBeVisible();
+    await expect(crumbs.getByRole("button", { name: "Library", exact: true })).toBeVisible();
+
+    expect((await heading.boundingBox())!.y).toBe(documentTop);
+    const breadcrumbBox = (await crumbs.boundingBox())!;
+    expect(breadcrumbBox.y + breadcrumbBox.height).toBeLessThan(documentTop);
+  });
+
   test("edits New collection at the end of the collection cards", async ({ page }, testInfo) => {
     await page.addInitScript(() => localStorage.setItem("printstash.theme", "dark"));
     await page.goto("/");
     await collapseNavigationSidebar(page);
     const main = page.getByRole("main");
-    const cards = main.getByRole("region", { name: "Collections", exact: true });
+    const cards = main.getByRole("region", { name: "Library", exact: true });
     const create = cards.getByRole("button", { name: "New collection", exact: true });
     await expect(main.getByRole("button", { name: "New collection", exact: true })).toHaveCount(1);
     await expect(create).toBeVisible();
@@ -92,10 +113,11 @@ test.describe("Collection header preview", () => {
     await page.goto("/");
     await collapseNavigationSidebar(page);
     const main = page.getByRole("main");
-    const cards = main.getByRole("region", { name: "Collections", exact: true });
+    const cards = main.getByRole("region", { name: "Library", exact: true });
     const disclosure = cards.getByRole("button", { name: /^\d+ more$/ });
     const create = cards.getByRole("button", { name: "New collection", exact: true });
     await expect(disclosure).toBeVisible();
+    expect((await disclosure.boundingBox())!.height).toBeGreaterThanOrEqual(24);
     await expect(create).toBeVisible();
     await expect
       .poll(async () => {
