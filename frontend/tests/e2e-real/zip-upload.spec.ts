@@ -94,7 +94,10 @@ test.describe("ZIP upload", () => {
     await guide.scrollIntoViewIfNeeded();
     await expect(guide).toBeInViewport();
     await expect(review.getByRole("checkbox", { name: "notes.txt", exact: true })).toBeAttached();
-    const row = review.getByRole("listitem").filter({ has: guide });
+    const row = review.getByRole("listitem").filter({
+      has: page.getByRole("checkbox", { name: longGuidePath, exact: true }),
+    });
+    await expect(row).toHaveCount(1);
     expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     await page.screenshot({ path: test.info().outputPath("archive-review-documents.png") });
     const omitted = review.getByRole("button", { name: /^Omitted files/ });
