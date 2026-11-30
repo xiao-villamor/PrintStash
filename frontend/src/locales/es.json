@@ -1198,6 +1198,7 @@
   "Parsing G-code…": "Analizando G-code…",
   "No toolpath found in file": "No se encontró ninguna trayectoria en el archivo",
   "Optional description": "Descripción opcional",
+  "Multipart model actions": "Acciones del modelo multipart",
   "Model actions": "Acciones del modelo",
   "Find destination...": "Buscar destino...",
   "No valid destinations": "No hay destinos válidos",
