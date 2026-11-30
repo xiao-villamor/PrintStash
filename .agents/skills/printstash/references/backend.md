@@ -12,14 +12,16 @@ library/trash/storage code.
   `modules/library/model_views`), no business logic.
 - `modules/` — capabilities own their commands, reads and adapters:
   - `ingestion.persist_artifact` — the ONLY artifact-persistence path
-    (version → canonical move → File row → thumbnail → Metadata).
+    (reserve the version and space, publish bytes, then record the File and
+    Metadata). Derivative sources discover the committed Artifact.
   - `model_views` — the ONLY Model→response composition.
   - `inbox` + `staging_leases` — Pending Import state transitions and durable
     staging ownership; see [capture.md](capture.md).
   - `provenance` + `source_covers` — Model Source snapshots, overrides, and
     cover lifecycle; portable capture contracts live in `printstash-core`.
   - `trash` — full trash lifecycle incl. hourly GC.
-  - `storage_backend` / `storage` — StorageBackend seam (local + S3); callers
+  - `storage_backend` / `storage` — StorageBackend seam (see
+    [storage transports](storage-transports.md) for provider capabilities); callers
     use storage keys and `local_path()`, never branch on backend type.
   - `printer_provider` + per-provider modules — see
     [providers.md](providers.md).
