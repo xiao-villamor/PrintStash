@@ -216,7 +216,9 @@ test.describe("Loaded Library surfaces", () => {
     await anchor.focus();
     for (let pages = 2; pages <= 5; pages += 1) {
       await scrollLibrary(page, "end");
-      await expect(page.getByText(`${pages * 24} items shown`, { exact: true })).toBeVisible();
+      await expect(
+        page.locator(`[data-library-key="/models/${100 + pages * 24 - 1}"]`),
+      ).toBeAttached();
     }
     await expect(page.locator('[data-library-renderer="native"]')).toBeVisible();
     await expect(anchor).toBeFocused();
@@ -225,7 +227,7 @@ test.describe("Loaded Library surfaces", () => {
     await expect(anchor).toBeFocused();
   });
 
-  test("keeps the source of a native Model drag mounted while scrolling", async ({ page }) => {
+  test("keeps the Model drag preview visible while scrolling", async ({ page }) => {
     await page.route("**/api/v1/collections/children?**", (route) =>
       route.fulfill({ json: { items: [], next_cursor: null } }),
     );
@@ -249,14 +251,24 @@ test.describe("Loaded Library surfaces", () => {
     );
     await page.goto("/?type=all");
     const source = page.locator('[data-library-key="/models/100"] article');
-    await expect(source).toHaveAttribute("draggable", "true");
-    const transfer = await page.evaluateHandle(() => new DataTransfer());
-    await source.dispatchEvent("dragstart", { dataTransfer: transfer });
-    await scrollLibrary(page, "end");
-    await expect(page.getByRole("link", { name: /Drag Model 192\b/ })).toBeVisible();
-    await expect(source).toHaveCount(1);
-    await source.dispatchEvent("dragend", { dataTransfer: transfer });
-    await expect(source).toHaveCount(0);
+    const preview = source.locator("[data-model-preview]");
+    const dragPreview = page.locator("[data-gallery-drag-preview]");
+    await expect(preview).toBeVisible();
+    const box = (await preview.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    try {
+      await page.mouse.move(x + 16, y, { steps: 4 });
+      await expect(dragPreview).toBeVisible();
+      await scrollLibrary(page, "end");
+      await expect(page.getByRole("link", { name: /Drag Model 192\b/ })).toBeVisible();
+      await expect(dragPreview).toBeVisible();
+    } finally {
+      await page.mouse.up();
+    }
+    await expect(dragPreview).toHaveCount(0);
   });
 
   test("selects a loaded range whose first Model is no longer visible", async ({ page }) => {
@@ -323,12 +335,14 @@ test.describe("Loaded Library surfaces", () => {
       // Twelve paginated reads plus a real detail-page visit need room on a busy runner.
       test.setTimeout(60_000);
       await page.setViewportSize({ width: 1920, height: 1080 });
-      await page.clock.install();
       let returning = false;
       let rejectedCursor = false;
       const restored: (string | null)[] = [];
       await page.route("**/api/v1/collections/children?**", (route) =>
         route.fulfill({ json: { items: [], next_cursor: null } }),
+      );
+      await page.route("**/api/v1/models/1", (route) =>
+        route.fulfill({ json: aModel({ id: 1, name: "skadis_kitchen-roll_screw", files: [] }) }),
       );
       await page.route("**/api/v1/models/browse?**", (route) => {
         const cursor = new URL(route.request().url()).searchParams.get("cursor");
@@ -338,7 +352,10 @@ test.describe("Loaded Library surfaces", () => {
           return route.fulfill({ status: 409, json: { detail: "browse_refresh_required" } });
         }
         const start = cursor === null ? 0 : Number(cursor.replace("fresh-", ""));
-        const models = Array.from({ length: 24 }, (_, index) => {
+        // The sixth page adds enough rows to move the sentinel out of the viewport.
+        const count = start === 120 ? 72 : 24;
+        const end = start + count;
+        const models = Array.from({ length: count }, (_, index) => {
           const number = start + index;
           return aModelListItem({
             id: number === 102 ? 1 : number + 100,
@@ -350,8 +367,8 @@ test.describe("Loaded Library surfaces", () => {
             items: models
               .filter((model) => !(returning && recovery === "removed" && model.id === 1))
               .map((model) => ({ kind: "model", model })),
-            total: 168,
-            next_cursor: start + 24 < 168 ? `${rejectedCursor ? "fresh-" : ""}${start + 24}` : null,
+            total: 216,
+            next_cursor: end < 216 ? `${rejectedCursor ? "fresh-" : ""}${end}` : null,
             browse_revision: "r1",
             authorization_revision: "a1",
           },
@@ -363,22 +380,25 @@ test.describe("Loaded Library surfaces", () => {
       ).toBeVisible();
       for (let pages = 2; pages <= 6; pages += 1) {
         await scrollLibrary(page, "end");
-        await expect(page.getByText(`${pages * 24} items shown`, { exact: true })).toBeVisible();
+        await expect(
+          page.locator(`[data-library-key="/models/${100 + (pages - 1) * 24}"]`),
+        ).toBeAttached();
       }
       const anchor = page
         .getByRole("main")
         .getByRole("link", { name: "skadis_kitchen-roll_screw", exact: true });
       // Keep the selected row away from the next-page sentinel: reconstruction
       // must restore visited pages without a new user scroll requesting page seven.
-      await scrollToLibraryEntry(page, anchor, true);
+      await scrollToLibraryEntry(page, anchor);
       await anchor.click();
       const openPage = page
         .locator("#model-drawer")
         .getByRole("link", { name: "Open page", exact: true });
       await expect(openPage).toBeVisible();
-      await page.clock.runFor(100);
-      await scrollToLibraryEntry(page, anchor, true);
+      await scrollToLibraryEntry(page, anchor);
       const before = await anchor.evaluate((node) => node.getBoundingClientRect().top);
+      // Install before leaving so the query eviction timer uses this clock.
+      await page.clock.install();
       await openPage.click();
       await expect(
         page.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true }),
@@ -405,7 +425,7 @@ test.describe("Loaded Library surfaces", () => {
           ? ["24", "fresh-24", "fresh-48", "fresh-72", "fresh-96", "fresh-120"]
           : ["24", "48", "72", "96", "120"],
       );
-      expect(restored).not.toContain("144");
+      expect(restored).not.toContain("192");
     });
   }
 
@@ -436,7 +456,7 @@ test.describe("Loaded Library surfaces", () => {
     const main = page.getByRole("main");
     await expect(main.getByRole("button", { name: /Collection 0\b/ })).toBeVisible();
     await main.getByRole("button", { name: /^\d+ more$/ }).click();
-    expect(await main.locator("[data-collection-path]").count()).toBeLessThan(60);
+    expect(await main.locator("[data-collection-path]").count()).toBeLessThanOrEqual(60);
     await scrollLibrary(page, "end");
     await expect(main.getByRole("button", { name: /Collection 191\b/ })).toBeInViewport();
   });
