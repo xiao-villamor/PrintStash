@@ -188,7 +188,7 @@ describe("InboxPage", () => {
       routes: { "GET /api/v1/inbox": json([readyImport]) },
     });
     const addUrl = await screen.findByRole("button", { name: "Add URL" });
-    const rowImport = screen.getByRole("button", { name: "Import" });
+    const rowImport = await screen.findByRole("button", { name: "Import" });
 
     expect(addUrl).toHaveClass("bg-primary");
     expect(rowImport).toHaveClass("border");

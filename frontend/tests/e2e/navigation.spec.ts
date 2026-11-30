@@ -203,6 +203,8 @@ test.describe("language choices", () => {
       page.getByRole("button", { name: "Mi espacio de trabajo", exact: true }),
     ).toBeFocused();
     await page.reload();
-    await expect(page.getByRole("heading", { name: "Biblioteca", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Biblioteca", level: 1, exact: true }),
+    ).toBeVisible();
   });
 });
