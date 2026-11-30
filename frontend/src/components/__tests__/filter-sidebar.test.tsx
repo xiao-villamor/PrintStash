@@ -349,44 +349,34 @@ describe("FilterSidebar", () => {
     });
 
     it("moves a set dropped on Library to the root", async () => {
-      const user = userEvent.setup();
+      sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["toys"]));
       const view = renderSidebar({
         collections: [aCollection({ id: 3, name: "Toys", path: "toys", parent_id: null })],
         multipartModels: [
           multipartSet({ collection: "toys", collection_id: 3, collection_label: "Toys" }),
         ],
       });
-      await openFolder(user, "Toys");
-      const source = await screen.findByRole(
-        "treeitem",
-        { name: "Dragon figure" },
-        { timeout: 12_000 },
-      );
+      const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
       await dragOnto(source, await folderRow("Library"));
 
       expect(view.onMoveMultipart).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ id: 40 }),
         null,
       );
-    }, 25_000);
+    });
 
     it("ignores a set dropped on the folder it is already in", async () => {
-      const user = userEvent.setup();
+      sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["toys"]));
       const view = renderSidebar({
         multipartModels: [
           multipartSet({ collection: "toys", collection_id: 3, collection_label: "Toys" }),
         ],
       });
-      await openFolder(user, "Toys");
-      const source = await screen.findByRole(
-        "treeitem",
-        { name: "Dragon figure" },
-        { timeout: 12_000 },
-      );
+      const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
       await dragOnto(source, await folderRow("Toys"));
 
       expect(view.onMoveMultipart).not.toHaveBeenCalled();
-    }, 25_000);
+    });
 
     it("keeps the set busy until the move settles", async () => {
       const move = Promise.withResolvers<void>();
