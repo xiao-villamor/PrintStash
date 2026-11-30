@@ -196,7 +196,7 @@ function ModelPicker({
           ))}
           {children.isError && (
             <ReadFailure
-              title="multipart.collectionsError"
+              title={t("multipart.collectionsError")}
               error={children.error}
               onRetry={() => void children.refetch()}
               retrying={children.isFetching}
@@ -232,7 +232,7 @@ function ModelPicker({
           )}
           {isError && (
             <ReadFailure
-              title="multipart.candidatesError"
+              title={t("multipart.candidatesError")}
               error={candidatesError}
               onRetry={() => void refetch()}
               retrying={candidatesFetching}
@@ -1298,7 +1298,7 @@ function MultipartDetail({ id }: { id: number }) {
       {error && !denied && (
         <div className="px-4">
           <ReadFailure
-            title="multipart.detailLoadError"
+            title={t("multipart.detailLoadError")}
             error={error}
             onRetry={() => void refetch()}
             retrying={isFetching}

@@ -17,6 +17,8 @@ import {
   type MeshComparison,
 } from "@/lib/comparison-camera";
 import { AlertTriangle, Loader2 } from "lucide-react";
+import { ReadFailure } from "@/components/read-failure";
+import { userMessage, type ApiError } from "@/lib/errors";
 
 import { geometryDimensions, trianglesOnPlate } from "@/lib/plate-geometry";
 import { useParsedStl, type ParsedStl } from "@/lib/use-parsed-stl";
@@ -687,6 +689,10 @@ function usePlateGeometry(
   return plate ?? parsed.geometry;
 }
 
+function isPreviewRequestError(error: ApiError) {
+  return error.status >= 500 || error.code === "network_unreachable";
+}
+
 export function STLViewer({
   url,
   modelId,
@@ -739,9 +745,9 @@ export function STLViewer({
     onReadyChange?.(meshLoaded && preview.state === "ready");
   }, [meshLoaded, onReadyChange, preview.state]);
 
-  // Share this existing read with the owning file row; do not probe storage again.
+  // The file row reports Artifact failures. Transient preview reads recover in the viewer.
   const primaryFailure =
-    preview.state === "failed"
+    preview.state === "failed" && !isPreviewRequestError(preview.error)
       ? preview.reason
       : parsed.state === "failed"
         ? "invalid_source"
@@ -758,24 +764,25 @@ export function STLViewer({
         : null;
   if (failure !== null)
     return (
-      <div
-        role="status"
-        className="flex h-full min-w-0 flex-col items-center justify-center gap-2 p-6 text-center text-on-surface-variant"
-      >
-        <AlertTriangle className="h-8 w-8" aria-hidden />
-        <p className="text-sm font-medium text-on-surface">{uiText("Failed to load 3D preview")}</p>
-        <p className="max-w-md break-words text-xs leading-relaxed">
-          {stlPreviewMessage(failure.reason)}
-        </p>
+      <div className="w-full min-w-0 px-4">
+        <ReadFailure
+          title={uiText("Failed to load 3D preview")}
+          description={
+            isPreviewRequestError(failure.error)
+              ? userMessage(failure.error)
+              : stlPreviewMessage(failure.reason)
+          }
+          onRetry={failure.retry}
+        />
       </div>
     );
   if (parsed.state === "failed" || (overlay !== undefined && parsedOverlay.state === "failed"))
     return (
-      <div
-        role="status"
-        className="flex h-full items-center justify-center text-on-surface-variant"
-      >
-        {uiText("Failed to load 3D preview")}
+      <div className="w-full min-w-0 px-4">
+        <ReadFailure
+          title={uiText("Failed to load 3D preview")}
+          description={stlPreviewMessage("invalid_source")}
+        />
       </div>
     );
   if (

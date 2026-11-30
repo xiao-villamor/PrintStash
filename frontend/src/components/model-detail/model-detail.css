@@ -262,8 +262,8 @@
   flex: 1 0 auto;
   min-height: min-content;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "heading" "toolbar" "canvas" "dock" "plates";
-  grid-template-rows: auto auto minmax(20rem, 1fr) auto auto;
+  grid-template-areas: "heading" "toolbar" "notice" "canvas" "dock" "plates";
+  grid-template-rows: auto auto auto minmax(20rem, 1fr) auto auto;
 }
 .model-detail-preview .model-plate-picker {
   grid-area: plates;
@@ -289,8 +289,11 @@
   .model-detail-preview {
     flex: 1 1 0;
     min-height: 24rem;
-    grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
   }
+}
+.detail-preview-notice {
+  grid-area: notice;
 }
 .detail-preview-canvas {
   grid-area: canvas;
@@ -307,7 +310,7 @@
 @container model-preview (max-width: 28rem) {
   .model-detail-preview:has(.toolpath-layout) {
     flex: 1 0 auto;
-    grid-template-rows: auto auto minmax(20rem, max-content) auto auto;
+    grid-template-rows: auto auto auto minmax(20rem, max-content) auto auto;
   }
   .detail-preview-canvas:has(.toolpath-layout),
   .detail-preview-canvas .toolpath-layout {

@@ -955,16 +955,6 @@ function ModelDetailPresentation({
   return (
     <Localized>
       <div className="model-detail-page flex flex-col h-full">
-        {readError && (
-          <div className="px-4">
-            <ReadFailure
-              title="Couldn’t load this model"
-              error={readError}
-              onRetry={retryRead}
-              retrying={readRetrying}
-            />
-          </div>
-        )}
         <ConfirmModal
           open={confirmDeleteOpen}
           onClose={() => setConfirmDeleteOpen(false)}
@@ -1415,6 +1405,16 @@ function ModelDetailPresentation({
               aria-label={uiText("Preview")}
               className="model-detail-preview relative min-h-80 overflow-hidden rounded-lg border border-outline-variant bg-surface-container-low"
             >
+              {readError && (
+                <div className="detail-preview-notice px-4">
+                  <ReadFailure
+                    title={uiText("Couldn’t load this model")}
+                    error={readError}
+                    onRetry={retryRead}
+                    retrying={readRetrying}
+                  />
+                </div>
+              )}
               <div className="detail-preview-canvas relative flex min-h-80 w-full items-center justify-center md:min-h-0">
                 {viewerMode === "gcode" && hasToolpathPreview ? (
                   <Suspense fallback={ViewerFallback}>

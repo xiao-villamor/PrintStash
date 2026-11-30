@@ -500,6 +500,21 @@ describe("ModelDetail", () => {
     expect(screen.queryByText("10×20×30 mm")).not.toBeInTheDocument();
   });
 
+  it("keeps file details usable when the 3D preview request fails", async () => {
+    const user = userEvent.setup();
+    renderDetail({
+      model: aModel({ files: [aFile({ original_filename: "example.stl" })] }),
+      routes: { "GET /api/v1/files/10/stl": json({ detail: "server_error" }, 500) },
+    });
+    const preview = screen.getByRole("region", { name: "Preview" });
+    await within(preview).findByRole("alert", { name: "Failed to load 3D preview" });
+
+    await user.click(screen.getByRole("tab", { name: /^Files/ }));
+
+    const panel = await screen.findByRole("tabpanel", { name: "Files" });
+    expect(within(panel).getByText("example.stl")).toBeVisible();
+  });
+
   it("omits mesh camera controls without a mesh", async () => {
     renderDetail({ model: aModel({ files: [] }) });
     await screen.findByRole("heading", { name: "Benchy" });

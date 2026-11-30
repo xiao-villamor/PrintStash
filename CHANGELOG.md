@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Explain failed Model reads in a contained error panel with a filled Retry button on its own row. Keep multipart selections during library refreshes, and avoid refreshing the Library when a source scan only records new timestamps or storage markers ([#668](https://github.com/xiao-villamor/PrintStash/issues/668)).
+- Keep Model details usable when its preview fails, and put the explanation and filled Retry button inside the preview pane. Keep multipart selections during library refreshes, and avoid refreshing the Library when a source scan only records new timestamps or storage markers ([#668](https://github.com/xiao-villamor/PrintStash/issues/668)).
 
 - Keep one primary action on Pending Imports, Backups and the printer queue, align the Library title with other pages, use Library for its browsing controls, show failed import details inline, and skip unavailable Trash thumbnails and disabled external library reads.
 

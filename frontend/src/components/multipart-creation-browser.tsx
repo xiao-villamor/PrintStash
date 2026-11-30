@@ -242,7 +242,7 @@ export function MultipartCreationBrowser({
       >
         {!search && children.isError && (
           <ReadFailure
-            title="multipart.collectionsError"
+            title={t("multipart.collectionsError")}
             error={children.error}
             onRetry={() => void children.refetch()}
             retrying={children.isFetching}
@@ -250,7 +250,7 @@ export function MultipartCreationBrowser({
         )}
         {models.isError && (
           <ReadFailure
-            title="multipart.candidatesError"
+            title={t("multipart.candidatesError")}
             error={models.error}
             onRetry={() => void models.refetch()}
             retrying={models.isFetching}

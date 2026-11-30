@@ -136,6 +136,23 @@ describe("ModelDetailClientView", () => {
     expect(alert.getByText("The server had a problem. Try again in a moment.")).toBeVisible();
   });
 
+  it("confines a background Model failure to the Preview region", async () => {
+    const { client } = renderView({
+      initialModel: aModel(),
+      routes: { "GET /api/v1/models/1": json({ detail: "boom" }, 500) },
+    });
+    await screen.findByText("Benchy");
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.model(1), exact: true });
+    });
+
+    const preview = screen.getByRole("region", { name: "Preview" });
+    expect(
+      await within(preview).findByRole("alert", { name: "Couldn’t load this model" }),
+    ).toBeVisible();
+  });
+
   it("makes Retry the primary action after a cached Model read fails", async () => {
     const { client } = renderView({
       initialModel: aModel(),

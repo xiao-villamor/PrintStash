@@ -231,7 +231,7 @@ export function ModelTagsDialog({
     return (
       <Modal open={open} onClose={close} title={uiText("Edit Model tags")} className="max-w-md">
         <ReadFailure
-          title="Couldn’t load this model"
+          title={uiText("Couldn’t load this model")}
           error={readError}
           onRetry={() => void reviewLatest()}
           retrying={reviewing}

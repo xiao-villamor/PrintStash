@@ -930,7 +930,7 @@ export function SendToButtons({
                       <div className="space-y-2">
                         {platesQuery.isError ? (
                           <ReadFailure
-                            title="Couldn’t load sliced plates"
+                            title={uiText("Couldn’t load sliced plates")}
                             error={platesQuery.error}
                             onRetry={() => void platesQuery.refetch()}
                             retrying={platesQuery.isFetching}

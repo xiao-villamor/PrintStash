@@ -532,7 +532,7 @@ export function PrintHistorySection({
                   <p role="status">{uiText("Loading printers…")}</p>
                 ) : printersQuery.isError ? (
                   <ReadFailure
-                    title="Couldn’t load printers."
+                    title={uiText("Couldn’t load printers.")}
                     error={printersQuery.error}
                     onRetry={() => void printersQuery.refetch()}
                     retrying={printersQuery.isFetching}

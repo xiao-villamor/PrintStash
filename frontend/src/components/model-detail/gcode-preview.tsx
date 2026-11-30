@@ -176,7 +176,7 @@ export function GcodePreview({
     unavailable = (
       <div className="toolpath-notice">
         <ReadFailure
-          title="Couldn’t load sliced plates"
+          title={uiText("Couldn’t load sliced plates")}
           error={query.error}
           onRetry={() => void query.refetch()}
           retrying={query.isFetching}

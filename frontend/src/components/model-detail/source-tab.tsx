@@ -449,7 +449,7 @@ function SourceTabContent({
   if (editor.denied || (!data && editor.query.isError))
     return (
       <ReadFailure
-        title="Couldn’t load source information."
+        title={uiText("Couldn’t load source information.")}
         error={editor.readError}
         onRetry={() => (state.phase === "blocked" ? void editor.review() : editor.retryRead())}
         retrying={editor.reviewing || editor.query.isFetching}
@@ -502,7 +502,7 @@ function SourceTabContent({
         <div className="@container/source space-y-6">
           {editor.query.isError && (
             <ReadFailure
-              title="Couldn’t load source information."
+              title={uiText("Couldn’t load source information.")}
               error={editor.query.error}
               onRetry={editor.retryRead}
               retrying={editor.query.isFetching}
