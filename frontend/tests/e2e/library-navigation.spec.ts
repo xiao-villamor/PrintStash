@@ -246,10 +246,14 @@ test.describe("Library navigation", () => {
       const first = Array.from({ length: 20 }, (_, index) =>
         aModelListItem({ id: index + 100, name: `First page ${index}` }),
       );
-      const second = Array.from({ length: 20 }, (_, index) =>
+      // Leave enough results below the anchor to keep the next-page sentinel offscreen.
+      const second = Array.from({ length: 64 }, (_, index) =>
         aModelListItem({ id: index + 200, name: `Second page ${index}` }),
       );
       second[10] = aModelListItem({ id: 1, name: "skadis_kitchen-roll_screw" });
+      await page.route("**/api/v1/models/1", (route) =>
+        route.fulfill({ json: aModel({ id: 1, name: "skadis_kitchen-roll_screw", files: [] }) }),
+      );
       let returning = false;
       let rejectedCursor = false;
       const restored: (string | null)[] = [];
@@ -266,7 +270,7 @@ test.describe("Library navigation", () => {
             items: models
               .filter((model) => !(returning && recovery === "removed" && model.id === 1))
               .map((model) => ({ kind: "model", model })),
-            total: 60,
+            total: first.length + second.length + 20,
             next_cursor: cursor ? "unvisited-third-page" : rejectedCursor ? "second-new" : "second",
             browse_revision: "r1",
             authorization_revision: "a1",
@@ -408,7 +412,8 @@ test.describe("Library navigation", () => {
       const first = Array.from({ length: 20 }, (_, index) =>
         aModelListItem({ id: 100 + index, name: `First ${index}` }),
       );
-      const second = Array.from({ length: 20 }, (_, index) =>
+      // Keep the next-page sentinel offscreen while refresh restores the anchor.
+      const second = Array.from({ length: 64 }, (_, index) =>
         aModelListItem({ id: 200 + index, name: `Second ${index}` }),
       );
       let changed = false;
@@ -435,7 +440,7 @@ test.describe("Library navigation", () => {
             items: models
               .filter((model) => !(changed && model.id === removed))
               .map((model) => ({ kind: "model", model })),
-            total: 60,
+            total: first.length + second.length + 20,
             next_cursor: cursor ? "unvisited-third" : changed ? "second-new" : "second-old",
             browse_revision: changed ? "r2" : "r1",
             authorization_revision: "a1",
