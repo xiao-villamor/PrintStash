@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, File, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, File, RefreshCw } from "lucide-react";
 
 import { getJobStatus } from "@/lib/api/jobs";
 import { selectArchiveEntries } from "@/lib/api/models";
@@ -116,6 +116,8 @@ function ArchiveReview({
   const [partNames, setPartNames] = useState<Record<string, string>>({});
   const [cover, setCover] = useState<string | null>(null);
   const [documents, setDocuments] = useState<Set<string>>(new Set());
+  const [openFiles, setOpenFiles] = useState<"documents" | "omitted" | null>(null);
+  const filesId = useId();
   const defaultGroupName = manifest?.archive_name.replace(/\.[^.]+$/, "") ?? "";
   const nameForPart = (name: string) =>
     partNames[name] ??
@@ -161,6 +163,19 @@ function ArchiveReview({
     () => manifest?.entries.filter((entry) => entry.file_type !== null) ?? [],
     [manifest],
   );
+  const auxiliary = manifest?.entries.filter((entry) => entry.file_type === null) ?? [];
+  const auxiliaryGroups = [
+    {
+      kind: "documents",
+      label: uiText("Documents"),
+      entries: auxiliary.filter((entry) => entry.is_document || entry.is_image),
+    },
+    {
+      kind: "omitted",
+      label: uiText("Omitted files"),
+      entries: auxiliary.filter((entry) => !entry.is_document && !entry.is_image),
+    },
+  ] as const;
   const search = query.trim().toLocaleLowerCase();
   const visibleFiles = (
     search
@@ -185,6 +200,15 @@ function ArchiveReview({
 
   function toggle(name: string) {
     setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  }
+
+  function toggleDocument(name: string) {
+    setDocuments((current) => {
       const next = new Set(current);
       if (next.has(name)) next.delete(name);
       else next.add(name);
@@ -454,57 +478,93 @@ function ArchiveReview({
                 </p>
               )}
             </fieldset>
-            {manifest.entries.some((entry) => entry.file_type === null) && (
-              <section
-                className="space-y-2 rounded border border-border p-3 text-sm"
-                aria-label={uiText("Documents and omitted files")}
-              >
-                <p className="font-medium">{uiText("Documents and omitted files")}</p>
-                <p className="text-muted-foreground">
-                  {uiText(
-                    "Select guides or images to save as Documents. Unselected and unsupported files will be omitted.",
-                  )}
-                </p>
-                <ul className="space-y-2">
-                  {manifest.entries
-                    .filter((entry) => entry.file_type === null)
-                    .map((entry) => (
-                      <li
-                        key={entry.name}
-                        className="flex flex-wrap items-center justify-between gap-2"
+            {auxiliary.length > 0 && (
+              <div className="divide-y divide-border rounded-md border border-border">
+                {auxiliaryGroups.map(({ kind, label, entries }) => {
+                  if (entries.length === 0) return null;
+                  const open = openFiles === kind;
+                  const selectable = kind === "documents";
+                  const panelId = `${filesId}-${kind}`;
+                  const Chevron = open ? ChevronDown : ChevronRight;
+                  return (
+                    <section key={kind} aria-label={label}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="w-full justify-start"
+                        aria-controls={panelId}
+                        aria-expanded={open}
+                        onClick={() => setOpenFiles(open ? null : kind)}
                       >
-                        {entry.is_image || entry.is_document ? (
-                          <label className="flex min-w-0 items-center gap-2">
-                            <Checkbox
-                              checked={documents.has(entry.name)}
-                              disabled={submitting}
-                              onChange={() =>
-                                setDocuments((current) => {
-                                  const next = new Set(current);
-                                  if (next.has(entry.name)) next.delete(entry.name);
-                                  else next.add(entry.name);
-                                  return next;
-                                })
-                              }
-                            />
-                            <span className="break-all">{entry.name}</span>
-                          </label>
-                        ) : (
-                          <span className="break-all">{entry.name}</span>
-                        )}
-                        <span className="text-muted-foreground">
-                          {entry.is_image
-                            ? uiText("Image")
-                            : entry.is_document
-                              ? uiText("Document")
-                              : uiText("Unsupported file")}
-                          {" · "}
-                          {formatBytes(entry.size_bytes)}
+                        <Chevron className="h-4 w-4 shrink-0" aria-hidden />
+                        <span>{label}</span>{" "}
+                        <span className="ml-auto text-muted-foreground">
+                          {selectable
+                            ? uiText("{value1} of {value2} selected", {
+                                value1: String(documents.size),
+                                value2: String(entries.length),
+                              })
+                            : entries.length}
                         </span>
-                      </li>
-                    ))}
-                </ul>
-              </section>
+                      </Button>
+                      <div id={panelId} hidden={!open}>
+                        <p className="px-3 pb-2 text-sm text-muted-foreground">
+                          {selectable
+                            ? uiText("Choose guides or images to import as Documents.")
+                            : uiText("Unsupported files will be skipped.")}
+                        </p>
+                        <ul className="max-h-48 divide-y divide-border overflow-y-auto overscroll-contain border-t border-border px-3">
+                          {entries.map((entry) => {
+                            const filename = segments(entry).at(-1);
+                            const parent = parentOf(entry);
+                            const name = (
+                              <span className="block min-w-0" title={entry.name}>
+                                <span className="block wrap-anywhere font-medium">{filename}</span>
+                                {parent && (
+                                  <span className="block truncate text-muted-foreground">
+                                    {parent}
+                                  </span>
+                                )}
+                              </span>
+                            );
+                            return (
+                              <li
+                                key={entry.name}
+                                className="flex min-w-0 items-start justify-between gap-3 py-2 text-sm"
+                              >
+                                {selectable ? (
+                                  <label className="flex min-w-0 flex-1 items-start gap-2">
+                                    <Checkbox
+                                      ariaLabel={entry.name}
+                                      checked={documents.has(entry.name)}
+                                      className="shrink-0"
+                                      disabled={submitting}
+                                      onChange={() => toggleDocument(entry.name)}
+                                    />
+                                    {name}
+                                  </label>
+                                ) : (
+                                  name
+                                )}
+                                <span className="shrink-0 text-right text-muted-foreground">
+                                  {selectable && (
+                                    <span className="block">
+                                      {entry.is_image ? uiText("Image") : uiText("Document")}
+                                    </span>
+                                  )}
+                                  <span className="block whitespace-nowrap">
+                                    {formatBytes(entry.size_bytes)}
+                                  </span>
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
             )}
             <SelectionBrowserToolbar
               query={query}

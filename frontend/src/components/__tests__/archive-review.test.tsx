@@ -397,7 +397,7 @@ describe("ArchiveReviewDialog", () => {
 });
 
 describe("Archive auxiliary preview", () => {
-  it("explains the files omitted from model selection", async () => {
+  it("separates selectable Documents from omitted files", async () => {
     openReview({
       entries: [
         entries[0],
@@ -406,12 +406,17 @@ describe("Archive auxiliary preview", () => {
         { name: "unknown.exe", size_bytes: 30, file_type: null, is_image: false },
       ],
     });
-    await screen.findByText("Documents and omitted files");
+    const documents = await screen.findByRole("button", { name: /^Documents/ });
+    const omitted = screen.getByRole("button", { name: /^Omitted files/ });
+    expect(documents).toHaveAttribute("aria-expanded", "false");
+    expect(omitted).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(documents);
     expect(screen.getByText("photo.jpg")).toBeVisible();
     expect(screen.getByText("manual.pdf")).toBeVisible();
-    expect(screen.getByText("unknown.exe")).toBeVisible();
-    expect(screen.getByText(/Each selected model file creates or reuses a Model/)).toBeVisible();
     expect(screen.getByRole("checkbox", { name: /manual.pdf/ })).not.toBeChecked();
+    await userEvent.click(omitted);
+    expect(documents).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("unknown.exe")).toBeVisible();
     expect(screen.queryByRole("checkbox", { name: /unknown.exe/ })).toBeNull();
   });
 });
@@ -445,7 +450,11 @@ describe("Archive grouping", () => {
     await userEvent.type(screen.getByLabelText("Multipart name"), "Animal set");
     await userEvent.clear(screen.getByLabelText("Piece name: Animals/cat.stl"));
     await userEvent.type(screen.getByLabelText("Piece name: Animals/cat.stl"), "Cat body");
+    const documents = screen.getByRole("button", { name: /^Documents/ });
+    await userEvent.click(documents);
     await userEvent.click(screen.getByRole("checkbox", { name: "manual.pdf" }));
+    await userEvent.click(documents);
+    expect(documents).toHaveAccessibleName("Documents 1 of 1 selected");
     await userEvent.click(screen.getByRole("button", { name: "Import 2 selected" }));
     await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
     expect(JSON.parse(app.requestsWithMethod("POST")[0].body).intake).toEqual({
