@@ -1,6 +1,7 @@
 # Frontend
 
-Vite + React + TS in `frontend/src/{pages,components,lib,types}`.
+Vite + React + TypeScript. App features live in `frontend/src/features/`,
+routes in `frontend/src/routes/`, and shared packages in `frontend/packages/`.
 **`DESIGN.md` is binding** — read it before adding or restyling anything; this
 file only routes and adds the checklist.
 
@@ -25,7 +26,7 @@ harness and the relevant browser flow before reporting the change complete.
 - [ ] Semantic tokens only: `bg-primary` + `text-primary-foreground` pairs,
       `ring-ring`, named radius/type/z scales. No `[var(--…)]`, no
       `text-white` on primary, no `rounded-[6px]`, no `z-[60]`.
-- [ ] Motion: only `ease-out`/`ease-in-out` + `duration-press|fast|slow`.
+- [ ] Motion: use the named curves in `DESIGN.md` (`ease-out`, `ease-in-out`, `ease-settle`) + `duration-press|fast|slow`.
       The zero-counts are load-bearing: no `transition-all`, no `ease-in`, no
       raw durations/cubic-beziers, nothing over 300ms, route navigation never
       animates. `duration-200` is a finding — it's `duration-fast`.
@@ -50,8 +51,7 @@ components and tokens in `DESIGN.md`.
 Use the Impeccable layout and clarify passes when requested, then check the
 render for hierarchy, spacing, keyboard focus, long labels, and read and write
 states. A detector can catch mechanical issues. The actual browser walkthrough
-checks whether a person can finish the task. Use the existing UI capture
-workflow for the walkthrough.
+checks whether a person can finish the task. Use the [UI capture workflow](../../ui-capture/SKILL.md) for the walkthrough.
 
 In catalog and settings flows, place the selected record's name and actions
 together. Keep the value that drives the next decision prominent and put
