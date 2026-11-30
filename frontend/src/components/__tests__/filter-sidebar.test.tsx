@@ -348,26 +348,23 @@ describe("FilterSidebar", () => {
       expect(view.onMoveModel).not.toHaveBeenCalled();
     });
 
-    it("moves a set dropped on Library to the Vault", async () => {
+    it("moves a set dropped on Library to the root", async () => {
       const user = userEvent.setup();
       const view = renderSidebar({
+        collections: [aCollection({ id: 3, name: "Toys", path: "toys", parent_id: null })],
         multipartModels: [
-          multipartSet({ collection: "parts", collection_id: 1, collection_label: "Parts" }),
+          multipartSet({ collection: "toys", collection_id: 3, collection_label: "Toys" }),
         ],
       });
-      await openFolder(user, "Parts");
-      const source = await screen.findByRole(
-        "treeitem",
-        { name: "Dragon figure" },
-        { timeout: 12_000 },
-      );
+      await openFolder(user, "Toys");
+      const source = await screen.findByRole("treeitem", { name: "Dragon figure", exact: true });
       await dragOnto(source, await folderRow("Library"));
 
       expect(view.onMoveMultipart).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ id: 40 }),
         null,
       );
-    }, 25_000);
+    });
 
     it("ignores a set dropped on the folder it is already in", async () => {
       const user = userEvent.setup();
