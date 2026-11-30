@@ -2,9 +2,9 @@
 
 <a href="screenshots/printstash-logo-dark.gif#gh-dark-mode-only"><img src="screenshots/printstash-logo-dark.gif" alt="PrintStash logo" height="160" /></a><a href="screenshots/printstash-logo-light.gif#gh-light-mode-only"><img src="screenshots/printstash-logo-light.gif" alt="PrintStash logo" height="160" /></a>
 
-### Manage your prints from file to finish.
+### From model to print
 
-Import models, save slicer settings, manage prints, and estimate costs in one self-hosted library.
+A self-hosted library for your 3D printing workflow. Browse models from local folders, NAS, and S3 in one place. Preview G-code, estimate costs, and send tested revisions to your printers.
 
 [![Release](https://img.shields.io/github/v/release/xiao-villamor/PrintStash?style=flat&label=Release&labelColor=252c36&color=414b5b)](https://github.com/xiao-villamor/PrintStash/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/xiao-villamor/PrintStash/ci.yml?branch=main&style=flat&label=CI&labelColor=252c36)](https://github.com/xiao-villamor/PrintStash/actions/workflows/ci.yml)
@@ -13,13 +13,9 @@ Import models, save slicer settings, manage prints, and estimate costs in one se
 [![Core: stable](https://img.shields.io/badge/Core-Stable-225b48?style=flat&labelColor=252c36)](#project-status--roadmap)
 [![Integrations: beta](https://img.shields.io/badge/Integrations-Beta-714b27?style=flat&labelColor=252c36)](#printer-compatibility)
 
-[**Watch the Film**](#launch-film) · [**Get Started**](#quick-start) · [**Documentation**](https://www.printstash.org/en/docs/) · [**Releases**](https://github.com/xiao-villamor/PrintStash/releases) · [**Contributing**](#contributing)
+[**Quick Start**](#quick-start) · [**Documentation**](https://www.printstash.org/en/docs/) · [**Releases**](https://github.com/xiao-villamor/PrintStash/releases) · [**Contributing**](#contributing)
 
 </div>
-
-## Launch Film
-
-A 45-second look at the unified model library, G-code previews, cost estimates, and print queue.
 
 https://github.com/user-attachments/assets/39876cf8-8745-4298-8772-dff682bf04b4
 
@@ -54,46 +50,26 @@ read the [upgrade notes](#project-status--roadmap) first.
 
 ## Features
 
-- **Library:** Collections, tags, filters, favorites, saved views, and multipart
-  models. Optional [AI search](https://www.printstash.org/en/docs/guides/ai-search/)
-  supports local models and compatible inference servers.
-- **Imports:** Upload files and archives (ZIP, 7z, RAR, TAR), index folders or NAS in place, and review
-  [browser captures](https://www.printstash.org/en/docs/guides/browser-capture/).
-  Remote sources are read-only; mounted folders can accept new files without
-  overwriting originals.
-- **Previews and revisions:** View meshes and G-code layers, compare slicer
-  settings, mark tested revisions, and open files in your slicer.
-- **Printers and queues:** Monitor temperatures, send G-code, control prints,
-  and queue copies across printer groups. Actions depend on the integration.
-- **Materials and history:** Filament profiles, print outcomes, time and cost
-  tracking, plus optional [Spoolman](https://github.com/Donkie/Spoolman) integration.
-- **Production costing:** Save per-piece estimates for STL and G-code files using filament or spool prices, print time, and printer operating costs. Reuse margin and tax templates across Models.
-- **Backups and access:** Verified backups, file audits, trash recovery, library
-  export, user permissions, API keys, and OIDC/SSO.
-  **Library source originals need separate backups.**
+- **Build your library.** Upload files and archives (ZIP, 7z, RAR, TAR),
+  review [browser captures](https://www.printstash.org/en/docs/guides/browser-capture/),
+  and [index existing files in place](docs/library-sources.md). Organize models
+  with collections, tags, favorites, and saved views. Optional
+  [AI search](https://www.printstash.org/en/docs/guides/ai-search/) supports local
+  models and compatible inference servers.
+- **Keep track of what works.** Preview meshes and G-code layers, compare slicer
+  settings, and mark known-good revisions for the next print.
+- **Plan and run prints.** Estimate per-piece material and machine costs, reuse
+  margin and tax templates, and queue copies across printer groups. Track print
+  outcomes and filament use. Printer actions vary by integration.
+- **Run it on your own infrastructure.** Manage access with user permissions,
+  API keys, and OIDC. Use verified backups, file audits, and trash recovery.
+  Keep separate backups of originals on Library sources.
 
 **PrintStash does not slice models or verify that G-code is safe for your printer.**
 STL, 3MF, OBJ, GLB/glTF, PLY, Rhino 3DM, FBX, STEP/STP, DXF, G-code, and `.bgcode` are accepted; DXF has no preview,
 and BGCODE conversion has [limits](https://www.printstash.org/en/docs/reference/known-limitations/#files-and-previews).
 Print queues use plain-text G-code. Material or nozzle mismatches block
 automatic routing; unknown material state does not.
-
-## Screenshots
-
-<details>
-<summary>Library, G-code revisions, and printers</summary>
-
-| Model Library | G-code Revisions | Printer Management |
-| --- | --- | --- |
-| [![Library with Collections, filters, favorites, and model previews](screenshots/01-vault-overview.png)](screenshots/01-vault-overview.png) | [![G-code revisions with needs-test and known-good labels](screenshots/04-artifact-compare.png)](screenshots/04-artifact-compare.png) | [![Moonraker printer showing print progress, temperatures, and controls](screenshots/05-printer-live.png)](screenshots/05-printer-live.png) |
-
-### Demo
-
-![PrintStash library, Model details, revisions, and printer workflow](screenshots/00-demo-v010.gif)
-
-Screenshots use demonstration data. The GIF shows an earlier version of the interface.
-
-</details>
 
 ## Printer Compatibility
 
