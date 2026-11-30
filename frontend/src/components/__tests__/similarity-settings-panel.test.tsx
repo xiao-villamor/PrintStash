@@ -433,6 +433,7 @@ describe("Scoped analysis", () => {
     });
 
     await screen.findByText("An analysis for this scope is already running.");
+    await screen.findByRole("option", { name: /Workshop/ });
     await user.selectOptions(screen.getByRole("combobox", { name: "Analysis scope" }), "source:7");
 
     expect(screen.getByRole("button", { name: "Start analysis" })).toBeEnabled();
