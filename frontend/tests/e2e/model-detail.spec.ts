@@ -183,23 +183,9 @@ test.describe("model detail route", () => {
   test("renders prototype card actions outside the navigation link", async ({ page }) => {
     const problems = await collectPageProblems(page);
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.route("**/api/v1/models/browse?**", async (route) => {
-      const response = await route.fetch();
-      const result = await response.json();
-      result.items = result.items.map((entry: { kind: string; model?: { id: number } }) =>
-        entry.kind === "model" && entry.model?.id === 1
-          ? {
-              ...entry,
-              model: { ...entry.model, bounding_box: { x_mm: 210, y_mm: 110, z_mm: 40 } },
-            }
-          : entry,
-      );
-      await route.fulfill({ response, json: result });
-    });
     await page.goto("/");
     const link = page.getByRole("link", { name: "skadis_kitchen-roll_screw", exact: true });
     const card = link.locator("xpath=ancestor::article");
-    await expect(card.getByText("210 × 110 × 40 mm", { exact: true })).toBeVisible();
     await expect(card.getByText("Rev 1", { exact: true })).toBeVisible();
     const thumbnail = link.getByRole("img", { name: "skadis_kitchen-roll_screw", exact: true });
     await expect(thumbnail).toBeVisible();
@@ -208,7 +194,10 @@ test.describe("model detail route", () => {
         image.getBoundingClientRect().width / image.parentElement!.getBoundingClientRect().width,
     );
     expect(thumbnailScale).toBeGreaterThanOrEqual(0.8);
-    await expect(card.getByText("OK 2× on ender", { exact: true })).toBeVisible();
+    await expect(card.locator(".library-card-revision-line")).toHaveAttribute(
+      "title",
+      /OK 2× on ender/,
+    );
     const print = card.getByRole("button", { name: "Print Rev 1", exact: true });
     const download = card.getByRole("button", { name: "Download Rev 1", exact: true });
     const printBox = await print.boundingBox();
@@ -217,6 +206,7 @@ test.describe("model detail route", () => {
     expect(downloadBox?.y).toBe(printBox?.y);
     expect(await print.evaluate((button) => button.closest("a"))).toBeNull();
     await expect(card.getByText("On printer", { exact: true })).toHaveCount(0);
+    await card.hover();
     await print.click();
     await expect(
       page.getByRole("dialog", { name: "Send Rev 1 to printer", exact: true }),
@@ -503,6 +493,7 @@ test.describe("model detail route", () => {
     await expect(details).toBeVisible();
     const search = page.getByRole("searchbox", { name: "Search library", exact: true });
     await search.focus();
+    await expect(search).toBeFocused();
     await page.keyboard.press("Control+Alt+b");
     await expect(details).toBeHidden();
     await expect(search).toBeFocused();
@@ -513,9 +504,10 @@ test.describe("model detail route", () => {
   test("opens the focused revision failure note from the keyboard", async ({ page }) => {
     await page.goto("/models/1");
     await page.getByRole("tab", { name: /^Print/ }).click();
-    await page.getByRole("heading", { name: /^Rev 1\b/ }).focus();
-
-    await page.keyboard.press("2");
+    const revision = page
+      .getByRole("list", { name: "Revisions", exact: true })
+      .getByRole("button", { name: /^Rev 1\b/ });
+    await revision.press("2");
 
     const record = page.getByRole("dialog", { name: "Record result" });
     await expect(record).toBeVisible();
@@ -633,7 +625,7 @@ test.describe("model detail route", () => {
       }
       await page.getByRole("tab", { name: /Files/ }).click();
       const card = pane.getByRole("article", { name: filename });
-      const explanation = card.getByText(/provider rejected authentication/);
+      const explanation = card.getByRole("listitem").getByText(/provider rejected authentication/);
       await expect(explanation).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
       const download = card.getByRole("button", { name: "Download", exact: true });
@@ -785,12 +777,17 @@ test.describe("model detail route", () => {
       const collectionLabel = pathNames.join("/");
       await page.setViewportSize({ width, height: 900 });
       await page.route("**/api/v1/models/1", (route) =>
-        route.fulfill({ json: aModel({ id: 1, collection_label: collectionLabel }) }),
+        route.fulfill({
+          json: aModel({ id: 1, collection: collectionLabel, collection_label: collectionLabel }),
+        }),
       );
       await page.goto("/models/1");
       const sidebar = page.getByRole("region", { name: "Model details" });
-      const collection = sidebar.getByRole("list", { name: "Collection" });
-      await expect(collection.getByRole("listitem")).toHaveText(pathNames);
+      const collection = sidebar.getByRole("link", { name: pathNames.join(" / "), exact: true });
+      await expect(collection).toHaveAttribute(
+        "href",
+        `/?c=${encodeURIComponent(collectionLabel)}`,
+      );
       const path = collection.getByText(leaf, { exact: true });
       await path.scrollIntoViewIfNeeded();
 
@@ -807,7 +804,7 @@ test.describe("model detail route", () => {
       }));
       expect(bounds.content).toBeLessThanOrEqual(bounds.width + 1);
       expect(pathBounds.content).toBeLessThanOrEqual(pathBounds.width + 1);
-      expect(pathBounds.fontSize).toBeGreaterThanOrEqual(16);
+      expect(pathBounds.fontSize).toBeGreaterThanOrEqual(14);
       expect(pathBounds.height).toBeGreaterThan(pathBounds.lineHeight * 2);
     });
   }

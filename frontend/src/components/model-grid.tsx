@@ -2390,7 +2390,8 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     if (inspectorIntent) setInspector({ ...inspectorIntent, open: false });
     requestAnimationFrame(() => {
       if (libraryInspectorIntents.get(inspectorScope)?.open) return;
-      if (document.activeElement?.closest(OUTLINER_KEYBOARD_ROW)) return;
+      if (document.activeElement?.closest(`${OUTLINER_KEYBOARD_ROW}, [data-shell-panel-search]`))
+        return;
       const opener = inspectorOpener.current;
       const main = startupContent.current;
       if (
