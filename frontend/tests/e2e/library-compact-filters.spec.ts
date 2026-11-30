@@ -3,7 +3,7 @@
  * browsing surface stable while choices load or the viewport changes.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { aPrinter } from "../../src/test-support/factories";
+import { aModelFacets, aPrinter } from "../../src/test-support/factories";
 import { collectPageProblems, useMockApi } from "./_setup";
 
 useMockApi();
@@ -51,6 +51,16 @@ test.describe("compact Library filters", () => {
   });
 
   test("uses mutually exclusive quick choices for printed status", async ({ page }) => {
+    await page.route("**/api/v1/models/facets**", (route) =>
+      route.fulfill({
+        json: aModelFacets({
+          printed: [
+            { value: "yes", count: 2 },
+            { value: "no", count: 3 },
+          ],
+        }),
+      }),
+    );
     await page.goto("/?printed=no");
     const menu = await openFilters(page);
     const printed = menu.getByRole("group", { name: "Printed", exact: true });

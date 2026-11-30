@@ -9,6 +9,7 @@ import {
   ingestModelFixture,
 } from "./util";
 import type { DerivativeRead, ModelRead } from "../../src/types/models";
+import type { LibraryBrowsePage } from "../../src/types/library-browse";
 
 const coverImage = Buffer.from(
   "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000002000154a24f6f0000000049454e44ae426082",
@@ -248,6 +249,20 @@ test.describe("collection card", () => {
         )
         .toBe("completed");
       expect(modelId).toBeGreaterThan(0);
+
+      // The cover picker searches the index, which can settle after ingestion.
+      const candidates = new URLSearchParams({ collection: original, q: name, view: "all" });
+      await expect
+        .poll(
+          async () => {
+            const response = await page.request.get(`/api/v1/models/browse?${candidates}`);
+            expect(response.ok()).toBe(true);
+            const result: LibraryBrowsePage = await response.json();
+            return result.items.some((item) => item.kind === "model" && item.model.id === modelId);
+          },
+          { timeout: 30_000 },
+        )
+        .toBe(true);
 
       await page.goto("/");
       await collapseNavigationSidebar(page);

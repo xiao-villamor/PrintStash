@@ -126,26 +126,27 @@ test.describe("mounted library source root recovery", () => {
       const title = page.getByRole("heading", { name: sourceName });
       await expect(title).toBeVisible({ timeout: 30_000 });
       await expect(title).toHaveCSS("text-transform", "none");
-      const library = page.getByRole("main");
-      await expect(library.getByRole("link", { name: parentName, exact: true })).toBeVisible();
-      await expect(library.getByRole("heading", { name: childName, exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("navigation", { name: "Breadcrumbs" }).getByRole("button", {
+          name: parentName,
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(page.getByRole("heading", { name: childName, exact: true })).toBeVisible();
 
       await page.getByRole("button", { name: "Upload", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Upload model" });
-      await expect(
-        dialog.getByRole("button", { name: `${parentName}/${childName}` }),
-      ).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Collection", exact: true })).toHaveText(
+        `${parentName}/${childName}`,
+      );
       await dialog.locator('input[accept=".gcode,.g,.gco,.bgcode,.gcode.3mf"]').setInputFiles({
         name: `${uploadName}.gcode`,
         mimeType: "text/plain",
         buffer: Buffer.from(`; uploaded ${uploadName}\nG28\n`),
       });
       await dialog.getByRole("textbox", { name: "Model name", exact: true }).fill(uploadName);
-      await dialog
-        .getByRole("combobox")
-        .filter({ hasText: "Vault storage" })
-        .selectOption(String(libraryId));
-      await dialog.getByRole("button", { name: /upload to library/i }).click();
+      await dialog.getByRole("combobox", { name: "Store in" }).selectOption(String(libraryId));
+      await dialog.getByRole("button", { name: /^Upload\b/ }).click();
       await expect(dialog).toHaveCount(0);
 
       await expect

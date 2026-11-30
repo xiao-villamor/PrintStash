@@ -183,12 +183,12 @@ test.describe("model detail", () => {
     await page.getByRole("button", { name: "Record result", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Record result" });
 
-    await expect(dialog.getByText("Choose a printer to continue.")).toBeVisible();
+    await expect(dialog.getByText("Choose the printer that ran it.")).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Save record" })).toBeDisabled();
+    await expect(dialog.getByRole("radio", { name: "Success", exact: true })).toBeChecked();
     await dialog.getByRole("button", { name: "Printer", exact: true }).click();
     await page.getByRole("button", { name: "Other (not listed)…", exact: true }).click();
     await dialog.getByRole("textbox", { name: "Printer name" }).fill(printerName);
-    await expect(dialog.getByRole("radio", { name: "Success", exact: true })).toBeChecked();
 
     await dialog.getByRole("button", { name: "Save record", exact: true }).click();
     await expect(dialog).toHaveCount(0);

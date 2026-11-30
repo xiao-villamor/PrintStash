@@ -29,7 +29,8 @@ async function libraryCard(page: Page) {
   const model = aModelListItem({
     id: 1,
     name: "Bracket",
-    recommended_revision_status: "needs_test",
+    gcode_file_count: 1,
+    recommended_revision_status: "known_good",
   });
   await page.route("**/api/v1/models/browse?**", (route) =>
     route.fulfill({
@@ -297,26 +298,28 @@ test.describe("Library inline inspector", () => {
     );
   });
 
-  test("keeps the status in the image corner", async ({ page }) => {
+  test("shows the revision status below the image", async ({ page }) => {
     const card = await libraryCard(page);
     await page.mouse.move(0, 0);
 
-    const status = await card.locator(".library-card-status").boundingBox();
-    const frame = await card.boundingBox();
+    const status = card.getByLabel(/^Revision status: Ready(?:;|$)/);
+    await expect(status).toBeVisible();
+    const badge = (await status.boundingBox())!;
+    const preview = (await card.locator("[data-model-preview]").boundingBox())!;
 
-    expect(status!.y - frame!.y).toBeLessThanOrEqual(8);
+    expect(badge.y).toBeGreaterThanOrEqual(preview.y + preview.height);
   });
 
-  test("moves the status clear of the full-page action on hover", async ({ page }) => {
+  test("keeps the status clear of the full-page action on hover", async ({ page }) => {
     const card = await libraryCard(page);
     await card.hover();
     const action = card.getByRole("link", { name: "Open full page", exact: true });
 
     await expect
       .poll(async () => {
-        const status = await card.locator(".library-card-status").boundingBox();
-        const corner = await action.boundingBox();
-        return status!.x + status!.width <= corner!.x;
+        const status = (await card.getByLabel(/^Revision status:/).boundingBox())!;
+        const corner = (await action.boundingBox())!;
+        return status.y >= corner.y + corner.height;
       })
       .toBe(true);
   });
