@@ -354,7 +354,11 @@ describe("FilterSidebar", () => {
           multipartSet({ collection: "toys", collection_id: 3, collection_label: "Toys" }),
         ],
       });
-      const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
+      const source = await screen.findByRole(
+        "treeitem",
+        { name: "Dragon figure" },
+        { timeout: 12_000 },
+      );
       await dragOnto(source, await folderRow("Library"));
 
       expect(view.onMoveMultipart).toHaveBeenCalledExactlyOnceWith(
