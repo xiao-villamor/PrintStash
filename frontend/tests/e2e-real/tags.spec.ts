@@ -6,14 +6,21 @@
  * edit form — so the flow asks first, and this test is what keeps it asking.
  */
 import { test, expect } from "./helpers";
-import { openModelPage, clickModelAction, modelCard, uploadModel } from "./util";
+import {
+  openModelPage,
+  clickModelAction,
+  ingestModelFixture,
+  modelCard,
+  uploadModel,
+} from "./util";
 
 test.describe("tags", () => {
   test("assigns a newly created tag from the model overview", async ({ page }) => {
     const tag = `e2e-quick-tag-${Date.now()}`;
     const model = `e2e-quick-tagged-${Date.now()}`;
 
-    await uploadModel(page, model);
+    await ingestModelFixture(page, model, "stl");
+    await page.goto("/");
     await openModelPage(page, model);
     const addTag = page.getByRole("button", { name: `Add tags to ${model}` });
     await expect(addTag).toHaveCSS("border-top-style", "dotted");
@@ -23,7 +30,8 @@ test.describe("tags", () => {
     await expect(search).toBeFocused();
     await search.fill(tag);
     await search.press("Enter");
-    await dialog.getByRole("button", { name: "Save tags" }).click();
+    await expect(dialog.getByRole("status")).toHaveText("Saved");
+    await search.press("Escape");
     await expect(dialog).toBeHidden();
 
     await page.reload();

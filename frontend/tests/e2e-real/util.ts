@@ -21,6 +21,18 @@ export async function collapseNavigationSidebar(page: Page): Promise<void> {
   await expect(page.locator("#collections-pane")).toHaveCSS("width", "0px");
 }
 
+/** Reveal a collection card that may be outside the initial strip. */
+export async function revealCollectionCard(page: Page, path: string): Promise<Locator> {
+  const shelf = page.getByRole("main").getByRole("region", { name: "Library", exact: true });
+  await settleLibraryRead(page, shelf);
+  const card = shelf.locator(`[data-collection-path="${path}"]`);
+  const more = shelf.getByRole("button", { name: /^\d+ more$/ });
+  await expect(card.or(more).first()).toBeVisible();
+  if (!(await card.isVisible())) await more.click();
+  await expect(card).toBeVisible();
+  return card;
+}
+
 /** Read original embedded settings verbatim; never synthesize missing print metadata. */
 export async function reviewArchiveSettings(
   archivePath: string,
@@ -436,6 +448,31 @@ type UploadOpts = {
   meshFile?: FixtureUpload;
   gcodeFile?: FixtureUpload;
 };
+
+/** Prepare a single-file Model for tests whose browser flow begins after import. */
+export async function ingestModelFixture(
+  page: Page,
+  name: string,
+  artifact: "stl" | "gcode",
+  options: { tag?: string; collection?: string } = {},
+): Promise<void> {
+  const isMesh = artifact === "stl";
+  const multipart: { file: FixtureUpload; model_name: string; tags?: string; collection?: string } =
+    {
+      file: {
+        name: `${name}.${artifact}`,
+        mimeType: isMesh ? "model/stl" : "text/plain",
+        buffer: Buffer.from(isMesh ? stlFor(name) : gcodeFor(name)),
+      },
+      model_name: name,
+    };
+  if (options.tag !== undefined) multipart.tags = options.tag;
+  if (options.collection !== undefined) multipart.collection = options.collection;
+  const accepted = await page.request.post(`/api/v1/ingest/${isMesh ? "model" : "orca"}`, {
+    multipart,
+  });
+  await completedJob(page, accepted);
+}
 
 export async function selectUploadCollection(page: Page, dialog: Locator, collection: string) {
   await dialog.getByRole("button", { name: "Collection", exact: true }).click();

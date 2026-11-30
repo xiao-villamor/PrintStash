@@ -8,7 +8,13 @@
  * leave a library in a state nobody asked for and no way to tell which half went.
  */
 import { test, expect, authBundleFor, authedContext } from "./helpers";
-import { openModelPage, createCollectionViaVault, modelCard, uploadModel } from "./util";
+import {
+  openModelPage,
+  createCollectionViaVault,
+  ingestModelFixture,
+  modelCard,
+  uploadModel,
+} from "./util";
 
 // Batch move/tag/delete (new in 0.8.0). Models live in their own collection so
 // "Select all on screen" is scoped to just them — the shared serial DB is never
@@ -23,18 +29,14 @@ test.describe("batch actions", () => {
     const m2 = `e2e-batch-b-${stamp}`;
 
     await createCollectionViaVault(page, col);
-    await uploadModel(page, m1, { collection: col });
-    await uploadModel(page, m2, { collection: col });
+    await ingestModelFixture(page, m1, "gcode", { collection: col });
+    await ingestModelFixture(page, m2, "gcode", { collection: col });
 
     await page.goto(`/?c=${col}`);
     await expect(modelCard(page, m1)).toBeVisible();
     await expect(modelCard(page, m2)).toBeVisible();
 
     // The first card starts selection directly, without a separate mode control.
-    await expect(page.getByRole("button", { name: "Select", exact: true })).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
     await expect(page.getByRole("button", { name: "Done", exact: true })).toHaveCount(0);
     const firstChoice = page.getByRole("checkbox", { name: `Select ${m1}`, exact: true });
     await page.mouse.move(0, 0);
@@ -138,7 +140,8 @@ test.describe("batch actions", () => {
     const name = `e2e-batch-labels-${Date.now()}`;
     const label = `verified-${Date.now()}`;
 
-    await uploadModel(page, name);
+    await ingestModelFixture(page, name, "gcode");
+    await page.goto("/");
     await openModelPage(page, name);
     await expect(page.getByRole("heading", { name })).toBeVisible();
     await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
@@ -156,14 +159,16 @@ test.describe("batch actions", () => {
       .click();
     await expect(page.getByText("Rev 2", { exact: true }).first()).toBeVisible();
 
-    await page.getByRole("button", { name: "Edit labels" }).click();
+    await page.getByRole("button", { name: "More actions for Rev 2", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Edit labels", exact: true }).click();
     await page.getByLabel("Select revision 1").check();
     await page.getByLabel("Select revision 2").check();
     await expect(page.getByText("2 selected")).toBeVisible();
     await page.getByPlaceholder("Label (blank clears)").fill(label);
     await page.getByRole("button", { name: "Apply label" }).click();
 
-    await expect(page.getByRole("table").getByText(label, { exact: true })).toHaveCount(2);
+    const revisions = page.getByRole("list", { name: "Revisions", exact: true });
+    await expect(revisions.getByText(label, { exact: true })).toHaveCount(2);
   });
 
   test("a batch delete from a viewer-role user is rejected by the backend preflight, leaving the model in place", async ({
@@ -177,13 +182,14 @@ test.describe("batch actions", () => {
     const password = "userpass123";
 
     await createCollectionViaVault(page, col);
-    await uploadModel(page, model, { collection: col });
+    await ingestModelFixture(page, model, "gcode", { collection: col });
 
     await page.goto("/settings");
     await page.getByRole("button", { name: "Users & Access" }).click();
     await page.getByRole("button", { name: "Create user", exact: true }).click();
     await page.getByLabel("Username").fill(viewer);
     await page.getByLabel("Initial password").fill(password);
+    await page.getByLabel("Confirm password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Create", exact: true }).click();
     await expect(page.getByRole("paragraph").filter({ hasText: viewer })).toBeVisible();
 

@@ -10,7 +10,15 @@
  */
 import { readFile } from "node:fs/promises";
 import { test, expect } from "./helpers";
-import { openModelPage, createCollectionViaVault, gcodeFor, modelCard, uploadModel } from "./util";
+import {
+  openModelPage,
+  createCollectionViaVault,
+  gcodeFor,
+  ingestModelFixture,
+  modelCard,
+  revealCollectionCard,
+  uploadModel,
+} from "./util";
 
 // Real CRUD against the backend DB.
 
@@ -154,7 +162,9 @@ test.describe("collections", () => {
     });
     expect(nested.status()).toBe(201);
     const childId = String((await nested.json()).id);
-    await uploadModel(page, model, { collection: `${parent}/${child}` });
+    const path = `${parent}/${child}`;
+    await ingestModelFixture(page, model, "gcode", { collection: path });
+    await page.goto(`/?${new URLSearchParams({ c: path, cid: childId })}`);
     await expect(page).toHaveURL((url) => url.searchParams.get("cid") === childId);
     const modelHref = await modelCard(page, model).getAttribute("href");
     const modelPath = new URL(modelHref!, page.url()).pathname;
@@ -181,7 +191,7 @@ test.describe("collections", () => {
     // ── Bulk rename resolves persisted Recent entries through the same identity ──
     await page.goto("/");
 
-    const ancestor = page.getByRole("main").locator(`[data-collection-path="${headingName}"]`);
+    const ancestor = await revealCollectionCard(page, headingName);
     const folderChoice = ancestor.getByRole("checkbox", {
       name: `Select folder ${headingName}`,
       exact: true,

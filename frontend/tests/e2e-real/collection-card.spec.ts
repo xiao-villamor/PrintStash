@@ -1,7 +1,13 @@
 /** Collection card context actions persist through the real API. */
 import { randomUUID } from "node:crypto";
 import { expect, test } from "./helpers";
-import { collapseNavigationSidebar, modelCard, stlFor, uploadModel } from "./util";
+import {
+  collapseNavigationSidebar,
+  modelCard,
+  revealCollectionCard,
+  stlFor,
+  ingestModelFixture,
+} from "./util";
 import type { DerivativeRead, ModelRead } from "../../src/types/models";
 
 const coverImage = Buffer.from(
@@ -57,14 +63,15 @@ test.describe("collection card", () => {
     const { id } = await created.json();
     let modelId: string | undefined;
     try {
-      await uploadModel(page, name);
+      await ingestModelFixture(page, name, "gcode");
+      await page.goto("/");
       const source = modelCard(page, name);
       const href = await source.getAttribute("href");
       modelId = href?.match(/\/models\/(\d+)/)?.[1];
       if (!modelId) throw new Error("Missing Model card destination");
       await collapseNavigationSidebar(page);
 
-      const target = page.getByRole("main").locator(`[data-collection-path="${folder}"]`);
+      const target = await revealCollectionCard(page, folder);
       const thumbnail = source.locator("[data-model-preview]");
       await expect(thumbnail).toBeVisible();
       await expect(target).toBeVisible();
@@ -107,7 +114,7 @@ test.describe("collection card", () => {
     try {
       await page.goto("/");
       await collapseNavigationSidebar(page);
-      const card = page.locator(`[data-collection-path="${original}"]`);
+      const card = await revealCollectionCard(page, original);
       await card.getByRole("button").first().click({ button: "right" });
       const menu = page.getByRole("menu", { name: "Collection actions" });
       await menu.getByRole("menuitem", { name: "Rename" }).click();
@@ -124,7 +131,7 @@ test.describe("collection card", () => {
       await input.press("Enter");
       await expect(input).toBeHidden();
       await page.reload();
-      await expect(page.locator(`[data-collection-path="${renamed}"]`)).toBeVisible();
+      await revealCollectionCard(page, renamed);
       await expect(page).toHaveURL((url) => !url.searchParams.has("c"));
     } finally {
       await page.request.delete(`/api/v1/collections/${id}`);
@@ -173,7 +180,7 @@ test.describe("collection card", () => {
       const before = await readThumbnail();
       await page.goto("/");
       await collapseNavigationSidebar(page);
-      const card = page.locator(`[data-collection-path="${name}"]`);
+      const card = await revealCollectionCard(page, name);
       const button = card.getByRole("button").first();
       await button.click({ button: "right" });
       const menu = page.getByRole("menu", { name: "Collection actions" });
@@ -244,7 +251,7 @@ test.describe("collection card", () => {
 
       await page.goto("/");
       await collapseNavigationSidebar(page);
-      const card = page.locator(`[data-collection-path="${original}"]`);
+      const card = await revealCollectionCard(page, original);
       const menu = page.getByRole("menu", { name: "Collection actions" });
       const cardButton = card.getByRole("button").first();
 

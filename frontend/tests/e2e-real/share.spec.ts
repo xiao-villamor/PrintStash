@@ -7,7 +7,7 @@
  * undone after the fact.
  */
 import { test, expect } from "./helpers";
-import { openModelPage, clickModelAction, uploadGcodeModel } from "./util";
+import { openModelPage, clickModelAction, ingestModelFixture, uploadGcodeModel } from "./util";
 
 async function openShareDialog(page: import("@playwright/test").Page, name: string) {
   await page.goto("/"); // may be coming back from a public /share page
@@ -53,7 +53,7 @@ test.describe("share links", () => {
 
   test("view-only vs downloadable public share links", async ({ page }) => {
     const name = `e2e-lnk-${Date.now()}`;
-    await uploadGcodeModel(page, name);
+    await ingestModelFixture(page, name, "gcode");
     await openShareDialog(page, name);
 
     // Default link is view-only.
@@ -67,10 +67,9 @@ test.describe("share links", () => {
 
     // Now a downloadable link.
     await openShareDialog(page, name);
-    await page
-      .getByRole("group", { name: "Allow file download" })
-      .getByRole("radio", { name: "On", exact: true })
-      .check();
+    const allowDownload = page.getByRole("switch", { name: "Allow file download" });
+    await allowDownload.click();
+    await expect(allowDownload).toBeChecked();
     const downloadUrl = await createLinkAndGetUrl(page);
 
     await page.goto(downloadUrl);
