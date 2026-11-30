@@ -68,6 +68,16 @@ describe("LibraryFilterPicker", () => {
     expect(onChange).toHaveBeenCalledWith("printed", ["no"]);
   });
 
+  it("clips the chosen segment to the rounded two-state control", () => {
+    renderPicker();
+
+    // The chosen segment fills its own square corners; the control must clip them.
+    expect(screen.getByRole("group", { name: "Printed" })).toHaveClass(
+      "overflow-hidden",
+      "rounded-md",
+    );
+  });
+
   it("marks Any as chosen until a two-state value applies", () => {
     renderPicker("printed=yes");
     const printed = screen.getByRole("group", { name: "Printed" });

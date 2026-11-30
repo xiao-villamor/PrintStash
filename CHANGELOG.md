@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Round the chosen segment of the two-state filter controls (Printed: Any, Printed, Not printed) instead of showing square corners inside the rounded border.
 - Give multipart set cards the same right-click and keyboard context menu as Models and collections (open, favorite, edit tags).
 - Keep Model details usable when its preview fails, and put the explanation and filled Retry button inside the preview pane. Keep multipart selections during library refreshes, and avoid refreshing the Library when a source scan only records new timestamps or storage markers ([#668](https://github.com/xiao-villamor/PrintStash/issues/668)).
 
