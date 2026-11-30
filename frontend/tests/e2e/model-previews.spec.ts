@@ -355,9 +355,7 @@ test.describe("Model preview browsing", () => {
     }
   }
 
-  test("lets the image show through the dark card arrow and open-page control", async ({
-    page,
-  }) => {
+  test("lets the image show through the dark card navigation controls", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("printstash.theme", "dark"));
     const { card, next } = await library(page);
     await card.locator('[data-model-preview="Bracket 1"]').hover();

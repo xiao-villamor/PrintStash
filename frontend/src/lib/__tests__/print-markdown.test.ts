@@ -1,3 +1,4 @@
+/** Printing waits for document images and cleans up the temporary print sheet. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { printMarkdown } from "@/lib/print-markdown";
 
@@ -18,7 +19,7 @@ function stubImageDecode(decode: HTMLImageElement["decode"]) {
 }
 
 describe("printMarkdown", () => {
-  it("waits for attached images and prints only the rendered document", async () => {
+  it("prints the rendered document once its images have decoded", async () => {
     const decoded = Promise.withResolvers<void>();
     const decode = vi.fn<HTMLImageElement["decode"]>(() => decoded.promise);
     stubImageDecode(decode);
@@ -60,7 +61,7 @@ describe("printMarkdown", () => {
     expect(document.querySelector(".document-print-sheet p")?.textContent).toBe("Layer dimensions");
   });
 
-  it("restores the document and removes print styles when the dialog fails", async () => {
+  it("removes all temporary print state when the dialog fails", async () => {
     const failure = new Error("Print unavailable");
     vi.spyOn(window, "print").mockImplementation(() => {
       throw failure;

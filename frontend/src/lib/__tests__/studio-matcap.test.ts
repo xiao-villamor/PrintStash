@@ -39,7 +39,7 @@ describe("studioShade", () => {
 });
 
 describe("studioMatcap", () => {
-  it("writes opaque display colors into a distinct texture for each look and reuses it", () => {
+  it("caches a distinct opaque studio texture for each look", () => {
     const createImageData = vi.fn<(width: number, height: number) => ImageData>(
       (width, height) => ({
         data: new Uint8ClampedArray(width * height * 4),
