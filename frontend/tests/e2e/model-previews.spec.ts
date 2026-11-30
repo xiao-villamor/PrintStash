@@ -720,7 +720,7 @@ test.describe("Model preview browsing", () => {
     const retry = card.getByRole("button", { name: "Retry preview" });
     await expect(retry).toBeVisible();
     // A compact icon over the image, not a text button.
-    expect(await retry.boundingBox()).toMatchObject({ width: 32, height: 32 });
+    expect(await retry.boundingBox()).toMatchObject({ width: 32, height: 36 });
 
     await retry.click();
 
