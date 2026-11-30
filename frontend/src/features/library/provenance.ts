@@ -72,7 +72,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
   const reviewRequest = useRef<AbortController | null>(null);
   const [state, setState] = useState<EditingState>({ phase: "idle" });
   const [reviewing, setReviewing] = useState(false);
-  const [denied, setDenied] = useState(false);
+  const [denial, setDenial] = useState<Error | null>(null);
   const [editDenied, setEditDenied] = useState(false);
   const active = session === currentSession;
   const query = useQuery({ ...provenanceOptions(id, api.getProvenance), enabled: active });
@@ -188,7 +188,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
       else {
         setState({ phase: "idle" });
         if (error instanceof Error && readDenied(error)) {
-          setDenied(true);
+          setDenial(error);
           setEditDenied(true);
         }
         toast.error(error);
@@ -199,7 +199,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
   }
 
   function submit(command: SourceCommand, base: ModelProvenanceRead, finish: () => void) {
-    if (state.phase !== "idle" || editDenied || denied) return;
+    if (state.phase !== "idle" || editDenied || denial) return;
     void execute({ command, base, finish });
   }
 
@@ -225,7 +225,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
         toast.error(uiText("source.reviewChanged"));
         return;
       }
-      setDenied(false);
+      setDenial(null);
       const command = state.pending.command;
       const sourceMissing =
         command.kind !== "apply" &&
@@ -246,7 +246,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
       });
     } catch (error) {
       if (!isCurrent() || controller.signal.aborted) return;
-      if (error instanceof Error && readDenied(error)) setDenied(true);
+      if (error instanceof Error && readDenied(error)) setDenial(error);
       else toast.error(error);
     } finally {
       controller.abort();
@@ -256,7 +256,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
   }
 
   function retry() {
-    if (state.phase !== "blocked" || !state.reviewed || editDenied || denied || reviewing) return;
+    if (state.phase !== "blocked" || !state.reviewed || editDenied || denial || reviewing) return;
     void execute({ ...state.pending, base: state.reviewed.provenance });
   }
 
@@ -285,7 +285,8 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
     state,
     reviewing,
     editDenied,
-    denied: denied || readDenied(query.error),
+    denied: denial !== null || readDenied(query.error),
+    readError: denial ?? query.error,
     submit,
     review,
     retry,
@@ -293,7 +294,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
     retryRead: () => {
       if (isCurrent())
         void query.refetch().then((result) => {
-          if (isCurrent() && result.isSuccess) setDenied(false);
+          if (isCurrent() && result.isSuccess) setDenial(null);
         });
     },
   };

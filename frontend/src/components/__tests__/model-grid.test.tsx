@@ -397,6 +397,35 @@ describe("ModelBrowser", () => {
         await screen.findByText("No parts yet. Pick models below.", {}, { timeout: 10_000 }),
       ).toBeVisible();
     });
+    it("keeps chosen parts when the destination lookup refetches", async () => {
+      const user = userEvent.setup();
+      const models = [aModelListItem({ name: "Benchy", collection: "parts", collection_id: 1 })];
+      const app = renderVault({
+        models,
+        collections: [aCollection()],
+        at: "/?c=parts&cid=1",
+        routes: { "GET /api/v1/models/page": json({ items: models, total: 1, next_cursor: null }) },
+      });
+      const main = screen.getByRole("main");
+      await within(main).findByText("Benchy");
+      await user.click(within(main).getByRole("button", { name: "New multipart set" }));
+      await user.click(await screen.findByRole("button", { name: "Benchy", pressed: false }));
+      const lookup = Promise.withResolvers<Response>();
+      app.route({ "GET /api/v1/collections/lookup": () => lookup.promise });
+
+      await act(async () => {
+        void app.client.invalidateQueries({ queryKey: queryKeys.collectionLookupById(1) });
+      });
+      await waitFor(() =>
+        expect(app.client.isFetching({ queryKey: queryKeys.collectionLookupById(1) })).toBe(1),
+      );
+      await act(async () => {
+        lookup.resolve(json({ collection: aCollectionNode(), ancestors: [] }));
+      });
+
+      const summary = screen.getByRole("region", { name: "Parts in this set" });
+      expect(within(summary).getByText("Benchy")).toBeVisible();
+    });
     it("puts Upload beside New multipart set in the header", async () => {
       renderVault({ models: [aModelListItem({ name: "Benchy" })] });
       const main = screen.getByRole("main");

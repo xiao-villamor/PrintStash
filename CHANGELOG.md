@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Explain failed Model reads in a contained error panel with Retry. Keep multipart selections during library refreshes, and avoid refreshing the Library when a source scan only records new timestamps or storage markers ([#668](https://github.com/xiao-villamor/PrintStash/issues/668)).
+
 - Keep one primary action on Pending Imports, Backups and the printer queue, align the Library title with other pages, use Library for its browsing controls, show failed import details inline, and skip unavailable Trash thumbnails and disabled external library reads.
 
 - Close the seventh audit pass: the dark sign-in panel follows the theme, disabled primary buttons stay readable, the collections filter has an accessible name, Refresh has its icon on Builds, Backups, Background work and Storage, Pending Imports and Build history use one name in the top bar, "Vault only" becomes "Not on a printer" or "No collection", and the Search header and multipart content line up with the other pages.

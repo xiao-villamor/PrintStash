@@ -1,5 +1,5 @@
-import { AlertCircle } from "lucide-react";
-import type { ReactNode } from "react";
+import { AlertCircle, RefreshCw } from "lucide-react";
+import { useId, type ReactNode } from "react";
 
 import { cn } from "../lib/utils";
 import { Button } from "./button";
@@ -7,6 +7,7 @@ import { Button } from "./button";
 export interface ErrorStateProps {
   /** What failed, in a sentence a person can act on. */
   message: ReactNode;
+  title?: string;
   /** Label of the retry button; the button shows only when `onRetry` is set. */
   retryLabel?: string;
   onRetry?: () => void;
@@ -24,6 +25,7 @@ export interface ErrorStateProps {
  */
 export function ErrorState({
   message,
+  title,
   retryLabel = "Retry",
   onRetry,
   retrying,
@@ -31,9 +33,11 @@ export function ErrorState({
   layout = "inline",
   className,
 }: ErrorStateProps) {
+  const heading = useId();
   return (
     <div
       role="alert"
+      aria-labelledby={title ? heading : undefined}
       className={cn(
         "flex items-center gap-3 text-sm",
         layout === "block"
@@ -42,11 +46,28 @@ export function ErrorState({
         className,
       )}
     >
-      <AlertCircle className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
-      <span className="min-w-0 flex-1 text-foreground">{message}</span>
+      <AlertCircle
+        className={cn("shrink-0 text-destructive", layout === "block" ? "size-6" : "size-4")}
+        aria-hidden
+      />
+      <div className="min-w-0 flex-1 text-foreground">
+        {title && (
+          <h2 id={heading} className="text-base font-semibold">
+            {title}
+          </h2>
+        )}
+        {message}
+      </div>
       {actions}
       {onRetry && (
-        <Button type="button" variant="outline" size="sm" loading={retrying} onClick={onRetry}>
+        <Button
+          type="button"
+          variant="outline"
+          size={layout === "block" ? "default" : "sm"}
+          loading={retrying}
+          onClick={onRetry}
+        >
+          {!retrying && <RefreshCw className="size-4" aria-hidden />}
           {retryLabel}
         </Button>
       )}

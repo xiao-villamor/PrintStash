@@ -15,6 +15,7 @@ import {
 } from "@/features/library/model-detail";
 import { useLibraryStar } from "@/features/library/mutations";
 import { ApiError } from "@/lib/errors";
+import { ReadFailure } from "@/components/read-failure";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { Modal } from "@/components/ui/modal";
 import { InlineTitleEditor } from "@/components/inline-title-editor";
@@ -195,7 +196,8 @@ export function ModelDetail({ model: initialModel }: { model: ModelRead }) {
       key={resource.data.id}
       model={resource.data}
       setModel={resource.publish}
-      readError={resource.isError}
+      readError={resource.error}
+      readRetrying={resource.isFetching}
       retryRead={() => void resource.refetch()}
     />
   );
@@ -205,11 +207,13 @@ function ModelDetailPresentation({
   model,
   setModel,
   readError,
+  readRetrying,
   retryRead,
 }: {
   model: ModelRead;
   setModel: PublishModel;
-  readError: boolean;
+  readError: Error | null;
+  readRetrying: boolean;
   retryRead: () => void;
 }) {
   useUiLocale();
@@ -952,11 +956,13 @@ function ModelDetailPresentation({
     <Localized>
       <div className="model-detail-page flex flex-col h-full">
         {readError && (
-          <div role="alert" className="border-b border-border bg-muted px-4 py-3 text-sm">
-            <p>{uiText("Couldn’t load this model")}</p>
-            <Button variant="outline" size="sm" onClick={retryRead}>
-              {uiText("Retry")}
-            </Button>
+          <div className="px-4">
+            <ReadFailure
+              title="Couldn’t load this model"
+              error={readError}
+              onRetry={retryRead}
+              retrying={readRetrying}
+            />
           </div>
         )}
         <ConfirmModal

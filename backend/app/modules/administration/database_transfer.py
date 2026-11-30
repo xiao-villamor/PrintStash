@@ -19,7 +19,12 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, MetaData, Table, inspect, select, text
 from sqlmodel import Session, SQLModel
 
-from app.db import library_authorization_v2, library_browse_v2, library_contracts_v1
+from app.db import (
+    library_authorization_v2,
+    library_browse_v2,
+    library_browse_v4,
+    library_contracts_v1,
+)
 from app.db.derived_objects import managed_names
 from app.db.models import IndexGeneration
 from app.modules.search import lexical_index, vector_index
@@ -136,6 +141,7 @@ def _copying_library_rows(connection):
     removal; successful copies reinstall them before publication. The snapshot
     contains the source epoch; admitted restore renews it before this copy.
     """
+    library_browse_v4.uninstall(connection)
     library_browse_v2.uninstall(connection)
     library_authorization_v2.uninstall(connection)
     library_contracts_v1.uninstall(connection)
@@ -144,6 +150,7 @@ def _copying_library_rows(connection):
     library_contracts_v1.install(connection)
     library_authorization_v2.install(connection)
     library_browse_v2.install(connection)
+    library_browse_v4.install(connection)
 
 
 def _defer_foreign_keys(

@@ -1657,7 +1657,7 @@ describe("ModelPicker", () => {
     });
 
     await user.click(await screen.findByRole("button", { name: "Add a part" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load models. Try again.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load models.");
     route({ "GET /api/v1/multipart-models/7/candidates": json([model]) });
     await user.click(screen.getByRole("button", { name: "Retry" }));
 

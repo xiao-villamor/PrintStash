@@ -1,4 +1,5 @@
 /** One toolpath at a time, from an ordinary Revision or a sliced 3MF plate. */
+import { ReadFailure } from "@/components/read-failure";
 import { lazy, Suspense, useCallback, useLayoutEffect, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Loader2 } from "lucide-react";
@@ -8,7 +9,6 @@ import type { GcodeViewerProps } from "@/components/gcode-viewer";
 import { PlatePicker } from "./plate-picker";
 import { matchSlicedPlate } from "./plate-mapping";
 import { ToolpathLayout } from "@/components/toolpath-layout";
-import { Button } from "@/components/ui/button";
 import { Localized } from "@/components/ui/localized";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { uiText } from "@/lib/locale";
@@ -174,12 +174,12 @@ export function GcodePreview({
   let unavailable;
   if (embedded && query.isError) {
     unavailable = (
-      <div role="alert" className="toolpath-notice">
-        <p>{uiText("Couldn’t load sliced plates")}</p>
-        <Button variant="outline" onClick={() => void query.refetch()}>
-          {uiText("Retry")}
-        </Button>
-      </div>
+      <ReadFailure
+        title="Couldn’t load sliced plates"
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        retrying={query.isFetching}
+      />
     );
   } else if (embedded && query.isPending) {
     unavailable = (

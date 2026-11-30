@@ -1,12 +1,13 @@
 "use client";
 
+import { ReadFailure } from "@/components/read-failure";
 import { knownUiText } from "@/lib/locale";
 
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { useId, useState } from "react";
-import { CheckCircle2, CircleAlert, XCircle, RefreshCw } from "lucide-react";
+import { CheckCircle2, CircleAlert, XCircle } from "lucide-react";
 
 import { createManualPrintJob, getModelPrintJobs, importPrintJobsFromPrinter } from "@/lib/api";
 import { usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
@@ -530,17 +531,12 @@ export function PrintHistorySection({
                 {printersQuery.isPending ? (
                   <p role="status">{uiText("Loading printers…")}</p>
                 ) : printersQuery.isError ? (
-                  <div role="alert" className="space-y-2">
-                    <p>{uiText("Couldn’t load printers.")}</p>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void printersQuery.refetch()}
-                    >
-                      <RefreshCw className="h-4 w-4" aria-hidden />
-                      {uiText("Retry")}
-                    </Button>
-                  </div>
+                  <ReadFailure
+                    title="Couldn’t load printers."
+                    error={printersQuery.error}
+                    onRetry={() => void printersQuery.refetch()}
+                    retrying={printersQuery.isFetching}
+                  />
                 ) : importPrinters.length === 0 ? (
                   <div className="space-y-3 border-t border-border pt-3">
                     <p className="text-sm">

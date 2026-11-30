@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { FileQuestion, LockKeyhole, ServerCrash, WifiOff } from "lucide-react";
+import { FileQuestion, LockKeyhole, RefreshCw, ServerCrash, WifiOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
@@ -111,6 +111,7 @@ export function PageFailure({
                 onClick={reload ? () => window.location.reload() : onRetry}
                 loading={retrying}
               >
+                {!retrying && <RefreshCw className="size-4" aria-hidden />}
                 {uiText(reload ? "Reload page" : "Retry")}
               </Button>
             )}

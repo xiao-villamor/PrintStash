@@ -1,5 +1,6 @@
 "use client";
 
+import { ReadFailure } from "@/components/read-failure";
 import type { EditingBase } from "@/types/editing";
 
 import { PageFailure } from "@/components/page-failure";
@@ -106,6 +107,8 @@ function ModelPicker({
     data: candidates = [],
     isLoading,
     isError,
+    error: candidatesError,
+    isFetching: candidatesFetching,
     refetch,
   } = useMultipartModelCandidates(aggregateId, query, {
     enabled: open,
@@ -192,12 +195,12 @@ function ModelPicker({
             </Button>
           ))}
           {children.isError && (
-            <div role="alert" className="py-2 text-xs">
-              <p>{t("multipart.collectionsError")}</p>
-              <Button variant="outline" size="xs" onClick={() => void children.refetch()}>
-                {t("multipart.retry")}
-              </Button>
-            </div>
+            <ReadFailure
+              title="multipart.collectionsError"
+              error={children.error}
+              onRetry={() => void children.refetch()}
+              retrying={children.isFetching}
+            />
           )}
           {folders.map((folder) => (
             <Button
@@ -228,12 +231,12 @@ function ModelPicker({
             </p>
           )}
           {isError && (
-            <div role="alert" className="space-y-2 py-8 text-sm">
-              <p>{t("multipart.candidatesError")}</p>
-              <Button variant="outline" size="sm" onClick={() => void refetch()}>
-                {t("multipart.retry")}
-              </Button>
-            </div>
+            <ReadFailure
+              title="multipart.candidatesError"
+              error={candidatesError}
+              onRetry={() => void refetch()}
+              retrying={candidatesFetching}
+            />
           )}
           {!isLoading && !isError && candidates.length === 0 && (
             <p className="py-8 text-sm text-muted-foreground">{t("multipart.noCandidates")}</p>
@@ -847,6 +850,7 @@ function MultipartDetail({ id }: { id: number }) {
   const {
     data: serverModel,
     isLoading,
+    isFetching,
     error,
     refetch,
   } = useMultipartModel(Number.isFinite(id) ? id : null);
@@ -1292,11 +1296,13 @@ function MultipartDetail({ id }: { id: number }) {
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       {error && !denied && (
-        <div role="alert" className="border-b border-border bg-muted px-4 py-3">
-          <p>{t("multipart.detailError")}</p>
-          <Button variant="outline" onClick={() => void refetch()}>
-            {uiText("Retry")}
-          </Button>
+        <div className="px-4">
+          <ReadFailure
+            title="multipart.detailLoadError"
+            error={error}
+            onRetry={() => void refetch()}
+            retrying={isFetching}
+          />
         </div>
       )}
       {editProblem && (

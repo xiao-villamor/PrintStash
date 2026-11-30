@@ -1,4 +1,5 @@
 /** A bounded library browser for choosing the first pieces of a multipart set. */
+import { ReadFailure } from "@/components/read-failure";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Box } from "lucide-react";
@@ -240,25 +241,20 @@ export function MultipartCreationBrowser({
         loadingLabel={t("multipart.loadingModels")}
       >
         {!search && children.isError && (
-          <div role="alert" className="flex flex-wrap items-center gap-2 py-3 text-sm">
-            {t("multipart.collectionsError")}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void children.refetch()}
-            >
-              {t("multipart.retry")}
-            </Button>
-          </div>
+          <ReadFailure
+            title="multipart.collectionsError"
+            error={children.error}
+            onRetry={() => void children.refetch()}
+            retrying={children.isFetching}
+          />
         )}
         {models.isError && (
-          <div role="alert" className="flex flex-wrap items-center gap-2 py-3 text-sm">
-            {t("multipart.candidatesError")}
-            <Button type="button" variant="outline" size="sm" onClick={() => void models.refetch()}>
-              {t("multipart.retry")}
-            </Button>
-          </div>
+          <ReadFailure
+            title="multipart.candidatesError"
+            error={models.error}
+            onRetry={() => void models.refetch()}
+            retrying={models.isFetching}
+          />
         )}
         <ul
           aria-label={t("multipart.modelPicker")}

@@ -250,5 +250,13 @@ class LibraryWatcher:
         from app.modules.work import nudge
 
         with get_session_factory().scoped_session() as session:
+            # A debounced callback can outlive the configuration it observed.
+            if not external_libraries_enabled(session):
+                return
+            library = session.get(ExternalLibrary, library_id)
+            if library is None or not external_library.should_watch(
+                library, external_library.detect_fs_kind(library.root_path)
+            ):
+                return
             external_library.request_scan(session, library_id)
         nudge(JobKind.SOURCES_SCAN)

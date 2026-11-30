@@ -594,9 +594,14 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   if (pageSize === null && docView === "docs") setPageSize(UNMEASURED_PAGE_SIZE);
   const [compact] = useState(() => readVaultPreference("ps-vault-density") === "compact");
   const [recentFoldersOpen, setRecentFoldersOpen] = useState(false);
-  const [multipartCreateOpen, setMultipartCreateOpen] = useState(false);
+  const [multipartDraft, setMultipartDraft] = useState<{
+    open: boolean;
+    intent: number;
+    collection: CollectionNodeRead | null;
+    models: ModelListItem[];
+    returnTo: string;
+  } | null>(null);
   // Models handed to the dialog when it opens from the selection bar.
-  const [multipartSeed, setMultipartSeed] = useState<ModelListItem[]>([]);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [tagTarget, setTagTarget] = useState<ModelListItem | null>(null);
   const [tagDialogOpen, setTagDialogOpen] = useState(false);
@@ -2953,6 +2958,21 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       {uiText("New collection")}
     </Button>
   );
+  function openMultipartDraft(models: ModelListItem[] = []) {
+    // The draft belongs to this opening, even while the background lookup is unsettled.
+    setMultipartDraft((previous) => ({
+      open: true,
+      intent: (previous?.intent ?? 0) + 1,
+      collection: selectedCollectionRow,
+      models,
+      returnTo: currentLibraryHref,
+    }));
+  }
+
+  function closeMultipartDraft() {
+    setMultipartDraft((draft) => (draft ? { ...draft, open: false } : null));
+  }
+
   const canCreateMultipart =
     auth.isAuthenticated &&
     docView === "models" &&
@@ -2962,10 +2982,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       variant="outline"
       size="xs"
       className="shrink-0 @3xl/library:h-8"
-      onClick={() => {
-        setMultipartSeed([]);
-        setMultipartCreateOpen(true);
-      }}
+      onClick={() => openMultipartDraft()}
     >
       <Boxes className="h-4 w-4" aria-hidden />
       {t("multipart.new")}
@@ -3002,8 +3019,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           disabled={!user?.is_superuser && !canWriteCollection(selectedCollectionRow)}
           onClick={() => {
             setMoreOpen(false);
-            setMultipartSeed([]);
-            setMultipartCreateOpen(true);
+            openMultipartDraft();
           }}
         >
           <Plus className="h-4 w-4" aria-hidden />
@@ -3251,20 +3267,22 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
             initialMode={dropPreload?.mode}
           />
         </DeferredDialog>
-        <DeferredDialog
-          open={multipartCreateOpen}
-          title={t("multipart.new")}
-          onClose={() => setMultipartCreateOpen(false)}
-        >
-          <NewMultipartModelModal
-            key={`${selectedCollectionRow?.id ?? "vault"}:${multipartSeed.map((model) => model.id).join(",")}`}
-            open={multipartCreateOpen}
-            initialModels={multipartSeed}
-            onClose={() => setMultipartCreateOpen(false)}
-            collection={selectedCollectionRow ?? null}
-            returnTo={currentLibraryHref}
-          />
-        </DeferredDialog>
+        {multipartDraft && (
+          <DeferredDialog
+            open={multipartDraft.open}
+            title={t("multipart.new")}
+            onClose={closeMultipartDraft}
+          >
+            <NewMultipartModelModal
+              key={multipartDraft.intent}
+              open={multipartDraft.open}
+              initialModels={multipartDraft.models}
+              onClose={closeMultipartDraft}
+              collection={multipartDraft.collection}
+              returnTo={multipartDraft.returnTo}
+            />
+          </DeferredDialog>
+        )}
         <MobileFilterDrawer
           outlinerFilters={baseFilters}
           open={filterDrawerOpen}
@@ -4203,8 +4221,9 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
               onGroupAsMultipart={
                 canCreateMultipart && selectedIdList.length > 0
                   ? () => {
-                      setMultipartSeed(visibleModels.filter((model) => selectedIds.has(model.id)));
-                      setMultipartCreateOpen(true);
+                      openMultipartDraft(
+                        visibleModels.filter((model) => selectedIds.has(model.id)),
+                      );
                     }
                   : undefined
               }

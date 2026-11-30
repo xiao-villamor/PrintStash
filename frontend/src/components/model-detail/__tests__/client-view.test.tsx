@@ -131,10 +131,9 @@ describe("ModelDetailClientView", () => {
     });
 
     expect(screen.getByText("Benchy")).toBeVisible();
-    const error = await screen.findByText("Couldn’t load this model");
-    expect(
-      within(error.closest('[role="alert"]')!).getByRole("button", { name: "Retry" }),
-    ).toBeVisible();
+    const title = await screen.findByRole("heading", { name: "Couldn’t load this model" });
+    const alert = within(title.closest('[role="alert"]')!);
+    expect(alert.getByText("The server had a problem. Try again in a moment.")).toBeVisible();
   });
 
   it("retires a pending read when the route closes", async () => {
@@ -237,10 +236,11 @@ describe("ModelDetailClientView", () => {
       expect(screen.queryByRole("link", { name: /Sign in/ })).not.toBeInTheDocument();
     });
 
-    it("invites a retry for a server error", async () => {
+    it("explains a server error in the page alert", async () => {
       renderView({ routes: { "GET /api/v1/models/1": json({ detail: "boom" }, 500) } });
 
-      expect(await screen.findByText("Couldn’t load this model")).toBeInTheDocument();
+      const alert = within(await screen.findByRole("alert", { name: "Couldn’t load this model" }));
+      expect(alert.getByText("The server had a problem. Try again in a moment.")).toBeVisible();
     });
   });
 });
