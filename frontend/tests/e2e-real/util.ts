@@ -449,6 +449,13 @@ type UploadOpts = {
   gcodeFile?: FixtureUpload;
 };
 
+type IngestFixtureMultipart = {
+  file: FixtureUpload;
+  model_name: string;
+  tags?: string;
+  collection?: string;
+};
+
 /** Prepare a single-file Model for tests whose browser flow begins after import. */
 export async function ingestModelFixture(
   page: Page,
@@ -457,15 +464,14 @@ export async function ingestModelFixture(
   options: { tag?: string; collection?: string } = {},
 ): Promise<void> {
   const isMesh = artifact === "stl";
-  const multipart: { file: FixtureUpload; model_name: string; tags?: string; collection?: string } =
-    {
-      file: {
-        name: `${name}.${artifact}`,
-        mimeType: isMesh ? "model/stl" : "text/plain",
-        buffer: Buffer.from(isMesh ? stlFor(name) : gcodeFor(name)),
-      },
-      model_name: name,
-    };
+  const multipart: IngestFixtureMultipart = {
+    file: {
+      name: `${name}.${artifact}`,
+      mimeType: isMesh ? "model/stl" : "text/plain",
+      buffer: Buffer.from(isMesh ? stlFor(name) : gcodeFor(name)),
+    },
+    model_name: name,
+  };
   if (options.tag !== undefined) multipart.tags = options.tag;
   if (options.collection !== undefined) multipart.collection = options.collection;
   const accepted = await page.request.post(`/api/v1/ingest/${isMesh ? "model" : "orca"}`, {
