@@ -182,6 +182,11 @@ test.describe("Browser onboarding", () => {
         path: testInfo.outputPath("getting-started-desktop.png"),
         fullPage: true,
       });
+      await expect(
+        page
+          .getByRole("navigation", { name: "Breadcrumbs" })
+          .getByRole("link", { name: "Library" }),
+      ).toHaveAttribute("href", "/");
       await page.getByRole("link", { name: "Customize previews" }).click();
       await expect(page).toHaveURL(/\/setup-appearance$/);
       await expect(page.getByRole("heading", { name: "Customize previews" })).toBeVisible();
