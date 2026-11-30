@@ -45,6 +45,88 @@ def _save(client, printer, headers, base, content, path=FILE):
 
 
 class TestPrinterConfigFiles:
+    @pytest.mark.parametrize(
+        ("status", "content", "headers", "expected"),
+        [
+            (200, b"not JSON", {}, 502),
+            (200, b'{"result":{}}', {}, 502),
+            (200, b'{"result":[{"name":"gcodes","permissions":"rw"}]}', {}, 502),
+            (200, b"compressed", {"content-encoding": "gzip"}, 502),
+            (503, b"temporarily unavailable", {}, 502),
+            (404, b"missing", {}, 404),
+        ],
+    )
+    def test_rejects_an_unusable_config_root(
+        self,
+        client,
+        auth_headers,
+        remote,
+        monkeypatch,
+        status,
+        content,
+        headers,
+        expected,
+    ):
+        printer, _ = remote
+
+        def root_response(request):
+            assert request.url.path == "/server/files/roots"
+            return httpx.Response(
+                status, headers=headers, stream=httpx.ByteStream(content)
+            )
+
+        egress = httpx.AsyncClient(transport=httpx.MockTransport(root_response))
+        monkeypatch.setattr(moonraker, "get_http_client", lambda: egress)
+
+        response = client.get(_url(printer, "files"), headers=auth_headers)
+
+        assert response.status_code == expected
+        assert response.json()["detail"] == (
+            "printer_config_file_not_found"
+            if expected == 404
+            else "printer_config_unavailable"
+        )
+
+    def test_rejects_multiple_entries_for_the_same_config_path(
+        self, client, auth_headers, remote, monkeypatch
+    ):
+        printer, _ = remote
+        entry = {"path": FILE, "permissions": "rw", "size": 12, "modified": 100}
+
+        def listing(request):
+            if request.url.path == "/server/files/roots":
+                return httpx.Response(
+                    200, json={"result": [{"name": "config", "permissions": "rw"}]}
+                )
+            assert request.url.path == "/server/files/list"
+            return httpx.Response(
+                200, json={"result": [{"permissions": "none"}, entry, entry]}
+            )
+
+        egress = httpx.AsyncClient(transport=httpx.MockTransport(listing))
+        monkeypatch.setattr(moonraker, "get_http_client", lambda: egress)
+
+        response = client.get(_url(printer, "files"), headers=auth_headers)
+
+        assert (response.status_code, response.json()["detail"]) == (
+            502,
+            "printer_config_unavailable",
+        )
+
+    def test_reuses_the_revision_when_config_text_is_unchanged(
+        self, client, auth_headers, remote
+    ):
+        printer, state = remote
+        original = _open(client, printer, auth_headers).json()
+
+        response = _save(
+            client, printer, auth_headers, original["revision"], original["content"]
+        )
+
+        assert response.status_code == 200
+        assert response.json()["revision"] == original["revision"]
+        assert state.config_files[FILE] == original["content"].encode("utf-8")
+
     def test_lists_only_supported_config_paths(self, client, auth_headers, remote):
         printer, state = remote
         state.config_files["backup.json"] = b"{}"

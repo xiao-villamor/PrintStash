@@ -20,6 +20,18 @@ def _image_bytes(
 
 
 class TestProcessSourceCoverUpload:
+    def test_rejects_fully_transparent_covers(self) -> None:
+        buffer = io.BytesIO()
+        Image.new("RGBA", (8, 8)).save(buffer, format="PNG")
+
+        with pytest.raises(
+            source_cover_processing.SourceCoverProcessingError,
+            match="^source_cover_invalid$",
+        ):
+            source_cover_processing.process_source_cover_upload(
+                buffer.getvalue(), "image/png"
+            )
+
     @pytest.mark.parametrize(
         ("content_type", "image_format"),
         [

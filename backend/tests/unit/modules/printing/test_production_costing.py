@@ -104,6 +104,25 @@ class TestPieceCosts:
 
 
 class TestStoppedRunCost:
+    def test_omits_cost_without_elapsed_time_or_material_evidence(self):
+        job = print_job_config(
+            file_id=1,
+            model_id=1,
+            remote_filename="hook.gcode",
+            state=PrintJobState.CANCELLED,
+            production_rates={
+                "currency": "EUR",
+                "machine_per_hour": 2,
+                "material_per_kg": 20,
+                "slicer_seconds": 7200,
+                "slicer_grams": 200,
+            },
+        )
+
+        finish_job_cost(job)
+
+        assert job.production_cost is None
+
     def test_estimates_only_the_observed_fraction_of_material(self):
         start = utcnow()
         job = print_job_config(

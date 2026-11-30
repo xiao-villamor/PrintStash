@@ -149,7 +149,12 @@ test.describe("authentication", () => {
     expect((await ok.json()).access_token).toBeTruthy();
 
     // Revoke it, and the same key is rejected.
-    await page.getByRole("button", { name: "Revoke API key", exact: true }).click();
+    const keyRow = page.getByRole("group", { name: `API key: ${keyName}`, exact: true });
+    await keyRow.getByRole("button", { name: "Revoke API key", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Revoke this API key?" })
+      .getByRole("button", { name: "Revoke API key", exact: true })
+      .click();
     await expect(page.getByText(keyName)).toHaveCount(0);
     const denied = await page.request.post("/api/v1/auth/login", {
       data: { username: ADMIN.username, api_key: secret },
