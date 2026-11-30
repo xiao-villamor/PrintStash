@@ -521,7 +521,7 @@ describe("FilterSidebar", () => {
     it("offers the whole library as a destination", () => {
       renderSidebar();
 
-      expect(screen.getByLabelText("Library")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Library" })).toBeInTheDocument();
     });
 
     it("reports the folder the user chose", async () => {
@@ -559,7 +559,7 @@ describe("FilterSidebar", () => {
       const user = userEvent.setup();
       const { onCollectionChange } = renderSidebar({ selectedCollection: "parts" });
 
-      await user.click(screen.getByLabelText("Library"));
+      await user.click(screen.getByRole("button", { name: "Library" }));
 
       expect(onCollectionChange).toHaveBeenCalledWith(null);
     });
