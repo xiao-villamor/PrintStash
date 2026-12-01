@@ -7,8 +7,7 @@ from types import ModuleType
 import httpx
 import pytest
 import pytest_asyncio
-from mcp import ClientSession
-from mcp.shared.memory import create_connected_server_and_client_session
+from mcp import Client
 from mcp.types import TextContent
 
 from app.db.projections import bind_content_projection
@@ -68,18 +67,18 @@ async def mcp_session(api, superuser_headers, mcp_script, export_dir):
     assert key.status_code == 200, key.text
     connector = mcp_script.PrintStashClient(api, None, key.json()["api_key"])
     server = mcp_script.build_server(connector, export_dir)
-    return create_connected_server_and_client_session(server)
+    return Client(server)
 
 
-async def call(client: ClientSession, tool: str, **arguments):
+async def call(client: Client, tool: str, **arguments):
     result = await client.call_tool(tool, arguments=arguments)
-    assert not result.isError, result.content
-    assert result.structuredContent is not None
-    return result.structuredContent
+    assert not result.is_error, result.content
+    assert result.structured_content is not None
+    return result.structured_content
 
 
 async def publish_bracket(
-    client: ClientSession, name: str = "Router bracket", filename: str = "bracket.stl"
+    client: Client, name: str = "Router bracket", filename: str = "bracket.stl"
 ):
     accepted = await call(
         client,
@@ -173,7 +172,7 @@ class TestPrintStashMcp:
                     "name": "Stale edit",
                 },
             )
-            assert result.isError
+            assert result.is_error
             assert "model changed" in result.content[0].text
             saved = await call(mcp_client, "get_model", model_id=model["id"])
             assert saved["name"] == "First edit"
@@ -189,12 +188,12 @@ class TestPrintStashMcp:
             server = mcp_script.build_server(
                 mcp_script.PrintStashClient(http, "unused", "unused"), export_dir
             )
-            async with create_connected_server_and_client_session(server) as client:
+            async with Client(server) as client:
                 result = await client.call_tool(
                     "upload_model",
                     arguments={"file_path": file_path, "collection": "Workshop"},
                 )
-        assert result.isError
+        assert result.is_error
         assert result.content == [
             TextContent(
                 type="text",
@@ -236,7 +235,7 @@ class TestPrintStashMcp:
                 },
             )
 
-            assert error.isError
+            assert error.is_error
             assert (export_dir / "large.stl").read_bytes() == original
 
     async def test_applies_only_the_previewed_bulk_move(self, mcp_session):
@@ -286,7 +285,7 @@ class TestPrintStashMcp:
                 "apply_batch_change", arguments={"plan_id": preview["plan_id"]}
             )
 
-            assert again.isError
+            assert again.is_error
             model = await call(client, "get_model", model_id=model_id)
             assert model["tags"] == ["Router"]
 

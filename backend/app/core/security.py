@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextvars import ContextVar
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Optional, TypeVar
 
@@ -38,6 +40,19 @@ class ApiKeyOperation(StrEnum):
     READ = "read"
     UPLOAD = "upload"
     EDIT = "edit"
+
+
+@dataclass(frozen=True)
+class DelegatedMCPIdentity:
+    user_id: int
+    auth_version: int
+    expires_at: int
+    operations: frozenset[ApiKeyOperation]
+
+
+delegated_mcp_identity: ContextVar[DelegatedMCPIdentity | None] = ContextVar(
+    "delegated_mcp_identity", default=None
+)
 
 
 _ALLOWED_KEY_OPERATIONS = {
@@ -103,6 +118,17 @@ def get_token_payload(
     FastAPI caches dependency results per request, so stacking
     `get_current_user` + `require_auth` decodes the token exactly once.
     """
+    delegated = delegated_mcp_identity.get()
+    if delegated is not None:
+        operation = getattr(request.scope.get("endpoint"), "_api_key_operation", None)
+        if operation not in delegated.operations:
+            raise HTTPException(status_code=403, detail="mcp_permission_denied")
+        return {
+            "sub": str(delegated.user_id),
+            "auth_version": delegated.auth_version,
+            "exp": delegated.expires_at,
+            "scope": "read" if operation == ApiKeyOperation.READ else "write",
+        }
     if token is not None and token.startswith(SCOPED_API_KEY_PREFIX):
         return _scoped_key_payload(request, token)
     token = extract_access_token(request, token)

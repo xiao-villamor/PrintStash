@@ -28,6 +28,11 @@ from app.schemas.production_costing import PricingRates
 router = APIRouter(prefix="/config", tags=["config"])
 
 
+@router.get("/mcp", summary="Read the configured remote MCP URL")
+def get_mcp_connection(_: User = Depends(require_user)) -> dict[str, str | None]:
+    return {"url": settings.mcp_public_url or None}
+
+
 class SetupSampleChoice(BaseModel):
     include: StrictBool
 

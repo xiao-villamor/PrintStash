@@ -566,6 +566,7 @@ def slicer_download(
         "file's extension and the slicer detects the format."
     ),
 )
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def slicer_download_url(
     file_id: int,
     current_user: User = Depends(require_user),

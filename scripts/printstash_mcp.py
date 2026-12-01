@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["httpx>=0.28,<0.29", "mcp>=1.30,<2"]
+# dependencies = ["httpx>=0.28,<0.29", "mcp>=2.3,<3"]
 # ///
 """Local stdio MCP server for the PrintStash library."""
 
@@ -16,8 +16,8 @@ from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 import httpx
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -242,9 +242,9 @@ async def download_file(
     return {"path": str(target), "size_bytes": size}
 
 
-def build_server(client: PrintStashClient, export_root: Path) -> FastMCP:
+def build_server(client: PrintStashClient, export_root: Path) -> MCPServer:
     plans: dict[str, tuple[float, dict[str, Any], str]] = {}
-    server = FastMCP(
+    server = MCPServer(
         "PrintStash",
         instructions=(
             "Use search_models and search_collections to find existing collection paths and tags. "

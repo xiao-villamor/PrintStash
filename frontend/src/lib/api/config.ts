@@ -87,6 +87,10 @@ export function getPreviewLook(
   return getJson<{ preview_look: PreviewLook }>("/api/v1/config/preview-look", { ...options });
 }
 
+export function getMcpConnection(options?: GetJsonOptions): Promise<{ url: string | null }> {
+  return getJson<{ url: string | null }>("/api/v1/config/mcp", options);
+}
+
 export function getHealthDetails<T>(options: GetJsonOptions = {}): Promise<T> {
   return getJson<T>("/api/v1/health/details", { ...options });
 }

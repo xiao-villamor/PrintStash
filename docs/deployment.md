@@ -381,6 +381,37 @@ on the API for your provider:
 | `VAULT_OIDC_DISPLAY_NAME` | `Single sign-on` | Login button text. |
 | `VAULT_OIDC_ALLOW_INSECURE_HTTP` | `false` | Allow HTTP provider endpoints for local testing only. |
 
+### Remote MCP
+
+Remote MCP is optional. Configure [OpenID Connect](#openid-connect--sso) and sign in
+with your provider once so PrintStash can link your account to its issuer and
+subject. Configure an OAuth authorization server at that same issuer. It must
+support metadata discovery, authorization code with S256 PKCE, your MCP
+client's registration method and redirect URIs, and RFC 7662 token introspection.
+
+| Variable | Value |
+| --- | --- |
+| `VAULT_MCP_PUBLIC_URL` | Exact HTTPS resource URL ending in `/mcp`, for example `https://vault.example.com/mcp`. Leave empty to disable it. |
+| `VAULT_MCP_INTROSPECTION_URL` | HTTPS URL of the OAuth provider's token introspection endpoint. |
+| `VAULT_MCP_INTROSPECTION_CLIENT_ID` | ID of the confidential client authorized to introspect these tokens. |
+| `VAULT_MCP_INTROSPECTION_CLIENT_SECRET` | Secret of the introspection client. |
+
+Set the provider to issue access tokens for the exact MCP URL via the OAuth
+`resource` parameter. The introspection response must include an active token,
+the linked account's `sub`, the target `aud`, `exp`, `client_id`, and the
+space-delimited granted `scope`. If it includes `iss`, it must match the
+configured issuer. Use `printstash:read` for searches and downloads. Grant
+`printstash:upload` to allow imports, and `printstash:edit` to allow library
+edits. Granting a scope does not override collection permissions.
+
+The proxy must preserve the configured public host, pass through authorization
+headers, and route both `/mcp` and `/.well-known/oauth-protected-resource/mcp`
+to PrintStash. The bundled frontend proxy routes both paths. For a check before
+opening the client, request the metadata URL and verify it returns the configured
+resource and issuer. You can revoke OAuth access at your identity provider.
+
+See [how to connect a client](mcp.md#connect-from-printstash).
+
 ### Imports, capacity, and diagnostics
 
 | Variable | Default | Purpose |

@@ -4,6 +4,7 @@ import hmac
 import math
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime
 from enum import Enum
 
@@ -27,6 +28,7 @@ from app.api.vault_generation import VaultGenerationMiddleware
 from app.bootstrap.lifecycle import (
     lifespan,
 )
+from app.bootstrap.mcp import MCPSettings, build_remote_mcp
 from app.core.body_limit import RequestBodyLimitMiddleware
 from app.core.config import settings
 from app.core.errors import OperationError
@@ -60,6 +62,16 @@ def _metric_enum_value(value: object) -> str:
     return str(value.value) if isinstance(value, Enum) else str(value)
 
 
+@asynccontextmanager
+async def app_lifespan(application: FastAPI):
+    async with lifespan(application):
+        if remote_mcp is None:
+            yield
+        else:
+            async with remote_mcp.router.lifespan_context(remote_mcp):
+                yield
+
+
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
@@ -68,7 +80,7 @@ app = FastAPI(
         "Stages 1–3: headless API, OrcaSlicer ingestion, categories/tags, and "
         "Klipper/Moonraker integration with live state + print history."
     ),
-    lifespan=lifespan,
+    lifespan=app_lifespan,
 )
 
 
@@ -366,3 +378,11 @@ def metrics_endpoint(request: Request) -> Response:
     return Response(
         content=generate_latest(_metrics_registry), media_type=CONTENT_TYPE_LATEST
     )
+
+
+# Mount last so the SDK's discovery routes share the public site origin without
+# shadowing PrintStash API routes.
+mcp_config = MCPSettings.load()
+remote_mcp = build_remote_mcp(app, mcp_config) if mcp_config is not None else None
+if remote_mcp is not None:
+    app.mount("/", remote_mcp)

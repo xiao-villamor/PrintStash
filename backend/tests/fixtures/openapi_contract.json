@@ -32094,6 +32094,43 @@
         ]
       }
     },
+    "/api/v1/config/mcp": {
+      "get": {
+        "operationId": "get_mcp_connection_api_v1_config_mcp_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "title": "Response Get Mcp Connection Api V1 Config Mcp Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read the configured remote MCP URL",
+        "tags": [
+          "config"
+        ]
+      }
+    },
     "/api/v1/config/mesh-workers": {
       "delete": {
         "operationId": "reset_mesh_workers_api_v1_config_mesh_workers_delete",

@@ -513,6 +513,41 @@ test.describe("settings route", () => {
     await expect(page.getByText("backup verified", { exact: true })).toBeVisible();
   });
 
+  test("connects assistants from Access using the configured MCP URL", async ({
+    page,
+    context,
+  }) => {
+    const mcpUrl = "https://printstash.example.test/mcp";
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.route("**/api/v1/config/mcp", (route) => route.fulfill({ json: { url: mcpUrl } }));
+    await page.goto("/settings?section=access");
+    await collapseNavigationSidebar(page);
+
+    const mcp = page.getByRole("group", { name: "MCP connection" });
+    const addToClaude = mcp.getByRole("link", { name: "Add to Claude" });
+    await expect(addToClaude).toBeVisible();
+    const claudeUrl = new URL((await addToClaude.getAttribute("href"))!);
+    expect(claudeUrl.origin).toBe("https://claude.ai");
+    expect(claudeUrl.searchParams.get("modal")).toBe("add-custom-connector");
+    expect(claudeUrl.searchParams.get("connectorName")).toBe("PrintStash");
+    expect(claudeUrl.searchParams.get("connectorUrl")).toBe(mcpUrl);
+    await expect(mcp.getByRole("link", { name: "ChatGPT setup" })).toBeVisible();
+    await expect(mcp).toContainText(`codex mcp add printstash --url ${mcpUrl}`);
+    await mcp.getByRole("button", { name: "Copy MCP URL" }).click();
+    await expect(mcp.getByRole("status")).toHaveText("Copied");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(mcpUrl);
+    await page.reload();
+    await expect(addToClaude).toBeVisible();
+    await mcp.screenshot({ path: test.info().outputPath("mcp-connection.png") });
+  });
+
+  test("shows operator guidance when remote MCP is disabled", async ({ page }) => {
+    await page.goto("/settings?section=access");
+    const mcp = page.getByRole("group", { name: "MCP connection" });
+    await expect(mcp).toContainText("Remote MCP is disabled");
+    await expect(mcp.getByRole("link", { name: "Add to Claude" })).toHaveCount(0);
+  });
+
   test("settings prepares a one-time browser extension setup", async ({ page }) => {
     await page.goto("/settings?section=access");
 

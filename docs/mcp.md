@@ -1,11 +1,72 @@
-# PrintStash MCP for Claude Code and Codex
+# Connect an assistant to PrintStash with MCP
+
+PrintStash can serve MCP over Streamable HTTP at `https://your-vault.example/mcp`.
+The assistant signs in with the OAuth provider configured for your vault. Its
+access follows both the scopes approved at sign-in and your PrintStash
+collection permissions. See the [operator setup](deployment.md#remote-mcp)
+if the connection is disabled.
+
+## Connect from PrintStash
+
+Sign in to PrintStash with single sign-on, then open **Settings → Users &
+Access → MCP connection**. Copy the MCP URL for your vault.
+
+- **Claude:** Select **Add to Claude**. Claude opens its custom connector form
+  with the name and URL filled in. Confirm the connector and sign in when asked.
+- **ChatGPT:** Open **Plugins**, select **+**, then **Add custom MCP server**.
+  Paste the MCP URL and choose OAuth authentication. Follow the
+  [OpenAI setup guide](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+  if your workspace requires developer mode.
+- **Claude Code:** Register the HTTP URL, then open `/mcp` to sign in.
+
+  ```sh
+  claude mcp add --transport http --scope user printstash https://your-vault.example/mcp
+  ```
+
+- **Codex:** Register the HTTP URL. Run the login command if Codex prompts
+  for authentication after registration.
+
+  ```sh
+  codex mcp add printstash --url https://your-vault.example/mcp
+  codex mcp login printstash
+  ```
+
+Claude and ChatGPT web connectors need a server their service can reach.
+For a vault on a private network, Claude Code and Codex can connect from a
+workstation on that network using an HTTPS address it trusts. ChatGPT also
+supports a Secure MCP Tunnel. See the OpenAI setup guide for availability.
+
+## Try it with your library
+
+| Task | Example |
+| --- | --- |
+| Upload from a coding client | “Upload my exported bracket to Workshop and add the router tag.” |
+| Download a source file | “Find my router bracket and give me a download link to the original STEP.” |
+| Preview a batch | “Find untagged mounts in Workshop. Show me which models you would move to Network. Wait for my confirmation.” |
+| Link printable alternatives | “Group the reinforced bracket and the original as printable alternatives in Workshop.” |
+| Find parts by size | “Find tube holders with an X extent from 24 to 26 mm. Explain why the results matched.” |
+| Make a multipart project | “Turn the base, lid and clips already in my library into a project with an assembly guide.” |
+
+A remote download returns a short-lived URL for the original file. Treat it as
+a credential until it expires. For small exports up to 2 MiB, a coding client can
+supply base64-encoded bytes to the upload tool. For larger exports, a coding client can request a scoped upload ticket and
+send the file directly to PrintStash over HTTPS as multipart data. Uploads
+use your vault's normal size limit. Ask the assistant to wait for the import
+before editing the description, tagging the Model or adding it to a project.
+
+Collection moves and tag edits use a preview that expires after ten minutes.
+If someone edits a Model after the preview, the batch reports the conflict.
+Dimension search uses the mesh's outer dimensions. Check hole diameters and
+clearance in the CAD file or design notes.
+
+## Local script for existing installations
 
 The local MCP server connects your coding assistant to a running PrintStash
 instance. It can search Models and collections, upload exported STL, 3MF, OBJ,
 STEP and STP files, and edit Model names, descriptions, collections and tags.
 It uses your PrintStash account's existing collection permissions.
 
-## Set up the connection
+### Set up the local connection
 
 1. Install [uv](https://docs.astral.sh/uv/) on the machine running the
    assistant. Clone the PrintStash repository or copy
@@ -47,7 +108,7 @@ It uses your PrintStash account's existing collection permissions.
    `uv`, use the executable's absolute path. Restart the client to load the
    server with the configured environment.
 
-## Use the tools
+### Use the local tools
 
 | Task | Example |
 | --- | --- |

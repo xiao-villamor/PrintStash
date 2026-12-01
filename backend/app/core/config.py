@@ -189,6 +189,12 @@ class Settings(BaseSettings):
     oidc_display_name: str = "Single sign-on"
     oidc_redirect_uri: str = ""
     oidc_allow_insecure_http: bool = False
+    # Public resource URL and confidential introspection credentials for the
+    # OAuth issuer already configured for PrintStash sign-in.
+    mcp_public_url: str = ""
+    mcp_introspection_url: str = ""
+    mcp_introspection_client_id: SecretStr | None = None
+    mcp_introspection_client_secret: SecretStr | None = None
     # MyMiniFactory OAuth application credentials.  Both values are redacted by
     # Pydantic's SecretStr in settings dumps, exceptions, and repr output.
     mmf_client_id: SecretStr | None = None

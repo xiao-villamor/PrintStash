@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -25,6 +26,7 @@ from fastapi import (
     Depends,
     Form,
     HTTPException,
+    Request,
     UploadFile,
     status,
 )
@@ -39,7 +41,7 @@ from app.api.command_execution import bounded_command
 from app.core.config import settings
 from app.core.errors import OperationError
 from app.core.logging import get_logger
-from app.core.security import ApiKeyOperation, allow_scoped_api_key
+from app.core.security import ApiKeyOperation, allow_scoped_api_key, get_token_payload
 from app.db.models import (
     SUFFIX_TO_FILE_TYPE,
     Collection,
@@ -49,7 +51,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
-from app.modules.identity import rbac
+from app.modules.identity import mcp_upload, rbac
 from app.modules.ingestion import (
     archive_formats,
     importer,
@@ -78,19 +80,50 @@ def _collection_path_for(raw_path: str) -> str:
     return "/".join(segments)
 
 
+@dataclass(frozen=True)
+class ModelUploadActor:
+    actor: CommandActor
+    collection_id: int | None = None
+
+
+def authorize_model_upload(
+    request: Request,
+    payload: dict | None = Depends(get_token_payload),
+) -> ModelUploadActor:
+    credential = request.headers.get(mcp_upload.UPLOAD_TICKET_HEADER)
+    if credential is None:
+        return ModelUploadActor(require_command_writer(payload))
+    resource = settings.mcp_public_url
+    grant = mcp_upload.verify_upload_ticket(credential, resource) if resource else None
+    if grant is None:
+        raise HTTPException(status_code=401, detail="invalid_mcp_upload_ticket")
+    delegated = {
+        "sub": grant.sub,
+        "auth_version": grant.auth_version,
+        "exp": grant.exp,
+        "scope": "write",
+    }
+    return ModelUploadActor(require_command_writer(delegated), grant.collection_id)
+
+
 def _require_ingest_collection(
     session: Session,
     user: User,
     collection: str | None,
+    expected_collection_id: int | None = None,
 ) -> None:
     if not collection or not collection.strip():
-        if not user.is_superuser:
+        if expected_collection_id is not None or not user.is_superuser:
             raise HTTPException(status_code=403, detail="collection_required")
         return
     collection_path = _collection_path_for(collection)
     row = session.exec(
         select(Collection).where(Collection.path == collection_path, live(Collection))
     ).first()
+    if expected_collection_id is not None and (
+        row is None or row.id != expected_collection_id
+    ):
+        raise HTTPException(status_code=403, detail="collection_permission_denied")
     if row is None:
         if not user.is_superuser:
             raise HTTPException(
@@ -384,9 +417,9 @@ def ingest_model(
         None,
         description="Write the blob into this external (NAS) library instead of vault",
     ),
-    actor: CommandActor = Depends(require_command_writer),
+    authorization: ModelUploadActor = Depends(authorize_model_upload),
 ) -> JobAccepted:
-    with command_session(actor) as (session, current_user):
+    with command_session(authorization.actor) as (session, current_user):
         if not file.filename:
             raise HTTPException(status_code=400, detail="filename_required")
 
@@ -394,7 +427,11 @@ def ingest_model(
         suffix = Path(original_filename).suffix.lower()
         if suffix not in ingest_background.SOURCE_SUFFIXES:
             raise HTTPException(status_code=400, detail="unsupported_file_type")
-        _require_ingest_collection(session, current_user, collection)
+        if authorization.collection_id is not None and target_library_id is not None:
+            raise HTTPException(status_code=403, detail="mcp_upload_target_denied")
+        _require_ingest_collection(
+            session, current_user, collection, authorization.collection_id
+        )
         _validate_target_library(session, target_library_id)
 
         staged, staged_size, staged_hash = _stage_upload(file, suffix)
