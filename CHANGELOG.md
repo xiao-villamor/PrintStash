@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Keep collection search and the collection cover picker working on older SQLite versions.
 - Keep archive review compact by separating optional Documents from omitted files and aligning file details beside long names.
 - Label the header breadcrumb Library, matching the collection sidebar, and show it once on Model and document detail pages.
 - Round the chosen segment of the two-state filter controls (Printed: Any, Printed, Not printed) instead of showing square corners inside the rounded border.

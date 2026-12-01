@@ -409,10 +409,42 @@ class TestLexicalQuery:
         finally:
             bind_content_search(previous)
 
-
-    def test_composes_independent_library_search_scopes(
-        self, db_session, make_model
+    def test_searches_mixed_browse_inside_a_granted_collection(
+        self, db_session, make_user, make_collection, make_model
     ):
+        from app.db.content_search import bind_content_search
+        from app.db.models import CollectionRole
+        from app.modules.library.model_views.browse import page_items
+        from app.modules.search.lexical_query import LibrarySearch
+        from app.schemas.library_browse import BrowseModel, BrowseQuery
+        from tests.factories import grant_collection_role
+
+        actor = make_user()
+        shared = make_collection("Shared")
+        private = make_collection("Private")
+        grant_collection_role(db_session, actor, shared, CollectionRole.VIEW)
+        expected = make_model("Cover model", collection=shared)
+        hidden = make_model("Cover model", collection=private)
+        content_changed(db_session, "model", [expected.id, hidden.id])
+        drain_search(db_session)
+        lexical_index.rebuild_partition(db_session)
+        db_session.commit()
+        drain_search(db_session)
+
+        previous = bind_content_search(LibrarySearch())
+        try:
+            page = page_items(
+                db_session, actor, BrowseQuery(collection=shared.path, q="cover model")
+            )
+        finally:
+            bind_content_search(previous)
+
+        assert page.total == 1
+        entry = page.items[0]
+        assert isinstance(entry, BrowseModel)
+        assert entry.model.id == expected.id
+
+    def test_composes_independent_library_search_scopes(self, db_session, make_model):
         from sqlmodel import select
 
         from app.db.models import Model
