@@ -14,6 +14,7 @@ belongs to somebody's external library, which no amount of trash retention can u
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -22,13 +23,21 @@ from sqlmodel import Session
 
 from app.core.time import utcnow
 from app.db.models import Model
+from app.modules.backups.gc_planner import run_scheduled_gc
+from app.modules.storage import storage_deletion
 from app.modules.storage.storage_backend.contracts import (
     ObjectIdentity,
     StorageCapabilities,
 )
 from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_deletion import enqueue_owned_key
 from app.modules.storage.storage_ownership import UnsafeStorageDeleteError
-from tests.factories import build_model, build_stored_file, store_owned_bytes
+from tests.factories import (
+    build_file,
+    build_model,
+    build_stored_file,
+    store_owned_bytes,
+)
 
 
 def _make_guarded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -211,6 +220,50 @@ class TestPurgeModel:
         db_session.expire_all()
         assert db_session.get(Model, model_id) is None
 
+    def test_reports_the_bytes_still_pending_after_a_full_cleanup_batch(
+        self, client, auth_headers, db_session, make_model, local_storage
+    ) -> None:
+        backend = get_backend()
+        model = make_model("Large purge", trashed=True)
+        paths = [
+            Path(build_stored_file(db_session, backend, model).path) for _ in range(101)
+        ]
+        assert all(path.is_file() for path in paths)
+
+        response = client.delete(
+            f"/api/v1/models/{model.id}/purge", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["storage_cleanup_status"] == "partial", body
+        assert (
+            body["storage_completed"],
+            body["storage_pending"],
+            body["storage_blocked"],
+        ) == (100, 1, 0)
+        assert sum(path.exists() for path in paths) == 1
+        run_scheduled_gc(retention_days=-1)
+        assert [path for path in paths if path.exists()] == []
+
+    def test_excludes_unrelated_bytes_from_the_purge_receipt(
+        self, client, auth_headers, db_session, make_model, local_storage
+    ) -> None:
+        backend = get_backend()
+        model = make_model("Purge without files", trashed=True)
+        unrelated = backend.blob_key("other-model", 1, "retired.stl")
+        store_owned_bytes(db_session, backend, unrelated, b"other cleanup")
+        assert enqueue_owned_key(db_session, backend, unrelated)
+        db_session.commit()
+
+        response = client.delete(
+            f"/api/v1/models/{model.id}/purge", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["storage_completed"] == 0
+        assert backend.read_bytes(unrelated) == b"other cleanup"
+
     def test_refuses_a_model_that_is_not_in_the_trash(
         self, client: TestClient, auth_headers, make_model
     ) -> None:
@@ -223,6 +276,59 @@ class TestPurgeModel:
         # Deleting something the user can still see is never what they asked for.
         assert response.status_code == 400, response.text
         assert response.json()["detail"] == "model_not_in_trash"
+
+    def test_reports_a_transient_storage_error_as_pending_cleanup(
+        self, client, auth_headers, db_session, make_model, local_storage, monkeypatch
+    ) -> None:
+        backend = get_backend()
+        model = make_model("Retry purge", trashed=True)
+        artifact = build_stored_file(db_session, backend, model, data=b"owned")
+        key = artifact.path
+
+        def unavailable(_receipt):
+            raise OSError("Temporary storage failure")
+
+        with monkeypatch.context() as failure:
+            failure.setattr(backend, "rollback_create", unavailable)
+            response = client.delete(
+                f"/api/v1/models/{model.id}/purge", headers=auth_headers
+            )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["storage_cleanup_status"] == "pending"
+        assert response.json()["storage_pending"] == 1
+        assert backend.read_bytes(key) == b"owned"
+        after_backoff = utcnow() + timedelta(hours=1)
+        monkeypatch.setattr(storage_deletion, "utcnow", lambda: after_backoff)
+        run_scheduled_gc(retention_days=-1)
+        assert not backend.exists(key)
+
+    def test_reports_unproven_legacy_bytes_as_blocked_cleanup(
+        self, client, auth_headers, db_session, make_model, local_storage
+    ) -> None:
+        backend = get_backend()
+        model = make_model("Unproven legacy file", trashed=True)
+        key = backend.blob_key(model.slug, 1, "original.stl")
+        payload = b"unproven bytes"
+        backend.write_bytes(payload, key)
+        build_file(
+            db_session,
+            model,
+            filename="original.stl",
+            path=key,
+            size_bytes=len(payload),
+            sha256="0" * 64,
+        )
+
+        response = client.delete(
+            f"/api/v1/models/{model.id}/purge?confirm_storage_risk=true",
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["storage_cleanup_status"] == "blocked"
+        assert response.json()["storage_blocked"] == 1
+        assert backend.read_bytes(key) == payload
 
     def test_refuses_when_storage_cannot_prove_it_owns_the_bytes(
         self,
@@ -400,6 +506,10 @@ class TestPurgeExpiredTrash:
                 object_kind="artifact",
             )
             paths[name] = Path(path)
+        backend = get_backend()
+        unrelated = backend.blob_key("other-model", 1, "old.stl")
+        store_owned_bytes(db_session, backend, unrelated, b"other cleanup")
+        assert enqueue_owned_key(db_session, backend, unrelated)
         db_session.commit()
 
         response = client.delete("/api/v1/models/trash/expired", headers=auth_headers)
@@ -409,8 +519,10 @@ class TestPurgeExpiredTrash:
         # and one that deleted the wrong blob takes a model the user can still
         # see in their trash.
         assert response.status_code == 200, response.text
+        assert response.json()["storage_completed"] == 1
         assert not paths["old"].exists()
         assert paths["new"].exists()
+        assert backend.read_bytes(unrelated) == b"other cleanup"
 
 
 class TestGalleryPurge:
@@ -419,12 +531,11 @@ class TestGalleryPurge:
     ):
         from app.modules.library import source_covers
         from app.modules.storage.storage_backend.runtime import get_backend
-        from app.modules.storage.storage_deletion import process_storage_delete_intents
         from tests.factories.content import png
 
         model = make_model()
         source = make_provenance_source(model)
-        keys = []
+        gallery = []
         for position in range(3):
             write = source_covers.put(
                 db_session,
@@ -436,7 +547,10 @@ class TestGalleryPurge:
                 position=position,
             )
             db_session.commit()
-            keys.append(write.cover.storage_key)
+            path = get_backend().direct_path(write.cover.storage_key)
+            assert path is not None
+            assert path.stat().st_size > 0
+            gallery.append(path)
         deleted = client.delete(f"/api/v1/models/{model.id}", headers=auth_headers)
         assert deleted.status_code == 204, deleted.text
         assert (
@@ -448,5 +562,5 @@ class TestGalleryPurge:
         )
         purged = client.delete(f"/api/v1/models/{model.id}/purge", headers=auth_headers)
         assert purged.status_code == 200, purged.text
-        process_storage_delete_intents()
-        assert all(get_backend().object_info(key) is None for key in keys)
+        assert purged.json()["storage_completed"] == len(gallery)
+        assert [path for path in gallery if path.exists()] == []

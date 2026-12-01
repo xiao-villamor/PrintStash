@@ -473,7 +473,9 @@ def prepare_purge_deletions(
     return prepared
 
 
-def enqueue_purge_deletions(session: Session, prepared: list[PurgeDeletion]) -> None:
+def enqueue_purge_deletions(
+    session: Session, prepared: list[PurgeDeletion]
+) -> tuple[int, ...]:
     """Flush all logical removal before attaching sorted SQL-only retirement."""
     session.flush()
     backend = get_backend()
@@ -483,9 +485,10 @@ def enqueue_purge_deletions(session: Session, prepared: list[PurgeDeletion]) -> 
             return backend.backend_name, backend.namespace_for(value.key), value.key
         return value.receipt.backend, value.receipt.namespace, value.receipt.key
 
+    intent_ids: set[int] = set()
     for value in sorted(prepared, key=key):
         if isinstance(value, _LegacyPurgeDeletion):
-            record_legacy_blocked_intent(
+            intent = record_legacy_blocked_intent(
                 session,
                 backend,
                 key=value.key,
@@ -495,7 +498,7 @@ def enqueue_purge_deletions(session: Session, prepared: list[PurgeDeletion]) -> 
                 resource_id=value.resource_id,
             )
         elif isinstance(value, _VerifiedPurgeDeletion):
-            enqueue_prevalidated_receipt(
+            intent = enqueue_prevalidated_receipt(
                 session,
                 value.receipt,
                 object_kind="legacy_artifact",
@@ -504,12 +507,16 @@ def enqueue_purge_deletions(session: Session, prepared: list[PurgeDeletion]) -> 
                 resource_id=value.resource_id,
             )
         else:
-            enqueue_prepared_owned_deletion(
+            intent = enqueue_prepared_owned_deletion(
                 session,
                 value,
                 required_proof=value.resource_kind
                 in {"file", "document", "model_source_cover"},
             )
+        if intent is not None:
+            assert intent.id is not None
+            intent_ids.add(intent.id)
+    return tuple(sorted(intent_ids))
 
 
 def trash_expires_at(
@@ -666,7 +673,7 @@ def hard_delete_multipart(
     *,
     confirm_storage_risk: bool = False,
     prepared_deletions: list[PurgeDeletion] | None = None,
-) -> None:
+) -> tuple[int, ...]:
     """Purge only the grouping and its owned cover; guides detach via their FK."""
     if aggregate.deleted_at is None:
         raise PurgeConflictError("multipart_model_not_in_trash")
@@ -689,7 +696,8 @@ def hard_delete_multipart(
     session.delete(aggregate)
     content_changed(session, "multipart_model", [aggregate.id])
     if own_deletions:
-        enqueue_purge_deletions(session, deletions)
+        return enqueue_purge_deletions(session, deletions)
+    return ()
 
 
 def restore_model(session: Session, model: Model) -> None:
@@ -931,10 +939,10 @@ def hard_delete_model(
     ownership_preflighted: bool = False,
     confirm_storage_risk: bool = False,
     prepared_deletions: list[PurgeDeletion] | None = None,
-) -> None:
+) -> tuple[int, ...]:
     """Permanently remove a model, related DB rows, and stored blobs."""
     if model.id is None:
-        return
+        return ()
     file_rows = session.exec(select(File).where(File.model_id == model.id)).all()
     documents = session.exec(
         select(Document).where(Document.model_id == model.id)
@@ -1032,7 +1040,8 @@ def hard_delete_model(
     content_changed(session, "model", [model.id])
 
     if own_deletions:
-        enqueue_purge_deletions(session, deletions)
+        return enqueue_purge_deletions(session, deletions)
+    return ()
 
 
 def hard_delete_expired_models(
@@ -1040,9 +1049,9 @@ def hard_delete_expired_models(
     retention_days: int,
     *,
     confirm_storage_risk: bool = False,
-) -> list[int]:
+) -> tuple[list[int], tuple[int, ...]]:
     if retention_days < 0:
-        return []
+        return [], ()
 
     cutoff = utcnow() - timedelta(days=retention_days)
     models = session.exec(
@@ -1063,8 +1072,7 @@ def hard_delete_expired_models(
             confirm_storage_risk=confirm_storage_risk,
             prepared_deletions=prepared,
         )
-    enqueue_purge_deletions(session, prepared)
-    return [int(model_id) for model_id in purged_ids]
+    return purged_ids, enqueue_purge_deletions(session, prepared)
 
 
 def _cleanup_orphan_blobs(session: Session) -> int:

@@ -34,6 +34,7 @@ from app.db.models import (
 from app.modules.backups import gc_planner
 from app.modules.storage.storage_backend.contracts import StorageTier
 from app.modules.storage.storage_backend.s3 import S3StorageBackend
+from app.modules.storage.storage_deletion import enqueue_owned_key
 from app.modules.storage.storage_identity import independent_evidence, s3_target
 from tests.factories import (
     build_collection,
@@ -43,6 +44,7 @@ from tests.factories import (
     build_user,
     detached_collection,
     detached_file,
+    store_owned_bytes,
 )
 
 
@@ -1081,6 +1083,23 @@ class TestAbortGcPlan:
 
 
 class TestScheduledGc:
+    @pytest.mark.parametrize(
+        "retention_days", [30, -1], ids=["expiry-enabled", "expiry-disabled"]
+    )
+    def test_hourly_run_reclaims_manual_deletions_without_an_approved_plan(
+        self, db_session, local_storage, retention_days
+    ) -> None:
+        backend = gc_planner.get_backend()
+        key = backend.thumbnail_key(905)
+        store_owned_bytes(db_session, backend, key, b"retired thumbnail")
+        assert enqueue_owned_key(db_session, backend, key)
+        db_session.commit()
+        assert backend.read_bytes(key) == b"retired thumbnail"
+
+        gc_planner.run_scheduled_gc(retention_days=retention_days)
+
+        assert not backend.exists(key)
+
     def test_scheduler_pauses_during_restore_or_disabled_retention(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

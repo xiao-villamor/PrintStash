@@ -26,8 +26,12 @@ from app.db.models import (
 from app.modules.library import multipart_models
 from app.modules.storage.storage_backend.contracts import StorageTier
 from app.modules.storage.storage_backend.runtime import get_backend
-from app.modules.storage.storage_deletion import process_storage_delete_intents
-from tests.factories.content import png
+from app.modules.storage.storage_deletion import (
+    enqueue_owned_key,
+    process_storage_delete_intents,
+)
+from tests.factories import build_stored_file, store_owned_bytes
+from tests.factories.content import binary_stl, png
 
 
 class TestMultipartModels:
@@ -2479,13 +2483,26 @@ class TestUploadedCoverRetirement:
         assert response.status_code == 200, response.text
         assert response.headers["content-type"].startswith("image/")
 
-    def test_purge_removes_owned_cover(self, cover, client, auth_headers):
+    def test_purge_removes_owned_cover(self, cover, client, auth_headers, db_session):
         identifier, key = cover
         path = f"/api/v1/multipart-models/{identifier}"
+        backend = get_backend()
+        blob = backend.direct_path(key)
+        assert blob is not None
+        assert blob.stat().st_size > 0
+        unrelated = backend.blob_key("other-model", 1, "old.stl")
+        store_owned_bytes(db_session, backend, unrelated, b"other cleanup")
+        assert enqueue_owned_key(db_session, backend, unrelated)
+        db_session.commit()
         assert client.delete(path, headers=auth_headers).status_code == 204
+        assert blob.is_file()
+
         response = client.delete(path + "/purge", headers=auth_headers)
+
         assert response.status_code == 200, response.text
-        assert not get_backend().exists(key)
+        assert response.json()["storage_completed"] == 1
+        assert not blob.exists(), blob
+        assert backend.read_bytes(unrelated) == b"other cleanup"
 
     @pytest.mark.parametrize("fs_kind", ["unknown", "network"])
     def test_purge_requires_guarded_storage_confirmation(
@@ -2587,28 +2604,32 @@ class TestMultipartTrash:
         )
 
     def test_purge_preserves_member_files(
-        self, client, auth_headers, make_model, make_file, db_session
+        self, client, auth_headers, make_model, db_session, local_storage
     ):
         member = make_model()
-        artifact = make_file(member, file_type=FileType.STL)
-        data = client.post(
+        backend = get_backend()
+        payload = binary_stl()
+        artifact = build_stored_file(db_session, backend, member, data=payload)
+        created = client.post(
             "/api/v1/multipart-models",
             headers=auth_headers,
             json={
                 "name": "Purge grouping",
                 "parts": [{"name": "Base", "choices": [{"model_id": member.id}]}],
             },
-        ).json()
-        path = f"/api/v1/multipart-models/{data['id']}"
-        assert client.delete(path, headers=auth_headers).status_code == 204
-        response = client.delete(path + "/purge", headers=auth_headers)
-        assert response.status_code == 200, response.text
-        db_session.expire_all()
-        assert db_session.get(File, artifact.id) is not None
-        assert (
-            client.get(f"/api/v1/models/{member.id}", headers=auth_headers).status_code
-            == 200
         )
+        assert created.status_code == 201, created.text
+        path = f"/api/v1/multipart-models/{created.json()['id']}"
+        assert client.delete(path, headers=auth_headers).status_code == 204
+
+        response = client.delete(path + "/purge", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        download = client.get(
+            f"/api/v1/files/{artifact.id}/download", headers=auth_headers
+        )
+        assert download.status_code == 200, download.text
+        assert download.content == payload
 
     def test_purge_detaches_guides(
         self, client, auth_headers, make_multipart_model, db_session

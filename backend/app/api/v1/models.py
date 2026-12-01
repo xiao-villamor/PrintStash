@@ -116,7 +116,7 @@ from app.modules.storage import storage
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
     cleanup_status,
-    process_storage_delete_intents,
+    finish_scoped_storage_deletions,
 )
 from app.modules.storage.storage_ownership import (
     UnsafeStorageDeleteError,
@@ -874,7 +874,7 @@ def purge_expired_trash(
     session: Session = Depends(get_session),
 ) -> TrashPurgeRead:
     try:
-        purged_model_ids = hard_delete_expired_models(
+        purged_model_ids, intent_ids = hard_delete_expired_models(
             session,
             retention_days=int(settings.trash_retention_days),
             confirm_storage_risk=confirm_storage_risk,
@@ -891,7 +891,7 @@ def purge_expired_trash(
             detail="storage_ownership_unverified",
         ) from exc
     session.commit()
-    storage_result = process_storage_delete_intents()
+    storage_result = finish_scoped_storage_deletions(intent_ids)
     return TrashPurgeRead(
         purged_model_ids=purged_model_ids,
         purged_count=len(purged_model_ids),
@@ -1899,7 +1899,9 @@ def purge_model(
         CollectionRole.EDIT,
     )
     try:
-        hard_delete_model(session, m, confirm_storage_risk=confirm_storage_risk)
+        intent_ids = hard_delete_model(
+            session, m, confirm_storage_risk=confirm_storage_risk
+        )
     except StorageRiskConfirmationRequired as exc:
         session.rollback()
         raise HTTPException(
@@ -1912,7 +1914,7 @@ def purge_model(
             detail="storage_ownership_unverified",
         ) from exc
     session.commit()
-    storage_result = process_storage_delete_intents()
+    storage_result = finish_scoped_storage_deletions(intent_ids)
     return TrashPurgeRead(
         purged_model_ids=[model_id],
         purged_count=1,

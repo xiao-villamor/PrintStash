@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from itertools import batched
 
-from sqlmodel import Session, and_, or_, select
+from sqlmodel import Session, and_, col, or_, select
 
 from app.core.logging import get_logger
 from app.core.time import utcnow
@@ -32,6 +34,7 @@ from app.modules.storage.storage_receipts import (
 )
 
 logger = get_logger(__name__)
+_DELETE_BATCH_SIZE = 100
 
 
 @dataclass(frozen=True)
@@ -294,7 +297,7 @@ def prepare_owned_key_deletion(
 
 def enqueue_prepared_owned_deletion(
     session: Session, prepared: PreparedOwnedDeletion, *, required_proof: bool = False
-) -> bool:
+) -> StorageDeleteIntent | None:
     """SQL-only compare-and-retire after caller domain authority is locked."""
     receipt = prepared.receipt
     lock_publication_locator(
@@ -311,7 +314,7 @@ def enqueue_prepared_owned_deletion(
     ):
         if required_proof:
             raise UnsafeStorageDeleteError("storage_ownership_changed")
-        return False
+        return None
     intent = enqueue_prevalidated_receipt(
         session,
         receipt,
@@ -325,7 +328,7 @@ def enqueue_prepared_owned_deletion(
     current.next_recovery_at = None
     session.add(current)
     session.add(intent)
-    return True
+    return intent
 
 
 def enqueue_owned_key(
@@ -350,8 +353,11 @@ def enqueue_owned_key(
     )
     if prepared is None:
         return False
-    return enqueue_prepared_owned_deletion(
-        session, prepared, required_proof=required_proof
+    return (
+        enqueue_prepared_owned_deletion(
+            session, prepared, required_proof=required_proof
+        )
+        is not None
     )
 
 
@@ -407,7 +413,7 @@ def _mark_retry(intent: StorageDeleteIntent, exc: Exception) -> None:
 
 def process_storage_delete_intents(
     *,
-    limit: int = 100,
+    limit: int = _DELETE_BATCH_SIZE,
     allow_unverified: bool = False,
     backend: StorageBackend | None = None,
     intent_ids: tuple[int, ...] | None = None,
@@ -605,3 +611,25 @@ def process_storage_delete_intents(
             session.add(intent)
             session.commit()
     return DeleteIntentResult(completed=completed, pending=pending, blocked=blocked)
+
+
+def finish_scoped_storage_deletions(intent_ids: tuple[int, ...]) -> DeleteIntentResult:
+    """Attempt a bounded batch, then report every intent belonging to this purge."""
+    if not intent_ids:
+        return DeleteIntentResult()
+    process_storage_delete_intents(intent_ids=intent_ids[:_DELETE_BATCH_SIZE])
+    counts: Counter[str] = Counter()
+    with get_session_factory().scoped_session() as session:
+        for batch in batched(intent_ids, _DELETE_BATCH_SIZE, strict=False):
+            counts.update(
+                session.exec(
+                    select(StorageDeleteIntent.status).where(
+                        col(StorageDeleteIntent.id).in_(batch)
+                    )
+                ).all()
+            )
+    return DeleteIntentResult(
+        completed=counts["completed"],
+        pending=counts["pending"] + counts["retry"],
+        blocked=counts["blocked"],
+    )

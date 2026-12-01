@@ -61,6 +61,7 @@ from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
     cleanup_status,
     enqueue_prepared_owned_deletion,
+    finish_scoped_storage_deletions,
     process_storage_delete_intents,
 )
 from app.modules.storage.storage_ownership import (
@@ -175,7 +176,7 @@ def purge_multipart_model(
     if aggregate.deleted_at is None:
         raise HTTPException(status_code=400, detail="multipart_model_not_in_trash")
     try:
-        trash.hard_delete_multipart(
+        intent_ids = trash.hard_delete_multipart(
             session, aggregate, confirm_storage_risk=confirm_storage_risk
         )
         session.commit()
@@ -187,7 +188,7 @@ def purge_multipart_model(
         raise HTTPException(
             status_code=409, detail="storage_ownership_unverified"
         ) from exc
-    result = process_storage_delete_intents()
+    result = finish_scoped_storage_deletions(intent_ids)
     return MultipartTrashPurgeRead(
         purged_model_ids=[],
         purged_multipart_model_ids=[multipart_model_id],
