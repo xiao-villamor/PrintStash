@@ -773,10 +773,14 @@ class CollectionMove(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=100)
 
 
-class CollectionPermissionUpdate(BaseModel):
+class CollectionPermissionBulkGrant(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     role: CollectionRole
+
+
+class CollectionPermissionUpdate(CollectionPermissionBulkGrant):
+    include_descendants: bool = True
 
 
 class CollectionPermissionRead(BaseModel):
@@ -785,6 +789,7 @@ class CollectionPermissionRead(BaseModel):
     collection_id: int
     role: CollectionRole
     inherited: bool = False
+    include_descendants: bool
 
 
 class TagCreate(BaseModel):

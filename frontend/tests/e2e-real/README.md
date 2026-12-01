@@ -193,7 +193,7 @@ uploads (real Job recovery after lost event/read delivery without reload, resuma
 a revision) · G-code revisions (add, auto-recommend, re-recommend,
 status, compare) · public share links (view-only vs downloadable, revoke → 404) ·
 multipart sets (real tag/cover conflict review without silently rebasing composition drafts, empty-set first action, external cover, tags, favorites, reusable members, collection browsing with multiple part selection) ·
-RBAC (create user, search a nested collection and grant access without a whole-tree read, non-admin sees only granted
+RBAC (create user, search a nested collection and grant access without a whole-tree read, grant access to all collection trees in one write, non-admin sees only granted
 collections, view vs edit role gates editing + deleting) · user management
 (promote/disable/reset password) · API keys · settings overview (system status
 and vault stats) · supervised API restart · display currency · auto-mark-known-good toggle · metadata

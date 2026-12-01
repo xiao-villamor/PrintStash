@@ -1113,10 +1113,12 @@ export interface CollectionPermissionRead {
   collection_id: number;
   role: CollectionRole;
   inherited: boolean;
+  include_descendants: boolean;
 }
 
 export interface CollectionPermissionUpdate {
   role: CollectionRole;
+  include_descendants?: boolean;
 }
 
 export interface FilamentProfileRead extends EditingBase {

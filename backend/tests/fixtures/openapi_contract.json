@@ -5039,11 +5039,28 @@
         "title": "CollectionPage",
         "type": "object"
       },
+      "CollectionPermissionBulkGrant": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/CollectionRole"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "CollectionPermissionBulkGrant",
+        "type": "object"
+      },
       "CollectionPermissionRead": {
         "properties": {
           "collection_id": {
             "title": "Collection Id",
             "type": "integer"
+          },
+          "include_descendants": {
+            "title": "Include Descendants",
+            "type": "boolean"
           },
           "inherited": {
             "default": false,
@@ -5066,7 +5083,8 @@
           "user_id",
           "username",
           "collection_id",
-          "role"
+          "role",
+          "include_descendants"
         ],
         "title": "CollectionPermissionRead",
         "type": "object"
@@ -5074,6 +5092,11 @@
       "CollectionPermissionUpdate": {
         "additionalProperties": false,
         "properties": {
+          "include_descendants": {
+            "default": true,
+            "title": "Include Descendants",
+            "type": "boolean"
+          },
           "role": {
             "$ref": "#/components/schemas/CollectionRole"
           }
@@ -30205,6 +30228,56 @@
           }
         ],
         "summary": "Find a collection by path or id, with its visible ancestors",
+        "tags": [
+          "taxonomy"
+        ]
+      }
+    },
+    "/api/v1/collections/permissions/all/{user_id}": {
+      "put": {
+        "operationId": "grant_all_collection_permissions_api_v1_collections_permissions_all__user_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionPermissionBulkGrant"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Grant a role on all live collection trees",
         "tags": [
           "taxonomy"
         ]

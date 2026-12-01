@@ -55,6 +55,7 @@ from app.db.models import (
     PrintJobState,
 )
 from app.db.scopes import live, trashed
+from app.modules.identity.rbac import accessible_collection_ids
 from app.modules.library import taxonomy
 from app.modules.library.model_views.projections import metadata_read
 from tests import factories
@@ -256,6 +257,18 @@ class TestBuildModel:
         model = factories.build_model(db_session, collection=collection)
 
         assert model.collection_id == collection.id
+
+
+def test_direct_only_collection_grant_factory_limits_access(
+    db_session: Session,
+) -> None:
+    target = factories.build_user(db_session)
+    root = factories.build_collection(db_session, "Projects")
+    factories.build_collection(db_session, "Parts", parent=root)
+
+    factories.grant_collection_role(db_session, target, root, include_descendants=False)
+
+    assert accessible_collection_ids(db_session, target) == {root.id}
 
 
 class TestBuildFile:

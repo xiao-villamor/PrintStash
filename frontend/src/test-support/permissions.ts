@@ -9,6 +9,7 @@ export function aCollectionPermission(
     username: "maker",
     role: "edit",
     inherited: false,
+    include_descendants: true,
     ...over,
   };
 }

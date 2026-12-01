@@ -37,6 +37,7 @@ from app.core.security import (
     ApiKeyOperation,
     allow_scoped_api_key,
     require_auth,
+    require_superuser,
     require_user,
 )
 from app.core.time import utcnow
@@ -84,6 +85,7 @@ from app.schemas.models import (
     CollectionLookupRead,
     CollectionMove,
     CollectionPage,
+    CollectionPermissionBulkGrant,
     CollectionPermissionRead,
     CollectionPermissionUpdate,
     CollectionRead,
@@ -905,6 +907,7 @@ def list_collection_permissions(
             collection_id=permission.collection_id,
             role=permission.role,
             inherited=False,
+            include_descendants=permission.include_descendants,
         )
         for permission, user in rows
     ]
@@ -939,9 +942,12 @@ def upsert_collection_permission(
             collection_id=collection_id,
             user_id=user_id,
             role=payload.role,
+            include_descendants=payload.include_descendants,
         )
     else:
         permission.role = payload.role
+        if "include_descendants" in payload.model_fields_set:
+            permission.include_descendants = payload.include_descendants
         permission.updated_at = utcnow()
     session.add(permission)
     session.commit()
@@ -951,7 +957,28 @@ def upsert_collection_permission(
         collection_id=collection_id,
         role=permission.role,
         inherited=False,
+        include_descendants=permission.include_descendants,
     )
+
+
+@router.put(
+    "/collections/permissions/all/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    summary="Grant a role on all live collection trees",
+)
+def grant_all_collection_permissions(
+    user_id: int,
+    payload: CollectionPermissionBulkGrant,
+    _: User = Depends(require_superuser),
+    _auth: None = Depends(require_auth),
+    session: Session = Depends(get_session),
+) -> Response:
+    target = get_or_404(session, User, user_id, "user_not_found")
+    if target.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="user_not_found")
+    rbac.grant_all_collection_trees(session, user_id, payload.role)
+    return Response(status_code=204)
 
 
 @router.delete(

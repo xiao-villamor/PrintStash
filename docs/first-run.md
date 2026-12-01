@@ -63,6 +63,18 @@ and resume it from Settings or an empty library. Printer connection and backups
 are optional next steps. Passwords stay in memory; only non-sensitive preferences
 and guide progress are saved in the browser.
 
+## Share your collections
+
+Open **Settings → Access → Collection access** and choose a user and a role.
+Select one collection to share a specific part of the library. Clear **Include
+sub-collections** to limit the grant to the selected collection. With the box
+checked, existing and future sub-collections inherit the role.
+
+To share the library in one step, check **Select all collections** and confirm the
+grant. This creates or updates the user's grant on each existing top-level
+collection. Any separate grants on sub-collections still apply, and new top-level
+collections need their own grant.
+
 ## Forgotten password
 
 PrintStash does not send password-reset emails. Another administrator can set a

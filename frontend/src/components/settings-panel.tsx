@@ -659,6 +659,9 @@ export function SettingsPanel() {
   } = createUserDraft;
   const passwordsMatch = newUserPassword === confirmation;
   const [passwordDrafts, setPasswordDrafts] = useState<Record<number, string>>({});
+  const [grantAllCollections, setGrantAllCollections] = useState(false);
+  const [allCollectionsConfirmOpen, setAllCollectionsConfirmOpen] = useState(false);
+  const [includeDescendantsDraft, setIncludeDescendantsDraft] = useState<boolean | null>(null);
   const [accessCollection, setAccessCollection] = useState<CollectionNodeRead | null>(null);
   const [accessPickerOpen, setAccessPickerOpen] = useState(false);
   const [chosenAccessUserId, setAccessUserId] = useState<number | "">("");
@@ -669,11 +672,11 @@ export function SettingsPanel() {
   const collectionCommand = useCollectionAccessCommand();
   const printerCommand = usePrinterAccessCommand();
   const accessBusy = collectionCommand.isPending
-    ? collectionCommand.variables.kind === "grant"
+    ? collectionCommand.variables.kind !== "revoke"
       ? "save"
       : `${collectionCommand.variables.collectionId}:${collectionCommand.variables.targetUserId}`
     : null;
-  const accessCollectionId = accessCollection?.id ?? null;
+  const accessCollectionId = grantAllCollections ? null : (accessCollection?.id ?? null);
   const accessActorId = user?.is_superuser ? user.id : null;
   const collectionPermissionsQuery = useQuery({
     ...collectionAccessOptions(accessActorId, accessCollectionId),
@@ -683,6 +686,18 @@ export function SettingsPanel() {
     collectionPermissionsQuery.isError && accessDenied(collectionPermissionsQuery.error)
       ? []
       : (collectionPermissionsQuery.data ?? []);
+  const selectedUserPermission = collectionPermissions.find((row) => row.user_id === accessUserId);
+  const includeDescendants =
+    includeDescendantsDraft ?? selectedUserPermission?.include_descendants ?? true;
+  const canGrantCollectionAccess =
+    !usersQuery.isError &&
+    !usersQuery.isPending &&
+    accessUserId !== "" &&
+    accessBusy === null &&
+    (grantAllCollections ||
+      (accessCollection !== null &&
+        !collectionPermissionsQuery.isPending &&
+        !collectionPermissionsQuery.isError));
   const accessPrintersQuery = usePrinters({
     enabled: accessActorId !== null && activeSection === "access",
   });
@@ -932,6 +947,9 @@ export function SettingsPanel() {
       setMigrationOpen(false);
       setOwnedReceipt(null);
       setAccessCollection(null);
+      setGrantAllCollections(false);
+      setAllCollectionsConfirmOpen(false);
+      setIncludeDescendantsDraft(null);
       setAccessPickerOpen(false);
       setAccessUserId("");
       setAccessRole("view");
@@ -1592,28 +1610,25 @@ export function SettingsPanel() {
   }
 
   async function saveCollectionAccess() {
-    if (
-      !user?.is_superuser ||
-      usersQuery.isError ||
-      usersQuery.isPending ||
-      collectionPermissionsQuery.isError ||
-      collectionPermissionsQuery.isPending ||
-      accessBusy !== null ||
-      !accessUserId ||
-      !accessCollection
-    )
-      return;
+    if (!user?.is_superuser || !canGrantCollectionAccess) return;
     const session = getSessionVersion();
+    const grant = { actorId: user.id, session, targetUserId: accessUserId, role: accessRole };
     try {
-      await collectionCommand.mutateAsync({
-        kind: "grant",
-        actorId: user.id,
-        session,
-        collectionId: accessCollection.id,
-        targetUserId: accessUserId,
-        role: accessRole,
-      });
-      if (accountCurrent(session)) toast.success(uiText("Collection access saved."));
+      if (grantAllCollections) {
+        await collectionCommand.mutateAsync({ ...grant, kind: "grant-all" });
+        if (accountCurrent(session)) {
+          setAllCollectionsConfirmOpen(false);
+          toast.success(uiText("Access granted to all collections."));
+        }
+      } else if (accessCollection !== null) {
+        await collectionCommand.mutateAsync({
+          ...grant,
+          kind: "grant",
+          collectionId: accessCollection.id,
+          includeDescendants,
+        });
+        if (accountCurrent(session)) toast.success(uiText("Collection access saved."));
+      }
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
     }
@@ -3682,7 +3697,7 @@ export function SettingsPanel() {
                   <SettingsCard
                     title={uiText("Collection access")}
                     description={uiText(
-                      "Assign view, edit, or admin access per user. Child collections inherit parent grants.",
+                      "Assign view, edit, or admin access to collections for a user.",
                     )}
                   >
                     <div className="space-y-4 py-4">
@@ -3696,6 +3711,7 @@ export function SettingsPanel() {
                             disabled={usersQuery.isError || usersQuery.isPending}
                             onChange={(event) => {
                               setAccessUserId(event.target.value ? Number(event.target.value) : "");
+                              setIncludeDescendantsDraft(null);
                             }}
                             className={INPUT}
                           >
@@ -3723,12 +3739,15 @@ export function SettingsPanel() {
                               <button
                                 type="button"
                                 data-menu-trigger
+                                disabled={grantAllCollections}
                                 onClick={() => setAccessPickerOpen((open) => !open)}
                                 aria-haspopup="dialog"
                                 aria-expanded={accessPickerOpen}
                                 className={cn(INPUT, "dropdown-field w-full truncate text-left")}
                               >
-                                {accessCollection?.display_path ?? uiText("Select collection")}
+                                {grantAllCollections
+                                  ? uiText("All collections")
+                                  : (accessCollection?.display_path ?? uiText("Select collection"))}
                               </button>
                             }
                           >
@@ -3738,6 +3757,7 @@ export function SettingsPanel() {
                               emptyLabel={uiText("No collections found.")}
                               onSelect={(collection) => {
                                 setAccessCollection(collection);
+                                setIncludeDescendantsDraft(null);
                                 setAccessPickerOpen(false);
                               }}
                             />
@@ -3757,7 +3777,7 @@ export function SettingsPanel() {
                               usersQuery.isError ||
                               usersQuery.isPending ||
                               !accessUserId ||
-                              !accessCollection
+                              (!grantAllCollections && !accessCollection)
                             }
                           >
                             <option value="view">{uiText("View")}</option>
@@ -3767,16 +3787,12 @@ export function SettingsPanel() {
                         </label>
                         <button
                           type="button"
-                          onClick={saveCollectionAccess}
-                          disabled={
-                            usersQuery.isError ||
-                            usersQuery.isPending ||
-                            !accessUserId ||
-                            !accessCollection ||
-                            accessBusy !== null ||
-                            collectionPermissionsQuery.isPending ||
-                            collectionPermissionsQuery.isError
+                          onClick={() =>
+                            grantAllCollections
+                              ? setAllCollectionsConfirmOpen(true)
+                              : void saveCollectionAccess()
                           }
+                          disabled={!canGrantCollectionAccess}
                           className={`${BTN_PRIMARY} settings-access-submit`}
                         >
                           {accessBusy === "save" ? (
@@ -3787,7 +3803,47 @@ export function SettingsPanel() {
                           {uiText("Grant")}
                         </button>
                       </div>
-                      {(!accessUserId || !accessCollection) && (
+                      <div className="flex flex-wrap gap-x-6 gap-y-3">
+                        <label className="flex items-center gap-2 text-sm">
+                          <Checkbox
+                            ariaLabel={uiText("Select all collections")}
+                            checked={grantAllCollections}
+                            onChange={setGrantAllCollections}
+                            disabled={accessBusy !== null}
+                          />
+                          {uiText("Select all collections")}
+                        </label>
+                        {!grantAllCollections && (
+                          <label className="flex items-center gap-2 text-sm">
+                            <Checkbox
+                              ariaLabel={uiText("Include sub-collections")}
+                              checked={includeDescendants}
+                              onChange={setIncludeDescendantsDraft}
+                              disabled={
+                                accessBusy !== null ||
+                                !accessCollection ||
+                                collectionPermissionsQuery.isPending ||
+                                collectionPermissionsQuery.isError
+                              }
+                            />
+                            {uiText("Include sub-collections")}
+                          </label>
+                        )}
+                      </div>
+                      <ConfirmModal
+                        open={allCollectionsConfirmOpen}
+                        onClose={() => setAllCollectionsConfirmOpen(false)}
+                        onConfirm={() => void saveCollectionAccess()}
+                        title={uiText("Grant access to all collections?")}
+                        description={uiText(
+                          "This applies the selected role to every current top-level collection and its sub-collections. Existing grants on those top-level collections will be updated.",
+                        )}
+                        variant="default"
+                        confirmLabel={uiText("Grant access")}
+                        confirmDisabled={!canGrantCollectionAccess}
+                        busy={accessBusy === "save"}
+                      />
+                      {(!accessUserId || (!grantAllCollections && !accessCollection)) && (
                         <p className="settings-row-hint">
                           {uiText("Choose a user and a collection to grant access.")}
                         </p>
@@ -3798,7 +3854,13 @@ export function SettingsPanel() {
                         aria-label={uiText("Collection access")}
                         className="border-t border-border"
                       >
-                        {!accessCollection ? (
+                        {grantAllCollections ? (
+                          <p className="py-4 text-sm text-muted-foreground">
+                            {uiText(
+                              "All collections includes sub-collections. Select an individual collection to review its grants.",
+                            )}
+                          </p>
+                        ) : !accessCollection ? (
                           <p className="py-4 text-sm text-muted-foreground">
                             {uiText("Select a collection to review grants.")}
                           </p>
@@ -3846,6 +3908,10 @@ export function SettingsPanel() {
                                   <p className="settings-list-meta">
                                     {accessCollection?.model_count ?? 0}
                                     {uiText(" models")}
+                                    {" · "}
+                                    {row.include_descendants
+                                      ? uiText("Includes sub-collections")
+                                      : uiText("This collection only")}
                                   </p>
                                 </div>
                                 <div>
