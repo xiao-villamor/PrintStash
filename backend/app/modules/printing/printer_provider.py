@@ -291,7 +291,6 @@ class MoonrakerProvider(DelegatingProvider):
         "resume": "resume_print",
         "cancel": "cancel_print",
         "delete_file": "delete_gcode_file",
-        "subscribe_status": "subscribe",
     }
 
     def __init__(self, base_url: str, api_key: str | None = None) -> None:

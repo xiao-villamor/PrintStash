@@ -21,6 +21,7 @@ from app.modules.administration import runtime_config
 from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import (
+    ProviderError,
     build_provider_registry,
     get_provider_client,
 )
@@ -275,6 +276,32 @@ class TestCancel:
 
             # Spoolman write-back only fires on COMPLETED — a cancel must not decrement.
             assert state.spools[1]["remaining_weight"] == start_weight
+        finally:
+            running.stop()
+
+
+class TestStatusSubscription:
+    @pytest.mark.asyncio
+    async def test_moonraker_provider_surfaces_a_live_connection_loss(self, db_session):
+        fake, _state = create_app()
+        running = start_server(fake)
+        printer = build_printer(db_session, moonraker_url=running.base_url)
+        provider = get_provider_client(printer, registry=build_provider_registry())
+        subscribed = asyncio.Event()
+
+        async def on_status(_status):
+            subscribed.set()
+
+        async def observe():
+            with pytest.raises(ProviderError, match="moonraker websocket disconnected"):
+                await asyncio.wait_for(provider.subscribe_status(on_status), timeout=8)
+
+        try:
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(observe())
+                await asyncio.wait_for(subscribed.wait(), timeout=5)
+
+                await asyncio.to_thread(running.stop)
         finally:
             running.stop()
 
