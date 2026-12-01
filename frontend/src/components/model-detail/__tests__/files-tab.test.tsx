@@ -276,6 +276,24 @@ describe("FilesTab", () => {
 });
 
 describe("FilesTab recorded identity", () => {
+  it("copies the calculated geometry hash from the file facts", async () => {
+    const user = userEvent.setup();
+    const geometry = "c".repeat(64);
+    renderApp(
+      <FilesTab
+        modelId={1}
+        sourceFiles={[{ ...artifact, geometric_sha256: geometry }]}
+        canEdit={false}
+        onModel={() => {}}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Copy Geometric SHA-256 for bracket.stl" }),
+    );
+    expect(await navigator.clipboard.readText()).toBe(geometry);
+  });
+
   it("copies the full source hash from the file facts", async () => {
     const user = userEvent.setup();
     renderApp(

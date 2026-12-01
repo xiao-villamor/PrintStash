@@ -61,7 +61,7 @@ test.describe("pending imports", () => {
       page.getByText("Captured URL. Review it before importing.", { exact: true }),
     ).toBeHidden();
     await expect(page).toHaveURL(/\/inbox\/41$/);
-    await page.getByRole("link", { name: "Pending", exact: true }).click();
+    await page.getByRole("link", { name: "Back to Pending Imports", exact: true }).click();
 
     const queue = page.getByRole("list", { name: "Captures" });
     await expect(queue.getByRole("heading", { name: "Capture bracket" })).toBeVisible();

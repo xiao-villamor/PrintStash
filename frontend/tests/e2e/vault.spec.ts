@@ -563,7 +563,11 @@ test.describe("vault route on a phone-width viewport", () => {
     await expect(
       page.getByRole("heading", { name: "Library", level: 1, exact: true }),
     ).toBeVisible();
-    await expect(page.getByText(/^\d+ items? shown$/)).toBeVisible();
+    await expect(
+      page
+        .locator(".library-collection-meta")
+        .getByText(/^\d+ (?:models?|items?)$/, { exact: true }),
+    ).toBeVisible();
   });
 
   test("offers exactly one Upload button", async ({ page }) => {

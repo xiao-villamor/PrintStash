@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- Show a new capture in Pending Imports as soon as the server confirms it.
+- Put the calculated geometric SHA-256 in the source file facts.
+- Keep Library filters, sorting, and More on the same row at phone widths.
 - Preserve the Library reading position after removing a favorite from the card menu.
 - Show saved 3MF project settings before the first sliced G-code revision is added.
 - Keep collection search and the collection cover picker working on older SQLite versions.

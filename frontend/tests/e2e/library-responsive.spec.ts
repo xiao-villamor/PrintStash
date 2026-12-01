@@ -149,7 +149,7 @@ test.describe("Library responsive layout", () => {
     await page.goto("/?c=maraio");
     const tags = page.getByRole("button", { name: "Add tag", exact: true });
     const description = page.getByRole("button", {
-      name: "Add a description for this collection",
+      name: "Add a description",
       exact: true,
     });
     await expect(description).toBeVisible();
@@ -158,16 +158,18 @@ test.describe("Library responsive layout", () => {
     const descriptionBox = await description.boundingBox();
     expect(tagsBox).not.toBeNull();
     expect(descriptionBox).not.toBeNull();
-    expect(tagsBox!.y).toBeGreaterThanOrEqual(descriptionBox!.y + descriptionBox!.height);
-    expect(tagsBox!.height).toBe(26);
+    const band = await page.locator(".library-collection-meta").boundingBox();
+    expect(band).not.toBeNull();
+    for (const box of [tagsBox!, descriptionBox!]) {
+      expect(box.y).toBeGreaterThanOrEqual(band!.y);
+      expect(box.y + box.height).toBeLessThanOrEqual(band!.y + band!.height);
+    }
   });
 
   test("keeps description editor actions reachable on a phone", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 900 });
     await page.goto("/?c=maraio");
-    await page
-      .getByRole("button", { name: "Add a description for this collection", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Add a description", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Description", exact: true })).toBeVisible();
 
     const hint = await page
@@ -177,7 +179,7 @@ test.describe("Library responsive layout", () => {
     expect(hint!.x + hint!.width).toBeLessThanOrEqual(320);
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "Add a description for this collection", exact: true }),
+      page.getByRole("button", { name: "Add a description", exact: true }),
     ).toBeVisible();
   });
 
@@ -282,7 +284,9 @@ test.describe("Library responsive layout", () => {
     await page.keyboard.press("Escape");
     await expect(main.getByRole("button", { name: "More", exact: true })).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(main.getByRole("button", { name: "Select", exact: true })).toBeFocused();
+    await expect(
+      main.getByRole("checkbox", { name: "Select Responsive bracket 1", exact: true }),
+    ).toBeFocused();
   });
 
   test("selects directly from a card using the keyboard on a phone", async ({ page }, testInfo) => {

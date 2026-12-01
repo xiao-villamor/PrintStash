@@ -46,21 +46,16 @@ function snapshotOptions(api: Pick<InboxApi, "listPendingImports">, includeCompl
   };
 }
 
-function publishSnapshotRow(client: QueryClient, item: InboxItem) {
+function publishSnapshotRow(client: QueryClient, item: InboxItem, includeNew = false) {
   const version = getSessionVersion();
   for (const [key, rows] of client.getQueriesData<InboxItem[]>({ queryKey: inboxKeys.snapshots })) {
     if (!rows) continue;
     requireSessionVersion(version);
     const includeCompleted = key[2] === true;
-    client.setQueryData(
-      key,
-      rows.flatMap((row) => {
-        if (row.id !== item.id) return [row];
-        if (item.state === "dismissed" || (!includeCompleted && item.state === "completed"))
-          return [];
-        return [item];
-      }),
-    );
+    const visible = item.state !== "dismissed" && (includeCompleted || item.state !== "completed");
+    const existing = rows.some((row) => row.id === item.id);
+    const next = rows.flatMap((row) => (row.id === item.id ? (visible ? [item] : []) : [row]));
+    client.setQueryData(key, includeNew && visible && !existing ? [item, ...next] : next);
   }
 }
 
@@ -127,13 +122,13 @@ export function useInboxCommands(api: InboxApi = inboxApi) {
     if (version === undefined) throw new Error("Inbox mutation session context is required");
     requireSessionVersion(version);
   };
-  const publish = async (item: InboxItem, version: number | undefined) => {
+  const publish = async (item: InboxItem, version: number | undefined, includeNew = false) => {
     assertSession(version);
     await cancel();
     assertSession(version);
     client.setQueryData(inboxKeys.detail(item.id), item);
     assertSession(version);
-    publishSnapshotRow(client, item);
+    publishSnapshotRow(client, item, includeNew);
   };
   const remove = (ids: number[], version: number | undefined) => {
     assertSession(version);
@@ -154,7 +149,7 @@ export function useInboxCommands(api: InboxApi = inboxApi) {
       },
       onMutate: prepare,
       onSuccess: async (item, _, version) => {
-        await publish(item, version);
+        await publish(item, version, true);
         assertSession(version);
         void client.invalidateQueries({ queryKey: inboxKeys.snapshots });
       },

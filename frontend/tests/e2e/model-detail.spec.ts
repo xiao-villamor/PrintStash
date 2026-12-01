@@ -315,26 +315,23 @@ test.describe("model detail route", () => {
     await expect(sidebar).toHaveAttribute("aria-expanded", "false");
     const row = page.getByRole("button", { name: new RegExp(label) });
     await row.click();
-    const revisionHeading = page.getByRole("heading", { name: new RegExp(label) });
-    await expect(revisionHeading).toBeVisible();
-    await expect
-      .poll(() =>
-        revisionHeading.getByText(label, { exact: true }).evaluate((element) => {
-          const panel = element.closest('[role="tabpanel"]')!;
-          return element.getBoundingClientRect().right - panel.getBoundingClientRect().right;
-        }),
-      )
-      .toBeLessThanOrEqual(1);
-    await expect
-      .poll(() =>
-        page.getByRole("list", { name: "Revisions" }).evaluate((list) => {
-          const time = list.querySelector("li:last-child time")!;
-          const range = document.createRange();
-          range.selectNodeContents(time);
-          return range.getClientRects().length;
-        }),
-      )
-      .toBe(1);
+    await expect(page.getByRole("heading", { name: "Rev 2", exact: true })).toBeVisible();
+    const revisionNotes = page.getByText(notes, { exact: true });
+    await expect(revisionNotes).toBeVisible();
+    for (const text of [row.getByText(label, { exact: true }), revisionNotes]) {
+      await expect
+        .poll(() =>
+          text.evaluate((element) => {
+            const panel = element.closest('[role="tabpanel"]')!;
+            return element.getBoundingClientRect().right - panel.getBoundingClientRect().right;
+          }),
+        )
+        .toBeLessThanOrEqual(1);
+    }
+    await expect(row).toHaveAttribute("aria-pressed", "true");
+    const revision = await row.boundingBox();
+    expect(revision).not.toBeNull();
+    expect(revision!.x + revision!.width).toBeLessThanOrEqual(770);
 
     await page.getByRole("button", { name: "Add revision", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Add G-code revision" });
@@ -1058,10 +1055,7 @@ test.describe("model detail route", () => {
         await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
       ).toBe(true);
       const panelBox = await panel.boundingBox();
-      for (const content of [
-        panel.getByRole("status"),
-        ...(await panel.getByRole("button").all()),
-      ]) {
+      for (const content of [cause, ...(await panel.getByRole("button").all())]) {
         const box = await content.boundingBox();
         expect(box).not.toBeNull();
         expect(box!.y).toBeGreaterThanOrEqual(panelBox!.y);
@@ -1206,7 +1200,7 @@ test.describe("model detail route", () => {
       .locator("..");
     await expect(viewingLabel).toBeVisible();
     const modeControls = [
-      page.getByRole("combobox", { name: "Display" }),
+      page.getByRole("combobox", { name: "Screenshot resolution", exact: true }),
       page.getByRole("button", { name: "Zoom in", exact: true }),
       page.getByRole("button", { name: "Zoom out", exact: true }),
       page.getByRole("button", { name: "Isometric", exact: true }),

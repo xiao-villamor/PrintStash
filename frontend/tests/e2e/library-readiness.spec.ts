@@ -8,6 +8,7 @@ import {
   observeInteraction,
   openAvailableLibraryTree,
 } from "../../scripts/library-performance/observer.mjs";
+import { aSearchResult, searchResponse } from "../../src/test-support/search";
 import { aCollectionNode, aModelListItem, aOutlinerModel } from "../../src/test-support/factories";
 
 declare global {
@@ -143,6 +144,20 @@ test.describe("Library readiness", () => {
 
   test("completes the committed mobile search destination", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.route("**/api/v1/search?*", (route) =>
+      route.fulfill({
+        json: searchResponse({
+          items: [
+            aSearchResult({
+              subject_type: "collection",
+              subject_id: 1,
+              name: "maraio",
+              href: "/?c=maraio",
+            }),
+          ],
+        }),
+      }),
+    );
     await page.goto("/?c=maraio");
     await page
       .locator("header")
@@ -153,10 +168,12 @@ test.describe("Library readiness", () => {
     await page.getByRole("dialog", { name: "Library", exact: true }).waitFor({ state: "hidden" });
     await page.keyboard.press("/");
     await page.getByRole("searchbox", { name: "Search library" }).fill("skadis");
-    await expect(page).toHaveURL(/q=skadis/);
-    await page.keyboard.press("Escape");
-    // The compact search owns the full header while focused, as in the reference.
-    await page.getByRole("main").getByRole("heading", { name: "maraio", exact: true }).click();
+    await expect(page).toHaveURL(/\/search\?q=skadis/);
+    await page
+      .getByRole("main")
+      .getByRole("link", { name: /maraio/i })
+      .click();
+    await expect(page).toHaveURL(/c=maraio/);
     await page
       .locator("header")
       .getByRole("button", { name: "Toggle sidebar", exact: true })
@@ -238,9 +255,13 @@ test.describe("Library readiness", () => {
     });
     const catalogs: string[] = [];
     page.on("request", (request) => {
-      const path = new URL(request.url()).pathname;
-      if (["/api/v1/tags", "/api/v1/printers", "/api/v1/models/facets"].includes(path))
-        catalogs.push(path);
+      const url = new URL(request.url());
+      if (["/api/v1/tags", "/api/v1/printers", "/api/v1/models/facets"].includes(url.pathname))
+        catalogs.push(
+          url.pathname === "/api/v1/models/facets" && url.searchParams.has("direct")
+            ? `${url.pathname}?direct=true`
+            : url.pathname,
+        );
     });
     try {
       await page.goto("/?c=maraio", { waitUntil: "domcontentloaded" });
@@ -265,7 +286,14 @@ test.describe("Library readiness", () => {
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Filters", exact: true }).click();
       await expect(page.getByRole("dialog", { name: "Filter Models", exact: true })).toBeVisible();
-      await expect.poll(() => catalogs.length).toBe(3);
+      await expect
+        .poll(() => [...catalogs].sort())
+        .toEqual([
+          "/api/v1/models/facets",
+          "/api/v1/models/facets?direct=true",
+          "/api/v1/printers",
+          "/api/v1/tags",
+        ]);
     } finally {
       rootsGate.resolve();
       await page.evaluate(() => window.releaseReadinessDecode());
@@ -307,9 +335,13 @@ test.describe("Library readiness", () => {
     });
     const catalogs: string[] = [];
     page.on("request", (request) => {
-      const path = new URL(request.url()).pathname;
-      if (["/api/v1/tags", "/api/v1/printers", "/api/v1/models/facets"].includes(path))
-        catalogs.push(path);
+      const url = new URL(request.url());
+      if (["/api/v1/tags", "/api/v1/printers", "/api/v1/models/facets"].includes(url.pathname))
+        catalogs.push(
+          url.pathname === "/api/v1/models/facets" && url.searchParams.has("direct")
+            ? `${url.pathname}?direct=true`
+            : url.pathname,
+        );
     });
     try {
       await page.goto("/?c=maraio", { waitUntil: "domcontentloaded" });
@@ -329,7 +361,14 @@ test.describe("Library readiness", () => {
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Filters", exact: true }).click();
       await expect(page.getByRole("dialog", { name: "Filter Models", exact: true })).toBeVisible();
-      await expect.poll(() => catalogs.length).toBe(3);
+      await expect
+        .poll(() => [...catalogs].sort())
+        .toEqual([
+          "/api/v1/models/facets",
+          "/api/v1/models/facets?direct=true",
+          "/api/v1/printers",
+          "/api/v1/tags",
+        ]);
       expect(await phases(page, "complete")).toEqual([]);
     } finally {
       rootsGate.resolve();
@@ -472,7 +511,9 @@ test.describe("Library readiness", () => {
       .getByRole("button", { name: "Toggle sidebar", exact: true })
       .click();
     await expect(
-      page.locator('[role="dialog"] [role="treeitem"][title="skadis_kitchen-roll_screw"]'),
+      page
+        .getByRole("dialog", { name: "Library", exact: true })
+        .getByRole("treeitem", { name: "skadis_kitchen-roll_screw", exact: true }),
     ).toBeVisible();
     await expect.poll(() => phases(page, "complete")).toHaveLength(1);
     expect(await page.evaluate(() => window.completedDrawer)).toEqual({ left: 0, running: 0 });
@@ -553,6 +594,7 @@ test.describe("Library readiness", () => {
           .getByRole("button", { name: "Toggle sidebar", exact: true })
           .click();
       const tree = page.locator(width === 390 ? '[role="dialog"]' : "aside");
+      if (width === 390) await expect.poll(async () => (await tree.boundingBox())?.x).toBe(0);
       const positions: number[] = [];
       for (const node of nodes) {
         const row = tree.getByRole("treeitem", { name: node.name, exact: true });
@@ -563,14 +605,11 @@ test.describe("Library readiness", () => {
         // Every level must remain visibly nested, including levels beyond two.
         expect(positions[index] - positions[index - 1]).toBeGreaterThanOrEqual(8);
       }
-      const leaf = tree.getByRole("treeitem", { name: "Nested Model", exact: true });
+      const branch = tree.locator(`[data-tree-node="${nodes[7].path}"]`);
+      const leaf = branch.getByRole("treeitem", { name: "Nested Model", exact: true });
       await expect(leaf).toBeVisible();
-      const parentIcon = tree
-        .getByRole("treeitem", { name: "Nested 8", exact: true })
-        .locator("svg");
-      expect(
-        (await leaf.locator("svg").boundingBox())!.x - (await parentIcon.boundingBox())!.x,
-      ).toBeGreaterThanOrEqual(8);
+      await expect(leaf).toHaveAttribute("aria-level", "9");
+      expect((await leaf.boundingBox())!.width).toBeGreaterThan(40);
       const target = page
         .locator(width === 390 ? '[role="dialog"]' : "aside")
         .getByRole("treeitem", { name: "Nested 8", exact: true });

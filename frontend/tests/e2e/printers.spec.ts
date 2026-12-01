@@ -739,7 +739,7 @@ test.describe("printer routes", () => {
     const temperature = card.getByText("218 °C", { exact: true });
     await expect(job).toHaveAttribute("title", currentJob);
     await expect(temperature).toBeVisible();
-    const activity = page.getByRole("region", { name: "Fleet activity", exact: true });
+    const summary = page.getByRole("region", { name: "Fleet summary", exact: true });
     const lastCard = page
       .getByRole("article")
       .filter({ has: page.getByRole("link", { name: "Workshop Bambu", exact: true }) });
@@ -752,14 +752,12 @@ test.describe("printer routes", () => {
         .toBeLessThanOrEqual(1);
       const cardBox = (await card.boundingBox())!;
       const temperatureBox = (await temperature.boundingBox())!;
-      const activityBox = (await activity.boundingBox())!;
+      const summaryBox = (await summary.boundingBox())!;
       const lastCardBox = (await lastCard.boundingBox())!;
       expect(temperatureBox.x + temperatureBox.width).toBeLessThan(cardBox.x + cardBox.width);
       expect(lastCardBox.x + lastCardBox.width).toBeLessThanOrEqual(width);
-      expect(activityBox.x + activityBox.width).toBeLessThanOrEqual(width);
-      if (width < 1920) {
-        expect(activityBox.y).toBeGreaterThan(lastCardBox.y + lastCardBox.height);
-      }
+      expect(summaryBox.x + summaryBox.width).toBeLessThanOrEqual(width);
+      expect(summaryBox.y + summaryBox.height).toBeLessThan(cardBox.y);
     }
   });
 

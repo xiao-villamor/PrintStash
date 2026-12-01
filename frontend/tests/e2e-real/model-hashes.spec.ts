@@ -27,9 +27,13 @@ test.describe("Model file hashes", () => {
     const modelUrl = page.url();
     const id = Number(new URL(modelUrl).pathname.split("/").at(-1));
     try {
-      const hashes = page.getByRole("region", { name: "File hashes", exact: true });
-      await expect(hashes.getByTitle(digest, { exact: true })).toHaveText(digest.slice(0, 7));
-      await hashes.getByTitle(digest, { exact: true }).click();
+      await selectModelDetailTab(page, /^Files/);
+      const hashes = page.getByRole("article", { name: `${name}.stl`, exact: true });
+      const sourceHash = hashes.getByRole("button", { name: "Copy SHA-256", exact: true });
+      await expect(
+        hashes.getByText(`${digest.slice(0, 4)}…${digest.slice(-4)}`, { exact: true }),
+      ).toBeVisible();
+      await sourceHash.click();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(digest);
       await expect(hashes.getByText("Geometric SHA-256", { exact: true })).toHaveCount(0);
       await expect(page.getByRole("region", { name: "AI caption", exact: true })).toHaveCount(0);
@@ -48,15 +52,16 @@ test.describe("Model file hashes", () => {
         expect(geometricSha).toMatch(/^[a-f0-9]{64}$/);
       }).toPass({ timeout: 60_000 });
       await page.goto(modelUrl);
+      await selectModelDetailTab(page, /^Files/);
       await expect(hashes.getByTitle(geometricSha!, { exact: true })).toHaveText(
         geometricSha!.slice(0, 7),
       );
       await hashes.getByTitle(geometricSha!, { exact: true }).click();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(geometricSha);
-      await expect(hashes.getByTitle(digest, { exact: true })).toBeVisible();
+      await expect(sourceHash).toBeVisible();
       await hashes.screenshot({ path: testInfo.outputPath("model-file-hashes.png") });
       await page.setViewportSize({ width: 390, height: 844 });
-      await expect(hashes.getByTitle(digest, { exact: true })).toBeVisible();
+      await expect(sourceHash).toBeVisible();
       expect(await hashes.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
         true,
       );
