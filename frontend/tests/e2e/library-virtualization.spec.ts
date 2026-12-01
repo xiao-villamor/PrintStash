@@ -173,20 +173,27 @@ test.describe("Loaded Library surfaces", () => {
       return node.dataset.libraryKey;
     });
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.locator(`[data-library-key="${anchor}"]`)).toBeInViewport();
-    expect(
-      await page.locator("main").evaluate((main) => main.scrollWidth <= main.clientWidth),
-    ).toBe(true);
-    const overlaps = await page
-      .locator(".library-virtual-row")
-      .evaluateAll((rows) =>
-        rows.some(
-          (row, index) =>
-            index > 0 &&
-            row.getBoundingClientRect().top < rows[index - 1]!.getBoundingClientRect().bottom - 1,
-        ),
-      );
-    expect(overlaps).toBe(false);
+    // Virtual rows are measured on successive animation frames after resizing.
+    await expect
+      .poll(() =>
+        page.getByRole("main").evaluate((main, key) => {
+          const viewport = main.getBoundingClientRect();
+          const card = main
+            .querySelector(`[data-library-key="${CSS.escape(key)}"]`)
+            ?.getBoundingClientRect();
+          const rows = Array.from(main.querySelectorAll(".library-virtual-row"), (row) =>
+            row.getBoundingClientRect(),
+          );
+          return {
+            anchorVisible: !!card && card.bottom > viewport.top && card.top < viewport.bottom,
+            fitsWidth: main.scrollWidth <= main.clientWidth,
+            rowsOverlap: rows.some(
+              (row, index) => index > 0 && row.top < rows[index - 1]!.bottom - 1,
+            ),
+          };
+        }, anchor),
+      )
+      .toEqual({ anchorVisible: true, fitsWidth: true, rowsOverlap: false });
   });
 
   test("keeps focus when 120 native entries become 144 virtual entries", async ({ page }) => {

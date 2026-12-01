@@ -185,7 +185,7 @@ class PassResult:
     completed: int = 0
     skipped: int = 0
     full: bool = False
-    # Discovery ran while an addition was active: look again after a pause.
+    # Discovery needs to look again after a pause.
     paced: bool = False
     # The earliest moment a subject held back by the resubmit cooldown is due.
     cooling_until: datetime | None = None
@@ -733,6 +733,9 @@ def _discover(definition: JobDefinition, *, now: datetime, result: PassResult) -
             fences.acquire(lease.name, holder=lease.holder, reason="priority discovery")
         except fences.FenceHeld:
             result.count(PassNote.CLAIMED_ELSEWHERE)
+            # The other holder discovers its own source. Its release does not
+            # wake this source, whose pending items still need a Job.
+            result.paced = True
             return
     try:
         cooldown = timedelta(seconds=settings.jobs_resubmit_cooldown_seconds)
