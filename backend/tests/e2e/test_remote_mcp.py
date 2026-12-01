@@ -148,6 +148,45 @@ class TestRemoteMcp:
             "create_project",
         }
 
+    async def test_discovery_includes_workflow_instructions(self, remote):
+        response = await call(remote, "server/discover", bearer="read-only")
+
+        assert response.status_code == 200, response.text
+        instructions = response.json()["result"]["instructions"]
+        assert (
+            "https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md"
+            in instructions
+        )
+        assert "preview_batch_change" in instructions
+        assert "apply_batch_change" in instructions
+        assert "check_printstash_update" in instructions
+
+    async def test_legacy_initialize_includes_workflow_guide(self, remote):
+        async with remote() as client:
+            response = await client.post(
+                "/mcp",
+                headers={
+                    "Accept": HEADERS["Accept"],
+                    "Authorization": f"Bearer {client.fixture_tokens['read-only']}",
+                },
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {},
+                        "clientInfo": {"name": "tests", "version": "1"},
+                    },
+                },
+            )
+
+        assert response.status_code == 200, response.text
+        assert (
+            "https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md"
+            in response.json()["result"]["instructions"]
+        )
+
     @pytest.mark.parametrize("bearer", ["revoked", "wrong-audience"])
     async def test_rejects_unusable_tokens(self, remote, bearer):
         response = await call(remote, "server/discover", bearer=bearer)
