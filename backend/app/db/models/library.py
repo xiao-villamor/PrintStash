@@ -481,7 +481,6 @@ class PartOption(SQLModel, table=True):
             Integer,
             ForeignKey("files.id", ondelete="CASCADE"),
             nullable=True,
-            index=True,
         ),
     )
     model_id: Optional[int] = Field(
@@ -490,7 +489,6 @@ class PartOption(SQLModel, table=True):
             Integer,
             ForeignKey("models.id", ondelete="CASCADE"),
             nullable=True,
-            index=True,
         ),
     )
     name: str = Field(max_length=128)
@@ -622,7 +620,7 @@ class MultipartModel(SQLModel, table=True):
         default=1, sa_column=Column(BigInteger, nullable=False, server_default="1")
     )
     name: str = Field(max_length=255, index=True)
-    slug: str = Field(max_length=255, index=True)
+    slug: str = Field(max_length=255)
     description: Optional[str] = Field(default=None, sa_column=Column(Text))
     collection_id: Optional[int] = Field(
         default=None, foreign_key="collections.id", index=True

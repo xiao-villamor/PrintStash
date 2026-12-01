@@ -948,3 +948,33 @@ class TestClaim:
 
         assert first is not None
         assert second is None
+
+
+def test_pending_reads_vector_candidates_in_one_batch(
+    db_session,
+    generation_setup,
+    healthy_embeddings,
+    make_model,
+    make_search_passage,
+    sql_statements,
+):
+    actor, endpoint = generation_setup
+    proposal = generations.prepare(
+        db_session,
+        actor,
+        GenerationProposal(endpoint_id=endpoint.id, index_backend="numpy"),
+    )
+    generation = db_session.get(IndexGeneration, proposal.id)
+    sizes = []
+    counts = []
+    for i in range(8):
+        model = make_model(f"Candidate {i}")
+        make_search_passage(SearchSubject(SubjectType.MODEL, model.id))
+        if i in (0, 7):
+            indexing.pending(db_session, generation)
+            with sql_statements.recording():
+                batch = indexing.pending(db_session, generation)
+            sizes.append(len(batch))
+            counts.append(sql_statements.count)
+    assert sizes[1] > sizes[0] > 0
+    assert counts[1] == counts[0]

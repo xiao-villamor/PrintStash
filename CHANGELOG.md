@@ -8,6 +8,8 @@
 
 ### Performance
 
+- Reduce database work when listing Documents and profile usage, exporting assemblies and provenance, and preparing search index batches.
+
 - Load and restore the library sidebar faster for users with access to shared collections.
 
 ### Added

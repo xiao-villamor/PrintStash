@@ -22,6 +22,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from itertools import batched
 from pathlib import Path
 from time import monotonic
 from typing import Optional
@@ -29,6 +30,7 @@ from typing import Optional
 from croniter import croniter
 from printstash_core.files import slugify
 from sqlalchemy import exists, func, or_, update
+from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
@@ -1417,16 +1419,19 @@ def purge_library_index(session: Session, library_id: int) -> int:
     content_changed(session, "model", affected_models)
     session.commit()
 
-    for model_id in affected_models:
-        remaining = session.exec(
-            select(File).where(File.model_id == model_id, live(File))
-        ).first()
-        if remaining is None:
-            model = session.get(Model, model_id)
-            if model is not None and model.deleted_at is None:
-                model.deleted_at = now
-                model.updated_at = now
-                session.add(model)
+    surviving_file = (
+        select(col(File.id)).where(File.model_id == Model.id, live(File)).exists()
+    )
+    for model_ids in batched(sorted(affected_models), 500, strict=False):
+        empty_models = session.exec(
+            select(Model)
+            .options(lazyload(Model.tags), lazyload(Model.collection_rel))
+            .where(col(Model.id).in_(model_ids), live(Model), ~surviving_file)
+        ).all()
+        for model in empty_models:
+            model.deleted_at = now
+            model.updated_at = now
+            session.add(model)
     content_changed(session, "model", affected_models)
     session.commit()
     return len(files)

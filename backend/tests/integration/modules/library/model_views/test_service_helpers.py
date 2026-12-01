@@ -496,3 +496,53 @@ class TestIsDue:
     def test_not_due_before_next_fire(self) -> None:
         last = datetime(2024, 1, 1, 11, 59, 0, tzinfo=timezone.utc)
         assert is_due("0 0 * * *", last, self.NOW) is False
+
+
+@pytest.mark.parametrize("kind", ["filament", "printer"])
+def test_profile_matching_work_scales_with_distinct_keys(
+    db_session,
+    make_model,
+    make_file,
+    make_filament_profile,
+    make_printer_profile,
+    monkeypatch,
+    kind,
+):
+    profile = (
+        make_filament_profile("PLA")
+        if kind == "filament"
+        else make_printer_profile("MK4")
+    )
+    usage = (
+        models_costing.filament_profile_usage
+        if kind == "filament"
+        else models_costing.printer_profile_usage
+    )
+    normalise = models_costing._normalise_profile_key
+    calls = 0
+
+    def counted(value):
+        nonlocal calls
+        calls += 1
+        return normalise(value)
+
+    monkeypatch.setattr(models_costing, "_normalise_profile_key", counted)
+    model = make_model("Parts")
+    work = []
+    for i in range(40):
+        matched = i % 4 != 0
+        make_file(
+            model,
+            trashed=i % 10 == 0,
+            metadata={
+                "material_type": "pla" if matched else "ABS",
+                "printer_model": "mk4" if matched else "Mini",
+            },
+        )
+        if i in (7, 39):
+            calls = 0
+            assert usage(db_session) == {
+                profile.id: sum(n % 4 != 0 and n % 10 != 0 for n in range(i + 1))
+            }
+            work.append(calls)
+    assert work[0] == work[1]

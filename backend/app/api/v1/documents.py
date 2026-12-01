@@ -23,6 +23,8 @@ from fastapi import (
 from fastapi import (
     File as FileParam,
 )
+from sqlalchemy import func
+from sqlalchemy.orm import defer
 from sqlmodel import Session, col, or_, select
 
 from app.api.artifact_responses import serve_stored_file
@@ -135,6 +137,31 @@ def _item(session: Session, user: User, doc: Document) -> DocumentListItem:
     )
 
 
+def _list_items(session: Session, user: User, stmt, scope) -> list[DocumentListItem]:
+    rows = session.execute(
+        stmt.add_columns(scope, col(Collection.path), col(Collection.deleted_at))
+        .outerjoin(Collection, col(Collection.id) == scope)
+        .options(defer(col(Document.body)))
+    ).all()
+    paths = {
+        cid: path
+        for _, cid, path, deleted_at in rows
+        if cid is not None and path is not None and deleted_at is None
+    }
+    roles = (
+        rbac.effective_roles_for_paths(session, user, paths.items()) if paths else {}
+    )
+    return [
+        _item_for_scope(
+            doc,
+            cid,
+            path,
+            CollectionRole.ADMIN if user.is_superuser else roles.get(cid),
+        )
+        for doc, cid, path, _ in rows
+    ]
+
+
 def _read(session: Session, user: User, doc: Document) -> DocumentRead:
     item = _item(session, user, doc)
     return DocumentRead(**item.model_dump(), body=doc.body)
@@ -232,8 +259,12 @@ def list_documents(
                 rbac.accessible_collection_ids_stmt(session, current_user)
             )
         )
-    docs = session.exec(stmt.offset(offset).limit(limit)).all()
-    return [_item(session, current_user, d) for d in docs]
+    return _list_items(
+        session,
+        current_user,
+        stmt.offset(offset).limit(limit),
+        col(Document.collection_id),
+    )
 
 
 @router.post(
@@ -299,8 +330,15 @@ def list_document_trash(
             ),
         ),
     )
-    documents = session.exec(stmt.order_by(Document.deleted_at.desc())).all()  # type: ignore[union-attr]
-    return [_item(session, current_user, document) for document in documents]
+    stmt = stmt.outerjoin(Model, col(Model.id) == col(Document.model_id)).order_by(
+        col(Document.deleted_at).desc()
+    )
+    return _list_items(
+        session,
+        current_user,
+        stmt,
+        func.coalesce(Model.collection_id, Document.collection_id),
+    )
 
 
 @router.post("/{document_id}/restore", response_model=DocumentRead)

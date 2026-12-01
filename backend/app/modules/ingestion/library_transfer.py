@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import uuid
 import zipfile
+from collections import defaultdict
 from datetime import datetime
 from enum import Enum
 from pathlib import Path, PurePosixPath
@@ -22,7 +23,8 @@ from printstash_core.imports import (
 from printstash_core.mesh.measurements import encode_volume
 from pydantic import BaseModel, ConfigDict, model_validator
 from pydantic import Field as PydanticField
-from sqlmodel import Session, delete, select
+from sqlalchemy.orm import lazyload
+from sqlmodel import Session, col, delete, select
 
 import app.modules.library.model_views.access as models_access
 from app.core.config import settings
@@ -398,6 +400,7 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
     visible_ids = models_access.accessible_live_model_ids_stmt(session, user)
     models = session.exec(
         select(Model)
+        .options(lazyload(Model.tags), lazyload(Model.collection_rel))
         .where(Model.id.in_(visible_ids))  # type: ignore[union-attr]
         .order_by(Model.id.asc())  # type: ignore[attr-defined]
     ).all()
@@ -478,7 +481,12 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
     for file_id, tag_name in session.exec(
         select(FileTagLink.file_id, Tag.name)
         .join(Tag, Tag.id == FileTagLink.tag_id)
-        .where(FileTagLink.file_id.in_([row.id for row in files]), live(Tag))  # type: ignore[union-attr]
+        .where(
+            FileTagLink.file_id.in_(
+                select(File.id).where(col(File.model_id).in_(visible_ids), live(File))
+            ),
+            live(Tag),
+        )  # type: ignore[union-attr]
         .order_by(FileTagLink.file_id.asc(), Tag.name.asc())  # type: ignore[attr-defined]
     ).all():
         if file_id is not None:
@@ -590,25 +598,18 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
             )
         )
     aggregates = session.exec(aggregate_stmt.order_by(MultipartModel.id.asc())).all()  # type: ignore[attr-defined]
-    aggregate_collection_paths = {
-        row.id: row.path
-        for row in session.exec(
-            select(Collection).where(
-                Collection.id.in_(  # type: ignore[union-attr]
-                    [
-                        row.collection_id
-                        for row in aggregates
-                        if row.collection_id is not None
-                    ]
+    aggregate_ids = aggregate_stmt.with_only_columns(col(MultipartModel.id))
+    aggregate_collection_paths = dict(
+        session.exec(
+            select(Collection.id, Collection.path).where(
+                col(Collection.id).in_(
+                    aggregate_stmt.with_only_columns(col(MultipartModel.collection_id))
                 )
             )
         ).all()
-    }
-    aggregate_ids = [
-        int(aggregate.id) for aggregate in aggregates if aggregate.id is not None
-    ]
+    )
     tags_by_aggregate: dict[int, list[str]] = {}
-    if aggregate_ids:
+    if aggregates:
         aggregate_tag_rows = session.exec(
             select(MultipartModelTagLink.multipart_model_id, Tag.name)
             .join(Tag, Tag.id == MultipartModelTagLink.tag_id)
@@ -627,24 +628,32 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
                 MultipartModelStar.multipart_model_id.in_(aggregate_ids),  # type: ignore[union-attr]
             )
         ).all()
-        if aggregate_ids
+        if aggregates
         else []
     )
+    parts_by_aggregate = defaultdict(list)
+    part_scope = select(MultipartPart).where(
+        col(MultipartPart.multipart_model_id).in_(aggregate_ids)
+    )
+    for part in session.exec(part_scope.order_by(col(MultipartPart.sort_order))):
+        parts_by_aggregate[part.multipart_model_id].append(part)
+    choices_by_part = defaultdict(list)
+    for choice in session.exec(
+        select(MultipartModelChoice)
+        .where(
+            col(MultipartModelChoice.multipart_part_id).in_(
+                part_scope.with_only_columns(col(MultipartPart.id))
+            )
+        )
+        .order_by(col(MultipartModelChoice.sort_order))
+    ):
+        choices_by_part[choice.multipart_part_id].append(choice)
     for aggregate in aggregates:
         if aggregate.id is None:
             continue
         portable_parts: list[dict[str, object]] = []
-        parts = session.exec(
-            select(MultipartPart)
-            .where(MultipartPart.multipart_model_id == aggregate.id)
-            .order_by(MultipartPart.sort_order.asc())  # type: ignore[attr-defined]
-        ).all()
-        for part in parts:
-            choices = session.exec(
-                select(MultipartModelChoice)
-                .where(MultipartModelChoice.multipart_part_id == part.id)
-                .order_by(MultipartModelChoice.sort_order.asc())  # type: ignore[attr-defined]
-            ).all()
+        for part in parts_by_aggregate[aggregate.id]:
+            choices = choices_by_part[part.id]
             portable_choices: list[dict[str, object]] = []
             for choice in choices:
                 if choice.model_id not in visible_model_ids:
@@ -706,31 +715,63 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
     manifest_bytes = json.dumps(manifest, indent=2).encode("utf-8")
     provenance_models: list[dict[str, object]] = []
     cover_entries: list[tuple[ModelSourceCover, str]] = []
-    for model in models:
-        sources = session.exec(
-            select(ModelProvenanceSource).where(
-                ModelProvenanceSource.model_id == model.id
+    sources_by_model = defaultdict(list)
+    source_scope = select(ModelProvenanceSource).where(
+        col(ModelProvenanceSource.model_id).in_(visible_ids)
+    )
+    for source in session.exec(source_scope):
+        sources_by_model[source.model_id].append(source)
+    source_ids = source_scope.with_only_columns(col(ModelProvenanceSource.id))
+    fields_by_source = defaultdict(list)
+    links_by_source = defaultdict(list)
+    covers_by_source = defaultdict(list)
+    latest_by_source = {}
+    if sources_by_model:
+        for field in session.exec(
+            select(ModelProvenanceField).where(
+                col(ModelProvenanceField.provenance_source_id).in_(source_ids)
             )
-        ).all()
+        ):
+            fields_by_source[field.provenance_source_id].append(field)
+        for link in session.exec(
+            select(ArtifactProvenanceLink)
+            .where(col(ArtifactProvenanceLink.provenance_source_id).in_(source_ids))
+            .order_by(col(ArtifactProvenanceLink.file_id))
+        ):
+            links_by_source[link.provenance_source_id].append(link)
+        for cover in session.exec(
+            select(ModelSourceCover)
+            .where(col(ModelSourceCover.provenance_source_id).in_(source_ids))
+            .order_by(col(ModelSourceCover.position))
+        ):
+            covers_by_source[cover.provenance_source_id].append(cover)
+        newest_capture = (
+            select(col(ProvenanceCapture.id))
+            .where(ProvenanceCapture.provenance_source_id == ModelProvenanceSource.id)
+            .order_by(col(ProvenanceCapture.captured_at).desc())
+            .limit(1)
+            .correlate(ModelProvenanceSource)
+            .scalar_subquery()
+        )
+        for capture in session.exec(
+            select(ProvenanceCapture).where(
+                col(ProvenanceCapture.id).in_(
+                    source_scope.with_only_columns(
+                        newest_capture, maintain_column_froms=True
+                    )
+                )
+            )
+        ):
+            latest_by_source[capture.provenance_source_id] = capture
+    for model in models:
+        sources = sources_by_model.get(model.id)
         if not sources:
             continue
         portable_sources: list[dict[str, object]] = []
         for source in sources:
-            fields = session.exec(
-                select(ModelProvenanceField).where(
-                    ModelProvenanceField.provenance_source_id == source.id
-                )
-            ).all()
-            latest = session.exec(
-                select(ProvenanceCapture)
-                .where(ProvenanceCapture.provenance_source_id == source.id)
-                .order_by(ProvenanceCapture.captured_at.desc())  # type: ignore[attr-defined]
-            ).first()
-            links = session.exec(
-                select(ArtifactProvenanceLink)
-                .where(ArtifactProvenanceLink.provenance_source_id == source.id)
-                .order_by(ArtifactProvenanceLink.file_id.asc())  # type: ignore[attr-defined]
-            ).all()
+            fields = fields_by_source[source.id]
+            latest = latest_by_source.get(source.id)
+            links = links_by_source[source.id]
             # A source without a capture or an Artifact link has no portable
             # Artifact provenance to restore. Never invent an adapter version
             # for older hand-created source rows.
@@ -796,12 +837,7 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
                 for link in links
             ):
                 raise ValueError("portable_provenance_invalid")
-            images = session.exec(
-                select(ModelSourceCover)
-                .where(ModelSourceCover.provenance_source_id == source.id)
-                .order_by(ModelSourceCover.position)
-            ).all()
-            for cover in images:
+            for cover in covers_by_source[source.id]:
                 if cover.size_bytes < 0 or cover.size_bytes > _MAX_COVER_BYTES:
                     raise ValueError("archive_blob_hash_mismatch")
                 cover_entry = f"covers/{model.id}-{source.id}{'-' + str(cover.position) if cover.position else ''}.webp"

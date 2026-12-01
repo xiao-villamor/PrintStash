@@ -39,6 +39,7 @@ public roadmap and changelog.
 | Any code change (types, errors, fallbacks) | [references/code-principles.md](references/code-principles.md) — invalid states unrepresentable, no free strings, no magic fallbacks |
 | Backend, config | [references/backend.md](references/backend.md) |
 | Background work: Job definitions, sources, lanes, derivative kinds, recipe bumps | [references/background-work.md](references/background-work.md) |
+| Feature access patterns, new filters, database-backed jobs or scale regressions | [Database performance and scale tests](references/database-performance.md) |
 | Schema change, migration, soft-delete query | [references/database.md](references/database.md) — autogenerate only; SQLite constraint work needs `op.batch_alter_table` |
 | Write, change, or audit tests (any layer) | [references/testing.md](references/testing.md) — coverage matrix mandatory; then its per-runtime reference |
 | Run the suites, chase a failure, move a coverage floor | [references/running-tests.md](references/running-tests.md) |

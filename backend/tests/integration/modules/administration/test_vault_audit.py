@@ -2046,3 +2046,29 @@ class TestOwnershipSnapshot:
         assert matching[0].key == get_backend().collection_image_key(
             owner.id, "mine.png"
         )
+
+
+def test_database_audit_batches_artifact_reads(
+    db_session, make_model, make_file, sql_statements
+):
+    run = _make_run(db_session, build_user(db_session, superuser=True))
+    counts = []
+    for i in range(12):
+        model = make_model(f"Assembly {i}")
+        file = make_file(model, external=True, metadata={} if i % 2 else None)
+        make_file(model, trashed=True)
+        if i % 3 == 0:
+            model.thumbnail_file_id = file.id
+            db_session.commit()
+        if i in (0, 11):
+            with sql_statements.recording():
+                vault_audit._check_database(db_session, run)
+            # Cancellation and restore fences still run for each model.
+            reads = [
+                s
+                for s in sql_statements.statements
+                if s.sql.startswith("SELECT")
+                and ("FROM files" in s.sql or "FROM metadata" in s.sql)
+            ]
+            counts.append(len(reads))
+    assert counts[0] == counts[1] > 0

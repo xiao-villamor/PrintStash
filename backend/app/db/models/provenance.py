@@ -133,6 +133,9 @@ class ProvenanceCapture(SQLModel, table=True):
 
     __tablename__ = "provenance_captures"
     __table_args__ = (
+        Index(
+            "ix_provenance_capture_source_time", "provenance_source_id", "captured_at"
+        ),
         UniqueConstraint(
             "provenance_source_id",
             "snapshot_sha256",
@@ -146,7 +149,6 @@ class ProvenanceCapture(SQLModel, table=True):
             Integer,
             ForeignKey("model_provenance_sources.id", ondelete="CASCADE"),
             nullable=False,
-            index=True,
         )
     )
     inbox_item_id: Optional[int] = Field(

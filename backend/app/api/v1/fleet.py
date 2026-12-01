@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from itertools import batched
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from app.bootstrap.dependencies import get_hub
 from app.core.security import (
@@ -15,6 +16,7 @@ from app.core.security import (
 from app.db.models import (
     CollectionRole,
     File,
+    FileType,
     Model,
     Printer,
     PrinterRole,
@@ -54,13 +56,17 @@ router = APIRouter(prefix="/fleet", tags=["fleet"])
 
 def _print_job_read(session: Session, job: PrintJob) -> PrintJobRead:
     artifact = session.get(File, job.file_id)
+    return _job_item(job, artifact.file_type if artifact is not None else None)
+
+
+def _job_item(job: PrintJob, file_type: FileType | None) -> PrintJobRead:
     return PrintJobRead(
         **job.model_dump(
             exclude={"artifact_capture_error_code", "artifact_capture_error_message"}
         ),
         **reproducibility_payload(
             job,
-            file_type=artifact.file_type if artifact is not None else None,
+            file_type=file_type,
             download_url=(
                 f"/api/v1/files/{job.file_id}/download"
                 if job.source != "external"
@@ -134,7 +140,14 @@ def get_queue(
         visible_printer_ids=visible_ids,
         include_unassigned_queue=current_user.is_superuser,
     )
-    return [_print_job_read(session, job) for job in rows]
+    types = {}
+    for ids in batched({job.file_id for job in rows}, 500, strict=False):
+        types.update(
+            session.exec(
+                select(col(File.id), col(File.file_type)).where(col(File.id).in_(ids))
+            ).all()
+        )
+    return [_job_item(job, types.get(job.file_id)) for job in rows]
 
 
 @router.post(
@@ -249,7 +262,10 @@ async def create_batch(
     wake_dispatch()
     return PrintBatchRead(
         **batch.model_dump(),
-        jobs=[_print_job_read(session, job) for job in jobs],
+        jobs=[
+            _job_item(job, artifact.file_type if artifact is not None else None)
+            for job in jobs
+        ],
     )
 
 

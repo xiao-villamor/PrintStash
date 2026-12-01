@@ -3273,3 +3273,73 @@ class TestPortableGalleryRoundTrip:
                 ] == expected[1:]
         finally:
             archive.unlink(missing_ok=True)
+
+
+def test_archive_reads_related_rows_in_sets(
+    db_session,
+    tmp_path,
+    make_user,
+    make_model,
+    make_collection,
+    make_provenance_source,
+    make_multipart_model,
+    make_multipart_part,
+    sql_statements,
+):
+    use_local_storage(tmp_path)
+    viewer = make_user()
+    shared = make_collection("Shared")
+    grant_collection_role(db_session, viewer, shared)
+    private = make_collection("Private")
+    counts = []
+    for i in range(10):
+        owner = private if i % 4 == 3 else shared
+        model = make_model(f"Part {i}", collection=owner)
+        make_provenance_source(model, source_item_id=str(i))
+        assembly = make_multipart_model(f"Assembly {i}", collection=owner)
+        for j in range(1 + i % 3):
+            make_multipart_part(assembly, f"Part {j}", sort_order=j)
+        if i in (0, 9):
+            with sql_statements.recording():
+                archive_path = library_transfer.create_archive(db_session, viewer)
+            counts.append((sql_statements.count, sql_statements.max_bound_parameters))
+            try:
+                with zipfile.ZipFile(archive_path) as archive:
+                    manifest = json.loads(archive.read("manifest.json"))
+                assert [row["name"] for row in manifest["multipart_models"]] == [
+                    f"Assembly {n}" for n in range(i + 1) if n % 4 != 3
+                ]
+            finally:
+                archive_path.unlink()
+    assert counts[0] == counts[1]
+
+
+def test_archive_latest_snapshot_cost_is_bounded_by_source_count(
+    db_session,
+    tmp_path,
+    auth_headers,
+    make_capture,
+    make_provenance_source,
+    make_artifact_link,
+):
+    from tests.fakes.sqlite_work import sqlite_work
+
+    user, model, file = _seed(db_session, tmp_path)
+    source = make_provenance_source(model)
+    make_artifact_link(file, source)
+    instructions = []
+    for i in range(256):
+        capture = make_capture(source, snapshot={"version": i})
+        if i not in (7, 255):
+            continue
+        with sqlite_work(db_session) as work:
+            archive = library_transfer.create_archive(db_session, user)
+        instructions.append(work.instructions)
+        try:
+            with zipfile.ZipFile(archive) as zipped:
+                sidecar = json.loads(zipped.read("provenance.json"))
+            latest = sidecar["models"][0]["sources"][0]["latest_capture"]
+            assert latest["snapshot_sha256"] == capture.snapshot_sha256
+        finally:
+            archive.unlink()
+    assert instructions[1] <= instructions[0] + 1000

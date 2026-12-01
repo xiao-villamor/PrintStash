@@ -129,9 +129,7 @@ class ExternalLibraryCheckpoint(SQLModel, table=True):
     )
 
     id: Optional[int] = Field(default=None, primary_key=True)
-    library_id: int = Field(
-        foreign_key="external_libraries.id", index=True, ondelete="CASCADE"
-    )
+    library_id: int = Field(foreign_key="external_libraries.id", ondelete="CASCADE")
     epoch: str = Field(max_length=64, index=True)
     cursor: Optional[str] = Field(default=None, max_length=2048)
     complete: bool = Field(default=False, index=True)

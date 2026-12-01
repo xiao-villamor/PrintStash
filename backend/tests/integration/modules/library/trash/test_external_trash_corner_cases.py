@@ -284,3 +284,32 @@ class TestPurgeLibraryIndex:
         # The external link is trashed (the NAS bytes themselves are untouched).
         assert db_session.get(File, ext_file.id).deleted_at is not None
         assert Path(ext_file.path).exists()
+
+
+def test_detaching_library_checks_surviving_artifacts_in_batches(
+    tmp_path, db_session, make_external_library, make_model, make_file, sql_statements
+):
+    counts = []
+    for size in (2, 20):
+        library = make_external_library(tmp_path / str(size))
+        expected = {}
+        for i in range(size):
+            model = make_model()
+            make_file(model, external=True, external_library_id=library.id)
+            if i % 2:
+                make_file(model)
+            expected[model.id] = i % 2 == 0
+        with sql_statements.recording():
+            assert external_library.purge_library_index(db_session, library.id) == size
+        counts.append(
+            sum(
+                s.sql.startswith("SELECT")
+                and ("FROM files" in s.sql or "FROM models" in s.sql)
+                for s in sql_statements.statements
+            )
+        )
+        db_session.expire_all()
+        assert {
+            k: db_session.get(Model, k).deleted_at is not None for k in expected
+        } == expected
+    assert counts[0] == counts[1]
