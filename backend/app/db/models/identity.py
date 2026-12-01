@@ -12,6 +12,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    true,
 )
 from sqlalchemy.orm import Mapped, column_property
 from sqlmodel import Field, select
@@ -39,6 +40,9 @@ class CollectionPermission(SQLModel, table=True):
     user_id: int = Field(foreign_key="users.id", index=True)
     collection_id: int = Field(foreign_key="collections.id", index=True)
     role: CollectionRole = Field(index=True)
+    include_descendants: bool = Field(
+        default=True, sa_column=Column(Boolean, nullable=False, server_default=true())
+    )
 
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)

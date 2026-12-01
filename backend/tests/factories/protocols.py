@@ -175,6 +175,8 @@ class GrantRole(Protocol):
         user: User,
         collection: Collection,
         role: CollectionRole = ...,
+        *,
+        include_descendants: bool = ...,
     ) -> CollectionPermission: ...
 
 

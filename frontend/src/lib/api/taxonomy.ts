@@ -152,6 +152,14 @@ export function updateCollectionPermission(
   );
 }
 
+export function grantAllCollectionPermissions(userId: number, role: CollectionRole): Promise<void> {
+  return requestApi<void>(`/api/v1/collections/permissions/all/${userId}`, {
+    method: "PUT",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ role }),
+  });
+}
+
 export function deleteCollectionPermission(collectionId: number, userId: number): Promise<void> {
   return requestApi<void>(`/api/v1/collections/${collectionId}/permissions/${userId}`, {
     method: "DELETE",
