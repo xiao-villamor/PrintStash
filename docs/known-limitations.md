@@ -62,7 +62,8 @@ available builds. Anything marked beta here remains beta.
   capability gating, and independent confirmation of the remote file. Active
   print controls and reconnect-while-paused remain untested because that
   printer had a separate filament-runout hardware fault; the CC2 upload path
-  is unconfirmed entirely.
+  is exercised against a native-protocol emulator and still needs a physical
+  printer result.
 
 ## Deployment
 
