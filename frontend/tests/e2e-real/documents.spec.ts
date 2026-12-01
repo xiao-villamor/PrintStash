@@ -27,11 +27,14 @@ async function openDocsTab(page: Page, col: string): Promise<void> {
 }
 
 // A fully-valid single-page PDF (correct xref offsets) so pdf.js loads it cleanly.
-function minimalPdf(): Buffer {
+function minimalPdf(height = 300): Buffer {
+  const content = "BT /F1 14 Tf 24 48 Td (Assembly checklist) Tj ET\n";
   const objs = [
     "<</Type/Catalog/Pages 2 0 R>>",
     "<</Type/Pages/Kids[3 0 R]/Count 1>>",
-    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>",
+    `<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 ${height}]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>`,
+    "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    `<</Length ${content.length}>>\nstream\n${content}endstream`,
   ];
   let body = "%PDF-1.4\n";
   const offsets: number[] = [];
@@ -53,12 +56,12 @@ test.describe("documents", () => {
     const col = `e2e-docs-${Date.now()}`;
     await makeCollection(page, col);
     await openDocsTab(page, col);
+    await collapseNavigationSidebar(page);
 
-    // New markdown doc → editor (the name input is the lg/semibold header field;
-    // the top-bar search is also an <input>, so scope by class).
+    // New markdown doc opens the editor.
     await page.getByRole("button", { name: "New document" }).click();
     await expect(page).toHaveURL(/\/documents\/new/);
-    await page.locator("input.font-semibold").fill("Assembly guide");
+    await page.getByRole("textbox", { name: "Document name" }).fill("Assembly guide");
     // The table is the reason this body is not just a heading: GFM tables are an
     // extension, so a renderer without it shows the pipes as literal text and a
     // build guide's parts list becomes unreadable.
@@ -72,7 +75,11 @@ test.describe("documents", () => {
     // Saved → real row; the app keeps you in the editor. Switch to Preview to see
     // the rendered markdown.
     await expect(page).toHaveURL(/\/documents\/\d+$/);
-    await page.getByRole("button", { name: "Preview" }).click();
+    await page.getByRole("tab", { name: "Edit" }).press("ArrowRight");
+    await expect(page.getByRole("tab", { name: "Preview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await expect(page.getByRole("heading", { name: "Step one" })).toBeVisible();
     await expect(page.getByText("Glue part A to part B.")).toBeVisible();
     await expect(page.getByRole("table")).toBeVisible();
@@ -82,7 +89,7 @@ test.describe("documents", () => {
     await expect(page.getByRole("cell", { name: "PLA" })).toBeVisible();
 
     // Edit an existing doc → Save returns to preview automatically.
-    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("tab", { name: "Edit" }).click();
     await page.getByPlaceholder(/Write markdown/).fill("# Step one\n\nUse the M3 bolts.");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Markdown source" })).toBeHidden();
@@ -159,6 +166,8 @@ test.describe("binary collection files", () => {
 
 test.describe("Model attachments", () => {
   test("attaches guides to one Model", async ({ page }, info) => {
+    await page.setViewportSize({ width: 2560, height: 1440 });
+    await page.emulateMedia({ colorScheme: "dark" });
     const name = "Assembly bracket";
     const seeded = await page.request.post("/api/v1/ingest/model", {
       multipart: {
@@ -208,7 +217,9 @@ test.describe("Model attachments", () => {
     await expect(addAttachment).toBeFocused();
     const modelUrl = page.url();
 
-    const videoBytes = Buffer.from([0, 0, 0, 24, 102, 116, 121, 112]);
+    const videoBytes = await readFile(
+      new URL("./fixtures/attachment-preview.mp4", import.meta.url),
+    );
     const photo = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aEioAAAAASUVORK5CYII=",
       "base64",
@@ -224,7 +235,7 @@ test.describe("Model attachments", () => {
         );
         return transfer;
       },
-      { pdf: Array.from(minimalPdf()), image: Array.from(photo) },
+      { pdf: Array.from(minimalPdf(480)), image: Array.from(photo) },
     );
     await dropzone.dispatchEvent("dragenter", { dataTransfer: files });
     await expect(pane.getByText("Drop files to attach", { exact: true })).toBeVisible();
@@ -249,10 +260,36 @@ test.describe("Model attachments", () => {
     await page.reload();
     await expect(pane.getByRole("link", { name: /assembly/ })).toBeVisible();
     await page.screenshot({ path: info.outputPath("model-files-populated.png") });
-    await pane.getByRole("link", { name: /assembly/ }).click();
+    const pdfAttachment = pane.getByRole("link", { name: /assembly/ });
+    await pdfAttachment.click();
     await expect(page.getByText("1 / 1")).toBeVisible({ timeout: 30_000 });
     const reader = page.getByRole("dialog", { name: "Attachments" });
     await expect(page).toHaveURL(modelUrl);
+    await expect.poll(async () => (await reader.boundingBox())?.width).toBeGreaterThan(1500);
+    await expect.poll(async () => (await reader.boundingBox())?.height).toBeGreaterThan(1200);
+    const pdf = reader.getByRole("region", { name: "PDF preview" });
+    const pdfCanvas = pdf.locator("canvas");
+    await expect(pdfCanvas).toBeInViewport({ ratio: 0.99 });
+    await expect(pdf.getByText("Assembly checklist")).toBeInViewport();
+    const fitWidth = (await pdfCanvas.boundingBox())!.width;
+    await reader.getByRole("combobox", { name: "PDF page fit" }).selectOption("width");
+    await expect.poll(async () => (await pdfCanvas.boundingBox())?.width).toBeGreaterThan(fitWidth);
+    await reader.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await expect
+      .poll(() => pdf.evaluate((element) => element.scrollWidth > element.clientWidth))
+      .toBe(true);
+    await expect
+      .poll(() =>
+        pdfCanvas.evaluate(
+          (canvas) =>
+            canvas.getBoundingClientRect().left -
+            canvas.closest('[role="region"]')!.getBoundingClientRect().left,
+        ),
+      )
+      .toBeGreaterThanOrEqual(0);
+    await reader.getByRole("combobox", { name: "PDF page fit" }).selectOption("page");
+    await expect(pdfCanvas).toBeInViewport({ ratio: 0.99 });
+    await reader.screenshot({ path: info.outputPath("attachment-pdf.png") });
     await reader
       .getByRole("combobox", { name: "Select attachment" })
       .selectOption({ label: "reference" });
@@ -262,15 +299,30 @@ test.describe("Model attachments", () => {
     await reader
       .getByRole("combobox", { name: "Select attachment" })
       .selectOption({ label: "build" });
-    await expect(page.getByText("build.mp4 — use Download to open it.")).toBeVisible();
+    const video = reader.locator("video");
+    await expect(video).toBeVisible();
+    await expect(video).toHaveJSProperty("controls", true);
+    await expect
+      .poll(() => video.evaluate((element: HTMLVideoElement) => element.videoWidth))
+      .toBe(128);
+    await expect(video).toHaveJSProperty("paused", true);
+    await reader.getByRole("button", { name: "Download", exact: true }).press("Tab");
+    await expect(video).toBeFocused();
+    await video.press("Space");
+    await expect
+      .poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime))
+      .toBeGreaterThan(0);
+    await video.evaluate((element: HTMLVideoElement) => element.pause());
+    await reader.screenshot({ path: info.outputPath("attachment-video.png") });
     const downloading = page.waitForEvent("download");
     await reader.getByRole("button", { name: "Download", exact: true }).click();
     const download = await downloading;
     expect(download.suggestedFilename()).toBe("build.mp4");
     expect(await readFile(await download.path())).toEqual(videoBytes);
 
-    await reader.getByRole("button", { name: "Close", exact: true }).click();
+    await page.keyboard.press("Escape");
     await expect(reader).toBeHidden();
+    await expect(pdfAttachment).toBeFocused();
     await pane.getByRole("button", { name: "Delete build", exact: true }).click();
     const confirmation = page.getByRole("dialog", { name: "Delete document?" });
     await expect(confirmation.getByText(/"build" will be moved to trash/)).toBeVisible();
@@ -325,7 +377,6 @@ test.describe("Model attachments", () => {
     await expect(reader.getByRole("heading", { name: "Revised parts" })).toBeVisible();
     await reader.getByRole("button", { name: "Close", exact: true }).click();
 
-    await page.emulateMedia({ colorScheme: "dark" });
     const resize = page.getByRole("separator", { name: "Resize details panel" });
     await resize.press("Home");
     await expect(resize).toHaveAttribute("aria-valuenow", "400");
@@ -419,8 +470,8 @@ test.describe("conditional Document edits", () => {
     try {
       await page.goto(`/documents/${id}`);
       await other.goto(`/documents/${id}`);
-      await page.getByRole("button", { name: "Edit", exact: true }).click();
-      await other.getByRole("button", { name: "Edit", exact: true }).click();
+      await page.getByRole("tab", { name: "Edit", exact: true }).click();
+      await other.getByRole("tab", { name: "Edit", exact: true }).click();
       await page.getByPlaceholder(/Write markdown/).fill("First writer notes");
       await other.getByPlaceholder(/Write markdown/).fill("Retained local draft");
       await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -460,7 +511,7 @@ test.describe("conditional Document edits", () => {
     let writes = 0;
     try {
       await page.goto(`/documents/${id}`);
-      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await page.getByRole("tab", { name: "Edit", exact: true }).click();
       await page.getByPlaceholder(/Write markdown/).fill("Committed without acknowledgement");
       await page.route(`**/api/v1/documents/${id}`, async (route) => {
         if (route.request().method() !== "PUT") {
@@ -516,7 +567,7 @@ test.describe("conditional Document edits", () => {
     const member = await authedContext(browser, await authBundleFor(username, "userpass123"));
     try {
       await member.page.goto(`/documents/${id}`);
-      await member.page.getByRole("button", { name: "Edit", exact: true }).click();
+      await member.page.getByRole("tab", { name: "Edit", exact: true }).click();
       await member.page.getByPlaceholder(/Write markdown/).fill("My private draft");
       expect(
         (

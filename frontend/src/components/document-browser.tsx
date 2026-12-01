@@ -19,6 +19,7 @@ import { MODEL_DOCUMENT_PAGE_SIZE } from "@/lib/api/documents";
 import { useDocuments, useDocumentMutations } from "@/lib/queries/documents";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { inputClasses } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { userMessage } from "@/lib/errors";
 import { useRouter } from "@/lib/navigation";
@@ -497,12 +498,12 @@ export function DocumentBrowser({
           title={uiText("Attachments")}
           open={readerOpen}
           onClose={() => setReaderOpen(false)}
-          className="h-[min(82dvh,52rem)] max-w-5xl"
+          className="h-[92dvh] max-w-448"
           bodyClassName="flex flex-1 flex-col overflow-hidden p-0"
           headerExtra={
             <select
               aria-label={uiText("Select attachment")}
-              className={`${inputClasses} h-8 w-48 max-w-[45%]`}
+              className={cn(inputClasses, "h-8 w-80 max-w-[50%]")}
               value={activeDocumentId ?? ""}
               onChange={(event) => setActiveDocumentId(Number(event.target.value))}
             >

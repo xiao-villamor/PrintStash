@@ -17,7 +17,7 @@ import {
   useState,
 } from "react";
 import { useParams } from "@tanstack/react-router";
-import { ArrowLeft, Download, Eye, FileText, Loader2, Pencil } from "lucide-react";
+import { ArrowLeft, Download, Eye, FileText, Loader2 } from "lucide-react";
 
 import { printMarkdown } from "@/lib/print-markdown";
 import { MarkdownView } from "@/components/markdown-view";
@@ -28,6 +28,8 @@ import { Link } from "@/lib/link";
 import { toast } from "@/lib/toast";
 import { useDocument, useDocumentMutations } from "@/lib/queries/documents";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { TabBar } from "@/components/ui/tabs";
 import { PageFailure } from "@/components/page-failure";
 import { getSessionVersion } from "@/lib/session-transport";
 import { ApiError, parseApiError, userMessage } from "@/lib/errors";
@@ -56,9 +58,23 @@ type SaveRecovery =
 type BinaryPreview = {
   documentId: number;
   kind: DocumentRead["kind"];
-  blob: Blob;
-  imageUrl: string | null;
-};
+} & ({ state: "pdf"; blob: Blob } | { state: "media"; url: string } | { state: "failed" });
+
+function videoMediaType(filename: string | null | undefined): string | null {
+  switch (filename?.match(/\.([^.]+)$/)?.[1]?.toLowerCase()) {
+    case "mp4":
+    case "m4v":
+      return "video/mp4";
+    case "webm":
+      return "video/webm";
+    case "mov":
+      return "video/quicktime";
+    case "ogv":
+      return "video/ogg";
+    default:
+      return null;
+  }
+}
 
 function canEditDoc(doc: DocumentRead | NewDocument | null, isSuper: boolean): boolean {
   if (isSuper) return true;
@@ -122,6 +138,7 @@ export default function DocumentDetailPage({
   const [savingKey, setSavingKey] = useState<number | null>(null);
   const [uploadingKey, setUploadingKey] = useState<number | null>(null);
   const [binaryPreview, setBinaryPreview] = useState<BinaryPreview | null>(null);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const printableRef = useRef<HTMLDivElement>(null);
   const [printing, setPrinting] = useState(false);
@@ -184,42 +201,47 @@ export default function DocumentDetailPage({
   }
 
   const isImage = !!doc?.filename && /\.(png|jpe?g|gif|webp)$/i.test(doc.filename);
+  const videoType = doc?.kind === "other" ? videoMediaType(doc.filename) : null;
 
   const previewDocumentId = doc?.id;
   const previewDocumentKind = doc?.kind;
 
-  // Fetch protected previews as blobs because an ordinary image/iframe URL
-  // cannot carry the API authorization header.
+  // Use the same authenticated download for protected previews regardless of
+  // storage provider or whether this session uses a bearer token.
   useEffect(() => {
     if (
       accessDenied ||
       previewDocumentId === undefined ||
       previewDocumentKind === undefined ||
-      (previewDocumentKind !== "pdf" && !isImage)
+      (previewDocumentKind !== "pdf" && !isImage && !videoType)
     )
       return;
     const controller = new AbortController();
     let alive = true;
     let url: string | null = null;
+    const identity = { documentId: previewDocumentId, kind: previewDocumentKind };
     getAuthenticatedBlob(`/api/v1/documents/${previewDocumentId}/file`, controller.signal)
       .then((blob) => {
         if (!alive) return;
-        if (isImage) url = URL.createObjectURL(blob);
-        setBinaryPreview({
-          documentId: previewDocumentId,
-          kind: previewDocumentKind,
-          blob,
-          imageUrl: url,
-        });
+        if (previewDocumentKind === "pdf") {
+          setBinaryPreview({ ...identity, state: "pdf", blob });
+        } else {
+          // Documents stored as "other" are served as octet-stream. Only label
+          // recognized video extensions for the native media decoder.
+          url = URL.createObjectURL(videoType ? blob.slice(0, blob.size, videoType) : blob);
+          setBinaryPreview({ ...identity, state: "media", url });
+        }
       })
-      .catch(() => alive && toast.error(uiText("Could not load PDF")));
+      .catch(() => {
+        if (alive && !controller.signal.aborted) setBinaryPreview({ ...identity, state: "failed" });
+      });
     return () => {
       alive = false;
       controller.abort();
       if (url) URL.revokeObjectURL(url);
       setBinaryPreview((current) => (current?.documentId === previewDocumentId ? null : current));
     };
-  }, [previewDocumentId, previewDocumentKind, isImage, accessDenied]);
+  }, [previewDocumentId, previewDocumentKind, isImage, videoType, accessDenied, previewAttempt]);
 
   function insertAtCursor(text: string) {
     const el = textareaRef.current;
@@ -401,6 +423,7 @@ export default function DocumentDetailPage({
 
   const isMarkdown = doc.kind === "markdown";
   const editing = isMarkdown && mode === "edit";
+  const hasMediaPreview = doc.kind === "pdf" || isImage || videoType !== null;
   const unsaved =
     isNew ||
     (liveDraft !== null &&
@@ -464,7 +487,7 @@ export default function DocumentDetailPage({
         className={
           embedded
             ? "flex min-h-0 flex-1 flex-col overflow-hidden bg-card"
-            : `mx-4 mb-4 mt-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card sm:mx-6 md:mt-6 ${editing ? "2xl:mx-auto 2xl:w-[calc(100%-3rem)] 2xl:max-w-[96rem]" : "lg:mx-auto lg:w-[calc(100%-3rem)] lg:max-w-5xl"}`
+            : `mx-4 my-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card sm:mx-6 lg:mx-auto lg:w-[calc(100%-3rem)] ${hasMediaPreview ? "lg:max-w-448" : isMarkdown ? "lg:max-w-384" : "lg:max-w-5xl"}`
         }
       >
         <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-surface-container-low px-4 py-3">
@@ -480,13 +503,14 @@ export default function DocumentDetailPage({
           {embedded ? (
             <h3 className="min-w-0 flex-1 break-words text-sm font-semibold">{doc.name}</h3>
           ) : mode === "edit" ? (
-            <input
+            <Input
+              type="text"
               aria-label={uiText("documents.name")}
               readOnly={accessDenied || !!activeRecovery}
               disabled={saving}
               value={draftName}
               onChange={(e) => setDraftName(e.target.value)}
-              className="min-w-40 flex-1 rounded-md border border-transparent bg-field-surface px-2.5 py-1.5 text-base font-semibold text-foreground hover:border-border focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="min-w-40 flex-1 text-base font-semibold"
             />
           ) : (
             <h1 className="min-w-0 flex-1 break-words text-2xl font-semibold leading-tight text-foreground">
@@ -499,46 +523,37 @@ export default function DocumentDetailPage({
               <Link href={`/documents/${doc.id}?edit=1`}>{uiText(" Edit")}</Link>
             </Button>
           )}
-          {!embedded && isMarkdown && (canEdit || mode === "edit") && (
-            <div
-              role="group"
-              aria-label={uiText("Display")}
-              className="flex items-center gap-0.5 rounded-md border border-border bg-card p-0.5"
-            >
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                aria-pressed={mode === "edit"}
-                disabled={!canEdit}
-                onClick={() => {
+          {!embedded && isMarkdown && canEdit && (
+            <TabBar<ViewMode>
+              variant="framed"
+              tabs={[
+                { key: "edit", label: uiText("Edit") },
+                { key: "preview", label: uiText("Preview") },
+              ]}
+              active={mode}
+              onChange={(next) => {
+                if (next === "edit") {
                   setDraft(
                     liveDraft ?? { docId: doc.id, base: doc, name: doc.name, body: doc.body ?? "" },
                   );
-                  setModeChoice({ docId: docKey, mode: "edit" });
-                }}
-                className="h-7 px-2 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-                {uiText(" Edit")}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                aria-pressed={mode === "preview"}
-                onClick={() => setModeChoice({ docId: docKey, mode: "preview" })}
-                className="h-7 px-2 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-              >
-                <Eye className="w-3.5 h-3.5" />
-                {uiText(" Preview")}
-              </Button>
-            </div>
+                }
+                setModeChoice({ docId: docKey, mode: next });
+              }}
+            />
+          )}
+          {!embedded && editing && !canEdit && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setModeChoice({ docId: docKey, mode: "preview" })}
+            >
+              {uiText("Preview")}
+            </Button>
           )}
           {editing && (
             <Button
               type="button"
-              size="xs"
+              size="sm"
               onClick={save}
               loading={saving}
               disabled={saving || uploading || !canEdit || !!activeRecovery}
@@ -559,19 +574,20 @@ export default function DocumentDetailPage({
             </Button>
           )}
           {!isMarkdown && !accessDenied && (
-            <button
-              onClick={downloadFile}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-foreground bg-background border border-border rounded hover:bg-muted"
-            >
-              <Download className="w-3.5 h-3.5" />
+            <Button type="button" onClick={downloadFile} variant="outline" size="sm">
+              <Download className="size-4" aria-hidden />
               {uiText(" Download")}
-            </button>
+            </Button>
           )}
         </header>
 
         <div
+          role={!embedded && isMarkdown && canEdit ? "tabpanel" : undefined}
+          aria-label={
+            !embedded && isMarkdown && canEdit ? uiText(editing ? "Edit" : "Preview") : undefined
+          }
           className={
-            editing
+            editing || hasMediaPreview
               ? "flex min-h-0 flex-1 flex-col"
               : "min-h-0 flex-1 overflow-auto px-4 py-5 pb-24 sm:px-6 md:pb-6"
           }
@@ -611,7 +627,7 @@ export default function DocumentDetailPage({
                       placeholder={uiText(
                         "# Document\n\nWrite markdown. Paste or drop images to embed them.",
                       )}
-                      className="min-h-0 w-full flex-1 resize-none bg-field-surface px-5 py-4 font-mono text-sm leading-6 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-6"
+                      className="min-h-0 w-full flex-1 resize-none bg-surface-container-lowest px-5 py-4 font-mono text-sm leading-6 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-6"
                     />
                   </section>
                   <section
@@ -622,7 +638,7 @@ export default function DocumentDetailPage({
                       <Eye className="size-3.5" aria-hidden />
                       {uiText("Live preview")}
                     </div>
-                    <div className="min-h-0 flex-1 overflow-auto px-6 py-5 lg:px-8">
+                    <div className="min-h-0 flex-1 overflow-auto px-5 py-4 sm:px-6">
                       {livePreviewBody.trim() ? (
                         <MarkdownView source={livePreviewBody} className="mx-auto max-w-3xl" />
                       ) : (
@@ -653,10 +669,23 @@ export default function DocumentDetailPage({
               <p className="text-sm text-muted-foreground">{uiText("This document is empty.")}</p>
             ))}
 
-          {/* PDF: themed inline viewer (pdf.js) */}
           {!accessDenied &&
-            doc.kind === "pdf" &&
-            (activeBinaryPreview ? (
+            hasMediaPreview &&
+            (activeBinaryPreview?.state === "failed" ? (
+              <div
+                role="alert"
+                className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground"
+              >
+                <p>{uiText("This file could not be previewed. Use Download to open it.")}</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPreviewAttempt((attempt) => attempt + 1)}
+                >
+                  {uiText("Retry")}
+                </Button>
+              </div>
+            ) : activeBinaryPreview?.state === "pdf" ? (
               <Suspense
                 fallback={
                   <div className="flex-1 flex items-center justify-center text-muted-foreground">
@@ -666,22 +695,43 @@ export default function DocumentDetailPage({
               >
                 <PdfViewer file={activeBinaryPreview.blob} />
               </Suspense>
+            ) : activeBinaryPreview?.state === "media" ? (
+              <div className="flex min-h-0 flex-1 items-center justify-center p-4 sm:p-6">
+                {videoType ? (
+                  <video
+                    src={activeBinaryPreview.url}
+                    aria-label={doc.name}
+                    controls
+                    playsInline
+                    tabIndex={0}
+                    className="h-full w-full rounded-md bg-muted object-contain focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                    onError={() =>
+                      setBinaryPreview({ documentId: doc.id, kind: doc.kind, state: "failed" })
+                    }
+                  />
+                ) : (
+                  <img
+                    src={activeBinaryPreview.url}
+                    alt={doc.name}
+                    className="max-h-full max-w-full rounded-lg border border-border object-contain"
+                    onError={() =>
+                      setBinaryPreview({ documentId: doc.id, kind: doc.kind, state: "failed" })
+                    }
+                  />
+                )}
+              </div>
             ) : (
-              <div className="flex-1 flex items-center justify-center text-muted-foreground">
-                <Loader2 className="w-5 h-5 animate-spin" />
+              <div
+                role="status"
+                className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
+              >
+                <Loader2 className="size-5 animate-spin" aria-hidden />
+                {uiText("Loading…")}
               </div>
             ))}
 
-          {!accessDenied && doc.kind === "other" && isImage && activeBinaryPreview?.imageUrl && (
-            <img
-              src={activeBinaryPreview.imageUrl}
-              alt={doc.name}
-              className="mx-auto max-h-full max-w-full rounded-lg border border-border object-contain"
-            />
-          )}
-
           {/* Other binary: download only */}
-          {!accessDenied && doc.kind === "other" && !isImage && (
+          {!accessDenied && doc.kind === "other" && !hasMediaPreview && (
             <p className="text-sm text-muted-foreground">
               {doc.filename ?? uiText("File")}
               {uiText(" — use Download to open it.")}

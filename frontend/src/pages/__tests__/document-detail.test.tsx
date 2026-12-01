@@ -103,14 +103,14 @@ describe("DocumentDetailPage", () => {
       // the reader only meant to consult.
       renderDocument();
 
-      expect(await screen.findByRole("button", { name: /Edit/ })).toBeInTheDocument();
+      expect(await screen.findByRole("tab", { name: /Edit/ })).toBeInTheDocument();
     });
 
     it("offers the editor to someone with write access", async () => {
       const user = userEvent.setup();
       renderDocument();
 
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
       expect(await screen.findByPlaceholderText(/Write markdown/)).toHaveValue("# Notes");
     });
@@ -122,15 +122,15 @@ describe("DocumentDetailPage", () => {
       });
 
       await screen.findByText("Assembly notes");
-      expect(screen.queryByRole("button", { name: /Edit/ })).toBeNull();
+      expect(screen.queryByRole("tab", { name: /Edit/ })).toBeNull();
     });
 
     it("returns to preview from the editor", async () => {
       const user = userEvent.setup();
       renderDocument();
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
-      await user.click(screen.getByRole("button", { name: /Preview/ }));
+      await user.click(screen.getByRole("tab", { name: /Preview/ }));
 
       expect(screen.queryByPlaceholderText(/Write markdown/)).toBeNull();
     });
@@ -138,14 +138,14 @@ describe("DocumentDetailPage", () => {
     it("announces the active document mode", async () => {
       const user = userEvent.setup();
       renderDocument();
-      const edit = await screen.findByRole("button", { name: "Edit" });
-      const preview = screen.getByRole("button", { name: "Preview" });
+      const edit = await screen.findByRole("tab", { name: "Edit" });
+      const preview = screen.getByRole("tab", { name: "Preview" });
 
-      expect(edit).toHaveAttribute("aria-pressed", "false");
-      expect(preview).toHaveAttribute("aria-pressed", "true");
+      expect(edit).toHaveAttribute("aria-selected", "false");
+      expect(preview).toHaveAttribute("aria-selected", "true");
       await user.click(edit);
-      expect(edit).toHaveAttribute("aria-pressed", "true");
-      expect(preview).toHaveAttribute("aria-pressed", "false");
+      expect(edit).toHaveAttribute("aria-selected", "true");
+      expect(preview).toHaveAttribute("aria-selected", "false");
     });
   });
 
@@ -155,7 +155,7 @@ describe("DocumentDetailPage", () => {
       const { requestsWithMethod } = renderDocument({
         routes: { "PUT /api/v1/documents/3": json(aDocument({ body: "# Edited" })) },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       const editor = await screen.findByPlaceholderText(/Write markdown/);
       await user.clear(editor);
       await user.type(editor, "# Edited");
@@ -180,7 +180,7 @@ describe("DocumentDetailPage", () => {
           },
         },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       app.route({
         "GET /api/v1/documents/3": json(aDocument({ edit_version: 2, body: "Remote" })),
       });
@@ -200,7 +200,7 @@ describe("DocumentDetailPage", () => {
       const app = renderDocument({
         routes: { "PUT /api/v1/documents/3": json({ detail: "edit_conflict" }, 412) },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.clear(screen.getByPlaceholderText(/Write markdown/));
       await user.type(screen.getByPlaceholderText(/Write markdown/), "My local draft");
       app.route({
@@ -227,7 +227,7 @@ describe("DocumentDetailPage", () => {
           },
         },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.clear(screen.getByPlaceholderText(/Write markdown/));
       await user.type(screen.getByPlaceholderText(/Write markdown/), "Saved despite disconnect");
       app.route({
@@ -254,7 +254,7 @@ describe("DocumentDetailPage", () => {
           },
         },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.type(screen.getByPlaceholderText(/Write markdown/), " recovered");
       app.route({ "GET /api/v1/documents/3": json({ detail: "offline" }, 500) });
       await user.click(screen.getByRole("button", { name: "Save" }));
@@ -278,7 +278,7 @@ describe("DocumentDetailPage", () => {
       const app = renderDocument({
         routes: { "PUT /api/v1/documents/3": json({ detail: "forbidden" }, 403) },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.type(screen.getByPlaceholderText(/Write markdown/), " private draft");
       app.route({ "GET /api/v1/documents/3": json({ detail: "forbidden" }, 403) });
 
@@ -296,7 +296,7 @@ describe("DocumentDetailPage", () => {
       const app = renderDocument({
         routes: { "PUT /api/v1/documents/3": json(aDocument({ edit_version: 2 })) },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -313,7 +313,7 @@ describe("DocumentDetailPage", () => {
       const app = renderDocument({
         routes: { "PUT /api/v1/documents/3": json(aDocument({ edit_version: 2 })) },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       let resume!: () => void;
       const paused = new Promise<void>((resolve) => {
         resume = resolve;
@@ -344,7 +344,7 @@ describe("DocumentDetailPage", () => {
       renderDocument({
         routes: { "PUT /api/v1/documents/3": json({ detail: "forbidden" }, 403) },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
       await user.click(screen.getByRole("button", { name: /Save/ }));
 
@@ -367,7 +367,7 @@ describe("DocumentDetailPage", () => {
     it("preserves a document draft on background read", async () => {
       const user = userEvent.setup();
       const app = renderDocument();
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       const editor = screen.getByPlaceholderText(/Write markdown/);
       await user.clear(editor);
       await user.type(editor, "# My draft");
@@ -395,13 +395,13 @@ describe("DocumentDetailPage", () => {
       expect(await screen.findByRole("alert")).toBeInTheDocument();
       expect(screen.queryByRole("heading", { name: "Assembly notes" })).toBeNull();
       expect(screen.queryByText("Notes")).toBeNull();
-      expect(screen.queryByRole("button", { name: /Edit/ })).toBeNull();
+      expect(screen.queryByRole("tab", { name: /Edit/ })).toBeNull();
     });
 
     it("keeps a captured document base before the first keystroke", async () => {
       const user = userEvent.setup();
       const app = renderDocument();
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       app.route({ "GET /api/v1/documents/3": json(aDocument({ body: "# Changed remotely" })) });
       await act(async () => {
         await app.client.invalidateQueries({ queryKey: documentKeys.detail(3) });
@@ -414,7 +414,7 @@ describe("DocumentDetailPage", () => {
     it("keeps an editor draft available after a failed refetch", async () => {
       const user = userEvent.setup();
       const app = renderDocument();
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.type(screen.getByPlaceholderText(/Write markdown/), " locally edited");
       app.route({ "GET /api/v1/documents/3": json({ detail: "offline" }, 500) });
       await act(async () => {
@@ -435,7 +435,7 @@ describe("DocumentDetailPage", () => {
       });
       const user = userEvent.setup();
       const app = renderDocument({ routes: { "PUT /api/v1/documents/3": () => write } });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       const name = screen.getByDisplayValue("Assembly notes");
       await user.clear(name);
       await user.type(name, "Saved title");
@@ -478,10 +478,10 @@ describe("DocumentDetailPage", () => {
           },
         },
       );
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.click(screen.getByRole("button", { name: "Save" }));
       await user.click(screen.getByRole("link", { name: "Next document" }));
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.type(screen.getByPlaceholderText(/Write markdown/), " next draft");
 
       await act(async () => {
@@ -598,7 +598,7 @@ describe("DocumentDetailPage", () => {
       });
 
       expect(await screen.findByRole("button", { name: /Download/ })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /Edit/ })).toBeNull();
+      expect(screen.queryByRole("tab", { name: /Edit/ })).toBeNull();
     });
 
     it("previews an uploaded guide image", async () => {
@@ -636,6 +636,24 @@ describe("DocumentDetailPage", () => {
 
       expect(await screen.findByText("PDF bytes: application/pdf:9")).toBeInTheDocument();
     });
+
+    it("keeps the download available when a video cannot be decoded", async () => {
+      vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:build-video");
+      renderDocument({
+        document: aDocument({
+          name: "Build video",
+          kind: "other",
+          filename: "build.MP4",
+          body: null,
+        }),
+        routes: { "GET /api/v1/documents/3/file": new Response("not a video") },
+      });
+
+      fireEvent.error(await screen.findByLabelText("Build video"));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Use Download to open it.");
+      expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
+    });
   });
 
   describe("a route that names nothing", () => {
@@ -663,7 +681,7 @@ describe("DocumentDetailPage", () => {
           "POST /api/v1/documents/3/images": json({ url: "/api/v1/documents/3/images/1" }),
         },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
       fireEvent.paste(screen.getByPlaceholderText(/Write markdown/), {
         clipboardData: { files: [anImage()], types: ["Files"] },
@@ -681,7 +699,7 @@ describe("DocumentDetailPage", () => {
           "POST /api/v1/documents/3/images": json({ url: "/api/v1/documents/3/images/1" }),
         },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
       fireEvent.paste(screen.getByPlaceholderText(/Write markdown/), {
         clipboardData: { files: [anImage()], types: ["Files"] },
@@ -715,14 +733,14 @@ describe("DocumentDetailPage", () => {
           },
         },
       );
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       fireEvent.paste(screen.getByPlaceholderText(/Write markdown/), {
         clipboardData: { files: [anImage()] },
       });
       await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
       await user.click(screen.getByRole("link", { name: "Next document" }));
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.type(screen.getByPlaceholderText(/Write markdown/), " next draft");
 
       await act(async () => {
@@ -741,7 +759,7 @@ describe("DocumentDetailPage", () => {
           "POST /api/v1/documents/3/images": json({ url: "/api/v1/documents/3/images/1" }),
         },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
       fireEvent.drop(screen.getByPlaceholderText(/Write markdown/), {
         dataTransfer: { files: [anImage()], types: ["Files"] },
@@ -770,7 +788,7 @@ describe("DocumentDetailPage", () => {
     it("ignores a pasted file that is not an image", async () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderDocument();
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
       fireEvent.paste(screen.getByPlaceholderText(/Write markdown/), {
         clipboardData: {
