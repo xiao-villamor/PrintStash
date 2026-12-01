@@ -103,7 +103,7 @@ test.describe("uploads", () => {
     const notifications = page.getByRole("dialog", { name: "Notifications" });
     for (let reload = 0; reload < 2; reload += 1) {
       await page.reload();
-      await page.getByRole("button", { name: /^Notifications/ }).click();
+      await page.getByRole("button", { name: /^Notifications/ }).press("Enter");
       await expect(notifications).toBeVisible();
       await expect(notifications.getByText("Upload holder.stl", { exact: true })).toHaveCount(0);
       await expect(notifications.getByText("Upload palette.stl", { exact: true })).toHaveCount(0);

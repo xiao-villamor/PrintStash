@@ -425,7 +425,7 @@ def nodes_for_ids(
     rows = [
         _Row(*row)
         for row in session.execute(
-            sa_select(*_columns()).where(Collection.id.in_(visible))
+            sa_select(*_columns()).where(col(Collection.id).in_(visible))
         ).all()
     ]
     return _nodes(
