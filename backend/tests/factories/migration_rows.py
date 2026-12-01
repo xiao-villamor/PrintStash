@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import zlib
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     Boolean,
@@ -531,6 +531,8 @@ def seed_ingestion_scratch_receipt(connection, **overrides: object) -> str:
 def seed_released_job_history(connection: Connection) -> None:
     """Populate the released library with Jobs and a linked Pending Import."""
     seed_released_v0121_rows(connection)
+    # Real startup runs retention. Keep the references under test within its window.
+    now = datetime.now(UTC)
     for job_id, kind, state in (
         ("legacy-completed", "generic", "completed"),
         ("legacy-running", "generic", "running"),
@@ -541,6 +543,8 @@ def seed_released_job_history(connection: Connection) -> None:
             "background_jobs",
             id=job_id,
             owner_user_id=1,
+            created_at=now,
+            updated_at=now,
             kind=kind,
             state=state,
             status_json='{"model_id":1,"file_id":1}',
@@ -554,5 +558,7 @@ def seed_released_job_history(connection: Connection) -> None:
         state="COMPLETED",
         manifest_json="{}",
         requested_tags_json="[]",
+        created_at=now,
+        updated_at=now,
         background_job_id="legacy-completed",
     )
