@@ -1061,6 +1061,33 @@ describe("DropdownMenu viewport placement", () => {
     vi.stubGlobal("innerWidth", 500);
   }
 
+  it.each([
+    { anchorLeft: 100, left: "228px", origin: "left top" },
+    { anchorLeft: 350, left: "142px", origin: "right top" },
+  ])("fits a submenu beside its trigger at x=$anchorLeft", ({ anchorLeft, left, origin }) => {
+    panelGeometry(100, 450);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(anchorLeft, 450, 120, 40),
+    );
+    openMenu(
+      <DropdownMenu portal open placement="submenu" onOpenChange={() => {}} trigger={TRIGGER}>
+        <MenuItems />
+      </DropdownMenu>,
+    );
+    expect(screen.getByRole("menu")).toHaveStyle({ left, top: "392px", transformOrigin: origin });
+  });
+
+  it("falls back to vertical placement when neither side fits a submenu", () => {
+    panelGeometry(100, 200);
+    vi.stubGlobal("innerWidth", 380);
+    openMenu(
+      <DropdownMenu portal open placement="submenu" onOpenChange={() => {}} trigger={TRIGGER}>
+        <MenuItems />
+      </DropdownMenu>,
+    );
+    expect(screen.getByRole("menu")).toHaveStyle({ left: "20px", top: "248px" });
+  });
+
   it("anchors a contextual menu at the pointer position", () => {
     panelGeometry(100, 400);
     openMenu(

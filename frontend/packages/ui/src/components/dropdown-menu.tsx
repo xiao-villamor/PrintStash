@@ -38,6 +38,7 @@ export interface DropdownMenuProps {
   /** Context menus may open from several controls in a shared trigger surface. */
   returnFocusRef?: RefObject<HTMLElement | null>;
   align?: "start" | "end";
+  placement?: "vertical" | "submenu";
   /** A context menu opens at the pointer that asked for it, not at its trigger's edge. */
   anchorPoint?: { x: number; y: number } | null;
   /** A portaled panel can be opened by a control outside its wrapper. */
@@ -62,6 +63,7 @@ export function DropdownMenu({
   trigger,
   returnFocusRef,
   align = "end",
+  placement = "vertical",
   anchorPoint = null,
   anchorElement = null,
   role = "menu",
@@ -136,14 +138,24 @@ export function DropdownMenu({
       const limit = Number.parseFloat(configuredMaxHeight);
       const height = Number.isFinite(limit) ? Math.min(naturalHeight, limit) : naturalHeight;
       const preferredLeft = align === "end" && !anchorPoint ? anchor.right - width : anchor.left;
-      const left = Math.max(leftEdge, Math.min(preferredLeft, rightEdge - width));
+      const rightOfAnchor = anchor.right + gap;
+      const leftOfAnchor = anchor.left - gap - width;
+      const fitsRight = rightOfAnchor + width <= rightEdge;
+      const beside = placement === "submenu" && (fitsRight || leftOfAnchor >= leftEdge);
+      const left = beside
+        ? fitsRight
+          ? rightOfAnchor
+          : leftOfAnchor
+        : Math.max(leftEdge, Math.min(preferredLeft, rightEdge - width));
       const below = Math.max(0, bottomEdge - anchor.bottom - gap);
       const above = Math.max(0, anchor.top - gap - topEdge);
       const upward = height > below && above > below;
-      const available = upward ? above : below;
-      const top = upward
-        ? Math.max(topEdge, anchor.top - gap - Math.min(height, available))
-        : Math.max(topEdge, Math.min(anchor.bottom + gap, bottomEdge));
+      const available = beside ? bottomEdge - topEdge : upward ? above : below;
+      const top = beside
+        ? Math.max(topEdge, Math.min(anchor.top, bottomEdge - height))
+        : upward
+          ? Math.max(topEdge, anchor.top - gap - Math.min(height, available))
+          : Math.max(topEdge, Math.min(anchor.bottom + gap, bottomEdge));
       panel.style.left = left - (portal ? 0 : box.left + wrapper.clientLeft) + "px";
       panel.style.top = top - (portal ? 0 : box.top + wrapper.clientTop) + "px";
       panel.style.right = "auto";
@@ -152,8 +164,11 @@ export function DropdownMenu({
         ? Math.min(available, limit) + "px"
         : available + "px";
       panel.style.overflowY = height > available ? "auto" : "";
-      panel.style.transformOrigin =
-        (align === "end" && !anchorPoint ? "right" : "left") + (upward ? " bottom" : " top");
+      panel.style.transformOrigin = beside
+        ? fitsRight
+          ? "left top"
+          : "right top"
+        : (align === "end" && !anchorPoint ? "right" : "left") + (upward ? " bottom" : " top");
     }
     function onResize() {
       // A responsive toolbar can disappear while its portaled menu is open.
@@ -211,7 +226,17 @@ export function DropdownMenu({
       window.visualViewport?.removeEventListener("resize", onResize);
       window.visualViewport?.removeEventListener("scroll", position);
     };
-  }, [mounted, align, anchorPoint, anchorElement, portal, portalHost, onOpenChange, field]);
+  }, [
+    mounted,
+    align,
+    placement,
+    anchorPoint,
+    anchorElement,
+    portal,
+    portalHost,
+    onOpenChange,
+    field,
+  ]);
 
   useEffect(() => {
     if (!open) return;
@@ -249,7 +274,14 @@ export function DropdownMenu({
       returnFocusRef?.current ??
       anchorElement ??
       wrapperRef.current?.querySelector<HTMLElement>("[data-menu-trigger]");
-    if (e.key === "Escape") {
+    if (
+      e.key === "Escape" ||
+      (placement === "submenu" &&
+        e.key === "ArrowLeft" &&
+        e.target instanceof Node &&
+        panelRef.current?.contains(e.target))
+    ) {
+      if (e.key === "ArrowLeft") e.preventDefault();
       e.stopPropagation();
       onOpenChange(false);
       triggerElement?.focus();

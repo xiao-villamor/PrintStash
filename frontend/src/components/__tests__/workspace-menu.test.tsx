@@ -25,7 +25,14 @@ function renderMenu(options: RenderAppOptions & { mobile?: boolean } = {}) {
       <KeyboardShortcuts />
       <Location />
     </>,
-    { routes: { "GET /api/v1/inbox": json([]) }, ...rest },
+    {
+      ...rest,
+      routes: {
+        "GET /api/v1/inbox": json([]),
+        "GET /api/v1/config/mcp": json({ url: null }),
+        ...rest.routes,
+      },
+    },
   );
 }
 async function openMenu(mobile = false) {
@@ -50,8 +57,38 @@ describe("WorkspaceMenu", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map((x) => x.textContent),
-    ).toEqual(["Statistics", "Settings", "Docsprintstash.org", "Log out"]);
+    ).toEqual(["Statistics", "Settings", "Connect MCP", "Docsprintstash.org", "Log out"]);
   });
+  it("offers a prefilled Claude connector to members", async () => {
+    const url = "https://vault.example.test/mcp";
+    renderMenu({ auth: memberSession(), routes: { "GET /api/v1/config/mcp": json({ url }) } });
+    const menu = await openMenu();
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Connect MCP" }));
+    const submenu = screen.getByRole("menu", { name: "Connect MCP" });
+    const claude = await within(submenu).findByRole("menuitem", { name: "Claude" });
+    const setup = new URL(claude.getAttribute("href")!);
+    expect(setup.origin).toBe("https://claude.ai");
+    expect(setup.searchParams.get("connectorName")).toBe("PrintStash");
+    expect(setup.searchParams.get("connectorUrl")).toBe(url);
+  });
+  it.each(["https://192.168.8.160/mcp", "https://vault.example.test:3472/mcp", null])(
+    "keeps manual setup available for %s",
+    async (url) => {
+      renderMenu({ routes: { "GET /api/v1/config/mcp": json({ url }) } });
+      const menu = await openMenu();
+      await userEvent.click(within(menu).getByRole("menuitem", { name: "Connect MCP" }));
+      const submenu = screen.getByRole("menu", { name: "Connect MCP" });
+      expect(within(submenu).queryByRole("menuitem", { name: "Claude" })).not.toBeInTheDocument();
+      expect(within(submenu).getByRole("menuitem", { name: "ChatGPT" })).toHaveAttribute(
+        "href",
+        "https://developers.openai.com/api/docs/guides/custom-mcp-server",
+      );
+      expect(within(submenu).getByRole("menuitem", { name: "Other assistants" })).toHaveAttribute(
+        "href",
+        "https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md",
+      );
+    },
+  );
   it.each([
     { label: "administrator", auth: adminSession() },
     { label: "member", auth: memberSession() },

@@ -8,6 +8,8 @@
 
 ### Added
 
+- Open assistant setup from **Connect MCP** in the workspace menu.
+
 - Start common MCP workflows with prompts for library organization, part search, design reuse, multipart projects, remote libraries, and upgrades.
 
 - MCP clients receive setup documentation and workflow guidance when connecting to PrintStash.

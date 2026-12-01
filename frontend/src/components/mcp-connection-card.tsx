@@ -5,41 +5,22 @@ import { Copy, ExternalLink } from "lucide-react";
 import { SettingsCard } from "@/components/settings-card";
 import { SETTINGS_BUTTON, SETTINGS_BUTTON_PRIMARY } from "@/components/settings-controls";
 import { Button } from "@/components/ui/button";
-import { getMcpConnection } from "@/lib/api/config";
 import { copyText } from "@/lib/clipboard";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
-
-function canOfferClaudeWeb(endpoint: URL) {
-  const host = endpoint.hostname.replace(/\.$/, "");
-  const privateHost =
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    host.endsWith(".home.arpa") ||
-    /^(?:(?:10|127)\.\d+|169\.254|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(host) ||
-    /^\[(?:::1\]|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)/.test(host);
-  return endpoint.protocol === "https:" && !endpoint.port && !privateHost;
-}
+import {
+  CHATGPT_MCP_SETUP,
+  claudeMcpSetupUrl,
+  mcpConnectionQuery,
+  MCP_SETUP_GUIDE,
+} from "@/lib/mcp-connection";
 
 export function McpConnectionCard({ userId }: { userId: number }) {
   useUiLocale();
   const [copyStatus, setCopyStatus] = useState<"copied" | "failed" | null>(null);
-  const connection = useQuery({
-    queryKey: ["settings", "mcp", userId],
-    queryFn: ({ signal }) => getMcpConnection({ signal }),
-    retry: false,
-  });
+  const connection = useQuery(mcpConnectionQuery(userId));
   const url = connection.data?.url;
-  const claudeWeb = url ? canOfferClaudeWeb(new URL(url)) : false;
-  const claude = new URL("https://claude.ai/customize/connectors");
-  if (url) {
-    claude.search = new URLSearchParams({
-      modal: "add-custom-connector",
-      connectorName: "PrintStash",
-      connectorUrl: url,
-    }).toString();
-  }
+  const claudeWeb = claudeMcpSetupUrl(url);
 
   return (
     <SettingsCard
@@ -105,7 +86,7 @@ export function McpConnectionCard({ userId }: { userId: number }) {
                   </ol>
                 </div>
                 <a
-                  href={claude.href}
+                  href={claudeWeb}
                   target="_blank"
                   rel="noopener noreferrer"
                   className={`${SETTINGS_BUTTON_PRIMARY} justify-self-end`}
@@ -123,7 +104,7 @@ export function McpConnectionCard({ userId }: { userId: number }) {
                 </p>
               </div>
               <a
-                href="https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md"
+                href={MCP_SETUP_GUIDE}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={`${SETTINGS_BUTTON} justify-self-end`}
@@ -150,7 +131,7 @@ export function McpConnectionCard({ userId }: { userId: number }) {
                 </p>
               </div>
               <a
-                href="https://developers.openai.com/api/docs/guides/custom-mcp-server"
+                href={CHATGPT_MCP_SETUP}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={`${SETTINGS_BUTTON} justify-self-end`}

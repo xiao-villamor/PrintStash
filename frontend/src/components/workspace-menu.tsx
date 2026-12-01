@@ -1,24 +1,98 @@
 "use client";
 
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useCollectionsPane } from "@/lib/collections-pane-context";
 
 import {
   BarChart3,
+  ChevronRight,
   ExternalLink,
   Keyboard,
   Layers,
   LogOut,
+  Plug,
   Settings,
   FileSliders,
   Star,
   Trash2,
 } from "lucide-react";
+import { DropdownMenu } from "@/components/ui/dropdown-menu";
+import { useAuth } from "@/lib/auth-context";
 import { useI18n, useUiLocale } from "@/lib/i18n";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { APP_VERSION } from "@/lib/app-version";
 import { localeDefinitions, SUPPORTED_LOCALES, uiText } from "@/lib/locale";
 import { useThemeMode, setThemeMode, type ThemeMode } from "@/lib/theme";
 import { openKeyboardShortcuts } from "@/lib/keyboard-commands";
+import {
+  CHATGPT_MCP_SETUP,
+  claudeMcpSetupUrl,
+  mcpConnectionQuery,
+  MCP_SETUP_GUIDE,
+} from "@/lib/mcp-connection";
+
+const WORKSPACE_ACTION =
+  "flex min-h-9 items-center gap-2.5 rounded-md px-2.5 text-field hover:bg-muted focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+
+function WorkspaceMcpMenu({ userId, onNavigate }: { userId: number; onNavigate: () => void }) {
+  const [open, setOpen] = useState(false);
+  const connection = useQuery(mcpConnectionQuery(userId));
+  const claude = claudeMcpSetupUrl(connection.data?.url);
+  const title = uiText("Connect MCP");
+  const assistants = [
+    ...(claude ? [{ title: uiText("Claude"), href: claude }] : []),
+    { title: uiText("ChatGPT"), href: CHATGPT_MCP_SETUP },
+    { title: uiText("Other assistants"), href: MCP_SETUP_GUIDE },
+  ];
+
+  return (
+    <DropdownMenu
+      open={open}
+      onOpenChange={setOpen}
+      placement="submenu"
+      align="start"
+      aria-label={title}
+      portal
+      contentClassName="w-max min-w-44 border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
+      trigger={
+        <button
+          type="button"
+          role="menuitem"
+          data-menu-trigger
+          aria-haspopup="menu"
+          aria-expanded={open}
+          className={`${WORKSPACE_ACTION} w-full text-left aria-expanded:bg-muted`}
+          onClick={() => setOpen(!open)}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowRight") return;
+            event.preventDefault();
+            setOpen(true);
+          }}
+        >
+          <Plug className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.6} aria-hidden />
+          <span className="flex-1">{title}</span>
+          <ChevronRight className="h-4 w-4 text-muted-foreground" strokeWidth={1.6} aria-hidden />
+        </button>
+      }
+    >
+      {assistants.map(({ title, href }) => (
+        <a
+          key={href}
+          href={href}
+          role="menuitem"
+          target="_blank"
+          rel="noopener noreferrer"
+          className={WORKSPACE_ACTION}
+          onClick={onNavigate}
+        >
+          <span className="flex-1">{title}</span>
+          <ExternalLink className="h-4 w-4 text-muted-foreground" strokeWidth={1.6} aria-hidden />
+        </a>
+      ))}
+    </DropdownMenu>
+  );
+}
 
 export function WorkspaceMenu({
   pathname,
@@ -39,6 +113,7 @@ export function WorkspaceMenu({
 }) {
   useUiLocale();
   const { locale, setLocale, t } = useI18n();
+  const { user } = useAuth();
   const theme = useThemeMode();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -124,6 +199,7 @@ export function WorkspaceMenu({
           </a>
         );
       })}
+      {user && <WorkspaceMcpMenu key={user.id} userId={user.id} onNavigate={onNavigate} />}
       <div role="separator" className="mx-0.5 my-1 border-t border-border" />
       <div
         role="group"

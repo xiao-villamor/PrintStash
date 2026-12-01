@@ -10,6 +10,7 @@ import { test, expect, authBundleFor, authedContext } from "./helpers";
 import {
   openModelPage,
   clickModelAction,
+  collapseNavigationSidebar,
   createCollectionViaVault,
   modelActionItem,
   uploadModel,
@@ -67,6 +68,43 @@ async function createUser(page: import("@playwright/test").Page, username: strin
 // that user access to ONLY one collection. The user must then see exactly that
 // collection — never the other — proving backend collection scoping reaches the UI.
 test.describe("role-based access", () => {
+  test("opens MCP setup from a member workspace", async ({ page, browser }, testInfo) => {
+    const username = `mcp-member-${Date.now()}`;
+    const created = await page.request.post("/api/v1/admin/users", {
+      data: { username, password: USER_PW },
+    });
+    expect(created.ok()).toBe(true);
+    const { id } = await created.json();
+    const { context, page: member } = await authedContext(
+      browser,
+      await authBundleFor(username, USER_PW),
+    );
+    try {
+      await member.setViewportSize({ width: 1920, height: 1080 });
+      await member.goto("/");
+      await collapseNavigationSidebar(member);
+      const config = member.waitForResponse((response) =>
+        response.url().endsWith("/api/v1/config/mcp"),
+      );
+      await member.getByRole("button", { name: "My workspace" }).click();
+      expect((await config).ok()).toBe(true);
+      await member.getByRole("menuitem", { name: "Connect MCP" }).click();
+      const submenu = member.getByRole("menu", { name: "Connect MCP" });
+      await expect(submenu.getByRole("menuitem", { name: "ChatGPT" })).toBeVisible();
+      const guide = submenu.getByRole("menuitem", { name: "Other assistants" });
+      const guideUrl = "https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md";
+      await context.route(guideUrl, (route) => route.fulfill({ body: "PrintStash MCP guide" }));
+      await expect(submenu).toHaveCSS("opacity", "1");
+      await member.screenshot({ path: testInfo.outputPath("member-mcp-workspace.png") });
+      const [popup] = await Promise.all([member.waitForEvent("popup"), guide.click()]);
+      await expect(popup).toHaveURL(guideUrl);
+      await expect(submenu).toHaveCount(0);
+    } finally {
+      await context.close();
+      expect((await page.request.delete(`/api/v1/admin/users/${id}`)).ok()).toBe(true);
+    }
+  });
+
   test("a non-admin user sees only collections granted to them", async ({ page, browser }) => {
     const stamp = Date.now();
     const granted = `rbac-granted-${stamp}`;

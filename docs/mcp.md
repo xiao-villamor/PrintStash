@@ -5,6 +5,9 @@ vault's HTTPS URL in the client and sign in with your PrintStash account.
 
 ## Connect from PrintStash
 
+The workspace menu also has **Connect MCP** shortcuts for Claude, ChatGPT,
+and this guide. Open **MCP connection** in Settings to copy your vault URL.
+
 1. Sign in to your vault and open **Settings → Users & Access → MCP connection**.
 2. Select **Copy MCP URL**. The address should start with `https://` and end
    with `/mcp`. If this section says MCP is disabled, follow [Enable MCP on your server](#enable-mcp-on-your-server).
