@@ -1215,3 +1215,18 @@ class TestConditionalSourceEditing:
             json={"name": "Rejected"},
         )
         assert response.status_code == 412
+
+
+class TestRediscoverSource:
+    def test_unblocked_file_needs_no_tombstone_change(
+        self, client, auth_headers, db_session, tmp_path
+    ):
+        _enable_feature(db_session)
+        library = build_external_library(db_session, tmp_path)
+        response = client.post(
+            f"/api/v1/libraries/{library.id}/rediscover",
+            json={"source_key": "part.stl"},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json() == {"cleared": False}

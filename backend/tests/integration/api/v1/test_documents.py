@@ -1647,6 +1647,31 @@ class TestModelDocuments:
 
 
 class TestDocumentListingScale:
+    def test_model_document_summaries_exclude_bodies_at_every_page_size(
+        self, client, admin_headers, make_model, make_document, sql_statements
+    ):
+        model = make_model("Manuals")
+        sizes = []
+        ids = []
+        for i in range(24):
+            ids.append(
+                make_document(f"Guide {i}", model_id=model.id, body="m" * 8192).id
+            )
+            if i in (3, 23):
+                with sql_statements.recording():
+                    response = client.get(
+                        "/api/v1/documents",
+                        params={"model_id": model.id, "limit": i + 1},
+                        headers=admin_headers,
+                    )
+                assert [row["id"] for row in response.json()] == ids[::-1]
+                assert all(
+                    "documents.body" not in record.sql
+                    for record in sql_statements.statements
+                )
+                sizes.append(sql_statements.count)
+        assert sizes[0] == sizes[1]
+
     @pytest.mark.parametrize("trashed", [False, True])
     def test_document_listing_resolves_roles_once_per_result_set(
         self,

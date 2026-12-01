@@ -404,15 +404,17 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
         .where(Model.id.in_(visible_ids))  # type: ignore[union-attr]
         .order_by(Model.id.asc())  # type: ignore[attr-defined]
     ).all()
-    collection_paths = {
-        row.id: row.path
-        for row in session.exec(
-            select(Collection)
-            .join(Model, Model.collection_id == Collection.id)  # type: ignore[arg-type]
-            .where(Model.id.in_(visible_ids))  # type: ignore[union-attr]
-            .distinct()
+    collection_paths = dict(
+        session.exec(
+            select(col(Collection.id), col(Collection.path)).where(
+                col(Collection.id).in_(
+                    select(col(Model.collection_id)).where(
+                        col(Model.id).in_(visible_ids)
+                    )
+                )
+            )
         ).all()
-    }
+    )
     files = session.exec(
         select(File)
         .where(File.model_id.in_(visible_ids), live(File))  # type: ignore[union-attr]

@@ -3209,6 +3209,36 @@ class TestCreateArchive:
                     archive_path.unlink()
         assert counts[0] == counts[1]
 
+    @pytest.mark.postgres
+    def test_portable_archive_reads_distinct_collection_paths_on_postgres(
+        self, tmp_path
+    ):
+        from sqlmodel import create_engine
+
+        from app.db.migrate import run_migrations
+        from tests.containers import fresh_postgres_database
+        from tests.factories import build_collection, build_model, build_user
+
+        use_local_storage(tmp_path)
+        url = fresh_postgres_database("portable_paths")
+        run_migrations(url)
+        engine = create_engine(url)
+        try:
+            with Session(engine) as session:
+                user = build_user(session, superuser=True)
+                parent = build_collection(session, "Parts")
+                for i in range(3):
+                    build_model(session, f"Bracket {i}", collection=parent)
+                path = library_transfer.create_archive(session, user)
+                try:
+                    with zipfile.ZipFile(path) as archive:
+                        rows = json.loads(archive.read("manifest.json"))["models"]
+                    assert [row["collection"] for row in rows] == [parent.path] * 3
+                finally:
+                    path.unlink()
+        finally:
+            engine.dispose()
+
     def test_archive_latest_snapshot_cost_is_bounded_by_source_count(
         self,
         db_session,

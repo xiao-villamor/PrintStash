@@ -15,3 +15,13 @@ Refresh planner statistics on a disposable populated database. Inspect SQLite `E
 An equality lookup may need one indexed column. For a frequent equality filter plus ordered page, test a multicolumn index with equality keys first, then range/order and a stable tie breaker. Verify the left prefix serves the other readers, including reverse traversal and nullable keys. A partial index needs a predicate the query implies. A covering index can save table visits but makes every entry larger. Compare collations, expressions, sort directions, predicates, uniqueness and constraint ownership before declaring two indexes interchangeable. Preserve the enforcing constraint.
 
 Run the same inputs before and after. Record query shapes, counts, median warm timings, dataset distribution and plan changes by dialect. Time representative inserts, indexed-key updates and deletes with their commits, and measure index pages or relation bytes. Consider build/drop locks, downgrade cost and disk headroom. Justify each index with a reader and its write cost. For schema changes follow [the migration workflow](database.md), verify fresh install, populated upgrade and downgrade/re-upgrade on both engines. Keep deterministic work-growth assertions in PR tests and environment-sensitive timings in the benchmark evidence. Label static findings, executed plans, untested branches and remaining exceptions in the review.
+
+For startup compatibility, run the populated release-schema fixtures in
+`tests/integration/db/migrations/test_job_engine_migration.py::TestRunMigrations`
+through the new head. Check the original Job IDs, owner, terminal state and
+Pending Import reference after a second start. From `backend/`, run
+`python -m benchmarks.database.upgrade_rehearsal restart` for fresh application
+lifespans and `python -m benchmarks.database.upgrade_rehearsal indexes` to
+measure the two index revisions on populated disposable databases. Record the
+tested source revisions, engine versions, row counts, elapsed time and measured
+disk/WAL growth. Label unmeasured writer wait and space outside the database.

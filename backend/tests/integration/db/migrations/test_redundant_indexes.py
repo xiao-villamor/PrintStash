@@ -6,12 +6,15 @@ from sqlmodel import Session, create_engine, select
 
 from alembic import command
 from app.db.migrate import _alembic_config, run_migrations
-from app.db.models import MultipartModel, ProvenanceCapture
+from app.db.models import MultipartModel, PrintJob, PrintJobState, ProvenanceCapture
 from tests.containers import fresh_postgres_database
 from tests.factories import (
     build_capture,
+    build_file,
     build_model,
     build_multipart_model,
+    build_print_job,
+    build_printer,
     build_provenance_source,
 )
 
@@ -82,6 +85,85 @@ class TestRedundantIndexes:
                         assert [key] in unique
                         assert (f"ix_{table}_{key}" in indexes) == (
                             revision == "1abdc2e1a5b7"
+                        )
+        finally:
+            engine.dispose()
+
+
+class TestPrintHistoryIndexes:
+    @pytest.mark.parametrize(
+        "postgres", [False, pytest.param(True, marks=pytest.mark.postgres)]
+    )
+    def test_upgrades_populated_fleet_history(self, tmp_path, postgres):
+        url = (
+            fresh_postgres_database("history_upgrade")
+            if postgres
+            else f"sqlite:///{tmp_path / 'history.db'}"
+        )
+        run_migrations(url)
+        engine = create_engine(url)
+        config = _alembic_config(url)
+        ordered = {
+            "ix_print_jobs_model_history": ["model_id", "created_at"],
+            "ix_print_jobs_printer_history": ["printer_id", "created_at"],
+            "ix_print_jobs_fleet_history": ["finished_at", "created_at", "id"],
+            "ix_print_jobs_active_queue": ["deleted_at", "printer_id"],
+            "ix_print_jobs_printer_finished": [
+                "printer_id",
+                "finished_at",
+                "created_at",
+                "id",
+            ],
+            "ix_print_jobs_deleted_history": ["deleted_at"],
+        }
+        try:
+            for stage in ("fresh", "previous", "upgraded"):
+                if stage == "previous":
+                    command.downgrade(config, "f495a54a8a1a")
+                    with Session(engine) as session:
+                        model = build_model(session)
+                        file = build_file(session, model)
+                        printer = build_printer(session)
+                        for state in (
+                            PrintJobState.QUEUED,
+                            PrintJobState.COMPLETED,
+                            PrintJobState.FAILED,
+                        ):
+                            build_print_job(session, file, printer=printer, state=state)
+                if stage == "upgraded":
+                    command.upgrade(config, "head")
+                    with Session(engine) as session:
+                        assert session.exec(
+                            select(PrintJob.state).order_by(PrintJob.id)
+                        ).all() == [
+                            PrintJobState.QUEUED,
+                            PrintJobState.COMPLETED,
+                            PrintJobState.FAILED,
+                        ]
+                installed = {
+                    i["name"]: i for i in inspect(engine).get_indexes("print_jobs")
+                }
+                if stage == "previous":
+                    assert ordered.keys().isdisjoint(installed)
+                    assert {
+                        "ix_print_jobs_model_id",
+                        "ix_print_jobs_printer_id",
+                        "ix_print_jobs_deleted_at",
+                    } <= installed.keys()
+                else:
+                    for name, columns in ordered.items():
+                        assert installed[name]["column_names"] == columns
+                    for name in (
+                        "ix_print_jobs_fleet_history",
+                        "ix_print_jobs_printer_finished",
+                        "ix_print_jobs_deleted_history",
+                        "ix_print_jobs_active_queue",
+                    ):
+                        assert (
+                            installed[name]["dialect_options"].get(
+                                engine.name + "_where"
+                            )
+                            is not None
                         )
         finally:
             engine.dispose()

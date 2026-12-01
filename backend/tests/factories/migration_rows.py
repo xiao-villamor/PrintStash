@@ -6,7 +6,17 @@ import base64
 import zlib
 from datetime import datetime
 
-from sqlalchemy import Boolean, Date, DateTime, Float, Integer, MetaData, Numeric, Table
+from sqlalchemy import (
+    Boolean,
+    Connection,
+    Date,
+    DateTime,
+    Float,
+    Integer,
+    MetaData,
+    Numeric,
+    Table,
+)
 
 RELEASED_V0121_REVISION = "e7b4c1d9a6f2"
 
@@ -516,3 +526,33 @@ def seed_ingestion_scratch_receipt(connection, **overrides: object) -> str:
     values.update(overrides)
     seed_schema_row(connection, "ingestion_scratch_windows", **values)
     return str(values["id"])
+
+
+def seed_released_job_history(connection: Connection) -> None:
+    """Populate the released library with Jobs and a linked Pending Import."""
+    seed_released_v0121_rows(connection)
+    for job_id, kind, state in (
+        ("legacy-completed", "generic", "completed"),
+        ("legacy-running", "generic", "running"),
+        ("legacy-url", "url", "completed"),
+    ):
+        seed_schema_row(
+            connection,
+            "background_jobs",
+            id=job_id,
+            owner_user_id=1,
+            kind=kind,
+            state=state,
+            status_json='{"model_id":1,"file_id":1}',
+        )
+    seed_schema_row(
+        connection,
+        "inbox_items",
+        id=1,
+        owner_user_id=1,
+        source_kind="BROWSER",
+        state="COMPLETED",
+        manifest_json="{}",
+        requested_tags_json="[]",
+        background_job_id="legacy-completed",
+    )

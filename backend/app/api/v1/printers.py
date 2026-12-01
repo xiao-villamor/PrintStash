@@ -1544,7 +1544,7 @@ def list_jobs(
         live(PrintJob),
     )
     rows = session.exec(
-        stmt.order_by(PrintJob.created_at.desc()).limit(limit)  # type: ignore[attr-defined]
+        stmt.order_by(col(PrintJob.created_at).desc(), col(PrintJob.id)).limit(limit)
     ).all()
     file_types = {
         file.id: file.file_type

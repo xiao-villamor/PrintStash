@@ -232,7 +232,10 @@ def list_documents(
         )
         collection_path = _collection_path(session, model.collection_id)
         docs = session.exec(
-            stmt.where(Document.model_id == model_id).offset(offset).limit(limit)
+            stmt.where(Document.model_id == model_id)
+            .options(defer(col(Document.body)))
+            .offset(offset)
+            .limit(limit)
         ).all()
         return [
             _item_for_scope(doc, model.collection_id, collection_path, role)

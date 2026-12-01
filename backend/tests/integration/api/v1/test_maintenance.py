@@ -451,3 +451,18 @@ class TestAuthorisation:
         response = getattr(client, method)(path, headers=headers, **kwargs)
 
         assert response.status_code == 403, response.text
+
+
+class TestAuditSchedule:
+    def test_skipping_an_enabled_policy_advances_its_next_slot(
+        self, client, auth_headers
+    ):
+        url = "/api/v1/maintenance/audit-policies"
+        saved = client.put(url + "/quick", json={"enabled": True}, headers=auth_headers)
+        assert saved.status_code == 200, saved.text
+        response = client.post(url + "/quick/skip", headers=auth_headers)
+        assert response.status_code == 200, response.text
+        policies = client.get(url, headers=auth_headers).json()
+        quick = next(row for row in policies if row["mode"] == "quick")
+        assert quick["next_due_at"] == response.json()["next_due_at"]
+        assert quick["next_due_at"] > saved.json()["next_due_at"]

@@ -30,11 +30,89 @@ from app.modules.storage.storage_deletion import (
     enqueue_owned_key,
     process_storage_delete_intents,
 )
-from tests.factories import build_stored_file, store_owned_bytes
+from tests.factories import (
+    bearer,
+    build_stored_file,
+    grant_collection_role,
+    store_owned_bytes,
+)
 from tests.factories.content import binary_stl, png
 
 
 class TestMultipartModels:
+    def test_composition_reads_scale_by_page(
+        self,
+        client,
+        db_session,
+        make_user,
+        make_collection,
+        make_model,
+        make_multipart_model,
+        make_multipart_part,
+        make_document,
+        sql_statements,
+    ):
+        viewer = make_user()
+        shared, private = make_collection("Shared"), make_collection("Private")
+        grant_collection_role(db_session, viewer, shared)
+        headers = bearer(viewer)
+        first = make_multipart_model("Primary", collection=shared)
+        first_part = make_multipart_part(first)
+        counts = {}
+        readable, all_sets = [], [first.id]
+        for i in range(24):
+            group = make_multipart_model(
+                f"Other {i}", collection=shared if i % 4 != 3 else private
+            )
+            part = make_multipart_part(group)
+            model = make_model(
+                f"Component {i:03d}", collection=shared if i % 3 else private
+            )
+            for parent, target in [(group, part), (first, first_part)]:
+                db_session.add(
+                    MultipartModelChoice(
+                        multipart_model_id=parent.id,
+                        multipart_part_id=target.id,
+                        model_id=model.id,
+                        sort_order=i,
+                    )
+                )
+            db_session.commit()
+            make_document(
+                f"Guide {i}", multipart_model_id=first.id, collection_id=shared.id
+            )
+            if i % 4 != 3:
+                all_sets.append(group.id)
+            if i % 3:
+                readable.append(model.id)
+            if i not in (3, 23):
+                continue
+            url = "/api/v1/multipart-models"
+            for entry in ("page", "detail", "candidates"):
+                path = {
+                    "page": url,
+                    "detail": f"{url}/{first.id}",
+                    "candidates": f"{url}/{first.id}/candidates",
+                }[entry]
+                with sql_statements.recording():
+                    response = client.get(path, headers=headers)
+                assert response.status_code == 200, response.text
+                data = response.json()
+                if entry == "page":
+                    assert {r["id"] for r in data} == set(all_sets)
+                    primary = next(r for r in data if r["id"] == first.id)
+                    assert primary["model_count"] == primary["guide_count"] == i + 1
+                    assert primary["member_model_ids"] == readable
+                elif entry == "detail":
+                    assert len(data["guides"]) == i + 1
+                    assert [
+                        m["id"] for m in data["parts"][0]["models"] if m["available"]
+                    ] == readable
+                else:
+                    assert [r["id"] for r in data] == readable
+                counts.setdefault(entry, []).append(sql_statements.count)
+        assert all(small == large for small, large in counts.values()), counts
+
     def test_create_persists_initial_parts(
         self, client, auth_headers, make_model, make_collection
     ):

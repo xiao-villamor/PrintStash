@@ -1081,6 +1081,16 @@ class TestConfigurationTransaction:
 
 
 class TestPreviewControl:
+    def test_operator_can_fetch_the_configured_example(self, client, auth_headers):
+        response = client.get(
+            "/api/v1/config/preview-example",
+            headers=auth_headers,
+            params={"look": "sage", "floor_grid": False},
+        )
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"] == "image/webp"
+        assert response.content.startswith(b"RIFF")
+
     def test_saves_previews_apart_from_mesh_processing(
         self, client: TestClient, auth_headers: dict[str, str], db_session: Session
     ) -> None:
