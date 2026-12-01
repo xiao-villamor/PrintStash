@@ -186,6 +186,52 @@ def _make_gcode(
 
 
 class TestSyncPrinterFiles:
+    def test_inventory_audit_trail_scales_by_refresh(
+        self, db_session, make_printer, make_user, sql_statements
+    ):
+        import json
+
+        from app.db.models import AuditLog
+        from app.modules.administration import audit
+
+        audit.install_audit_listeners()
+        actor = make_user().id
+        counts = []
+        previous_actor = audit.current_audit_context()
+        try:
+            audit.set_audit_context(actor_id=actor, ip="127.0.0.1")
+            for size in (4, 64):
+                printer = make_printer()
+                rows = [{"path": f"test-{n}.gcode", "size": 20} for n in range(size)]
+                per_size = []
+                for action, value in (("create", 20), ("update", 35)):
+                    for row in rows:
+                        row["size"] = value
+                    with sql_statements.recording():
+                        saved = sync_printer_files(
+                            db_session, printer_id=printer.id, remote_files=rows
+                        )
+                    ids = {r.id for r in saved}
+                    entries = db_session.exec(
+                        select(AuditLog).where(
+                            AuditLog.resource_type == "printer_files",
+                            AuditLog.action == action,
+                        )
+                    ).all()
+                    entries = [r for r in entries if r.resource_id in ids]
+                    assert {r.resource_id for r in entries} == ids
+                    assert all(
+                        r.actor_id == actor
+                        and r.ip == "127.0.0.1"
+                        and json.loads(r.diff_json)["size_bytes"]["after"] == value
+                        for r in entries
+                    )
+                    per_size.append(sql_statements.count)
+                counts.append(per_size)
+        finally:
+            audit.set_audit_context(actor_id=previous_actor[0], ip=previous_actor[1])
+        assert counts[0] == counts[1], counts
+
     def test_failed_inventory_refresh_can_be_retried(self, db_session, make_printer):
         from sqlalchemy import event
 
@@ -270,7 +316,9 @@ class TestSyncPrinterFiles:
                 assert sum(r.matched_by == "external" for r in rows) == size - size // 4
                 counts_at_size.append(sql_statements.count)
             counts.append(counts_at_size)
-        assert counts[1][0] <= counts[0][0] + 1 and counts[1][1] <= counts[0][1], counts
+        # The expanded inventory also updates old rows and, when auditing is
+        # installed, records those updates as a second write batch.
+        assert counts[1][0] <= counts[0][0] + 2 and counts[1][1] <= counts[0][1], counts
         # The last inventory crosses the 256-item match batch; each extra batch
         # can read marker IDs, upload history, filenames and sizes once.
         assert counts[2][0] <= counts[1][0] + 5 and counts[2][1] <= counts[1][1] + 5, (

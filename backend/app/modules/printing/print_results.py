@@ -41,6 +41,13 @@ def resolve_completion_cost(
     """
 
     md = session.exec(select(Metadata).where(Metadata.file_id == job.file_id)).first()
+    return completion_cost(job, md, models_costing.cost_profiles(session))
+
+
+def completion_cost(
+    job: PrintJob, md: Metadata | None, profiles: list[FilamentProfile]
+) -> tuple[float | None, float | None]:
+    """Freeze cost using the Metadata and catalog read for this transaction."""
     if job.filament_used_g is not None:
         grams = job.filament_used_g
     elif md is not None:
@@ -48,7 +55,6 @@ def resolve_completion_cost(
     else:
         grams = None
 
-    profiles = models_costing.cost_profiles(session)
     cost = models_costing.filament_cost_for_job(
         profiles, md, grams, job.spool_filament_id
     )
@@ -74,6 +80,16 @@ def linked_profile_for_spool(
     ).first()
 
 
+def promote_if_eligible(file: File) -> bool:
+    if file.deleted_at is not None or file.revision_status not in (
+        None,
+        FileRevisionStatus.NEEDS_TEST,
+    ):
+        return False
+    file.revision_status = FileRevisionStatus.KNOWN_GOOD
+    return True
+
+
 def mark_known_good_if_eligible(session: Session, file_id: int) -> bool:
     """Promote a revision to known_good after a successful print.
 
@@ -82,15 +98,11 @@ def mark_known_good_if_eligible(session: Session, file_id: int) -> bool:
     changed the status. The caller is responsible for the feature toggle.
     """
     f = session.get(File, file_id)
-    if f is None or f.deleted_at is not None:
+    if f is None or not promote_if_eligible(f):
         return False
-    if f.revision_status in (None, FileRevisionStatus.NEEDS_TEST):
-        f.revision_status = FileRevisionStatus.KNOWN_GOOD
-        session.add(f)
-        session.commit()
-        logger.info("auto-marked file %s known_good after successful print", file_id)
-        return True
-    return False
+    session.commit()
+    logger.info("auto-marked file %s known_good after successful print", file_id)
+    return True
 
 
 def record_spool_usage(session: Session, job: PrintJob) -> bool:

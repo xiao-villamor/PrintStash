@@ -31,6 +31,25 @@ def embedding_endpoint():
 
 
 class TestCreateEndpoint:
+    def test_registers_a_configured_environment_endpoint(
+        self, client, auth_headers, embedding_endpoint, monkeypatch
+    ):
+        from app.core.config import _overlay
+
+        for key, value in {
+            "embedding_provider": "openai_compatible",
+            "embedding_endpoint": PROPOSAL["base_url"],
+            "embedding_model": PROPOSAL["model"],
+            "embedding_native_dimension": 4,
+        }.items():
+            monkeypatch.setitem(_overlay, key, value)
+        response = client.post(
+            "/api/v1/config/ai-search/endpoints/from-environment/embedding",
+            headers=auth_headers,
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["model"] == PROPOSAL["model"]
+
     def test_rejects_an_unconfigured_environment_import(self, client, auth_headers):
         response = client.post(
             "/api/v1/config/ai-search/endpoints/from-environment/embedding",

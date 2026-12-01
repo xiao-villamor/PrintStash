@@ -4,7 +4,7 @@ import json
 from contextvars import ContextVar
 from typing import Any
 
-from sqlalchemy import event, inspect
+from sqlalchemy import event, insert, inspect
 from sqlalchemy.orm import Session as SASession
 
 from app.db.models import AuditLog
@@ -138,6 +138,52 @@ def _diff_for_obj(obj: Any) -> dict[str, Any]:
     return out
 
 
+def _write_entries(session: SASession, rows: list[AuditLog]) -> None:
+    if rows:
+        # The generated audit IDs are never consumed. Execute one batch in
+        # the caller's transaction, including during the ORM after_flush hook.
+        session.connection().execute(
+            insert(AuditLog.__table__), [row.model_dump(exclude={"id"}) for row in rows]
+        )
+
+
+def insert_audited_rows(session: SASession, rows: list, correlation_key) -> None:
+    """Insert one type of new row; the caller's key is unique within this batch.
+
+    RETURNING order varies by dialect. Use the returned business key to tie
+    each create diff to its database-assigned identity without reloading it.
+    """
+    if not rows:
+        return
+    table = correlation_key.class_
+    identities = dict(
+        session.execute(
+            insert(table)
+            .returning(correlation_key, table.id)
+            .execution_options(render_nulls=True),
+            [row.model_dump(exclude={"id"}) for row in rows],
+        ).all()
+    )
+    if len(identities) != len(rows):
+        raise ValueError("bulk create requires distinct correlation keys")
+    if _installed and not getattr(table, "__audit_exclude__", False):
+        actor, ip = current_audit_context()
+        _write_entries(
+            session,
+            [
+                AuditLog(
+                    actor_id=actor,
+                    ip=ip,
+                    action="create",
+                    resource_type=table.__tablename__,
+                    resource_id=identities[getattr(row, correlation_key.key)],
+                    diff_json=json.dumps(_diff_for_obj(row), default=str),
+                )
+                for row in rows
+            ],
+        )
+
+
 def install_audit_listeners() -> None:
     global _installed
     if _installed:
@@ -207,7 +253,6 @@ def install_audit_listeners() -> None:
                     ip=ip,
                 )
             )
-        if rows:
-            session.add_all(rows)
+        _write_entries(session, rows)
 
     _installed = True

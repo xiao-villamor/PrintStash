@@ -11,14 +11,23 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Any, List
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
-from app.db.models import File, FileType, PrintJob, PrintJobState
+from app.db.models import (
+    File,
+    FileType,
+    Metadata,
+    PrintJob,
+    PrintJobState,
+)
 from app.db.scopes import live
 from app.db.session import get_session_factory
+from app.db.transactions import begin_write
+from app.modules.administration.audit import insert_audited_rows
 from app.modules.administration.runtime_config import auto_mark_known_good_enabled
 from app.modules.printing import filament as filament_svc
 from app.modules.printing import print_results
+from app.modules.printing.costing import cost_profiles
 from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
 from app.schemas.models import ImportedPrintJobRead
 
@@ -79,13 +88,13 @@ def _import_history_with_session(
     printer_id: int,
 ) -> List[ImportedPrintJobRead]:
     gcode_files = session.exec(
-        select(File)
+        select(col(File.id), col(File.original_filename))
         .where(File.model_id == model_id)
         .where(live(File))
         .where(File.file_type == FileType.GCODE)
         .order_by(File.version.asc())  # type: ignore[attr-defined]
     ).all()
-    filenames_to_file = {f.original_filename.lower(): f for f in gcode_files}
+    filenames = {name.lower(): file_id for file_id, name in gcode_files}
 
     existing_remote = {
         row.lower()
@@ -99,22 +108,41 @@ def _import_history_with_session(
 
     results: List[ImportedPrintJobRead] = []
     newly_completed_file_ids: set[int] = set()
+    new_jobs = []
+    profiles = None
+    requested = {entry.get("filename", "").lower() for entry in history}
+    matched_ids = {
+        filenames[name]
+        for name in requested.difference(existing_remote)
+        if name in filenames
+    }
+    metadata = (
+        {
+            row.file_id: row
+            for row in session.exec(
+                select(Metadata).where(col(Metadata.file_id).in_(matched_ids))
+            )
+        }
+        if matched_ids
+        else {}
+    )
     for entry in history:
         fname = entry.get("filename", "")
-        matched = filenames_to_file.get(fname.lower())
+        file_id = filenames.get(fname.lower())
         already_imported = fname.lower() in existing_remote
 
-        if matched and not already_imported:
+        if file_id is not None and not already_imported:
             raw_status = entry.get("status", "completed")
             state = _STATE_MAP.get(raw_status, PrintJobState.COMPLETED)
             start_ts = entry.get("start_time")
             end_ts = entry.get("end_time")
             duration = entry.get("print_duration")
             used_mm = entry.get("filament_used")
-            material = print_results.material_type_for_file(session, matched.id)
+            md = metadata.get(file_id)
+            material = md.material_type if md else None
             job = PrintJob(
                 printer_id=printer_id,
-                file_id=matched.id,
+                file_id=file_id,
                 model_id=model_id,
                 remote_filename=fname,
                 state=state,
@@ -128,12 +156,14 @@ def _import_history_with_session(
                 else None,
             )
             if state == PrintJobState.COMPLETED:
-                job.filament_g_effective, job.cost = (
-                    print_results.resolve_completion_cost(session, job)
+                if profiles is None:
+                    profiles = cost_profiles(session)
+                job.filament_g_effective, job.cost = print_results.completion_cost(
+                    job, md, profiles
                 )
-                newly_completed_file_ids.add(matched.id)
+                newly_completed_file_ids.add(file_id)
 
-            session.add(job)
+            new_jobs.append(job)
             existing_remote.add(fname.lower())
 
             results.append(
@@ -143,24 +173,32 @@ def _import_history_with_session(
                     print_duration=entry.get("print_duration"),
                     start_time=start_ts,
                     end_time=end_ts,
-                    matched_file_id=matched.id,
+                    matched_file_id=file_id,
                     imported=True,
                 )
             )
-        elif matched and already_imported:
+        elif file_id is not None and already_imported:
             results.append(
                 ImportedPrintJobRead(
                     filename=fname,
                     status=entry.get("status", ""),
-                    matched_file_id=matched.id,
+                    matched_file_id=file_id,
                     imported=False,
                 )
             )
 
+    insert_audited_rows(session, new_jobs, PrintJob.remote_filename)
     session.commit()
 
     if newly_completed_file_ids and auto_mark_known_good_enabled(session):
-        for file_id in newly_completed_file_ids:
-            print_results.mark_known_good_if_eligible(session, file_id)
+        begin_write(session, immediate=True)
+        files = session.exec(
+            select(File)
+            .where(col(File.id).in_(newly_completed_file_ids))
+            .with_for_update()
+        ).all()
+        for file in files:
+            print_results.promote_if_eligible(file)
+        session.commit()
 
     return results

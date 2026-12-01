@@ -8,13 +8,14 @@ from itertools import batched
 from pathlib import PurePosixPath
 from typing import Any
 
-from sqlalchemy import Select, func, insert
+from sqlalchemy import Select, func
 from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import File, FileType, Printer, PrinterFile, PrintJob
 from app.db.scopes import live
 from app.db.transactions import begin_write
+from app.modules.administration.audit import insert_audited_rows
 
 # The vault marker is appended by build_traceable_remote_filename as the LAST
 # "__"-delimited segment, right before the extension:
@@ -316,11 +317,7 @@ def sync_printer_files(
             )
             seen.add(name)
 
-    if added:
-        session.execute(
-            insert(PrinterFile).execution_options(render_nulls=True),
-            [r.model_dump(exclude={"id"}) for r in added],
-        )
+    insert_audited_rows(session, added, PrinterFile.remote_filename)
     now = utcnow()
     for row in existing:
         if row.remote_filename in seen:

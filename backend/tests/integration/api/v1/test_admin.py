@@ -908,6 +908,9 @@ class TestRunGc:
         created = client.post("/api/v1/admin/gc", headers=_headers(admin)).json()
         run = db_session.get(admin_api.GcRun, created["id"])
         assert run is not None
+        persisted = client.get(f"/api/v1/admin/gc/{run.id}", headers=_headers(admin))
+        assert persisted.status_code == 200, persisted.text
+        assert persisted.json()["digest"] == created["digest"]
         monkeypatch.setattr(
             admin_api.gc_planner,
             "approve_plan",
