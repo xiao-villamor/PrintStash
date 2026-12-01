@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- Retry discovery of pending background work when another source holds the shared lane, so new model covers can start before the next periodic scan.
+- Keep the Library reading position when a resize changes the number of columns while the viewport starts between two card rows.
+- Keep Connect MCP aligned beside the workspace menu when it opens during the parent menu's animation.
+- Return the OAuth `invalid_grant` error when a remote MCP authorization code or refresh token can no longer be exchanged.
 - Restore browser extension uploads from MakerWorld and other supported marketplaces on PrintStash v0.15.1. Older servers receive file captures for review in Pending Imports.
 
 ### Performance

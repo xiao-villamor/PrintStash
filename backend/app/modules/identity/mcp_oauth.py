@@ -285,23 +285,26 @@ class PrintStashOAuth:
 
     def _exchange_code(self, code: UserCode) -> OAuthToken:
         with get_session_factory().scoped_session() as session:
-            if not _take(session, Kind.CODE, code.code):
-                raise TokenError(
-                    "invalid_grant", "Authorization has expired or was used."
-                )
-            user = _active_user(session, code.subject, code.auth_version)
-            if user is None:
-                raise TokenError(
-                    "invalid_grant", "PrintStash session is no longer valid."
-                )
-            return self._issue(
-                session,
-                user,
-                code.client_id,
-                code.scopes,
-                secrets.token_urlsafe(32),
-                int(time.time()) + REFRESH_TTL,
-            )
+            consumed = _take(session, Kind.CODE, code.code)
+            if consumed:
+                user = _active_user(session, code.subject, code.auth_version)
+                if user is not None:
+                    return self._issue(
+                        session,
+                        user,
+                        code.client_id,
+                        code.scopes,
+                        secrets.token_urlsafe(32),
+                        int(time.time()) + REFRESH_TTL,
+                    )
+        # The SDK error is frozen. A generator context manager tries to assign
+        # its traceback during cleanup, which would mask the OAuth response.
+        raise TokenError(
+            "invalid_grant",
+            "PrintStash session is no longer valid."
+            if consumed
+            else "Authorization has expired or was used.",
+        )
 
     async def load_refresh_token(
         self, client: OAuthClientInformationFull, refresh_token: str
@@ -324,28 +327,29 @@ class PrintStashOAuth:
 
     def _refresh(self, refresh: UserRefresh, scopes: list[str]) -> OAuthToken:
         with get_session_factory().scoped_session() as session:
-            if not _take(session, Kind.REFRESH, refresh.token):
-                raise TokenError(
-                    "invalid_grant", "The refresh token has expired or was used."
-                )
-            user = _active_user(session, refresh.subject, refresh.auth_version)
-            if user is None:
-                raise TokenError(
-                    "invalid_grant", "PrintStash session is no longer valid."
-                )
-            session.execute(
-                delete(McpOAuthRecord).where(
-                    McpOAuthRecord.grant_id == refresh.grant_id
-                )
-            )
-            return self._issue(
-                session,
-                user,
-                refresh.client_id,
-                scopes or refresh.scopes,
-                refresh.grant_id,
-                refresh.refresh_until,
-            )
+            consumed = _take(session, Kind.REFRESH, refresh.token)
+            if consumed:
+                user = _active_user(session, refresh.subject, refresh.auth_version)
+                if user is not None:
+                    session.execute(
+                        delete(McpOAuthRecord).where(
+                            McpOAuthRecord.grant_id == refresh.grant_id
+                        )
+                    )
+                    return self._issue(
+                        session,
+                        user,
+                        refresh.client_id,
+                        scopes or refresh.scopes,
+                        refresh.grant_id,
+                        refresh.refresh_until,
+                    )
+        raise TokenError(
+            "invalid_grant",
+            "PrintStash session is no longer valid."
+            if consumed
+            else "The refresh token has expired or was used.",
+        )
 
     def _issue(
         self,

@@ -280,4 +280,29 @@ describe("LibraryItems", () => {
     await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
     expect(scroller.scrollTop).toBe(0);
   });
+
+  it("retains the first visible card when the reading edge is in a row gap", async () => {
+    render(<Grid />);
+    const root = grid().closest("[data-library-renderer]")!;
+    const scroller = root.parentElement!;
+    const card = screen.getByText("Card 0").closest("[data-library-key]")!;
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 1250, 700));
+    vi.spyOn(root, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 40, 1000, 1000));
+    vi.spyOn(card, "getBoundingClientRect").mockImplementation(
+      () =>
+        new DOMRect(
+          0,
+          grid().style.gridTemplateColumns === "repeat(3, 322px)" ? 108 : 208,
+          300,
+          240,
+        ),
+    );
+    scroller.scrollTop = 200;
+
+    width = 1250;
+    act(() => window.dispatchEvent(new Event(PANE_SETTLED_EVENT)));
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+
+    expect(scroller.scrollTop).toBe(300);
+  });
 });

@@ -22,6 +22,22 @@ import { aModel, aModelListItem, aMultipartModel } from "../../src/test-support/
 
 useMockApi();
 
+async function notifyVisibleLibrary(page: Page, observedChange: () => boolean): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        if (observedChange()) return true;
+        // A visibility notification can coalesce with the startup revision read.
+        await page.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
+        );
+        return observedChange();
+      },
+      { timeout: 5_000 },
+    )
+    .toBe(true);
+}
+
 test.describe("vault route", () => {
   test("preserves range selection across a page append", async ({ page }) => {
     const models = Array.from({ length: 4 }, (_, index) =>
@@ -114,11 +130,13 @@ test.describe("vault route", () => {
   test("applies a change to a single-page library by itself", async ({ page }) => {
     const browseRequests: string[] = [];
     let changed = false;
-    await page.route("**/api/v1/models/browse/revision", (route) =>
-      route.fulfill({
+    let observedChange = false;
+    await page.route("**/api/v1/models/browse/revision", (route) => {
+      observedChange = changed;
+      return route.fulfill({
         json: { browse_revision: changed ? "r2" : "r1", authorization_revision: "a1" },
-      }),
-    );
+      });
+    });
     await page.route("**/api/v1/models/browse?**", (route) => {
       browseRequests.push(route.request().url());
       return route.fulfill({
@@ -143,13 +161,7 @@ test.describe("vault route", () => {
     await expect(page.getByText("Original bracket", { exact: true })).toBeVisible();
     const initialReads = browseRequests.length;
     changed = true;
-    const authorityRead = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/v1/models/browse/revision",
-    );
-    await page.evaluate(() =>
-      document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
-    );
-    await authorityRead;
+    await notifyVisibleLibrary(page, () => observedChange);
 
     await expect(page.getByText("Current bracket", { exact: true })).toBeVisible();
     await expect(
@@ -163,13 +175,15 @@ test.describe("vault route", () => {
   test("a Model added to the open view eases in while the others stay put", async ({ page }) => {
     await recordAnimationStarts(page);
     let changed = false;
+    let observedChange = false;
     const existing = aModelListItem({ id: 1, name: "Existing bracket", thumbnail_url: null });
     const added = aModelListItem({ id: 2, name: "Added bracket", thumbnail_url: null });
-    await page.route("**/api/v1/models/browse/revision", (route) =>
-      route.fulfill({
+    await page.route("**/api/v1/models/browse/revision", (route) => {
+      observedChange = changed;
+      return route.fulfill({
         json: { browse_revision: changed ? "r2" : "r1", authorization_revision: "a1" },
-      }),
-    );
+      });
+    });
     await page.route("**/api/v1/models/browse?**", (route) =>
       route.fulfill({
         json: {
@@ -187,9 +201,7 @@ test.describe("vault route", () => {
     await page.goto("/");
     await expect(page.getByText("Existing bracket", { exact: true })).toBeVisible();
     changed = true;
-    await page.evaluate(() =>
-      document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
-    );
+    await notifyVisibleLibrary(page, () => observedChange);
 
     const arrival = page.locator("article", { hasText: "Added bracket" });
     await expect(arrival).toBeVisible();

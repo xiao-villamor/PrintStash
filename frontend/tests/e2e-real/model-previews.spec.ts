@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./helpers";
-import type { JobAccepted, JobStatus, ModelRead } from "../../src/types";
+import type { DerivativeRead, JobAccepted, JobStatus, ModelRead } from "../../src/types";
 
 function previewMode(page: Page, name: string) {
   return page
@@ -248,7 +248,7 @@ test.describe("Generated Model views", () => {
 });
 
 test.describe("Generated Model views under bulk ingestion", () => {
-  test("measures first-cover availability during bulk ingestion", async ({ page }) => {
+  test("measures first-cover availability during bulk ingestion", async ({ page }, testInfo) => {
     test.setTimeout(180_000);
     const prefix = `e2e-preview-bulk-${Date.now()}`;
     const backend = resolve("../backend");
@@ -337,6 +337,29 @@ test.describe("Generated Model views under bulk ingestion", () => {
           { timeout: 120_000 },
         )
         .toEqual(["ready", "ready", "ready", "ready"]);
+    } catch (error) {
+      // Capture the producer state before cleanup removes the pending Artifacts.
+      const observed = await Promise.allSettled(
+        Array.from(models, async (id) => {
+          const response = await page.request.get(`/api/v1/models/${id}`);
+          if (!response.ok()) return { id, status: response.status() };
+          const model: ModelRead = await response.json();
+          const files = await Promise.all(
+            model.files.map(async (file) => {
+              const result = await page.request.get(`/api/v1/files/${file.id}/derivatives`);
+              if (!result.ok()) return { id: file.id, status: result.status() };
+              const derivatives: DerivativeRead[] = await result.json();
+              return { id: file.id, derivatives };
+            }),
+          );
+          return { id, files };
+        }),
+      );
+      await testInfo.attach("bulk-preview-derivatives", {
+        body: JSON.stringify(observed, null, 2),
+        contentType: "application/json",
+      });
+      throw error;
     } finally {
       for (const id of models) await page.request.delete(`/api/v1/models/${id}`);
       const restored = await page.request.put("/api/v1/config", {

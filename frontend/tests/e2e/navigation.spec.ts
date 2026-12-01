@@ -146,9 +146,13 @@ test.describe("desktop workspace quick access", () => {
     await expect(claude).toBeFocused();
     const link = new URL((await claude.getAttribute("href"))!);
     expect(link.searchParams.get("connectorUrl")).toBe(url);
-    const parentBox = (await workspace.boundingBox())!;
-    const submenuBox = (await submenu.boundingBox())!;
-    expect(submenuBox.x).toBeGreaterThanOrEqual(parentBox.x + parentBox.width);
+    await expect
+      .poll(async () => {
+        const parentBox = await workspace.boundingBox();
+        const submenuBox = await submenu.boundingBox();
+        return parentBox && submenuBox ? submenuBox.x - parentBox.x - parentBox.width : -1;
+      })
+      .toBeGreaterThanOrEqual(0);
     await page.screenshot({ path: testInfo.outputPath("connect-mcp-workspace.png") });
     await page.keyboard.press("ArrowLeft");
     await expect(submenu).toHaveCount(0);

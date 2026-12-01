@@ -388,6 +388,82 @@ describe("DropdownMenu", () => {
   });
 
   describe("keyboard navigation", () => {
+    describe("submenu keyboard ownership", () => {
+      function Submenu({ direction }: { direction: "ltr" | "rtl" }) {
+        const [open, setOpen] = useState(false);
+        return (
+          <DropdownMenu
+            submenu
+            animate={false}
+            open={open}
+            onOpenChange={setOpen}
+            trigger={
+              <button type="button" data-menu-trigger>
+                More choices
+              </button>
+            }
+            className={direction}
+          >
+            <MenuItems />
+          </DropdownMenu>
+        );
+      }
+
+      beforeEach(() => {
+        const original = window.getComputedStyle.bind(window);
+        vi.spyOn(window, "getComputedStyle").mockImplementation((element) => {
+          const style = original(element);
+          style.direction = element.classList.contains("rtl") ? "rtl" : "ltr";
+          return style;
+        });
+      });
+
+      it.each([
+        { direction: "ltr" as const, enter: "ArrowRight", back: "ArrowLeft" },
+        { direction: "rtl" as const, enter: "ArrowLeft", back: "ArrowRight" },
+      ])(
+        "moves focus back to the trigger when closing a $direction submenu",
+        ({ direction, enter, back }) => {
+          const { getByRole } = openMenu(<Submenu direction={direction} />);
+          const trigger = getByRole("button", { name: "More choices" });
+          trigger.focus();
+          fireEvent.keyDown(trigger, { key: enter });
+          act(() => vi.advanceTimersToNextFrame());
+          const first = getByRole("menuitem", { name: "Rename" });
+          expect(first).toHaveFocus();
+
+          fireEvent.keyDown(first, { key: back });
+
+          expect(trigger).toHaveFocus();
+          expect(screen.queryByRole("menu")).toBeNull();
+        },
+      );
+
+      it("reenters an open submenu from its trigger", () => {
+        openMenu(<Submenu direction="ltr" />);
+        const trigger = screen.getByRole("button", { name: "More choices" });
+        fireEvent.keyDown(trigger, { key: "ArrowRight" });
+        const first = screen.getByRole("menuitem", { name: "Rename" });
+        trigger.focus();
+
+        fireEvent.keyDown(trigger, { key: "ArrowRight" });
+
+        expect(first).toHaveFocus();
+      });
+
+      it("leaves vertical navigation on an open submenu trigger to its parent", () => {
+        openMenu(<Submenu direction="ltr" />);
+        const trigger = screen.getByRole("button", { name: "More choices" });
+        fireEvent.keyDown(trigger, { key: "ArrowRight" });
+        trigger.focus();
+
+        const handled = fireEvent.keyDown(trigger, { key: "ArrowDown" });
+
+        expect(handled).toBe(true);
+        expect(trigger).toHaveFocus();
+      });
+    });
+
     it("focuses the first item when it opens", () => {
       openMenu(
         <DropdownMenu open={true} onOpenChange={vi.fn<(open: boolean) => void>()} trigger={TRIGGER}>
@@ -1086,6 +1162,55 @@ describe("DropdownMenu viewport placement", () => {
       </DropdownMenu>,
     );
     expect(screen.getByRole("menu")).toHaveStyle({ left: "20px", top: "248px" });
+  });
+
+  it("prefers the left side in right-to-left layouts when both sides fit", () => {
+    panelGeometry(100, 200);
+    vi.stubGlobal("innerWidth", 800);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(300, 200, 120, 40),
+    );
+    const original = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element) => {
+      const style = original(element);
+      style.direction = "rtl";
+      return style;
+    });
+
+    openMenu(
+      <DropdownMenu portal open submenu onOpenChange={() => {}} trigger={TRIGGER}>
+        <MenuItems />
+      </DropdownMenu>,
+    );
+
+    expect(screen.getByRole("menu")).toHaveStyle({ left: "92px", transformOrigin: "right top" });
+  });
+
+  it("realigns the submenu when its parent finishes moving without resizing", () => {
+    panelGeometry(100, 200);
+    openMenu(
+      <div role="menu" aria-label="Workspace">
+        <DropdownMenu
+          portal
+          open
+          submenu
+          aria-label="Choices"
+          onOpenChange={() => {}}
+          trigger={TRIGGER}
+        >
+          <MenuItems />
+        </DropdownMenu>
+      </div>,
+    );
+    const submenu = screen.getByRole("menu", { name: "Choices" });
+    expect(submenu).toHaveStyle({ left: "228px" });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(120, 200, 120, 40),
+    );
+
+    fireEvent.transitionEnd(screen.getByRole("menu", { name: "Workspace" }));
+
+    expect(submenu).toHaveStyle({ left: "248px" });
   });
 
   it("anchors a contextual menu at the pointer position", () => {

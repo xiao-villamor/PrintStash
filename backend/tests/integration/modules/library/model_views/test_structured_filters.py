@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
 from sqlmodel import Session
 
 import app.modules.library.model_views.facets as models_facets
@@ -49,6 +50,59 @@ from tests.factories import (
 
 
 class TestListItems:
+    @pytest.mark.parametrize(
+        ("bounds", "expected"),
+        [
+            pytest.param(
+                {"min_mm": 25}, ["At the limit", "Above the limit"], id="minimum"
+            ),
+            pytest.param(
+                {"max_mm": 25}, ["Below the limit", "At the limit"], id="maximum"
+            ),
+            pytest.param({"min_mm": 25, "max_mm": 25}, ["At the limit"], id="exact"),
+        ],
+    )
+    def test_bounds_the_model_extent_using_its_latest_measured_mesh(
+        self, db_session, make_user, make_model, make_file, bounds, expected
+    ):
+        user = make_user(superuser=True)
+        for label, width in (
+            ("Below the limit", 20),
+            ("At the limit", 25),
+            ("Above the limit", 30),
+        ):
+            model = make_model(label)
+            make_file(
+                model,
+                file_type=FileType.STL,
+                metadata={"bbox_x_mm": 50, "bbox_y_mm": 10, "bbox_z_mm": 1},
+            )
+            make_file(
+                model,
+                file_type=FileType.STL,
+                metadata={"bbox_x_mm": width, "bbox_y_mm": 10, "bbox_z_mm": 1},
+            )
+        make_model("Unmeasured")
+
+        rows = models_listing.list_items(
+            db_session, user, filters=ModelFilters.model_validate({"extent_x": bounds})
+        )
+
+        assert {row.name for row in rows} == set(expected)
+
+    def test_excludes_models_with_effective_tags_from_untagged_search(
+        self, db_session, make_user, make_model, make_tag, tag_model
+    ):
+        user = make_user(superuser=True)
+        untagged = make_model("Untagged")
+        tag_model(make_model("Tagged"), make_tag("bracket"))
+
+        rows = models_listing.list_items(
+            db_session, user, filters=ModelFilters(untagged=True)
+        )
+
+        assert [row.id for row in rows] == [untagged.id]
+
     def test_structured_filters_require_metadata_on_same_artifact(
         self,
         db_session: Session,
