@@ -459,11 +459,22 @@ test.describe("Sliced G-code plates", () => {
       expect(revision.gcode_revision_number).toBe(2);
       expect(revision.is_recommended).toBe(true);
       await page.getByRole("button", { name: "Preview G-code", exact: true }).click();
-      await page
+      const preview = page.getByRole("region", { name: "Preview", exact: true });
+      await preview
         .getByRole("group", { name: "Sliced plates" })
         .getByRole("button", { name: "Plate 02" })
         .click();
-      await expect(page.getByRole("slider")).toBeVisible();
+      const layers = preview.getByRole("slider", { name: "Current layer", exact: true });
+      const busy = preview
+        .getByRole("alert")
+        .filter({ hasText: "Other previews are being prepared" });
+      // An overlapping preview can briefly exhaust the server's conversion slots.
+      await expect(async () => {
+        if (await busy.isVisible()) {
+          await busy.getByRole("button", { name: "Try preview again", exact: true }).click();
+        }
+        await expect(layers).toBeVisible({ timeout: 1_000 });
+      }).toPass({ timeout: 15_000, intervals: [500, 1_000, 2_000] });
       await page.getByRole("button", { name: "Prepare print", exact: true }).click();
       const send = page.getByRole("dialog", { name: "Prepare print", exact: true });
       await expect(
