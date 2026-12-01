@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Restore browser extension uploads from MakerWorld and other supported marketplaces on PrintStash v0.15.1. Older servers receive file captures for review in Pending Imports.
+
 ### Added
 
 - Grant a user access to all collections at once, or choose whether an individual collection grant includes sub-collections.

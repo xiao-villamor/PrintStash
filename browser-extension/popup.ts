@@ -2469,6 +2469,7 @@ async function runCapture() {
       }
       const receipt = await capture.run((signal) =>
         captureSequentialFiles({
+          legacyServer: !importIntentSupported,
           uploadProgress: transferProgress,
           ...preferences,
           fetchImpl: transferFetch,
@@ -2674,7 +2675,7 @@ async function runCapture() {
     if (captureRoute === "candidate_confirmation") {
       if (!visibleCapture) throw new Error("The active tab has no normalized capture source.");
       let images: SourceGalleryImage[] | null = [];
-      if (activePage?.id) {
+      if (importIntentSupported && activePage?.id) {
         const tabId = activePage.id;
         try {
           if (visibleCapture.source.provider === "printables") {

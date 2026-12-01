@@ -127,6 +127,7 @@ export async function captureSequentialFiles(options: {
   title?: string;
   collectionId?: number;
   onReady?: ImportIntent;
+  legacyServer?: boolean;
   importAgain?: boolean;
   tags?: string[];
   cover?: BrowserCaptureFile;
@@ -164,8 +165,10 @@ export async function captureSequentialFiles(options: {
     if (result.status === 507) throw new CaptureCapacityError("staging_capacity_exceeded");
     return result;
   }
-  const capability = await request("/capture-capabilities");
-  const support: unknown = capability.ok ? await capability.json() : null;
+  // Older releases route this probe to /inbox/{item_id}, which can fail
+  // path validation or reject a paired-device credential.
+  const capability = options.legacyServer ? null : await request("/capture-capabilities");
+  const support: unknown = capability?.ok ? await capability.json() : null;
   const resumable =
     typeof support === "object" &&
     support !== null &&
@@ -186,7 +189,7 @@ export async function captureSequentialFiles(options: {
       parts,
       progress: options.uploadProgress,
     });
-  if (capability.status === 404 || (capability.ok && !resumable)) {
+  if (capability === null || capability.status === 404 || (capability.ok && !resumable)) {
     if (options.gallery?.length)
       throw new CaptureRecoveryError("Update PrintStash to preserve the provider gallery.");
     // Older servers retain their established transport and validation contract.
