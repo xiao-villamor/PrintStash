@@ -19,10 +19,12 @@ import { APP_VERSION } from "@/lib/app-version";
 import { localeDefinitions, SUPPORTED_LOCALES, uiText } from "@/lib/locale";
 import { useThemeMode, setThemeMode, type ThemeMode } from "@/lib/theme";
 import { openKeyboardShortcuts } from "@/lib/keyboard-commands";
+import { WorkspaceMcpMenu } from "@/components/workspace-mcp-menu";
 
 export function WorkspaceMenu({
   pathname,
   username,
+  userId,
   printersInQuickAccess,
   isAdmin,
   onNavigate,
@@ -31,6 +33,7 @@ export function WorkspaceMenu({
 }: {
   pathname: string;
   username: string;
+  userId: number | null;
   printersInQuickAccess: boolean;
   isAdmin: boolean;
   onNavigate: () => void;
@@ -169,6 +172,7 @@ export function WorkspaceMenu({
         </div>
       </div>
       <div role="separator" className="mx-0.5 my-1 border-t border-border" />
+      {userId !== null && <WorkspaceMcpMenu userId={userId} onNavigate={onNavigate} />}
       <a
         href="https://www.printstash.org/docs/"
         role="menuitem"

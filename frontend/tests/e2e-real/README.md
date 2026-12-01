@@ -245,6 +245,8 @@ playwright.storage-presets.config.ts`.
 Storage insights: reads real capacity evidence, persists a measurement, and confirms cleanup of a receipt-verified expired staging fixture in the disposable suite database. The file must remain until the confirmation is accepted.
 Collection usage: compares readable sizes at desktop and mobile widths and opens the Uncollected Model drilldown using representative display data.
 Settings navigation: checks that moving storage and reading storage insights stay discoverable, routine maintenance leads with a quick check, and Similar Models starts with Matches while keeping analysis settings and history in separate tabs on desktop and mobile. Its review flow exercises inline filters, explicit comparison modes and confirmation without changing Model or Artifact identity.
+
+Workspace MCP setup (`workspace-menu.spec.ts`): open the provider chooser from the signed-in Library with the keyboard, then dismiss each menu level in turn.
 Maintenance: waits for both schedules and backup sources to load, opens both scheduling forms and advanced controls, checks matching mobile form and action widths without horizontal overflow, and saves an audit policy through the real API before reloading it.
 Collection storage: keeps the two-column collection list and its container height stable while opening Models in the same area; links to Model details, fits every row above the pager for a 17-model collection on desktop and mobile, and keeps page navigation understandable; empty activity does not add a disclosure.
 

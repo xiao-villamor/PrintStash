@@ -267,6 +267,7 @@ describe("BottomNavBar", () => {
         "Trash",
         "Statistics",
         "Settings",
+        "Connect MCP",
         "Docsprintstash.org",
         "Keyboard shortcuts",
         "Log out",
