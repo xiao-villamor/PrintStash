@@ -130,11 +130,13 @@ def grant_collection_role(
     user: User,
     collection: Collection | int,
     role: CollectionRole = CollectionRole.VIEW,
+    *,
+    include_descendants: bool = True,
 ) -> CollectionPermission:
     """Share a collection with a user, the way an admin would.
 
     Roles are hierarchical (`view` < `edit` < `admin`) and resolve down the
-    collection tree, so granting on a parent is how a test covers inheritance.
+    collection tree by default. Pass include_descendants=False for a direct-only grant.
 
     An id is accepted as well as a row because several callers only ever hold the
     id — a collection resolved by path, or one read back out of a response body —
@@ -143,7 +145,12 @@ def grant_collection_role(
     collection_id = collection if isinstance(collection, int) else collection.id
     return save(
         session,
-        CollectionPermission(user_id=user.id, collection_id=collection_id, role=role),
+        CollectionPermission(
+            user_id=user.id,
+            collection_id=collection_id,
+            role=role,
+            include_descendants=include_descendants,
+        ),
     )
 
 

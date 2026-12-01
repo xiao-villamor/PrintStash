@@ -1,7 +1,7 @@
 """Persist MCP OAuth clients, consent and revocable grants.
 
 Revision ID: d05495d214f2
-Revises: 43560bddc4ed
+Revises: 9e25c7ef82c6
 Create Date: 2026-12-01 08:05:46.719788
 
 """
@@ -14,7 +14,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "d05495d214f2"
-down_revision: Union[str, Sequence[str], None] = "43560bddc4ed"
+down_revision: Union[str, Sequence[str], None] = "9e25c7ef82c6"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

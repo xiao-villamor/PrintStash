@@ -4123,7 +4123,10 @@ describe("Settings resource access recovery", () => {
     expect(within(card).getByLabelText("User")).toHaveValue("3");
     expect(within(card).getByLabelText("Role")).toHaveValue("admin");
     expect(app.requestsWithMethod("PUT")[0].url).toBe("/api/v1/collections/5/permissions/2");
-    expect(JSON.parse(app.requestsWithMethod("PUT")[0].body)).toEqual({ role: "edit" });
+    expect(JSON.parse(app.requestsWithMethod("PUT")[0].body)).toEqual({
+      role: "edit",
+      include_descendants: true,
+    });
     expect(
       app.requestsWithMethod("GET").filter((call) => call.url.endsWith("/permissions")),
     ).toHaveLength(1);

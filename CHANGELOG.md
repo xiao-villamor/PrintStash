@@ -8,6 +8,8 @@
 
 - Connect assistants to PrintStash over HTTPS with OAuth. Copy the MCP URL or open the prefilled Claude connector from Users & Access.
 
+- Grant a user access to all collections at once, or choose whether an individual collection grant includes sub-collections.
+
 - Download original designs from the MCP, preview bulk library changes, link printable variants, search by function or measured dimensions, and create multipart projects with assembly guides.
 
 - Create API keys with a scheduled expiry and library permissions for reading, uploading, or editing Models.

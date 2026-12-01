@@ -4,13 +4,18 @@ from __future__ import annotations
 
 from typing import Iterable
 
-from sqlalchemy import false, or_
-from sqlmodel import Session, select
+from sqlalchemy import func, literal, or_, true
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import aliased
+from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core.errors import ErrorKind, OperationError
+from app.core.time import utcnow
 from app.db.models import Collection, CollectionPermission, CollectionRole, User
 from app.db.scopes import live
+from app.db.transactions import begin_write, rollback_on_failure
 
 ROLE_ORDER = {
     CollectionRole.VIEW: 1,
@@ -39,20 +44,9 @@ def effective_collection_role(
     if collection is None or collection.deleted_at is not None:
         return None
 
-    grants = session.exec(
-        select(CollectionPermission, Collection)
-        .join(Collection, Collection.id == CollectionPermission.collection_id)
-        .where(CollectionPermission.user_id == user.id, live(Collection))
-    ).all()
-    best: CollectionRole | None = None
-    for permission, granted_collection in grants:
-        inherited = (
-            collection.path == granted_collection.path
-            or collection.path.startswith(granted_collection.path + "/")
-        )
-        if inherited and ROLE_ORDER[permission.role] > ROLE_ORDER.get(best, 0):
-            best = permission.role
-    return best
+    return effective_roles_for_paths(session, user, [(collection_id, collection.path)])[
+        collection_id
+    ]
 
 
 def require_collection_role(
@@ -90,36 +84,96 @@ def accessible_collection_ids_stmt(
     collection with every statement, which is what made a 9k-collection
     library's reads grow with the size of the tree (#295).
 
-    A grant cascades to descendants, which the materialised ``path`` turns into
-    a prefix test. Only the user's own grants are read eagerly: they are few,
-    and each one becomes a ``path`` predicate.
+    Follow the indexed parent links so even a grant on every root fits in
+    one query. Only grants marked recursive contribute descendants.
     """
     if user.is_superuser:
         return select(Collection.id).where(live(Collection))
 
-    granted_paths = session.exec(
-        select(Collection.path)
-        .join(CollectionPermission, Collection.id == CollectionPermission.collection_id)  # type: ignore[arg-type]
+    reachable = (
+        select(
+            CollectionPermission.collection_id,
+            CollectionPermission.include_descendants,
+            Collection.path,
+        )
+        .join(Collection, Collection.id == CollectionPermission.collection_id)
         .where(
             CollectionPermission.user_id == user.id,
-            CollectionPermission.role.in_(  # type: ignore[union-attr]
+            col(CollectionPermission.role).in_(
                 [role for role in CollectionRole if role_allows(role, minimum)]
             ),
             live(Collection),
         )
-    ).all()
-    # No grant reaches nothing; an empty OR renders as false in both dialects.
-    reachable = or_(
-        false(),
-        *[
-            or_(
-                Collection.path == path,
-                Collection.path.like(like_prefix(path), escape="\\"),  # type: ignore[union-attr]
-            )
-            for path in granted_paths
-        ],
+        .cte(recursive=True)
     )
-    return select(Collection.id).where(live(Collection), reachable)
+    reachable = reachable.union(
+        select(Collection.id, true(), Collection.path)
+        .join(reachable, col(Collection.parent_id) == reachable.c.collection_id)
+        .where(
+            reachable.c.include_descendants,
+            func.substr(Collection.path, 1, func.length(reachable.c.path) + 1)
+            == reachable.c.path + "/",
+        )
+    )
+    return select(Collection.id).where(
+        live(Collection), col(Collection.id).in_(select(reachable.c.collection_id))
+    )
+
+
+def grant_all_collection_trees(
+    session: Session, user_id: int, role: CollectionRole
+) -> None:
+    """Upsert one recursive grant per live collection tree in one write."""
+    parent = aliased(Collection)
+    table = CollectionPermission.__table__
+    insert = (
+        postgres_insert
+        if session.get_bind().dialect.name == "postgresql"
+        else sqlite_insert
+    )
+    now = utcnow()
+    roots = (
+        select(
+            literal(user_id),
+            Collection.id,
+            literal(role, type_=table.c.role.type),
+            true(),
+            literal(now),
+            literal(now),
+        )
+        .outerjoin(parent, parent.id == Collection.parent_id)
+        .where(
+            live(Collection), or_(parent.id.is_(None), parent.deleted_at.is_not(None))
+        )
+    )
+    statement = insert(table).from_select(
+        [
+            "user_id",
+            "collection_id",
+            "role",
+            "include_descendants",
+            "created_at",
+            "updated_at",
+        ],
+        roots,
+    )
+    with rollback_on_failure(session):
+        begin_write(session)
+        session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[table.c.user_id, table.c.collection_id],
+                set_={
+                    "role": statement.excluded.role,
+                    "include_descendants": statement.excluded.include_descendants,
+                    "updated_at": statement.excluded.updated_at,
+                },
+                where=or_(
+                    table.c.role != statement.excluded.role,
+                    ~table.c.include_descendants,
+                ),
+            )
+        )
+        session.commit()
 
 
 def accessible_collection_ids(
@@ -188,20 +242,35 @@ def effective_roles_for_paths(
     if user.is_superuser:
         return {cid: CollectionRole.ADMIN for cid, _ in collections}
 
-    grants = session.exec(
-        select(Collection.path, CollectionPermission.role)
-        .join(CollectionPermission, Collection.id == CollectionPermission.collection_id)  # type: ignore[arg-type]
-        .where(CollectionPermission.user_id == user.id, live(Collection))
-    ).all()
-    out: dict[int, CollectionRole | None] = {}
-    for cid, path in collections:
-        best: CollectionRole | None = None
-        for granted_path, role in grants:
-            inherited = path == granted_path or path.startswith(granted_path + "/")
-            if inherited and ROLE_ORDER[role] > ROLE_ORDER.get(best, 0):
-                best = role
-        out[cid] = best
-    return out
+    grants = {
+        path: (role, include_descendants)
+        for path, role, include_descendants in session.exec(
+            select(
+                Collection.path,
+                CollectionPermission.role,
+                CollectionPermission.include_descendants,
+            )
+            .join(
+                CollectionPermission,
+                CollectionPermission.collection_id == Collection.id,
+            )
+            .where(CollectionPermission.user_id == user.id, live(Collection))
+        )
+    }
+    return {cid: _role_for_path(path, grants) for cid, path in collections}
+
+
+def _role_for_path(
+    path: str, grants: dict[str, tuple[CollectionRole, bool]]
+) -> CollectionRole | None:
+    direct = grants.get(path)
+    best = direct[0] if direct is not None else None
+    while "/" in path and best != CollectionRole.ADMIN:
+        path = path.rsplit("/", 1)[0]
+        ancestor = grants.get(path)
+        if ancestor is not None and ancestor[1] and not role_allows(best, ancestor[0]):
+            best = ancestor[0]
+    return best
 
 
 def effective_roles_for_user_collection_pairs(
@@ -223,12 +292,13 @@ def effective_roles_for_user_collection_pairs(
             )
         ).all()
     }
-    grants: dict[int, list[tuple[str, CollectionRole]]] = {}
-    for user_id, path, role in session.exec(
+    grants: dict[int, dict[str, tuple[CollectionRole, bool]]] = {}
+    for user_id, path, role, include_descendants in session.exec(
         select(
             CollectionPermission.user_id,
             Collection.path,
             CollectionPermission.role,
+            CollectionPermission.include_descendants,
         )
         .join(Collection, Collection.id == CollectionPermission.collection_id)  # type: ignore[arg-type]
         .where(
@@ -236,16 +306,12 @@ def effective_roles_for_user_collection_pairs(
             live(Collection),
         )
     ).all():
-        grants.setdefault(int(user_id), []).append((path, role))
+        grants.setdefault(int(user_id), {})[path] = (role, include_descendants)
 
     result: dict[tuple[int, int], CollectionRole] = {}
-    for user_id in users:
+    for user_id, user_grants in grants.items():
         for collection_id, path in target_paths.items():
-            best: CollectionRole | None = None
-            for granted_path, role in grants.get(user_id, []):
-                inherited = path == granted_path or path.startswith(granted_path + "/")
-                if inherited and ROLE_ORDER[role] > ROLE_ORDER.get(best, 0):
-                    best = role
+            best = _role_for_path(path, user_grants)
             if best is not None:
                 result[(user_id, collection_id)] = best
     return result
