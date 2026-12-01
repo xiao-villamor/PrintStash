@@ -393,6 +393,7 @@ def _costing_read(
 @router.get(
     "/{file_id}/production-cost", summary="Read a per-piece production estimate"
 )
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def get_production_cost(
     file_id: int,
     user: User = Depends(require_user),

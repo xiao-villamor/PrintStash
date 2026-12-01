@@ -42,6 +42,12 @@ class ApiKeyOperation(StrEnum):
     EDIT = "edit"
 
 
+class McpPrinterOperation(StrEnum):
+    READ = "read"
+    QUEUE = "queue"
+    CONTROL = "control"
+
+
 @dataclass(frozen=True)
 class DelegatedMCPIdentity:
     user_id: int
@@ -49,6 +55,7 @@ class DelegatedMCPIdentity:
     expires_at: int
     operations: frozenset[ApiKeyOperation]
     administration: bool = False
+    printer_operations: frozenset[McpPrinterOperation] = frozenset()
 
 
 delegated_mcp_identity: ContextVar[DelegatedMCPIdentity | None] = ContextVar(
@@ -83,6 +90,18 @@ def allow_mcp_administration(endpoint: Endpoint) -> Endpoint:
     """Let an explicitly approved administrator connection use this route."""
     endpoint._mcp_administration = True
     return endpoint
+
+
+def allow_mcp_printer_operation(
+    operation: McpPrinterOperation,
+) -> Callable[[Endpoint], Endpoint]:
+    """Opt a printer route into a matching delegated OAuth grant."""
+
+    def decorate(endpoint: Endpoint) -> Endpoint:
+        endpoint._mcp_printer_operation = operation
+        return endpoint
+
+    return decorate
 
 
 def require_key_operation(record: ApiKey | None, operation: ApiKeyOperation) -> ApiKey:
@@ -135,10 +154,15 @@ def get_token_payload(
     if delegated is not None:
         endpoint = request.scope.get("endpoint")
         operation = getattr(endpoint, "_api_key_operation", None)
+        printer_operation = getattr(endpoint, "_mcp_printer_operation", None)
         admin = delegated.administration and getattr(
             endpoint, "_mcp_administration", False
         )
-        if not admin and operation not in delegated.operations:
+        if (
+            not admin
+            and operation not in delegated.operations
+            and printer_operation not in delegated.printer_operations
+        ):
             raise HTTPException(status_code=403, detail="mcp_permission_denied")
         return {
             "sub": str(delegated.user_id),
@@ -149,6 +173,7 @@ def get_token_payload(
             if admin
             else "read"
             if operation == ApiKeyOperation.READ
+            or printer_operation == McpPrinterOperation.READ
             else "write",
         }
     if token is not None and token.startswith(SCOPED_API_KEY_PREFIX):

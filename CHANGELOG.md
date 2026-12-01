@@ -12,6 +12,8 @@
 
 ### Added
 
+- View printers and manage the print queue over MCP. Compare tested G-code by estimated run cost, read saved production estimates, and review print statistics.
+
 - Open Claude setup, ChatGPT's manual setup instructions, or the MCP guide from **Connect MCP** in the workspace menu.
 
 - Start common MCP workflows with prompts for library organization, part search, design reuse, multipart projects, remote libraries, and upgrades.

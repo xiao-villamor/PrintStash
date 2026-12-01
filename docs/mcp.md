@@ -108,6 +108,39 @@ If someone edits a Model after the preview, the batch reports the conflict.
 Dimension search uses the mesh's outer dimensions. Check hole diameters and
 clearance in the CAD file or design notes.
 
+## Manage printers and compare print costs
+
+| Ask your assistant | What PrintStash can do |
+| --- | --- |
+| “Which printers are available, and what’s next in the queue?” | Read printer status, queued Jobs, and recent print history. |
+| “Find the cheapest tested G-code for my router bracket on the Voron. Include machine time.” | Compare known-good revisions against the selected printer’s supported formats, recorded nozzle size, and loaded material. |
+| “What does one bracket cost to produce?” | Read a saved per-piece estimate for its G-code or STL Artifact. |
+| “Show print time, filament use, costs, and failed prints for the last 30 days.” | Read the vault-wide print statistics available to administrators. |
+| “Queue that revision on the Voron, then move it to the front of the queue.” | Queue, reorder, reassign, remove, or retry a print Job. The queue may start it automatically. |
+| “Pause the print currently running on the Voron.” | Pause, resume, or cancel the specific active Job when the printer supports the action. |
+
+Printer tools use separate OAuth grants. Approve `printstash:printers:read` for
+status, history, and cost comparisons, `printstash:printers:queue` for queue
+changes, and `printstash:printers:control` for pause, resume, and cancel.
+The signed-in user also needs the relevant printer role and collection access.
+If you connected before these grants were available, authorize again with the
+ones you need. Vault-wide print statistics require the administrator grant.
+
+In Codex, request the printer grants you need when signing in.
+
+```sh
+codex mcp login printstash --scopes printstash:read,printstash:printers:read,printstash:printers:queue,printstash:printers:control
+```
+
+Print options are ranked by estimated cost per run. Material-only rankings use
+a matching filament profile for single-material revisions or the slicer’s
+reported filament cost. Machine-and-material rankings also need estimated print
+time and a cost profile on the selected printer. Missing compatibility or cost
+data leaves a revision out of the ranking. Multi-plate projects need a separate
+plate selection. Use the vault currency in your slicer’s filament prices.
+Confirm the printer profile and bed clearance, then compare the number of
+pieces per run before choosing a revision.
+
 ## Use a prompt
 
 In a client that displays MCP prompts, select a PrintStash prompt to start a

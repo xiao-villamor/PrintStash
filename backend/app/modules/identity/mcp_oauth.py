@@ -37,7 +37,18 @@ READ_SCOPE = "printstash:read"
 UPLOAD_SCOPE = "printstash:upload"
 EDIT_SCOPE = "printstash:edit"
 ADMIN_SCOPE = "printstash:admin"
-SCOPES = (READ_SCOPE, UPLOAD_SCOPE, EDIT_SCOPE, ADMIN_SCOPE)
+PRINTER_READ_SCOPE = "printstash:printers:read"
+PRINTER_QUEUE_SCOPE = "printstash:printers:queue"
+PRINTER_CONTROL_SCOPE = "printstash:printers:control"
+SCOPES = (
+    READ_SCOPE,
+    UPLOAD_SCOPE,
+    EDIT_SCOPE,
+    ADMIN_SCOPE,
+    PRINTER_READ_SCOPE,
+    PRINTER_QUEUE_SCOPE,
+    PRINTER_CONTROL_SCOPE,
+)
 CONSENT_PATH = "/mcp/consent"
 CONSENT_ID = re.compile(r"[A-Za-z0-9_-]{43}")
 ACCESS_TTL = 900

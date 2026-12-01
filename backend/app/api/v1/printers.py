@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
-from typing import Awaitable, Callable, List, Optional
+from typing import Annotated, Awaitable, Callable, List, Optional
 
 from fastapi import (
     APIRouter,
@@ -25,7 +25,7 @@ from printstash_core.printers import (
     ProviderRegistry,
 )
 from printstash_core.printers.contracts import ProjectPrintClient
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.api.command_actor import CommandActor, command_session, require_command_user
 from app.api.command_execution import run_command
@@ -33,7 +33,13 @@ from app.api.edit_preconditions import edit_precondition
 from app.bootstrap.dependencies import get_hub, get_hub_from_ws
 from app.core.http import get_or_404
 from app.core.logging import get_logger
-from app.core.security import require_auth, require_superuser, require_user
+from app.core.security import (
+    McpPrinterOperation,
+    allow_mcp_printer_operation,
+    require_auth,
+    require_superuser,
+    require_user,
+)
 from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
@@ -374,6 +380,7 @@ async def _diagnostic_check(
 
 
 @router.get("", response_model=List[PrinterRead], summary="List printers")
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
 def list_printers(
     group: Optional[str] = Query(default=None, description="Filter by printer group"),
     current_user: User = Depends(require_user),
@@ -1100,7 +1107,11 @@ async def start_printer_file(
 
 
 async def _printer_control(
-    request: Request, printer_id: int, session: Session, action: str
+    request: Request,
+    printer_id: int,
+    session: Session,
+    action: str,
+    expected_job_id: int | None = None,
 ) -> dict:
     p = get_or_404(session, Printer, printer_id, "printer_not_found")
     client = _provider_client(request, p)
@@ -1115,6 +1126,19 @@ async def _printer_control(
             status_code=409,
             detail="operation_not_supported_for_provider",
         )
+    active = (
+        col(PrintJob.printer_id) == printer_id,
+        live(PrintJob),
+        col(PrintJob.state).in_(
+            (PrintJobState.STARTED, PrintJobState.PRINTING, PrintJobState.PAUSED)
+        ),
+    )
+    if expected_job_id is not None:
+        active_ids = session.exec(
+            select(col(PrintJob.id)).where(*active).limit(2)
+        ).all()
+        if list(active_ids) != [expected_job_id]:
+            raise HTTPException(status_code=409, detail="active_print_changed")
     try:
         await getattr(client, action)()
     except ProviderError as exc:
@@ -1124,20 +1148,10 @@ async def _printer_control(
         raise HTTPException(status_code=502, detail="provider_error") from exc
     if action == "cancel":
         now = utcnow()
-        active_jobs = session.exec(
-            select(PrintJob).where(
-                PrintJob.printer_id == printer_id,
-                live(PrintJob),
-                PrintJob.state.in_(  # type: ignore[union-attr]
-                    [
-                        PrintJobState.STARTED,
-                        PrintJobState.PRINTING,
-                        PrintJobState.PAUSED,
-                    ]
-                ),
-                live(PrintJob),
-            )
-        ).all()
+        stmt = select(PrintJob).where(*active)
+        if expected_job_id is not None:
+            stmt = stmt.where(col(PrintJob.id) == expected_job_id)
+        active_jobs = session.exec(stmt).all()
         for job in active_jobs:
             job.state = PrintJobState.CANCELLED
             job.finished_at = now
@@ -1153,48 +1167,60 @@ async def _printer_control(
     "/{printer_id}/pause",
     summary="Pause the current print",
 )
+@allow_mcp_printer_operation(McpPrinterOperation.CONTROL)
 async def pause_printer(
     printer_id: int,
     request: Request,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    expected_job_id: Annotated[int | None, Query(gt=0)] = None,
 ) -> dict:
     printer_rbac.require_printer_role(
         session, current_user, printer_id, PrinterRole.CONTROL
     )
-    return await _printer_control(request, printer_id, session, "pause")
+    return await _printer_control(
+        request, printer_id, session, "pause", expected_job_id
+    )
 
 
 @router.post(
     "/{printer_id}/resume",
     summary="Resume the paused print",
 )
+@allow_mcp_printer_operation(McpPrinterOperation.CONTROL)
 async def resume_printer(
     printer_id: int,
     request: Request,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    expected_job_id: Annotated[int | None, Query(gt=0)] = None,
 ) -> dict:
     printer_rbac.require_printer_role(
         session, current_user, printer_id, PrinterRole.CONTROL
     )
-    return await _printer_control(request, printer_id, session, "resume")
+    return await _printer_control(
+        request, printer_id, session, "resume", expected_job_id
+    )
 
 
 @router.post(
     "/{printer_id}/cancel",
     summary="Cancel the current print",
 )
+@allow_mcp_printer_operation(McpPrinterOperation.CONTROL)
 async def cancel_printer(
     printer_id: int,
     request: Request,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    expected_job_id: Annotated[int | None, Query(gt=0)] = None,
 ) -> dict:
     printer_rbac.require_printer_role(
         session, current_user, printer_id, PrinterRole.CONTROL
     )
-    return await _printer_control(request, printer_id, session, "cancel")
+    return await _printer_control(
+        request, printer_id, session, "cancel", expected_job_id
+    )
 
 
 def _require_gcode_provider(request: Request, session: Session, printer_id: int):
@@ -1376,6 +1402,7 @@ async def emergency_stop_printer(
     "/{printer_id}/status",
     summary="One-shot snapshot of cached printer state",
 )
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
 def printer_status(
     printer_id: int,
     current_user: User = Depends(require_user),

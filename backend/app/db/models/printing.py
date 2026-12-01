@@ -338,6 +338,7 @@ class PrintJob(SQLModel, table=True):
     __tablename__ = "print_jobs"
     __table_args__ = (
         UniqueConstraint("batch_id", "copy_index", name="uq_print_jobs_batch_copy"),
+        Index("uq_print_jobs_enqueue_request_key", "enqueue_request_key", unique=True),
     )
 
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -410,6 +411,8 @@ class PrintJob(SQLModel, table=True):
     requested_by: Optional[int] = Field(
         default=None, foreign_key="users.id", index=True
     )
+    enqueue_request_key: str | None = Field(default=None, max_length=64)
+    enqueue_request_fingerprint: str | None = Field(default=None, max_length=64)
 
     # Distinguishes vault-initiated jobs from those detected on the printer.
     source: str = Field(default="vault", max_length=16)  # "vault" or "external"
