@@ -166,6 +166,7 @@ describe("WorkspaceMenu", () => {
       const other = within(submenu).getByRole("menuitem", { name: "Other AI assistants" });
       expect(chatgpt).toAppearBefore(separator);
       expect(separator).toAppearBefore(other);
+      await waitFor(() => expect(submenu.contains(document.activeElement)).toBe(true));
       chatgpt.focus();
       await userEvent.keyboard("{ArrowDown}");
       expect(other).toHaveFocus();
