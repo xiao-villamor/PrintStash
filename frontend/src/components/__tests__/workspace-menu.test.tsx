@@ -158,6 +158,19 @@ describe("WorkspaceMenu", () => {
       ).toHaveAttribute("href", guide);
     });
 
+    it("moves focus across the provider separator", async () => {
+      renderMenu({ routes: { "GET /api/v1/config/mcp": json({ url: null }) } });
+      const submenu = await openMcpMenu();
+      const chatgpt = within(submenu).getByRole("menuitem", { name: "ChatGPT" });
+      const separator = within(submenu).getByRole("separator");
+      const other = within(submenu).getByRole("menuitem", { name: "Other AI assistants" });
+      expect(chatgpt).toAppearBefore(separator);
+      expect(separator).toAppearBefore(other);
+      chatgpt.focus();
+      await userEvent.keyboard("{ArrowDown}");
+      expect(other).toHaveFocus();
+    });
+
     it("uses the active locale for the provider chooser", async () => {
       renderMenu({ routes: { "GET /api/v1/config/mcp": json({ url: null }) } });
       const workspace = await openMenu();
