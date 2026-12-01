@@ -35,7 +35,7 @@ export function McpConnectionCard({ userId }: { userId: number }) {
     <SettingsCard
       id="mcp"
       title={uiText("MCP connection")}
-      description={uiText("Connect an assistant to your PrintStash library with single sign-on.")}
+      description={uiText("Connect an assistant with your PrintStash account.")}
     >
       <div className="space-y-3 p-4">
         {connection.isPending ? (

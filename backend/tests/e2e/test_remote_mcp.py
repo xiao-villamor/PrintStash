@@ -1,8 +1,11 @@
 """Remote MCP serves protocol discovery and scoped library tools over HTTP."""
 
+import base64
+import hashlib
 import struct
 import time
 from contextlib import asynccontextmanager
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import httpx
@@ -10,19 +13,21 @@ import pytest
 
 from app.bootstrap.mcp import MCPSettings, build_remote_mcp
 from app.core.config import _overlay
-from app.db.models import JobKind
+from app.db.models import JobKind, StorageConnectionPurpose
 from app.main import app
 from app.modules.identity.auth import create_access_token
+from app.modules.identity.mcp_oauth import PrintStashOAuth
 from tests.factories import (
     build_collection,
     build_job,
     build_model,
     build_similarity_run,
+    build_storage_connection,
     build_user,
 )
 
 RESOURCE = "https://vault.example.test/mcp"
-ISSUER = "https://identity.example.test"
+ISSUER = "https://vault.example.test"
 HEADERS = {
     "Accept": "application/json, text/event-stream",
     "MCP-Protocol-Version": "2026-07-28",
@@ -31,45 +36,45 @@ HEADERS = {
 
 @pytest.fixture
 def remote(api, e2e_db, monkeypatch):
-    build_user(
-        e2e_db, "remote-mcp", superuser=True, oidc_issuer=ISSUER, oidc_subject="owner"
-    )
+    user = build_user(e2e_db, "remote-mcp", superuser=True, password="Password123")
+    other = build_user(e2e_db, "revoked-mcp")
     monkeypatch.setitem(_overlay, "mcp_public_url", RESOURCE)
-    config = MCPSettings(
-        RESOURCE, ISSUER, ISSUER + "/introspect", "resource", "fixture"
-    )
+    config = MCPSettings(RESOURCE)
+    provider = PrintStashOAuth(RESOURCE)
 
-    def introspect(request):
-        form = request.content.decode()
-        return httpx.Response(
-            200,
-            json={
-                "active": "token=revoked" not in form,
-                "sub": "unlinked" if "token=unlinked" in form else "owner",
-                "aud": "https://other.example.test/mcp"
-                if "token=wrong-audience" in form
-                else RESOURCE,
-                "client_id": "mcp-test",
-                "scope": "printstash:read"
-                if "token=read-only" in form
-                else "printstash:read printstash:edit printstash:upload",
-                "exp": int(time.time()) + 600,
-            },
-        )
+    def issue(owner, scopes, target=provider):
+        return target._issue(
+            e2e_db,
+            owner,
+            "test-client",
+            scopes,
+            uuid4().hex,
+            int(time.time()) + 600,
+        ).access_token
+
+    capabilities = ["printstash:read", "printstash:upload", "printstash:edit"]
+    tokens = {
+        "valid": issue(user, capabilities),
+        "admin": issue(user, [*capabilities, "printstash:admin"]),
+        "read-only": issue(user, ["printstash:read"]),
+        "wrong-audience": issue(
+            user, capabilities, PrintStashOAuth("https://other.example.test/mcp")
+        ),
+        "unlinked": issue(other, ["printstash:read"]),
+    }
+    other.is_active = False
+    e2e_db.commit()
 
     @asynccontextmanager
     async def connect():
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(introspect)
-        ) as issuer:
-            monkeypatch.setattr("app.bootstrap.mcp.get_http_client", lambda: issuer)
-            mcp = build_remote_mcp(app, config)
-            async with mcp.router.lifespan_context(mcp):
-                async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=mcp),
-                    base_url=RESOURCE.removesuffix("/mcp"),
-                ) as client:
-                    yield client
+        mcp = build_remote_mcp(app, config)
+        async with mcp.router.lifespan_context(mcp):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=mcp),
+                base_url=ISSUER,
+            ) as client:
+                client.fixture_tokens = tokens
+                yield client
 
     return connect
 
@@ -78,9 +83,10 @@ async def call(remote, method, params=None, bearer=None):
     headers = {**HEADERS, "MCP-Method": method}
     if method == "tools/call":
         headers["MCP-Name"] = params["name"]
-    if bearer is not None:
-        headers["Authorization"] = f"Bearer {bearer}"
     async with remote() as client:
+        if bearer is not None:
+            token = client.fixture_tokens.get(bearer, bearer)
+            headers["Authorization"] = f"Bearer {token}"
         return await client.post(
             "/mcp",
             headers=headers,
@@ -118,6 +124,7 @@ class TestRemoteMcp:
             "printstash:read",
             "printstash:upload",
             "printstash:edit",
+            "printstash:admin",
         }
 
     async def test_lists_native_protocol_tools(self, remote):
@@ -175,12 +182,9 @@ class TestRemoteMcp:
         assert response.json()["result"]["isError"]
         assert "403" in response.json()["result"]["content"][0]["text"]
 
-    async def test_unlinked_oauth_account_cannot_read_the_library(self, remote):
-        result = await call(
-            remote, "tools/call", {"name": "search_models"}, bearer="unlinked"
-        )
-        assert result.json()["result"]["isError"]
-        assert "Sign in to PrintStash" in result.json()["result"]["content"][0]["text"]
+    async def test_deactivated_account_loses_mcp_access(self, remote):
+        result = await call(remote, "tools/list", bearer="unlinked")
+        assert result.status_code == 401
 
     async def test_oauth_edit_uses_conditional_version(self, remote, e2e_db):
         model = build_model(e2e_db, "Router mount")
@@ -373,3 +377,218 @@ class TestRemoteMcp:
     async def test_config_requires_authentication(self, api):
         result = await api.get("/api/v1/config/mcp")
         assert result.status_code == 401
+
+    async def test_local_password_sign_in_completes_standard_oauth(self, remote, api):
+        redirect_uri = "http://127.0.0.1:8123/callback"
+        verifier = "A" * 64
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+            .decode()
+            .rstrip("=")
+        )
+        async with remote() as client:
+            metadata = await client.get("/.well-known/oauth-authorization-server")
+            assert metadata.json()["client_id_metadata_document_supported"] is True
+            created = await client.post(
+                "/register",
+                json={
+                    "redirect_uris": [redirect_uri],
+                    "client_name": "OAuth fixture",
+                    "token_endpoint_auth_method": "none",
+                    "scope": "printstash:read printstash:edit",
+                },
+            )
+            assert created.status_code == 201, created.text
+            client_id = created.json()["client_id"]
+            pending = await client.get(
+                "/authorize",
+                params={
+                    "client_id": client_id,
+                    "response_type": "code",
+                    "redirect_uri": redirect_uri,
+                    "resource": RESOURCE,
+                    "scope": "printstash:read printstash:edit",
+                    "state": "oauth-test-state",
+                    "code_challenge": challenge,
+                    "code_challenge_method": "S256",
+                },
+            )
+            assert pending.status_code == 302, pending.text
+            consent_url = pending.headers["location"]
+            sign_in = await client.get(consent_url)
+            assert sign_in.status_code == 303
+            assert sign_in.headers["location"].startswith(
+                ISSUER + "/login?mcp_request="
+            )
+            login = await api.post(
+                "/api/v1/auth/login",
+                json={"username": "remote-mcp", "password": "Password123"},
+            )
+            assert login.status_code == 200, login.text
+            client.cookies.set(
+                "printstash_session", login.cookies["printstash_session"]
+            )
+            review = await client.get(consent_url)
+            assert "OAuth fixture" in review.text
+            assert "move models" in review.text
+            denied = await client.post(
+                consent_url,
+                params={"decision": "allow"},
+                headers={"Origin": "https://other.example.test"},
+            )
+            assert denied.status_code == 403
+            consent = await client.post(
+                consent_url, params={"decision": "allow"}, headers={"Origin": ISSUER}
+            )
+            assert consent.status_code == 303, consent.text
+            params = parse_qs(urlsplit(consent.headers["location"]).query)
+            assert params["state"] == ["oauth-test-state"]
+            assert params["iss"] == [ISSUER]
+            data = {
+                "grant_type": "authorization_code",
+                "client_id": client_id,
+                "code": params["code"][0],
+                "code_verifier": verifier,
+                "redirect_uri": redirect_uri,
+                "resource": RESOURCE,
+            }
+            exchanged = await client.post("/token", data=data)
+            assert exchanged.status_code == 200, exchanged.text
+            tokens = exchanged.json()
+            repeated = await client.post("/token", data=data)
+            assert repeated.status_code == 400
+            active = await call(remote, "tools/list", bearer=tokens["access_token"])
+            assert active.status_code == 200
+            revoked = await client.post(
+                "/revoke",
+                data={"client_id": client_id, "token": tokens["refresh_token"]},
+            )
+            assert revoked.status_code == 200, revoked.text
+            inactive = await call(remote, "tools/list", bearer=tokens["access_token"])
+            assert inactive.status_code == 401
+
+    async def test_admin_tools_require_explicit_administration_scope(self, remote):
+        denied = await call(
+            remote, "tools/call", {"name": "get_vault_settings"}, bearer="valid"
+        )
+        assert denied.json()["result"]["isError"]
+        assert "403" in denied.json()["result"]["content"][0]["text"]
+        allowed = await call(
+            remote, "tools/call", {"name": "get_vault_settings"}, bearer="admin"
+        )
+        assert not allowed.json()["result"].get("isError"), allowed.text
+        assert "etag" in allowed.json()["result"]["structuredContent"]
+
+    async def test_reuses_exported_models_across_library_tools(
+        self, remote, api, e2e_db, superuser_headers
+    ):
+        from tests.e2e._jobs import settle
+        from tests.factories.geometry import tetrahedron
+
+        source = build_collection(e2e_db, "Workshop")
+        archive = build_collection(e2e_db, "Archive")
+
+        async def tool(tool_name, **arguments):
+            reply = await call(
+                remote,
+                "tools/call",
+                {"name": tool_name, "arguments": arguments},
+                bearer="valid",
+            )
+            assert reply.status_code == 200 and not reply.json()["result"].get(
+                "isError"
+            ), reply.text
+            return reply.json()["result"]["structuredContent"]
+
+        models = []
+        for label, scale in (("Mount", 1), ("Mount reinforced", 2)):
+            mesh = tetrahedron()
+            mesh.apply_scale(scale)
+            content = mesh.export(file_type="stl")
+            accepted = await tool(
+                "upload_model",
+                filename="mount.stl",
+                content_base64=base64.b64encode(content).decode(),
+                collection=source.path,
+                name=label,
+            )
+            settle()
+            upload = await tool("get_upload_status", job_id=accepted["job_id"])
+            assert upload["state"] == "completed", upload
+            models.append(upload["model_id"])
+            link = await tool("get_download_link", file_id=upload["file_id"])
+            result = await api.get(link["url"])
+            assert result.status_code == 200
+            assert result.content == content
+
+        alternatives = await tool(
+            "link_variants",
+            name="Mount choices",
+            collection=source.path,
+            original_model_id=models[0],
+            variant_model_ids=models[1:],
+        )
+        assert [model["id"] for model in alternatives["parts"][0]["models"]] == models
+
+        multipart = await tool(
+            "create_project",
+            name="Mount assembly",
+            collection=source.path,
+            parts=[
+                {"name": "Base", "model_id": models[0]},
+                {"name": "Mount", "model_id": models[1]},
+            ],
+            guide={"name": "Assembly", "body": "Seat the mount on the base."},
+        )
+        guide = await api.get(
+            f"/api/v1/documents/{multipart['guides'][0]['id']}",
+            headers=superuser_headers,
+        )
+        assert guide.json()["body"] == "Seat the mount on the base."
+
+        preview = await tool(
+            "preview_batch_change",
+            change={"action": "move", "collection": archive.path, "model_ids": models},
+        )
+        await tool("apply_batch_change", plan_id=preview["plan_id"])
+        for model_id in models:
+            model = await tool("get_model", model_id=model_id)
+            assert model["collection"] == archive.path
+
+    async def test_admin_can_attach_an_existing_remote_library(self, remote, e2e_db):
+        from app.modules.administration.runtime_config import (
+            set_external_libraries_enabled,
+        )
+
+        set_external_libraries_enabled(e2e_db, True)
+        connection = build_storage_connection(
+            e2e_db, "Archive NAS", purpose=StorageConnectionPurpose.LIBRARY
+        )
+        created = await call(
+            remote,
+            "tools/call",
+            {
+                "name": "connect_external_library",
+                "arguments": {
+                    "library": {
+                        "name": "Archive",
+                        "source_kind": "s3",
+                        "connection_id": connection.id,
+                        "source_prefix": "Archive",
+                        "scan_schedule": "",
+                    },
+                },
+            },
+            bearer="admin",
+        )
+        assert not created.json()["result"].get("isError"), created.text
+        attached = created.json()["result"]["structuredContent"]
+        assert attached["root_path"] == f"source://{connection.id}/Archive"
+
+        listed = await call(
+            remote, "tools/call", {"name": "list_external_libraries"}, bearer="admin"
+        )
+        assert any(
+            row["id"] == attached["id"]
+            for row in listed.json()["result"]["structuredContent"]["items"]
+        )

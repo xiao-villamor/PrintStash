@@ -1,0 +1,56 @@
+:root {
+  color-scheme: light dark;
+  color: CanvasText;
+  background: Canvas;
+  font:
+    400 1rem/1.5 system-ui,
+    sans-serif;
+}
+
+body {
+  margin: 0;
+  padding: clamp(24px, 8vh, 80px) 20px;
+}
+
+main {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 28px;
+  border: 1px solid color-mix(in srgb, CanvasText 18%, Canvas);
+  border-radius: 12px;
+}
+
+h1 {
+  margin-top: 0;
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+
+ul {
+  padding-inline-start: 1.25rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+button {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid color-mix(in srgb, CanvasText 25%, Canvas);
+  border-radius: 6px;
+  color: inherit;
+  background: Canvas;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+
+button[value="allow"] {
+  border-color: AccentColor;
+  color: AccentColorText;
+  background: AccentColor;
+}

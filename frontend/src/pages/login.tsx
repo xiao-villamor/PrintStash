@@ -36,6 +36,18 @@ function readOidcCallback(): OidcCallback {
   return "none";
 }
 
+const MCP_REQUEST_KEY = "printstash.mcp-request";
+
+function readMcpRequest(): string | null {
+  const params = new URLSearchParams(window.location.search);
+  const request =
+    params.get("mcp_request") ??
+    (params.has("oidc") || params.has("oidc_error")
+      ? sessionStorage.getItem(MCP_REQUEST_KEY)
+      : null);
+  return request && /^[A-Za-z0-9_-]{43}$/.test(request) ? request : null;
+}
+
 export default function LoginPage() {
   useUiLocale();
   const { login, refresh, user } = useAuth();
@@ -56,6 +68,7 @@ export default function LoginPage() {
   // The redirect outcome is fixed by the URL we mounted on, so it is read once
   // rather than re-derived (router.replace below rewrites the query string).
   const [oidcCallback] = useState(readOidcCallback);
+  const [mcpRequest] = useState(readMcpRequest);
   const [ssoFailed, setSsoFailed] = useState(oidcCallback === "failed");
   // A "?oidc=success" landing is already mid-exchange: the session refresh below
   // starts on mount, so the form is busy from the very first paint.
@@ -75,11 +88,19 @@ export default function LoginPage() {
   }, []);
 
   useEffect(() => {
+    if (mcpRequest) sessionStorage.setItem(MCP_REQUEST_KEY, mcpRequest);
+    if (user && mcpRequest) {
+      sessionStorage.removeItem(MCP_REQUEST_KEY);
+      window.location.replace(`/mcp/consent/${mcpRequest}`);
+    }
+  }, [mcpRequest, user]);
+
+  useEffect(() => {
     if (oidcCallback !== "success") return;
     const controller = new AbortController();
     void refresh(controller.signal)
       .then(() => {
-        if (!controller.signal.aborted) router.replace("/");
+        if (!controller.signal.aborted && !mcpRequest) router.replace("/");
       })
       .catch(() => {
         if (!controller.signal.aborted) setSsoFailed(true);
@@ -88,10 +109,10 @@ export default function LoginPage() {
         if (!controller.signal.aborted) setBusy(false);
       });
     return () => controller.abort(new DOMException("oidc_entry_disposed", "AbortError"));
-  }, [oidcCallback, refresh, router]);
+  }, [mcpRequest, oidcCallback, refresh, router]);
 
   if (user) {
-    return <Navigate to="/" replace />;
+    return mcpRequest ? null : <Navigate to="/" replace />;
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -112,7 +133,7 @@ export default function LoginPage() {
     setBusy(true);
     try {
       await login(username, password, remember_me, controller.signal);
-      if (!controller.signal.aborted) router.replace("/");
+      if (!controller.signal.aborted && !mcpRequest) router.replace("/");
     } catch (err) {
       if (controller.signal.aborted) return;
       if (err instanceof Error && err.message.includes("401")) {

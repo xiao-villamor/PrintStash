@@ -10,8 +10,6 @@
 
 - Create API keys with a scheduled expiry and library permissions for reading, uploading, or editing Models.
 
-- Connect Claude Code and Codex to PrintStash with a local MCP server for Model search, file uploads, and library organization.
-
 ## 0.16.0
 
 **Back up before upgrading.** This release updates the application database and

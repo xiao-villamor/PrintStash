@@ -541,6 +541,16 @@ test.describe("settings route", () => {
     await mcp.screenshot({ path: test.info().outputPath("mcp-connection.png") });
   });
 
+  test("MCP sign-in resumes PrintStash consent", async ({ page }) => {
+    const request = "A".repeat(43);
+    await page.route(`**/mcp/consent/${request}`, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<h1>Review MCP access</h1>" }),
+    );
+    await page.goto(`/login?mcp_request=${request}`);
+    await expect(page).toHaveURL(new RegExp(`/mcp/consent/${request}$`));
+    await expect(page.getByRole("heading", { name: "Review MCP access" })).toBeVisible();
+  });
+
   test("shows operator guidance when remote MCP is disabled", async ({ page }) => {
     await page.goto("/settings?section=access");
     const mcp = page.getByRole("group", { name: "MCP connection" });

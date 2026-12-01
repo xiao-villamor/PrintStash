@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session, select
 
 from app.api.edit_preconditions import edit_precondition
-from app.core.security import require_superuser
+from app.core.security import allow_mcp_administration, require_superuser
 from app.db.models import (
     BackupDestinationResult,
     ExternalLibrary,
@@ -132,6 +132,7 @@ def _read(row: StorageConnection) -> StorageConnectionRead:
 
 
 @router.get("", response_model=list[StorageConnectionRead])
+@allow_mcp_administration
 def list_connections(
     session: Session = Depends(get_session),
 ) -> list[StorageConnectionRead]:
@@ -142,6 +143,7 @@ def list_connections(
 
 
 @router.post("", response_model=StorageConnectionRead, status_code=201)
+@allow_mcp_administration
 def create_connection(
     body: StorageConnectionCreate, session: Session = Depends(get_session)
 ) -> StorageConnectionRead:
@@ -169,6 +171,7 @@ def create_connection(
 
 
 @router.post("/{connection_id}/probe")
+@allow_mcp_administration
 def probe_connection(
     connection_id: int, session: Session = Depends(get_session)
 ) -> dict[str, object]:
@@ -205,6 +208,7 @@ def probe_connection(
 
 
 @router.patch("/{connection_id}", response_model=StorageConnectionRead)
+@allow_mcp_administration
 def update_connection(
     connection_id: int,
     body: StorageConnectionUpdate,

@@ -48,6 +48,7 @@ class DelegatedMCPIdentity:
     auth_version: int
     expires_at: int
     operations: frozenset[ApiKeyOperation]
+    administration: bool = False
 
 
 delegated_mcp_identity: ContextVar[DelegatedMCPIdentity | None] = ContextVar(
@@ -76,6 +77,12 @@ def allow_scoped_api_key(operation: ApiKeyOperation) -> Callable[[Endpoint], End
         return endpoint
 
     return decorate
+
+
+def allow_mcp_administration(endpoint: Endpoint) -> Endpoint:
+    """Let an explicitly approved administrator connection use this route."""
+    endpoint._mcp_administration = True
+    return endpoint
 
 
 def require_key_operation(record: ApiKey | None, operation: ApiKeyOperation) -> ApiKey:
@@ -126,15 +133,23 @@ def get_token_payload(
     """
     delegated = delegated_mcp_identity.get()
     if delegated is not None:
-        operation = getattr(request.scope.get("endpoint"), "_api_key_operation", None)
-        if operation not in delegated.operations:
+        endpoint = request.scope.get("endpoint")
+        operation = getattr(endpoint, "_api_key_operation", None)
+        admin = delegated.administration and getattr(
+            endpoint, "_mcp_administration", False
+        )
+        if not admin and operation not in delegated.operations:
             raise HTTPException(status_code=403, detail="mcp_permission_denied")
         return {
             "sub": str(delegated.user_id),
             "auth_version": delegated.auth_version,
             "exp": delegated.expires_at,
             "delegated_mcp": True,
-            "scope": "read" if operation == ApiKeyOperation.READ else "write",
+            "scope": "admin"
+            if admin
+            else "read"
+            if operation == ApiKeyOperation.READ
+            else "write",
         }
     if token is not None and token.startswith(SCOPED_API_KEY_PREFIX):
         return _scoped_key_payload(request, token)

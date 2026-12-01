@@ -1,6 +1,6 @@
 {
   "MCP connection": "Conexión MCP",
-  "Connect an assistant to your PrintStash library with single sign-on.": "Conecta un asistente a tu biblioteca de PrintStash con el inicio de sesión único.",
+  "Connect an assistant with your PrintStash account.": "Conecta un asistente con tu cuenta de PrintStash.",
   "Loading MCP settings…": "Cargando los ajustes de MCP…",
   "Could not load MCP settings.": "No se pudieron cargar los ajustes de MCP.",
   "Remote MCP is disabled. Your PrintStash administrator can enable it.": "El MCP remoto está desactivado. Tu administrador de PrintStash puede activarlo.",

@@ -192,9 +192,6 @@ class Settings(BaseSettings):
     # Public resource URL and confidential introspection credentials for the
     # OAuth issuer already configured for PrintStash sign-in.
     mcp_public_url: str = ""
-    mcp_introspection_url: str = ""
-    mcp_introspection_client_id: SecretStr | None = None
-    mcp_introspection_client_secret: SecretStr | None = None
     # MyMiniFactory OAuth application credentials.  Both values are redacted by
     # Pydantic's SecretStr in settings dumps, exceptions, and repr output.
     mmf_client_id: SecretStr | None = None
