@@ -13,6 +13,7 @@
 import { expect, test } from "@playwright/test";
 
 import { useMockApi } from "./_setup";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 
 useMockApi();
 
@@ -128,6 +129,39 @@ for (const width of [1280, 390]) {
 }
 
 test.describe("desktop workspace quick access", () => {
+  test("opens Connect MCP beside the workspace menu", async ({ page }, testInfo) => {
+    const url = "https://vault.example.com/mcp";
+    await page.route("**/api/v1/config/mcp", (route) => route.fulfill({ json: { url } }));
+    await page.goto("/");
+    await collapseNavigationSidebar(page);
+    const account = page.getByRole("button", { name: "My workspace" });
+    await account.click();
+    const workspace = page.getByRole("menu", { name: "", exact: true });
+    const trigger = workspace.getByRole("menuitem", { name: "Connect MCP" });
+    await trigger.press("ArrowRight");
+    const submenu = page.getByRole("menu", { name: "Connect MCP" });
+    const claude = submenu.getByRole("menuitem", { name: "Claude" });
+    await expect(claude).toHaveAttribute("href", /\/customize\/connectors\?/);
+    await page.keyboard.press("Home");
+    await expect(claude).toBeFocused();
+    const link = new URL((await claude.getAttribute("href"))!);
+    expect(link.searchParams.get("connectorUrl")).toBe(url);
+    const parentBox = (await workspace.boundingBox())!;
+    const submenuBox = (await submenu.boundingBox())!;
+    expect(submenuBox.x).toBeGreaterThanOrEqual(parentBox.x + parentBox.width);
+    await page.screenshot({ path: testInfo.outputPath("connect-mcp-workspace.png") });
+    await page.keyboard.press("ArrowLeft");
+    await expect(submenu).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await expect(submenu).toBeVisible();
+    await expect(claude).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(account).toBeFocused();
+  });
+
   test("keeps workspace choices within the viewport beside the rail", async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto("/");
