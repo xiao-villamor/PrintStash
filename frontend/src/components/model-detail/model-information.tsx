@@ -9,18 +9,13 @@ import { currentLocale, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import type { ModelRead, TagRead } from "@/types";
 import { ModelDescription } from "./model-description";
+import { getModelDescription } from "./presentation";
 
 /** Display segments for a collection path; a parent repeated by its child adds nothing. */
 function collectionDisplaySegments(label: string): string[] {
   return label
     .split("/")
     .filter((name, index, names) => index === names.length - 1 || name !== names[index + 1]);
-}
-
-/** Whether a description adds information beyond the Model's own name. */
-function describesBeyondName(description: string | null, name: string): boolean {
-  const text = description?.trim() ?? "";
-  return text !== "" && text.toLocaleLowerCase() !== name.trim().toLocaleLowerCase();
 }
 
 /** Model facts in Overview describe the Model independently of the inspected Revision. */
@@ -40,7 +35,7 @@ export function ModelInformation({
   useUiLocale();
   const location = useLocation();
   const segments = model.collection_label ? collectionDisplaySegments(model.collection_label) : [];
-  const description = describesBeyondName(model.description, model.name) ? model.description : null;
+  const description = getModelDescription(model);
   return (
     <InspectorSection
       title={uiText("Model details")}
@@ -54,9 +49,13 @@ export function ModelInformation({
     >
       <SoftCard>
         <PropertyList>
-          <PropertyRow label={uiText("Description")} icon={<AlignLeft />}>
+          <PropertyRow
+            label={uiText("Description")}
+            icon={<AlignLeft />}
+            layout={description ? "stacked" : "inline"}
+          >
             {description ? (
-              <ModelDescription description={description} />
+              <ModelDescription description={description} className="max-w-prose" />
             ) : onEditDetails ? (
               <Button
                 type="button"
