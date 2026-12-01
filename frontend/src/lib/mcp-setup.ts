@@ -50,7 +50,8 @@ export function claudeConnectorUrl(configuredUrl: string | null) {
   claude.search = new URLSearchParams({
     modal: "add-custom-connector",
     connectorName: "PrintStash",
-    connectorUrl: endpoint.href,
+    // PrintStash compares the OAuth resource to this configured string exactly.
+    connectorUrl: configuredUrl,
   }).toString();
   return claude.href;
 }

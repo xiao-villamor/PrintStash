@@ -89,21 +89,24 @@ describe("WorkspaceMenu", () => {
       await waitFor(() => expect(screen.queryAllByRole("menu")).toHaveLength(0));
     });
 
-    it("uses the documented Claude prefill for the configured public endpoint", async () => {
-      renderMenu({
-        routes: { "GET /api/v1/config/mcp": json({ url: "https://vault.example.com/mcp" }) },
-      });
-      const submenu = await openMcpMenu();
-      const claude = within(submenu).getByRole("menuitem", { name: "Claude" });
-      await waitFor(() =>
-        expect(claude).toHaveAccessibleDescription("Prefill with your public MCP URL"),
-      );
-      expect(claude).toHaveAttribute(
-        "href",
-        "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=PrintStash&connectorUrl=https%3A%2F%2Fvault.example.com%2Fmcp",
-      );
-      expect(claude).toHaveAttribute("rel", "noopener noreferrer");
-    });
+    it.each(["https://vault.example.com/mcp", "https://vault.example.com:443/mcp"])(
+      "preserves the configured public endpoint %s in Claude prefill",
+      async (url) => {
+        renderMenu({
+          routes: { "GET /api/v1/config/mcp": json({ url }) },
+        });
+        const submenu = await openMcpMenu();
+        const claude = within(submenu).getByRole("menuitem", { name: "Claude" });
+        await waitFor(() =>
+          expect(claude).toHaveAccessibleDescription("Prefill with your public MCP URL"),
+        );
+        expect(claude).toHaveAttribute(
+          "href",
+          `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=PrintStash&connectorUrl=${encodeURIComponent(url)}`,
+        );
+        expect(claude).toHaveAttribute("rel", "noopener noreferrer");
+      },
+    );
 
     it.each([
       { label: "disabled MCP", response: json({ url: null }) },
