@@ -2,25 +2,31 @@
 
 import base64
 import hashlib
+import json
 import struct
 import time
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import httpx
 import pytest
+import pytest_asyncio
 
 from app.bootstrap.mcp import MCPSettings, build_remote_mcp
 from app.core.config import _overlay
 from app.core.url_safety import PinnedTarget
 from app.db.models import (
     CollectionRole,
+    DerivativeKind,
     FileRevisionStatus,
     FileType,
+    Job,
     JobKind,
     Model,
+    PrinterProvider,
     PrinterRole,
     PrinterStatus,
     PrintJob,
@@ -33,6 +39,7 @@ from app.modules.identity.auth import create_access_token, get_user_by_username
 from app.modules.identity.mcp_oauth import PrintStashOAuth
 from tests.factories import (
     build_collection,
+    build_derivative,
     build_file,
     build_job,
     build_material_requirement,
@@ -81,6 +88,7 @@ def remote(api, e2e_db, monkeypatch):
         "valid": issue(user, capabilities),
         "admin": issue(user, [*capabilities, "printstash:admin"]),
         "read-only": issue(user, ["printstash:read"]),
+        "library-editor": issue(printer_user, capabilities),
         "wrong-audience": issue(
             user, capabilities, PrintStashOAuth("https://other.example.test/mcp")
         ),
@@ -151,6 +159,21 @@ async def printer_tool(remote, name, *, bearer="printer-operator", **arguments):
     )
     assert response.status_code == 200, response.text
     return response.json()["result"]
+
+
+@pytest.fixture
+def library_tool(remote):
+    async def execute(tool_name, *, bearer="valid", **arguments):
+        reply = await call(
+            remote,
+            "tools/call",
+            {"name": tool_name, "arguments": arguments},
+            bearer=bearer,
+        )
+        assert reply.status_code == 200, reply.text
+        return reply.json()["result"]
+
+    return execute
 
 
 @pytest.fixture
@@ -1042,3 +1065,604 @@ class TestRemoteMcp:
         result = authorized.json()["result"]["structuredContent"]
         assert result["current_version"] == "0.16.0"
         assert result["latest_version"] == "0.17.0"
+
+
+@pytest.mark.asyncio
+class TestRemoteLibraryTools:
+    @pytest.mark.parametrize(
+        "name", ["search_models", "find_models", "search_collections"]
+    )
+    async def test_resumes_search_on_the_next_page(self, library_tool, e2e_db, name):
+        workshop = build_collection(e2e_db, "Workshop")
+        build_collection(e2e_db, "Workshop fixtures", parent=workshop)
+        for title in ("Magnetic bracket", "Corner bracket"):
+            model = build_model(e2e_db, title, collection=workshop)
+            build_file(
+                e2e_db,
+                model,
+                file_type=FileType.STL,
+                metadata={"bbox_x_mm": 25, "bbox_y_mm": 30, "bbox_z_mm": 5},
+            )
+        args = {
+            "query": "Workshop" if name == "search_collections" else "bracket",
+            "limit": 1,
+        }
+        if name != "search_collections":
+            args["collection"] = workshop.path
+        if name == "find_models":
+            args["query"] = ""
+            args["extent_x"] = {"min_mm": 25, "max_mm": 25}
+        first = (await library_tool(name, **args))["structuredContent"]
+        second = (await library_tool(name, **args, cursor=first["next_cursor"]))[
+            "structuredContent"
+        ]
+
+        assert len(first["items"]) == len(second["items"]) == 1
+        assert first["items"][0] != second["items"][0]
+
+    @pytest.mark.parametrize(
+        ("name", "args", "message"),
+        [
+            pytest.param(
+                "update_model",
+                {"model_id": 1, "etag": "unused"},
+                "Provide at least one field",
+                id="empty-edit",
+            ),
+            pytest.param(
+                "upload_model",
+                {
+                    "filename": "folder/part.stl",
+                    "content_base64": "AAAA",
+                    "collection": "workshop",
+                    "name": "Part",
+                },
+                "filename without directories",
+                id="upload-filename",
+            ),
+            pytest.param(
+                "upload_model",
+                {
+                    "filename": "part.stl",
+                    "content_base64": "????",
+                    "collection": "workshop",
+                    "name": "Part",
+                },
+                "valid base64",
+                id="upload-format",
+            ),
+            pytest.param(
+                "preview_batch_change",
+                {"change": {"action": "tags", "model_ids": [1, 1], "add": ["test"]}},
+                "unique Model IDs",
+                id="duplicate-batch-model",
+            ),
+            pytest.param(
+                "preview_batch_change",
+                {"change": {"action": "tags", "model_ids": [1]}},
+                "Provide tags to add or remove",
+                id="empty-tags",
+            ),
+            pytest.param(
+                "link_variants",
+                {
+                    "name": "Bracket",
+                    "collection": "workshop",
+                    "original_model_id": 1,
+                    "variant_model_ids": [1],
+                },
+                "must be different Models",
+                id="duplicate-variant",
+            ),
+        ],
+    )
+    async def test_rejects_an_invalid_tool_request(
+        self, library_tool, name, args, message
+    ):
+        result = await library_tool(name, **args)
+
+        assert result["isError"]
+        assert message in result["content"][0]["text"]
+
+    async def test_enforces_the_inline_upload_size_limit(self, library_tool):
+        result = await library_tool(
+            "upload_model",
+            filename="part.stl",
+            name="Part",
+            collection="workshop",
+            content_base64=base64.b64encode(bytes(2 * 1024 * 1024 + 1)).decode(),
+        )
+
+        assert result["isError"]
+        assert "up to 2 MiB" in result["content"][0]["text"]
+
+    @pytest.mark.parametrize(
+        ("bearer", "message"),
+        [
+            pytest.param("read-only", "requires printstash:upload", id="read-scope"),
+            pytest.param(
+                "library-editor", "collection is read-only", id="read-only-collection"
+            ),
+        ],
+    )
+    async def test_refuses_upload_tickets_without_collection_write_authority(
+        self, library_tool, e2e_db, bearer, message
+    ):
+        workshop = build_collection(e2e_db, "Workshop")
+        reader = get_user_by_username(e2e_db, "mcp-printer-operator")
+        grant_collection_role(e2e_db, reader, workshop, CollectionRole.VIEW)
+
+        result = await library_tool(
+            "prepare_model_upload", bearer=bearer, collection=workshop.path
+        )
+
+        assert result["isError"]
+        assert message in result["content"][0]["text"]
+
+    @pytest.mark.parametrize(
+        ("action", "message"),
+        [
+            pytest.param("move", "destination collection is read-only", id="move"),
+            pytest.param("tags", "is read-only", id="tags"),
+        ],
+    )
+    async def test_refuses_previews_for_read_only_resources(
+        self, library_tool, e2e_db, action, message
+    ):
+        workspace = build_collection(e2e_db, "Workshop")
+        model = build_model(e2e_db, "Bracket", collection=workspace)
+        reader = get_user_by_username(e2e_db, "mcp-printer-operator")
+        grant_collection_role(e2e_db, reader, workspace, CollectionRole.VIEW)
+        change = {"action": action, "model_ids": [model.id]}
+        if action == "move":
+            change["collection"] = workspace.path
+        else:
+            change["add"] = ["wall mount"]
+
+        result = await library_tool(
+            "preview_batch_change", bearer="library-editor", change=change
+        )
+
+        assert result["isError"]
+        assert message in result["content"][0]["text"]
+
+    async def test_refuses_batch_previews_without_edit_scope(self, library_tool):
+        result = await library_tool(
+            "preview_batch_change",
+            bearer="read-only",
+            change={"action": "tags", "model_ids": [1], "add": ["mount"]},
+        )
+
+        assert result["isError"]
+        assert "requires printstash:edit" in result["content"][0]["text"]
+
+
+@pytest.mark.asyncio
+class TestRemoteAdministrationTools:
+    async def test_updates_vault_settings_using_the_read_etag(self, library_tool):
+        current = (await library_tool("get_vault_settings", bearer="admin"))[
+            "structuredContent"
+        ]
+        saved = await library_tool(
+            "update_vault_settings",
+            bearer="admin",
+            etag=current["etag"],
+            settings={"currency": "EUR"},
+        )
+
+        assert saved["structuredContent"]["currency"] == "EUR"
+        assert saved["structuredContent"]["etag"] != current["etag"]
+
+    async def test_lists_vault_storage_connections(self, library_tool, e2e_db):
+        connection = build_storage_connection(e2e_db, "Backup profile")
+
+        result = await library_tool("list_storage_connections", bearer="admin")
+
+        assert [
+            (row["id"], row["name"]) for row in result["structuredContent"]["items"]
+        ] == [
+            (connection.id, "Backup profile"),
+        ]
+
+    @pytest.fixture
+    def sftp_connection(self):
+        return {
+            "name": "Model archive",
+            "kind": "sftp",
+            "configuration": {
+                "host": "nas.example.test",
+                "username": "reader",
+                "host_key": "/fixtures/known_hosts",
+                "private_key_path": "/fixtures/vault_sftp_key",
+            },
+        }
+
+    async def test_creates_a_storage_connection_without_credentials(
+        self, library_tool, sftp_connection
+    ):
+        result = await library_tool(
+            "create_storage_connection", bearer="admin", connection=sftp_connection
+        )
+
+        assert result["structuredContent"]["name"] == sftp_connection["name"]
+        assert result["structuredContent"]["secret_fields_set"] == []
+
+    async def test_updates_a_storage_connection_using_the_read_etag(
+        self, library_tool, sftp_connection
+    ):
+        created = (
+            await library_tool(
+                "create_storage_connection", bearer="admin", connection=sftp_connection
+            )
+        )["structuredContent"]
+        result = await library_tool(
+            "update_storage_connection",
+            bearer="admin",
+            connection_id=created["id"],
+            changes={"name": "Archive NAS"},
+            etag=created["etag"],
+        )
+
+        assert result["structuredContent"]["name"] == "Archive NAS"
+        assert result["structuredContent"]["etag"] != created["etag"]
+
+    async def test_reports_the_storage_connection_probe_result(
+        self, library_tool, e2e_db, monkeypatch
+    ):
+        connection = build_storage_connection(
+            e2e_db, "Probe profile", purpose=StorageConnectionPurpose.LIBRARY
+        )
+        monkeypatch.setattr(
+            "app.api.v1.storage_connections.source_from_connection",
+            lambda *args, **kwargs: SimpleNamespace(probe=lambda: 2),
+        )
+
+        result = await library_tool(
+            "probe_storage_connection", bearer="admin", connection_id=connection.id
+        )
+
+        assert result["structuredContent"] == {
+            "ok": True,
+            "sample_count": 2,
+            "endpoint_proven": {"listing": True, "read": False},
+        }
+
+    @pytest.mark.parametrize(
+        ("name", "arguments"),
+        [
+            pytest.param(
+                "update_vault_settings",
+                {"settings": {"s3_secret_key": "fixture"}, "etag": "unused"},
+                id="vault",
+            ),
+            pytest.param(
+                "create_storage_connection",
+                {
+                    "connection": {
+                        "name": "Archive",
+                        "kind": "s3",
+                        "configuration": {"bucket": "models"},
+                        "secrets": {"secret_key": "fixture"},
+                    }
+                },
+                id="create",
+            ),
+            pytest.param(
+                "update_storage_connection",
+                {
+                    "connection_id": 1,
+                    "changes": {"secrets": {"secret_key": "fixture"}},
+                    "etag": "unused",
+                },
+                id="update",
+            ),
+        ],
+    )
+    async def test_refuses_credentials_in_an_mcp_tool(
+        self, library_tool, name, arguments
+    ):
+        result = await library_tool(name, bearer="admin", **arguments)
+
+        assert result["isError"]
+        assert (
+            "Enter credentials directly in PrintStash Settings"
+            in result["content"][0]["text"]
+        )
+
+    async def test_lists_mounted_library_locations(
+        self, library_tool, tmp_path, monkeypatch
+    ):
+        mount = tmp_path / "model-archive"
+        mount.mkdir()
+        monkeypatch.setattr(
+            "app.modules.sources.library_locations.mounted_directories", lambda: [mount]
+        )
+
+        result = await library_tool("list_library_locations", bearer="admin")
+
+        assert result["structuredContent"]["locations"] == [str(mount)]
+
+    @pytest_asyncio.fixture
+    async def remote_library(self, library_tool, e2e_db):
+        from app.modules.administration.runtime_config import (
+            set_external_libraries_enabled,
+        )
+
+        set_external_libraries_enabled(e2e_db, True)
+        connection = build_storage_connection(
+            e2e_db, purpose=StorageConnectionPurpose.LIBRARY
+        )
+        result = await library_tool(
+            "connect_external_library",
+            bearer="admin",
+            library={
+                "name": "Archive",
+                "source_kind": "s3",
+                "connection_id": connection.id,
+                "source_prefix": "Archive",
+                "scan_schedule": "",
+            },
+        )
+        return result["structuredContent"]
+
+    async def test_renames_an_external_library_using_its_etag(
+        self, library_tool, remote_library
+    ):
+        result = await library_tool(
+            "update_external_library",
+            bearer="admin",
+            library_id=remote_library["id"],
+            changes={"name": "Model Archive"},
+            etag=remote_library["etag"],
+        )
+
+        assert result["structuredContent"]["name"] == "Model Archive"
+        assert result["structuredContent"]["etag"] != remote_library["etag"]
+
+    async def test_queues_an_external_library_scan(
+        self, library_tool, remote_library, e2e_db
+    ):
+        result = await library_tool(
+            "scan_external_library", bearer="admin", library_id=remote_library["id"]
+        )
+
+        job = e2e_db.get(Job, result["structuredContent"]["job_id"])
+        assert job is not None
+        assert job.kind is JobKind.SOURCES_SCAN
+
+
+@pytest.mark.asyncio
+class TestRemotePromptArguments:
+    @pytest.mark.parametrize(
+        ("name", "arguments", "expected"),
+        [
+            pytest.param(
+                "reorganize_library", {}, "the library I can access", id="whole-library"
+            ),
+            pytest.param(
+                "find_a_part", {"need": "a bracket"}, "a bracket", id="part-search"
+            ),
+            pytest.param(
+                "reuse_design", {"model": "A vase"}, "A vase", id="reuse-design"
+            ),
+            pytest.param(
+                "reuse_design",
+                {"model": "A vase", "collection": "Decor"},
+                "Decor",
+                id="reuse-in-collection",
+            ),
+            pytest.param(
+                "assemble_project",
+                {"name": "Organizer"},
+                "Organizer",
+                id="assemble-project",
+            ),
+            pytest.param(
+                "assemble_project",
+                {"name": "Organizer", "collection": "Home"},
+                "Home",
+                id="assemble-in-collection",
+            ),
+            pytest.param(
+                "connect_library",
+                {"folder": "NAS/Workshop"},
+                "NAS/Workshop",
+                id="attach-library",
+            ),
+        ],
+    )
+    async def test_resolves_workflow_prompt(self, remote, name, arguments, expected):
+        result = await call(
+            remote,
+            "prompts/get",
+            {"name": name, "arguments": arguments},
+            bearer="read-only",
+        )
+
+        assert expected in result.json()["result"]["messages"][0]["content"]["text"]
+
+
+@pytest.mark.asyncio
+class TestRemoteConsent:
+    @pytest_asyncio.fixture
+    async def registration(self, remote):
+        redirect = "http://127.0.0.1:8123/callback"
+        async with remote() as client:
+            registered = await client.post(
+                "/register",
+                json={
+                    "redirect_uris": [redirect],
+                    "client_name": "OAuth fixture",
+                    "token_endpoint_auth_method": "none",
+                },
+            )
+            assert registered.status_code == 201, registered.text
+            client_id = registered.json()["client_id"]
+            pending = await client.get(
+                "/authorize",
+                params={
+                    "client_id": client_id,
+                    "response_type": "code",
+                    "redirect_uri": redirect,
+                    "resource": RESOURCE,
+                    "scope": "printstash:read",
+                    "state": "fixture-state",
+                    "code_challenge": "A" * 43,
+                    "code_challenge_method": "S256",
+                },
+            )
+        assert pending.status_code == 302, pending.text
+        return client_id, pending.headers["location"]
+
+    async def test_expired_consent_links_show_an_error(self, remote):
+        async with remote() as client:
+            denied = await client.get(f"/mcp/consent/{'A' * 43}")
+
+        assert denied.status_code == 400
+        assert "authorization request has expired" in denied.text
+
+    async def test_consent_post_requires_a_browser_session(self, remote, registration):
+        _, url = registration
+        async with remote() as client:
+            denied = await client.post(
+                url, params={"decision": "allow"}, headers={"Origin": ISSUER}
+            )
+
+        assert denied.status_code == 401
+        assert "Sign in again" in denied.text
+
+    async def test_denial_returns_access_denied_to_the_client(
+        self, remote, registration, api
+    ):
+        _, url = registration
+        login = await api.post(
+            "/api/v1/auth/login",
+            json={"username": "remote-mcp", "password": "Password123"},
+        )
+        assert login.status_code == 200
+        async with remote() as client:
+            client.cookies.set(
+                "printstash_session", login.cookies["printstash_session"]
+            )
+            denied = await client.post(
+                url, params={"decision": "deny"}, headers={"Origin": ISSUER}
+            )
+            assert denied.status_code == 303
+            replayed = await client.get(url)
+        params = parse_qs(urlsplit(denied.headers["location"]).query)
+
+        assert params["error"] == ["access_denied"]
+        assert params["state"] == ["fixture-state"]
+        assert "code" not in params
+        assert replayed.status_code == 400
+
+    async def test_revocation_requires_a_registered_client(self, remote):
+        async with remote() as client:
+            rejected = await client.post(
+                "/revoke", data={"client_id": "unregistered", "token": "test"}
+            )
+
+        assert rejected.status_code == 401
+        assert rejected.json() == {"error": "unauthorized_client"}
+
+    async def test_revocation_requires_a_token(self, remote, registration):
+        client_id, _ = registration
+        async with remote() as client:
+            rejected = await client.post("/revoke", data={"client_id": client_id})
+
+        assert rejected.status_code == 400
+        assert rejected.json() == {"error": "invalid_request"}
+
+
+@pytest.mark.asyncio
+class TestRemotePrintOptions:
+    async def test_excludes_a_compatible_revision_without_a_cost_estimate(
+        self, remote, printer_workflow, e2e_db
+    ):
+        _, printer, artifact = printer_workflow
+        model = e2e_db.get(Model, artifact.model_id)
+        build_printer_tool(e2e_db, printer)
+        build_material_slot(e2e_db, printer, tool_key="tool0")
+        candidate = build_file(
+            e2e_db,
+            model,
+            file_type=FileType.GCODE,
+            status=FileRevisionStatus.KNOWN_GOOD,
+            metadata={"nozzle_diameter_mm": 0.4},
+        )
+        build_material_requirement(e2e_db, candidate)
+
+        result = await printer_tool(
+            remote,
+            "get_print_options",
+            bearer="printer-reader",
+            model_id=model.id,
+            printer_id=printer.id,
+        )
+
+        assert result["structuredContent"]["options"] == []
+        assert result["structuredContent"]["excluded"] == {"cost_unknown": 1}
+
+    @pytest.mark.parametrize(
+        "plates",
+        [(), (2,), (1, 2)],
+        ids=["no-plate", "single-plate", "multiple-plates"],
+    )
+    async def test_uses_the_sliced_container_plate_estimates(
+        self, remote, printer_workflow, e2e_db, plates
+    ):
+        _, _, original = printer_workflow
+        model = e2e_db.get(Model, original.model_id)
+        actor = get_user_by_username(e2e_db, "mcp-printer-operator")
+        printer = build_printer(
+            e2e_db, "Bambu printer", provider=PrinterProvider.BAMBU_LAN
+        )
+        grant_printer_role(e2e_db, actor, printer, PrinterRole.PRINT)
+        build_printer_tool(e2e_db, printer)
+        build_material_slot(e2e_db, printer, tool_key="tool0")
+        file = build_file(
+            e2e_db,
+            model,
+            filename="bracket.gcode.3mf",
+            file_type=FileType.GCODE,
+            status=FileRevisionStatus.KNOWN_GOOD,
+        )
+        build_material_requirement(e2e_db, file)
+        if plates:
+            build_derivative(
+                e2e_db,
+                file,
+                DerivativeKind.METADATA,
+                output_json=json.dumps(
+                    {
+                        "plate_metadata": [
+                            {
+                                "number": number,
+                                "metadata": {
+                                    "nozzle_diameter_mm": 0.4,
+                                    "filament_cost": 2.5,
+                                },
+                            }
+                            for number in plates
+                        ],
+                    }
+                ),
+            )
+
+        result = await printer_tool(
+            remote,
+            "get_print_options",
+            bearer="printer-reader",
+            model_id=model.id,
+            printer_id=printer.id,
+        )
+
+        ranked = result["structuredContent"]
+        if len(plates) == 1:
+            assert [
+                (option["plate_index"], option["estimated_cost_per_run"])
+                for option in ranked["options"]
+            ] == [(2, 2.5)]
+        else:
+            assert ranked["options"] == []
+            assert ranked["excluded"] == {"plate_selection_required": 1}

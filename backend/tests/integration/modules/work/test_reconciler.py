@@ -1399,6 +1399,24 @@ def priority_admission_vault(tmp_path):
 
 
 class TestPriorityAdmission:
+    def test_discovers_pending_items_after_a_competing_lane_pass_releases_its_fence(
+        self, engine, db_session
+    ):
+        from app.modules.work import fences
+
+        TestPriorityDiscovery.source(engine)
+        PROBE.items = _items("waiting/i", priority=WorkPriority.INTERACTIVE)
+        name = f"discovery:{PROBE_LANE.value}"
+        fences.acquire(name, holder="other-pass", reason="shared lane discovery")
+
+        run_pass(SOURCED)
+        assert _jobs(db_session) == []
+        fences.release(name, holder="other-pass")
+        engine.advance(settings.jobs_paced_discovery_seconds)
+        engine.run_one()
+
+        assert [row.subject_key for row in _jobs(db_session)] == ["waiting/i"]
+
     def test_concurrent_sources_share_one_interactive_queue_slot(
         self, priority_admission_vault, engine, db_session, monkeypatch
     ):

@@ -366,9 +366,20 @@ test.describe("settings route", () => {
     });
     await page.goto("/settings?section=backup");
 
-    await page.getByRole("button", { name: "Notifications" }).click();
+    await expect(
+      page
+        .getByRole("navigation", { name: "Settings sections" })
+        .getByRole("button", { name: "Notifications", exact: true }),
+    ).toBeVisible();
+    await page
+      .getByRole("banner")
+      .getByRole("button", { name: /^Notifications(?:,|$)/ })
+      .click();
 
-    await expect(page.getByText("Archiving 4 of 10 files · continues in background")).toBeVisible();
+    const tasks = page.getByRole("dialog", { name: "Notifications", exact: true });
+    await expect(
+      tasks.getByText("Archiving 4 of 10 files · continues in background"),
+    ).toBeVisible();
   });
 
   test("Trash has one workspace with an aligned selection header", async ({ page }, testInfo) => {
@@ -517,7 +528,7 @@ test.describe("settings route", () => {
     page,
     context,
   }) => {
-    const mcpUrl = "https://printstash.example.test/mcp";
+    const mcpUrl = "https://printstash.example.com/mcp";
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.route("**/api/v1/config/mcp", (route) => route.fulfill({ json: { url: mcpUrl } }));
     await page.goto("/settings?section=access");

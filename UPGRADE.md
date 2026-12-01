@@ -18,6 +18,15 @@ for the published release. See the [changelog](CHANGELOG.md#0160) for the full s
 
 For an upgrade to the previous release, use the [0.15.1 notes](#0151-notes).
 
+### Intermittent DBOS error on restart
+
+After upgrading a SQLite installation from 0.14.0 to 0.16.0, a restart can log
+`reconciler nudge failed` with `KeyError: <LaneName.RECONCILE: 'reconcile'>`
+while DBOS is starting. The server can finish starting after this error.
+Check `/api/v1/health`, then confirm that pending work progresses in Tasks.
+If the server stays unhealthy or work stalls, keep the full startup log when
+reporting the issue.
+
 ## Upgrading with legacy background jobs
 
 When upgrading from 0.13 or earlier to a build with the fix for issue #656,
