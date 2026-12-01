@@ -124,6 +124,7 @@ export function BottomNavBar() {
           mobile
           pathname={pathname}
           username={user?.username ?? t("nav.account")}
+          userId={user?.id ?? null}
           printersInQuickAccess={!!user?.is_superuser}
           isAdmin={!!user?.is_superuser}
           onNavigate={() => setOpenedOnPath(null)}
