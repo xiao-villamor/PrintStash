@@ -250,7 +250,6 @@ test.describe("printer routes", () => {
         json: [...(await response.json()), aPrinter({ id: 77, name: "Workshop printer" })],
       });
     });
-    const widths: number[] = [];
     for (const route of ["/", "/printers?tab=queue"]) {
       await page.goto(route);
       const sidebar = page.getByRole("button", { name: "Toggle sidebar" });
@@ -265,7 +264,7 @@ test.describe("printer routes", () => {
       const dialog = page.getByRole("dialog", { name: "Add to queue", exact: true });
       const details = dialog.getByRole("complementary", { name: "Dispatch details" });
       await expect(details).toBeVisible();
-      widths.push((await dialog.boundingBox())!.width);
+      await expect.poll(async () => (await dialog.boundingBox())?.width).toBe(960);
       await dialog.getByRole("radio", { name: "Choose printer", exact: true }).check();
       await dialog.getByRole("button", { name: "Destination", exact: true }).click();
       await page
@@ -298,7 +297,6 @@ test.describe("printer routes", () => {
       }
       await expect(dialog).toHaveCount(0);
     }
-    expect(widths).toEqual([960, 960]);
   });
 
   test("shares one visible radio control across print workflows", async ({ page }) => {

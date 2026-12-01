@@ -312,7 +312,7 @@ describe("DropdownMenu", () => {
       expect(onOpenChange).toHaveBeenCalledWith(false);
     });
 
-    it("focuses a menu with only disabled actions and restores the trigger on Escape", () => {
+    it("dismisses a menu with only disabled actions on Escape", () => {
       const onOpenChange = vi.fn<(open: boolean) => void>();
       openMenu(
         <DropdownMenu open={true} onOpenChange={onOpenChange} trigger={TRIGGER}>
