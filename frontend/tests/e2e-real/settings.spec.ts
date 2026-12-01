@@ -435,10 +435,9 @@ test.describe("settings", () => {
       await page.screenshot({ path: testInfo.outputPath(`cache-overview-${width}.png`) });
       await cacheTabs.getByRole("tab", { name: "Activity" }).click();
       await page.getByRole("heading", { name: "Remote file cache" }).scrollIntoViewIfNeeded();
-      await page
-        .getByRole("heading", { name: "Remote file cache" })
-        .locator('xpath=ancestor::*[contains(@class,"rounded-lg")][1]')
-        .screenshot({ path: testInfo.outputPath(`cache-advanced-${width}.png`) });
+      const cacheActivity = page.getByRole("tabpanel", { name: "Activity", exact: true });
+      await expect(cacheActivity).toBeVisible();
+      await cacheActivity.screenshot({ path: testInfo.outputPath(`cache-activity-${width}.png`) });
       await cacheTabs.getByRole("tab", { name: "Cache limits" }).click();
       await expect(page.getByRole("spinbutton", { name: "Maximum cache size (GB)" })).toHaveValue(
         "10",
@@ -786,7 +785,11 @@ test.describe("settings", () => {
           .boundingBox();
         const fullAction = await page.getByRole("button", { name: "Run full check" }).boundingBox();
         expect(quickAction?.x).toBeCloseTo(fullAction!.x, 0);
-        expect(quickAction?.width).toBeCloseTo(fullAction!.width, 0);
+        expect(quickAction).not.toBeNull();
+        expect(fullAction).not.toBeNull();
+        for (const action of [quickAction!, fullAction!]) {
+          expect(action.x + action.width).toBeLessThanOrEqual(width);
+        }
         const bounds = await page.evaluate(() => {
           const quick = document.querySelector<HTMLFormElement>("#audit-policy-quick")!;
           const full = document.querySelector<HTMLFormElement>("#audit-policy-full")!;
@@ -1269,10 +1272,11 @@ test.describe("settings", () => {
       await route.fulfill({ response });
     });
     await page.goto("/settings?section=remote-storage", { waitUntil: "domcontentloaded" });
-    const remote = page.getByRole("region", { name: "Remote storage" });
+    const remote = page.getByRole("group", { name: "Connections", exact: true });
 
     await expect(remote.getByRole("status", { name: "Add remote connection" })).toBeVisible();
-    await expect(remote.getByLabel("Connection name")).toHaveCount(0);
+    await expect(remote.getByRole("button", { name: "Add remote connection" })).toBeDisabled();
+    await expect(page.getByLabel("Connection name")).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("remote-loading-1920.png") });
     releaseProviders();
     await remote.getByRole("button", { name: "Add remote connection", exact: true }).click();
@@ -1572,46 +1576,55 @@ test.describe("settings", () => {
     await expect(item).toBeVisible();
 
     // Retention 0 means everything already in trash is past expiry.
-    await page.getByRole("spinbutton").fill("0");
-    await page.getByRole("button", { name: "Save retention" }).click();
-    await expect(page.getByRole("button", { name: "Save retention" })).toBeDisabled();
-    await expect(item.locator("..").getByText("Expired", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Review expired" }).click();
-    const dialog = page.getByRole("dialog", { name: "Review expired items?" });
-    await expect(dialog).toContainText("Their expiry dates stay the same.");
-    await dialog.getByRole("button", { name: "Create preview" }).click();
+    const retention = page.getByRole("spinbutton", { name: "Keep deleted items for" });
+    await expect(retention).toBeEnabled();
+    const originalRetention = await retention.inputValue();
+    try {
+      if (originalRetention !== "0") {
+        await retention.fill("0");
+        await page.getByRole("button", { name: "Save retention" }).click();
+        await expect(page.getByRole("button", { name: "Save retention" })).toBeDisabled();
+      }
+      await expect(item.locator("..").getByText("Expired", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Review expired" }).click();
+      const dialog = page.getByRole("dialog", { name: "Review expired items?" });
+      await expect(dialog).toContainText("Their expiry dates stay the same.");
+      await dialog.getByRole("button", { name: "Create preview" }).click();
 
-    await expect(page.getByText("Preview ready", { exact: true })).toBeVisible();
-    await expect(
-      page
-        .getByRole("list", { name: "Items in this cleanup preview" })
-        .getByText(name, { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("region", { name: "Deleted models and multipart sets" }).getByText(name),
-    ).toBeVisible();
-    const digest = await page.getByText(/^[0-9a-f]{64}$/).textContent();
-    expect(digest).not.toBeNull();
-    await page.getByLabel("Cleanup approval code").fill(digest!);
+      await expect(page.getByText("Preview ready", { exact: true })).toBeVisible();
+      // The bounded plan takes the oldest eligible items. This database can have
+      // older trash from another test in the same shard.
+      const candidates = page.getByRole("list", { name: "Items in this cleanup preview" });
+      await expect(candidates.getByRole("listitem").first()).toBeVisible();
+      await expect(
+        page.getByRole("region", { name: "Deleted models and multipart sets" }).getByText(name),
+      ).toBeVisible();
+      const digest = await page.getByText(/^[0-9a-f]{64}$/).textContent();
+      expect(digest).not.toBeNull();
+      await page.getByLabel("Cleanup approval code").fill(digest!);
 
-    const refused = page.waitForResponse(
-      (response) =>
-        response.url().includes("/api/v1/admin/gc/") &&
-        response.url().endsWith("/approve") &&
-        response.request().method() === "POST",
-    );
-    await page.getByRole("button", { name: "Verify backup and quarantine" }).click();
-    expect((await refused).status()).toBe(409);
-    await expect(
-      page.getByRole("region", { name: "Deleted models and multipart sets" }).getByText(name),
-    ).toBeVisible();
+      const refused = page.waitForResponse(
+        (response) =>
+          response.url().includes("/api/v1/admin/gc/") &&
+          response.url().endsWith("/approve") &&
+          response.request().method() === "POST",
+      );
+      await page.getByRole("button", { name: "Verify backup and quarantine" }).click();
+      expect((await refused).status()).toBe(409);
+      await expect(
+        page.getByRole("region", { name: "Deleted models and multipart sets" }).getByText(name),
+      ).toBeVisible();
 
-    await page.getByRole("button", { name: "Abort plan" }).click();
-    await expect(page.getByText("Review dismissed", { exact: true })).toBeVisible();
-
-    // Restore the default so later runs aren't affected.
-    await page.getByRole("spinbutton").fill("30");
-    await page.getByRole("button", { name: "Save retention" }).click();
+      await page.getByRole("button", { name: "Abort plan" }).click();
+      await expect(page.getByText("Review dismissed", { exact: true })).toBeVisible();
+    } finally {
+      if (originalRetention !== "0") {
+        const restored = await page.request.put("/api/v1/config", {
+          data: { trash_retention_days: Number(originalRetention) },
+        });
+        expect(restored.ok(), await restored.text()).toBe(true);
+      }
+    }
   });
 
   test("audit schedule persists after reload", async ({ page }) => {

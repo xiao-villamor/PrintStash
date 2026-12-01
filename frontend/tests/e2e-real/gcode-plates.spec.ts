@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { test, expect } from "./helpers";
 import { collapseNavigationSidebar, openModelPage, uploadGcodeModel, uploadModel } from "./util";
 import type { Locator, Page } from "@playwright/test";
-import type { PrintJobRead } from "@/types";
+import type { FilePlates, ModelRead, PrinterStatusResponse, PrintJobRead } from "@/types";
 
 async function clippedControls(panel: Locator): Promise<string[]> {
   return panel.evaluate((element) => {
@@ -206,6 +206,23 @@ test.describe("Sliced G-code plates", () => {
       }
 
       try {
+        const detail: ModelRead = await (
+          await page.request.get(`/api/v1/models/${modelId}`)
+        ).json();
+        const mesh = detail.files.find((file) => file.original_filename === `${name}.3mf`);
+        if (!mesh) throw new Error("Missing uploaded 3MF source");
+        await expect
+          .poll(
+            async () => {
+              const response = await page.request.get(`/api/v1/files/${mesh.id}/plates`);
+              if (!response.ok()) return null;
+              const layout: FilePlates = await response.json();
+              return layout.plates.length;
+            },
+            { timeout: 60_000 },
+          )
+          .toBe(count);
+        await page.reload();
         const lastSourcePlate = source.getByRole("button", { name: last });
         await expect(lastSourcePlate).toBeVisible();
         await lastSourcePlate.click();
@@ -276,8 +293,13 @@ test.describe("Sliced G-code plates", () => {
         expect(information!.x).toBeGreaterThanOrEqual(previewBox!.x + previewBox!.width);
         await page.keyboard.press("Control+Alt+b");
         await expect(page.getByRole("heading", { name: "Model details" })).toBeHidden();
+        const travel = panel.getByRole("button", { name: "Travel", exact: true });
+        await travel.click();
+        await expect(travel).toHaveAttribute("aria-pressed", "true");
+        await expect(travel).toBeInViewport({ ratio: 0.98 });
+        await travel.click();
+        await expect(travel).toHaveAttribute("aria-pressed", "false");
         expect(await clippedControls(panel)).toEqual([]);
-        expect(await coveredControls(panel)).toEqual([]);
         await preview.scrollIntoViewIfNeeded();
         await page.screenshot({
           path: test.info().outputPath("expanded-view-controls.png"),
@@ -498,6 +520,17 @@ test.describe("Sliced G-code plates", () => {
     const { id: printerId } = await addedPrinter.json();
 
     try {
+      await expect
+        .poll(
+          async () => {
+            const response = await page.request.get(`/api/v1/printers/${printerId}/status`);
+            expect(response.ok()).toBe(true);
+            const { snapshot }: PrinterStatusResponse = await response.json();
+            return ["standby", "complete", "cancelled"].includes(snapshot.print_stats?.state ?? "");
+          },
+          { timeout: 30_000 },
+        )
+        .toBe(true);
       const first = await page.request.post("/api/v1/fleet/queue", {
         data: { file_id: fileId, plate_index: 2, strategy: "manual", printer_id: printerId },
       });

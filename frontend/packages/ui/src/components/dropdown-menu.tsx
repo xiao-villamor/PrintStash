@@ -233,9 +233,10 @@ export function DropdownMenu({
 
   useEffect(() => {
     if (!open || role === "dialog") return;
-    const raf = requestAnimationFrame(() =>
-      panelRef.current?.querySelector<HTMLElement>(ITEMS)?.focus(),
-    );
+    const raf = requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      (panel?.querySelector<HTMLElement>(ITEMS) ?? panel)?.focus();
+    });
     return () => cancelAnimationFrame(raf);
   }, [open, role]);
 
@@ -330,6 +331,7 @@ export function DropdownMenu({
     <div
       ref={panelRef}
       role={role}
+      tabIndex={role === "dialog" ? undefined : -1}
       aria-label={ariaLabel}
       data-state={animate ? transition.state : "open"}
       inert={field && !open ? true : undefined}

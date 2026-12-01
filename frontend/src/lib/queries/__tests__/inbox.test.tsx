@@ -7,11 +7,12 @@ import { json, renderApp } from "@/test-support/render";
 import { FROZEN_NOW } from "@/test-support/factories";
 import { useInboxItem, useInboxCommands, inboxApi, useInboxSnapshot } from "@/lib/queries/inbox";
 import type { InboxItem } from "@/types";
+const sourceUrl = "https://example.test/model";
 const item: InboxItem = {
   id: 1,
   owner_user_id: 1,
   source_kind: "url",
-  source_url: "https://example.test/model",
+  source_url: sourceUrl,
   display_title: "Earlier inbox",
   source_hostname: "example.test",
   state: "review",
@@ -90,9 +91,7 @@ describe("confirmed inbox captures", () => {
           {data?.map((row) => (
             <p key={row.id}>{row.display_title}</p>
           ))}
-          <button
-            onClick={() => capture.mutate({ url: item.source_url, session: getSessionVersion() })}
-          >
+          <button onClick={() => capture.mutate({ url: sourceUrl, session: getSessionVersion() })}>
             Capture for review
           </button>
         </>

@@ -152,7 +152,10 @@ test.describe("dropdown viewport placement", () => {
         expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
         await expect(panel.getByRole("menuitem", { name: "Delete model" })).toBeVisible();
         await member.page.keyboard.press("Escape");
-        await expect(trigger).toBeFocused();
+        await expect(panel).toBeHidden();
+        await expect(
+          member.page.getByRole("button", { name: "More model actions", exact: true }),
+        ).toBeFocused();
       } finally {
         await member.context.close();
       }

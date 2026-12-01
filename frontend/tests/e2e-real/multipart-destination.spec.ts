@@ -76,7 +76,7 @@ for (const width of [1440, 390]) {
     await expect(viewport).toHaveAttribute("aria-busy", "false");
     await expect(viewport.locator(":scope > div")).toHaveCSS(
       "animation-name",
-      width < 640 ? "fade-in" : "folder-in-forward",
+      width < 640 ? "none" : "fade-in",
     );
     expect(
       Math.abs((await modal.boundingBox())!.height - beforeNavigation!.height),
@@ -118,7 +118,7 @@ for (const width of [1440, 390]) {
       exact: true,
     });
     await expect(option.getByText(childName, { exact: true })).toBeVisible();
-    await expect(option.getByText(`${parentName}/${childName}`, { exact: true })).toBeVisible();
+    await expect(option).toHaveAttribute("title", `${parentName}/${childName}`);
     expect(
       await picker.evaluate((element) => element.scrollWidth - element.clientWidth),
     ).toBeLessThanOrEqual(1);

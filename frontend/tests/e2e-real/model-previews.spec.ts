@@ -69,12 +69,12 @@ test.describe("Generated Model views", () => {
       });
       await expect(card.locator("img")).toHaveAttribute("data-preview-view", "cover");
       await card.hover();
-      for (const id of ["orbit-0", "orbit-1", "orbit-2", "orbit-3", "cover"]) {
+      for (const id of ["orbit-0", "orbit-1", "orbit-2", "orbit-3", "face", "cover"]) {
         await card.getByRole("button", { name: "Next preview", exact: true }).click();
         await expect(card.locator("img")).toHaveAttribute("data-preview-view", id);
       }
       await card.getByRole("button", { name: "Previous preview", exact: true }).click();
-      await expect(card.locator("img")).toHaveAttribute("data-preview-view", "orbit-3");
+      await expect(card.locator("img")).toHaveAttribute("data-preview-view", "face");
       await page.screenshot({ path: testInfo.outputPath("flat-card-2k.png") });
       await card.getByRole("button", { name: "Model views", exact: true }).click();
       const gallery = page.getByRole("dialog", { name: "Model views" });

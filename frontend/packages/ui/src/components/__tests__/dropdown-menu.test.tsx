@@ -312,6 +312,24 @@ describe("DropdownMenu", () => {
       expect(onOpenChange).toHaveBeenCalledWith(false);
     });
 
+    it("focuses a menu with only disabled actions and restores the trigger on Escape", () => {
+      const onOpenChange = vi.fn<(open: boolean) => void>();
+      openMenu(
+        <DropdownMenu open={true} onOpenChange={onOpenChange} trigger={TRIGGER}>
+          <button type="button" role="menuitem" disabled>
+            Delete
+          </button>
+        </DropdownMenu>,
+      );
+
+      const menu = screen.getByRole("menu");
+      expect(menu).toHaveFocus();
+      fireEvent.keyDown(menu, { key: "Escape" });
+
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+      expect(screen.getByRole("button", { name: "Actions" })).toHaveFocus();
+    });
+
     it("lets Escape close a dialog opened from a closed menu's trigger", () => {
       const closeDialog = vi.fn<() => void>();
       const changeMenu = vi.fn<(open: boolean) => void>();

@@ -264,8 +264,16 @@ test.describe("Multipart auxiliary editing", () => {
     const name = `e2e-multipart-review-${Date.now()}`;
     const localTag = `${name}-local-tag`;
     const competingTag = `${name}-competing-tag`;
+    const member = `${name}-body`;
+    await uploadModel(page, member);
+    const memberHref = await modelCard(page, member).getAttribute("href");
+    if (!memberHref) throw new Error("Uploaded Model has no link");
+    const memberId = Number(new URL(memberHref, page.url()).pathname.split("/").at(-1));
     const created = await page.request.post(`${api}/api/v1/multipart-models`, {
-      data: { name, description: null, collection_id: null },
+      data: {
+        name,
+        parts: [{ name: "Body", choices: [{ model_id: memberId }] }],
+      },
     });
     expect(created.status(), await created.text()).toBe(201);
     const initial: MultipartModelRead = await created.json();
@@ -278,7 +286,7 @@ test.describe("Multipart auxiliary editing", () => {
       await page.getByRole("button", { name: "Add tags" }).click();
       // The dialog label reflects the composition draft's title at opening.
       const tagDialog = page.getByRole("dialog");
-      await tagDialog.getByRole("textbox", { name: "Tags to add" }).fill(localTag);
+      await tagDialog.getByRole("textbox", { name: "Find or create tag" }).fill(localTag);
       await tagDialog.getByRole("button", { name: "Create tag" }).click();
       const competing = await page.request.put(`${api}${path}/tags`, {
         headers: {
@@ -374,6 +382,7 @@ test.describe("Multipart auxiliary editing", () => {
     } finally {
       const removed = await page.request.delete(`${api}${path}`);
       expect(removed.ok(), await removed.text()).toBe(true);
+      expect((await page.request.delete(`/api/v1/models/${memberId}`)).status()).toBe(204);
     }
   });
 });
