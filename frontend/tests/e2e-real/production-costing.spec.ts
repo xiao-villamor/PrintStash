@@ -318,9 +318,8 @@ test.describe("production costing", () => {
       await uploadModel(page, name);
       await openModelPage(page, name);
       modelPath = new URL(page.url()).pathname;
-      const printerStatus = page.locator(".detail-printer-status");
-      await expect(printerStatus.getByText(/\d+ ready/)).toBeVisible();
-      await printerStatus.screenshot({ path: testInfo.outputPath("printer-status-summary.png") });
+      await page.getByRole("tab", { name: /^Print\b/ }).click();
+      await expect(page.getByRole("button", { name: "Prepare print", exact: true })).toBeEnabled();
       const detail = await page.request.get(`/api/v1${modelPath}`);
       const { files } = await detail.json();
       const started = await page.request.post(`${api}/send`, {

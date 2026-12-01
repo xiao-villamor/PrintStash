@@ -35,7 +35,7 @@ test.describe("revision comparison", () => {
 
     await openModelPage(page, name);
     await expect(page.getByRole("heading", { name })).toBeVisible();
-    await page.getByRole("tab", { name: /Revisions/ }).click();
+    await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
     await expect(page.getByText("Rev 1", { exact: true }).first()).toBeVisible();
 
     // A second revision with a very different estimated print time — that field
@@ -75,7 +75,7 @@ test.describe("revision comparison", () => {
       .click();
 
     const estTimeRow = compare.getByRole("row", { name: /^Estimated time/ });
-    await expect(estTimeRow.getByRole("cell")).toHaveText(["30m 12s", "2h 5m"]);
+    await expect(estTimeRow.getByRole("cell")).toHaveText(["30m 12s", "2h 5m 0s"]);
     await expect(estTimeRow.locator("mark")).toHaveCount(2);
   });
 });

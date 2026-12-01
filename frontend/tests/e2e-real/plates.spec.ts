@@ -56,11 +56,11 @@ test.describe("3MF plates", () => {
         "aria-pressed",
         "true",
       );
-      await expect(page.getByText(/Viewing: .*· Plate 02/)).toBeVisible();
+      await expect(page.getByText(/Selected plate mesh bounds/)).toBeVisible();
       await expect(page.locator("canvas")).toBeVisible();
       await expect(page.getByText("Nothing is placed on this plate")).toHaveCount(0);
       // The Model's dimensions measure the whole build, not the plate on screen.
-      await expect(page.getByText(/^[\d.]+×[\d.]+×[\d.]+ mm$/)).toHaveCount(0);
+      await expect(page.getByText(/Whole source geometry/)).toHaveCount(0);
     } finally {
       expect((await page.request.delete(`/api/v1/models/${modelId}`)).status()).toBe(204);
     }

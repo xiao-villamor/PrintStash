@@ -74,15 +74,13 @@ test.describe("derivative processing policy", () => {
     });
     expect(enabled.ok()).toBe(true);
     await page.goto("/settings?section=work");
-    const mesh = page.getByRole("button", {
-      name: "Turn off Mesh metadata and preview images",
+    const mesh = page.getByRole("switch", {
+      name: "Mesh metadata and preview images",
       exact: true,
     });
-    await expect(mesh).toBeVisible();
+    await expect(mesh).toBeChecked();
     await mesh.click();
-    await expect(
-      page.getByRole("button", { name: "Turn on Mesh metadata and preview images", exact: true }),
-    ).toBeVisible();
+    await expect(mesh).not.toBeChecked();
     try {
       await uploadModel(page, name, { mesh: true, gcode: false });
       await openModelPage(page, name);
@@ -92,15 +90,13 @@ test.describe("derivative processing policy", () => {
       const settings = await page.context().newPage();
       try {
         await settings.goto("/settings?section=work");
-        await settings
-          .getByRole("button", { name: "Turn on Mesh metadata and preview images", exact: true })
-          .click();
-        await expect(
-          settings.getByRole("button", {
-            name: "Turn off Mesh metadata and preview images",
-            exact: true,
-          }),
-        ).toBeVisible();
+        const policy = settings.getByRole("switch", {
+          name: "Mesh metadata and preview images",
+          exact: true,
+        });
+        await expect(policy).not.toBeChecked();
+        await policy.click();
+        await expect(policy).toBeChecked();
         await expect(page.getByText("Processing disabled", { exact: true })).toHaveCount(0);
         await expect(page.getByRole("status").filter({ hasText: "Preparing" })).toHaveCount(0, {
           timeout: 120_000,

@@ -9,10 +9,11 @@
 import { test, expect } from "./helpers";
 import { openModelPage, uploadGcodeModel } from "./util";
 
-// The compact table keeps one row group per Revision; its selected actionbar owns editing.
+// The revision picker keeps each recommendation next to its numbered revision.
 function revRow(page: import("@playwright/test").Page, n: number) {
   return page
-    .locator("tbody")
+    .getByRole("list", { name: "Revisions", exact: true })
+    .getByRole("listitem")
     .filter({ has: page.getByRole("button", { name: new RegExp(`^Rev ${n}\\b`) }) });
 }
 
@@ -26,10 +27,11 @@ test.describe("revisions", () => {
     await expect(page.getByRole("heading", { name })).toBeVisible();
 
     // The first uploaded G-code is auto-marked recommended.
-    await page.getByRole("button", { name: /Recommended revision.*Rev 1/ }).press("Enter");
-    const revisions = page.getByRole("tabpanel", { name: "Revisions" });
-    await expect(revisions).toBeFocused();
-    await expect(revisions.getByRole("heading", { name: /Rev 1.*Recommended/ })).toBeVisible();
+    const print = page.getByRole("tab", { name: /^Print(?: \d+)?$/ });
+    await print.press("Enter");
+    const revisions = page.getByRole("tabpanel", { name: /^Print(?: \d+)?$/ });
+    await expect(revisions).toBeVisible();
+    await expect(revRow(page, 1).getByText("Recommended", { exact: true })).toBeVisible();
 
     // Add a second revision (unique bytes so the content-hash dedupe keeps it).
     await page.getByRole("button", { name: "Add revision", exact: true }).click();
@@ -61,11 +63,11 @@ test.describe("revisions", () => {
     await expect(revRow(page, 2).getByText("Recommended")).toBeVisible();
     await expect(revRow(page, 1).getByText("Recommended")).toHaveCount(0);
 
-    await expect(revisions.getByRole("heading", { name: /Rev 2.*Known good/ })).toBeVisible();
+    await expect(revRow(page, 2).getByText("Known good", { exact: false })).toBeVisible();
 
     await page.getByRole("tab", { name: "Overview", exact: true }).click();
-    await page.getByRole("button", { name: /Recommended revision.*Rev 2/ }).click();
-    await expect(revisions.getByRole("heading", { name: /^Rev 2/ })).toBeVisible();
+    await print.click();
+    await expect(revRow(page, 2).getByText("Recommended", { exact: true })).toBeVisible();
 
     // Comparison is an explicit command in the compact Revisions toolbar.
     await page.getByRole("button", { name: "Compare", exact: true }).click();

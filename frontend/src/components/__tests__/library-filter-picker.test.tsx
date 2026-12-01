@@ -12,11 +12,13 @@ import { aModelFacets } from "@/test-support/factories";
 import { renderApp } from "@/test-support/render";
 
 const onChange = vi.fn<(key: LibraryFilterField, values: string[]) => void>();
+type PickerProps = Parameters<typeof LibraryFilterPicker>[0];
 
-function renderPicker(query = "") {
+function renderPicker(query = "", overrides: Partial<PickerProps> = {}) {
   const params = new URLSearchParams(query);
   const { filters } = readLibraryFilters(params, readLibraryLocation(params), true);
   onChange.mockReset();
+  const onRetry = vi.fn<() => void>();
   renderApp(
     <LibraryFilterPicker
       filters={filters}
@@ -35,12 +37,14 @@ function renderPicker(query = "") {
       canViewPrinters={false}
       loading={false}
       error={false}
-      onRetry={vi.fn<() => void>()}
+      onRetry={onRetry}
       onChange={onChange}
       onReset={vi.fn<() => void>()}
       onClose={vi.fn<() => void>()}
+      {...overrides}
     />,
   );
+  return { onRetry };
 }
 
 describe("LibraryFilterPicker", () => {
@@ -66,6 +70,28 @@ describe("LibraryFilterPicker", () => {
     const printed = screen.getByRole("group", { name: "Printed" });
     await userEvent.click(within(printed).getByRole("button", { name: "Not printed" }));
     expect(onChange).toHaveBeenCalledWith("printed", ["no"]);
+  });
+
+  it("keeps quick choices available during a catalog read", async () => {
+    renderPicker("", { facets: undefined, loading: true });
+
+    expect(screen.getByRole("status")).toHaveTextContent("Loading filter values…");
+    const similar = screen.getByRole("group", { name: "Has similar candidates" });
+    await userEvent.click(within(similar).getByRole("button", { name: "Yes" }));
+
+    expect(onChange).toHaveBeenCalledWith("has_similar_candidates", ["yes"]);
+  });
+
+  it("allows retrying a failed catalog read while keeping the quick filters", async () => {
+    const { onRetry } = renderPicker("favorites=true", { facets: undefined, error: true });
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Filter values could not be loaded.");
+    expect(screen.getByRole("switch", { name: "Favorites" })).toBeChecked();
+    await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+
+    expect(onRetry).toHaveBeenCalledOnce();
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("clips the chosen segment to the rounded two-state control", () => {

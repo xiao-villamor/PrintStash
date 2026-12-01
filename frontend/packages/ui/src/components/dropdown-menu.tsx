@@ -111,8 +111,9 @@ export function DropdownMenu({
     const panel = panelRef.current;
     if (!mounted || !wrapper || !panel) return;
     const configuredMaxHeight = getComputedStyle(panel).maxHeight;
+    let activePointer: number | null = null;
     function position() {
-      if (!wrapper || !panel) return;
+      if (!wrapper || !panel || activePointer !== null) return;
       const box = wrapper.getBoundingClientRect();
       const gap = field ? 4 : GAP;
       const anchor = anchorPoint
@@ -175,16 +176,26 @@ export function DropdownMenu({
     // A panel can change size when its available height changes. Defer the
     // observer's style writes so they cannot invalidate its own delivery frame.
     let resizeFrame = 0;
-    const observer =
-      "ResizeObserver" in globalThis
-        ? new ResizeObserver(() => {
-            cancelAnimationFrame(resizeFrame);
-            resizeFrame = requestAnimationFrame(onResize);
-          })
-        : null;
+    function schedulePosition() {
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(onResize);
+    }
+    // Keep a pending click over its target when the toolbar or viewport moves.
+    function holdPosition(event: PointerEvent) {
+      if (event.button === 0) activePointer = event.pointerId;
+    }
+    function releasePosition(event: PointerEvent) {
+      if (event.pointerId !== activePointer) return;
+      activePointer = null;
+      schedulePosition();
+    }
+    const observer = "ResizeObserver" in globalThis ? new ResizeObserver(schedulePosition) : null;
     observer?.observe(wrapper);
     if (anchorElement) observer?.observe(anchorElement);
     observer?.observe(panel);
+    panel.addEventListener("pointerdown", holdPosition, true);
+    window.addEventListener("pointerup", releasePosition, true);
+    window.addEventListener("pointercancel", releasePosition, true);
     window.addEventListener("resize", onResize);
     window.addEventListener("scroll", position, true);
     window.visualViewport?.addEventListener("resize", onResize);
@@ -192,6 +203,9 @@ export function DropdownMenu({
     return () => {
       observer?.disconnect();
       cancelAnimationFrame(resizeFrame);
+      panel.removeEventListener("pointerdown", holdPosition, true);
+      window.removeEventListener("pointerup", releasePosition, true);
+      window.removeEventListener("pointercancel", releasePosition, true);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", position, true);
       window.visualViewport?.removeEventListener("resize", onResize);
@@ -219,9 +233,10 @@ export function DropdownMenu({
 
   useEffect(() => {
     if (!open || role === "dialog") return;
-    const raf = requestAnimationFrame(() =>
-      panelRef.current?.querySelector<HTMLElement>(ITEMS)?.focus(),
-    );
+    const raf = requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      (panel?.querySelector<HTMLElement>(ITEMS) ?? panel)?.focus();
+    });
     return () => cancelAnimationFrame(raf);
   }, [open, role]);
 
@@ -316,9 +331,10 @@ export function DropdownMenu({
     <div
       ref={panelRef}
       role={role}
+      tabIndex={role === "dialog" ? undefined : -1}
       aria-label={ariaLabel}
       data-state={animate ? transition.state : "open"}
-      inert={field && !open ? true : undefined}
+      inert={!open || undefined}
       className={cn(
         portal ? "fixed z-dropdown" : "absolute top-full z-dropdown mt-2",
         align === "end" ? "right-0 origin-top-right" : "left-0 origin-top-left",

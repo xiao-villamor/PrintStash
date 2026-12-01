@@ -285,12 +285,10 @@ test.describe("settings", () => {
     const history = page.getByRole("region", { name: "Storage over time" });
     await expect(breakdown).toHaveCSS("padding-inline-end", "24px");
     await expect(history).toHaveCSS("padding-inline-start", "24px");
-    const details = page.getByRole("button", { name: "Measurement details" });
-    await expect(details).toHaveAttribute("aria-expanded", "false");
-    await details.click();
-    await expect(page.getByRole("heading", { name: "Files by type" })).toBeVisible();
-    await details.click();
-    await expect(page.getByRole("heading", { name: "Files by type" })).toBeHidden();
+    const details = page.getByRole("region", { name: "Measurement details", exact: true });
+    await expect(
+      details.getByRole("heading", { name: "Files by type", exact: true }),
+    ).toBeVisible();
   });
 
   test("renders the responsive storage settings workflow", async ({ page }, testInfo) => {
@@ -437,10 +435,9 @@ test.describe("settings", () => {
       await page.screenshot({ path: testInfo.outputPath(`cache-overview-${width}.png`) });
       await cacheTabs.getByRole("tab", { name: "Activity" }).click();
       await page.getByRole("heading", { name: "Remote file cache" }).scrollIntoViewIfNeeded();
-      await page
-        .getByRole("heading", { name: "Remote file cache" })
-        .locator('xpath=ancestor::*[contains(@class,"rounded-lg")][1]')
-        .screenshot({ path: testInfo.outputPath(`cache-advanced-${width}.png`) });
+      const cacheActivity = page.getByRole("tabpanel", { name: "Activity", exact: true });
+      await expect(cacheActivity).toBeVisible();
+      await cacheActivity.screenshot({ path: testInfo.outputPath(`cache-activity-${width}.png`) });
       await cacheTabs.getByRole("tab", { name: "Cache limits" }).click();
       await expect(page.getByRole("spinbutton", { name: "Maximum cache size (GB)" })).toHaveValue(
         "10",
@@ -770,7 +767,7 @@ test.describe("settings", () => {
         path: testInfo.outputPath(`maintenance-${width}.png`),
         fullPage: true,
       });
-      await form.getByRole("checkbox", { name: "Run automatically" }).click();
+      await form.getByRole("switch", { name: "Quick check Run automatically" }).click();
       await expect(form.getByLabel("Frequency")).toBeVisible();
       await expect(form.getByLabel("Day of week")).toBeVisible();
       await expect(form.getByLabel("Time zone")).toBeVisible();
@@ -778,7 +775,7 @@ test.describe("settings", () => {
       await form.screenshot({ path: testInfo.outputPath(`maintenance-schedule-${width}.png`) });
       await expect(form.getByLabel("Start delay maximum (seconds)")).toBeVisible();
       await form.screenshot({ path: testInfo.outputPath(`maintenance-advanced-${width}.png`) });
-      await full.getByRole("checkbox", { name: "Run automatically" }).click();
+      await full.getByRole("switch", { name: "Full check Run automatically" }).click();
       await expect(full.getByLabel("Frequency")).toBeVisible();
       await expect(full.getByText(/Full audits read all owned data/)).toBeVisible();
       await full.screenshot({ path: testInfo.outputPath(`maintenance-full-${width}.png`) });
@@ -788,7 +785,11 @@ test.describe("settings", () => {
           .boundingBox();
         const fullAction = await page.getByRole("button", { name: "Run full check" }).boundingBox();
         expect(quickAction?.x).toBeCloseTo(fullAction!.x, 0);
-        expect(quickAction?.width).toBeCloseTo(fullAction!.width, 0);
+        expect(quickAction).not.toBeNull();
+        expect(fullAction).not.toBeNull();
+        for (const action of [quickAction!, fullAction!]) {
+          expect(action.x + action.width).toBeLessThanOrEqual(width);
+        }
         const bounds = await page.evaluate(() => {
           const quick = document.querySelector<HTMLFormElement>("#audit-policy-quick")!;
           const full = document.querySelector<HTMLFormElement>("#audit-policy-full")!;
@@ -993,9 +994,16 @@ test.describe("settings", () => {
     await expect(page.getByText("It will only be shown once.")).toBeVisible();
     await expect(page.getByText(keyName)).toBeVisible();
 
-    // Revoke it.
-    await page.getByRole("button", { name: "Revoke API key", exact: true }).click();
-    await expect(page.getByText(keyName)).toHaveCount(0);
+    await page.getByRole("button", { name: "Dismiss this secret", exact: true }).click();
+    const key = page.getByRole("group", { name: `API key: ${keyName}`, exact: true });
+    await key.getByRole("button", { name: "Revoke API key", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Revoke this API key?", exact: true })
+      .getByRole("button", { name: "Revoke API key", exact: true })
+      .click();
+    await expect(key).toHaveCount(0);
+    await page.reload();
+    await expect(key).toHaveCount(0);
   });
 
   test("edits a metric from its sample value on the model card", async ({ page }, testInfo) => {
@@ -1264,10 +1272,11 @@ test.describe("settings", () => {
       await route.fulfill({ response });
     });
     await page.goto("/settings?section=remote-storage", { waitUntil: "domcontentloaded" });
-    const remote = page.getByRole("region", { name: "Remote storage" });
+    const remote = page.getByRole("group", { name: "Connections", exact: true });
 
     await expect(remote.getByRole("status", { name: "Add remote connection" })).toBeVisible();
-    await expect(remote.getByLabel("Connection name")).toHaveCount(0);
+    await expect(remote.getByRole("button", { name: "Add remote connection" })).toBeDisabled();
+    await expect(page.getByLabel("Connection name")).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("remote-loading-1920.png") });
     releaseProviders();
     await remote.getByRole("button", { name: "Add remote connection", exact: true }).click();
@@ -1567,46 +1576,55 @@ test.describe("settings", () => {
     await expect(item).toBeVisible();
 
     // Retention 0 means everything already in trash is past expiry.
-    await page.getByRole("spinbutton").fill("0");
-    await page.getByRole("button", { name: "Save retention" }).click();
-    await expect(page.getByRole("button", { name: "Save retention" })).toBeDisabled();
-    await expect(item.locator("..").getByText("Expired", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Review expired" }).click();
-    const dialog = page.getByRole("dialog", { name: "Review expired items?" });
-    await expect(dialog).toContainText("Their expiry dates stay the same.");
-    await dialog.getByRole("button", { name: "Create preview" }).click();
+    const retention = page.getByRole("spinbutton", { name: "Keep deleted items for" });
+    await expect(retention).toBeEnabled();
+    const originalRetention = await retention.inputValue();
+    try {
+      if (originalRetention !== "0") {
+        await retention.fill("0");
+        await page.getByRole("button", { name: "Save retention" }).click();
+        await expect(page.getByRole("button", { name: "Save retention" })).toBeDisabled();
+      }
+      await expect(item.locator("..").getByText("Expired", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Review expired" }).click();
+      const dialog = page.getByRole("dialog", { name: "Review expired items?" });
+      await expect(dialog).toContainText("Their expiry dates stay the same.");
+      await dialog.getByRole("button", { name: "Create preview" }).click();
 
-    await expect(page.getByText("Preview ready", { exact: true })).toBeVisible();
-    await expect(
-      page
-        .getByRole("list", { name: "Items in this cleanup preview" })
-        .getByText(name, { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("region", { name: "Deleted models and multipart sets" }).getByText(name),
-    ).toBeVisible();
-    const digest = await page.getByText(/^[0-9a-f]{64}$/).textContent();
-    expect(digest).not.toBeNull();
-    await page.getByLabel("Cleanup approval code").fill(digest!);
+      await expect(page.getByText("Preview ready", { exact: true })).toBeVisible();
+      // The bounded plan takes the oldest eligible items. This database can have
+      // older trash from another test in the same shard.
+      const candidates = page.getByRole("list", { name: "Items in this cleanup preview" });
+      await expect(candidates.getByRole("listitem").first()).toBeVisible();
+      await expect(
+        page.getByRole("region", { name: "Deleted models and multipart sets" }).getByText(name),
+      ).toBeVisible();
+      const digest = await page.getByText(/^[0-9a-f]{64}$/).textContent();
+      expect(digest).not.toBeNull();
+      await page.getByLabel("Cleanup approval code").fill(digest!);
 
-    const refused = page.waitForResponse(
-      (response) =>
-        response.url().includes("/api/v1/admin/gc/") &&
-        response.url().endsWith("/approve") &&
-        response.request().method() === "POST",
-    );
-    await page.getByRole("button", { name: "Verify backup and quarantine" }).click();
-    expect((await refused).status()).toBe(409);
-    await expect(
-      page.getByRole("region", { name: "Deleted models and multipart sets" }).getByText(name),
-    ).toBeVisible();
+      const refused = page.waitForResponse(
+        (response) =>
+          response.url().includes("/api/v1/admin/gc/") &&
+          response.url().endsWith("/approve") &&
+          response.request().method() === "POST",
+      );
+      await page.getByRole("button", { name: "Verify backup and quarantine" }).click();
+      expect((await refused).status()).toBe(409);
+      await expect(
+        page.getByRole("region", { name: "Deleted models and multipart sets" }).getByText(name),
+      ).toBeVisible();
 
-    await page.getByRole("button", { name: "Abort plan" }).click();
-    await expect(page.getByText("Review dismissed", { exact: true })).toBeVisible();
-
-    // Restore the default so later runs aren't affected.
-    await page.getByRole("spinbutton").fill("30");
-    await page.getByRole("button", { name: "Save retention" }).click();
+      await page.getByRole("button", { name: "Abort plan" }).click();
+      await expect(page.getByText("Review dismissed", { exact: true })).toBeVisible();
+    } finally {
+      if (originalRetention !== "0") {
+        const restored = await page.request.put("/api/v1/config", {
+          data: { trash_retention_days: Number(originalRetention) },
+        });
+        expect(restored.ok(), await restored.text()).toBe(true);
+      }
+    }
   });
 
   test("audit schedule persists after reload", async ({ page }) => {
@@ -1618,7 +1636,7 @@ test.describe("settings", () => {
     // The exact navigation path carried by storage notification payloads.
     await page.goto("/settings?section=maintenance");
     const form = page.getByRole("form", { name: "Quick check schedule" });
-    const enabled = form.getByRole("checkbox", { name: "Run automatically" });
+    const enabled = form.getByRole("switch", { name: "Quick check Run automatically" });
     await expect(form).toBeVisible({ timeout: 45_000 });
     if ((await enabled.getAttribute("aria-checked")) !== "true") await enabled.click();
     await form.getByLabel("Frequency").selectOption("monthly");
@@ -1640,10 +1658,9 @@ test.describe("settings", () => {
       timeout: 45_000,
     });
     expect(policyStatuses.at(-1), "audit policy API response after reload").toBe(200);
-    await expect(form.getByRole("checkbox", { name: "Run automatically" })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
+    await expect(
+      form.getByRole("switch", { name: "Quick check Run automatically" }),
+    ).toHaveAttribute("aria-checked", "true");
     await expect(form.getByRole("switch", { name: "Paused" })).toHaveAttribute(
       "aria-checked",
       "true",

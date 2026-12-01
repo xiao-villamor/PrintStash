@@ -92,6 +92,22 @@ afterEach(() => {
 
 describe("DropdownMenu", () => {
   describe("mounting", () => {
+    it("retains the last field options during exit", () => {
+      const panel = (open: boolean, choice: string | null) => (
+        <DropdownMenu open={open} onOpenChange={() => {}} trigger={TRIGGER} role="listbox" field>
+          {choice && <button role="option">{choice}</button>}
+        </DropdownMenu>
+      );
+      const { rerender } = openMenu(panel(true, "First collection"));
+      rerender(panel(true, "Second collection"));
+      expect(screen.getByRole("option", { name: "Second collection" })).toBeVisible();
+      rerender(panel(false, null));
+      expect(screen.getByRole("listbox", { hidden: true })).toHaveAttribute("inert");
+      expect(screen.getByText("Second collection")).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(DURATION.fast));
+      expect(screen.queryByText("Second collection")).not.toBeInTheDocument();
+    });
+
     it("renders an instant panel fully open before advancing frames", () => {
       render(
         <DropdownMenu open animate={false} onOpenChange={() => {}} trigger={TRIGGER}>
@@ -174,7 +190,7 @@ describe("DropdownMenu", () => {
       expect(screen.getByRole("menu")).toHaveAttribute("data-state", "open");
     });
 
-    it("keeps the panel mounted while it animates out", () => {
+    it("keeps the exiting menu mounted without focusable items", () => {
       const { rerender } = openMenu(
         <DropdownMenu open={true} onOpenChange={vi.fn<(open: boolean) => void>()} trigger={TRIGGER}>
           <MenuItems />
@@ -191,7 +207,9 @@ describe("DropdownMenu", () => {
         </DropdownMenu>,
       );
 
-      expect(screen.getByRole("menu")).toHaveAttribute("data-state", "closed");
+      const menu = screen.getByRole("menu", { hidden: true });
+      expect(menu).toHaveAttribute("data-state", "closed");
+      expect(menu).toHaveAttribute("inert");
     });
 
     it("removes the panel once the exit transition ends", () => {
@@ -214,7 +232,7 @@ describe("DropdownMenu", () => {
         vi.advanceTimersByTime(DURATION.press);
       });
 
-      expect(screen.queryByRole("menu")).toBeNull();
+      expect(screen.queryByRole("menu", { hidden: true })).toBeNull();
     });
 
     it("anchors to the trigger's right edge by default", () => {
@@ -294,6 +312,24 @@ describe("DropdownMenu", () => {
       fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
       expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+
+    it("dismisses a menu with only disabled actions on Escape", () => {
+      const onOpenChange = vi.fn<(open: boolean) => void>();
+      openMenu(
+        <DropdownMenu open={true} onOpenChange={onOpenChange} trigger={TRIGGER}>
+          <button type="button" role="menuitem" disabled>
+            Delete
+          </button>
+        </DropdownMenu>,
+      );
+
+      const menu = screen.getByRole("menu");
+      expect(menu).toHaveFocus();
+      fireEvent.keyDown(menu, { key: "Escape" });
+
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+      expect(screen.getByRole("button", { name: "Actions" })).toHaveFocus();
     });
 
     it("lets Escape close a dialog opened from a closed menu's trigger", () => {
@@ -1122,6 +1158,36 @@ describe("DropdownMenu viewport placement", () => {
     act(() => vi.advanceTimersToNextFrame());
     expect(screen.queryByRole("menu")).toBeNull();
   });
+
+  it.each(["pointerUp", "pointerCancel"] as const)(
+    "keeps the pressed target in place until %s",
+    (release) => {
+      panelGeometry(180, 400);
+      openMenu(
+        <DropdownMenu portal open onOpenChange={() => {}} trigger={TRIGGER}>
+          <MenuItems />
+        </DropdownMenu>,
+      );
+      const menu = screen.getByRole("menu");
+      expect(menu).toHaveStyle({ top: "212px" });
+      fireEvent.pointerDown(screen.getByRole("menuitem", { name: "Rename" }), {
+        button: 0,
+        pointerId: 7,
+      });
+
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(100, 40, 120, 40),
+      );
+      fireEvent(window, new Event("resize"));
+      fireEvent.pointerUp(document.body, { pointerId: 8 });
+      act(() => vi.advanceTimersToNextFrame());
+      expect(menu).toHaveStyle({ top: "212px" });
+
+      fireEvent[release](document.body, { pointerId: 7 });
+      act(() => vi.advanceTimersToNextFrame());
+      expect(menu).toHaveStyle({ top: "88px" });
+    },
+  );
 
   it("follows the visual viewport while it scrolls", () => {
     class Viewport extends EventTarget {

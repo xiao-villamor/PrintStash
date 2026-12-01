@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import { aSimilarityCandidate, similarityStatus } from "../../src/test-support/similarity";
 import { aSearchResult, searchResponse, searchStatus } from "../../src/test-support/search";
 import { useMockApi } from "./_setup";
+import { selectModelDetailTab } from "../model-detail-navigation";
 import { collapseNavigationSidebar } from "../e2e-real/util";
 
 useMockApi();
@@ -25,7 +26,7 @@ test.describe("search clarity", () => {
   });
 
   for (const [theme, fill] of [
-    ["light", "rgb(238, 240, 243)"],
+    ["light", "rgb(200, 210, 225)"],
     ["dark", "rgb(54, 64, 78)"],
   ] as const) {
     test(`makes active AI search distinct in the ${theme} theme`, async ({ page }) => {
@@ -213,7 +214,7 @@ test.describe("search clarity", () => {
     { width: 1920, height: 1080 },
     { width: 390, height: 844 },
   ]) {
-    test(`keeps Model detail navigation in one row at ${viewport.width}px`, async ({
+    test(`keeps Model detail navigation inside the inspector at ${viewport.width}px`, async ({
       page,
     }, testInfo) => {
       await page.addInitScript(() =>
@@ -224,16 +225,27 @@ test.describe("search clarity", () => {
       const inspector = page.getByTestId("model-detail-sidebar");
       const row = inspector.locator(".model-detail-tabs");
       const overview = row.getByRole("tab", { name: "Overview", exact: true });
-      const more = row.getByRole("button", { name: "More tabs", exact: true });
-      await expect(more).toBeInViewport();
-      const [first, last] = await Promise.all([overview.boundingBox(), more.boundingBox()]);
-      expect(Math.abs(first!.y - last!.y)).toBeLessThan(2);
+      const activity = row.getByRole("tab", { name: /^Activity\b/ });
+      await activity.scrollIntoViewIfNeeded();
+      await expect(activity).toBeInViewport();
+      const [first, last, frame] = await Promise.all([
+        overview.boundingBox(),
+        activity.boundingBox(),
+        row.boundingBox(),
+      ]);
+      for (const tab of [first!, last!]) {
+        expect(tab.x).toBeGreaterThanOrEqual(frame!.x);
+        expect(tab.x + tab.width).toBeLessThanOrEqual(frame!.x + frame!.width);
+      }
+      await activity.press("Enter");
+      await expect(activity).toHaveAttribute("aria-selected", "true");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       );
-      await more.press("Enter");
-      await page.getByRole("menuitemradio", { name: "Similar", exact: true }).click();
-      await expect(inspector.getByRole("tabpanel", { name: "Similar", exact: true })).toBeVisible();
+      await selectModelDetailTab(page, "Similar");
+      await expect(
+        inspector.getByRole("region", { name: "Model matches", exact: true }),
+      ).toBeVisible();
       await page.screenshot({
         path: testInfo.outputPath(`model-tabs-narrow-${viewport.width}.png`),
       });
@@ -256,8 +268,7 @@ test.describe("search clarity", () => {
       route.fulfill({ json: { items: [candidate], next_cursor: null } }),
     );
     await page.goto("/models/1");
-    await page.getByRole("button", { name: "More tabs", exact: true }).click();
-    await page.getByRole("menuitemradio", { name: "Similar", exact: true }).click();
+    await selectModelDetailTab(page, "Similar");
     const name = page.getByText("m3Sorter_04_mini ↔ m3Sorter_top", { exact: true });
     await expect(name).toBeVisible();
     expect(await name.evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(220);
@@ -270,12 +281,15 @@ test.describe("search clarity", () => {
   test("keeps library organization beside Filters", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
-    const actions = page.getByRole("main").getByRole("group", { name: "Library tools" });
+    const main = page.getByRole("main");
+    await expect(main.getByRole("button", { name: "Filters", exact: true })).toBeVisible();
 
     await expect(
       page.getByRole("main").getByRole("button", { name: "New collection", exact: true }),
     ).toBeVisible();
-    await expect(actions.getByRole("button", { name: "Select", exact: true })).toBeVisible();
+    await expect(
+      main.getByRole("checkbox", { name: "Select skadis_kitchen-roll_screw", exact: true }),
+    ).toBeVisible();
     await expect(page.getByRole("button", { name: "Library tools", exact: true })).toHaveCount(0);
     await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
     await expect(

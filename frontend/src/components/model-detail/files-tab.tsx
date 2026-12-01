@@ -26,6 +26,7 @@ import { EntityTagsDialog } from "@/components/entity-tags-dialog";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
+import { HashValue } from "./file-hashes";
 import { PropertyList, PropertyRow, SoftCard } from "./inspector-section";
 
 const SLICEABLE_TYPES = new Set(["stl", "3mf", "obj"]);
@@ -284,6 +285,16 @@ export function FilesTab({
                         {uiText("Copy SHA-256")}
                       </Button>
                     </PropertyRow>
+                    {f.geometric_sha256 !== null && (
+                      <PropertyRow label={uiText("modelHashes.geometry")}>
+                        <HashValue
+                          key={f.geometric_sha256}
+                          sha={f.geometric_sha256}
+                          label={uiText("modelHashes.geometry")}
+                          filename={f.original_filename}
+                        />
+                      </PropertyRow>
+                    )}
                     {facts}
                   </PropertyList>
                 </SoftCard>

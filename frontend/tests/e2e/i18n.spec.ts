@@ -43,16 +43,23 @@ test.describe("localization", () => {
     test(`language selection survives reload at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/settings?section=design");
-      await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("es");
+      await page
+        .getByRole("radiogroup", { name: "Language", exact: true })
+        .getByRole("radio", { name: "Español", exact: true })
+        .click();
       await expect(
-        page.getByRole("heading", { name: "Ajustes", exact: true, level: 1 }),
+        page.getByRole("heading", { name: "Apariencia", exact: true, level: 1 }),
       ).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute("lang", "es");
       await page.reload();
       await expect(
-        page.getByRole("heading", { name: "Ajustes", exact: true, level: 1 }),
+        page.getByRole("heading", { name: "Apariencia", exact: true, level: 1 }),
       ).toBeVisible();
-      await expect(page.getByRole("combobox", { name: "Idioma", exact: true })).toHaveValue("es");
+      await expect(
+        page
+          .getByRole("radiogroup", { name: "Idioma", exact: true })
+          .getByRole("radio", { name: "Español", exact: true }),
+      ).toBeChecked();
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true);
@@ -65,7 +72,9 @@ test.describe("localization", () => {
     await page.getByRole("menuitemradio", { name: "Español" }).click();
     await page.keyboard.press("Escape");
     await page.keyboard.press("/");
-    await expect(page.getByRole("searchbox", { name: "Buscar modelos" })).toBeFocused();
+    await expect(
+      page.getByRole("searchbox", { name: "Buscar en la biblioteca", exact: true }),
+    ).toBeFocused();
   });
 
   test("localizes the offline shell without an API or network", async ({ page, context }) => {

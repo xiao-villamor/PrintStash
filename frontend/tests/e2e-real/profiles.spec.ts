@@ -136,7 +136,10 @@ test.describe("profiles", () => {
       await expect(form).toBeVisible();
       for (const field of await form.getByRole("textbox").all())
         await expect(field).toHaveValue("");
-      await expect(submit).toBeDisabled();
+      await submit.click();
+      const name = form.getByRole("textbox", { name: "Name", exact: true });
+      await expect(name).toHaveAttribute("aria-invalid", "true");
+      await expect(name).toBeFocused();
       expect(writes).toEqual([]);
       await cancel.click();
     });

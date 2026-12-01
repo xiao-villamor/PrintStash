@@ -204,6 +204,16 @@ describe("TabBar", () => {
       expect(onChange).not.toHaveBeenCalled();
     });
 
+    it("moves to the last visible tab when the active tab is absent", () => {
+      const onChange = vi.fn<(key: string) => void>();
+      render(<TabBar tabs={TABS} active="hidden" onChange={onChange} />);
+
+      fireEvent.keyDown(screen.getByRole("tablist"), { key: "ArrowLeft" });
+
+      expect(screen.getByRole("tab", { name: "History" })).toHaveFocus();
+      expect(onChange).toHaveBeenCalledWith("history");
+    });
+
     it.each([
       { key: "ArrowRight", target: "Files" },
       { key: "ArrowLeft", target: "History" },

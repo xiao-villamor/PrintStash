@@ -245,7 +245,7 @@ test.describe("motion and layering", () => {
       .getByRole("main")
       .getByRole("button", { name: /maraio/ })
       .click();
-    const prompt = page.getByRole("button", { name: /Add a description for this collection/ });
+    const prompt = page.getByRole("button", { name: "Add a description", exact: true });
     await expect(page.getByRole("heading", { name: "Folder model", exact: true })).toBeVisible();
     await expect(prompt).toBeVisible();
     await expect(prompt).toBeEnabled();
@@ -542,11 +542,10 @@ test.describe("motion and layering", () => {
     });
   }
 
-  test("collection strip keeps the same card dimensions at both sidebar positions", async ({
-    page,
-  }) => {
+  test("collection cards keep their dimensions during sidebar motion", async ({ page }) => {
     // This width crosses a collection column breakpoint when the sidebar opens.
     await page.setViewportSize({ width: 1280, height: 800 });
+    await recordPanelMotion(page, "collections-pane", true);
     await page.route("**/api/v1/collections/lookup?**", (route) => {
       const query = new URL(route.request().url()).searchParams;
       if (query.get("path") !== "maraio" && query.get("id") !== "1") return route.fallback();
@@ -571,7 +570,7 @@ test.describe("motion and layering", () => {
     });
     await page.goto("/?c=maraio&type=all");
     const workspace = page.getByRole("main");
-    const card = workspace.getByRole("button", { name: /^Backpack wall mount/ });
+    const card = workspace.getByRole("button", { name: /^Garden / });
     const toggle = page.getByRole("button", { name: "Toggle sidebar", exact: true });
     const pane = page.locator("#collections-pane");
     await expect(card).toBeVisible();
@@ -580,13 +579,19 @@ test.describe("motion and layering", () => {
         const { x, y, width, height } = button.getBoundingClientRect();
         return { x: x - button.closest("main")!.getBoundingClientRect().x, y, width, height };
       });
-    const initial = await geometry();
     const initiallyOpen = (await toggle.getAttribute("aria-expanded")) === "true";
     for (const open of [!initiallyOpen, initiallyOpen]) {
+      const before = await geometry();
       await toggle.click();
+      await pane.evaluate((element) => {
+        const motion = element.getAnimations()[0];
+        motion.currentTime = Number(motion.effect?.getTiming().duration) / 2;
+      });
+      expect(await geometry()).toEqual(before);
+      await pane.evaluate((element) => element.getAnimations()[0].finish());
       await expect(pane).toHaveCSS("width", open ? /^[1-9]\d+px$/ : "0px");
       await expect(page.locator("html")).not.toHaveAttribute("data-pane-moving");
-      expect(await geometry()).toEqual(initial);
+      await expect(card).toBeInViewport({ ratio: 0.99 });
     }
   });
 

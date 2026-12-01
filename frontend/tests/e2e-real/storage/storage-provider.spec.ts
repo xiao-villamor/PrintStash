@@ -105,6 +105,8 @@ test.describe("storage provider setup", () => {
     await page.getByLabel("Password").fill("webdav-password");
     await page.getByLabel("Root").fill("vault-data");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Customize previews" })).toBeVisible();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/getting-started$/);
     await page.getByRole("button", { name: "I'll do this later" }).click();
@@ -115,19 +117,19 @@ test.describe("storage provider setup", () => {
     await writeFile(restartTrigger, "restart\n", "utf8");
     await expect.poll(() => existsSync(restartTrigger)).toBe(false);
     await expect
-      .poll(async () => {
-        try {
-          const response = await page.request.get(`${apiBase}/api/v1/health`);
-          if (!response.ok()) return null;
-          const health = await response.json();
-          return {
-            provider: health.storage?.provider,
-            tier: health.storage?.tier,
-          };
-        } catch {
-          return null;
-        }
-      })
+      .poll(
+        async () => {
+          try {
+            const response = await page.request.get(`${apiBase}/api/v1/health`, { timeout: 2_000 });
+            if (!response.ok()) return { status: response.status() };
+            const health = await response.json();
+            return { provider: health.storage?.provider, tier: health.storage?.tier };
+          } catch {
+            return "API unavailable during restart";
+          }
+        },
+        { timeout: 45_000 },
+      )
       .toEqual({ provider: "webdav", tier: "guarded" });
 
     await page.goto("/settings?section=storage");

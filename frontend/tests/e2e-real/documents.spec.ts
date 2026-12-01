@@ -105,9 +105,9 @@ test.describe("documents", () => {
     await makeCollection(page, col);
 
     await page.goto(`/?c=${col}`);
-    await page.getByRole("button", { name: /Add a description for this collection/ }).click();
+    await page.getByRole("button", { name: "Add a description", exact: true }).click();
     await page
-      .getByPlaceholder(/short description of this collection/i)
+      .getByRole("textbox", { name: "Description", exact: true })
       .fill("## Printed parts\n\nDownload, slice, print.");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Printed parts" })).toBeVisible();
@@ -271,7 +271,7 @@ test.describe("Model attachments", () => {
 
     await reader.getByRole("button", { name: "Close", exact: true }).click();
     await expect(reader).toBeHidden();
-    await pane.getByRole("button", { name: "Delete document" }).first().click();
+    await pane.getByRole("button", { name: "Delete build", exact: true }).click();
     const confirmation = page.getByRole("dialog", { name: "Delete document?" });
     await expect(confirmation.getByText(/"build" will be moved to trash/)).toBeVisible();
     await confirmation.getByRole("button", { name: "Delete", exact: true }).click();

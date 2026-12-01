@@ -1,8 +1,15 @@
 /** Collection card context actions persist through the real API. */
 import { randomUUID } from "node:crypto";
 import { expect, test } from "./helpers";
-import { collapseNavigationSidebar, modelCard, stlFor, uploadModel } from "./util";
+import {
+  collapseNavigationSidebar,
+  modelCard,
+  revealCollectionCard,
+  stlFor,
+  ingestModelFixture,
+} from "./util";
 import type { DerivativeRead, ModelRead } from "../../src/types/models";
+import type { LibraryBrowsePage } from "../../src/types/library-browse";
 
 const coverImage = Buffer.from(
   "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000002000154a24f6f0000000049454e44ae426082",
@@ -57,14 +64,15 @@ test.describe("collection card", () => {
     const { id } = await created.json();
     let modelId: string | undefined;
     try {
-      await uploadModel(page, name);
+      await ingestModelFixture(page, name, "gcode");
+      await page.goto("/");
       const source = modelCard(page, name);
       const href = await source.getAttribute("href");
       modelId = href?.match(/\/models\/(\d+)/)?.[1];
       if (!modelId) throw new Error("Missing Model card destination");
       await collapseNavigationSidebar(page);
 
-      const target = page.getByRole("main").locator(`[data-collection-path="${folder}"]`);
+      const target = await revealCollectionCard(page, folder);
       const thumbnail = source.locator("[data-model-preview]");
       await expect(thumbnail).toBeVisible();
       await expect(target).toBeVisible();
@@ -107,7 +115,7 @@ test.describe("collection card", () => {
     try {
       await page.goto("/");
       await collapseNavigationSidebar(page);
-      const card = page.locator(`[data-collection-path="${original}"]`);
+      const card = await revealCollectionCard(page, original);
       await card.getByRole("button").first().click({ button: "right" });
       const menu = page.getByRole("menu", { name: "Collection actions" });
       await menu.getByRole("menuitem", { name: "Rename" }).click();
@@ -124,7 +132,7 @@ test.describe("collection card", () => {
       await input.press("Enter");
       await expect(input).toBeHidden();
       await page.reload();
-      await expect(page.locator(`[data-collection-path="${renamed}"]`)).toBeVisible();
+      await revealCollectionCard(page, renamed);
       await expect(page).toHaveURL((url) => !url.searchParams.has("c"));
     } finally {
       await page.request.delete(`/api/v1/collections/${id}`);
@@ -173,7 +181,7 @@ test.describe("collection card", () => {
       const before = await readThumbnail();
       await page.goto("/");
       await collapseNavigationSidebar(page);
-      const card = page.locator(`[data-collection-path="${name}"]`);
+      const card = await revealCollectionCard(page, name);
       const button = card.getByRole("button").first();
       await button.click({ button: "right" });
       const menu = page.getByRole("menu", { name: "Collection actions" });
@@ -242,16 +250,33 @@ test.describe("collection card", () => {
         .toBe("completed");
       expect(modelId).toBeGreaterThan(0);
 
+      // The cover picker searches the index, which can settle after ingestion.
+      const candidates = new URLSearchParams({ collection: original, q: name, view: "all" });
+      await expect
+        .poll(
+          async () => {
+            const response = await page.request.get(`/api/v1/models/browse?${candidates}`);
+            expect(response.ok()).toBe(true);
+            const result: LibraryBrowsePage = await response.json();
+            return result.items.some((item) => item.kind === "model" && item.model.id === modelId);
+          },
+          { timeout: 30_000 },
+        )
+        .toBe(true);
+
       await page.goto("/");
       await collapseNavigationSidebar(page);
-      const card = page.locator(`[data-collection-path="${original}"]`);
+      const card = await revealCollectionCard(page, original);
       const menu = page.getByRole("menu", { name: "Collection actions" });
       const cardButton = card.getByRole("button").first();
 
       const cover = page.getByRole("dialog", { name: "Edit collection cover" });
       await cardButton.focus();
       await cardButton.press("Shift+F10");
-      await menu.getByRole("menuitem", { name: "Edit cover" }).press("Enter");
+      await expect(menu.getByRole("menuitem", { name: "Rename", exact: true })).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(menu.getByRole("menuitem", { name: "Edit cover", exact: true })).toBeFocused();
+      await page.keyboard.press("Enter");
       await cover.getByRole("tab", { name: "Choose models" }).click();
       const preview = cover.getByRole("region", { name: "Cover preview" });
       await expect(preview.getByRole("status")).toHaveText("0 of 4 selected");

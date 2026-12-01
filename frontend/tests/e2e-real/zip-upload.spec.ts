@@ -5,9 +5,12 @@ import { dirname, join, resolve } from "node:path";
 import { unzipSync } from "fflate";
 
 import { test, expect } from "./helpers";
-import { modelCard } from "./util";
+import { collapseNavigationSidebar, modelCard } from "./util";
 
-function archiveFor(name: string): Buffer {
+const longGuidePath =
+  "PrintData/calibration-guides/" + "large-printer-assembly-".repeat(10) + "manual.pdf";
+
+function archiveFor(name: string, extraGuides: string[] = []): Buffer {
   const source = `
 import io, sys, zipfile
 from PIL import Image
@@ -20,26 +23,36 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(folder + "/" + model + ".stl", mesh)
     archive.writestr("notes.txt", "Do not import this note")
     archive.writestr("manual.pdf", "%PDF-1.4 assembly instructions")
+    for path in sys.argv[2:]:
+        archive.writestr(path, "%PDF-1.4 calibration instructions")
     photo = io.BytesIO()
     Image.new("RGB", (16, 16), "blue").save(photo, format="PNG")
     archive.writestr("photo.png", photo.getvalue())
     archive.writestr("unrecognized.bin", "omitted")
 sys.stdout.buffer.write(out.getvalue())
 `;
-  return execFileSync(resolve("../backend/.venv/bin/python"), ["-c", source, name]);
+  return execFileSync(resolve("../backend/.venv/bin/python"), ["-c", source, name, ...extraGuides]);
 }
 
 test.describe("ZIP upload", () => {
   test("imports only the file selected after preparation", async ({ page }) => {
     const name = `e2e-zip-${Date.now()}`;
+    await page.emulateMedia({ colorScheme: "dark" });
     await page.goto("/");
+    await collapseNavigationSidebar(page);
     await page.getByRole("button", { name: "Upload", exact: true }).click();
     const upload = page.getByRole("dialog", { name: "Upload model" });
-    await upload.getByRole("tab", { name: "From archive" }).click();
+    await upload.getByRole("tab", { name: "Bulk" }).click();
     await upload.locator('input[accept*=".zip"]').setInputFiles({
       name: `${name}.zip`,
       mimeType: "application/zip",
-      buffer: archiveFor(name),
+      buffer: archiveFor(name, [
+        longGuidePath,
+        ...Array.from(
+          { length: 9 },
+          (_, index) => `PrintData/calibration-guides/guide-${index}.pdf`,
+        ),
+      ]),
     });
     let releaseTransfer: (() => void) | undefined;
     const transferGate = new Promise<void>((resolve) => {
@@ -67,10 +80,31 @@ test.describe("ZIP upload", () => {
     await page.getByRole("dialog").getByRole("button", { name: "Choose ZIP files" }).click();
 
     const review = page.getByRole("dialog", { name: "Choose ZIP files" });
-    await expect(review.getByText("Documents and omitted files")).toBeVisible();
-    for (const auxiliary of ["notes.txt", "manual.pdf", "photo.png", "unrecognized.bin"]) {
-      await expect(review.getByText(auxiliary, { exact: true })).toBeVisible();
-    }
+    await expect(review.getByRole("textbox", { name: "Search ZIP files" })).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath("archive-review-initial.png") });
+    const documents = review.getByRole("button", { name: /^Documents/ });
+    await expect(documents).toHaveAttribute("aria-expanded", "false");
+    const search = review.getByRole("textbox", { name: "Search ZIP files" });
+    await expect(search).toBeInViewport();
+    await expect(review.getByRole("button", { name: "Select all 2 ZIP files" })).toBeInViewport();
+    await documents.press("Enter");
+    await expect(documents).toHaveAttribute("aria-expanded", "true");
+    const guide = review.getByRole("checkbox", { name: longGuidePath, exact: true });
+    await expect(guide).toBeVisible();
+    await guide.scrollIntoViewIfNeeded();
+    await expect(guide).toBeInViewport();
+    await expect(review.getByRole("checkbox", { name: "notes.txt", exact: true })).toBeAttached();
+    const row = review.getByRole("listitem").filter({
+      has: page.getByRole("checkbox", { name: longGuidePath, exact: true }),
+    });
+    await expect(row).toHaveCount(1);
+    expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath("archive-review-documents.png") });
+    const omitted = review.getByRole("button", { name: /^Omitted files/ });
+    await omitted.click();
+    await expect(review.getByText("unrecognized.bin", { exact: true })).toBeVisible();
+    await expect(review.getByRole("checkbox", { name: "unrecognized.bin" })).toHaveCount(0);
+    await omitted.click();
     await expect(
       review.getByText(/Each selected model file creates or reuses a Model/),
     ).toBeVisible();
@@ -113,7 +147,7 @@ test.describe("ZIP upload", () => {
         ).toBeVisible();
         await upload.getByRole("button", { name: "Prepare folder review" }).click();
       } else {
-        await upload.getByRole("tab", { name: "From archive" }).click();
+        await upload.getByRole("tab", { name: "Bulk" }).click();
         await upload.locator('input[accept*=".zip"]').setInputFiles({
           name: `${name}.zip`,
           mimeType: "application/zip",
@@ -133,6 +167,7 @@ test.describe("ZIP upload", () => {
       await review.getByLabel("Multipart name", { exact: true }).fill(name);
       await review.getByLabel(`Piece name: Animals/${name}-cat.stl`, { exact: true }).fill("Base");
       await review.getByLabel(`Piece name: Vehicles/${name}-car.stl`, { exact: true }).fill("Lid");
+      await review.getByRole("button", { name: /^Documents/ }).click();
       await review.getByRole("checkbox", { name: "manual.pdf", exact: true }).check();
       await review
         .getByRole("combobox", { name: "Multipart cover", exact: true })
@@ -178,7 +213,7 @@ test.describe("ZIP upload", () => {
     await page.goto("/");
     await page.getByRole("button", { name: "Upload", exact: true }).click();
     const upload = page.getByRole("dialog", { name: "Upload model" });
-    await upload.getByRole("tab", { name: "From archive" }).click();
+    await upload.getByRole("tab", { name: "Bulk" }).click();
     await upload.locator('input[accept*=".zip"]').setInputFiles({
       name: `${name}.zip`,
       mimeType: "application/zip",

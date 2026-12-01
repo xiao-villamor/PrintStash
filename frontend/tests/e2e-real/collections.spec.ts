@@ -14,8 +14,9 @@ import {
   openModelPage,
   createCollectionViaVault,
   gcodeFor,
+  ingestModelFixture,
   modelCard,
-  openLibraryTools,
+  revealCollectionCard,
   uploadModel,
 } from "./util";
 
@@ -93,10 +94,11 @@ test.describe("collections", () => {
     await openModelPage(page, model);
     await expect(page).toHaveURL((url) => url.pathname === modelPath);
     await expect(page.getByRole("heading", { name: model, exact: true })).toBeVisible();
-    await page.getByRole("tab", { name: /^Revisions/ }).click();
+    await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
+    await page.getByRole("button", { name: "More actions for Rev 1" }).click();
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "Download", exact: true }).first().click(),
+      page.getByRole("menuitem", { name: "Download G-code", exact: true }).click(),
     ]);
     expect(download.suggestedFilename()).toBe(`${model}.gcode`);
     const downloadedPath = await download.path();
@@ -151,11 +153,19 @@ test.describe("collections", () => {
     const model = `e2e-history-model-${stamp}`;
     const headingName = `${parent}-heading`;
     const bulkName = `${parent}-bulk`;
-    await createCollectionViaVault(page, parent);
-    await createCollectionViaVault(page, child, parent);
-    await uploadModel(page, model, { collection: `${parent}/${child}` });
-    await expect(page).toHaveURL((url) => url.searchParams.has("cid"));
-    const childId = new URL(page.url()).searchParams.get("cid");
+    // Collection creation has its own browser test. Seed the hierarchy here
+    // so this test's browser time goes to navigation across the two renames.
+    const root = await page.request.post("/api/v1/collections", { data: { name: parent } });
+    expect(root.status()).toBe(201);
+    const nested = await page.request.post("/api/v1/collections", {
+      data: { name: child, parent_id: (await root.json()).id },
+    });
+    expect(nested.status()).toBe(201);
+    const childId = String((await nested.json()).id);
+    const path = `${parent}/${child}`;
+    await ingestModelFixture(page, model, "gcode", { collection: path });
+    await page.goto(`/?${new URLSearchParams({ c: path, cid: childId })}`);
+    await expect(page).toHaveURL((url) => url.searchParams.get("cid") === childId);
     const modelHref = await modelCard(page, model).getAttribute("href");
     const modelPath = new URL(modelHref!, page.url()).pathname;
 
@@ -180,13 +190,13 @@ test.describe("collections", () => {
 
     // ── Bulk rename resolves persisted Recent entries through the same identity ──
     await page.goto("/");
-    await openLibraryTools(page);
 
-    const folderChoice = page.getByRole("checkbox", {
+    const ancestor = await revealCollectionCard(page, headingName);
+    const folderChoice = ancestor.getByRole("checkbox", {
       name: `Select folder ${headingName}`,
       exact: true,
     });
-    await folderChoice.locator("..").hover();
+    await ancestor.hover();
     await folderChoice.check();
     await page.getByRole("button", { name: "Rename", exact: true }).click();
     const rename = page.getByRole("dialog");
@@ -202,10 +212,12 @@ test.describe("collections", () => {
       new RegExp(`^${modelPath}(?:\\?|$)`),
     );
     await openModelPage(page, model);
-    await page.getByRole("tab", { name: /^Revisions/ }).click();
+    await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
+    await page.getByRole("button", { name: "Revisions", exact: true }).click();
+    await page.getByRole("button", { name: "More actions for Rev 1" }).click();
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "Download", exact: true }).first().click(),
+      page.getByRole("menuitem", { name: "Download G-code", exact: true }).click(),
     ]);
     expect(await readFile((await download.path())!, "utf8")).toBe(gcodeFor(model));
 

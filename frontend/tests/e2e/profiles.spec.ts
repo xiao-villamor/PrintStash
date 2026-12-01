@@ -55,7 +55,7 @@ test.describe("profiles route", () => {
     await page.getByRole("button", { name: "Edit preset Generic PLA" }).click();
     await expect(page.getByLabel("Filament preset name 1")).toHaveValue("Generic PLA");
     await expect(page.getByLabel("Filament brand 1")).toHaveValue("Generic");
-    await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+    await page.getByRole("dialog").press("Escape");
     await page.getByRole("tab", { name: /Printers/ }).click();
     await expect(page.getByLabel("Printer preset name 1")).toHaveCount(0);
     await expect(

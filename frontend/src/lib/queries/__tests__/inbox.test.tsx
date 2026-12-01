@@ -5,13 +5,14 @@ import { clearLogin } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
 import { json, renderApp } from "@/test-support/render";
 import { FROZEN_NOW } from "@/test-support/factories";
-import { useInboxItem, useInboxCommands, inboxApi } from "@/lib/queries/inbox";
+import { useInboxItem, useInboxCommands, inboxApi, useInboxSnapshot } from "@/lib/queries/inbox";
 import type { InboxItem } from "@/types";
+const sourceUrl = "https://example.test/model";
 const item: InboxItem = {
   id: 1,
   owner_user_id: 1,
   source_kind: "url",
-  source_url: "https://example.test/model",
+  source_url: sourceUrl,
   display_title: "Earlier inbox",
   source_hostname: "example.test",
   state: "review",
@@ -77,6 +78,40 @@ function renderCommand(kind: Kind) {
 }
 
 afterEach(() => vi.restoreAllMocks());
+describe("confirmed inbox captures", () => {
+  it("adds the new capture to the review queue before the background read finishes", async () => {
+    const refetch = Promise.withResolvers<Response>();
+    let reads = 0;
+    function Queue() {
+      const { data } = useInboxSnapshot();
+      const { capture } = useInboxCommands();
+      return (
+        <>
+          {data?.length === 0 && <p>Empty queue</p>}
+          {data?.map((row) => (
+            <p key={row.id}>{row.display_title}</p>
+          ))}
+          <button onClick={() => capture.mutate({ url: sourceUrl, session: getSessionVersion() })}>
+            Capture for review
+          </button>
+        </>
+      );
+    }
+    renderApp(<Queue />, {
+      routes: {
+        "GET /api/v1/inbox": () => (++reads === 1 ? json([]) : refetch.promise),
+        "POST /api/v1/inbox": json(item, 201),
+      },
+    });
+    await screen.findByText("Empty queue");
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Capture for review" }));
+      expect(await screen.findByText(item.display_title!)).toBeVisible();
+    } finally {
+      refetch.resolve(json([item]));
+    }
+  });
+});
 describe("retired inbox acknowledgements", () => {
   it.each(KINDS.map((kind) => ({ kind })))(
     "leaves a new inbox read active after retired $kind acknowledgement",

@@ -122,6 +122,32 @@
   padding-top: 12px;
   padding-bottom: 0;
 }
+@media (max-width: 639px) {
+  .library-model-toolbar .library-toolbar-filters {
+    display: contents;
+  }
+  .library-model-toolbar .library-status-filters {
+    flex-basis: 100%;
+  }
+  .library-model-toolbar .library-toolbar-filters > button {
+    width: 40px;
+    height: 40px;
+    padding-inline: 0;
+  }
+  .library-model-toolbar .library-toolbar-filters > button .library-toolbar-label {
+    display: none;
+  }
+  .library-model-toolbar .library-display-controls {
+    width: max-content;
+    flex-wrap: nowrap;
+  }
+  .library-model-toolbar .library-toolbar-sort {
+    width: 112px;
+  }
+  .library-model-toolbar :is(button[data-menu-trigger], .library-toolbar-sort) {
+    min-height: 40px;
+  }
+}
 .collection-overview-toolbar-wrap {
   padding-top: 28px;
   padding-bottom: 4px;

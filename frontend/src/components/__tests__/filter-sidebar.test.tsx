@@ -242,10 +242,9 @@ describe("FilterSidebar", () => {
   });
 
   it("keeps the gesture version when an outliner read changes during dragging", async () => {
-    const user = userEvent.setup();
+    sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["parts"]));
     const models = [aOutlinerModel({ id: 1, name: "Original model", edit_version: 7 })];
     const view = renderSidebar({ models });
-    await openFolder(user, "Parts");
     const source = await screen.findByRole("treeitem", { name: "Original model" });
     const destination = await folderRow("Toys");
     // jsdom has no geometry. Give the actual mouse sensor two separated hit regions.
@@ -275,7 +274,7 @@ describe("FilterSidebar", () => {
   });
 
   it("keeps model drag feedback visible until the move settles", async () => {
-    const user = userEvent.setup();
+    sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["parts"]));
     const move = Promise.withResolvers<void>();
     const onMoveModel = vi.fn<NonNullable<FilterSidebarProps["onMoveModel"]>>(() => move.promise);
     renderSidebar({
@@ -286,7 +285,6 @@ describe("FilterSidebar", () => {
       models: [aOutlinerModel({ id: 1, name: "Test model" })],
       onMoveModel,
     });
-    await openFolder(user, "Parts");
     const source = await screen.findByRole("treeitem", { name: "Test model" });
     const destination = await folderRow("Toys");
     const sourceRect = vi
@@ -348,11 +346,12 @@ describe("FilterSidebar", () => {
       expect(view.onMoveModel).not.toHaveBeenCalled();
     });
 
-    it("moves a set dropped on Library to the Vault", async () => {
-      sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["parts"]));
+    it("moves a set dropped on Library to the root", async () => {
+      sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["toys"]));
       const view = renderSidebar({
+        collections: [aCollection({ id: 3, name: "Toys", path: "toys", parent_id: null })],
         multipartModels: [
-          multipartSet({ collection: "parts", collection_id: 1, collection_label: "Parts" }),
+          multipartSet({ collection: "toys", collection_id: 3, collection_label: "Toys" }),
         ],
       });
       const source = await screen.findByRole(
@@ -366,25 +365,20 @@ describe("FilterSidebar", () => {
         expect.objectContaining({ id: 40 }),
         null,
       );
-    }, 25_000);
+    });
 
     it("ignores a set dropped on the folder it is already in", async () => {
-      const user = userEvent.setup();
+      sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["toys"]));
       const view = renderSidebar({
         multipartModels: [
           multipartSet({ collection: "toys", collection_id: 3, collection_label: "Toys" }),
         ],
       });
-      await openFolder(user, "Toys");
-      const source = await screen.findByRole(
-        "treeitem",
-        { name: "Dragon figure" },
-        { timeout: 12_000 },
-      );
+      const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
       await dragOnto(source, await folderRow("Toys"));
 
       expect(view.onMoveMultipart).not.toHaveBeenCalled();
-    }, 25_000);
+    });
 
     it("keeps the set busy until the move settles", async () => {
       const move = Promise.withResolvers<void>();

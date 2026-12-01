@@ -4,7 +4,7 @@
  */
 import { expect, test } from "@playwright/test";
 
-import { collectPageProblems, useMockApi } from "./_setup";
+import { captureFixtureForReview, collectPageProblems, useMockApi } from "./_setup";
 
 useMockApi();
 
@@ -54,21 +54,14 @@ test.describe("pending imports", () => {
   test("pending imports render as a responsive review queue", async ({ page }) => {
     const problems = await collectPageProblems(page);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/");
-    await page.getByRole("button", { name: "Upload", exact: true }).click();
-    await page.getByRole("tab", { name: "From URL" }).click();
-    await page
-      .getByPlaceholder("Model page, collection, or direct .stl/.zip link")
-      .fill("https://www.printables.com/model/41-capture-bracket");
-    await page.getByRole("button", { name: "Capture for review" }).click();
-    await expect(page).toHaveURL(/\/inbox\/\d+$/);
+    await captureFixtureForReview(page);
     // Move off the notification so its hover pause cannot cover the next action.
     await page.mouse.move(0, 0);
     await expect(
       page.getByText("Captured URL. Review it before importing.", { exact: true }),
     ).toBeHidden();
     await expect(page).toHaveURL(/\/inbox\/41$/);
-    await page.getByRole("link", { name: "Pending", exact: true }).click();
+    await page.getByRole("link", { name: "Back to Pending Imports", exact: true }).click();
 
     const queue = page.getByRole("list", { name: "Captures" });
     await expect(queue.getByRole("heading", { name: "Capture bracket" })).toBeVisible();
@@ -82,14 +75,7 @@ test.describe("pending imports", () => {
   });
 
   test("clears both pending-import queue states", async ({ page }) => {
-    await page.goto("/");
-    await page.getByRole("button", { name: "Upload", exact: true }).click();
-    await page.getByRole("tab", { name: "From URL" }).click();
-    await page
-      .getByPlaceholder("Model page, collection, or direct .stl/.zip link")
-      .fill("https://www.printables.com/model/41-capture-bracket");
-    await page.getByRole("button", { name: "Capture for review" }).click();
-    await expect(page).toHaveURL(/\/inbox\/\d+$/);
+    await captureFixtureForReview(page);
     // Move off the notification so its hover pause cannot cover the next action.
     await page.mouse.move(0, 0);
     await expect(
@@ -104,20 +90,13 @@ test.describe("pending imports", () => {
       .click();
     await expect(page.getByText("No imports in the queue")).toBeVisible();
 
-    await page.goto("/");
-    await page.getByRole("button", { name: "Upload", exact: true }).click();
-    await page.getByRole("tab", { name: "From URL" }).click();
-    await page
-      .getByPlaceholder("Model page, collection, or direct .stl/.zip link")
-      .fill("https://www.printables.com/model/41-capture-bracket");
-    await page.getByRole("button", { name: "Capture for review" }).click();
-    await expect(page).toHaveURL(/\/inbox\/\d+$/);
+    await captureFixtureForReview(page);
     // Move off the notification so its hover pause cannot cover the next action.
     await page.mouse.move(0, 0);
     await expect(
       page.getByText("Captured URL. Review it before importing.", { exact: true }),
     ).toBeHidden();
-    await page.getByRole("button", { name: "Import selected" }).click();
+    await page.getByRole("button", { name: "Import", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Results" })).toBeVisible();
     await page.goto("/inbox");
 
@@ -132,14 +111,7 @@ test.describe("pending imports", () => {
 
   test("completes the URL capture review lifecycle with partial results", async ({ page }) => {
     const problems = await collectPageProblems(page);
-    await page.goto("/");
-    await page.getByRole("button", { name: "Upload", exact: true }).click();
-    await page.getByRole("tab", { name: "From URL" }).click();
-    await page
-      .getByPlaceholder("Model page, collection, or direct .stl/.zip link")
-      .fill("https://www.printables.com/model/41-capture-bracket");
-    await page.getByRole("button", { name: "Capture for review" }).click();
-    await expect(page).toHaveURL(/\/inbox\/\d+$/);
+    await captureFixtureForReview(page);
     // Move off the notification so its hover pause cannot cover the next action.
     await page.mouse.move(0, 0);
     await expect(
@@ -151,51 +123,53 @@ test.describe("pending imports", () => {
     const files = page.getByRole("group", { name: "Files to import" });
     await expect(files.getByRole("checkbox", { name: "Select capture-bracket.stl" })).toBeChecked();
     await files.getByRole("checkbox", { name: "Select capture-bracket.3mf" }).press("Space");
-    await expect(page.getByRole("button", { name: "Import selected" })).toBeEnabled();
-    await page.getByRole("button", { name: "Import selected" }).click();
-    await expect(page.getByRole("heading", { name: "Results" })).toBeVisible();
-    await expect(page.getByText("capture-bracket.3mf")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Import", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    const results = page.getByRole("heading", { name: "Results", exact: true }).locator("..");
+    await expect(results.getByText("capture-bracket.3mf", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Retry failed files" })).toBeVisible();
     expect(problems, "before opening the imported model").toEqual([]);
 
-    await page.getByRole("link", { name: "Open model" }).click();
+    await results.getByRole("link", { name: "Open model", exact: true }).click();
     expect(problems, "before opening the Source tab").toEqual([]);
-    await page.getByRole("tab", { name: "Source info", exact: true }).click();
-    await expect(page.getByTestId("model-detail-sidebar").getByText("Fixture maker")).toBeVisible();
+    await expect(
+      page.getByTestId("model-detail-sidebar").getByText("Fixture maker", { exact: true }),
+    ).toBeVisible();
     await expect(
       page.getByTestId("model-detail-sidebar").getByText("CC BY 4.0", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByText("Print with supports.")).toBeVisible();
+    await page.getByRole("link", { name: "Source details", exact: true }).click();
+    await expect(
+      page
+        .getByRole("region", { name: "Captured fields", exact: true })
+        .getByText(
+          "New balloon-powered speedboat with an inflation adapter and twin nozzles for straight, long-lasting fun.",
+          { exact: true },
+        ),
+    ).toBeVisible();
     expect(problems, "after opening the Source tab").toEqual([]);
-    const creatorField = page
-      .getByRole("heading", { name: "Creator", exact: true, level: 3 })
-      .locator("../..");
-    await creatorField.getByRole("button", { name: "Edit" }).click();
-    await page
-      .getByRole("dialog", { name: "Edit Creator" })
-      .getByLabel("Creator override")
-      .fill("Corrected maker");
-    await page
-      .getByRole("dialog", { name: "Edit Creator" })
-      .getByRole("button", { name: "Save override" })
-      .click();
-    await expect(page.getByRole("dialog", { name: "Edit Creator" })).toBeHidden();
+    const editSource = page.getByRole("button", { name: "Edit source", exact: true });
+    const creator = page.getByRole("textbox", { name: "Creator", exact: true });
+    const saveSource = page.getByRole("button", { name: "Save source", exact: true });
+    await editSource.click();
+    await creator.fill("Corrected maker");
+    await saveSource.click();
+    await expect(page.getByRole("link", { name: /^Printables · Corrected maker/ })).toBeVisible();
     await expect(
-      page.getByTestId("model-detail-sidebar").getByText("Corrected maker", { exact: true }),
+      page
+        .getByTestId("model-detail-sidebar")
+        .getByText("Captured: Fixture maker", { exact: true }),
     ).toBeVisible();
+    await editSource.click();
+    await page.getByRole("button", { name: "Restore captured value", exact: true }).click();
+    await expect(creator).toHaveValue("Fixture maker");
+    await saveSource.click();
     await expect(
-      page.getByTestId("model-detail-sidebar").getByText("Edited", { exact: true }),
+      page
+        .getByRole("region", { name: "Captured fields", exact: true })
+        .getByText("Fixture maker", { exact: true }),
     ).toBeVisible();
-    expect(problems, "after saving the override").toEqual([]);
-    await creatorField.getByRole("button", { name: "Edit" }).click();
-    await page
-      .getByRole("dialog", { name: "Edit Creator" })
-      .getByRole("button", { name: "Restore captured value" })
-      .click();
-    const dialog = page.getByRole("dialog", { name: "Restore captured value?" });
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole("button", { name: "Restore" }).click();
-    await expect(page.getByTestId("model-detail-sidebar").getByText("Fixture maker")).toBeVisible();
+    await expect(page.getByText("Captured: Fixture maker", { exact: true })).toHaveCount(0);
     await expect(
       page.getByRole("heading", { name: "Source information", exact: true }),
     ).toBeVisible();
@@ -206,40 +180,27 @@ test.describe("pending imports", () => {
   test("pending import defaults its collection to the captured title", async ({ page }) => {
     const problems = await collectPageProblems(page);
 
-    await page.goto("/");
-    await page.getByRole("button", { name: "Upload", exact: true }).click();
-    await page.getByRole("tab", { name: "From URL" }).click();
-    await page
-      .getByPlaceholder("Model page, collection, or direct .stl/.zip link")
-      .fill("https://www.printables.com/model/41-capture-bracket");
-    await page.getByRole("button", { name: "Capture for review" }).click();
-    await expect(page).toHaveURL(/\/inbox\/\d+$/);
+    await captureFixtureForReview(page);
     // Move off the notification so its hover pause cannot cover the next action.
     await page.mouse.move(0, 0);
     await expect(
       page.getByText("Captured URL. Review it before importing.", { exact: true }),
     ).toBeHidden();
 
+    await page.getByRole("button", { name: "Edit destination", exact: true }).click();
     await expect(page.getByRole("combobox", { name: "Collection", exact: true })).toHaveValue(
       "new",
     );
     await expect(page.getByRole("textbox", { name: "Collection name" })).toHaveValue(
       "Capture bracket",
     );
-    await page.getByRole("button", { name: "Import selected" }).click();
+    await page.getByRole("button", { name: "Import", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Results" })).toBeVisible();
     expect(problems).toEqual([]);
   });
 
   test("pending import can be deleted with its staged capture", async ({ page }) => {
-    await page.goto("/");
-    await page.getByRole("button", { name: "Upload", exact: true }).click();
-    await page.getByRole("tab", { name: "From URL" }).click();
-    await page
-      .getByPlaceholder("Model page, collection, or direct .stl/.zip link")
-      .fill("https://www.printables.com/model/41-capture-bracket");
-    await page.getByRole("button", { name: "Capture for review" }).click();
-    await expect(page).toHaveURL(/\/inbox\/\d+$/);
+    await captureFixtureForReview(page);
     // Move off the notification so its hover pause cannot cover the next action.
     await page.mouse.move(0, 0);
     await expect(

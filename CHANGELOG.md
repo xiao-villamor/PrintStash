@@ -4,6 +4,17 @@
 
 ### Fixed
 
+- Keep the server responsive when removing a printer during a concurrent database write.
+- Keep keyboard focus out of action menus as they close.
+- Let keyboard users close a read-only Model actions menu with Escape.
+- Show a new capture in Pending Imports as soon as the server confirms it.
+- Put the calculated geometric SHA-256 in the source file facts.
+- Keep Library filters, sorting, and More on the same row at phone widths.
+- Preserve the Library reading position after removing a favorite from the card menu.
+- Show saved 3MF project settings before the first sliced G-code revision is added.
+- Keep collection search and the collection cover picker working on older SQLite versions.
+- Keep archive review compact by separating optional Documents from omitted files and aligning file details beside long names.
+- Label the header breadcrumb Library, matching the collection sidebar, and show it once on Model and document detail pages.
 - Round the chosen segment of the two-state filter controls (Printed: Any, Printed, Not printed) instead of showing square corners inside the rounded border.
 - Give multipart set cards the same right-click and keyboard context menu as Models and collections (open, favorite, edit tags).
 - Keep Model details usable when its preview fails, and put the explanation and filled Retry button inside the preview pane. Keep multipart selections during library refreshes, and avoid refreshing the Library when a source scan only records new timestamps or storage markers ([#668](https://github.com/xiao-villamor/PrintStash/issues/668)).

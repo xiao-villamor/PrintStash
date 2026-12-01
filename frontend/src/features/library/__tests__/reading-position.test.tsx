@@ -1,6 +1,7 @@
 /** A Library history entry owns its nested reading offsets for one session. */
 import "@testing-library/jest-dom/vitest";
 import { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useLocation } from "@tanstack/react-router";
 import { Link } from "@/lib/link";
 import { useRouter } from "@/lib/navigation";
@@ -276,10 +277,12 @@ function FavoriteRemoval({
   confirmed,
   displayed,
   duplicateLink = false,
+  portaled = false,
 }: {
   confirmed: Promise<void>;
   displayed: Promise<void>;
   duplicateLink?: boolean;
+  portaled?: boolean;
 }) {
   const entry = useLibraryEntry("/?favorites=true", true);
   const main = useRef<HTMLElement>(null);
@@ -299,6 +302,7 @@ function FavoriteRemoval({
     await displayed;
     setRemoved(true);
   }
+  const unstar = <button onClick={() => void remove()}>Unstar</button>;
   return (
     <main ref={main}>
       <output>{phase}</output>
@@ -317,7 +321,7 @@ function FavoriteRemoval({
               Open removed
             </a>
           )}
-          <button onClick={() => void remove()}>Unstar</button>
+          {portaled ? createPortal(unstar, document.body) : unstar}
         </article>
       )}
       <article>
@@ -333,6 +337,14 @@ describe("Confirmed favorite reading position", () => {
   afterEach(() => vi.restoreAllMocks());
   it.each([
     { label: "active", retire: false, queuedScroll: false, duplicateLink: false, expected: 0 },
+    {
+      label: "card with a portaled context menu",
+      retire: false,
+      queuedScroll: false,
+      duplicateLink: false,
+      portaled: true,
+      expected: 0,
+    },
     {
       label: "card with a second Open link",
       retire: false,
@@ -350,7 +362,7 @@ describe("Confirmed favorite reading position", () => {
     { label: "retired", retire: true, queuedScroll: false, duplicateLink: false, expected: 100 },
   ])(
     "applies the promoted anchor only for the $label session after DOM removal",
-    async ({ retire, queuedScroll, duplicateLink, expected }) => {
+    async ({ retire, queuedScroll, duplicateLink, portaled, expected }) => {
       const confirmed = Promise.withResolvers<void>();
       const displayed = Promise.withResolvers<void>();
       renderApp(
@@ -358,6 +370,7 @@ describe("Confirmed favorite reading position", () => {
           confirmed={confirmed.promise}
           displayed={displayed.promise}
           duplicateLink={duplicateLink}
+          portaled={portaled}
         />,
       );
       const main = screen.getByRole("main");
@@ -376,6 +389,7 @@ describe("Confirmed favorite reading position", () => {
       );
       main.scrollTop = 100;
       fireEvent.scroll(main);
+      if (portaled) fireEvent.contextMenu(removed);
       fireEvent.click(screen.getByRole("button", { name: "Unstar" }));
       if (retire) act(() => clearLogin());
       await act(async () => confirmed.resolve());

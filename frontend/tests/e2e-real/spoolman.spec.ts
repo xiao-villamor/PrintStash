@@ -19,13 +19,13 @@ test.describe("spoolman integration", () => {
     await page.getByRole("button", { name: "Spoolman" }).click();
 
     await expect(page.getByRole("heading", { name: "Spoolman" })).toBeVisible();
-    await expect(page.getByText("Disabled", { exact: true })).toBeVisible();
+    const enable = page.getByRole("switch", { name: "Enable Spoolman integration" });
+    await expect(enable).not.toBeChecked();
 
     // Master switch on → status flips to "Not connected" and the write-back option
-    // (only rendered when enabled) appears. The checkbox is server-controlled (its
+    // (only rendered when enabled) appears. The switch is server-controlled (its
     // checked state only flips after the save round-trips), so click + assert the
     // resulting UI rather than check(), whose built-in state assertion would race.
-    const enable = page.getByRole("checkbox", { name: "Enable Spoolman integration" });
     await enable.click();
     await expect(page.getByText("Not connected", { exact: true })).toBeVisible();
     await expect(page.getByText("Write consumption back to Spoolman")).toBeVisible();
@@ -38,13 +38,13 @@ test.describe("spoolman integration", () => {
     // Reload + reopen the section: enabled stays on and the URL persisted.
     await page.reload();
     await page.getByRole("button", { name: "Spoolman" }).click();
-    await expect(page.getByRole("checkbox", { name: "Enable Spoolman integration" })).toBeChecked();
+    await expect(enable).toBeChecked();
     await expect(page.getByPlaceholder("http://spoolman.local:7912")).toHaveValue(
       "http://spoolman.example:7912",
     );
 
     // Cleanup: turn it back off so the shared backend returns to default.
-    await page.getByRole("checkbox", { name: "Enable Spoolman integration" }).click();
-    await expect(page.getByText("Disabled", { exact: true })).toBeVisible();
+    await enable.click();
+    await expect(enable).not.toBeChecked();
   });
 });

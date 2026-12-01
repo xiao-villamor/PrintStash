@@ -13,7 +13,7 @@
 import { expect, test } from "@playwright/test";
 
 import { setExternalLibrariesEnabled } from "./mock-api";
-import { collectPageProblems, useMockApi } from "./_setup";
+import { captureFixtureForReview, collectPageProblems, useMockApi } from "./_setup";
 
 useMockApi();
 
@@ -76,14 +76,7 @@ test.describe("upload and capture", () => {
   }) => {
     const problems = await collectPageProblems(page);
 
-    await page.goto("/");
-    await page.getByRole("button", { name: "Upload", exact: true }).click();
-    await page.getByRole("tab", { name: "From URL" }).click();
-    await page
-      .getByPlaceholder("Model page, collection, or direct .stl/.zip link")
-      .fill("https://www.printables.com/model/41-capture-bracket");
-    await page.getByRole("button", { name: "Capture for review" }).click();
-    await expect(page).toHaveURL(/\/inbox\/\d+$/);
+    await captureFixtureForReview(page);
     await page.mouse.move(0, 0);
     await expect(
       page.getByText("Captured URL. Review it before importing.", { exact: true }),
@@ -94,41 +87,50 @@ test.describe("upload and capture", () => {
     const files = page.getByRole("group", { name: "Files to import" });
     await expect(files.getByRole("checkbox", { name: "Select capture-bracket.stl" })).toBeChecked();
     await files.getByRole("checkbox", { name: "Select capture-bracket.3mf" }).press("Space");
-    await expect(page.getByRole("button", { name: "Import selected" })).toBeEnabled();
-    await page.getByRole("button", { name: "Import selected" }).click();
-    await expect(page.getByRole("heading", { name: "Results" })).toBeVisible();
-    await expect(page.getByText("capture-bracket.3mf")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Import", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    const results = page.getByRole("heading", { name: "Results", exact: true }).locator("..");
+    await expect(results.getByText("capture-bracket.3mf", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Retry failed files" })).toBeVisible();
 
-    await page.getByRole("link", { name: "Open model" }).click();
-    await page.getByRole("tab", { name: "Source info", exact: true }).click();
-    await expect(page.getByTestId("model-detail-sidebar").getByText("Fixture maker")).toBeVisible();
+    await results.getByRole("link", { name: "Open model", exact: true }).click();
+    await expect(
+      page.getByTestId("model-detail-sidebar").getByText("Fixture maker", { exact: true }),
+    ).toBeVisible();
     await expect(
       page.getByTestId("model-detail-sidebar").getByText("CC BY 4.0", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByText("Print with supports.")).toBeVisible();
-    // Each field's edit control names the field it edits, so this addresses the
-    // Creator row directly. It used to walk two levels up from the heading
-    // (`h3 -> label+badge wrapper -> row`) because every button was called
-    // "Edit" — a DOM-shape dependency that silently targeted whichever field the
-    // API returned first, and drove the wrong widget for months.
-    const editCreator = page.getByRole("button", { name: "Edit Creator", exact: true });
-    await editCreator.click();
-    await page.getByLabel("Creator override").fill("Corrected maker");
-    await page.getByRole("button", { name: "Save override", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "Edit Creator" })).toBeHidden();
+    await page.getByRole("link", { name: "Source details", exact: true }).click();
     await expect(
-      page.getByTestId("model-detail-sidebar").getByText("Corrected maker", { exact: true }),
+      page
+        .getByRole("region", { name: "Captured fields", exact: true })
+        .getByText(
+          "New balloon-powered speedboat with an inflation adapter and twin nozzles for straight, long-lasting fun.",
+          { exact: true },
+        ),
     ).toBeVisible();
+    const editSource = page.getByRole("button", { name: "Edit source", exact: true });
+    const creator = page.getByRole("textbox", { name: "Creator", exact: true });
+    const saveSource = page.getByRole("button", { name: "Save source", exact: true });
+    await editSource.click();
+    await creator.fill("Corrected maker");
+    await saveSource.click();
+    await expect(page.getByRole("link", { name: /^Printables · Corrected maker/ })).toBeVisible();
     await expect(
-      page.getByTestId("model-detail-sidebar").getByText("Edited", { exact: true }),
+      page
+        .getByTestId("model-detail-sidebar")
+        .getByText("Captured: Fixture maker", { exact: true }),
     ).toBeVisible();
-    await editCreator.click();
-    await page.getByRole("button", { name: "Restore captured value" }).click();
-    const dialog = page.getByRole("dialog", { name: "Restore captured value?" });
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole("button", { name: "Restore" }).click();
-    await expect(page.getByTestId("model-detail-sidebar").getByText("Fixture maker")).toBeVisible();
+    await editSource.click();
+    await page.getByRole("button", { name: "Restore captured value", exact: true }).click();
+    await expect(creator).toHaveValue("Fixture maker");
+    await saveSource.click();
+    await expect(
+      page
+        .getByRole("region", { name: "Captured fields", exact: true })
+        .getByText("Fixture maker", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Captured: Fixture maker", { exact: true })).toHaveCount(0);
     await expect(
       page.getByRole("heading", { name: "Source information", exact: true }),
     ).toBeVisible();

@@ -18,7 +18,8 @@ describe("Toolpath geometry", () => {
     expect(result.bounds.sizeZ).toBeCloseTo(149.8);
   });
 
-  it("previews more than one million linear moves", () => {
+  // Coverage instrumentation adds overhead to this million-line input.
+  it("previews more than one million linear moves", { timeout: 20_000 }, () => {
     const count = 1_000_001;
 
     const result = parseGcode(`G91\nM83\n${"G1 X.001 E.001\n".repeat(count)}`);

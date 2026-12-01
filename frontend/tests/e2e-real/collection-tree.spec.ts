@@ -1,6 +1,6 @@
 /** A nested destination appears through the lazy sidebar before a real move persists. */
 import { test, expect } from "./helpers";
-import { modelCard, openLibraryTools, uploadModel } from "./util";
+import { modelCard, uploadModel } from "./util";
 
 test.describe("collection tree", () => {
   test("reports a pending folder drop at the library root until the move is confirmed", async ({
@@ -133,8 +133,6 @@ test.describe("collection tree", () => {
       await parentRow.focus();
       await parentRow.press("ArrowRight");
       await expect(childRow).toBeVisible();
-
-      await openLibraryTools(page);
 
       await modelCard(page, model).hover();
       await page.getByRole("checkbox", { name: `Select ${model}` }).check();

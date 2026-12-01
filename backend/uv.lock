@@ -2129,7 +2129,7 @@ requires-dist = [
     { name = "wgpu", marker = "extra == 'gpu'", specifier = ">=0.33,<0.34" },
     { name = "wgpu", marker = "extra == 'gpu-render'", specifier = ">=0.33,<0.34" },
     { name = "wgpu", marker = "extra == 'webgpu-pilot'", specifier = "==0.33.0" },
-    { name = "wsgidav", marker = "extra == 'dev'", specifier = ">=4.3,<5" },
+    { name = "wsgidav", marker = "extra == 'dev'", specifier = "==4.4.1" },
     { name = "wsproto", marker = "extra == 'dev'", specifier = ">=1.3,<2" },
 ]
 provides-extras = ["async-db", "step", "full", "storage-opendal", "dev", "ai", "gpu-render", "gpu", "webgpu-pilot", "gpu-pilot"]

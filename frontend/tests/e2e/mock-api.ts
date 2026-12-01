@@ -9,7 +9,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Duplex } from "node:stream";
 import type { SubjectCaption } from "../../src/types/captions";
 import type { SearchStatus } from "../../src/types/search";
-import type { ModelProvenanceRead, ModelSourceCoverRead } from "../../src/types/provenance";
+import type {
+  ModelProvenancePatch,
+  ModelProvenanceRead,
+  ModelSourceCoverRead,
+} from "../../src/types/provenance";
 import type { ManualPrintJobCreate, MetadataRead, ModelPrintJobRead } from "../../src/types/models";
 
 const now = "2026-06-04T00:24:22.000000";
@@ -280,6 +284,7 @@ const modelList = [
 
 // Mutable server state a test can flip before navigating (workers: 1, serial).
 let inboxCollectionId: number | null = null;
+let creatorOverride: string | null = null;
 let fleetJobState: "paused" | "failed" = "paused";
 let manualPrintRecords: ModelPrintJobRead[] = [];
 let nextManualPrintId = 4;
@@ -291,7 +296,6 @@ const state = {
   apiKeySequence: 0,
   inboxCaptured: false,
   inboxImported: false,
-  sourceOverride: false,
   sourceEditVersion: 1,
   sourceCover: true,
   browserDeviceRevoked: false,
@@ -490,7 +494,7 @@ export function resetMockApiState(): void {
   state.inboxCaptured = false;
   state.inboxImported = false;
   inboxCollectionId = null;
-  state.sourceOverride = false;
+  creatorOverride = null;
   state.sourceEditVersion = 1;
   state.sourceCover = true;
   state.browserDeviceRevoked = false;
@@ -696,12 +700,12 @@ function provenance(): ModelProvenanceRead & { schema_version: 2 } {
             field_name: "creator_name",
             captured_value: "Fixture maker",
             captured_origin: "confirmed",
-            user_value: state.sourceOverride ? "Corrected maker" : null,
-            user_override_set: state.sourceOverride,
-            effective_value: state.sourceOverride ? "Corrected maker" : "Fixture maker",
-            effective_origin: state.sourceOverride ? "user" : "confirmed",
+            user_value: creatorOverride,
+            user_override_set: creatorOverride !== null,
+            effective_value: creatorOverride ?? "Fixture maker",
+            effective_origin: creatorOverride !== null ? "user" : "confirmed",
             captured_at: now,
-            user_updated_at: state.sourceOverride ? now : null,
+            user_updated_at: creatorOverride === null ? null : now,
           },
           {
             field_name: "license_text",
@@ -1325,9 +1329,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
   if (url.pathname === "/api/v1/models/1/provenance/8" && req.method === "PATCH") {
-    drainRequest(req, () => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
       if (!claimSourceEdit(req, res)) return;
-      state.sourceOverride = !state.sourceOverride;
+      const patch: ModelProvenancePatch = JSON.parse(body);
+      if (patch.clear_overrides.includes("creator_name")) creatorOverride = null;
+      else if (patch.overrides.creator_name !== undefined)
+        creatorOverride = patch.overrides.creator_name;
       sendJson(res, provenance());
     });
     return;
@@ -2259,6 +2268,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       started_at: now,
       finished_at: now,
     });
+    return;
+  }
+  if (url.pathname === "/api/v1/config/preview-look" && req.method === "GET") {
+    sendJson(res, { preview_look: configuration.preview_look });
     return;
   }
   if (url.pathname === "/api/v1/config") {

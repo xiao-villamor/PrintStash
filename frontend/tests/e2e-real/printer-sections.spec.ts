@@ -12,8 +12,10 @@ test.describe("Printer service workspace", () => {
     await collapseNavigationSidebar(page);
     await page.getByRole("button", { name: "Add printer" }).click();
     const setup = page.getByRole("dialog", { name: "Add printer", exact: true });
-    await setup.getByLabel("Name", { exact: true }).fill(name);
-    await setup.getByPlaceholder("http://printer.local:7125").fill(`http://127.0.0.1:${port}`);
+    await setup.getByLabel("Printer name", { exact: true }).fill(name);
+    await setup
+      .getByRole("textbox", { name: "Moonraker URL", exact: true })
+      .fill(`http://127.0.0.1:${port}`);
     await setup.getByRole("button", { name: "Add printer" }).click();
     const link = page.getByRole("link", { name, exact: true });
     await expect(link).toBeVisible();

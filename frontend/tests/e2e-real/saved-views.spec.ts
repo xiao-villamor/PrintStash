@@ -164,9 +164,11 @@ test.describe("saved views", () => {
     ).toBeVisible();
     await page.keyboard.press("Escape");
 
+    const filterButton = page.getByRole("button", { name: /^Filters(?: \d+)?$/ });
     const favorites = page
-      .getByRole("navigation", { name: "Navigation", exact: true })
-      .getByRole("button", { name: "Favorites", exact: true });
+      .getByRole("dialog", { name: "Filter Models", exact: true })
+      .getByRole("switch", { name: "Favorites", exact: true });
+    await filterButton.click();
     await favorites.click();
     await expect(page).toHaveURL(/favorites=true/);
     await expect(modelCard(page, starred)).toBeVisible();
@@ -175,6 +177,7 @@ test.describe("saved views", () => {
     // Toggling off restores the plain model to the grid.
     await favorites.click();
     await expect(modelCard(page, plain)).toBeVisible();
+    await page.keyboard.press("Escape");
 
     // Cleanup: unstar so the shared DB doesn't drift the favorites facet.
     await modelCard(page, starred).click({ button: "right" });

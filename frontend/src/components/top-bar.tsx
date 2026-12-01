@@ -167,9 +167,7 @@ export function TopBar() {
     window.addEventListener("printstash:library-inspector-state", update);
     return () => window.removeEventListener("printstash:library-inspector-state", update);
   }, []);
-  // The logo returns to the model browser, restoring the last folder the user
-  // was in rather than always resetting to "Library", so it reflects the
-  // remembered collection at click time.
+  // Restore the last collection when returning to the Library from another section.
   const homeHref = useSyncExternalStore(subscribeLastVaultHref, lastVaultHref);
   const modelBackHref = record?.collection
     ? `/?c=${encodeURIComponent(record.collection)}`
@@ -266,33 +264,29 @@ export function TopBar() {
           aria-hidden={!desktop || undefined}
           className="hidden min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap text-sm md:flex"
         >
-          <Link
-            href={homeHref}
-            className="inline-flex min-h-6 shrink-0 items-center text-muted-foreground hover:text-foreground"
-          >
-            PrintStash
-          </Link>
+          {recordRoute ? (
+            <LibraryBackLink
+              data-shell-back
+              href={modelBackHref}
+              aria-label={uiText("Back")}
+              className="inline-flex min-h-6 shrink-0 items-center text-muted-foreground hover:text-foreground"
+            >
+              {t("nav.vault")}
+            </LibraryBackLink>
+          ) : (
+            <Link
+              href={homeHref}
+              className="inline-flex min-h-6 shrink-0 items-center text-muted-foreground hover:text-foreground"
+            >
+              {t("nav.vault")}
+            </Link>
+          )}
           {settingsBreadcrumb && (
             <>
               <span aria-hidden className="text-muted-foreground">
                 /
               </span>
               <span className="shrink-0 text-muted-foreground">{t("settings.title")}</span>
-            </>
-          )}
-          {recordRoute && (
-            <>
-              <span aria-hidden className="text-muted-foreground">
-                /
-              </span>
-              <LibraryBackLink
-                data-shell-back
-                href={modelBackHref}
-                aria-label={uiText("Back")}
-                className="inline-flex min-h-6 shrink-0 items-center text-muted-foreground hover:text-foreground"
-              >
-                {uiText("Library")}
-              </LibraryBackLink>
             </>
           )}
           {printerId !== null && (

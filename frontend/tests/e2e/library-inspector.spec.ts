@@ -29,7 +29,8 @@ async function libraryCard(page: Page) {
   const model = aModelListItem({
     id: 1,
     name: "Bracket",
-    recommended_revision_status: "needs_test",
+    gcode_file_count: 1,
+    recommended_revision_status: "known_good",
   });
   await page.route("**/api/v1/models/browse?**", (route) =>
     route.fulfill({
@@ -272,7 +273,7 @@ test.describe("Library inline inspector", () => {
     await expect(page).toHaveURL(origin);
     await expect(drawer).toBeVisible();
     await expect(
-      drawer.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true }),
+      drawer.getByRole("heading", { name: "skadis kitchen-roll screw", exact: true }),
     ).toBeVisible();
     expect(problems).toEqual([]);
   });
@@ -297,26 +298,28 @@ test.describe("Library inline inspector", () => {
     );
   });
 
-  test("keeps the status in the image corner", async ({ page }) => {
+  test("shows the revision status below the image", async ({ page }) => {
     const card = await libraryCard(page);
     await page.mouse.move(0, 0);
 
-    const status = await card.locator(".library-card-status").boundingBox();
-    const frame = await card.boundingBox();
+    const status = card.getByLabel(/^Revision status: Ready(?:;|$)/);
+    await expect(status).toBeVisible();
+    const badge = (await status.boundingBox())!;
+    const preview = (await card.locator("[data-model-preview]").boundingBox())!;
 
-    expect(status!.y - frame!.y).toBeLessThanOrEqual(8);
+    expect(badge.y).toBeGreaterThanOrEqual(preview.y + preview.height);
   });
 
-  test("moves the status clear of the full-page action on hover", async ({ page }) => {
+  test("keeps the status clear of the full-page action on hover", async ({ page }) => {
     const card = await libraryCard(page);
     await card.hover();
     const action = card.getByRole("link", { name: "Open full page", exact: true });
 
     await expect
       .poll(async () => {
-        const status = await card.locator(".library-card-status").boundingBox();
-        const corner = await action.boundingBox();
-        return status!.x + status!.width <= corner!.x;
+        const status = (await card.getByLabel(/^Revision status:/).boundingBox())!;
+        const corner = (await action.boundingBox())!;
+        return status.y >= corner.y + corner.height;
       })
       .toBe(true);
   });
@@ -345,19 +348,27 @@ test.describe("Library inline inspector", () => {
         posts.push(request.postDataJSON());
     });
     const { drawer } = await inspect(page);
-    await drawer.getByRole("tab", { name: "Print", exact: true }).focus();
+    await drawer.getByRole("link", { name: "Open page", exact: true }).click();
+    await page.getByRole("tab", { name: /^Print\b/ }).click();
+    await page
+      .getByRole("list", { name: "Revisions", exact: true })
+      .getByRole("button", { name: /^Rev 1\b/ })
+      .focus();
+    await page.keyboard.down("1");
+    const result = page.getByRole("dialog", { name: "Record result", exact: true });
+    await expect(result).toBeVisible();
+    await page.keyboard.down("1");
+    await page.keyboard.up("1");
+    await result.getByRole("button", { name: "Printer", exact: true }).click();
+    await page.getByRole("option", { name: "ender", exact: true }).click();
     const receipt = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
         new URL(response.url()).pathname === "/api/v1/models/1/print-jobs",
     );
-    await page.keyboard.down("1");
+    await result.getByRole("button", { name: "Save record", exact: true }).click();
     expect((await receipt).ok()).toBe(true);
-    await expect(drawer.getByRole("tabpanel", { name: /History/ })).toBeVisible();
-    await drawer.getByRole("tab", { name: "Print", exact: true }).click();
-    await expect(drawer.getByRole("button", { name: "OK", exact: true })).toBeEnabled();
-    await page.keyboard.down("1");
-    await page.keyboard.up("1");
+    await expect(result).toBeHidden();
     expect(posts).toEqual([
       expect.objectContaining({ file_id: 2, printer_id: 3, state: "completed", error: null }),
     ]);
@@ -378,10 +389,17 @@ test.describe("Library inline inspector", () => {
   test("persists the focused failure note through Mod Enter", async ({ page }) => {
     const problems = await collectPageProblems(page);
     const { drawer } = await inspect(page);
-    await drawer.getByRole("tab", { name: "Print", exact: true }).focus();
-    await page.keyboard.press("2");
-    const note = drawer.getByRole("textbox", { name: /What went wrong/ });
+    await drawer.getByRole("link", { name: "Open page", exact: true }).click();
+    await page.getByRole("tab", { name: /^Print\b/ }).click();
+    await page
+      .getByRole("list", { name: "Revisions", exact: true })
+      .getByRole("button", { name: /^Rev 1\b/ })
+      .press("2");
+    const result = page.getByRole("dialog", { name: "Record result", exact: true });
+    const note = result.getByRole("textbox", { name: /What went wrong/ });
     await expect(note).toBeFocused();
+    await result.getByRole("button", { name: "Printer", exact: true }).click();
+    await page.getByRole("option", { name: "ender", exact: true }).click();
     await note.fill("Corner lifted at layer 112");
     const receipt = page.waitForResponse(
       (response) =>
@@ -391,10 +409,10 @@ test.describe("Library inline inspector", () => {
     await note.press("Control+Enter");
     expect((await receipt).ok()).toBe(true);
     await expect(note).toBeHidden();
-    await drawer.getByRole("tab", { name: /History/ }).click();
+    await page.getByRole("tab", { name: /^Activity\b/ }).click();
     await expect(
-      drawer
-        .getByRole("tabpanel", { name: /History/ })
+      page
+        .getByRole("tabpanel", { name: /^Activity\b/ })
         .getByText("Corner lifted at layer 112", { exact: true }),
     ).toBeVisible();
     expect(await records(page)).toEqual(
@@ -504,7 +522,9 @@ test.describe("Library inline inspector", () => {
     await expect(card).toBeFocused();
   });
 
-  test("cancels failure before closing details before clearing selection", async ({ page }) => {
+  test("dismisses printer preparation before closing details before clearing selection", async ({
+    page,
+  }) => {
     const problems = await collectPageProblems(page);
     await page.goto("/?c=maraio&type=all");
     const card = page
@@ -519,14 +539,11 @@ test.describe("Library inline inspector", () => {
     await page.keyboard.press("Control+Alt+b");
     const drawer = page.locator("#model-drawer");
     await expect(drawer).toBeVisible();
-    await expect(drawer.getByRole("button", { name: "OK", exact: true })).toBeEnabled();
-    await drawer.getByRole("tab", { name: "Print", exact: true }).focus();
-    await page.keyboard.press("2");
-    const note = drawer.getByRole("textbox", { name: /What went wrong/ });
-    await expect(note).toBeFocused();
-    await note.fill("Unsaved note");
+    await drawer.getByRole("button", { name: "Send to printer", exact: true }).click();
+    const preparation = page.getByRole("dialog", { name: /^Send Rev 1 to printer$/ });
+    await expect(preparation).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(note).toBeHidden();
+    await expect(preparation).toBeHidden();
     await expect(drawer).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(drawer).toBeHidden();

@@ -15,6 +15,7 @@ import {
   modelCard,
   openModelPage,
   uploadGcodeModel,
+  uploadModel,
 } from "./util";
 
 test.describe("model detail", () => {
@@ -67,32 +68,37 @@ test.describe("model detail", () => {
         if (notice.type === "subscribed" && notice.channel) acknowledged.push(notice.channel);
       }),
     );
+    // Include a read warmed by pointer intent as the Library first renders.
+    const reads: string[] = [];
+    page.on("response", (response) => {
+      if (response.ok() && response.request().method() === "GET") {
+        reads.push(new URL(response.url()).pathname);
+      }
+    });
     await page.goto("/");
     const card = modelCard(page, name);
     await expect(card).toBeVisible();
     await page.waitForLoadState("networkidle");
     const id = (await card.getAttribute("href"))?.match(/\/models\/(\d+)/)?.[1];
     if (!id) throw new Error("Missing Model card destination");
-    // Answered reads: the development build's double mount cancels one request unanswered.
-    let reads = 0;
-    page.on("response", (response) => {
-      if (new URL(response.url()).pathname === `/api/v1/models/${id}`) reads += 1;
-    });
-    acknowledged.length = 0;
-
     await card.click();
-    await expect(page.getByRole("heading", { name })).toBeVisible();
+    await expect(
+      page.locator("#model-drawer").getByRole("heading", { name, exact: true }),
+    ).toBeVisible();
     // The acknowledgement is what used to trigger a second read; wait for it, then for quiet.
     await expect.poll(() => acknowledged).toContain(`model:${id}`);
     await page.waitForLoadState("networkidle");
 
-    expect(reads).toBe(1);
+    expect(reads.filter((path) => path === `/api/v1/models/${id}`)).toHaveLength(1);
     expect((await page.request.delete(`/api/v1/models/${id}`)).status()).toBe(204);
   });
 
   test("warms a Model's detail while the pointer rests on its card", async ({ page }) => {
     const name = `e2e-open-intent-${Date.now()}`;
-    await uploadGcodeModel(page, name);
+    // G-code cards already read detail to render revisions.
+    await uploadModel(page, name, { mesh: true, gcode: false });
+    const reads: string[] = [];
+    page.on("request", (request) => reads.push(new URL(request.url()).pathname));
     await page.goto("/");
     const card = modelCard(page, name);
     await expect(card).toBeVisible();
@@ -100,9 +106,11 @@ test.describe("model detail", () => {
     const href = await card.getAttribute("href");
     const id = href?.match(/\/models\/(\d+)/)?.[1];
     if (!id) throw new Error("Missing Model card destination");
+    const detailApi = `/api/v1/models/${id}`;
+    expect(reads).not.toContain(detailApi);
 
     const warmed = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === `/api/v1/models/${id}`,
+      (response) => new URL(response.url()).pathname === detailApi,
     );
     await card.hover();
 
@@ -123,7 +131,7 @@ test.describe("model detail", () => {
     await expect(input).toBeFocused();
     await expect(input).toHaveValue(name);
     await input.fill(renamed);
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await input.press("Enter");
     await expect(page.getByRole("heading", { name: renamed, exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByRole("heading", { name: renamed, exact: true })).toBeVisible();
@@ -137,9 +145,7 @@ test.describe("model detail", () => {
     await renameButton.press("Enter");
     await expect(input).toBeFocused();
     await input.fill(`${renamed}-discarded`);
-    const cancel = page.getByRole("button", { name: "Cancel", exact: true });
-    await cancel.focus();
-    await cancel.press("Enter");
+    await input.press("Escape");
     await expect(input).toHaveCount(0);
     await page.reload();
     await expect(page.getByRole("heading", { name: renamed, exact: true })).toBeVisible();
@@ -183,12 +189,12 @@ test.describe("model detail", () => {
     await page.getByRole("button", { name: "Record result", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Record result" });
 
-    await expect(dialog.getByText("Choose a printer to continue.")).toBeVisible();
+    await expect(dialog.getByText("Choose the printer that ran it.")).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Save record" })).toBeDisabled();
+    await expect(dialog.getByRole("radio", { name: "Success", exact: true })).toBeChecked();
     await dialog.getByRole("button", { name: "Printer", exact: true }).click();
     await page.getByRole("button", { name: "Other (not listed)…", exact: true }).click();
     await dialog.getByRole("textbox", { name: "Printer name" }).fill(printerName);
-    await expect(dialog.getByRole("radio", { name: "Success", exact: true })).toBeChecked();
 
     await dialog.getByRole("button", { name: "Save record", exact: true }).click();
     await expect(dialog).toHaveCount(0);
@@ -210,20 +216,25 @@ test.describe("model detail", () => {
     await expect(page.getByRole("heading", { name })).toBeVisible();
 
     const tagInput = page.getByPlaceholder("Search or create — press Enter");
+    const details = page.getByRole("dialog", { name: "Edit Model details" });
+    const tags = page.getByTestId("model-detail-sidebar");
 
     // Cancel discards: inline-create a tag in edit mode, then cancel.
     await clickModelAction(page, "Edit details");
     await tagInput.fill(dropTag);
     await tagInput.press("Enter");
     await page.getByRole("button", { name: "Cancel" }).click();
-    await expect(page.getByText(dropTag, { exact: true })).toHaveCount(0);
+    await expect(tags.getByText(dropTag, { exact: true })).toHaveCount(0);
 
     // Save persists: inline-create a different tag and save — it shows as a chip.
     await clickModelAction(page, "Edit details");
     await tagInput.fill(keepTag);
     await tagInput.press("Enter");
-    await page.getByRole("button", { name: /^Save$/ }).click();
-    await expect(page.getByText(keepTag, { exact: true })).toBeVisible();
+    await details.getByRole("button", { name: "Save changes", exact: true }).click();
+    await expect(details).toBeHidden();
+    await expect(tags.getByText(keepTag, { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(tags.getByText(keepTag, { exact: true })).toBeVisible();
   });
 
   test("download a G-code revision", async ({ page }) => {
@@ -233,10 +244,13 @@ test.describe("model detail", () => {
     await openModelPage(page, name);
     await expect(page.getByRole("heading", { name })).toBeVisible();
     await page.getByRole("tab", { name: "Print" }).click();
+    const print = page.getByTestId("model-detail-sidebar");
+    await print.getByRole("button", { name: "Revisions", exact: true }).click();
+    await print.getByRole("button", { name: "More actions for Rev 1", exact: true }).click();
 
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "Download", exact: true }).first().click(),
+      page.getByRole("menuitem", { name: "Download G-code", exact: true }).click(),
     ]);
     expect(download.suggestedFilename()).toBe(`${name}.gcode`);
   });

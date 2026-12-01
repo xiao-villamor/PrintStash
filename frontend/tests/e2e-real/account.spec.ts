@@ -9,6 +9,11 @@ test.describe("account administration", () => {
   test("administers an account through authoritative state", async ({ page }) => {
     const stamp = Date.now();
     const username = `e2e-account-${stamp}`;
+    const createRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/admin/users")
+        createRequests.push(request.url());
+    });
     await page.goto("/settings?section=access");
     await collapseNavigationSidebar(page);
     await page.getByRole("button", { name: "Create user", exact: true }).click();
@@ -19,7 +24,9 @@ test.describe("account administration", () => {
     await initialPassword.fill("FakeInitialPassword123");
     await confirmation.fill("WrongPassword123");
     await expect(page.getByText("Passwords do not match.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Create", exact: true })).toBeDisabled();
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Create user" })).toBeVisible();
+    await expect(page.getByText("Passwords do not match.")).toBeVisible();
     await page.getByRole("button", { name: "Show passwords" }).click();
     await expect(initialPassword).toHaveAttribute("type", "text");
     await expect(confirmation).toHaveAttribute("type", "text");
@@ -34,6 +41,7 @@ test.describe("account administration", () => {
     await page.getByRole("button", { name: "Create", exact: true }).click();
     const created = await createdResponse;
     expect(created.status()).toBe(201);
+    expect(createRequests).toHaveLength(1);
     const account: UserRead = await created.json();
     expect(account.email).toBeNull();
     const row = page.getByRole("group", { name: `User: ${username}`, exact: true });
@@ -133,6 +141,10 @@ test.describe("account administration", () => {
         response.request().method() === "DELETE",
     );
     await keyRow.getByRole("button", { name: "Revoke API key", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Revoke this API key?" })
+      .getByRole("button", { name: "Revoke API key", exact: true })
+      .click();
     expect((await revokeResponse).status()).toBe(204);
     await expect(keyRow).toHaveCount(0);
     const keys: ApiKeyRead[] = await (await page.request.get(`${API}/api/v1/auth/api-keys`)).json();

@@ -7,7 +7,7 @@
  * whether their model is missing or the page is broken.
  */
 import { test, expect } from "./helpers";
-import { createCollectionViaVault, modelCard, uploadGcodeModel, uploadModel } from "./util";
+import { createCollectionViaVault, ingestModelFixture, modelCard, uploadGcodeModel } from "./util";
 
 test.describe("vault", () => {
   test("opens gallery cards after restoring a legacy list preference", async ({ page }) => {
@@ -67,15 +67,15 @@ test.describe("vault", () => {
     const tagged = `e2e-tagged-${stamp}`;
     const plain = `e2e-plain-${stamp}`;
 
-    await uploadModel(page, tagged, { tag });
-    await uploadGcodeModel(page, plain);
+    await ingestModelFixture(page, tagged, "stl", { tag });
+    await ingestModelFixture(page, plain, "gcode");
 
     // Select a tag in the filter picker; only tagged Models remain.
     await page.goto("/");
     await page.getByRole("button", { name: "Filters", exact: true }).click();
     await page.getByRole("button", { name: "Tags", exact: true }).click();
     const tagChoice = page
-      .getByRole("dialog", { name: "Tags", exact: true })
+      .getByRole("dialog", { name: "Filter Models", exact: true })
       .getByRole("checkbox", { name: tag, exact: true });
     await tagChoice.click();
     // Selection commits through the router before the controlled checkbox updates.
@@ -87,7 +87,10 @@ test.describe("vault", () => {
   test("an unmatched search term yields the empty state", async ({ page }) => {
     await uploadGcodeModel(page, `e2e-model-${Date.now()}`);
     await page.goto("/");
-    await page.getByRole("searchbox", { name: "Search models" }).fill(`unmatched${Date.now()}`);
+    await page.getByRole("link", { name: "Search", exact: true }).click();
+    const search = page.getByRole("searchbox", { name: "Search library", exact: true });
+    await search.fill(`unmatched${Date.now()}`);
+    await search.press("Enter");
     await expect(page).toHaveURL(/[?&]q=/);
     await expect(page.getByText("No models found", { exact: true })).toBeVisible();
     await expect(page.locator('a[href^="/models/"]')).toHaveCount(0);

@@ -2,14 +2,18 @@
 
 import hashlib
 import json
+import time
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
+from io import BytesIO
 
 import pytest
 import trimesh
+from PIL import Image
 from sqlmodel import select
 
+from app.core.config import settings
 from app.core.time import utcnow
 from app.db.models import (
     ArtifactDerivative,
@@ -20,10 +24,27 @@ from app.db.models import (
     Model,
 )
 from app.db.session import get_session_factory
-from app.modules.derivatives import policy, previews, producers, records
+from app.modules.derivatives import (
+    policy,
+    preview_publication,
+    previews,
+    producers,
+    records,
+)
 from app.modules.derivatives.kinds import PREVIEWS_RECIPE, group
 from app.modules.derivatives.preview_source import PreviewSource
 from app.modules.library.model_views.previews import resolve, summaries
+from app.modules.media.preview_contracts import (
+    STRIP_WIDTH,
+    PreviewManifest,
+    PreviewSpan,
+    PublishedView,
+    ViewId,
+    ViewProfile,
+    ViewRole,
+    height_for,
+)
+from app.modules.media.stl_isolation import STLManifest
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_utils import ownership_snapshot
 from tests.factories.geometry import three_mf
@@ -162,6 +183,108 @@ def _garbled_progress(manifest, bundle, kwargs):
 
 
 class TestPreviewPublication:
+    def test_cover_pass_does_not_claim_oversized_preview_input(
+        self, db_session, make_model, make_file
+    ):
+        artifact = make_file(
+            make_model(),
+            filename="large.stl",
+            size_bytes=settings.mesh_max_load_mb * 1024 * 1024 + 1,
+        )
+
+        assert (
+            preview_publication.claim_for_pass(db_session, artifact, execution=None)
+            is None
+        )
+        assert records.rows_for(db_session, artifact) == {}
+
+    @pytest.mark.parametrize(
+        ("span", "defect", "reason"),
+        [
+            ("view", "digest", "preview_digest_mismatch"),
+            ("view", "format", "preview_noncanonical_image"),
+            ("strip", "digest", "preview_thumbnail_digest_mismatch"),
+            ("strip", "format", "preview_noncanonical_thumbnail"),
+        ],
+    )
+    def test_refuses_an_invalid_bundle_at_publication(
+        self, db_session, artifact, span, defect, reason
+    ):
+        def frame(width, name):
+            image = Image.new("RGBA", (width, height_for(width)))
+            image.paste((30, 60, 90, 255), (10, 10, 20, 20))
+            buffer = BytesIO()
+            image.save(buffer, "PNG" if (name, defect) == (span, "format") else "WEBP")
+            data = buffer.getvalue()
+            digest = (
+                "0" * 64
+                if (name, defect) == (span, "digest")
+                else hashlib.sha256(data).hexdigest()
+            )
+            return data, digest
+
+        image, image_digest = frame(640, "view")
+        strip, strip_digest = frame(STRIP_WIDTH, "strip")
+        bundle = image + strip
+        row = records.begin(
+            db_session, artifact, DerivativeKind.PREVIEWS, PREVIEWS_RECIPE, now=utcnow()
+        )
+        authority = records.attempt(db_session, artifact, row)
+        manifest = PreviewManifest(
+            recipe=PREVIEWS_RECIPE,
+            source_sha256=artifact.sha256,
+            profile=ViewProfile.PLANAR,
+            center=(0, 0, 0),
+            views=(
+                PublishedView(
+                    id=ViewId.FACE,
+                    role=ViewRole.FACE,
+                    rotation=((1, 0, 0), (0, 1, 0), (0, 0, 1)),
+                    azimuth_degrees=None,
+                    elevation_degrees=None,
+                    width=640,
+                    height=480,
+                    view_center=(0, 0),
+                    pixels_per_unit=1,
+                    offset=0,
+                    size=len(image),
+                    sha256=image_digest,
+                    thumbnail=PreviewSpan(
+                        offset=len(image), size=len(strip), sha256=strip_digest
+                    ),
+                ),
+            ),
+            size=len(bundle),
+        )
+
+        with pytest.raises(ValueError, match=f"^{reason}$"):
+            preview_publication.publish(
+                artifact,
+                authority,
+                manifest,
+                BytesIO(bundle),
+                STLManifest(len(bundle), hashlib.sha256(bundle).hexdigest()),
+                started=time.monotonic(),
+            )
+
+        assert row.storage_key is None
+
+    def test_marks_unsupported_preview_geometry_skipped(self, db_session, artifact):
+        row = records.begin(
+            db_session, artifact, DerivativeKind.PREVIEWS, PREVIEWS_RECIPE, now=utcnow()
+        )
+        authority = records.attempt(db_session, artifact, row)
+        db_session.commit()
+
+        result = preview_publication.settle_failure(
+            authority, "no_geometry", duration_ms=1
+        )
+
+        db_session.refresh(row)
+        assert result is DerivativeState.SKIPPED
+        assert row.state is DerivativeState.SKIPPED
+        assert row.failure_reason == "no_geometry"
+
     def test_keeps_generated_views_when_disabled(self, db_session, artifact, ready):
         policy.update(db_session, {policy.SettingName.PREVIEWS: False}, commit=False)
         db_session.commit()

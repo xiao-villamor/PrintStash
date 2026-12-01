@@ -13,13 +13,19 @@ someone tries to print.
 
 from __future__ import annotations
 
+import asyncio
+
+import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 from sqlmodel import Session
 
 from app.db.models import (
     PrinterStatus,
 )
+from app.db.transactions import begin_write
 from tests.factories import build_printer, build_printer_profile
 
 
@@ -397,6 +403,45 @@ class TestDeletePrinter:
     def test_delete_404(self, client: TestClient, auth_headers):
         resp = client.delete("/api/v1/printers/99999", headers=auth_headers)
         assert resp.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_delete_allows_a_contending_sqlite_writer_to_finish(
+        self, app: FastAPI, auth_headers: dict[str, str], db_session: Session
+    ):
+        printer = build_printer(db_session)
+        path = f"/api/v1/printers/{printer.id}"
+        engine = db_session.get_bind()
+        loop = asyncio.get_running_loop()
+        delete_started_writing = asyncio.Event()
+
+        def watch_write(_connection, cursor, statement, _parameters, _context, _many):
+            if statement == "BEGIN IMMEDIATE" or statement.startswith(
+                "UPDATE printers SET"
+            ):
+                cursor.execute("PRAGMA busy_timeout=3000")
+                loop.call_soon_threadsafe(delete_started_writing.set)
+
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            with Session(engine) as writer:
+                begin_write(writer, immediate=True)
+                event.listen(engine, "before_cursor_execute", watch_write)
+                try:
+                    request = asyncio.create_task(
+                        client.delete(path, headers=auth_headers)
+                    )
+                    try:
+                        await asyncio.wait_for(delete_started_writing.wait(), timeout=5)
+                    finally:
+                        writer.rollback()
+                    response = await request
+                finally:
+                    event.remove(engine, "before_cursor_execute", watch_write)
+
+            assert response.status_code == 204, response.text
+            assert (await client.get(path, headers=auth_headers)).status_code == 404
 
 
 class TestGroupFilter:

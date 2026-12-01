@@ -23,6 +23,7 @@ const views = {
   cover_camera: "unknown",
   published: {
     profile: "orbit",
+    cover_view: "orbit-0",
     manifest_url: "/api/v1/models/1/previews/generation",
     views: [
       ...(["orbit-0", "orbit-1", "orbit-2", "orbit-3"] as const).map((id) => ({
@@ -242,6 +243,7 @@ test.describe("Model preview browsing", () => {
   test("opens a large preview gallery on a 2K display", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 2560, height: 1440 });
     const { card } = await library(page);
+    await card.locator("[data-model-preview]").hover();
     await card.getByRole("button", { name: "Model views", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Model views" });
     const frame = await dialog.locator("[data-model-preview]").boundingBox();
@@ -254,6 +256,7 @@ test.describe("Model preview browsing", () => {
   test("keeps the enlarged gallery usable on a narrow screen", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { card } = await library(page, planar);
+    await card.locator("[data-model-preview]").hover();
     await card.getByRole("button", { name: "Model views", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Model views" });
     const bounds = await dialog.boundingBox();
@@ -270,12 +273,13 @@ test.describe("Model preview browsing", () => {
 
   test("cycles the card through the cover in both directions", async ({ page }) => {
     const { card, next } = await library(page);
-    for (const id of ["orbit-1", "orbit-2", "orbit-3", "cover"]) {
+    await card.locator("[data-model-preview]").hover();
+    for (const id of ["orbit-1", "orbit-2", "orbit-3", "top", "bottom", "cover"]) {
       await next.click();
       await expect(card.locator("img")).toHaveAttribute("data-preview-view", id);
     }
     const previous = card.getByRole("button", { name: "Previous preview", exact: true });
-    for (const id of ["orbit-3", "orbit-2", "orbit-1", "cover"]) {
+    for (const id of ["bottom", "top", "orbit-3", "orbit-2", "orbit-1", "cover"]) {
       await previous.click();
       await expect(card.locator("img")).toHaveAttribute("data-preview-view", id);
     }
@@ -293,7 +297,7 @@ test.describe("Model preview browsing", () => {
         }),
       );
       await library(page);
-      await page.getByRole("button", { name: "Notifications", exact: true }).click();
+      await page.getByRole("button", { name: /^Notifications(?:, \d+ in progress)?$/ }).click();
       const counts = page.getByText(
         "1000 preview tasks · 250 done · 700 remaining · 40 skipped · 10 failed",
         { exact: true },
@@ -351,15 +355,11 @@ test.describe("Model preview browsing", () => {
     }
   }
 
-  test("lets the image show through dark card controls", async ({ page }) => {
+  test("lets the image show through the dark card navigation controls", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("printstash.theme", "dark"));
     const { card, next } = await library(page);
     await card.locator('[data-model-preview="Bracket 1"]').hover();
-    for (const control of [
-      next,
-      card.getByRole("button", { name: "Model views", exact: true }),
-      card.getByRole("link", { name: "Open full page", exact: true }),
-    ]) {
+    for (const control of [next, card.getByRole("link", { name: "Open full page", exact: true })]) {
       const alpha = await control.evaluate((element) => {
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = 1;
@@ -416,23 +416,28 @@ test.describe("Model preview browsing", () => {
 
     await card.locator("[data-model-preview]").hover();
 
-    await page.screenshot({ path: testInfo.outputPath("card-hover.png") });
-    const shadow = await card.evaluate((element) => {
-      const style = getComputedStyle(element);
-      const reference = document.createElement("span");
-      reference.style.color = "var(--border-strong)";
-      element.append(reference);
-      const neutral = getComputedStyle(reference).color;
-      reference.remove();
-      return {
-        radius: style.borderRadius,
-        overflow: getComputedStyle(element.closest(".library-virtual-row")!).overflowX,
-        neutral: style.borderTopColor === neutral,
-        shadow: style.boxShadow,
-      };
+    const readShadow = () =>
+      card.evaluate((element) => {
+        const style = getComputedStyle(element);
+        const reference = document.createElement("span");
+        reference.style.color = "var(--border-strong)";
+        element.append(reference);
+        const neutral = getComputedStyle(reference).color;
+        reference.remove();
+        return {
+          radius: style.borderRadius,
+          overflow: getComputedStyle(element.closest(".library-virtual-row")!).overflowX,
+          neutral: style.borderTopColor === neutral,
+          shadow: style.boxShadow,
+        };
+      });
+    await expect.poll(readShadow).toMatchObject({
+      radius: "6px",
+      neutral: true,
+      overflow: "visible",
+      shadow: expect.stringContaining("0px 8px 20px -10px"),
     });
-    expect(shadow).toMatchObject({ radius: "6px", neutral: true, overflow: "visible" });
-    expect(shadow.shadow).toContain("0px 8px 20px -10px");
+    await page.screenshot({ path: testInfo.outputPath("card-hover.png") });
   });
 
   test("persists a hidden card preview label across reload", async ({ page }) => {
@@ -460,7 +465,7 @@ test.describe("Model preview browsing", () => {
 
     await card.hover();
 
-    expect(await next.boundingBox()).toMatchObject({ width: 24, height: 32 });
+    expect(await next.boundingBox()).toMatchObject({ width: 24, height: 40 });
   });
 
   test("browses views with arrows inside the gallery", async ({ page }) => {
@@ -473,7 +478,7 @@ test.describe("Model preview browsing", () => {
 
     await expect(dialog.locator("img[data-preview-view]")).toHaveAttribute(
       "data-preview-view",
-      "orbit-0",
+      "orbit-1",
     );
   });
 
@@ -487,13 +492,14 @@ test.describe("Model preview browsing", () => {
 
     await expect(dialog.locator("img[data-preview-view]")).toHaveAttribute(
       "data-preview-view",
-      "orbit-0",
+      "orbit-1",
     );
-    await expect(dialog.getByRole("button", { pressed: true })).toHaveAccessibleName(/Front left/);
+    await expect(dialog.getByRole("button", { pressed: true })).toHaveAccessibleName("Front right");
   });
 
   test("fills the dialog width with the gallery stage", async ({ page }) => {
     const { card } = await library(page);
+    await card.locator("[data-model-preview]").hover();
     await card.getByRole("button", { name: "Model views", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Model views" });
     const stage = await dialog.locator("[data-model-preview]").boundingBox();
@@ -528,20 +534,16 @@ test.describe("Model preview browsing", () => {
     ).toBeLessThan(1);
   });
 
-  test("keeps the view count discoverable before hover", async ({ page }) => {
+  test("reveals the gallery view count on keyboard focus", async ({ page }) => {
     const { card } = await library(page);
-    await page.mouse.move(0, 0);
     const gallery = card.getByRole("button", { name: "Model views", exact: true });
-    await expect(gallery).toHaveText("6 views");
-    const opacity = await gallery.evaluate((element) => {
-      let opacity = 1;
-      for (let current: Element | null = element; current; current = current.parentElement) {
-        opacity *= Number(getComputedStyle(current).opacity);
-      }
-      return opacity;
-    });
-    expect(opacity).toBe(1);
-    await expect(card.locator("[data-preview-navigation]")).toHaveCSS("opacity", "0");
+    const overlay = gallery.locator("..");
+    await expect(overlay).toHaveCSS("opacity", "0");
+    await gallery.focus();
+    await expect(gallery).toBeFocused();
+    await expect(overlay).toHaveCSS("opacity", "1");
+    await expect(gallery).toHaveAttribute("title", "6 views");
+    await expect(gallery).toHaveText("Front left · Cover1/6");
   });
 
   test("keeps the gallery control clear of the view status on narrow cards", async ({ page }) => {
@@ -570,18 +572,21 @@ test.describe("Model preview browsing", () => {
     await next.focus();
     await expect(card.locator("[data-preview-navigation]")).toHaveCSS("opacity", "1");
     await next.press("Enter");
-    await expect(card.locator("img")).toHaveAttribute("data-preview-view", "orbit-0");
+    await expect(card.locator("img")).toHaveAttribute("data-preview-view", "orbit-1");
   });
 
-  test("keeps the preview image above the gallery toolbar", async ({ page }) => {
+  test("keeps the gallery control inside the preview frame", async ({ page }) => {
     const { card } = await library(page);
-    const image = await card.locator("img").boundingBox();
+    const frame = await card.locator("[data-model-preview]").boundingBox();
     const gallery = await card
       .getByRole("button", { name: "Model views", exact: true })
       .boundingBox();
-    expect(image).not.toBeNull();
+    expect(frame).not.toBeNull();
     expect(gallery).not.toBeNull();
-    expect(image!.y + image!.height).toBeLessThanOrEqual(gallery!.y);
+    expect(gallery!.x).toBeGreaterThanOrEqual(frame!.x);
+    expect(gallery!.y).toBeGreaterThanOrEqual(frame!.y);
+    expect(gallery!.x + gallery!.width).toBeLessThanOrEqual(frame!.x + frame!.width);
+    expect(gallery!.y + gallery!.height).toBeLessThanOrEqual(frame!.y + frame!.height);
   });
 
   test("reveals preview controls immediately with reduced motion", async ({ page }) => {
@@ -594,6 +599,7 @@ test.describe("Model preview browsing", () => {
   test("retains the gallery through its shared modal exit", async ({ page }) => {
     await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
     const { card } = await library(page);
+    await card.locator("[data-model-preview]").hover();
     await card.getByRole("button", { name: "Model views", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Model views" });
     await expect(dialog).toHaveAttribute("data-state", "open");
@@ -620,7 +626,7 @@ test.describe("Model preview browsing", () => {
     await card.hover({ position: { x: 120, y: 30 } });
     await expect.poll(() => secondaries(transferred).length).toBe(2);
     expect(secondaries(transferred)).toEqual(
-      expect.arrayContaining([published.views[1].url, published.views[3].url]),
+      expect.arrayContaining([published.views[1].url, published.views[5].url]),
     );
     await expect(card.locator("img")).toHaveAttribute("data-preview-view", "cover");
   });
@@ -719,7 +725,7 @@ test.describe("Model preview browsing", () => {
     const retry = card.getByRole("button", { name: "Retry preview" });
     await expect(retry).toBeVisible();
     // A compact icon over the image, not a text button.
-    expect(await retry.boundingBox()).toMatchObject({ width: 32, height: 32 });
+    expect(await retry.boundingBox()).toMatchObject({ width: 32, height: 36 });
 
     await retry.click();
 
@@ -749,6 +755,7 @@ test.describe("Model preview browsing", () => {
 
   test("keeps controls separate from card activation", async ({ page }) => {
     const { card, next } = await library(page);
+    await card.locator("[data-model-preview]").hover();
     await next.click();
     await expect(card.locator("img")).toHaveAttribute("data-preview-view", "orbit-1");
     await expect(page).toHaveURL((url) => url.pathname === "/");
@@ -777,6 +784,7 @@ test.describe("Model preview browsing", () => {
 
   test("exposes named Top/Bottom views in the gallery", async ({ page }) => {
     const { card } = await library(page);
+    await card.locator("[data-model-preview]").hover();
     await card.getByRole("button", { name: "Model views", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Model views" });
     await dialog.getByRole("button", { name: "Bottom", exact: true }).click();
@@ -787,19 +795,26 @@ test.describe("Model preview browsing", () => {
     await expect(dialog.getByRole("button", { name: "Top", exact: true })).toBeVisible();
   });
 
-  test("keeps the generated front view selectable in the gallery", async ({ page }) => {
+  test("keeps the generated front-left cover selectable in the gallery", async ({ page }) => {
     const { card } = await library(page);
+    await card.locator("[data-model-preview]").hover();
     await card.getByRole("button", { name: "Model views", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Model views" });
-    await dialog.getByRole("button", { name: "Oblique 1", exact: true }).click();
+    await dialog.getByRole("button", { name: "Front right", exact: true }).click();
     await expect(dialog.locator("img[data-preview-view]")).toHaveAttribute(
       "data-preview-view",
-      "orbit-0",
+      "orbit-1",
+    );
+    await dialog.getByRole("button", { name: "Front left · Cover", exact: true }).click();
+    await expect(dialog.locator("img[data-preview-view]")).toHaveAttribute(
+      "data-preview-view",
+      "cover",
     );
   });
 
   test("keeps planar views in a named gallery", async ({ page }) => {
     const { card } = await library(page, planar);
+    await card.locator("[data-model-preview]").hover();
     await card.getByRole("button", { name: "Model views", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Model views" });
     await dialog.getByRole("button", { name: "Reverse face", exact: true }).click();

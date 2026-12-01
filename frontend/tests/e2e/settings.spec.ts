@@ -667,7 +667,7 @@ test.describe("settings route", () => {
     await quality.getByRole("radio", { name: "High detail · 2×" }).click();
     await quality.getByRole("radio", { name: "Performance · 1×" }).click();
 
-    const notifications = page.getByRole("region", { name: /^Notifications/ });
+    const notifications = page.getByRole("region", { name: /^Messages/ });
     const message = notifications.getByText("Preview settings saved for this browser.", {
       exact: true,
     });

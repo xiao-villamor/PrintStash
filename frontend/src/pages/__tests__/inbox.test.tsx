@@ -31,6 +31,7 @@ import { clearLogin } from "@/lib/auth-store";
 import { inboxKeys } from "@/lib/queries/inbox";
 import { I18nProvider } from "@/lib/i18n";
 import InboxPage, { type InboxPageDeps } from "@/pages/inbox";
+import { inboxCanImport, inboxFiles, inboxProviderLabel } from "@/pages/inbox-summary";
 
 const listPendingImports = vi.fn<InboxPageDeps["listPendingImports"]>();
 const retryPendingImport = vi.fn<InboxPageDeps["retryPendingImport"]>();
@@ -65,6 +66,47 @@ const pendingImport: InboxItem = {
   completed_at: null,
   completion: null,
 };
+
+describe("capture summaries", () => {
+  it("uses the capture provider when the page came through a different host", () => {
+    expect(
+      inboxProviderLabel({
+        ...pendingImport,
+        source_hostname: "cdn.example.test",
+        manifest: {
+          schema_version: 2,
+          kind: "model_files",
+          source: {
+            provider: "MakerWorld",
+            canonical_url: "https://makerworld.com/en/models/1",
+            source_item_id: "1",
+            source_revision: null,
+            adapter_version: "1",
+            tags: [],
+            fields: {},
+          },
+          files: [],
+          selected_ids: [],
+        },
+      }),
+    ).toBe("MakerWorld");
+  });
+
+  it("lists collection members but requires opening the capture before importing", () => {
+    const collection: InboxItem = {
+      ...pendingImport,
+      manifest: {
+        kind: "collection",
+        members: [{ id: "model-1", title: "Calibration cube", page_url: "https://example.test/1" }],
+      },
+    };
+
+    expect(inboxFiles(collection)).toEqual([
+      { id: "model-1", name: "Calibration cube", size: null, file_type: "" },
+    ]);
+    expect(inboxCanImport(collection)).toBe(false);
+  });
+});
 
 describe("InboxPage", () => {
   afterEach(() => {

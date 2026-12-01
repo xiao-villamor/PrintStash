@@ -47,8 +47,6 @@ test.describe("Collection header preview", () => {
     await expect(name).toHaveCSS("box-shadow", "none");
     await expect(page.getByRole("dialog", { name: "New collection" })).toHaveCount(0);
     const submit = cards.getByRole("button", { name: "Create collection" });
-    await expect(submit).toBeDisabled();
-
     let writes = 0;
     page.on("request", (request) => {
       if (
@@ -58,10 +56,11 @@ test.describe("Collection header preview", () => {
         writes++;
       }
     });
+    await submit.click();
+    await expect(cards.getByRole("alert")).toHaveText("Enter a collection name.");
     await name.fill("A".repeat(101));
     await expect(cards.getByRole("alert")).toHaveText("Use 100 characters or fewer.");
     await expect(name).toHaveAttribute("aria-invalid", "true");
-    await expect(submit).toBeDisabled();
     await name.press("Enter");
     await expect(name).toBeVisible();
     expect(writes).toBe(0);
@@ -203,28 +202,27 @@ test.describe("Collection header preview", () => {
     await expect(page.getByRole("button", { name: "Remove tag outdoor" })).toBeVisible();
   });
 
-  test("keeps the empty description aligned with collection information", async ({ page }) => {
+  test("keeps the empty description inline with collection information", async ({ page }) => {
     await page.goto("/?c=maraio");
     const header = page.locator(".library-collection-header");
-    const description = header.getByRole("button", {
-      name: "Add a description for this collection",
+    const meta = header.locator(".library-collection-meta");
+    const description = meta.getByRole("button", {
+      name: "Add a description",
       exact: true,
     });
     await expect(description).toBeVisible();
     await expect(description.locator("svg")).toHaveCount(0);
-    await expect(description).toHaveCSS("font-size", "13px");
+    await expect(description).toHaveCSS("font-size", "12px");
     const bounds = await description.boundingBox();
-    const meta = await header.locator(".library-collection-meta").boundingBox();
+    const metaBounds = await meta.boundingBox();
     expect(bounds!.height).toBeLessThan(20);
-    expect(Math.abs(bounds!.x - meta!.x)).toBeLessThan(1);
-    expect(meta!.y - bounds!.y - bounds!.height).toBeCloseTo(8, 0);
+    expect(bounds!.y).toBeGreaterThanOrEqual(metaBounds!.y);
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(metaBounds!.y + metaBounds!.height);
   });
 
   test("persists collection description through the preview API", async ({ page }) => {
     await page.goto("/?c=maraio");
-    await page
-      .getByRole("button", { name: "Add a description for this collection", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Add a description", exact: true }).click();
     const description =
       "Base in PETG for UV resistance. Legs are fine in PLA. Use a brim on the large pieces.";
     const input = page.getByRole("textbox", { name: "Description", exact: true });

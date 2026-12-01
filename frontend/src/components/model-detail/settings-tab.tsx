@@ -250,7 +250,7 @@ export function SettingsTab({
       },
     ],
   };
-  if (emptyAction) {
+  if (emptyAction && !sourceProject) {
     return (
       <section className="space-y-2">
         <h2 className="text-base font-semibold">{uiText("Print settings")}</h2>

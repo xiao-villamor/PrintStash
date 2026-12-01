@@ -35,7 +35,7 @@ test.describe("Continuous workbench motion", () => {
         const result = animate.apply(this, args);
         if (
           this.matches(
-            ".settings-main,.model-detail-tab-body,.upload-mode-content,.workbench-main-content,.library-content-reveal",
+            ".settings-main,.model-detail-tab-body,.upload-source-region,.workbench-main-content,.library-content-reveal",
           ) &&
           result.effect instanceof KeyframeEffect
         ) {
@@ -132,18 +132,17 @@ test.describe("Continuous workbench motion", () => {
     await page.goto("/models/1");
     await page.getByRole("tab", { name: /Files/ }).click();
     await expectStationaryReveal(page, "model-detail-tab-body");
-    await page.getByRole("tab", { name: /History/ }).click();
+    await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
     await expectStationaryReveal(page, "model-detail-tab-body");
   });
 
   test("Upload mode switches reveal without zooming", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("button", { name: "Upload", exact: true }).click();
-    await page.getByRole("tab", { name: "From URL", exact: true }).click();
-    await expect(
-      page.getByPlaceholder("Model page, collection, or direct .stl/.zip link"),
-    ).toBeVisible();
-    await expectStationaryReveal(page, "upload-mode-content");
+    const dialog = page.getByRole("dialog", { name: "Upload model" });
+    await dialog.getByRole("tab", { name: "Bulk", exact: true }).click();
+    await expect(dialog.getByRole("tabpanel", { name: "Bulk", exact: true })).toBeVisible();
+    await expectStationaryReveal(page, "upload-source-region");
   });
 
   test("Favorites filters Library without replaying the entire main destination", async ({

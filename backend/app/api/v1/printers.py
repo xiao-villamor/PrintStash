@@ -27,6 +27,8 @@ from printstash_core.printers import (
 from printstash_core.printers.contracts import ProjectPrintClient
 from sqlmodel import Session, select
 
+from app.api.command_actor import CommandActor, command_session, require_command_user
+from app.api.command_execution import run_command
 from app.api.edit_preconditions import edit_precondition
 from app.bootstrap.dependencies import get_hub, get_hub_from_ws
 from app.core.http import get_or_404
@@ -50,6 +52,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session
+from app.db.transactions import begin_write
 from app.modules.identity import printer_rbac, rbac, ws_tickets
 from app.modules.identity.auth import get_user_by_id, verify_access_token
 from app.modules.media.sliced_gcode import is_sliced_filename
@@ -763,6 +766,18 @@ async def update_printer(
     return receipt
 
 
+def _record_printer_deletion(actor: CommandActor, printer_id: int) -> None:
+    with command_session(actor) as (session, current_user):
+        begin_write(session, immediate=True)
+        printer_rbac.require_printer_role(
+            session, current_user, printer_id, PrinterRole.ADMIN
+        )
+        printer = get_or_404(session, Printer, printer_id, "printer_not_found")
+        printer.deleted_at = utcnow()
+        session.add(printer)
+        session.commit()
+
+
 @router.delete(
     "/{printer_id}",
     status_code=204,
@@ -771,17 +786,10 @@ async def update_printer(
 )
 async def delete_printer(
     printer_id: int,
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
+    actor: CommandActor = Depends(require_command_user),
     hub: PrinterHub = Depends(get_hub),
 ) -> Response:
-    printer_rbac.require_printer_role(
-        session, current_user, printer_id, PrinterRole.ADMIN
-    )
-    p = get_or_404(session, Printer, printer_id, "printer_not_found")
-    p.deleted_at = utcnow()
-    session.add(p)
-    session.commit()
+    await run_command(_record_printer_deletion, actor, printer_id)
     await hub.remove_printer(printer_id)
     return Response(status_code=204)
 
