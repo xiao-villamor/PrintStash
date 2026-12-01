@@ -13,8 +13,10 @@ import pytest
 
 from app.bootstrap.mcp import MCPSettings, build_remote_mcp
 from app.core.config import _overlay
+from app.core.url_safety import PinnedTarget
 from app.db.models import JobKind, StorageConnectionPurpose
 from app.main import app
+from app.modules.identity import mcp_oauth
 from app.modules.identity.auth import create_access_token
 from app.modules.identity.mcp_oauth import PrintStashOAuth
 from tests.factories import (
@@ -378,8 +380,14 @@ class TestRemoteMcp:
         result = await api.get("/api/v1/config/mcp")
         assert result.status_code == 401
 
-    async def test_local_password_sign_in_completes_standard_oauth(self, remote, api):
-        redirect_uri = "http://127.0.0.1:8123/callback"
+    @pytest.mark.parametrize("registration", ["dynamic", "metadata"])
+    async def test_local_password_sign_in_completes_standard_oauth(
+        self, remote, api, monkeypatch, registration
+    ):
+        uses_metadata = registration == "metadata"
+        loopback = "localhost" if uses_metadata else "127.0.0.1"
+        redirect_uri = f"http://{loopback}:8123/callback"
+        scopes = "printstash:read printstash:edit"
         verifier = "A" * 64
         challenge = (
             base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
@@ -389,30 +397,58 @@ class TestRemoteMcp:
         async with remote() as client:
             metadata = await client.get("/.well-known/oauth-authorization-server")
             assert metadata.json()["client_id_metadata_document_supported"] is True
-            created = await client.post(
-                "/register",
-                json={
-                    "redirect_uris": [redirect_uri],
+            if uses_metadata:
+                client_id = "https://client.example.test/client-metadata.json"
+                document = {
+                    "client_id": client_id,
+                    "redirect_uris": ["http://localhost/callback"],
                     "client_name": "OAuth fixture",
                     "token_endpoint_auth_method": "none",
-                    "scope": "printstash:read printstash:edit",
-                },
-            )
-            assert created.status_code == 201, created.text
-            client_id = created.json()["client_id"]
-            pending = await client.get(
-                "/authorize",
-                params={
-                    "client_id": client_id,
-                    "response_type": "code",
-                    "redirect_uri": redirect_uri,
-                    "resource": RESOURCE,
-                    "scope": "printstash:read printstash:edit",
-                    "state": "oauth-test-state",
-                    "code_challenge": challenge,
-                    "code_challenge_method": "S256",
-                },
-            )
+                }
+                transport = httpx.MockTransport(
+                    lambda _: httpx.Response(200, json=document)
+                )
+                monkeypatch.setattr(
+                    mcp_oauth,
+                    "resolve_public_target",
+                    lambda url: PinnedTarget(
+                        url, "client.example.test", 443, "192.0.2.1"
+                    ),
+                )
+                monkeypatch.setattr(mcp_oauth, "pinned_transport", lambda _: transport)
+            else:
+                created = await client.post(
+                    "/register",
+                    json={
+                        "redirect_uris": [redirect_uri],
+                        "client_name": "OAuth fixture",
+                        "token_endpoint_auth_method": "none",
+                        "scope": scopes,
+                    },
+                )
+                assert created.status_code == 201, created.text
+                client_id = created.json()["client_id"]
+            authorization = {
+                "client_id": client_id,
+                "response_type": "code",
+                "redirect_uri": redirect_uri,
+                "resource": RESOURCE,
+                "scope": scopes,
+                "state": "oauth-test-state",
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+            }
+            if uses_metadata:
+                wrong_callback = await client.get(
+                    "/authorize",
+                    params={
+                        **authorization,
+                        "redirect_uri": f"http://{loopback}:8123/other",
+                    },
+                )
+                assert wrong_callback.status_code == 400
+                assert "location" not in wrong_callback.headers
+            pending = await client.get("/authorize", params=authorization)
             assert pending.status_code == 302, pending.text
             consent_url = pending.headers["location"]
             sign_in = await client.get(consent_url)
@@ -452,6 +488,12 @@ class TestRemoteMcp:
                 "redirect_uri": redirect_uri,
                 "resource": RESOURCE,
             }
+            if uses_metadata:
+                other_port = await client.post(
+                    "/token",
+                    data={**data, "redirect_uri": f"http://{loopback}:8124/callback"},
+                )
+                assert other_port.status_code == 400
             exchanged = await client.post("/token", data=data)
             assert exchanged.status_code == 200, exchanged.text
             tokens = exchanged.json()

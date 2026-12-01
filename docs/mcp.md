@@ -11,16 +11,22 @@ if the connection is disabled.
 Sign in to PrintStash and open **Settings → Users &
 Access → MCP connection**. Copy the MCP URL for your vault.
 
-- **Claude:** Select **Add to Claude**. Claude opens its custom connector form
-  with the name and URL filled in. Confirm the connector and sign in when asked.
+- **Claude web:** Select **Add to Claude**. Check the prefilled name and
+  URL, then choose **Continue**. Keep the detected authentication settings and
+  add the connector. Select **Connect** in Claude to sign in and approve access in
+  PrintStash. The first dialog may ask you to confirm that you trust this link.
+  Claude web connects from Anthropic's cloud and requires a publicly reachable
+  HTTPS endpoint on port 443.
 - **ChatGPT:** Open **Plugins**, select **+**, then **Add custom MCP server**.
   Paste the MCP URL and choose OAuth authentication. Follow the
   [OpenAI setup guide](https://developers.openai.com/api/docs/guides/custom-mcp-server)
   if your workspace requires developer mode.
-- **Claude Code:** Register the HTTP URL, then open `/mcp` to sign in.
+- **Claude Code:** Register the HTTP URL and sign in from your terminal. You
+  can also authenticate through `/mcp` in an interactive Claude Code session.
 
   ```sh
   claude mcp add --transport http --scope user printstash https://your-vault.example/mcp
+  claude mcp login printstash
   ```
 
 - **Codex:** Register the HTTP URL. Run the login command if Codex prompts

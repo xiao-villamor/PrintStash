@@ -22,7 +22,7 @@ from mcp.server.auth.provider import (
     construct_redirect_uri,
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
-from pydantic import BaseModel, ValidationError
+from pydantic import AnyUrl, BaseModel, ValidationError
 from sqlalchemy import delete
 from sqlmodel import Session
 from starlette.concurrency import run_in_threadpool
@@ -135,6 +135,27 @@ def _redirect_is_valid(uri: str) -> bool:
         return False
 
 
+class MetadataClient(OAuthClientInformationFull):
+    def validate_redirect_uri(self, redirect_uri: AnyUrl | None) -> AnyUrl:
+        # Native clients publish a portless loopback URI because their callback
+        # listener selects an available port at sign-in time.
+        if (
+            redirect_uri is not None
+            and self.application_type in (None, "native")
+            and redirect_uri.scheme == "http"
+            and _redirect_is_valid(str(redirect_uri))
+        ):
+            target = urlsplit(str(redirect_uri))
+            if target.port is not None:
+                portless = target._replace(netloc=target.netloc.rsplit(":", 1)[0])
+                if any(
+                    urlsplit(str(registered)) == portless
+                    for registered in self.redirect_uris or []
+                ):
+                    return redirect_uri
+        return super().validate_redirect_uri(redirect_uri)
+
+
 class PrintStashOAuth:
     def __init__(self, resource: str) -> None:
         self.resource = resource
@@ -169,7 +190,7 @@ class PrintStashOAuth:
                         payload_bytes.extend(chunk)
                         if len(payload_bytes) > 16_384:
                             return None
-            client = OAuthClientInformationFull.model_validate_json(payload_bytes)
+            client = MetadataClient.model_validate_json(payload_bytes)
         except httpx.HTTPError, UnsafeUrlError, ValidationError:
             return None
         if (
@@ -181,7 +202,12 @@ class PrintStashOAuth:
             or any(not _redirect_is_valid(str(uri)) for uri in client.redirect_uris)
         ):
             return None
-        return client
+        # Published client documents may leave scope negotiation to the server.
+        return (
+            client.model_copy(update={"scope": " ".join(SCOPES)})
+            if client.scope is None
+            else client
+        )
 
     async def register_client(self, client: OAuthClientInformationFull) -> None:
         if (

@@ -6,7 +6,7 @@
 
 - Start common MCP workflows with prompts for library organization, part search, design reuse, multipart projects, remote libraries, and upgrades.
 
-- Connect assistants to PrintStash over HTTPS with OAuth. Copy the MCP URL or open the prefilled Claude connector from Users & Access.
+- Connect assistants to PrintStash over HTTPS with OAuth. Users & Access has a prefilled web connector for Claude and setup commands for Claude Code and Codex on private networks.
 
 - Grant a user access to all collections at once, or choose whether an individual collection grant includes sub-collections.
 
