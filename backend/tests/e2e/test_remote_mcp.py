@@ -3,15 +3,23 @@
 import struct
 import time
 from contextlib import asynccontextmanager
+from uuid import uuid4
 
 import httpx
 import pytest
 
 from app.bootstrap.mcp import MCPSettings, build_remote_mcp
 from app.core.config import _overlay
+from app.db.models import JobKind
 from app.main import app
 from app.modules.identity.auth import create_access_token
-from tests.factories import build_collection, build_model, build_user
+from tests.factories import (
+    build_collection,
+    build_job,
+    build_model,
+    build_similarity_run,
+    build_user,
+)
 
 RESOURCE = "https://vault.example.test/mcp"
 ISSUER = "https://identity.example.test"
@@ -174,7 +182,7 @@ class TestRemoteMcp:
         assert result.json()["result"]["isError"]
         assert "Sign in to PrintStash" in result.json()["result"]["content"][0]["text"]
 
-    async def test_oauth_edit_persists_and_rejects_stale_etag(self, remote, e2e_db):
+    async def test_oauth_edit_uses_conditional_version(self, remote, e2e_db):
         model = build_model(e2e_db, "Router mount")
         arguments = {"model_id": model.id}
         found = await call(
@@ -212,7 +220,7 @@ class TestRemoteMcp:
             == "Workshop prototype"
         )
 
-    async def test_batch_preview_survives_new_session_and_is_bound_to_edits(
+    async def test_batch_previews_can_be_confirmed_across_requests(
         self, remote, e2e_db
     ):
         model = build_model(e2e_db, "Router mount")
@@ -322,6 +330,34 @@ class TestRemoteMcp:
             files={"file": ("bracket.stl", b"fixture")},
         )
         assert rejected.status_code == 401
+
+    async def test_upload_scope_cannot_read_another_accounts_job(self, remote, e2e_db):
+        owner = build_user(e2e_db, "other-upload-owner")
+        job = build_job(
+            e2e_db, kind=JobKind.INGESTION_UPLOAD, owner=owner, id=uuid4().hex
+        )
+        result = await call(
+            remote,
+            "tools/call",
+            {"name": "get_upload_status", "arguments": {"job_id": job.id}},
+            bearer="valid",
+        )
+        assert result.json()["result"]["isError"]
+        assert "404" in result.json()["result"]["content"][0]["text"]
+
+    async def test_read_scope_cannot_read_another_accounts_similarity_run(
+        self, remote, e2e_db
+    ):
+        owner = build_user(e2e_db, "other-similarity-owner")
+        run = build_similarity_run(e2e_db, owner)
+        result = await call(
+            remote,
+            "tools/call",
+            {"name": "get_similarity_status", "arguments": {"run_id": run.id}},
+            bearer="read-only",
+        )
+        assert result.json()["result"]["isError"]
+        assert "404" in result.json()["result"]["content"][0]["text"]
 
     async def test_config_reports_remote_endpoint_to_signed_in_member(
         self, remote, api, e2e_db

@@ -109,6 +109,12 @@ def _scoped_key_payload(request: Request, credential: str) -> dict:
         return payload
 
 
+def is_library_credential(payload: dict | None) -> bool:
+    return payload is not None and (
+        "scoped_api_key_id" in payload or payload.get("delegated_mcp") is True
+    )
+
+
 def get_token_payload(
     request: Request,
     token: str | None = Depends(oauth2_scheme),
@@ -127,6 +133,7 @@ def get_token_payload(
             "sub": str(delegated.user_id),
             "auth_version": delegated.auth_version,
             "exp": delegated.expires_at,
+            "delegated_mcp": True,
             "scope": "read" if operation == ApiKeyOperation.READ else "write",
         }
     if token is not None and token.startswith(SCOPED_API_KEY_PREFIX):

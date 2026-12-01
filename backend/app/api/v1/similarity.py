@@ -13,6 +13,7 @@ from app.core.security import (
     ApiKeyOperation,
     allow_scoped_api_key,
     get_token_payload,
+    is_library_credential,
     require_auth,
     require_superuser,
     require_user,
@@ -97,11 +98,7 @@ def read_run(
     payload: dict | None = Depends(get_token_payload),
 ):
     run = runs.require(session, actor, run_id)
-    if (
-        payload is not None
-        and "scoped_api_key_id" in payload
-        and run.actor_id != actor.id
-    ):
+    if is_library_credential(payload) and run.actor_id != actor.id:
         raise HTTPException(status_code=404, detail="similarity_run_not_found")
     return service.project_run(run)
 
