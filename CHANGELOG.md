@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Preserve the Library reading position after removing a favorite from the card menu.
+- Show saved 3MF project settings before the first sliced G-code revision is added.
 - Keep collection search and the collection cover picker working on older SQLite versions.
 - Keep archive review compact by separating optional Documents from omitted files and aligning file details beside long names.
 - Label the header breadcrumb Library, matching the collection sidebar, and show it once on Model and document detail pages.

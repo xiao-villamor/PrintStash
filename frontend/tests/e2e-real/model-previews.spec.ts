@@ -1,16 +1,24 @@
 /** Real ingestion publishes a complete, browsable view set without geometry transfer. */
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
+import type { Page } from "@playwright/test";
 import { test, expect } from "./helpers";
 import type { ModelRead } from "../../src/types";
+
+function previewMode(page: Page, name: string) {
+  return page
+    .getByRole("radiogroup", { name: "Multi-angle previews", exact: true })
+    .getByRole("radio", { name, exact: true });
+}
 
 test.describe("Generated Model views", () => {
   test("browses every generated flat-model view from its card", async ({ page }, testInfo) => {
     test.setTimeout(240_000);
     await page.goto("/settings?section=previews");
-    const mode = page.getByRole("combobox", { name: "Multi-angle previews", exact: true });
+    const mode = previewMode(page, "Angle views");
     await expect(mode).toBeEnabled();
-    await mode.selectOption("oblique");
+    await mode.click();
+    await expect(mode).toBeChecked();
     await expect(mode).toBeEnabled();
     await page.setViewportSize({ width: 2560, height: 1440 });
     const name = `e2e-flat-tray-${Date.now()}`;
@@ -60,7 +68,8 @@ test.describe("Generated Model views", () => {
         has: page.locator(`[data-model-preview="${name}"]`),
       });
       await expect(card.locator("img")).toHaveAttribute("data-preview-view", "cover");
-      for (const id of ["orbit-1", "orbit-2", "orbit-3", "cover"]) {
+      await card.hover();
+      for (const id of ["orbit-0", "orbit-1", "orbit-2", "orbit-3", "cover"]) {
         await card.getByRole("button", { name: "Next preview", exact: true }).click();
         await expect(card.locator("img")).toHaveAttribute("data-preview-view", id);
       }
@@ -69,14 +78,14 @@ test.describe("Generated Model views", () => {
       await page.screenshot({ path: testInfo.outputPath("flat-card-2k.png") });
       await card.getByRole("button", { name: "Model views", exact: true }).click();
       const gallery = page.getByRole("dialog", { name: "Model views" });
-      await gallery.getByRole("button", { name: "Oblique 3", exact: true }).click();
+      await gallery.getByRole("button", { name: "Back right", exact: true }).click();
       await expect(gallery.locator("img[data-preview-view]")).toHaveAttribute(
         "data-preview-view",
         "orbit-2",
       );
       await page.screenshot({ path: testInfo.outputPath("flat-gallery-2k.png") });
       await page.setViewportSize({ width: 390, height: 844 });
-      await gallery.getByRole("button", { name: "Oblique 2", exact: true }).click();
+      await gallery.getByRole("button", { name: "Front right", exact: true }).click();
       await expect(gallery.locator("img[data-preview-view]")).toHaveAttribute(
         "data-preview-view",
         "orbit-1",
@@ -96,12 +105,13 @@ test.describe("Generated Model views", () => {
   }, testInfo) => {
     test.setTimeout(240_000);
     await page.goto("/settings?section=previews");
-    const toggle = page.getByRole("combobox", { name: "Multi-angle previews", exact: true });
-    await expect(toggle).toBeEnabled();
-    await toggle.selectOption("single");
-    await expect(toggle).toBeEnabled();
+    const single = previewMode(page, "One thumbnail");
+    const angles = previewMode(page, "Angle views");
+    const poles = previewMode(page, "Angle views + top and bottom");
+    await single.click();
+    await expect(single).toBeEnabled();
     await page.reload();
-    await expect(toggle).toHaveValue("single");
+    await expect(single).toBeChecked();
     const name = `e2e-multi-angle-${Date.now()}`;
     const backend = resolve("../backend");
     const mesh = execFileSync(
@@ -147,11 +157,11 @@ test.describe("Generated Model views", () => {
           { timeout: 60_000 },
         )
         .toEqual({ cover: true, previews: "disabled" });
-      await toggle.selectOption("oblique");
-      await expect(toggle).toHaveValue("oblique");
-      await expect(toggle).toBeEnabled();
+      await angles.click();
+      await expect(angles).toBeChecked();
+      await expect(angles).toBeEnabled();
       await page.reload();
-      await expect(toggle).toHaveValue("oblique");
+      await expect(angles).toBeChecked();
       await page.screenshot({ path: testInfo.outputPath("preview-settings.png"), fullPage: true });
       const activity = await page.request.get("/api/v1/admin/work/preview-activity");
       expect(activity.status()).toBe(200);
@@ -178,10 +188,11 @@ test.describe("Generated Model views", () => {
           : null;
       }
       await expect.poll(viewIds).toEqual(["orbit-0", "orbit-1", "orbit-2", "orbit-3"]);
-      await toggle.selectOption("oblique-poles");
-      await expect(toggle).toBeEnabled();
+      await poles.click();
+      await expect(poles).toBeChecked();
+      await expect(poles).toBeEnabled();
       await page.reload();
-      await expect(toggle).toHaveValue("oblique-poles");
+      await expect(poles).toBeChecked();
       await expect
         .poll(viewIds, { timeout: 180_000 })
         .toEqual(["orbit-0", "orbit-1", "orbit-2", "orbit-3", "top", "bottom"]);
@@ -192,14 +203,15 @@ test.describe("Generated Model views", () => {
         .locator("main article")
         .filter({ has: page.locator(`[data-model-preview="${name}"]`) });
       await expect(card.locator("img")).toHaveAttribute("data-preview-view", "cover");
-      await card.getByRole("button", { name: "Next preview", exact: true }).click();
-      await expect(card.locator("img")).toHaveAttribute("data-preview-view", "orbit-1");
-      await card.getByRole("button", { name: "Next preview", exact: true }).click();
-      await expect(card.locator("img")).toHaveAttribute("data-preview-view", "orbit-2");
-      await card.getByRole("button", { name: "Previous preview", exact: true }).click();
-      await expect(card.locator("img")).toHaveAttribute("data-preview-view", "orbit-1");
-      await card.getByRole("button", { name: "Previous preview", exact: true }).click();
-      await expect(card.locator("img")).toHaveAttribute("data-preview-view", "cover");
+      await card.hover();
+      for (const id of ["orbit-0", "orbit-1", "orbit-2"]) {
+        await card.getByRole("button", { name: "Next preview", exact: true }).click();
+        await expect(card.locator("img")).toHaveAttribute("data-preview-view", id);
+      }
+      for (const id of ["orbit-1", "orbit-0", "cover"]) {
+        await card.getByRole("button", { name: "Previous preview", exact: true }).click();
+        await expect(card.locator("img")).toHaveAttribute("data-preview-view", id);
+      }
       await card.getByRole("button", { name: "Model views", exact: true }).click();
       const gallery = page.getByRole("dialog", { name: "Model views" });
       await gallery.getByRole("button", { name: "Bottom", exact: true }).click();
@@ -213,12 +225,10 @@ test.describe("Generated Model views", () => {
       const settingsTab = await page.context().newPage();
       try {
         await settingsTab.goto("/settings?section=previews");
-        const choice = settingsTab.getByRole("combobox", {
-          name: "Multi-angle previews",
-          exact: true,
-        });
+        const choice = previewMode(settingsTab, "One thumbnail");
         await expect(choice).toBeEnabled();
-        await choice.selectOption("single");
+        await choice.click();
+        await expect(choice).toBeChecked();
         await expect(choice).toBeEnabled();
         await page.bringToFront();
         await expect(card.getByRole("button", { name: "Next preview", exact: true })).toHaveCount(

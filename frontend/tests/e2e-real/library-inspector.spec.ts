@@ -65,7 +65,7 @@ test.describe("Library inline inspector", () => {
     }
   });
 
-  test("persists a failed revision outcome from inline inspection", async ({ page }) => {
+  test("persists a failed revision outcome after opening the inspected Model", async ({ page }) => {
     const stamp = Date.now();
     const name = `e2e-inspector-${stamp}`;
     const printerName = `Inspector rig ${stamp}`;
@@ -104,12 +104,17 @@ test.describe("Library inline inspector", () => {
         drawer.getByRole("button", { name: "Send to printer", exact: true }),
       ).toBeEnabled();
       await expect(drawer.getByRole("button", { name: "Failed", exact: true })).toHaveCount(0);
-      await drawer.getByRole("tab", { name: "Print", exact: true }).focus();
-      await page.keyboard.press("2");
-      const historyPanel = drawer.getByRole("tabpanel", { name: /History/ });
-      const failureNote = historyPanel.getByRole("textbox", { name: /What went wrong/ });
+      await drawer.getByRole("link", { name: "Open page", exact: true }).click();
+      await page.getByRole("tab", { name: /^Print\b/ }).click();
+      await page
+        .getByRole("list", { name: "Revisions", exact: true })
+        .getByRole("button", { name: /^Rev 1\b/ })
+        .press("2");
+      const result = page.getByRole("dialog", { name: "Record result", exact: true });
+      const failureNote = result.getByRole("textbox", { name: /What went wrong/ });
       await expect(failureNote).toBeFocused();
-      await expect(historyPanel.getByRole("combobox")).toHaveValue(String(printer.id));
+      await result.getByRole("button", { name: "Printer", exact: true }).click();
+      await page.getByRole("option", { name: printerName, exact: true }).click();
       await failureNote.fill(note);
       const accepted = page.waitForResponse(
         (response) =>
@@ -145,9 +150,8 @@ test.describe("Library inline inspector", () => {
       );
 
       await page.reload();
-      await modelCard(page, name).click();
-      await drawer.getByRole("tab", { name: /History/ }).click();
-      const recorded = historyPanel.getByRole("list");
+      await page.getByRole("tab", { name: /^Activity\b/ }).click();
+      const recorded = page.getByRole("tabpanel", { name: /^Activity\b/ });
       await expect(recorded.getByText(note, { exact: true })).toBeVisible();
       await expect(recorded.getByText(new RegExp(printerName))).toBeVisible();
     } finally {

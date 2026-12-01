@@ -15,6 +15,7 @@ import {
   modelCard,
   openModelPage,
   uploadGcodeModel,
+  uploadModel,
 } from "./util";
 
 test.describe("model detail", () => {
@@ -94,7 +95,10 @@ test.describe("model detail", () => {
 
   test("warms a Model's detail while the pointer rests on its card", async ({ page }) => {
     const name = `e2e-open-intent-${Date.now()}`;
-    await uploadGcodeModel(page, name);
+    // G-code cards already read detail to render revisions.
+    await uploadModel(page, name, { mesh: true, gcode: false });
+    const reads: string[] = [];
+    page.on("request", (request) => reads.push(new URL(request.url()).pathname));
     await page.goto("/");
     const card = modelCard(page, name);
     await expect(card).toBeVisible();
@@ -102,9 +106,11 @@ test.describe("model detail", () => {
     const href = await card.getAttribute("href");
     const id = href?.match(/\/models\/(\d+)/)?.[1];
     if (!id) throw new Error("Missing Model card destination");
+    const detailApi = `/api/v1/models/${id}`;
+    expect(reads).not.toContain(detailApi);
 
     const warmed = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === `/api/v1/models/${id}`,
+      (response) => new URL(response.url()).pathname === detailApi,
     );
     await card.hover();
 

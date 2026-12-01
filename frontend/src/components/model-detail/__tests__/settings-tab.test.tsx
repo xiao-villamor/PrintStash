@@ -54,6 +54,21 @@ const geometryOnlyMetadata: MetadataRead = {
 };
 
 describe("SettingsTab", () => {
+  it("shows a source project before a sliced revision exists", () => {
+    render(
+      <SettingsTab
+        meta={null}
+        printSettingRows={[]}
+        preferences={DEFAULT_METADATA_PREFERENCES}
+        sourceProject={<h3>3MF project settings</h3>}
+        emptyAction={<button>View source files</button>}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "3MF project settings" })).toBeVisible();
+    expect(screen.queryByText("No sliced G-code revisions yet.")).not.toBeInTheDocument();
+  });
+
   it("explains why a geometry-only file has no slicer settings", () => {
     render(
       <SettingsTab

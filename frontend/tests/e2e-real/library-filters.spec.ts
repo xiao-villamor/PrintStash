@@ -46,8 +46,8 @@ test.describe("Library filter dropdowns", () => {
         .getByRole("button", { name: "Filters", exact: true })
         .filter({ visible: true })
         .click();
-      await filters.getByRole("button", { name: /^Printed/ }).click();
-      await filters.getByRole("checkbox", { name: "Not printed", exact: true }).click();
+      const printed = filters.getByRole("group", { name: "Printed", exact: true });
+      await printed.getByRole("button", { name: "Not printed", exact: true }).click();
       await expect(page).toHaveURL(/printed=no/);
       await page.keyboard.press("Escape");
       await expect(modelCard(page, name)).toBeVisible();
@@ -84,14 +84,8 @@ test.describe("Library filter dropdowns", () => {
         .getByRole("button", { name: "Filters", exact: true })
         .filter({ visible: true })
         .click();
-      await filters.getByRole("button", { name: /^Printed/ }).click();
-      await filters.getByRole("checkbox", { name: "Not printed", exact: true }).click();
-      await expect(page).not.toHaveURL(/printed=no/);
-      await page.keyboard.press("Escape");
-      await page
-        .getByRole("button", { name: "Filters", exact: true })
-        .filter({ visible: true })
-        .click();
+      await printed.getByRole("button", { name: "Any", exact: true }).click();
+      await expect(page).not.toHaveURL(/printed=/);
       await filters.getByRole("button", { name: "Print history", exact: true }).click();
       const history = filters;
       await history.getByLabel("Finished on or after", { exact: true }).fill("2000-01-01");

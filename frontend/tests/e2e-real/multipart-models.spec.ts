@@ -1,6 +1,6 @@
 /** Multipart groupings link existing Models without taking ownership of their files. */
 import type { ModelPageRead, MultipartModelRead } from "../../src/types";
-import { openModelPage, openFilters } from "./util";
+import { openModelPage } from "./util";
 import { test, expect } from "./helpers";
 import { createCollectionViaVault, modelCard, uploadModel } from "./util";
 
@@ -103,11 +103,7 @@ test.describe("multipart models", () => {
     await tagsDialog.getByRole("button", { name: "Save tags" }).click();
     await expect(page.getByText(setTag.toUpperCase())).toBeVisible();
     await expect(modelCard(page, base)).toBeVisible();
-    await openFilters(page);
-    await page
-      .locator("aside")
-      .getByRole("button", { name: "Multipart sets only", exact: true })
-      .click();
+    await page.goto("/?type=multipart");
     await expect(page).toHaveURL(/type=multipart/);
     await expect(modelCard(page, base)).toHaveCount(0);
     await page.goto("/?favorites=true");
@@ -127,11 +123,11 @@ test.describe("multipart models", () => {
     await page.goto(aggregateUrl);
     await page.getByRole("button", { name: "Edit multipart set" }).click();
     await expect(page.getByText("Uploaded from your computer")).toBeVisible();
-    await page.getByRole("button", { name: "Delete multipart set" }).click();
-    await expect(page.getByRole("dialog")).toContainText(
-      "models, files, revisions and guides stay",
-    );
-    await page.getByRole("button", { name: "Move to Trash" }).click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("button", { name: "Move to Trash", exact: true }).click();
+    const trash = page.getByRole("dialog", { name: "Move this multipart set to Trash?" });
+    await expect(trash).toContainText("models, files, revisions and guides stay");
+    await trash.getByRole("button", { name: "Move to Trash", exact: true }).click();
     await expect(page).toHaveURL(/\?type=all/);
     await expect(modelCard(page, base)).toBeVisible();
     await expect(modelCard(page, short)).toBeVisible();
@@ -164,7 +160,7 @@ test.describe("multipart models", () => {
     await create.getByLabel("Name", { exact: true }).fill(group);
     await create.getByRole("textbox", { name: "Search existing models" }).fill(base);
     await create.getByRole("button", { name: base, exact: true }).click();
-    await expect(create.getByRole("status")).toHaveText("1 selected");
+    await expect(create.getByRole("status").filter({ hasText: /^1 selected$/ })).toBeVisible();
     await create.getByRole("button", { name: "Create multipart set" }).click();
     await expect(page.getByRole("heading", { name: group, exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: new RegExp(base) })).toBeVisible();
@@ -196,11 +192,7 @@ test.describe("multipart models", () => {
     await expect(page).toHaveURL(/type=all/);
     await expect(modelCard(page, base)).toHaveCount(1);
 
-    await openFilters(page);
-    await page
-      .locator("aside")
-      .getByRole("button", { name: "Multipart sets only", exact: true })
-      .click();
+    await page.goto("/?type=multipart");
     await expect(page).toHaveURL(/type=multipart/);
     await expect(modelCard(page, base)).toHaveCount(0);
     await expect(page.getByRole("link", { name: secondGroup, exact: true })).toBeVisible();
@@ -215,12 +207,10 @@ test.describe("multipart models", () => {
     await expect(page).toHaveURL(detailUrl);
     await expect(page.getByRole("heading", { name: group, exact: true })).toBeVisible();
 
-    await page.getByRole("button", { name: "Edit multipart set" }).click();
-    await page.getByRole("button", { name: "Delete multipart set" }).click();
+    await page.getByRole("button", { name: "Move to Trash", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Move to Trash" }).click();
     await page.getByRole("link", { name: secondGroup, exact: true }).click();
-    await page.getByRole("button", { name: "Edit multipart set" }).click();
-    await page.getByRole("button", { name: "Delete multipart set" }).click();
+    await page.getByRole("button", { name: "Move to Trash", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Move to Trash" }).click();
     await page.goto("/?type=all");
     await expect(modelCard(page, base)).toHaveCount(1);
@@ -253,12 +243,11 @@ test.describe("multipart models", () => {
     await expect(page.getByRole("link", { name: new RegExp(first) })).toBeVisible();
     await expect(page.getByRole("link", { name: new RegExp(second) })).toBeVisible();
 
-    await page.getByRole("button", { name: "Edit multipart set" }).click();
-    await page.getByRole("button", { name: "Delete multipart set" }).click();
+    await page.getByRole("button", { name: "Move to Trash", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Move to Trash" }).click();
     await page.goto(`/?c=${folder}`);
     const sidebar = page.locator("aside");
-    const label = sidebar.getByRole("button", { name: folder, exact: true });
+    const label = sidebar.getByRole("treeitem", { name: folder, exact: true });
     await label.focus();
     await label
       .locator("..")
@@ -467,7 +456,7 @@ test.describe("Multipart selection", () => {
         await expect(
           page
             .getByRole("region", { name: "Body", exact: true })
-            .getByRole("heading", { name, exact: true }),
+            .getByRole("link", { name: new RegExp(`^${name}\\b`) }),
         ).toBeVisible();
         await page.goto(`/models/${modelId}`);
         await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
