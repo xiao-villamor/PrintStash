@@ -246,10 +246,11 @@ test.describe("mounted library source root recovery", () => {
       expect((await preview).status()).toBe(200);
       await expect(page.getByRole("button", { name: "Screenshot" })).toBeEnabled();
 
-      await page.getByRole("tab", { name: /Files/ }).click();
+      await page.getByRole("tab", { name: /^Files\b/ }).click();
+      const sourceFile = page.getByRole("article", { name: `${name}.stl`, exact: true });
       const [download] = await Promise.all([
         page.waitForEvent("download"),
-        page.getByTitle("Download").first().click(),
+        sourceFile.getByRole("button", { name: "Download", exact: true }).click(),
       ]);
       expect(download.suggestedFilename()).toBe(`${name}.stl`);
       const chunks: Buffer[] = [];

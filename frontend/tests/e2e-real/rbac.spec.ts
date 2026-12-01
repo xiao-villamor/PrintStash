@@ -58,8 +58,9 @@ async function createUser(page: import("@playwright/test").Page, username: strin
   await page.getByRole("button", { name: "Create user", exact: true }).click();
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Initial password").fill(USER_PW);
+  await page.getByLabel("Confirm password", { exact: true }).fill(USER_PW);
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page.getByRole("paragraph").filter({ hasText: username })).toBeVisible();
+  await expect(page.getByRole("group", { name: `User: ${username}`, exact: true })).toBeVisible();
 }
 
 // End-to-end RBAC: an admin creates two collections, a regular user, and grants
@@ -78,13 +79,7 @@ test.describe("role-based access", () => {
     }
 
     // ── Admin: create a regular user ────────────────────────────────────────────
-    await page.goto("/settings");
-    await page.getByRole("button", { name: "Users & Access" }).click();
-    await page.getByRole("button", { name: "Create user", exact: true }).click();
-    await page.getByLabel("Username").fill(username);
-    await page.getByLabel("Initial password").fill(USER_PW);
-    await page.getByRole("button", { name: "Create", exact: true }).click();
-    await expect(page.getByRole("paragraph").filter({ hasText: username })).toBeVisible();
+    await createUser(page, username);
 
     // ── Admin: grant the user "view" on the granted collection only ─────────────
     await grant(page, granted, username, "View");
