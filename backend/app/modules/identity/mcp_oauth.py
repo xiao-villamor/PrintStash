@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import html
 import ipaddress
 import json
 import re
@@ -12,10 +11,6 @@ import time
 from urllib.parse import urlsplit
 
 import httpx
-from mcp.server.auth.middleware.client_auth import (
-    AuthenticationError,
-    ClientAuthenticator,
-)
 from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
@@ -31,10 +26,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import delete
 from sqlmodel import Session
 from starlette.concurrency import run_in_threadpool
-from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from app.api.session_cookie import SESSION_COOKIE_NAME
 from app.core.url_safety import UnsafeUrlError, pinned_transport, resolve_public_target
 from app.db.models import McpOAuthKind as Kind
 from app.db.models import McpOAuthRecord, User
@@ -394,22 +386,6 @@ class PrintStashOAuth:
                 ]
         return access
 
-    async def revoke(self, request: Request) -> Response:
-        """Support RFC 7009 for public clients, which have no client secret."""
-        try:
-            client = await ClientAuthenticator(self).authenticate_request(request)
-        except AuthenticationError:
-            return JSONResponse({"error": "unauthorized_client"}, status_code=401)
-        value = (await request.form()).get("token")
-        if not isinstance(value, str) or not value:
-            return JSONResponse({"error": "invalid_request"}, status_code=400)
-        candidate = await self.load_refresh_token(
-            client, value
-        ) or await self.load_access_token(value)
-        if candidate is not None and candidate.client_id == client.client_id:
-            await self.revoke_token(candidate)
-        return Response(headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
-
     async def revoke_token(self, token: AccessToken | UserRefresh) -> None:
         await run_in_threadpool(self._revoke, token)
 
@@ -426,52 +402,45 @@ class PrintStashOAuth:
                 )
                 session.commit()
 
-    def consent(self, request: Request) -> Response:
-        nonce = request.path_params["nonce"]
+    def review(
+        self, nonce: str, browser_session: str | None
+    ) -> tuple[Consent, User | None] | None:
         pending = _read(Kind.CONSENT, nonce) if CONSENT_ID.fullmatch(nonce) else None
         if pending is None:
-            return HTMLResponse(
-                "This authorization request has expired.", status_code=400
-            )
-        grant = Consent.model_validate_json(pending)
-        token = request.cookies.get(SESSION_COOKIE_NAME)
-        claims = verify_access_token(token) if token else None
+            return None
+        claims = verify_access_token(browser_session) if browser_session else None
         with get_session_factory().scoped_session() as session:
             user = (
                 _active_user(session, claims.get("sub"), claims.get("auth_version", -1))
                 if claims
                 else None
             )
-            if user is None:
-                if request.method == "POST":
-                    return HTMLResponse(
-                        "Sign in again before approving access.", status_code=401
-                    )
-                return RedirectResponse(f"{self.issuer}/login?mcp_request={nonce}", 303)
-            if request.method == "GET":
-                return _consent_page(nonce, grant, user)
-            if request.headers.get("origin") != self.issuer:
-                return HTMLResponse("Invalid authorization origin.", status_code=403)
+            return Consent.model_validate_json(pending), user
+
+    def decide(
+        self, nonce: str, grant: Consent, user: User, approved: bool
+    ) -> str | None:
+        params = grant.params
+        with get_session_factory().scoped_session() as session:
             if not _take(session, Kind.CONSENT, nonce):
-                return HTMLResponse(
-                    "This authorization request has expired.", status_code=400
-                )
-            params = grant.params
-            if request.query_params.get("decision") != "allow":
+                return None
+            if not approved:
                 session.commit()
-                location = construct_redirect_uri(
+                return construct_redirect_uri(
                     str(params.redirect_uri),
                     error="access_denied",
                     state=params.state,
                     iss=self.issuer,
                 )
-                return RedirectResponse(location, 303)
-            code = secrets.token_urlsafe(32)
+            current_user = _active_user(session, str(user.id), user.auth_version)
+            if current_user is None:
+                return None
             scopes = [
                 scope
                 for scope in params.scopes or []
-                if scope != ADMIN_SCOPE or user.is_superuser
+                if scope != ADMIN_SCOPE or current_user.is_superuser
             ]
+            code = secrets.token_urlsafe(32)
             expires = int(time.time()) + 120
             _store(
                 session,
@@ -492,53 +461,6 @@ class PrintStashOAuth:
                 expires,
             )
             session.commit()
-            location = construct_redirect_uri(
-                str(params.redirect_uri), code=code, state=params.state, iss=self.issuer
-            )
-            return RedirectResponse(
-                location,
-                303,
-                headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
-            )
-
-
-def _consent_page(nonce: str, grant: Consent, user: User) -> HTMLResponse:
-    descriptions = {
-        READ_SCOPE: "Search the library and download files you can read.",
-        UPLOAD_SCOPE: "Upload models to collections you can edit.",
-        EDIT_SCOPE: "Edit, tag and move models in collections you can edit.",
-        ADMIN_SCOPE: "Manage settings and remote library connections as an administrator.",
-    }
-    permissions = "".join(
-        f"<li>{html.escape(descriptions[scope])}</li>"
-        for scope in grant.params.scopes or []
-        if scope in descriptions and (scope != ADMIN_SCOPE or user.is_superuser)
-    )
-    client = html.escape(grant.client_name)
-    account = html.escape(user.username)
-    redirects_to = urlsplit(str(grant.params.redirect_uri))
-    redirect_host = html.escape(redirects_to.netloc)
-    redirect_origin = f"{redirects_to.scheme}://{redirects_to.netloc}"
-    path = f"{CONSENT_PATH}/{nonce}"
-    return HTMLResponse(
-        f"""<!doctype html><html lang="en"><meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>Connect to PrintStash</title>
-        <link rel="stylesheet" href="/oauth-consent.css">
-        <main><h1>Connect {client} to PrintStash</h1>
-        <p>Signed in as {account}. This connection returns to {redirect_host}.</p>
-        <ul>{permissions}</ul>
-        <div class="actions">
-          <form method="post" action="{path}?decision=allow"><button value="allow">Allow access</button></form>
-          <form method="post" action="{path}?decision=deny"><button value="deny">Deny access</button></form>
-        </div>
-        </main></html>""",
-        headers={
-            "Cache-Control": "no-store",
-            "Content-Security-Policy": (
-                f"default-src 'none'; style-src 'self'; form-action 'self' {redirect_origin}; "
-                "frame-ancestors 'none'; base-uri 'none'"
-            ),
-            "Referrer-Policy": "same-origin",
-        },
-    )
+        return construct_redirect_uri(
+            str(params.redirect_uri), code=code, state=params.state, iss=self.issuer
+        )

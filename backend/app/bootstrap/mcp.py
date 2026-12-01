@@ -37,6 +37,7 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from app.api.mcp_oauth import McpOAuthBrowser
 from app.api.v1.config import VaultConfigUpdate
 from app.api.v1.external_libraries import LibraryCreate, LibraryUpdate
 from app.api.v1.storage_connections import (
@@ -143,6 +144,7 @@ def _identity(token: AccessToken) -> DelegatedMCPIdentity:
 
 def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
     provider = PrintStashOAuth(config.resource)
+    browser = McpOAuthBrowser(provider)
     registration = ClientRegistrationOptions(
         enabled=True, valid_scopes=list(SCOPES), default_scopes=[READ_SCOPE]
     )
@@ -562,6 +564,12 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
             guide,
         )
 
+    def admin_edit_receipt(row: dict[str, Any], aggregate: str) -> dict[str, Any]:
+        return {
+            **row,
+            "etag": f'"{aggregate}-{row["id"]}-e{row["edit_epoch"]}-v{row["edit_version"]}"',
+        }
+
     @server.tool(annotations=READ_ONLY)
     async def get_vault_settings() -> dict[str, Any]:
         """Read vault settings and their edit ETag. Requires administrator approval."""
@@ -593,7 +601,10 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
     @server.tool(annotations=READ_ONLY)
     async def list_storage_connections() -> dict[str, Any]:
         """List storage connections and their capabilities. Requires administrator approval."""
-        return {"items": (await request("GET", "storage-connections")).json()}
+        rows = (await request("GET", "storage-connections")).json()
+        return {
+            "items": [admin_edit_receipt(row, "storage-connection") for row in rows]
+        }
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
     async def create_storage_connection(
@@ -605,7 +616,14 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
         response = await request(
             "POST", "storage-connections", json=connection.model_dump(mode="json")
         )
-        return response.json()
+        return admin_edit_receipt(response.json(), "storage-connection")
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
+    async def probe_storage_connection(connection_id: ModelId) -> dict[str, Any]:
+        """Test the remote connection using the credentials saved in PrintStash."""
+        return (
+            await request("POST", f"storage-connections/{connection_id}/probe")
+        ).json()
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
     async def update_storage_connection(
@@ -627,7 +645,8 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
     @server.tool(annotations=READ_ONLY)
     async def list_external_libraries() -> dict[str, Any]:
         """List configured external libraries and their scan status. Requires administrator approval."""
-        return {"items": (await request("GET", "libraries")).json()}
+        rows = (await request("GET", "libraries")).json()
+        return {"items": [admin_edit_receipt(row, "library-source") for row in rows]}
 
     @server.tool(annotations=READ_ONLY)
     async def list_library_locations() -> dict[str, Any]:
@@ -640,7 +659,7 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
         response = await request(
             "POST", "libraries", json=library.model_dump(mode="json")
         )
-        return response.json()
+        return admin_edit_receipt(response.json(), "library-source")
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
     async def update_external_library(
@@ -703,11 +722,11 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
         Route(
             "/revoke",
             RequestBodyLimitMiddleware(
-                cors_middleware(provider.revoke, ["POST", "OPTIONS"]), 16_384
+                cors_middleware(browser.revoke, ["POST", "OPTIONS"]), 16_384
             ),
             methods=["POST", "OPTIONS"],
         ),
-        Route(f"{CONSENT_PATH}/{{nonce}}", provider.consent, methods=["GET", "POST"]),
+        Route(f"{CONSENT_PATH}/{{nonce}}", browser.consent, methods=["GET", "POST"]),
         *create_protected_resource_routes(
             resource_url=AnyHttpUrl(config.resource),
             authorization_servers=[auth.issuer_url],
