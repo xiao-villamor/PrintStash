@@ -819,6 +819,54 @@ test.describe("model detail route", () => {
     await expect(page.getByRole("tabpanel", { name: "Print" })).toBeVisible();
   });
 
+  for (const { width, colorScheme } of [
+    { width: 490, colorScheme: "light" },
+    { width: 734, colorScheme: "dark" },
+  ] as const) {
+    test(`uses the card width for a Model description at ${width}px`, async ({
+      page,
+    }, testInfo) => {
+      await page.emulateMedia({ colorScheme });
+      if (width !== 490) {
+        await page.addInitScript((preferredWidth) => {
+          localStorage.setItem("ps-model-detail-inspector-preferred-width", String(preferredWidth));
+        }, width);
+      }
+      const description = [
+        "## Project Launch Checklist",
+        "Preparing for a major release requires coordination across multiple teams. Follow these core steps to ensure a smooth rollout:",
+        "- **Code Freeze:** Halt all non-critical feature development.\n- **QA Testing:** Verify all user flows and resolve high-priority bugs.\n- **Documentation:** Update user guides and internal API references.",
+        "> Ensure all database backups are completed before deploying to production.",
+        "Once verified, run `npm run deploy` to initiate the release.",
+      ].join("\n\n");
+      const model = aModel({ description });
+      await page.route("**/api/v1/models/1", (route) => route.fulfill({ json: model }));
+      await page.route("**/api/v1/models/1/provenance", (route) =>
+        route.fulfill({
+          json: { edit_epoch: model.edit_epoch, edit_version: model.edit_version, sources: [] },
+        }),
+      );
+      await page.goto("/models/1");
+      await collapseNavigationSidebar(page);
+      const inspector = page.getByTestId("model-detail-sidebar");
+      await expect(inspector).toHaveCSS("width", `${width}px`);
+      const details = inspector.getByRole("region", { name: "Model details" });
+      const label = details.getByText("Description", { exact: true });
+      const prose = details.getByRole("heading", { name: "Project Launch Checklist" });
+      await expect(prose).toBeVisible();
+      await expect(inspector.getByRole("button", { name: "Add source link" })).toBeVisible();
+      await label.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath("model-description.png") });
+
+      const labelBox = (await label.boundingBox())!;
+      const proseBox = (await prose.boundingBox())!;
+      const detailsBox = (await details.boundingBox())!;
+      expect(proseBox.y).toBeGreaterThanOrEqual(labelBox.y + labelBox.height);
+      expect(proseBox.x - detailsBox.x).toBeCloseTo(17, 0);
+      expect(detailsBox.x + detailsBox.width - (proseBox.x + proseBox.width)).toBeCloseTo(17, 0);
+    });
+  }
+
   test("recovers a failed Model read without reloading the route", async ({ page }) => {
     let available = false;
     await page.route("**/api/v1/models/1", async (route) => {

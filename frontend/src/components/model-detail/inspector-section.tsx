@@ -59,13 +59,22 @@ export function PropertyRow({
   label,
   icon,
   children,
+  layout = "inline",
 }: {
   label: ReactNode;
   icon?: ReactNode;
   children: ReactNode;
+  layout?: "inline" | "stacked";
 }) {
   return (
-    <div className="grid min-h-10 min-w-0 grid-cols-[8.5rem_minmax(0,1fr)] items-center gap-3 px-4 py-2">
+    <div
+      className={cn(
+        "grid min-h-10 min-w-0 px-4 py-2",
+        layout === "stacked"
+          ? "grid-cols-1 gap-1"
+          : "grid-cols-[8.5rem_minmax(0,1fr)] items-center gap-3",
+      )}
+    >
       <dt className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
         {icon && (
           <span className="shrink-0 [&_svg]:size-4" aria-hidden>
@@ -74,7 +83,12 @@ export function PropertyRow({
         )}
         <span className="min-w-0 truncate">{label}</span>
       </dt>
-      <dd className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm wrap-anywhere">
+      <dd
+        className={cn(
+          "min-w-0 text-sm wrap-anywhere",
+          layout === "inline" && "flex flex-wrap items-center gap-1.5",
+        )}
+      >
         {children}
       </dd>
     </div>

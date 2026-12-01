@@ -273,9 +273,9 @@ Inspector rules:
 
 - Labels in inspectors are `text-sm text-muted-foreground` Inter; values are
   `text-sm` foreground. Mono uppercase micro-labels stay in technical tables.
-- A Model description renders at body size inside its row. Markdown headings
-  inside it never exceed `text-sm font-semibold`, and a description equal to
-  the Model name is not shown.
+- A populated Model description uses the full row width beneath its label.
+  Markdown headings inside it never exceed `text-sm font-semibold`, and a
+  description equal to the Model name is not shown.
 - An external link always shows its destination name and the external icon; an
   internal navigation is a button in the header bar. Never place the two side
   by side with the same styling.

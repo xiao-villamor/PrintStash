@@ -54,7 +54,11 @@ export function ModelInformation({
     >
       <SoftCard>
         <PropertyList>
-          <PropertyRow label={uiText("Description")} icon={<AlignLeft />}>
+          <PropertyRow
+            label={uiText("Description")}
+            icon={<AlignLeft />}
+            layout={description ? "stacked" : "inline"}
+          >
             {description ? (
               <ModelDescription description={description} />
             ) : onEditDetails ? (
