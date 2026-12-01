@@ -20,6 +20,7 @@ import { selectModelDetailTab } from "../model-detail-navigation";
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
+import { DESKTOP_CHROMIUM } from "../playwright-desktop";
 import { collectPageProblems, useMockApi } from "./_setup";
 import { collapseNavigationSidebar } from "../e2e-real/util";
 import type { ModelRead } from "../../src/types/models";
@@ -819,13 +820,15 @@ test.describe("model detail route", () => {
     await expect(page.getByRole("tabpanel", { name: "Print" })).toBeVisible();
   });
 
-  for (const { width, colorScheme } of [
-    { width: 490, colorScheme: "light" },
-    { width: 734, colorScheme: "dark" },
+  for (const { width, viewport, colorScheme } of [
+    { width: 490, viewport: DESKTOP_CHROMIUM.viewport, colorScheme: "light" },
+    { width: 734, viewport: DESKTOP_CHROMIUM.viewport, colorScheme: "dark" },
+    { width: 734, viewport: { width: 2560, height: 1440 }, colorScheme: "dark" },
   ] as const) {
-    test(`uses the card width for a Model description at ${width}px`, async ({
+    test(`uses the card width for a Model description at ${width}px on ${viewport.width}×${viewport.height}`, async ({
       page,
     }, testInfo) => {
+      await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme });
       if (width !== 490) {
         await page.addInitScript((preferredWidth) => {
