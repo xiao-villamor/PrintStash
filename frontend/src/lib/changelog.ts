@@ -32,6 +32,9 @@ export const CHANGELOG: ChangelogEntry[] = [
       "Select a plate from a sliced multi-plate revision before sending or queuing. Fleet Queue shows printer work and holds.",
       "Moonraker administrators can edit existing printer configuration files. Klipper controls include homing, movement, and supported print overrides.",
       "Save production estimates per piece with filament and machine costs. Print history distinguishes recorded, estimated, and partial costs.",
+      "Connect Claude, ChatGPT, or Codex via MCP with OAuth. Search and organize Models, download originals, upload variants, and work with multipart projects.",
+      "Use MCP to check printers and the print queue, compare tested G-code by estimated run cost, and review print statistics.",
+      "Create API keys with expiry dates and library permissions, and grant collection access with optional inheritance.",
     ],
   },
   {
