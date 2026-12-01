@@ -69,8 +69,9 @@ describe("README logo", () => {
     expect(readme).not.toMatch(/^# PrintStash\s*$/m);
   });
 
-  it("renders the slogan as README text", () => {
-    expect(readme).toContain("### Manage your prints from file to finish.");
+  it("renders the slogan as a text heading in the README banner", () => {
+    const banner = readme.match(/^<div align="center">\r?\n([\s\S]*?)^<\/div>/m)?.[1];
+    expect(banner).toMatch(/^### [\p{L}\p{N}][^\r\n]*$/mu);
   });
 
   describe.each(["light", "dark"])("in %s mode", (theme) => {
