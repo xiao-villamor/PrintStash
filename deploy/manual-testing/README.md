@@ -164,9 +164,9 @@ runs through the bundled app, with the corresponding emulator as the observer.
 
 | Profiles | Printer-specific checks |
 | --- | --- |
-| `klipper`, `elegoo-neptune4`, `elegoo-neptune4-plus` | Compare reported XYZ travel limits to the native toolhead, then home X, jog 1 mm and verify the position. The Neptune profiles have different travel limits. |
+| `klipper`, `elegoo-neptune4`, `elegoo-neptune4-plus` | Compare reported XYZ travel limits to the native toolhead, then home X, jog 1 mm and verify the position. Upload and delete a file, checking that the native and synced inventories return to their prior contents. |
 | `bambu` | Check FTPS upload and byte size in the synced cache, the guard on deletion, and MQTT tray insertion and removal while an external spool stays loaded. |
-| `octoprint` | Pause from OctoPrint’s VIRTUAL printer and check that PrintStash status and history recognize its simultaneous printing and paused flags. |
+| `octoprint` | Verify upload and deletion against the native and synced inventories. Pause from OctoPrint’s VIRTUAL printer and check that PrintStash status and history recognize its simultaneous printing and paused flags. |
 | `prusalink`, `prusa-mini`, `prusa-mk4s`, `prusa-core-one` | Identify the native model, register with Digest authentication, transfer a real PrusaSlicer binary G-code fixture without starting, verify its byte size on USB and in PrintStash, then delete it. |
 | `elegoo-centauri`, `elegoo-centauri-2` | Transfer G-code larger than one upload chunk over the respective native provider. Start it and verify the heater targets found only in the final chunk, then cancel through PrintStash. |
 
@@ -179,14 +179,22 @@ each native printer and verifies it stayed idle. Additional Chromium tests resum
 an externally paused OctoPrint job and reopen a finished PrusaLink run after
 starting a second print of the same file.
 
-The full run also creates a fresh two-printer project to test dispatch. It loads PLA in PrintStash’s Klipper
-manual inventory, changes a Bambu AMS tray on the emulator, waits for PrintStash
-to receive it over MQTT, then ingests a PETG Revision and submits it to the
-queue with automatic routing. The test checks the compatibility verdict for
-both printers, the queued job’s destination, the transferred file and progress
-on Bambu, and the absence of that file on idle Klipper. Each project removes
-its containers, network and volumes on exit. Any lane failing makes the
-command exit nonzero. Look for the profile names and `mixed-farm` in its output.
+The full run creates a fresh Klipper/Bambu project to exercise the running
+dispatch worker with imported G-code and live material state.
+
+- A rush ABS job stays queued when Klipper has PLA and Bambu reports PETG
+  over MQTT. The next PETG job runs on Bambu, and the ABS file reaches neither
+  device.
+- A print started directly on Klipper appears as an external run in history.
+  Klipper holds a job explicitly assigned to it while Bambu takes the
+  automatic job. Native cancellation is recorded against the original run.
+- A three-copy batch fills the two printers and leaves the third copy queued.
+  After native completion, both beds await operator release. Releasing Klipper
+  starts the third copy on that device and preserves both earlier history rows.
+
+Each project removes its containers, network and volumes on exit. Any lane
+failing makes the command exit nonzero. Look for the profile names and
+`mixed-farm` in its output.
 
 ### Manual review with a shared Farm Lab
 
