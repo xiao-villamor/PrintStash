@@ -280,9 +280,10 @@ def _all_direct_counts(visible, *, include_unfiled: bool):
     """Aggregate unfiltered rows before composing Models and Multipart Models."""
 
     def allowed(column):
-        return or_(
-            column.in_(visible),
-            column.is_(None) if include_unfiled else literal(False),
+        return (
+            or_(column.in_(visible), column.is_(None))
+            if include_unfiled
+            else column.in_(visible)
         )
 
     models = (
@@ -347,9 +348,7 @@ def _page_count_query(
             .cte("page_direct")
         )
     )
-    totals_source = descendants.join(
-        Collection, col(Collection.id) == descendants.c.id
-    ).outerjoin(direct, direct.c.id == col(Collection.id))
+    totals_source = descendants.outerjoin(direct, direct.c.id == descendants.c.id)
     if unfiltered_counts is None:
         raw = (
             select(col(Model.collection_id).label("id"), func.count().label("count"))
@@ -357,7 +356,7 @@ def _page_count_query(
             .group_by(col(Model.collection_id))
             .subquery()
         )
-        totals_source = totals_source.outerjoin(raw, raw.c.id == col(Collection.id))
+        totals_source = totals_source.outerjoin(raw, raw.c.id == descendants.c.id)
         model_count = raw.c.count
     else:
         # The unfiltered aggregate already contains the raw Model count. Joining
@@ -368,10 +367,10 @@ def _page_count_query(
             descendants.c.root,
             func.sum(direct.c.count).label("count"),
             func.coalesce(func.sum(model_count), 0).label("models"),
-            (func.count(col(Collection.id)) - 1).label("folders"),
+            (func.count() - 1).label("folders"),
         )
         .select_from(totals_source)
-        .where(live(Collection), col(Collection.id).in_(visible))
+        .where(descendants.c.id.in_(visible))
         .group_by(descendants.c.root)
         .subquery()
     )
@@ -442,8 +441,10 @@ def collections(
     session: Session, user: User, query: OutlinerQuery
 ) -> OutlinerCollectionPage:
     _require_parent(session, user, query.parent_id)
-    entries = _entries(session, user, query, counts_only=True)
-    eligible = _folders(session, user, query, entries)
+    scope = _visible(session, user).cte("outliner_visible")
+    visible = select(scope.c.id)
+    entries = _entries(session, user, query, counts_only=True, visible=visible)
+    eligible = _folders(session, user, query, entries, visible=visible)
     source = select(
         col(Collection.id),
         col(Collection.name),
@@ -454,7 +455,7 @@ def collections(
         source = source.where(
             or_(
                 col(Collection.parent_id).is_(None),
-                col(Collection.parent_id).not_in(_visible(session, user)),
+                col(Collection.parent_id).not_in(visible),
             )
         )
     else:
@@ -478,9 +479,12 @@ def collections(
         session,
         entries,
         eligible,
-        _visible(session, user),
+        visible,
         ids,
         query.parent_id,
+        unfiltered_counts=_all_direct_counts(visible, include_unfiled=user.is_superuser)
+        if query.view == OutlinerView.ALL and not _filtered(query)
+        else None,
     )
     nodes = collection_tree.nodes_for_ids(
         session,
@@ -591,10 +595,12 @@ def restore(
         else set()
     )
     paths = wanted | lineage
+    candidates = select(col(Collection.id)).where(col(Collection.path).in_(paths))
+    visible_candidates = rbac.accessible_candidate_collection_ids_stmt(user, candidates)
     known = list(
         session.execute(
             select(col(Collection.id), col(Collection.path), col(Collection.parent_id))
-            .where(col(Collection.path).in_(paths), col(Collection.id).in_(visible))
+            .where(col(Collection.id).in_(visible_candidates))
             .order_by(col(Collection.path))
         ).all()
     )
@@ -747,6 +753,12 @@ def restore(
         )
         for parent in parents
     ]
+    if query.view == OutlinerView.ALL:
+        # Everything has no membership filter that needs other collections.
+        candidates = select(col(Collection.id)).where(
+            col(Collection.id).in_(parent_ids)
+        )
+        visible = rbac.accessible_candidate_collection_ids_stmt(user, candidates)
     entries = _entries(session, user, query, visible=visible)
     entry_source = (
         select(

@@ -6,9 +6,15 @@
 
 - Restore browser extension uploads from MakerWorld and other supported marketplaces on PrintStash v0.15.1. Older servers receive file captures for review in Pending Imports.
 
+### Performance
+
+- Load and restore the library sidebar faster for users with access to shared collections.
+
 ### Added
 
 - View printers and manage the print queue over MCP. Compare tested G-code by estimated run cost, read saved production estimates, and review print statistics.
+
+- Open Claude setup, ChatGPT's manual setup instructions, or the MCP guide from **Connect MCP** in the workspace menu.
 
 - Start common MCP workflows with prompts for library organization, part search, design reuse, multipart projects, remote libraries, and upgrades.
 

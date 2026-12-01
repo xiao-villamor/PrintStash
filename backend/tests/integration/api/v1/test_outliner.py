@@ -22,6 +22,48 @@ def _read(client, headers, path=ENTRIES, **params):
 
 
 class TestOutliner:
+    @pytest.mark.parametrize(
+        "endpoint", [COLLECTIONS, RESTORE], ids=["page", "restore"]
+    )
+    def test_counts_only_the_descendants_visible_to_a_direct_grantee(
+        self,
+        client,
+        make_collection,
+        make_model,
+        make_multipart_model,
+        make_user,
+        grant_role,
+        headers_for,
+        endpoint,
+    ):
+        root = make_collection("Shared")
+        allowed = make_collection("Allowed", parent=root)
+        private = make_collection("Private", parent=root)
+        make_model("Root model", collection=root)
+        make_model("Nested model", collection=allowed)
+        make_multipart_model("Assembly", collection=allowed)
+        make_model("Trashed model", collection=allowed, trashed=True)
+        make_model("Hidden model", collection=private)
+        viewer = make_user("direct-viewer")
+        grant_role(viewer, root, CollectionRole.VIEW, include_descendants=False)
+        grant_role(viewer, allowed, CollectionRole.VIEW)
+        headers = headers_for(viewer)
+
+        if endpoint == RESTORE:
+            response = client.post(endpoint, headers=headers, json={"view": "all"})
+        else:
+            response = client.get(endpoint, headers=headers, params={"view": "all"})
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        page = body["collections"][0]["page"] if endpoint == RESTORE else body
+        (node,) = page["items"]
+        assert node["id"] == root.id
+        assert node["model_count"] == 2
+        assert node["descendant_count"] == 1
+        assert node["subtree_entry_count"] == 3
+        assert node["visible_child_count"] == 1
+
     def test_reaches_a_model_beyond_the_former_global_limit(
         self,
         client: TestClient,
