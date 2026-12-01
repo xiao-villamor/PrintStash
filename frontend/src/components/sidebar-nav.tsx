@@ -264,6 +264,7 @@ export function SidebarNav() {
               <WorkspaceMenu
                 pathname={pathname}
                 username={user.username}
+                userId={user.id}
                 printersInQuickAccess
                 isAdmin={user.is_superuser}
                 onNavigate={() => setAccountOpen(false)}

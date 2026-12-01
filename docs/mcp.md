@@ -5,14 +5,14 @@ vault's HTTPS URL in the client and sign in with your PrintStash account.
 
 ## Connect from PrintStash
 
-The workspace menu also has **Connect MCP** shortcuts for Claude, ChatGPT,
-and this guide. Open **MCP connection** in Settings to copy your vault URL.
-
 1. Sign in to your vault and open **Settings → Users & Access → MCP connection**.
 2. Select **Copy MCP URL**. The address should start with `https://` and end
    with `/mcp`. If this section says MCP is disabled, follow [Enable MCP on your server](#enable-mcp-on-your-server).
 3. Pick your client and follow its steps below. When PrintStash opens in your
    browser, use your usual password or single sign-on, then select **Allow access**.
+
+You can also open **My workspace → Connect MCP** to find Claude, ChatGPT,
+and setup guidance for other assistants.
 
 ### Claude Code on your workstation
 
@@ -49,20 +49,28 @@ the CA certificate's path when starting the CLI.
 
 ### Claude web
 
-1. In PrintStash, select **Add to Claude**.
+1. In PrintStash, choose **My workspace → Connect MCP → Claude** or select
+   **Add to Claude** under **MCP connection**. Prefill sends the configured
+   public MCP URL and the name PrintStash to Claude. If the link opens sign-in
+   first, open it again after signing in.
 2. In Claude, verify the prefilled name and URL, then select **Continue**.
 3. Keep the detected authentication settings and add the connector.
 4. Select **Connect** in Claude and approve access in PrintStash.
 
 Claude web connects from Anthropic's servers. It needs a publicly reachable
-HTTPS address on port 443. For a vault only reachable on your LAN, use Claude
-Code or Codex on that network.
+HTTPS address on port 443. PrintStash offers prefill for a named HTTPS endpoint
+on that port. You can also sign in to Claude and open **Customize → Connectors
+→ Add → Add custom connector**, then enter `PrintStash` and your MCP URL
+manually. For a vault only reachable on your LAN, use Claude Code or Codex on
+that network.
 
 ### ChatGPT
 
-Open **Plugins**, select **+**, then **Add custom MCP server**. Paste your MCP
-URL and choose OAuth authentication. ChatGPT needs a server it can reach
-or a Secure MCP Tunnel on a supported workspace. [OpenAI setup guide](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+The ChatGPT menu entry opens OpenAI's manual setup guide. Sign in to ChatGPT
+on the web, open **Plugins**, select **+**, then **Add custom MCP server**.
+Paste your MCP URL and choose OAuth authentication. Your workspace must allow
+custom MCP servers. ChatGPT needs a server it can reach or a Secure MCP Tunnel
+on a supported workspace. [OpenAI setup guide](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 
 ### Enable MCP on your server
 

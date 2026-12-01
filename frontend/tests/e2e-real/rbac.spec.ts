@@ -83,15 +83,15 @@ test.describe("role-based access", () => {
       await member.setViewportSize({ width: 1920, height: 1080 });
       await member.goto("/");
       await collapseNavigationSidebar(member);
+      await member.getByRole("button", { name: "My workspace" }).click();
       const config = member.waitForResponse((response) =>
         response.url().endsWith("/api/v1/config/mcp"),
       );
-      await member.getByRole("button", { name: "My workspace" }).click();
-      expect((await config).ok()).toBe(true);
       await member.getByRole("menuitem", { name: "Connect MCP" }).click();
+      expect((await config).ok()).toBe(true);
       const submenu = member.getByRole("menu", { name: "Connect MCP" });
       await expect(submenu.getByRole("menuitem", { name: "ChatGPT" })).toBeVisible();
-      const guide = submenu.getByRole("menuitem", { name: "Other assistants" });
+      const guide = submenu.getByRole("menuitem", { name: "Other AI assistants" });
       const guideUrl = "https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md";
       await context.route(guideUrl, (route) => route.fulfill({ body: "PrintStash MCP guide" }));
       await expect(submenu).toHaveCSS("opacity", "1");

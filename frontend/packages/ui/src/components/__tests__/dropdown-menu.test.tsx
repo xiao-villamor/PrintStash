@@ -1070,7 +1070,7 @@ describe("DropdownMenu viewport placement", () => {
       new DOMRect(anchorLeft, 450, 120, 40),
     );
     openMenu(
-      <DropdownMenu portal open placement="submenu" onOpenChange={() => {}} trigger={TRIGGER}>
+      <DropdownMenu portal open submenu onOpenChange={() => {}} trigger={TRIGGER}>
         <MenuItems />
       </DropdownMenu>,
     );
@@ -1081,7 +1081,7 @@ describe("DropdownMenu viewport placement", () => {
     panelGeometry(100, 200);
     vi.stubGlobal("innerWidth", 380);
     openMenu(
-      <DropdownMenu portal open placement="submenu" onOpenChange={() => {}} trigger={TRIGGER}>
+      <DropdownMenu portal open submenu onOpenChange={() => {}} trigger={TRIGGER}>
         <MenuItems />
       </DropdownMenu>,
     );

@@ -130,21 +130,19 @@ for (const width of [1280, 390]) {
 
 test.describe("desktop workspace quick access", () => {
   test("opens Connect MCP beside the workspace menu", async ({ page }, testInfo) => {
-    const url = "https://vault.example.test/mcp";
+    const url = "https://vault.example.com/mcp";
     await page.route("**/api/v1/config/mcp", (route) => route.fulfill({ json: { url } }));
     await page.goto("/");
     await collapseNavigationSidebar(page);
     const account = page.getByRole("button", { name: "My workspace" });
-    const config = page.waitForResponse((response) =>
-      response.url().endsWith("/api/v1/config/mcp"),
-    );
     await account.click();
-    await config;
     const workspace = page.getByRole("menu", { name: "", exact: true });
     const trigger = workspace.getByRole("menuitem", { name: "Connect MCP" });
     await trigger.press("ArrowRight");
     const submenu = page.getByRole("menu", { name: "Connect MCP" });
     const claude = submenu.getByRole("menuitem", { name: "Claude" });
+    await expect(claude).toHaveAttribute("href", /\/customize\/connectors\?/);
+    await page.keyboard.press("Home");
     await expect(claude).toBeFocused();
     const link = new URL((await claude.getAttribute("href"))!);
     expect(link.searchParams.get("connectorUrl")).toBe(url);
@@ -157,6 +155,7 @@ test.describe("desktop workspace quick access", () => {
     await expect(trigger).toBeFocused();
     await trigger.click();
     await expect(submenu).toBeVisible();
+    await expect(claude).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
     await page.keyboard.press("Escape");

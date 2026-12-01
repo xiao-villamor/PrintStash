@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Copy, ExternalLink } from "lucide-react";
 
 import { SettingsCard } from "@/components/settings-card";
@@ -9,18 +8,18 @@ import { copyText } from "@/lib/clipboard";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import {
-  CHATGPT_MCP_SETUP,
-  claudeMcpSetupUrl,
-  mcpConnectionQuery,
-  MCP_SETUP_GUIDE,
-} from "@/lib/mcp-connection";
+  CHATGPT_MCP_GUIDE,
+  MCP_GUIDE,
+  claudeConnectorUrl,
+  useMcpConnection,
+} from "@/lib/mcp-setup";
 
 export function McpConnectionCard({ userId }: { userId: number }) {
   useUiLocale();
   const [copyStatus, setCopyStatus] = useState<"copied" | "failed" | null>(null);
-  const connection = useQuery(mcpConnectionQuery(userId));
+  const connection = useMcpConnection(userId);
   const url = connection.data?.url;
-  const claudeWeb = claudeMcpSetupUrl(url);
+  const claude = connection.isSuccess ? claudeConnectorUrl(connection.data.url) : null;
 
   return (
     <SettingsCard
@@ -73,7 +72,7 @@ export function McpConnectionCard({ userId }: { userId: number }) {
                 {uiText("Copy MCP URL")}
               </Button>
             </div>
-            {claudeWeb && (
+            {claude && (
               <div className="settings-preference-row">
                 <div>
                   <p>{uiText("Claude web")}</p>
@@ -86,7 +85,7 @@ export function McpConnectionCard({ userId }: { userId: number }) {
                   </ol>
                 </div>
                 <a
-                  href={claudeWeb}
+                  href={claude}
                   target="_blank"
                   rel="noopener noreferrer"
                   className={`${SETTINGS_BUTTON_PRIMARY} justify-self-end`}
@@ -104,7 +103,7 @@ export function McpConnectionCard({ userId }: { userId: number }) {
                 </p>
               </div>
               <a
-                href={MCP_SETUP_GUIDE}
+                href={MCP_GUIDE}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={`${SETTINGS_BUTTON} justify-self-end`}
@@ -113,7 +112,7 @@ export function McpConnectionCard({ userId }: { userId: number }) {
                 {uiText("Setup guide")}
               </a>
             </div>
-            {!claudeWeb && (
+            {!claude && (
               <div className="settings-preference-row">
                 <div>
                   <p>{uiText("Claude web")}</p>
@@ -131,7 +130,7 @@ export function McpConnectionCard({ userId }: { userId: number }) {
                 </p>
               </div>
               <a
-                href={CHATGPT_MCP_SETUP}
+                href={CHATGPT_MCP_GUIDE}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={`${SETTINGS_BUTTON} justify-self-end`}

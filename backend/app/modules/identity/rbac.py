@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Iterable
+from typing import Iterable, cast
 
-from sqlalchemy import func, literal, or_, true
+from sqlalchemy import Select, func, literal, or_, true
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import aliased
@@ -117,6 +117,54 @@ def accessible_collection_ids_stmt(
     )
     return select(Collection.id).where(
         live(Collection), col(Collection.id).in_(select(reachable.c.collection_id))
+    )
+
+
+def accessible_candidate_collection_ids_stmt(
+    user: User, candidates: Select
+) -> SelectOfScalar[int]:
+    """Check a bounded set of collection IDs by walking toward their grants."""
+    roots = select(col(Collection.id)).where(
+        col(Collection.id).in_(candidates), live(Collection)
+    )
+    if user.is_superuser:
+        # Collection.id is nullable before insertion, not in this SQL projection.
+        return cast("SelectOfScalar[int]", roots)
+    ancestors = (
+        select(
+            col(Collection.id).label("id"),
+            col(Collection.id).label("ancestor_id"),
+            col(Collection.parent_id),
+            col(Collection.path),
+        )
+        .where(col(Collection.id).in_(roots))
+        .cte(recursive=True)
+    )
+    parent = aliased(Collection)
+    ancestors = ancestors.union_all(
+        select(ancestors.c.id, col(parent.id), col(parent.parent_id), col(parent.path))
+        .join(parent, col(parent.id) == ancestors.c.parent_id)
+        .where(
+            func.substr(ancestors.c.path, 1, func.length(col(parent.path)) + 1)
+            == col(parent.path) + "/"
+        )
+    )
+    return (
+        select(ancestors.c.id)
+        .join(
+            CollectionPermission,
+            col(CollectionPermission.collection_id) == ancestors.c.ancestor_id,
+        )
+        .join(Collection, col(Collection.id) == ancestors.c.ancestor_id)
+        .where(
+            CollectionPermission.user_id == user.id,
+            live(Collection),
+            or_(
+                ancestors.c.id == ancestors.c.ancestor_id,
+                col(CollectionPermission.include_descendants),
+            ),
+        )
+        .distinct()
     )
 
 
