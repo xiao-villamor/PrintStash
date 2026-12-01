@@ -259,16 +259,20 @@ class TestBuildModel:
         assert model.collection_id == collection.id
 
 
-def test_direct_only_collection_grant_factory_limits_access(
-    db_session: Session,
-) -> None:
-    target = factories.build_user(db_session)
-    root = factories.build_collection(db_session, "Projects")
-    factories.build_collection(db_session, "Parts", parent=root)
+class TestGrantCollectionRole:
+    def test_direct_only_collection_grant_factory_limits_access(
+        self,
+        db_session: Session,
+    ) -> None:
+        target = factories.build_user(db_session)
+        root = factories.build_collection(db_session, "Projects")
+        factories.build_collection(db_session, "Parts", parent=root)
 
-    factories.grant_collection_role(db_session, target, root, include_descendants=False)
+        factories.grant_collection_role(
+            db_session, target, root, include_descendants=False
+        )
 
-    assert accessible_collection_ids(db_session, target) == {root.id}
+        assert accessible_collection_ids(db_session, target) == {root.id}
 
 
 class TestBuildFile:

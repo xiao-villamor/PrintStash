@@ -104,81 +104,81 @@ test.describe("collection access", () => {
       }
     }
   });
-});
 
-test("grants access to all collection trees in one write", async ({ page }) => {
-  const stamp = Date.now();
-  const rootName = `bulk-access-projects-${stamp}`;
-  const childName = `bulk-access-parts-${stamp}`;
-  const otherName = `bulk-access-tools-${stamp}`;
-  const username = `bulk-access-user-${stamp}`;
-  const password = "accesspass123";
-  const collectionIds: number[] = [];
-  let userId: number | null = null;
+  test("grants access to all collection trees in one write", async ({ page }) => {
+    const stamp = Date.now();
+    const rootName = `bulk-access-projects-${stamp}`;
+    const childName = `bulk-access-parts-${stamp}`;
+    const otherName = `bulk-access-tools-${stamp}`;
+    const username = `bulk-access-user-${stamp}`;
+    const password = "accesspass123";
+    const collectionIds: number[] = [];
+    let userId: number | null = null;
 
-  try {
-    for (const name of [rootName, childName, otherName]) {
-      const response = await page.request.post("/api/v1/collections", {
-        data: { name, parent_id: name === childName ? collectionIds[0] : null },
+    try {
+      for (const name of [rootName, childName, otherName]) {
+        const response = await page.request.post("/api/v1/collections", {
+          data: { name, parent_id: name === childName ? collectionIds[0] : null },
+        });
+        expect(response.status()).toBe(201);
+        collectionIds.push((await response.json()).id);
+      }
+      const user = await page.request.post("/api/v1/admin/users", {
+        data: { username, password },
       });
-      expect(response.status()).toBe(201);
-      collectionIds.push((await response.json()).id);
-    }
-    const user = await page.request.post("/api/v1/admin/users", {
-      data: { username, password },
-    });
-    expect(user.status()).toBe(201);
-    userId = (await user.json()).id;
+      expect(user.status()).toBe(201);
+      userId = (await user.json()).id;
 
-    await page.goto("/settings?section=access");
-    await collapseNavigationSidebar(page);
-    const card = page.getByRole("group", { name: "Collection access" });
-    const userField = card
-      .getByRole("combobox")
-      .filter({ has: page.getByRole("option", { name: "Select user" }) });
-    await userField.selectOption({ label: username });
-    await card.getByRole("checkbox", { name: "Select all collections" }).press("Space");
-    await expect(card.getByRole("button", { name: "All collections" })).toBeDisabled();
-    await card.getByRole("button", { name: "Grant", exact: true }).click();
-    const confirmation = page.getByRole("dialog", { name: "Grant access to all collections?" });
-    await expect(confirmation).toBeVisible();
-    const grantPath = `/api/v1/collections/permissions/all/${userId}`;
-    const [receipt] = await Promise.all([
-      page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === grantPath && response.request().method() === "PUT",
-      ),
-      confirmation.getByRole("button", { name: "Grant access", exact: true }).click(),
-    ]);
-    expect(receipt.status()).toBe(204);
-    await expect(page.getByText("Access granted to all collections.")).toBeVisible();
+      await page.goto("/settings?section=access");
+      await collapseNavigationSidebar(page);
+      const card = page.getByRole("group", { name: "Collection access" });
+      const userField = card
+        .getByRole("combobox")
+        .filter({ has: page.getByRole("option", { name: "Select user" }) });
+      await userField.selectOption({ label: username });
+      await card.getByRole("checkbox", { name: "Select all collections" }).press("Space");
+      await expect(card.getByRole("button", { name: "All collections" })).toBeDisabled();
+      await card.getByRole("button", { name: "Grant", exact: true }).click();
+      const confirmation = page.getByRole("dialog", { name: "Grant access to all collections?" });
+      await expect(confirmation).toBeVisible();
+      const grantPath = `/api/v1/collections/permissions/all/${userId}`;
+      const [receipt] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === grantPath && response.request().method() === "PUT",
+        ),
+        confirmation.getByRole("button", { name: "Grant access", exact: true }).click(),
+      ]);
+      expect(receipt.status()).toBe(204);
+      await expect(page.getByText("Access granted to all collections.")).toBeVisible();
 
-    await page.reload();
-    await userField.selectOption({ label: username });
-    await card.getByRole("button", { name: "Select collection" }).click();
-    const picker = page.getByRole("dialog", { name: "Collection access", exact: true });
-    await picker.getByPlaceholder("Find destination").fill(rootName);
-    await picker.getByRole("option", { name: new RegExp(`^${rootName} `) }).click();
-    await expect(card.getByText("view", { exact: true })).toBeVisible();
-    await expect(card.getByRole("checkbox", { name: "Include sub-collections" })).toBeChecked();
+      await page.reload();
+      await userField.selectOption({ label: username });
+      await card.getByRole("button", { name: "Select collection" }).click();
+      const picker = page.getByRole("dialog", { name: "Collection access", exact: true });
+      await picker.getByPlaceholder("Find destination").fill(rootName);
+      await picker.getByRole("option", { name: new RegExp(`^${rootName} `) }).click();
+      await expect(card.getByText("view", { exact: true })).toBeVisible();
+      await expect(card.getByRole("checkbox", { name: "Include sub-collections" })).toBeChecked();
 
-    const { token } = await authBundleFor(username, password);
-    const visible = await page.request.get("/api/v1/collections/search", {
-      params: { q: "bulk-access-" },
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    expect(visible.status()).toBe(200);
-    expect(await visible.json()).toMatchObject({
-      items: expect.arrayContaining(
-        collectionIds.map((id) => expect.objectContaining({ id, effective_role: "view" })),
-      ),
-    });
-  } finally {
-    if (userId !== null) {
-      expect((await page.request.delete(`/api/v1/admin/users/${userId}`)).status()).toBe(204);
+      const { token } = await authBundleFor(username, password);
+      const visible = await page.request.get("/api/v1/collections/search", {
+        params: { q: "bulk-access-" },
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(visible.status()).toBe(200);
+      expect(await visible.json()).toMatchObject({
+        items: expect.arrayContaining(
+          collectionIds.map((id) => expect.objectContaining({ id, effective_role: "view" })),
+        ),
+      });
+    } finally {
+      if (userId !== null) {
+        expect((await page.request.delete(`/api/v1/admin/users/${userId}`)).status()).toBe(204);
+      }
+      for (const id of collectionIds.reverse()) {
+        expect((await page.request.delete(`/api/v1/collections/${id}`)).status()).toBe(204);
+      }
     }
-    for (const id of collectionIds.reverse()) {
-      expect((await page.request.delete(`/api/v1/collections/${id}`)).status()).toBe(204);
-    }
-  }
+  });
 });
