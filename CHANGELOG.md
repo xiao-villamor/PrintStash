@@ -4,6 +4,8 @@
 
 ### Added
 
+- Start common MCP workflows with prompts for library organization, part search, design reuse, multipart projects, remote libraries, and upgrades.
+
 - Connect assistants to PrintStash over HTTPS with OAuth. Copy the MCP URL or open the prefilled Claude connector from Users & Access.
 
 - Download original designs from the MCP, preview bulk library changes, link printable variants, search by function or measured dimensions, and create multipart projects with assembly guides.

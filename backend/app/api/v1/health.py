@@ -11,7 +11,7 @@ from sqlalchemy.engine.url import make_url
 from sqlmodel import select
 
 from app.core.config import settings
-from app.core.security import require_superuser
+from app.core.security import allow_mcp_administration, require_superuser
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     ArtifactUploadSession,
@@ -481,5 +481,6 @@ def health() -> dict:
     dependencies=[Depends(require_superuser)],
     summary="Check for a newer PrintStash release",
 )
+@allow_mcp_administration
 async def latest_release(refresh: bool = False) -> dict:
     return await get_release_status(settings.app_version, force=refresh)

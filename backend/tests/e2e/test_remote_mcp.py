@@ -81,7 +81,7 @@ def remote(api, e2e_db, monkeypatch):
 
 async def call(remote, method, params=None, bearer=None):
     headers = {**HEADERS, "MCP-Method": method}
-    if method == "tools/call":
+    if method in {"tools/call", "prompts/get"}:
         headers["MCP-Name"] = params["name"]
     async with remote() as client:
         if bearer is not None:
@@ -592,3 +592,72 @@ class TestRemoteMcp:
             row["id"] == attached["id"]
             for row in listed.json()["result"]["structuredContent"]["items"]
         )
+
+    async def test_native_prompt_catalog_discoverable(self, remote):
+        discovery = await call(remote, "server/discover", bearer="read-only")
+        assert "prompts" in discovery.json()["result"]["capabilities"]
+        listed = await call(remote, "prompts/list", bearer="read-only")
+        assert listed.status_code == 200, listed.text
+        assert {item["name"] for item in listed.json()["result"]["prompts"]} == {
+            "reorganize_library",
+            "find_a_part",
+            "reuse_design",
+            "assemble_project",
+            "connect_library",
+            "update_printstash",
+        }
+
+    async def test_reorganization_prompt_resolves_its_collection_argument(self, remote):
+        resolved = await call(
+            remote,
+            "prompts/get",
+            {
+                "name": "reorganize_library",
+                "arguments": {"collection": "Workshop/Network"},
+            },
+            bearer="read-only",
+        )
+        assert resolved.status_code == 200, resolved.text
+        prompt = resolved.json()["result"]["messages"][0]
+        assert prompt["role"] == "user"
+        assert "Workshop/Network" in prompt["content"]["text"]
+        assert "preview_batch_change" in prompt["content"]["text"]
+
+    async def test_prompt_rejects_missing_required_argument(self, remote):
+        resolved = await call(
+            remote, "prompts/get", {"name": "find_a_part"}, bearer="read-only"
+        )
+        assert resolved.json()["error"]["code"] == -32602
+
+    async def test_update_prompt_uses_release_check(self, remote):
+        resolved = await call(
+            remote, "prompts/get", {"name": "update_printstash"}, bearer="admin"
+        )
+        assert resolved.status_code == 200, resolved.text
+        prompt = resolved.json()["result"]["messages"][0]["content"]["text"]
+        assert "check_printstash_update" in prompt
+        assert "backup and migration" in prompt
+        assert "verified upgrade steps" in prompt
+
+    async def test_update_tool_reports_version_comparison(self, remote, monkeypatch):
+        async def release_status(_version, *, force=False):
+            return {
+                "status": "update_available",
+                "current_version": "0.16.0",
+                "latest_version": "0.17.0",
+            }
+
+        monkeypatch.setattr("app.api.v1.health.get_release_status", release_status)
+        denied = await call(
+            remote,
+            "tools/call",
+            {"name": "check_printstash_update"},
+            bearer="read-only",
+        )
+        assert denied.json()["result"]["isError"]
+        authorized = await call(
+            remote, "tools/call", {"name": "check_printstash_update"}, bearer="admin"
+        )
+        result = authorized.json()["result"]["structuredContent"]
+        assert result["current_version"] == "0.16.0"
+        assert result["latest_version"] == "0.17.0"

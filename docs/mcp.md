@@ -59,6 +59,25 @@ If someone edits a Model after the preview, the batch reports the conflict.
 Dimension search uses the mesh's outer dimensions. Check hole diameters and
 clearance in the CAD file or design notes.
 
+## Use a prompt
+
+In a client that displays MCP prompts, select a PrintStash prompt to start a
+workflow. You can also ask for the same task in chat.
+
+| Prompt | Example |
+| --- | --- |
+| Reorganize my library | “Review my entire library. Propose a collection and tag structure, then preview changes before applying them.” |
+| Find a part that fits | “Find a holder for a 25 mm tube and show the evidence for each match.” |
+| Reuse a design | “Find the router mount, download the source and save my revised STL as a variant.” |
+| Build an assembly project | “Group the base, lid and two clips in a project with an assembly guide.” |
+| Connect a remote library | “Connect Archive from my saved NAS connection and queue its first scan.” |
+| Update PrintStash | “Check the latest stable release and help me upgrade this vault.” |
+
+The update prompt checks the installed and published versions using
+`check_printstash_update`, which requires the administrator scope. Applying an
+upgrade requires access to the deployment. With an MCP connection alone, the
+assistant can show the release and the steps for the installation.
+
 ## Manage a vault from an assistant
 
 A PrintStash administrator can approve the `printstash:admin` scope to let
