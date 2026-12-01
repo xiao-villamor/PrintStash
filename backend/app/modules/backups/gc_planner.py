@@ -731,6 +731,7 @@ def _resume_storage_finalization(session: Session, run: GcRun) -> GcRun:
 
 def run_scheduled_gc(retention_days: int | None = None) -> dict[str, int]:
     """Hourly coordinator: preview, wait, and finalize; never approve itself."""
+    from app.modules.storage.storage_deletion import process_storage_delete_intents
     from app.runtime.maintenance import restore_in_progress
 
     if restore_in_progress():
@@ -740,6 +741,13 @@ def run_scheduled_gc(retention_days: int | None = None) -> dict[str, int]:
     # generation evidence and only reclaims exact, proven creations.
     with get_session_factory().scoped_session() as recovery_session:
         sweep_orphaned_publications(recovery_session, get_backend())
+    result = _advance_scheduled_plan(retention_days)
+    # Manual purges can leave a bounded batch or a retry behind without a GC plan.
+    process_storage_delete_intents()
+    return result
+
+
+def _advance_scheduled_plan(retention_days: int | None) -> dict[str, int]:
     effective_retention = (
         int(settings.trash_retention_days) if retention_days is None else retention_days
     )

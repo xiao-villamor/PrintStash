@@ -10,6 +10,8 @@ the same image. See the [0.16.0 upgrade notes](UPGRADE.md#0160-notes).
 
 ### Fixed
 
+- Mark Moonraker printers offline when their status connection drops, so queued prints wait for the printer to reconnect.
+- Report storage cleanup for the files in the requested purge, including any still pending, and retry authorized deletions hourly even with Trash expiry disabled.
 - Keep Model descriptions readable as the 3D preview resizes by giving them the full inspector width and limiting line length.
 - Give attachments a larger reading area, add fit-to-page and fit-to-width controls for PDFs, and use the standard field and tabs in the Markdown editor.
 - Keep the server responsive when removing a printer during a concurrent database write.

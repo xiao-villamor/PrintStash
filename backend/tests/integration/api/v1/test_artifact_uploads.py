@@ -69,11 +69,13 @@ def _put_chunk(
     payload: bytes,
     *,
     sha256: str | None = None,
+    index: int = 0,
+    offset: int = 0,
 ):
     return client.put(
-        f"/api/v1/artifact-uploads/{upload_id}/chunks/0",
+        f"/api/v1/artifact-uploads/{upload_id}/chunks/{index}",
         params={
-            "offset": 0,
+            "offset": offset,
             "length": len(payload),
             "sha256": sha256 or hashlib.sha256(payload).hexdigest(),
         },
@@ -622,6 +624,56 @@ class TestArtifactUploads:
             ).all()
         }
         assert {"artifact_upload.create", "artifact_upload.finalize"} <= actions
+
+    def test_resumes_an_out_of_order_upload_from_the_saved_plan(
+        self, client: TestClient, auth_headers: dict[str, str], tmp_path
+    ) -> None:
+        use_local_storage(tmp_path)
+        payload = content.oversized_gcode(min_bytes=CHUNK_SIZE)
+        created = client.post(
+            "/api/v1/artifact-uploads",
+            json=_request(payload) | {"purpose": "gcode", "filename": "resumed.gcode"},
+            headers=auth_headers,
+        )
+        assert created.status_code == 201, created.text
+        assert created.json()["mode"] == "api_chunks"
+        upload_id = created.json()["id"]
+        upload_url = f"/api/v1/artifact-uploads/{upload_id}"
+        initial = client.get(f"{upload_url}/plan", headers=auth_headers)
+        assert initial.status_code == 200, initial.text
+        chunk_size = initial.json()["chunk_size"]
+        first, tail = payload[:chunk_size], payload[chunk_size:]
+        uploaded = _put_chunk(
+            client, auth_headers, upload_id, tail, index=1, offset=chunk_size
+        )
+        assert uploaded.status_code == 200, uploaded.text
+
+        resumed = client.get(f"{upload_url}/plan", headers=auth_headers)
+        assert resumed.status_code == 200, resumed.text
+        assert resumed.json()["uploaded_parts"] == [
+            {
+                "index": 1,
+                "offset": chunk_size,
+                "size_bytes": len(tail),
+                "sha256": hashlib.sha256(tail).hexdigest(),
+            }
+        ]
+        uploaded = _put_chunk(client, auth_headers, upload_id, first)
+        assert uploaded.status_code == 200, uploaded.text
+        finalized = client.post(f"{upload_url}/finalize", headers=auth_headers)
+        assert finalized.status_code == 200, finalized.text
+        drain_work()
+
+        job = client.get(
+            f"/api/v1/jobs/{finalized.json()['job_id']}", headers=auth_headers
+        )
+        assert job.status_code == 200, job.text
+        assert job.json()["state"] == "completed", job.text
+        downloaded = client.get(
+            f"/api/v1/files/{job.json()['file_id']}/download", headers=auth_headers
+        )
+        assert downloaded.status_code == 200, downloaded.text
+        assert downloaded.content == payload
 
     def test_concurrent_duplicate_finalize_returns_the_winners_state(
         self,

@@ -16,6 +16,49 @@ def upload(app, path, name, contents):
     return job
 
 
+def check_remote_delete(app, path, device, name, contents):
+    def native_paths():
+        return {row["path"] for row in device.files()}
+
+    before = native_paths()
+    before_sync = app.post(path + "/files/sync")
+    file = upload(app, path, name, contents)
+    remote = file["remote_filename"]
+    lab.require(remote not in before, f"Test file already on printer: {remote}")
+    lab.require(
+        native_paths() == before | {remote},
+        f"Unexpected native inventory after upload: {native_paths()}",
+    )
+    live = device.status()
+    lab.require(
+        live["state"] == "ready",
+        f"Upload started a print: {lab.native_summary(live)}",
+    )
+    if device.backend == "prusalink":
+        native = device.call("/api/v1/files/usb/" + remote)
+        lab.require(
+            native["size"] == len(contents),
+            f"Unexpected native USB file size: {native}",
+        )
+    rows = app.post(path + "/files/sync")
+    item = next((row for row in rows if row["remote_filename"] == remote), None)
+    lab.require(
+        item and item["size_bytes"] == len(contents),
+        f"Missing or incomplete upload in PrintStash inventory: {rows}",
+    )
+    app.call("DELETE", path + f"/files/{item['id']}")
+    lab.require(
+        native_paths() == before,
+        f"Native inventory after delete: {native_paths()}, expected {before}",
+    )
+    after_sync = app.post(path + "/files/sync")
+    lab.require(
+        {row["remote_filename"] for row in after_sync}
+        == {row["remote_filename"] for row in before_sync},
+        f"Unexpected PrintStash inventory after delete: {after_sync}",
+    )
+
+
 def moonraker(app, path, device):
     def native_head():
         return device.call("/printer/objects/query?toolhead")["status"]["toolhead"]
@@ -50,7 +93,10 @@ def moonraker(app, path, device):
         25,
         f"PrintStash jog readback, native X={target}",
     )
-    return f"XYZ travel limits {displayed} mm, native and app X reached {target} mm"
+    check_remote_delete(
+        app, path, device, "moonraker-delete.gcode", b"G90\nG28\nM400\n"
+    )
+    return f"XYZ limits {displayed} mm, X jog to {target} mm, native file deletion"
 
 
 def bambu(app, path, device):
@@ -111,6 +157,9 @@ def bambu(app, path, device):
 
 
 def octoprint(app, path, device):
+    check_remote_delete(
+        app, path, device, "octoprint-delete.gcode", b"G90\nG28\nM400\n"
+    )
     name = "octoprint-external-pause.gcode"
     file = upload(app, path, name, b"G90\nG28\n" + b"G4 P2000\n" * 35)
     job = app.post(
@@ -146,7 +195,7 @@ def octoprint(app, path, device):
         20,
         f"External OctoPrint pause, native paused={flags['paused']}, printing={flags['printing']}",
     )
-    return "external VIRTUAL pause reflected in both app state and history"
+    return "external VIRTUAL pause reflected in app state and history, native file deletion"
 
 
 def prusalink(app, path, device):
@@ -162,23 +211,7 @@ def prusalink(app, path, device):
     )
     contents = Path("/prusaslicer.bgcode").read_bytes()
     name = "prusa-binary.bgcode"
-    upload(app, path, name, contents)
-    native = device.call("/api/v1/files/usb/" + name)
-    lab.require(
-        native["size"] == len(contents) and device.status()["state"] == "ready",
-        f"Native USB file {native}, device {lab.native_summary(device.status())}",
-    )
-    rows = app.post(path + "/files/sync")
-    item = next((r for r in rows if lab.basename(r["remote_filename"]) == name), None)
-    lab.require(
-        item and item["size_bytes"] == len(contents),
-        f"PrintStash inventory {rows}, native USB {native}",
-    )
-    app.call("DELETE", path + f"/files/{item['id']}")
-    lab.require(
-        name not in [row["path"] for row in device.files()],
-        "Deleted binary still on native USB",
-    )
+    check_remote_delete(app, path, device, name, contents)
     return f"native model {model}, Digest login, binary USB file {len(contents)} bytes, delete"
 
 

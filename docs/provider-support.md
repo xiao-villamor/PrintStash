@@ -157,6 +157,9 @@ Current behavior:
 
 Safety rules:
 
+- On firmware that restricts local write commands, enable LAN Only and Developer
+  Mode before qualifying upload and print controls. Record the firmware and
+  network mode with the result. [Bambu Lab security white paper](https://cdn1.bambulab.com/trust-center/file/bambulab-security-whitepaper-en.pdf#page=15)
 - PrintStash checks readiness before a Bambu Vault send or a start from Files. A printer reporting `PREPARE` is already busy with its next print.
 - **Upload from library** transfers the file. Choose **Start** in Files or select
   **Start print immediately** in the send dialog to run it.
@@ -287,6 +290,18 @@ prove a given printer model/firmware combination actually behaves this way.
 Entries below are added only after someone verifies status, upload/start,
 pause/resume/cancel and any supported file or history operations on real
 hardware. Use the per-provider sections above to identify supported actions.
+
+For a complete hardware entry, record the PrintStash commit or release, the
+printer model and firmware, and the controller version where applicable.
+Use a supervised print and verify these additional cases for the provider:
+
+| Provider | Case to verify on the target hardware |
+| --- | --- |
+| Neptune 4 family | Select the Neptune preset and confirm the controller reports the expected travel limits. Confirm a connection loss is shown and held work resumes only after the controller reports readiness. |
+| Bambu LAN | Confirm an upload-only send leaves the printer idle, syncs its cache entry, and can explicitly start the intended plate. Start a second job from outside PrintStash and record what history shows with the file present and after the cache no longer contains it. |
+| PrusaLink | Record the authentication and storage mode. Transfer a locally validated `.bgcode` file, verify the USB or local file, start it explicitly and confirm deletion of an idle test file. |
+| OctoPrint / OctoPi | Record the server version and attached firmware. Upload an idle test file, verify native listing, and confirm pause/resume, cancellation and scoped deletion with the correct API key. |
+| Centauri Carbon / Carbon 2 | For each model, verify a file larger than 1 MiB transfers without starting, then explicitly start, pause, reconnect, resume and cancel. Confirm the job by its reported filename or printer display. Leave file inventory operations disabled. |
 
 | Provider | Model | Firmware | Date | Tester | Result | Notes |
 | --- | --- | --- | --- | --- | --- | --- |

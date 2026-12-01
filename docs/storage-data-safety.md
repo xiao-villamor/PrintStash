@@ -35,6 +35,10 @@ through its existing manual action. Storage capability checks and the ownership
 ledger still apply, and a provider that cannot prove the object may retain bytes
 and report cleanup as blocked.
 
+Manual Trash purges process a bounded batch and report completed, pending, and
+blocked cleanup for the selected resources. The hourly storage cleanup retries
+remaining authorized deletions even when Trash expiry is disabled.
+
 Deleting a Multipart Model or removing/replacing its uploaded cover retires the
 cover reference. On Guarded storage, PrintStash first checks the committed
 ownership record, size and content hash. For local storage (including FUSE),

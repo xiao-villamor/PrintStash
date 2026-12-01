@@ -84,7 +84,7 @@ unless noted.
 | --- | --- | --- |
 | **Moonraker / Klipper** | Stable | Remote files, matching print history, measured filament use |
 | **Elegoo Neptune 4 / Pro / Plus / Max** | Via Moonraker | Dedicated setup preset |
-| **Bambu LAN** | Beta | External-job history; file recovery depends on the printer cache. No remote file listing |
+| **Bambu LAN** | Beta | Syncs G-code and 3MF files under `/cache`. External-job file recovery depends on the cache; remote deletion is unavailable |
 | **PrusaLink** | Beta | Local FDM; remote files and validated `.bgcode` upload. No Prusa Connect |
 | **OctoPrint / OctoPi** | Beta | Remote files |
 | **Elegoo Centauri Carbon / Carbon 2** | Beta | No file listing or history import. Carbon 2 upload unconfirmed on hardware |

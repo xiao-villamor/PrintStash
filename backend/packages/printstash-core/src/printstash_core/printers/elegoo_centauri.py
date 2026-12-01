@@ -31,6 +31,10 @@ class ElegooCentauriError(RuntimeError):
         self.code = code
 
 
+# Allow time for pycentauri's fallback status poll before declaring an outage.
+_STATUS_UPDATE_TIMEOUT = 30.0
+
+
 ELEGOO_CENTAURI_CAPABILITIES = ProviderCapabilities(
     supported=frozenset(
         {
@@ -330,10 +334,19 @@ class ElegooCentauriClient:
     ) -> None:
         connection = await self._connector(False)
         try:
-            async for status in connection.watch():
-                await on_status(self.normalize_status(status))
-                if stop_event is not None and stop_event.is_set():
+            updates = aiter(connection.watch())
+            while stop_event is None or not stop_event.is_set():
+                try:
+                    async with asyncio.timeout(_STATUS_UPDATE_TIMEOUT):
+                        status = await anext(updates)
+                except StopAsyncIteration:
                     return
+                except TimeoutError as exc:
+                    # The CC2 watch can keep retrying internally after the broker drops.
+                    raise ElegooCentauriError(
+                        "Centauri status stream timed out"
+                    ) from exc
+                await on_status(self.normalize_status(status))
         except PrinterError as exc:
             raise ElegooCentauriError(str(exc)) from exc
         except (OSError, asyncio.TimeoutError) as exc:

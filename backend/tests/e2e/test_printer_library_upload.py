@@ -1,11 +1,98 @@
-"""A saved Revision reaches a disposable Moonraker through the upload-only API."""
+"""Library Revisions reach disposable printers and stay intact on remote deletion."""
 
 import pytest
+from sqlmodel import Session
 
+from app.db.models import PrinterProvider
+from app.modules.printing.printer_provider import (
+    build_provider_registry,
+    get_provider_client,
+)
 from app.modules.storage.storage_backend.runtime import get_backend
-from tests.factories import a_gcode_artifact, build_printer
+from tests.factories import a_gcode_artifact, build_printer, content
+from tests.fakes.mock_octoprint import create_app as create_octoprint
 from tests.fakes.mock_printer import create_app
+from tests.fakes.mock_prusalink import create_app as create_prusalink
 from tests.fakes.server import start_server
+
+
+@pytest.fixture(
+    params=[
+        pytest.param(
+            (PrinterProvider.MOONRAKER, create_app, "moonraker_url"), id="moonraker"
+        ),
+        pytest.param(
+            (PrinterProvider.OCTOPRINT, create_octoprint, "octoprint_url"),
+            id="octoprint",
+        ),
+        pytest.param(
+            (PrinterProvider.PRUSALINK, create_prusalink, "prusalink_url"),
+            id="prusalink",
+        ),
+    ],
+)
+def remote_file_printer(request: pytest.FixtureRequest, e2e_db: Session):
+    provider, create_controller, url_field = request.param
+    controller, _ = create_controller()
+    server = start_server(controller)
+    try:
+        yield build_printer(e2e_db, provider=provider, **{url_field: server.base_url})
+    finally:
+        server.stop()
+
+
+class TestDeleteRemoteFile:
+    @pytest.mark.critical
+    @pytest.mark.asyncio
+    async def test_removes_only_the_remote_copy(
+        self, api, superuser_headers, e2e_db, remote_file_printer
+    ) -> None:
+        printer = remote_file_printer
+        native = get_provider_client(printer, registry=build_provider_registry())
+        revision = a_gcode_artifact(e2e_db, "remote-copy")
+        payload = content.gcode()
+        get_backend().write_bytes(payload, revision.path)
+        path = f"/api/v1/printers/{printer.id}"
+        original_inventory = {
+            row["path"]: row["size"] for row in await native.list_files()
+        }
+        assert original_inventory
+        sent = await api.post(
+            f"{path}/send",
+            headers=superuser_headers,
+            json={"file_id": revision.id, "start_print": False},
+        )
+        assert sent.status_code == 200, sent.text
+        remote_name = sent.json()["remote_filename"]
+        assert remote_name not in original_inventory
+        assert {row["path"]: row["size"] for row in await native.list_files()} == {
+            **original_inventory,
+            remote_name: len(payload),
+        }
+        synced = await api.post(f"{path}/files/sync", headers=superuser_headers)
+        assert synced.status_code == 200, synced.text
+        target = next(
+            row for row in synced.json() if row["remote_filename"] == remote_name
+        )
+
+        deleted = await api.delete(
+            f"{path}/files/{target['id']}", headers=superuser_headers
+        )
+
+        assert deleted.status_code == 200, deleted.text
+        assert {
+            row["path"]: row["size"] for row in await native.list_files()
+        } == original_inventory
+        resynced = await api.post(f"{path}/files/sync", headers=superuser_headers)
+        assert resynced.status_code == 200, resynced.text
+        assert {row["remote_filename"] for row in resynced.json()} == set(
+            original_inventory
+        )
+        downloaded = await api.get(
+            f"/api/v1/files/{revision.id}/download", headers=superuser_headers
+        )
+        assert downloaded.status_code == 200, downloaded.text
+        assert downloaded.content == payload
 
 
 @pytest.fixture
