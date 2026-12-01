@@ -218,6 +218,34 @@ class TestContentProjection:
         assert db_session.exec(select(SearchPassage)).all() == []
         bind_content_projection(previous)
 
+    @pytest.mark.parametrize(("size", "expected_batches"), [(1, 1), (64, 1), (129, 3)])
+    def test_bulk_registration_bounds_write_batches(
+        self, projection, db_session, sql_statements, size, expected_batches
+    ):
+        # Half the source IDs already have work waiting. The change must reset those
+        # cursors and advance their revisions atomically alongside the new requests.
+        content_changed(db_session, "model", range(1, size, 2))
+        db_session.commit()
+        with sql_statements.recording():
+            content_changed(db_session, "model", range(1, size + 1))
+        writes = [
+            s
+            for s in sql_statements.statements
+            if s.sql.startswith("INSERT INTO search_projection_requests")
+        ]
+        assert len(writes) == expected_batches
+        assert max(s.bound_parameters for s in writes) <= 999
+        revisions = dict(
+            db_session.exec(
+                select(
+                    SearchProjectionRequest.source_id, SearchProjectionRequest.revision
+                )
+            ).all()
+        )
+        assert revisions == {
+            i: 1 + (i % 2 == 1 and i < size) for i in range(1, size + 1)
+        }
+
 
 @pytest.fixture
 def statements(db_session) -> list[str]:
@@ -866,28 +894,3 @@ class TestProcessPending:
     def test_rejects_an_unbounded_page(self, db_session, limit):
         with pytest.raises(ValueError, match="search_projection_limit"):
             process_pending(db_session, limit=limit)
-
-
-@pytest.mark.parametrize(("size", "expected_batches"), [(1, 1), (64, 1), (129, 3)])
-def test_bulk_registration_bounds_write_batches(
-    projection, db_session, sql_statements, size, expected_batches
-):
-    # Half the source IDs already have work waiting. The change must reset those
-    # cursors and advance their revisions atomically alongside the new requests.
-    content_changed(db_session, "model", range(1, size, 2))
-    db_session.commit()
-    with sql_statements.recording():
-        content_changed(db_session, "model", range(1, size + 1))
-    writes = [
-        s
-        for s in sql_statements.statements
-        if s.sql.startswith("INSERT INTO search_projection_requests")
-    ]
-    assert len(writes) == expected_batches
-    assert max(s.bound_parameters for s in writes) <= 999
-    revisions = dict(
-        db_session.exec(
-            select(SearchProjectionRequest.source_id, SearchProjectionRequest.revision)
-        ).all()
-    )
-    assert revisions == {i: 1 + (i % 2 == 1 and i < size) for i in range(1, size + 1)}

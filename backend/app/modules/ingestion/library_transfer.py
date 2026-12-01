@@ -748,7 +748,9 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
         newest_capture = (
             select(col(ProvenanceCapture.id))
             .where(ProvenanceCapture.provenance_source_id == ModelProvenanceSource.id)
-            .order_by(col(ProvenanceCapture.captured_at).desc())
+            .order_by(
+                col(ProvenanceCapture.captured_at).desc(), col(ProvenanceCapture.id)
+            )
             .limit(1)
             .correlate(ModelProvenanceSource)
             .scalar_subquery()

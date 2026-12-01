@@ -186,6 +186,97 @@ def _make_gcode(
 
 
 class TestSyncPrinterFiles:
+    def test_failed_inventory_refresh_can_be_retried(self, db_session, make_printer):
+        from sqlalchemy import event
+
+        printer_id = make_printer().id
+        initial = [{"path": "old.gcode", "size": 20}]
+        sync_printer_files(db_session, printer_id=printer_id, remote_files=initial)
+        # Flush existing changes before the simulated failure in inserting new rows.
+        updated = [{"path": "old.gcode", "size": 30}, {"path": "new.gcode"}]
+
+        def fail_insert(conn, cursor, statement, params, context, many):
+            if statement.lower().startswith("insert into printer_files"):
+                raise RuntimeError("interrupted inventory refresh")
+
+        engine = db_session.get_bind()
+        event.listen(engine, "before_cursor_execute", fail_insert)
+        try:
+            with pytest.raises(RuntimeError, match="interrupted inventory"):
+                sync_printer_files(
+                    db_session, printer_id=printer_id, remote_files=updated
+                )
+        finally:
+            event.remove(engine, "before_cursor_execute", fail_insert)
+            db_session.rollback()
+        assert [
+            (r.remote_filename, r.size_bytes)
+            for r in pf.list_printer_files(db_session, printer_id=printer_id)
+        ] == [("old.gcode", 20)]
+        rows = sync_printer_files(
+            db_session, printer_id=printer_id, remote_files=updated
+        )
+        assert [(r.remote_filename, r.size_bytes) for r in rows] == [
+            ("new.gcode", None),
+            ("old.gcode", 30),
+        ]
+
+    def test_inventory_refresh_scales_by_report_batch(
+        self,
+        db_session,
+        make_model,
+        make_file,
+        make_printer,
+        make_print_job,
+        sql_statements,
+    ):
+        printer = make_printer()
+        model = make_model("Machine fixtures")
+        known = make_file(
+            model, filename="known.gcode", file_type="gcode", size_bytes=1234
+        )
+        make_print_job(
+            known, printer_id=printer.id, remote_filename="sent.gcode", source="vault"
+        )
+        counts = []
+        for size in (8, 64, 260):
+            reported = [
+                {"path": f"machine-{i}.gcode", "size": 1234 if i % 4 == 2 else 20 + i}
+                for i in range(size)
+            ]
+            reported.extend(
+                [
+                    {"path": "sub/known.gcode"},
+                    {"path": "by-size.gcode", "size": 1234},
+                    {"path": "sent.gcode"},
+                    {"path": build_traceable_remote_filename(known)},
+                ]
+            )
+            counts_at_size = []
+            for _ in range(2):
+                with sql_statements.recording():
+                    rows = sync_printer_files(
+                        db_session, printer_id=printer.id, remote_files=reported
+                    )
+                assert [r.remote_filename for r in rows] == sorted(
+                    r["path"] for r in reported
+                )
+                assert {r.matched_by for r in rows if r.file_id == known.id} == {
+                    "vault_marker",
+                    "upload_history",
+                    "filename",
+                    "size",
+                }
+                assert sum(r.matched_by == "external" for r in rows) == size - size // 4
+                counts_at_size.append(sql_statements.count)
+            counts.append(counts_at_size)
+        assert counts[1][0] <= counts[0][0] + 1 and counts[1][1] <= counts[0][1], counts
+        # The last inventory crosses the 256-item match batch; each extra batch
+        # can read marker IDs, upload history, filenames and sizes once.
+        assert counts[2][0] <= counts[1][0] + 5 and counts[2][1] <= counts[1][1] + 5, (
+            counts
+        )
+
     @pytest.mark.parametrize("custom_name", [False, True])
     def test_sync_preserves_selected_plate(self, db_session: Session, custom_name):
         _, file = _make_gcode(db_session, name="part.gcode.3mf")

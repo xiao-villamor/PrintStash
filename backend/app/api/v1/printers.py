@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from itertools import batched
 from typing import Annotated, Awaitable, Callable, List, Optional
 
 from fastapi import (
@@ -25,6 +26,7 @@ from printstash_core.printers import (
     ProviderRegistry,
 )
 from printstash_core.printers.contracts import ProjectPrintClient
+from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, select
 
 from app.api.command_actor import CommandActor, command_session, require_command_user
@@ -296,23 +298,28 @@ def _printer_file_reads(
     rows: list[PrinterFile],
     *,
     printer_name: str,
-    user: User | None = None,
+    user: User,
 ) -> list[PrinterFileRead]:
-    """Compose PrinterFileReads with one batched File/Model lookup."""
+    """Resolve the same Collection grants for the inventory in bounded batches."""
     file_ids = {row.file_id for row in rows if row.file_id is not None}
-    files_by_id: dict[int, tuple[File, Model | None]] = {}
-    if file_ids:
-        for file_row, model_row in session.exec(
+    files_by_id: dict[int, tuple[File, Model]] = {}
+    for batch in batched(file_ids, 500, strict=False):
+        linked = session.exec(
             select(File, Model)
-            .outerjoin(Model, Model.id == File.model_id)
-            .where(File.id.in_(file_ids))  # type: ignore[union-attr]
-        ).all():
-            files_by_id[int(file_row.id)] = (file_row, model_row)
+            .join(Model, col(Model.id) == col(File.model_id))
+            .where(col(File.id).in_(batch), live(Model))
+            .options(lazyload("*"))
+        ).all()
+        roles = rbac.effective_roles_for_collections(
+            session, user, (model.collection_id for _, model in linked)
+        )
+        for file, model in linked:
+            if rbac.role_allows(roles[model.collection_id], CollectionRole.VIEW):
+                assert file.id is not None
+                files_by_id[file.id] = (file, model)
     out: list[PrinterFileRead] = []
     for row in rows:
         file_row, model_row = files_by_id.get(row.file_id or 0, (None, None))
-        if user is not None and not _can_view_file(session, user, file_row):
-            file_row, model_row = None, None
         out.append(
             _to_printer_file_read(
                 row,
@@ -322,18 +329,6 @@ def _printer_file_reads(
             )
         )
     return out
-
-
-def _can_view_file(session: Session, user: User, file_row: File | None) -> bool:
-    if file_row is None:
-        return user.is_superuser
-    model = session.get(Model, file_row.model_id)
-    if model is None or model.deleted_at is not None:
-        return False
-    return rbac.role_allows(
-        rbac.effective_collection_role(session, user, model.collection_id),
-        CollectionRole.VIEW,
-    )
 
 
 def _require_file_role(

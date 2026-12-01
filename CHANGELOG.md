@@ -8,7 +8,7 @@
 
 ### Performance
 
-- Reduce database work when listing Documents and profile usage, exporting assemblies and provenance, and preparing search index batches.
+- Reduce database work when listing Documents and profile usage, exporting assemblies and provenance, and preparing search index batches. Printer inventory sync now matches files in batches and commits a complete refresh together.
 
 - Load and restore the library sidebar faster for users with access to shared collections.
 

@@ -370,6 +370,39 @@ class TestExportPayload:
 
         assert (payload["models"], payload["counts"]) == ([], {"models": 0, "files": 0})
 
+    def test_export_scopes_bulk_reads_without_binding_the_library(
+        self,
+        db_session,
+        make_model,
+        make_file,
+        make_collection,
+        make_provenance_source,
+        make_user,
+        sql_statements,
+    ):
+        viewer = make_user()
+        shared = make_collection("Shared")
+        hidden = make_collection("Hidden")
+        grant_collection_role(db_session, viewer, shared)
+        bounds = []
+        for i in range(24):
+            model = make_model(f"Part {i}", collection=hidden if i % 4 == 3 else shared)
+            make_file(model)
+            make_provenance_source(model, source_item_id=str(i))
+            if i in (0, 23):
+                models_exports.export_payload(db_session, viewer)
+                with sql_statements.recording():
+                    result = models_exports.export_payload(db_session, viewer)
+                assert result["counts"]["files"] == sum(
+                    n % 4 != 3 for n in range(i + 1)
+                )
+                bounds.append(
+                    (sql_statements.count, sql_statements.max_bound_parameters)
+                )
+        assert bounds[0] == bounds[1], max(
+            sql_statements.statements, key=lambda s: s.bound_parameters
+        )
+
 
 class TestExportVolumeEvidence:
     @pytest.mark.parametrize(
@@ -451,32 +484,3 @@ class TestExportVolumeEvidence:
                 "volume_mm3",
             )
         ) == ("", "", "", "", "")
-
-
-def test_export_scopes_bulk_reads_without_binding_the_library(
-    db_session,
-    make_model,
-    make_file,
-    make_collection,
-    make_provenance_source,
-    make_user,
-    sql_statements,
-):
-    viewer = make_user()
-    shared = make_collection("Shared")
-    hidden = make_collection("Hidden")
-    grant_collection_role(db_session, viewer, shared)
-    bounds = []
-    for i in range(24):
-        model = make_model(f"Part {i}", collection=hidden if i % 4 == 3 else shared)
-        make_file(model)
-        make_provenance_source(model, source_item_id=str(i))
-        if i in (0, 23):
-            models_exports.export_payload(db_session, viewer)
-            with sql_statements.recording():
-                result = models_exports.export_payload(db_session, viewer)
-            assert result["counts"]["files"] == sum(n % 4 != 3 for n in range(i + 1))
-            bounds.append((sql_statements.count, sql_statements.max_bound_parameters))
-    assert bounds[0] == bounds[1], max(
-        sql_statements.statements, key=lambda s: s.bound_parameters
-    )

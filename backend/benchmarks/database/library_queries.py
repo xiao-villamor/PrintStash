@@ -22,10 +22,15 @@ from app.db.models import (
     ProvenanceCapture,
     User,
 )
+from app.modules.printing.printer_files import sync_printer_files
+from tests._statements import StatementLog
 from tests.containers import fresh_postgres_database, shutdown_containers
 from tests.factories import (
     build_collection,
+    build_file,
     build_model,
+    build_print_job,
+    build_printer,
     build_provenance_source,
     build_user,
     grant_collection_role,
@@ -244,6 +249,77 @@ def measure(url: str, size: int) -> None:
             )
             samples.append((perf_counter() - started) * 1000)
         print(engine.name, size, "capture latest ms", round(median(samples[1:]), 3))
+    with Session(engine) as session:
+        printer = build_printer(session)
+        printer_id = printer.id
+        assert printer_id is not None
+        model = build_model(session)
+        gcode = build_file(
+            session,
+            model,
+            filename="fixture.gcode",
+            file_type="gcode",
+            size_bytes=12345,
+        )
+        build_print_job(
+            session,
+            gcode,
+            printer=printer,
+            remote_filename="sent.gcode",
+            source="vault",
+        )
+        reported = [
+            {"path": f"machine-{i}.gcode", "size": 12345 if i % 8 == 0 else i}
+            for i in range(size // 10)
+        ] + [{"path": "sub/fixture.gcode"}, {"path": "sent.gcode"}]
+        log = StatementLog()
+        plans = {}
+
+        def explain_inventory(conn, cursor, statement, params, context, many):
+            # Capture only the matching ladder. EXPLAIN ANALYZE executes SELECT.
+            if "row_number()" not in statement:
+                return
+            raw = conn.connection.cursor()
+            try:
+                prefix = (
+                    "EXPLAIN QUERY PLAN "
+                    if engine.name == "sqlite"
+                    else "EXPLAIN (ANALYZE, BUFFERS) "
+                )
+                raw.execute(prefix + statement, params)
+                plans[statement] = raw.fetchall()
+            finally:
+                raw.close()
+
+        for kind in ("first sync", "repeat sync", "removed half"):
+            if kind == "removed half":
+                reported = reported[::2]
+            started = perf_counter()
+            with log.recording():
+                result = sync_printer_files(
+                    session, printer_id=printer_id, remote_files=reported
+                )
+            elapsed = (perf_counter() - started) * 1000
+            print(
+                engine.name,
+                len(reported),
+                kind,
+                len(result),
+                log.count,
+                round(elapsed, 2),
+                "ms",
+                flush=True,
+            )
+        # Keep plan collection outside the timed runs.
+        event.listen(engine, "before_cursor_execute", explain_inventory)
+        try:
+            sync_printer_files(
+                session, printer_id=printer_id, remote_files=reported[:16]
+            )
+        finally:
+            event.remove(engine, "before_cursor_execute", explain_inventory)
+        for plan in plans.values():
+            print(engine.name, "inventory matching plan", plan)
     engine.dispose()
 
 
