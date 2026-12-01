@@ -1,4 +1,4 @@
-"""Optional tag filters preserve the unfiltered library selection."""
+"""Library text and effective-tag filters compose without narrowing absent filters."""
 
 import pytest
 from sqlmodel import select
@@ -25,3 +25,21 @@ class TestApplyLibrarySearch:
         rows = db_session.exec(statement).all()
 
         assert {row.id for row in rows} == {tagged.id, plain.id}
+
+    def test_intersects_text_with_effective_tags(
+        self, db_session, make_model, make_tag, tag_model
+    ):
+        bracket = make_model("Router bracket")
+        make_model("Router stand")
+        adapter = make_model("Cable adapter")
+        hardware = make_tag("hardware")
+        tag_model(bracket, hardware)
+        tag_model(adapter, hardware)
+
+        statement = apply_library_search(
+            select(Model).where(live(Model)),
+            query="router",
+            tag_slugs=["hardware"],
+        )
+
+        assert [row.id for row in db_session.exec(statement).all()] == [bracket.id]
