@@ -162,15 +162,18 @@ test.describe("Loaded Library surfaces", () => {
     const last = page.getByRole("link", { name: /^Model 143 / });
     await expect(last).toBeVisible();
     const anchor = await page.locator("main").evaluate((main) => {
-      const top = main.getBoundingClientRect().top;
+      const { top, bottom } = main.getBoundingClientRect();
       const node = Array.from(main.querySelectorAll<HTMLElement>("[data-library-key]")).find(
-        (candidate) => candidate.getBoundingClientRect().bottom > top,
+        (candidate) => {
+          const bounds = candidate.getBoundingClientRect();
+          return bounds.bottom > top && bounds.top < bottom;
+        },
       );
       if (!node?.dataset.libraryKey) throw new Error("Missing visible reading anchor");
       return node.dataset.libraryKey;
     });
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.locator(`[data-library-key="${anchor}"]`)).toBeVisible();
+    await expect(page.locator(`[data-library-key="${anchor}"]`)).toBeInViewport();
     expect(
       await page.locator("main").evaluate((main) => main.scrollWidth <= main.clientWidth),
     ).toBe(true);
