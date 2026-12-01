@@ -44,12 +44,26 @@ export interface UserPasswordUpdate {
   password: string;
 }
 
+export type ApiKeyAccess =
+  | "account"
+  | "library_read"
+  | "library_upload"
+  | "library_edit"
+  | "library_write";
+
+export interface ApiKeyOptions {
+  access?: ApiKeyAccess;
+  expires_at?: string;
+}
+
 export interface ApiKeyRead {
   id: number;
   name: string;
   prefix: string;
   created_at: string;
   last_used_at: string | null;
+  access: ApiKeyAccess;
+  expires_at: string | null;
 }
 
 export interface ApiKeyCreateResponse extends ApiKeyRead {

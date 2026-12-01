@@ -170,7 +170,7 @@ import type {
   UnownedRemoteBackupCandidate,
   UnownedS3BackupCandidate,
 } from "@/lib/api";
-import type { StorageConnection } from "@/types";
+import type { ApiKeyAccess, ApiKeyOptions, StorageConnection } from "@/types";
 import { useAuth } from "@/lib/auth-context";
 import { usePrinters, useVaultStats, useVaultConfig } from "@/lib/queries";
 import {
@@ -307,6 +307,29 @@ function selectedOption<T extends number | string>(
   value: number | string,
 ): T {
   return options.find((option) => option === value) ?? options[0];
+}
+
+const API_KEY_ACCESS = [
+  "account",
+  "library_read",
+  "library_upload",
+  "library_edit",
+  "library_write",
+] as const satisfies readonly ApiKeyAccess[];
+
+function apiKeyAccessLabel(access: ApiKeyAccess): string {
+  switch (access) {
+    case "account":
+      return uiText("Full account");
+    case "library_read":
+      return uiText("Read library");
+    case "library_upload":
+      return uiText("Read and upload");
+    case "library_edit":
+      return uiText("Read and edit");
+    case "library_write":
+      return uiText("Read, upload and edit");
+  }
 }
 
 const COLLECTION_ROLES = ["view", "edit", "admin"] as const satisfies readonly CollectionRole[];
@@ -707,6 +730,8 @@ export function SettingsPanel() {
       : null;
   const newApiKey = receipt?.secret ?? null;
   const [keyName, setKeyName] = useState("Programmatic access");
+  const [keyAccess, setKeyAccess] = useState<ApiKeyAccess>("account");
+  const [keyExpiry, setKeyExpiry] = useState("");
   const keyBusy = keyCommand.isPending;
   const extensionSetupReady = receipt?.handoff !== null && receipt?.handoff !== undefined;
   const accountLive = useRef(true);
@@ -1474,11 +1499,15 @@ export function SettingsPanel() {
     const username = user.username;
     let handoffPrepared = false;
     try {
+      const options: ApiKeyOptions = {};
+      if (!extension && keyAccess !== "account") options.access = keyAccess;
+      if (!extension && keyExpiry) options.expires_at = new Date(keyExpiry).toISOString();
       await keyCommand.mutateAsync({
         kind: "create",
         userId: user.id,
         session,
         name: extension ? "Browser extension" : keyName.trim() || "Programmatic access",
+        options,
         receiveReceipt: (result) => {
           if (!accountCurrent(session)) return;
           setOwnedReceipt({ ...result, handoff: null, extension });
@@ -4120,7 +4149,7 @@ export function SettingsPanel() {
                 <SettingsCard
                   title={uiText("API keys")}
                   description={uiText(
-                    "Create credentials for scripts and integrations, then exchange them for a JWT at login.",
+                    "Create and revoke credentials for scripts and integrations.",
                   )}
                 >
                   <div className="space-y-4 py-4">
@@ -4130,7 +4159,7 @@ export function SettingsPanel() {
                       </p>
                     ) : (
                       <>
-                        <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                        <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
                           <FormField htmlFor="api-key-name" label={uiText("Key name")}>
                             <Input
                               id="api-key-name"
@@ -4138,6 +4167,34 @@ export function SettingsPanel() {
                               onChange={(event) => setKeyName(event.target.value)}
                               className="max-w-none"
                               maxLength={128}
+                            />
+                          </FormField>
+                          <FormField htmlFor="api-key-access" label={uiText("Permissions")}>
+                            <select
+                              id="api-key-access"
+                              className={cn(INPUT, "max-w-none")}
+                              value={keyAccess}
+                              onChange={(event) =>
+                                setKeyAccess(selectedOption(API_KEY_ACCESS, event.target.value))
+                              }
+                            >
+                              {API_KEY_ACCESS.map((access) => (
+                                <option key={access} value={access}>
+                                  {apiKeyAccessLabel(access)}
+                                </option>
+                              ))}
+                            </select>
+                          </FormField>
+                          <FormField
+                            htmlFor="api-key-expiry"
+                            label={uiText("Expires at (optional)")}
+                          >
+                            <Input
+                              id="api-key-expiry"
+                              type="datetime-local"
+                              value={keyExpiry}
+                              onChange={(event) => setKeyExpiry(event.target.value)}
+                              className="max-w-none"
                             />
                           </FormField>
                           <Button
@@ -4174,15 +4231,18 @@ export function SettingsPanel() {
                               >
                                 <Copy className="h-4 w-4" />
                               </button>
-                              <button
-                                type="button"
-                                onClick={copyOrcaCommand}
-                                className={BTN_SECONDARY}
-                                title={uiText("Copy OrcaSlicer post-processing command")}
-                              >
-                                <Copy className="h-3.5 w-3.5" />
-                                {uiText("Orca command")}
-                              </button>
+                              {apiKeys.find((key) => key.id === receipt?.keyId)?.access ===
+                                "account" && (
+                                <button
+                                  type="button"
+                                  onClick={copyOrcaCommand}
+                                  className={BTN_SECONDARY}
+                                  title={uiText("Copy OrcaSlicer post-processing command")}
+                                >
+                                  <Copy className="h-3.5 w-3.5" />
+                                  {uiText("Orca command")}
+                                </button>
+                              )}
                             </div>
                           </div>
                         )}
@@ -4226,9 +4286,16 @@ export function SettingsPanel() {
                                 aria-label={`${uiText("API key")}: ${key.name}`}
                                 className="grid grid-cols-[minmax(0,1fr)_11rem_7rem_6rem] items-center gap-3 border-t border-border py-2.5"
                               >
-                                <p className="truncate text-sm font-medium text-foreground">
-                                  {key.name}
-                                </p>
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-medium text-foreground">
+                                    {key.name}
+                                  </p>
+                                  <p className="text-sm text-muted-foreground">
+                                    {apiKeyAccessLabel(key.access)}
+                                    {key.expires_at &&
+                                      ` · ${uiText("Expires {value1}", { value1: formatDateTime(key.expires_at) })}`}
+                                  </p>
+                                </div>
                                 <p className="font-mono text-sm text-muted-foreground">
                                   {key.prefix}…
                                 </p>

@@ -161,6 +161,8 @@ export type {
 
 export type {
   AuthProvidersRead,
+  ApiKeyAccess,
+  ApiKeyOptions,
   ApiKeyCreateResponse,
   ApiKeyRead,
   LoginRequest,

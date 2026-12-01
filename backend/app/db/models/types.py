@@ -344,6 +344,14 @@ class OperatorGateState(str, Enum):
     HELD = "held"
 
 
+class ApiKeyAccess(StrEnum):
+    ACCOUNT = "account"
+    LIBRARY_READ = "library_read"
+    LIBRARY_UPLOAD = "library_upload"
+    LIBRARY_EDIT = "library_edit"
+    LIBRARY_WRITE = "library_write"
+
+
 class CollectionRole(str, Enum):
     VIEW = "view"
     EDIT = "edit"

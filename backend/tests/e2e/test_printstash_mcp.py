@@ -42,10 +42,12 @@ def export_dir(tmp_path: Path) -> Path:
 @pytest_asyncio.fixture
 async def mcp_session(api, superuser_headers, mcp_script, export_dir):
     key = await api.post(
-        "/api/v1/auth/api-keys", headers=superuser_headers, json={"name": "MCP test"}
+        "/api/v1/auth/api-keys",
+        headers=superuser_headers,
+        json={"name": "MCP test", "access": "library_write"},
     )
     assert key.status_code == 200, key.text
-    connector = mcp_script.PrintStashClient(api, "e2e-admin", key.json()["api_key"])
+    connector = mcp_script.PrintStashClient(api, None, key.json()["api_key"])
     server = mcp_script.build_server(connector, export_dir)
     return create_connected_server_and_client_session(server)
 
@@ -114,6 +116,22 @@ class TestPrintStashMcp:
                 mcp_client, "search_collections", query="Network", minimum_role="edit"
             )
             assert [item["path"] for item in page["items"]] == ["workshop/network"]
+
+    async def test_moves_model_to_a_different_collection(self, mcp_session):
+        async with mcp_session as mcp_client:
+            upload = await publish_bracket(mcp_client)
+            model = await call(mcp_client, "get_model", model_id=upload["model_id"])
+            await call(
+                mcp_client,
+                "update_model",
+                model_id=model["id"],
+                etag=model["etag"],
+                collection="Workshop/Finished",
+            )
+
+            saved = await call(mcp_client, "get_model", model_id=model["id"])
+
+            assert saved["collection"] == "workshop/finished"
 
     async def test_stale_edit_preserves_current_model(self, mcp_session):
         async with mcp_session as mcp_client:

@@ -10,17 +10,20 @@ It uses your PrintStash account's existing collection permissions.
 1. Install [uv](https://docs.astral.sh/uv/) on the machine running the
    assistant. Clone the PrintStash repository or copy
    [the MCP script](../scripts/printstash_mcp.py) to that machine.
-2. Create a named API key for the assistant in your PrintStash account settings.
-   This version uses an API key to establish a session.
+2. In **Settings → Access → API keys**, name the key and choose **Read, upload
+   and edit** for the full MCP workflow. Choose **Read library** for search only,
+   **Read and upload** for imports, or **Read and edit** for catalog maintenance.
+   You can set an expiry and revoke the key from the same screen.
 3. Set the following variables in the environment that launches the assistant.
 
    | Variable | Value |
    | --- | --- |
    | `PRINTSTASH_URL` | Base URL of your instance, for example `https://printstash.example.com` |
-   | `PRINTSTASH_USERNAME` | The PrintStash username that owns the API key |
+   | `PRINTSTASH_USERNAME` | Required for existing full-account keys; omit for library keys |
    | `PRINTSTASH_API_KEY` | The named API key from step 2 |
    | `PRINTSTASH_EXPORT_DIR` | Absolute path to a directory reserved for exported 3D files |
 
+   Library keys authenticate directly and lose access when revoked or expired.
    Keep the API key out of prompts and repository configuration. Use HTTPS
    when sending credentials across an untrusted network. The script runs on the
    assistant's machine and needs network access to the configured instance.

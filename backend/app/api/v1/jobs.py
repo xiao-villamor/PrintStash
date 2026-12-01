@@ -22,7 +22,13 @@ from fastapi import (
 from sqlmodel import Session
 from starlette.websockets import WebSocketState
 
-from app.core.security import require_auth, require_user
+from app.core.security import (
+    ApiKeyOperation,
+    allow_scoped_api_key,
+    get_token_payload,
+    require_auth,
+    require_user,
+)
 from app.db.models import CollectionRole, JobKind, Model, User
 from app.db.session import get_session_factory
 from app.modules.derivatives import records as derivative_records
@@ -80,13 +86,24 @@ def _visible(job_id: str, user: User) -> JobStatus:
 
 
 @router.get("/{job_id}", response_model=JobStatus, summary="Get one Job")
+@allow_scoped_api_key(ApiKeyOperation.UPLOAD)
 def get_job(
     job_id: str,
     response: Response,
     current_user: User = Depends(require_user),
+    payload: dict | None = Depends(get_token_payload),
 ) -> JobStatus:
     response.headers["Cache-Control"] = "no-store"
-    return _visible(job_id, current_user)
+    job = _visible(job_id, current_user)
+    if (
+        payload is not None
+        and "scoped_api_key_id" in payload
+        and (
+            job.kind != JobKind.INGESTION_UPLOAD or job.owner_user_id != current_user.id
+        )
+    ):
+        raise HTTPException(status_code=404, detail="job_not_found")
+    return job
 
 
 @router.post(

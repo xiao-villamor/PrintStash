@@ -44,11 +44,13 @@ MODEL_FIELDS = (
 
 
 class PrintStashClient:
-    def __init__(self, http: httpx.AsyncClient, username: str, api_key: str) -> None:
+    def __init__(
+        self, http: httpx.AsyncClient, username: str | None, api_key: str
+    ) -> None:
         self.http = http
         self.username = username
         self.api_key = api_key
-        self._token: str | None = None
+        self._token: str | None = api_key if api_key.startswith("psm_") else None
         self._login_lock = asyncio.Lock()
 
     async def _authenticate(self, rejected_token: str | None) -> str:
@@ -56,6 +58,8 @@ class PrintStashClient:
             token = self._token
             if token is not None and token != rejected_token:
                 return token
+            if self.username is None:
+                raise ToolError("Set PRINTSTASH_USERNAME for a full-account API key.")
             response = await self.http.post(
                 "api/v1/auth/login",
                 json={"username": self.username, "api_key": self.api_key},
@@ -82,7 +86,7 @@ class PrintStashClient:
             response = await self.http.request(
                 method, f"api/v1/{endpoint}", headers=request_headers, **kwargs
             )
-            if response.status_code == 401:
+            if response.status_code == 401 and not self.api_key.startswith("psm_"):
                 token = await self._authenticate(token)
                 # Reuse the new token on the next call. A write may have streamed
                 # its body already, so only automatically retry reads.
@@ -305,7 +309,7 @@ async def main() -> None:
         server = build_server(
             PrintStashClient(
                 http,
-                os.environ["PRINTSTASH_USERNAME"],
+                os.environ.get("PRINTSTASH_USERNAME"),
                 os.environ["PRINTSTASH_API_KEY"],
             ),
             export_root,

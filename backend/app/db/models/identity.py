@@ -18,10 +18,11 @@ from sqlmodel import Field, select
 
 from app.core.time import utcnow
 from app.db.encrypted import EncryptedText
+from app.db.enum_columns import EnumText, enum_check
 
 from .base import SQLModel
 from .library import LibraryRevision
-from .types import CaptureProvider, CollectionRole, PrinterRole
+from .types import ApiKeyAccess, CaptureProvider, CollectionRole, PrinterRole
 
 
 class CollectionPermission(SQLModel, table=True):
@@ -105,6 +106,7 @@ class RefreshToken(SQLModel, table=True):
 
 class ApiKey(SQLModel, table=True):
     __tablename__ = "api_keys"
+    __table_args__ = (enum_check("access", ApiKeyAccess),)
 
     id: Optional[int] = Field(default=None, primary_key=True)
     user_id: int = Field(foreign_key="users.id", index=True)
@@ -113,6 +115,13 @@ class ApiKey(SQLModel, table=True):
     prefix: str = Field(max_length=16, index=True)
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     last_used_at: Optional[NaiveDatetime] = None
+    access: ApiKeyAccess = Field(
+        default=ApiKeyAccess.ACCOUNT,
+        sa_column=Column(
+            EnumText(ApiKeyAccess), nullable=False, server_default="account"
+        ),
+    )
+    expires_at: Optional[NaiveDatetime] = None
     revoked_at: Optional[NaiveDatetime] = Field(default=None, index=True)
 
 

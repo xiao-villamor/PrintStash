@@ -1,6 +1,7 @@
 import { getJson, getUrl, requestApi, jsonHeaders, type GetJsonOptions } from "@/lib/api/request";
 import {
   ApiKeyCreateResponse,
+  ApiKeyOptions,
   ApiKeyRead,
   AuthProvidersRead,
   LoginRequest,
@@ -83,11 +84,11 @@ export function removeAdminUser(id: number): Promise<void> {
   return requestApi<void>(`/api/v1/admin/users/${id}?remove=true`, { method: "DELETE" });
 }
 
-export function createApiKey(name: string): Promise<ApiKeyCreateResponse> {
+export function createApiKey(name: string, options?: ApiKeyOptions): Promise<ApiKeyCreateResponse> {
   return requestApi<ApiKeyCreateResponse>("/api/v1/auth/api-keys", {
     method: "POST",
     headers: jsonHeaders(),
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, ...options }),
   });
 }
 

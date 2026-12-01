@@ -91,9 +91,36 @@
         "title": "ActiveJobResolution",
         "type": "object"
       },
+      "ApiKeyAccess": {
+        "enum": [
+          "account",
+          "library_read",
+          "library_upload",
+          "library_edit",
+          "library_write"
+        ],
+        "title": "ApiKeyAccess",
+        "type": "string"
+      },
       "ApiKeyCreateRequest": {
         "additionalProperties": false,
         "properties": {
+          "access": {
+            "$ref": "#/components/schemas/ApiKeyAccess",
+            "default": "account"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
           "name": {
             "default": "Programmatic access",
             "maxLength": 128,
@@ -107,6 +134,9 @@
       },
       "ApiKeyCreateResponse": {
         "properties": {
+          "access": {
+            "$ref": "#/components/schemas/ApiKeyAccess"
+          },
           "api_key": {
             "title": "Api Key",
             "type": "string"
@@ -115,6 +145,18 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
           },
           "id": {
             "title": "Id",
@@ -146,6 +188,8 @@
           "name",
           "prefix",
           "created_at",
+          "access",
+          "expires_at",
           "api_key"
         ],
         "title": "ApiKeyCreateResponse",
@@ -153,10 +197,25 @@
       },
       "ApiKeyRead": {
         "properties": {
+          "access": {
+            "$ref": "#/components/schemas/ApiKeyAccess"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
           },
           "id": {
             "title": "Id",
@@ -187,7 +246,9 @@
           "id",
           "name",
           "prefix",
-          "created_at"
+          "created_at",
+          "access",
+          "expires_at"
         ],
         "title": "ApiKeyRead",
         "type": "object"
