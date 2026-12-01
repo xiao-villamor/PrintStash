@@ -1599,6 +1599,7 @@ async def import_print_jobs_from_printer(
         "records the exact versions acknowledged by this transaction."
     ),
 )
+@allow_scoped_api_key(ApiKeyOperation.EDIT)
 def batch_move_models(
     payload: ModelBatchMove,
     current_user: User = Depends(require_user),
@@ -1633,6 +1634,7 @@ def batch_move_models(
         "records the exact versions acknowledged by this transaction."
     ),
 )
+@allow_scoped_api_key(ApiKeyOperation.EDIT)
 def batch_tag_models(
     payload: ModelBatchTags,
     current_user: User = Depends(require_user),

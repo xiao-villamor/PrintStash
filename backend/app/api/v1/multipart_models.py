@@ -26,11 +26,18 @@ from app.api.command_actor import CommandActor, command_session, require_command
 from app.api.command_execution import bounded_command
 from app.api.edit_preconditions import edit_precondition
 from app.core.config import settings
-from app.core.security import require_auth, require_user
+from app.core.security import (
+    ApiKeyOperation,
+    allow_scoped_api_key,
+    require_auth,
+    require_user,
+)
 from app.core.time import utcnow
 from app.db.models import (
     Collection,
     CollectionRole,
+    Document,
+    DocumentKind,
     MultipartModel,
     MultipartModelStar,
     MultipartModelTagLink,
@@ -234,6 +241,7 @@ def list_multipart_models(
     dependencies=[Depends(require_auth)],
     summary="Create a multipart model",
 )
+@allow_scoped_api_key(ApiKeyOperation.EDIT)
 def create_multipart_model(
     payload: MultipartModelCreate,
     current_user: User = Depends(require_user),
@@ -262,6 +270,19 @@ def create_multipart_model(
             content_changed(
                 session, "multipart_model", (row.id for row in (aggregate,))
             )
+        if payload.guide is not None:
+            session.flush()
+            guide = Document(
+                name=payload.guide.name,
+                kind=DocumentKind.MARKDOWN,
+                collection_id=aggregate.collection_id,
+                multipart_model_id=aggregate.id,
+                body=payload.guide.body,
+                created_by=current_user.id,
+                updated_by=current_user.id,
+            )
+            session.add(guide)
+            content_changed(session, "document", (row.id for row in (guide,)))
         session.commit()
     except multipart_models.MultipartModelError as exc:
         session.rollback()

@@ -14,7 +14,13 @@ from sqlmodel import Session
 
 from app.api.image_body import read_image
 from app.core.errors import ErrorKind, OperationError
-from app.core.security import get_current_user, oauth2_scheme, require_auth
+from app.core.security import (
+    ApiKeyOperation,
+    allow_scoped_api_key,
+    get_current_user,
+    oauth2_scheme,
+    require_auth,
+)
 from app.db.models import User
 from app.db.session import get_session, get_session_factory
 from app.modules.search.retrieval import search
@@ -155,6 +161,7 @@ async def search_image(
 
 
 @router.get("", response_model=SearchResponse)
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def search_library(
     q: str = Query("", max_length=512),
     mode: Literal["lexical", "hybrid"] = "hybrid",

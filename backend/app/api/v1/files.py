@@ -26,7 +26,13 @@ from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
 from app.core.http import get_or_404
 from app.core.logging import get_logger
-from app.core.security import get_current_user, require_auth, require_user
+from app.core.security import (
+    ApiKeyOperation,
+    allow_scoped_api_key,
+    get_current_user,
+    require_auth,
+    require_user,
+)
 from app.db.models import (
     ArtifactMaterialRequirement,
     CollectionRole,
@@ -157,6 +163,7 @@ def _serve_download(
     summary="Download the raw file blob",
     description="Streams the underlying artifact (G-code/STL/3MF/OBJ) from storage.",
 )
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def download_file(
     file_id: int,
     request: Request,

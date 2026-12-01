@@ -5,11 +5,18 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session
 
-from app.core.security import require_auth, require_superuser, require_user
+from app.core.security import (
+    ApiKeyOperation,
+    allow_scoped_api_key,
+    get_token_payload,
+    require_auth,
+    require_superuser,
+    require_user,
+)
 from app.db.models import FileType, User
 from app.db.session import get_session
 from app.modules.similarity import candidates, configuration, review, runs, service
@@ -82,12 +89,21 @@ def list_runs(
 
 
 @router.get("/similarity/runs/{run_id}")
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def read_run(
     run_id: PathId,
     actor: User = Depends(require_user),
     session: Session = Depends(get_session),
+    payload: dict | None = Depends(get_token_payload),
 ):
-    return service.project_run(runs.require(session, actor, run_id))
+    run = runs.require(session, actor, run_id)
+    if (
+        payload is not None
+        and "scoped_api_key_id" in payload
+        and run.actor_id != actor.id
+    ):
+        raise HTTPException(status_code=404, detail="similarity_run_not_found")
+    return service.project_run(run)
 
 
 @router.post("/similarity/runs/{run_id}/cancel", dependencies=[Depends(require_auth)])
@@ -169,6 +185,7 @@ def decide_candidate(
 
 
 @router.get("/models/{model_id}/similar")
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def model_similar(
     model_id: PathId,
     limit: int = Query(100, ge=1, le=1000),
@@ -185,6 +202,7 @@ def model_similar(
 
 
 @router.post("/models/{model_id}/similar/query", dependencies=[Depends(require_auth)])
+@allow_scoped_api_key(ApiKeyOperation.EDIT)
 def query_model(
     model_id: PathId,
     actor: User = Depends(require_user),

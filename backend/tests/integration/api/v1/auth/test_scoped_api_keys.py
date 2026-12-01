@@ -134,3 +134,19 @@ class TestLibraryKeys:
         payload = verify_access_token(signed_in["access_token"])
         assert payload is not None
         assert payload["exp"] <= int(expiry.timestamp())
+
+    @pytest.mark.parametrize(
+        "endpoint", ["models/batch/move", "models/batch/tags", "multipart-models"]
+    )
+    def test_read_key_cannot_apply_advanced_library_writes(
+        self, client, issue_key, endpoint
+    ):
+        key = issue_key("library_read")
+
+        response = client.post(
+            f"/api/v1/{endpoint}",
+            headers={"Authorization": f"Bearer {key['api_key']}"},
+            json={},
+        )
+
+        assert response.status_code == 403

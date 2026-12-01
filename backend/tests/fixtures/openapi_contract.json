@@ -12566,6 +12566,18 @@
             "title": "Collection",
             "type": "string"
           },
+          "expected_collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Collection Id"
+          },
           "expected_versions": {
             "anyOf": [
               {
@@ -12724,6 +12736,37 @@
         "title": "ModelCoverSource",
         "type": "object"
       },
+      "ModelDimensionRange": {
+        "additionalProperties": false,
+        "properties": {
+          "max_mm": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Mm"
+          },
+          "min_mm": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Mm"
+          }
+        },
+        "title": "ModelDimensionRange",
+        "type": "object"
+      },
       "ModelEditBatchResult": {
         "properties": {
           "failed": {
@@ -12856,6 +12899,36 @@
             "default": false,
             "title": "Direct",
             "type": "boolean"
+          },
+          "extent_x": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelDimensionRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extent_y": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelDimensionRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extent_z": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelDimensionRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "favorites": {
             "default": false,
@@ -13040,6 +13113,11 @@
             "maxItems": 64,
             "title": "Tag",
             "type": "array"
+          },
+          "untagged": {
+            "default": false,
+            "title": "Untagged",
+            "type": "boolean"
           },
           "uploaded_after": {
             "anyOf": [
@@ -14214,6 +14292,29 @@
         "title": "MultipartChoiceWrite",
         "type": "object"
       },
+      "MultipartGuideCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "maxLength": 1000000,
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "body"
+        ],
+        "title": "MultipartGuideCreate",
+        "type": "object"
+      },
       "MultipartIntake": {
         "additionalProperties": false,
         "properties": {
@@ -14385,6 +14486,16 @@
               }
             ],
             "title": "Description"
+          },
+          "guide": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MultipartGuideCreate"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "maxLength": 255,
@@ -16259,6 +16370,36 @@
             "title": "Expanded Paths",
             "type": "array"
           },
+          "extent_x": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelDimensionRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extent_y": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelDimensionRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extent_z": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelDimensionRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "favorites": {
             "default": false,
             "title": "Favorites",
@@ -16486,6 +16627,11 @@
             "maxItems": 64,
             "title": "Tag",
             "type": "array"
+          },
+          "untagged": {
+            "default": false,
+            "title": "Untagged",
+            "type": "boolean"
           },
           "uploaded_after": {
             "anyOf": [
@@ -21232,6 +21378,36 @@
             "title": "Direct",
             "type": "boolean"
           },
+          "extent_x": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelDimensionRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extent_y": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelDimensionRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extent_z": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelDimensionRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "favorites": {
             "default": false,
             "title": "Favorites",
@@ -21429,6 +21605,11 @@
             "maxItems": 64,
             "title": "Tag",
             "type": "array"
+          },
+          "untagged": {
+            "default": false,
+            "title": "Untagged",
+            "type": "boolean"
           },
           "uploaded_after": {
             "anyOf": [
@@ -39198,6 +39379,64 @@
             }
           },
           {
+            "in": "query",
+            "name": "untagged",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Untagged",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_x",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent X"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_y",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Y"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_z",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Z"
+            }
+          },
+          {
             "description": "Expand an empty direct listing to its subtree in the same read.",
             "in": "query",
             "name": "auto_scope",
@@ -45831,6 +46070,64 @@
           },
           {
             "in": "query",
+            "name": "untagged",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Untagged",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_x",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent X"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_y",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Y"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_z",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Z"
+            }
+          },
+          {
+            "in": "query",
             "name": "view",
             "required": false,
             "schema": {
@@ -46293,6 +46590,64 @@
                 }
               ],
               "title": "Has Similar Candidates"
+            }
+          },
+          {
+            "in": "query",
+            "name": "untagged",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Untagged",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_x",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent X"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_y",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Y"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_z",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Z"
             }
           },
           {
@@ -46805,6 +47160,64 @@
                 }
               ],
               "title": "Has Similar Candidates"
+            }
+          },
+          {
+            "in": "query",
+            "name": "untagged",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Untagged",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_x",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent X"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_y",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Y"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_z",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Z"
             }
           },
           {

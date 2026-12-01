@@ -180,6 +180,7 @@ def list_collection_children(
     response_model=CollectionLookupRead,
     summary="Find a collection by path or id, with its visible ancestors",
 )
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def lookup_collection(
     path: Optional[str] = Query(None, min_length=1, max_length=512),
     collection_id: Optional[int] = Query(None, alias="id", ge=1),

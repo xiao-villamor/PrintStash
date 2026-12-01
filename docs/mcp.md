@@ -49,18 +49,38 @@ It uses your PrintStash account's existing collection permissions.
 
 ## Use the tools
 
-- “Find router mounts in Workshop and sort them by name.”
-- “Export this bracket as STL to my PrintStash export directory. Upload it
-  to Workshop/Network, add the bracket tag and describe what it is for.”
-- “Move model 42 to Workshop/Network and replace its tags with bracket and router.”
+| Task | Example |
+| --- | --- |
+| Reuse a design | “Find my router bracket and download the STEP. Save the new version as a separate design.” |
+| Organize several models | “Find untagged mounts in Workshop. Show me which models you would move to Network before applying the move.” |
+| Link printable alternatives | “Upload the reinforced bracket and group it with the original as alternatives.” |
+| Find a functional match | “Find tube holders with an X extent from 24 to 26 mm. Show why each result matched.” |
+| Compare shapes | “Find models with geometry similar to this bracket.” |
+| Create a multipart project | “Upload the base, lid, and two clips as a project with an assembly guide.” |
 
-Uploads run as PrintStash Jobs. The assistant checks the Job, gets the Model
-link, and writes the description and tags once PrintStash has created the Model.
-Uploading the same file again follows the usual PrintStash versioning behavior.
-If the Job reuses a Model, the assistant returns its link and skips the metadata edit. Descriptions and classification come from the assistant's
-design context. Ordinary PrintStash uploads follow their existing workflow.
+Files download into `PRINTSTASH_EXPORT_DIR`. The MCP verifies the original bytes
+and preserves any file already at the destination. Uploads run as PrintStash
+Jobs. The assistant checks each Job, gets the Model link, and writes the
+description and tags once PrintStash has created the Model. When the Job reuses
+a Model, the assistant can return its link and preserve the existing metadata.
 
-Tools return paginated results with a cursor. Editing a Model uses the ETag
-PrintStash uses relevance for text searches with the default newest sort.
-from its current detail so a concurrent edit produces a conflict. An explicit
-tags list replaces the current list, and an empty list clears it.
+Bulk moves and tag edits preview up to 50 Models per operation. Review the
+preview before confirming. Its ID is single-use, expires after ten minutes, and
+belongs to the current MCP process. Applying a preview uses the versions of the
+Models that were shown, so concurrent edits are reported as conflicts.
+
+Variants are choices for one part in a Multipart Model. Each choice keeps its
+own Model and files. Projects use separate named parts with quantities and a
+Markdown assembly guide. Wait for the individual file uploads to complete before
+creating the grouping. The grouping and its guide are saved together.
+
+Function search uses PrintStash's hybrid search when AI Search is ready, with
+lexical search available otherwise. Dimension filters refer to the outside
+bounding box of the latest measured mesh. A hole diameter or a fit tolerance
+must be checked from design metadata or the CAD file. Geometric comparison uses
+the optional [Similar Models](similar-models.md) analysis and a reference Model.
+
+Search results are paginated. For basic Model search, PrintStash uses relevance
+when text is supplied with the default newest sort. Individual edits use the
+current Model ETag. Passing a tags list replaces the existing list, and an empty
+list clears it.

@@ -287,6 +287,11 @@ def batch_move_models(
                     session, current_user, existing_dest.id, CollectionRole.EDIT
                 )
 
+        if payload.expected_collection_id is not None and (
+            existing_dest is None or existing_dest.id != payload.expected_collection_id
+        ):
+            raise OperationError("batch_destination_changed", kind=ErrorKind.CONFLICT)
+
         editable = _require_all_editable_models(
             session, current_user, payload.model_ids
         )

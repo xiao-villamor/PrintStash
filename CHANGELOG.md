@@ -4,6 +4,8 @@
 
 ### Added
 
+- Download original designs from the MCP, preview bulk library changes, link printable variants, search by function or measured dimensions, and create multipart projects with assembly guides.
+
 - Create API keys with a scheduled expiry and library permissions for reading, uploading, or editing Models.
 
 - Connect Claude Code and Codex to PrintStash with a local MCP server for Model search, file uploads, and library organization.

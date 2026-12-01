@@ -32,6 +32,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.modules.derivatives.kinds import MESH_TYPES
 from app.modules.derivatives.sliced_reads import meshless_archives
 from app.modules.identity import rbac
 from app.modules.library import collection_tree
@@ -236,19 +237,7 @@ def _list_related_queries():
         .outerjoin(Metadata, Metadata.file_id == File.id)  # type: ignore[arg-type]
         .where(
             File.model_id.in_(bindparam("model_ids", expanding=True)),  # type: ignore[union-attr]
-            File.file_type.in_(  # type: ignore[attr-defined]
-                [
-                    FileType.STL,
-                    FileType.THREE_MF,
-                    FileType.OBJ,
-                    FileType.GLB,
-                    FileType.PLY,
-                    FileType.GLTF,
-                    FileType.THREE_DM,
-                    FileType.FBX,
-                    FileType.STEP,
-                ]
-            ),
+            File.file_type.in_(MESH_TYPES),  # type: ignore[attr-defined]
             live(File),
         )
         .order_by(File.model_id.asc(), File.version.desc()),

@@ -11,9 +11,13 @@ from mcp import ClientSession
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 
+from app.db.projections import bind_content_projection
+from app.modules.search.projection import LibraryProjection
+from app.modules.work.reconciler import tick
 from tests.e2e._jobs import settle
 from tests.factories.geometry import tetrahedron
 from tests.paths import REPO_ROOT
+from tests.search_projection import drain_search
 
 pytestmark = pytest.mark.asyncio
 
@@ -33,10 +37,25 @@ def mcp_script() -> ModuleType:
 def export_dir(tmp_path: Path) -> Path:
     folder = tmp_path / "exports"
     folder.mkdir()
-    mesh = tetrahedron().export(file_type="stl")
-    assert isinstance(mesh, bytes)
-    (folder / "bracket.stl").write_bytes(mesh)
+    for filename, factor, shift in (
+        ("bracket.stl", 1, 0),
+        ("large.stl", 2, 0),
+        ("translated.stl", 1, 30),
+    ):
+        mesh = tetrahedron()
+        mesh.apply_scale(factor)
+        mesh.apply_translation([shift, 0, 0])
+        content = mesh.export(file_type="stl")
+        assert isinstance(content, bytes)
+        (folder / filename).write_bytes(content)
     return folder
+
+
+@pytest.fixture
+def projection():
+    previous = bind_content_projection(LibraryProjection())
+    yield
+    bind_content_projection(previous)
 
 
 @pytest_asyncio.fixture
@@ -59,11 +78,13 @@ async def call(client: ClientSession, tool: str, **arguments):
     return result.structuredContent
 
 
-async def publish_bracket(client: ClientSession, name: str = "Router bracket"):
+async def publish_bracket(
+    client: ClientSession, name: str = "Router bracket", filename: str = "bracket.stl"
+):
     accepted = await call(
         client,
         "upload_model",
-        file_path="bracket.stl",
+        file_path=filename,
         name=name,
         collection="Workshop/Network",
     )
@@ -180,3 +201,209 @@ class TestPrintStashMcp:
                 text="Error executing tool upload_model: The file must be inside the configured export directory.",
             )
         ]
+
+    async def test_downloads_original_bytes_to_the_workspace(
+        self, mcp_session, export_dir
+    ):
+        async with mcp_session as client:
+            uploaded = await publish_bracket(client)
+            model = await call(client, "get_model", model_id=uploaded["model_id"])
+
+            downloaded = await call(
+                client,
+                "download_model_file",
+                model_id=model["id"],
+                file_id=model["files"][0]["id"],
+                output_name="download.stl",
+            )
+
+            target = Path(downloaded["path"])
+            assert target == export_dir / "download.stl"
+            assert target.read_bytes() == (export_dir / "bracket.stl").read_bytes()
+
+    async def test_download_preserves_an_existing_file(self, mcp_session, export_dir):
+        async with mcp_session as client:
+            uploaded = await publish_bracket(client)
+            model = await call(client, "get_model", model_id=uploaded["model_id"])
+            original = (export_dir / "large.stl").read_bytes()
+
+            error = await client.call_tool(
+                "download_model_file",
+                arguments={
+                    "model_id": model["id"],
+                    "file_id": model["files"][0]["id"],
+                    "output_name": "large.stl",
+                },
+            )
+
+            assert error.isError
+            assert (export_dir / "large.stl").read_bytes() == original
+
+    async def test_applies_only_the_previewed_bulk_move(self, mcp_session):
+        async with mcp_session as client:
+            first = await publish_bracket(client)
+            second = await publish_bracket(client, "Second", "large.stl")
+            model_ids = [first["model_id"], second["model_id"]]
+            preview = await call(
+                client,
+                "preview_batch_change",
+                change={
+                    "action": "move",
+                    "collection": "workshop",
+                    "model_ids": model_ids,
+                },
+            )
+            current = await call(client, "get_model", model_id=model_ids[0])
+            assert current["collection"] == "workshop/network"
+
+            applied = await call(
+                client, "apply_batch_change", plan_id=preview["plan_id"]
+            )
+
+            assert applied["succeeded_ids"] == model_ids
+            page = await call(client, "search_models", collection="workshop")
+            assert {item["collection"] for item in page["items"]} == {"workshop"}
+
+    async def test_rejects_reuse_of_a_bulk_tag_preview(self, mcp_session):
+        async with mcp_session as client:
+            uploaded = await publish_bracket(client)
+            model_id = uploaded["model_id"]
+            preview = await call(
+                client,
+                "preview_batch_change",
+                change={
+                    "action": "tags",
+                    "model_ids": [model_id],
+                    "add": ["Router"],
+                },
+            )
+            applied = await call(
+                client, "apply_batch_change", plan_id=preview["plan_id"]
+            )
+            assert applied["succeeded_ids"] == [model_id]
+
+            again = await client.call_tool(
+                "apply_batch_change", arguments={"plan_id": preview["plan_id"]}
+            )
+
+            assert again.isError
+            model = await call(client, "get_model", model_id=model_id)
+            assert model["tags"] == ["Router"]
+
+    async def test_links_original_to_printable_variants(self, mcp_session):
+        async with mcp_session as client:
+            original = await publish_bracket(client)
+            variant = await publish_bracket(client, "Reinforced", "large.stl")
+
+            group = await call(
+                client,
+                "link_variants",
+                name="Router bracket variants",
+                collection="workshop",
+                original_model_id=original["model_id"],
+                variant_model_ids=[variant["model_id"]],
+            )
+
+            assert len(group["parts"]) == 1
+            assert [choice["id"] for choice in group["parts"][0]["models"]] == [
+                original["model_id"],
+                variant["model_id"],
+            ]
+
+    async def test_search_filters_measured_models_by_dimensions(
+        self, mcp_session, projection, e2e_db
+    ):
+        async with mcp_session as client:
+            original = await publish_bracket(client)
+            await publish_bracket(client, "Router bracket large", "large.stl")
+            drain_search(e2e_db)
+
+            page = await call(
+                client,
+                "find_models",
+                query="Router bracket",
+                extent_x={"min_mm": 9, "max_mm": 11},
+            )
+
+            assert [item["id"] for item in page["items"]] == [original["model_id"]]
+            assert page["items"][0]["bounding_box"]["x_mm"] == pytest.approx(10)
+
+    async def test_search_finds_untagged_models(self, mcp_session):
+        async with mcp_session as client:
+            tagged = await publish_bracket(client)
+            untagged = await publish_bracket(
+                client, "Router bracket large", "large.stl"
+            )
+            model = await call(client, "get_model", model_id=tagged["model_id"])
+            await call(
+                client,
+                "update_model",
+                model_id=model["id"],
+                etag=model["etag"],
+                tags=["router"],
+            )
+
+            page = await call(
+                client, "find_models", collection="workshop", untagged=True
+            )
+
+            assert [item["id"] for item in page["items"]] == [untagged["model_id"]]
+
+    async def test_search_returns_verified_shape_evidence(
+        self, mcp_session, api, superuser_headers
+    ):
+        configured = await api.patch(
+            "/api/v1/similarity/settings",
+            headers=superuser_headers,
+            json={"enabled": True, "sample_points": 256},
+        )
+        assert configured.status_code == 200, configured.text
+        async with mcp_session as client:
+            original = await publish_bracket(client)
+            await publish_bracket(client, "Translated bracket", "translated.stl")
+            analysis = await call(
+                client, "refresh_similar_models", model_id=original["model_id"]
+            )
+            tick()
+            settle()
+
+            run = await call(
+                client, "get_similarity_status", run_id=analysis["run"]["id"]
+            )
+            neighbors = await call(
+                client, "find_similar_models", model_id=original["model_id"]
+            )
+
+            assert run["state"] == "completed"
+            assert [entry["evidence_class"] for entry in neighbors["items"]] == [
+                "identical_geometry"
+            ]
+
+    async def test_creates_a_multipart_project_with_assembly_guide(
+        self, mcp_session, api, superuser_headers
+    ):
+        async with mcp_session as client:
+            base = await publish_bracket(client)
+            lid = await publish_bracket(client, "Lid", "large.stl")
+
+            project = await call(
+                client,
+                "create_project",
+                name="Router enclosure",
+                collection="workshop",
+                parts=[
+                    {"name": "Base", "model_id": base["model_id"]},
+                    {"name": "Clips", "model_id": lid["model_id"], "quantity": 2},
+                ],
+                guide={"name": "Assembly", "body": "Snap the two clips onto the base."},
+            )
+
+            assert [(part["name"], part["quantity"]) for part in project["parts"]] == [
+                ("Base", 1),
+                ("Clips", 2),
+            ]
+            guide = await api.get(
+                f"/api/v1/documents/{project['guides'][0]['id']}",
+                headers=superuser_headers,
+            )
+            assert guide.json()["body"] == "Snap the two clips onto the base."
