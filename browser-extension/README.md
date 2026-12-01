@@ -9,7 +9,7 @@ instance.
 ## Chrome Web Store package
 
 Run `pnpm install --frozen-lockfile && pnpm package:chrome` to validate the
-extension and generate `.output/printstash-browser-extension-0.14.0-chrome.zip`
+extension and generate `.output/printstash-browser-extension-0.14.1-chrome.zip`
 (the filename follows `package.json`). The ZIP contains the production extension
 with its manifest at the root. Chrome and Edge exclude Firefox-specific metadata.
 
@@ -55,7 +55,9 @@ stopping a transfer.
 Reloading or closing the tab interrupts browser work: return to the same page,
 select the same files, and confirm to recover verified uploads before staging
 expires. Recovery is per file, not per byte; expired staging requires downloading
-again. Older servers retain the existing non-resumable transport.
+again. PrintStash v0.15.1 accepts file captures for review in Pending Imports
+through the non-resumable transport. Direct import, gallery selection and upload
+recovery require a server that supports those features.
 
 Files download and transfer sequentially. Finishing transfer opens the specific
 Pending Import for review; it does not mean Models have finished importing.
@@ -77,8 +79,7 @@ frame. The first selected image is the default cover. Cards and Model
 previews retain the rest of the gallery, and **Edit cover** can select another
 image without discarding the others. An existing chosen cover is preserved.
 
-Gallery support requires a server advertising `resumable_gallery`; older servers
-ask you to deselect the gallery or upgrade, rather than silently dropping images.
+Gallery transfer requires a server advertising `resumable_gallery`.
 After interruption, select the same files and images to recover confirmed slots.
 Only opaque image identifiers and filenames persist in extension storage, never
 image URLs, cookies or bytes. If the provider gallery cannot be read, the panel

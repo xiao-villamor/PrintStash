@@ -2833,10 +2833,10 @@ describe("popup browser adapters", () => {
     expect(element("#candidate-panel").hidden).toBe(false);
     expect(element("#candidate-panel legend").textContent).toBe("Select Printables files");
     expect(button("#capture").textContent).toBe("Confirm and upload selected files");
-    expect(fetchImpl).toHaveBeenCalledTimes(5);
+    expect(fetchImpl.mock.calls.some(([url]) => url.includes("/api/v1/inbox"))).toBe(false);
     expect(
       fetchImpl.mock.calls.filter(([url]) => url === "https://api.printables.com/graphql/"),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     expect(
       vi.mocked(fakeBrowser.scripting.executeScript).mock.calls.filter(([details]) => {
         const args = details.args;
@@ -2861,8 +2861,8 @@ describe("popup browser adapters", () => {
     const linkCalls = fetchImpl.mock.calls.filter(
       ([url]) => url === "https://api.printables.com/graphql/",
     );
-    expect(linkCalls).toHaveLength(3);
-    const linkCall = linkCalls[2];
+    expect(linkCalls).toHaveLength(2);
+    const linkCall = linkCalls[1];
     if (!linkCall?.[1]) throw new Error("Missing extension-context Printables link request");
     expect(linkCall[1].credentials).toBe("omit");
     expect(linkCall[1].headers).not.toHaveProperty("Authorization");
@@ -3058,12 +3058,15 @@ describe("popup browser adapters", () => {
     }
   });
 
-  it("enumerates MakerWorld packages, requires explicit subset confirmation, and uses fresh links plus durable slots", async () => {
-    await fakeBrowser.storage.local.set({
-      vault: "https://prints.example.com",
-      username: "owner",
-      apiKey: "psk_vault_secret",
-    });
+  it.each([
+    { connection: "paired device", status: 401 },
+    { connection: "signed-in account", status: 422 },
+  ])("sends selected MakerWorld files to v0.15.1 with a $connection", async ({ status }) => {
+    await fakeBrowser.storage.local.set(
+      status === 401
+        ? pairedDevice
+        : { vault: pairedDevice.vault, username: "owner", apiKey: "psk_vault_secret" },
+    );
     fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
       {
         id: 42,
@@ -3108,22 +3111,41 @@ describe("popup browser adapters", () => {
           },
         },
       ])
-      .mockResolvedValueOnce([{ result: [] }])
-      .mockResolvedValueOnce([
-        {
-          result: {
-            ok: true,
-            links: [
+      .mockImplementation(async ({ args }) =>
+        args?.[0] === "makerworld"
+          ? [{ result: ["https://makerworld.bblmw.com/cover.png"] }]
+          : [
               {
-                id: "instance-alt",
-                url: "https://makerworld.bblmw.com/files/cube-alt.3mf?signature=signed-secret",
+                result: {
+                  ok: true,
+                  links: [
+                    {
+                      id: "instance-alt",
+                      url: "https://makerworld.bblmw.com/files/cube-alt.3mf?signature=signed-secret",
+                    },
+                  ],
+                },
               },
             ],
-          },
-        },
-      ]);
+      );
     const fetchImpl = vi.fn(async (url: string, options: RequestInit = {}) => {
-      if (url.endsWith("/capture-capabilities")) return response({}, 404);
+      if (url.endsWith("/capture-capabilities")) {
+        return status === 401
+          ? response({ detail: "not_authenticated" }, 401)
+          : response(
+              {
+                detail: "request_validation_failed",
+                errors: [
+                  {
+                    type: "int_parsing",
+                    loc: ["path", "item_id"],
+                    input: "capture-capabilities",
+                  },
+                ],
+              },
+              422,
+            );
+      }
       if (url.endsWith("/health")) return response({ status: "ok", name: "PrintStash" });
       if (url.endsWith("/login")) return response({ access_token: "vault-jwt" });
       if (url.endsWith("/me")) return response({ username: "owner", is_superuser: false });
@@ -3173,18 +3195,20 @@ describe("popup browser adapters", () => {
     vi.stubGlobal("fetch", fetchImpl);
 
     await import("../popup.ts");
-    await settle();
+    await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
     button("#capture").click();
-    for (let attempt = 0; attempt < 5; attempt += 1) await settle();
+    await vi.waitFor(() => expect(element("#candidate-panel").hidden).toBe(false));
 
-    expect(element("#candidate-panel").hidden).toBe(false);
+    expect(document.querySelector(".publication-gallery")).toBeNull();
     expect(element("#candidate-panel legend").textContent).toBe("Select MakerWorld packages");
     const candidates = document.querySelectorAll<HTMLInputElement>("#candidate-list input");
     expect(candidates).toHaveLength(4);
     expect([...candidates].every((input) => !input.checked)).toBe(true);
     candidates[1]?.click();
     button("#capture").click();
-    for (let attempt = 0; attempt < 12; attempt += 1) await settle();
+    await vi.waitFor(() =>
+      expect(element("#status").textContent).toContain("Sent to Pending Imports"),
+    );
 
     const executeScript = vi.mocked(fakeBrowser.scripting.executeScript);
     const linkRequest = executeScript.mock.calls.find(([details]) => {
@@ -3194,6 +3218,7 @@ describe("popup browser adapters", () => {
       );
     });
     expect(linkRequest?.[0].args?.[0]).toMatchObject({ selectedIds: ["instance-alt"] });
+    expect(fetchImpl.mock.calls.some(([url]) => url.endsWith("/capture-capabilities"))).toBe(false);
     expect(fetchImpl.mock.calls.some(([url]) => url.endsWith("/api/v1/inbox"))).toBe(false);
     expect(fetchImpl.mock.calls.some(([url]) => url.endsWith("/browser-upload"))).toBe(false);
     const createCall = fetchImpl.mock.calls.find(([url]) => url.endsWith("/capture-upload-slots"));
@@ -3203,10 +3228,10 @@ describe("popup browser adapters", () => {
       capture_source: { provider: "makerworld", source_item_id: "1234" },
       files: [{ id: "instance-alt", filename: "cube-alt.3mf", size_bytes: 4 }],
     });
+    expect(JSON.parse(createBody)).not.toHaveProperty("on_ready");
     expect(createBody).not.toContain("signed-secret");
     expect(JSON.stringify(await fakeBrowser.storage.local.get())).not.toContain("signed-secret");
-    expect(element("#status").textContent).toContain("Sent to Pending Imports");
-    expect(element("#status").textContent).not.toContain("code:");
+    expect(button("#open-inbox").dataset.url).toBe(`${pairedDevice.vault}/inbox/72`);
   });
 
   it.each([
@@ -3441,7 +3466,6 @@ describe("popup browser adapters", () => {
           },
         },
       ])
-      .mockResolvedValueOnce([{ result: [] }])
       .mockResolvedValueOnce([{ result: { ok: false, code: "challenge" } }]);
     vi.stubGlobal(
       "fetch",
@@ -3606,10 +3630,9 @@ describe("popup browser adapters", () => {
     button("#capture").click();
     for (let attempt = 0; attempt < 6; attempt += 1) await settle();
 
-    expect(fakeBrowser.scripting.executeScript).toHaveBeenCalledTimes(4);
     expect(button("#capture").disabled).toBe(false);
     expect(element("#status").hidden).toBe(true);
-    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(fetchImpl.mock.calls.some(([url]) => url.includes("/api/v1/inbox"))).toBe(false);
     expect(element("#candidate-panel").hidden).toBe(false);
     expect(element("#candidate-panel legend").textContent).toBe("Select Thingiverse files");
     const checkboxes = [...document.querySelectorAll<HTMLInputElement>("#candidate-list input")];
@@ -3628,7 +3651,6 @@ describe("popup browser adapters", () => {
       capture_source: { provider: "thingiverse", source_item_id: "763622" },
       files: [{ id: "thingiverse:763622:file:991001", filename: "whistle.stl", size_bytes: 4 }],
     });
-    expect(fetchImpl).toHaveBeenCalledTimes(8);
     expect(fetchImpl).not.toHaveBeenCalledWith(
       "https://www.thingiverse.com/download:991002",
       expect.anything(),
