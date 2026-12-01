@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Annotated, Any, override
 
-from mcp import ErrorData, GetPromptResult, MCPError
+from mcp import GetPromptResult, MCPError
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import INVALID_PARAMS, InputRequiredResult
 from pydantic import Field
@@ -34,11 +34,7 @@ class PrintStashMCPServer(MCPServer[Any]):
         except ValueError as exc:
             if not isinstance(exc.__cause__, ValueError):
                 raise
-            raise MCPError(
-                ErrorData(
-                    code=INVALID_PARAMS, message="Invalid prompt name or arguments."
-                )
-            ) from exc
+            raise MCPError(INVALID_PARAMS, "Invalid prompt name or arguments.") from exc
 
 
 def register_library_prompts(server: MCPServer[Any]) -> None:
