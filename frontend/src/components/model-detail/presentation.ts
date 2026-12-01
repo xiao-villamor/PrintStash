@@ -3,7 +3,14 @@ import { uiText, knownUiText } from "@/lib/locale";
  * Presentation maps and derived-row builders shared by the model-detail tabs.
  */
 
-import { FilePlate, FileRead, FileRevisionStatus, MetadataRead, PrintJobState } from "@/types";
+import {
+  FilePlate,
+  FileRead,
+  FileRevisionStatus,
+  MetadataRead,
+  type ModelRead,
+  PrintJobState,
+} from "@/types";
 import {
   formatCost,
   formatDuration,
@@ -378,4 +385,12 @@ export function buildPrintSettingRows(
 /** Plate numbers as the slicer labels its plates: 01, 02, … */
 export function plateLabel(plate: FilePlate): string {
   return String(plate.number).padStart(2, "0");
+}
+
+/** Show only descriptions that add information beyond the Model name. */
+export function getModelDescription(model: Pick<ModelRead, "description" | "name">): string | null {
+  const text = model.description?.trim();
+  return text && text.toLocaleLowerCase() !== model.name.trim().toLocaleLowerCase()
+    ? model.description
+    : null;
 }

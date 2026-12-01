@@ -21,7 +21,7 @@ import { Modal } from "@/components/ui/modal";
 import { InlineTitleEditor } from "@/components/inline-title-editor";
 import { GeometryFacts } from "./geometry-facts";
 import { cn } from "@/lib/utils";
-import { getModelDescription, ModelInformation } from "./model-information";
+import { ModelInformation } from "./model-information";
 import { ModelSourceSummary } from "./source-summary";
 import { RelatedProfiles } from "./related-profiles";
 import { useRelatedProfiles } from "./use-related-profiles";
@@ -91,6 +91,7 @@ import { DocumentBrowser } from "@/components/document-browser";
 import { FilesTab } from "./files-tab";
 import { ModelMetadataFields, type ModelMetaEditor } from "./model-metadata-fields";
 import {
+  getModelDescription,
   DETAIL_SECTIONS,
   modelDetailParent,
   modelDetailSectionLabel,

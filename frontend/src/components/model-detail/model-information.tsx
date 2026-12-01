@@ -9,20 +9,13 @@ import { currentLocale, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import type { ModelRead, TagRead } from "@/types";
 import { ModelDescription } from "./model-description";
+import { getModelDescription } from "./presentation";
 
 /** Display segments for a collection path; a parent repeated by its child adds nothing. */
 function collectionDisplaySegments(label: string): string[] {
   return label
     .split("/")
     .filter((name, index, names) => index === names.length - 1 || name !== names[index + 1]);
-}
-
-/** Show only descriptions that add information beyond the Model name. */
-export function getModelDescription(model: Pick<ModelRead, "description" | "name">): string | null {
-  const text = model.description?.trim();
-  return text && text.toLocaleLowerCase() !== model.name.trim().toLocaleLowerCase()
-    ? model.description
-    : null;
 }
 
 /** Model facts in Overview describe the Model independently of the inspected Revision. */
