@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Keep the server responsive when removing a printer during a concurrent database write.
 - Keep keyboard focus out of action menus as they close.
 - Let keyboard users close a read-only Model actions menu with Escape.
 - Show a new capture in Pending Imports as soon as the server confirms it.
