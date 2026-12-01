@@ -102,6 +102,7 @@ screenshots/gif-frames/
 /docs/**
 !/docs/README.md
 !/docs/0.13.0-release-guide.md
+!/docs/0.16.0-release-preview.md
 !/docs/3mf-capabilities.md
 !/docs/artifact-cache.md
 !/docs/artifact-delivery.md
