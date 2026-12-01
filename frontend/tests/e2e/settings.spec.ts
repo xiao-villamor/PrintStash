@@ -533,11 +533,10 @@ test.describe("settings route", () => {
     expect(claudeUrl.searchParams.get("connectorUrl")).toBe(mcpUrl);
     await expect(mcp).toContainText("Select Connect and approve access in PrintStash.");
     await expect(mcp.getByRole("link", { name: "ChatGPT setup" })).toBeVisible();
-    await mcp.getByText("Codex", { exact: true }).click();
-    await expect(
-      mcp.getByText(`codex mcp add printstash --url ${mcpUrl}`, { exact: false }),
-    ).toBeVisible();
-    await expect(mcp).toContainText(`codex mcp add printstash --url ${mcpUrl}`);
+    await expect(mcp.getByRole("link", { name: "Setup guide" })).toHaveAttribute(
+      "href",
+      "https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md",
+    );
     await mcp.getByRole("button", { name: "Copy MCP URL" }).click();
     await expect(mcp.getByRole("status")).toHaveText("Copied");
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(mcpUrl);
@@ -556,20 +555,15 @@ test.describe("settings route", () => {
     await expect(page.getByRole("heading", { name: "Review MCP access" })).toBeVisible();
   });
 
-  test("a LAN MCP endpoint offers local coding clients before cloud setup", async ({ page }) => {
+  test("a LAN MCP endpoint links to the workstation setup guide", async ({ page }) => {
     const url = "https://192.168.8.160:3472/mcp";
     await page.route("**/api/v1/config/mcp", (route) => route.fulfill({ json: { url } }));
     await page.goto("/settings?section=access");
     const mcp = page.getByRole("group", { name: "MCP connection" });
-    await expect(mcp.getByRole("link", { name: "Add to Claude" })).toHaveCount(0);
     await expect(mcp).toContainText("Claude web requires a public HTTPS endpoint on port 443.");
-    await mcp.getByText("Claude Code", { exact: true }).click();
-    await expect(
-      mcp.getByText(`claude mcp add --transport http --scope user printstash ${url}`, {
-        exact: false,
-      }),
-    ).toBeVisible();
-    await expect(mcp).toContainText("claude mcp login printstash");
+    await expect(mcp.getByRole("link", { name: "Add to Claude" })).toHaveCount(0);
+    await expect(mcp.getByRole("link", { name: "Setup guide" })).toBeVisible();
+    await expect(mcp.locator("details, pre")).toHaveCount(0);
   });
 
   test("shows operator guidance when remote MCP is disabled", async ({ page }) => {

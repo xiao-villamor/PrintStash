@@ -32,14 +32,6 @@ export function McpConnectionCard({ userId }: { userId: number }) {
   });
   const url = connection.data?.url;
   const claudeWeb = url ? canOfferClaudeWeb(new URL(url)) : false;
-  const claudeCodeCommands = [
-    `claude mcp add --transport http --scope user printstash ${url ?? ""}`,
-    "claude mcp login printstash",
-  ].join("\n");
-  const codexCommands = [
-    `codex mcp add printstash --url ${url ?? ""}`,
-    "codex mcp login printstash",
-  ].join("\n");
   const claude = new URL("https://claude.ai/customize/connectors");
   if (url) {
     claude.search = new URLSearchParams({
@@ -124,30 +116,21 @@ export function McpConnectionCard({ userId }: { userId: number }) {
               </div>
             )}
             <div className="settings-preference-row">
-              <details className="col-span-full min-w-0">
-                <summary className="w-fit cursor-pointer rounded-sm focus-visible:outline-ring">
-                  {uiText("Claude Code")}
-                </summary>
+              <div>
+                <p>{uiText("Claude Code and Codex")}</p>
                 <p className="settings-row-hint">
-                  {uiText("Run these commands from a workstation that can reach PrintStash.")}
+                  {uiText("Connect from a workstation that can reach PrintStash.")}
                 </p>
-                <pre className="mt-2 overflow-x-auto text-sm">
-                  <code>{claudeCodeCommands}</code>
-                </pre>
-              </details>
-            </div>
-            <div className="settings-preference-row">
-              <details className="col-span-full min-w-0">
-                <summary className="w-fit cursor-pointer rounded-sm focus-visible:outline-ring">
-                  {uiText("Codex")}
-                </summary>
-                <p className="settings-row-hint">
-                  {uiText("Run these commands from a workstation that can reach PrintStash.")}
-                </p>
-                <pre className="mt-2 overflow-x-auto text-sm">
-                  <code>{codexCommands}</code>
-                </pre>
-              </details>
+              </div>
+              <a
+                href="https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`${SETTINGS_BUTTON} justify-self-end`}
+              >
+                <ExternalLink aria-hidden="true" />
+                {uiText("Setup guide")}
+              </a>
             </div>
             {!claudeWeb && (
               <div className="settings-preference-row">
