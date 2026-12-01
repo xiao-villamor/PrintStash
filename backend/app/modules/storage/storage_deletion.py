@@ -295,10 +295,10 @@ def prepare_owned_key_deletion(
     return None
 
 
-def enqueue_prepared_owned_deletion(
+def retire_prepared_owned_object(
     session: Session, prepared: PreparedOwnedDeletion, *, required_proof: bool = False
 ) -> StorageDeleteIntent | None:
-    """SQL-only compare-and-retire after caller domain authority is locked."""
+    """Attach the exact storage deletion intent after caller authority is locked."""
     receipt = prepared.receipt
     lock_publication_locator(
         session, backend=receipt.backend, namespace=receipt.namespace, key=receipt.key
@@ -331,6 +331,15 @@ def enqueue_prepared_owned_deletion(
     return intent
 
 
+def enqueue_prepared_owned_deletion(
+    session: Session, prepared: PreparedOwnedDeletion, *, required_proof: bool = False
+) -> bool:
+    return (
+        retire_prepared_owned_object(session, prepared, required_proof=required_proof)
+        is not None
+    )
+
+
 def enqueue_owned_key(
     session: Session,
     backend: StorageBackend,
@@ -353,11 +362,8 @@ def enqueue_owned_key(
     )
     if prepared is None:
         return False
-    return (
-        enqueue_prepared_owned_deletion(
-            session, prepared, required_proof=required_proof
-        )
-        is not None
+    return enqueue_prepared_owned_deletion(
+        session, prepared, required_proof=required_proof
     )
 
 

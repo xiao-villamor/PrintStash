@@ -70,11 +70,11 @@ from app.modules.storage.storage_backend.contracts import (
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
     PreparedOwnedDeletion,
-    enqueue_prepared_owned_deletion,
     enqueue_prevalidated_receipt,
     prepare_owned_key_deletion,
     process_storage_delete_intents,
     record_legacy_blocked_intent,
+    retire_prepared_owned_object,
 )
 from app.modules.storage.storage_ownership import (
     UnsafeStorageDeleteError,
@@ -507,7 +507,7 @@ def enqueue_purge_deletions(
                 resource_id=value.resource_id,
             )
         else:
-            intent = enqueue_prepared_owned_deletion(
+            intent = retire_prepared_owned_object(
                 session,
                 value,
                 required_proof=value.resource_kind
