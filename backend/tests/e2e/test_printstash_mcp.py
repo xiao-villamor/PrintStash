@@ -71,97 +71,94 @@ async def publish_bracket(client: ClientSession, name: str = "Router bracket"):
     return result
 
 
-async def test_generated_model_is_discoverable_with_description(mcp_session):
-    async with mcp_session as mcp_client:
-        upload = await publish_bracket(mcp_client)
-        model = await call(mcp_client, "get_model", model_id=upload["model_id"])
-        await call(
-            mcp_client,
-            "update_model",
-            model_id=model["id"],
-            etag=model["etag"],
-            description="Wall mount for the router.",
-            tags=["bracket"],
-        )
-        page = await call(
-            mcp_client,
-            "search_models",
-            query="Router",
-            collection="workshop",
-            tags=["bracket"],
-            sort="name-asc",
-        )
-        assert [(item["id"], item["url"]) for item in page["items"]] == [
-            (model["id"], upload["url"])
-        ]
-        persisted = await call(mcp_client, "get_model", model_id=model["id"])
-        assert persisted["description"] == "Wall mount for the router."
-
-
-async def test_reupload_returns_existing_model(mcp_session):
-    async with mcp_session as mcp_client:
-        first = await publish_bracket(mcp_client)
-        second = await publish_bracket(mcp_client, name="A new title")
-        assert second["created"] is False
-        assert second["model_id"] == first["model_id"]
-        stored = await call(mcp_client, "get_model", model_id=first["model_id"])
-        assert stored["name"] == "Router bracket"
-
-
-async def test_collection_search_finds_upload_destination(mcp_session):
-    async with mcp_session as mcp_client:
-        await publish_bracket(mcp_client)
-        page = await call(
-            mcp_client, "search_collections", query="Network", minimum_role="edit"
-        )
-        assert [item["path"] for item in page["items"]] == ["workshop/network"]
-
-
-async def test_stale_edit_preserves_current_model(mcp_session):
-    async with mcp_session as mcp_client:
-        upload = await publish_bracket(mcp_client)
-        model = await call(mcp_client, "get_model", model_id=upload["model_id"])
-        await call(
-            mcp_client,
-            "update_model",
-            model_id=model["id"],
-            etag=model["etag"],
-            name="First edit",
-        )
-        result = await mcp_client.call_tool(
-            "update_model",
-            arguments={
-                "model_id": model["id"],
-                "etag": model["etag"],
-                "name": "Stale edit",
-            },
-        )
-        assert result.isError
-        assert "model changed" in result.content[0].text
-        saved = await call(mcp_client, "get_model", model_id=model["id"])
-        assert saved["name"] == "First edit"
-
-
-@pytest.mark.parametrize("file_path", ["../outside.stl", "link.stl"])
-async def test_upload_rejects_files_outside_export_directory(
-    mcp_script, export_dir, file_path
-):
-    outside = export_dir.parent / "outside.stl"
-    outside.touch()
-    (export_dir / "link.stl").symlink_to(outside)
-    async with httpx.AsyncClient(base_url="http://unused") as http:
-        server = mcp_script.build_server(
-            mcp_script.PrintStashClient(http, "unused", "unused"), export_dir
-        )
-        async with create_connected_server_and_client_session(server) as client:
-            result = await client.call_tool(
-                "upload_model",
-                arguments={"file_path": file_path, "collection": "Workshop"},
+class TestPrintStashMcp:
+    async def test_generated_model_is_discoverable_with_description(self, mcp_session):
+        async with mcp_session as mcp_client:
+            upload = await publish_bracket(mcp_client)
+            model = await call(mcp_client, "get_model", model_id=upload["model_id"])
+            await call(
+                mcp_client,
+                "update_model",
+                model_id=model["id"],
+                etag=model["etag"],
+                description="Wall mount for the router.",
+                tags=["bracket"],
             )
-    assert result.isError
-    assert result.content == [
-        TextContent(
-            type="text",
-            text="Error executing tool upload_model: The file must be inside the configured export directory.",
-        )
-    ]
+            page = await call(
+                mcp_client,
+                "search_models",
+                query="Router",
+                collection="workshop",
+                tags=["bracket"],
+                sort="name-asc",
+            )
+            assert [(item["id"], item["url"]) for item in page["items"]] == [
+                (model["id"], upload["url"])
+            ]
+            persisted = await call(mcp_client, "get_model", model_id=model["id"])
+            assert persisted["description"] == "Wall mount for the router."
+
+    async def test_reupload_returns_existing_model(self, mcp_session):
+        async with mcp_session as mcp_client:
+            first = await publish_bracket(mcp_client)
+            second = await publish_bracket(mcp_client, name="A new title")
+            assert second["created"] is False
+            assert second["model_id"] == first["model_id"]
+            stored = await call(mcp_client, "get_model", model_id=first["model_id"])
+            assert stored["name"] == "Router bracket"
+
+    async def test_collection_search_finds_upload_destination(self, mcp_session):
+        async with mcp_session as mcp_client:
+            await publish_bracket(mcp_client)
+            page = await call(
+                mcp_client, "search_collections", query="Network", minimum_role="edit"
+            )
+            assert [item["path"] for item in page["items"]] == ["workshop/network"]
+
+    async def test_stale_edit_preserves_current_model(self, mcp_session):
+        async with mcp_session as mcp_client:
+            upload = await publish_bracket(mcp_client)
+            model = await call(mcp_client, "get_model", model_id=upload["model_id"])
+            await call(
+                mcp_client,
+                "update_model",
+                model_id=model["id"],
+                etag=model["etag"],
+                name="First edit",
+            )
+            result = await mcp_client.call_tool(
+                "update_model",
+                arguments={
+                    "model_id": model["id"],
+                    "etag": model["etag"],
+                    "name": "Stale edit",
+                },
+            )
+            assert result.isError
+            assert "model changed" in result.content[0].text
+            saved = await call(mcp_client, "get_model", model_id=model["id"])
+            assert saved["name"] == "First edit"
+
+    @pytest.mark.parametrize("file_path", ["../outside.stl", "link.stl"])
+    async def test_upload_rejects_files_outside_export_directory(
+        self, mcp_script, export_dir, file_path
+    ):
+        outside = export_dir.parent / "outside.stl"
+        outside.touch()
+        (export_dir / "link.stl").symlink_to(outside)
+        async with httpx.AsyncClient(base_url="http://unused") as http:
+            server = mcp_script.build_server(
+                mcp_script.PrintStashClient(http, "unused", "unused"), export_dir
+            )
+            async with create_connected_server_and_client_session(server) as client:
+                result = await client.call_tool(
+                    "upload_model",
+                    arguments={"file_path": file_path, "collection": "Workshop"},
+                )
+        assert result.isError
+        assert result.content == [
+            TextContent(
+                type="text",
+                text="Error executing tool upload_model: The file must be inside the configured export directory.",
+            )
+        ]

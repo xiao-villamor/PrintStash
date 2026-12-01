@@ -36,23 +36,24 @@ def expired_session() -> httpx.MockTransport:
 
 
 @pytest.mark.asyncio
-async def test_read_retries_with_a_renewed_session(mcp_script, expired_session):
-    async with httpx.AsyncClient(
-        base_url="http://fixture", transport=expired_session
-    ) as http:
-        connector = mcp_script.PrintStashClient(http, "owner", "fixture-key")
-        response = await connector.request("GET", "models/page")
+class TestPrintStashClientRequest:
+    async def test_read_retries_with_a_renewed_session(
+        self, mcp_script, expired_session
+    ):
+        async with httpx.AsyncClient(
+            base_url="http://fixture", transport=expired_session
+        ) as http:
+            connector = mcp_script.PrintStashClient(http, "owner", "fixture-key")
+            response = await connector.request("GET", "models/page")
 
-    assert response.json() == {"accepted": True}
+        assert response.json() == {"accepted": True}
 
-
-@pytest.mark.asyncio
-async def test_write_requires_a_new_call_after_session_renewal(
-    mcp_script, expired_session
-):
-    async with httpx.AsyncClient(
-        base_url="http://fixture", transport=expired_session
-    ) as http:
-        connector = mcp_script.PrintStashClient(http, "owner", "fixture-key")
-        with pytest.raises(ToolError, match="Session renewed"):
-            await connector.request("POST", "ingest/model")
+    async def test_write_requires_a_new_call_after_session_renewal(
+        self, mcp_script, expired_session
+    ):
+        async with httpx.AsyncClient(
+            base_url="http://fixture", transport=expired_session
+        ) as http:
+            connector = mcp_script.PrintStashClient(http, "owner", "fixture-key")
+            with pytest.raises(ToolError, match="Session renewed"):
+                await connector.request("POST", "ingest/model")
