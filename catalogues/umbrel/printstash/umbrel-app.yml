@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: files
 name: PrintStash
-version: "0.15.1"
+version: "0.16.0"
 tagline: A self-hosted library for 3D models and the G-code that prints them
 description: >-
   Sign in with the username and password Umbrel shows for this app, then choose
@@ -27,23 +27,22 @@ description: >-
   - Send prints and follow jobs on Klipper/Moonraker, with beta support for
   OctoPrint, PrusaLink, Bambu Lab (LAN) and Elegoo printers.
 releaseNotes: >-
-  Version 0.15.1 adds multi-plate 3MF browsing, GLB/glTF, PLY, Rhino 3DM and FBX
-  models, and 7z, RAR and TAR archive imports.
+  Version 0.16.0 adds a larger Model attachment reader with PDF fit controls,
+  supported video playback and a Markdown editor with live preview. Model
+  descriptions stay readable as the 3D preview resizes.
 
 
-  Library and multipart workflows have clearer selection, filters and recovery.
-  Similar-model analysis reuses results and verifies pairs in parallel within
-  the configured CPU and memory budgets. Previews work again on older NAS kernels.
+  Select a plate from a sliced multi-plate revision, inspect the fleet queue
+  and save per-piece production estimates.
 
 
-  Back up before upgrading. Stop all API and worker processes and upgrade them
-  together. Changed recipes refresh metadata and previews in the background;
-  Similar Models recomputes fingerprints on its next analysis. Rollback requires
-  restoring the pre-upgrade backup.
+  Verify a backup before upgrading. Stop every API and worker process and
+  restart them together on the same image. Keep the pre-upgrade backup for
+  rollback.
 
 
-  See https://github.com/xiao-villamor/PrintStash/blob/main/CHANGELOG.md#0151
-  and https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0151-notes
+  See https://github.com/xiao-villamor/PrintStash/blob/main/CHANGELOG.md#0160
+  and https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0160-notes
   for the full notes and upgrade instructions.
 developer: PrintStash contributors
 website: https://www.printstash.org

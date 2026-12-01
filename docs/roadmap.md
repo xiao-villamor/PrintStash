@@ -8,15 +8,15 @@ Roadmap feedback belongs in
 [the public roadmap discussion](https://github.com/xiao-villamor/PrintStash/discussions/1).
 Issues are better for confirmed bugs or scoped implementation work.
 
-## Preparing 0.16.0
+## 0.16.0 on main
 
 The [0.16.0 preview notes](0.16.0-release-preview.md) cover the work on
 `main`, including Model attachments, the printer workspace, production
-costing, and sliced multi-plate revisions. The [Unreleased changelog](../CHANGELOG.md#unreleased)
+costing, and sliced multi-plate revisions. The [0.16.0 changelog](../CHANGELOG.md#0160)
 tracks the detailed scope.
 
-[0.15.1 is the latest published release](https://github.com/xiao-villamor/PrintStash/releases/tag/v0.15.1).
-Read the [0.15.1 upgrade notes](../UPGRADE.md#0151-notes) before updating to it.
+Check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for published images.
+Read the [0.16.0 upgrade notes](../UPGRADE.md#0160-notes) before updating.
 
 SQLite plus local filesystem storage remain the default path; PostgreSQL,
 remote storage, cloud backups, and provider adapters are optional.

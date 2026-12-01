@@ -1,7 +1,7 @@
 # PrintStash guides
 
-See the [0.16.0 release preview](0.16.0-release-preview.md) for what is in
-preparation and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases/latest)
+See the [0.16.0 release preview](0.16.0-release-preview.md) for what changed on
+`main` and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases/latest)
 for the latest published build.
 
 These pages are for people installing, using and operating PrintStash.

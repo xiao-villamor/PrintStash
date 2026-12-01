@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.16.0
+
+**Back up before upgrading.** This release updates the application database and
+the DBOS engine. Stop all API and worker processes and restart them together on
+the same image. See the [0.16.0 upgrade notes](UPGRADE.md#0160-notes).
+
 ### Fixed
 
 - Keep Model descriptions readable as the 3D preview resizes by giving them the full inspector width and limiting line length.
