@@ -39,6 +39,7 @@ def effective_tag_pairs(visible_collection_ids=None, *, model_scope=None):
     # Start with tagged collections, then follow indexed parent links. Joining
     # every Model's materialised path against every possible ancestor makes an
     # empty tag list quadratic in the library size on SQLite.
+    # Let SQLAlchemy name each CTE so text and tag filters can share a statement.
     tagged_descendants = (
         select(
             CollectionTagLink.tag_id.label("tag_id"),
@@ -50,7 +51,7 @@ def effective_tag_pairs(visible_collection_ids=None, *, model_scope=None):
         )
         .join(Tag, Tag.id == CollectionTagLink.tag_id)
         .where(live(tagged_collection), live(Tag))
-        .cte("tagged_collection_descendants", recursive=True)
+        .cte(recursive=True)
     )
     tagged_descendants = tagged_descendants.union(
         select(tagged_descendants.c.tag_id, descendant.id).join(

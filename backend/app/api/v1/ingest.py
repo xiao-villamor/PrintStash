@@ -39,6 +39,7 @@ from app.api.command_execution import bounded_command
 from app.core.config import settings
 from app.core.errors import OperationError
 from app.core.logging import get_logger
+from app.core.security import ApiKeyOperation, allow_scoped_api_key
 from app.db.models import (
     SUFFIX_TO_FILE_TYPE,
     Collection,
@@ -366,6 +367,7 @@ def ingest_orca(
     ),
 )
 @bounded_command
+@allow_scoped_api_key(ApiKeyOperation.UPLOAD)
 def ingest_model(
     file: UploadFile = UploadFileParam(
         ...,

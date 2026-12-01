@@ -57,7 +57,13 @@ from app.api.command_actor import (
 from app.api.command_execution import bounded_command
 from app.api.edit_preconditions import edit_precondition
 from app.core.config import settings
-from app.core.security import require_auth, require_superuser, require_user
+from app.core.security import (
+    ApiKeyOperation,
+    allow_scoped_api_key,
+    require_auth,
+    require_superuser,
+    require_user,
+)
 from app.db.models import (
     CollectionRole,
     FilamentProfile,
@@ -412,6 +418,7 @@ def browse_models(
     response_model=ModelPageRead,
     summary="List a globally sorted cursor page of Models",
 )
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def page_models(
     collection: Optional[str] = Query(None),
     direct: bool = Query(False),
@@ -907,6 +914,7 @@ def purge_expired_trash(
     response_model=ModelRead,
     summary="Get model detail with files and metadata",
 )
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def get_model(
     model_id: int,
     response: Response,
@@ -1591,6 +1599,7 @@ async def import_print_jobs_from_printer(
         "records the exact versions acknowledged by this transaction."
     ),
 )
+@allow_scoped_api_key(ApiKeyOperation.EDIT)
 def batch_move_models(
     payload: ModelBatchMove,
     current_user: User = Depends(require_user),
@@ -1625,6 +1634,7 @@ def batch_move_models(
         "records the exact versions acknowledged by this transaction."
     ),
 )
+@allow_scoped_api_key(ApiKeyOperation.EDIT)
 def batch_tag_models(
     payload: ModelBatchTags,
     current_user: User = Depends(require_user),
@@ -1683,6 +1693,7 @@ def batch_delete_models(
     dependencies=[Depends(require_auth)],
     summary="Update a model's name, description, source URL, collection, or tags",
 )
+@allow_scoped_api_key(ApiKeyOperation.EDIT)
 def update_model(
     model_id: int,
     response: Response,

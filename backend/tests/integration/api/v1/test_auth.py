@@ -5,7 +5,7 @@ group below. A **refresh token is single-use**: presenting it returns a new one 
 burns the old, so a stolen copy is worth one race at most. A **logout survives a
 restart**: the process-local deny list disappears, so revocation has to live in
 persisted state or a stolen access token comes back to life with the container. An
-**API key is not a bearer token** — it buys a session through `/auth/login` and is
+**full-account API key is not a bearer token** — it buys a session through `/auth/login` and is
 refused in an `Authorization` header, so a key leaked into a log cannot be replayed
 directly. And **failed logins are rate-limited**, per limiter, so exhausting one does
 not lock out the other.

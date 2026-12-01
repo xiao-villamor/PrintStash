@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -23,7 +23,7 @@ from app.db.models import User
 from app.db.session import get_session, get_session_factory
 from app.modules.identity import oidc
 from app.modules.identity.auth import (
-    authenticate_api_key,
+    authenticate_account_api_key,
     authenticate_user,
     create_access_token,
     create_api_key,
@@ -204,21 +204,23 @@ def login(
             detail="provide_password_or_api_key",
         )
     recovery_login = bool(getattr(request.state, "restore_recovery_login", False))
-    user = (
-        authenticate_user(
+    key_expiry = None
+    if body.password is not None:
+        user = authenticate_user(
             session,
             body.username,
             body.password,
             persist_password_upgrade=not recovery_login,
         )
-        if body.password
-        else authenticate_api_key(
-            session,
-            body.username,
-            body.api_key or "",
-            persist_usage=not recovery_login,
+    else:
+        assert body.api_key is not None
+        authenticated = authenticate_account_api_key(
+            session, body.username, body.api_key, persist_usage=not recovery_login
         )
-    )
+        user = None
+        if authenticated is not None:
+            user, key = authenticated
+            key_expiry = key.expires_at
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -228,6 +230,12 @@ def login(
     expires_delta = (
         timedelta(days=settings.remember_me_days) if body.remember_me else None
     )
+    if key_expiry is not None:
+        remaining = key_expiry.replace(tzinfo=timezone.utc) - datetime.now(timezone.utc)
+        normal_expiry = expires_delta or timedelta(
+            minutes=settings.access_token_expire_minutes
+        )
+        expires_delta = min(remaining, normal_expiry)
     access_token = create_access_token(
         user.id,
         user.username,
@@ -236,7 +244,9 @@ def login(
         auth_version=user.auth_version,
     )
     refresh_token = (
-        None if recovery_login else create_refresh_token(session, user_id=user.id)
+        None
+        if recovery_login or key_expiry is not None
+        else create_refresh_token(session, user_id=user.id)
     )
     max_age = (
         int(timedelta(days=settings.remember_me_days).total_seconds())
@@ -335,13 +345,22 @@ def post_api_key(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> ApiKeyCreateResponse:
-    record, raw_key = create_api_key(session, current_user.id, body.name)
+    assert current_user.id is not None
+    record, raw_key = create_api_key(
+        session,
+        current_user.id,
+        body.name,
+        access=body.access,
+        expires_at=body.expires_at,
+    )
     return ApiKeyCreateResponse(
         id=record.id,
         name=record.name,
         prefix=record.prefix,
         created_at=record.created_at,
         last_used_at=record.last_used_at,
+        access=record.access,
+        expires_at=record.expires_at,
         api_key=raw_key,
     )
 

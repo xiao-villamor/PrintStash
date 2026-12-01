@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from sqlalchemy import func
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.content_search import ranked_model_matches
 from app.db.models import (
@@ -20,6 +20,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.modules.derivatives.kinds import MESH_TYPES
 from app.modules.library import library_search
 from app.schemas.models import (
     ModelFilters,
@@ -89,6 +90,41 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
                 )
             )
         stmt = stmt.where(Model.id.in_(artifact_ids))  # type: ignore[union-attr]
+
+    if filters.untagged:
+        tagged = library_search.effective_tag_pairs().subquery()
+        stmt = stmt.where(Model.id.not_in(select(tagged.c.model_id)))
+
+    ranges = (
+        (col(Metadata.bbox_x_mm), filters.extent_x),
+        (col(Metadata.bbox_y_mm), filters.extent_y),
+        (col(Metadata.bbox_z_mm), filters.extent_z),
+    )
+    if any(bounds is not None for _, bounds in ranges):
+        measured = (
+            select(File.id)
+            .join(Metadata, Metadata.file_id == File.id)
+            .where(
+                File.model_id == Model.id,
+                live(File),
+                col(Metadata.bbox_x_mm).is_not(None),
+                col(Metadata.bbox_y_mm).is_not(None),
+                col(Metadata.bbox_z_mm).is_not(None),
+                col(File.file_type).in_(MESH_TYPES),
+            )
+            .order_by(File.version.desc())
+            .correlate(Model)
+            .limit(1)
+            .scalar_subquery()
+        )
+        match = select(Metadata.file_id).where(Metadata.file_id == measured)
+        for column, bounds in ranges:
+            if bounds is not None:
+                if bounds.min_mm is not None:
+                    match = match.where(column >= bounds.min_mm)
+                if bounds.max_mm is not None:
+                    match = match.where(column <= bounds.max_mm)
+        stmt = stmt.where(match.exists())
 
     matching_jobs = (
         select(PrintJob.id)

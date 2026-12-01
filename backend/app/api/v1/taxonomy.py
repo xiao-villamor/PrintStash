@@ -33,7 +33,12 @@ from app.api.command_actor import CommandActor, command_session, require_command
 from app.api.command_execution import bounded_command
 from app.core.config import settings
 from app.core.http import get_or_404
-from app.core.security import require_auth, require_user
+from app.core.security import (
+    ApiKeyOperation,
+    allow_scoped_api_key,
+    require_auth,
+    require_user,
+)
 from app.core.time import utcnow
 from app.db.models import (
     Collection,
@@ -175,6 +180,7 @@ def list_collection_children(
     response_model=CollectionLookupRead,
     summary="Find a collection by path or id, with its visible ancestors",
 )
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def lookup_collection(
     path: Optional[str] = Query(None, min_length=1, max_length=512),
     collection_id: Optional[int] = Query(None, alias="id", ge=1),
@@ -197,6 +203,7 @@ def lookup_collection(
     response_model=CollectionPage,
     summary="Search collections by name, at a minimum role",
 )
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def search_collections(
     q: str = Query("", max_length=128),
     min_role: CollectionRole = Query(CollectionRole.VIEW),

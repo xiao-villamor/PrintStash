@@ -342,6 +342,24 @@ class OutlinerModelRead(OutlinerItemRead, EditingBase):
     pass
 
 
+class ModelDimensionRange(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    min_mm: float | None = Field(default=None, ge=0)
+    max_mm: float | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.min_mm is None and self.max_mm is None:
+            raise ValueError("dimension_bound_required")
+        if (
+            self.min_mm is not None
+            and self.max_mm is not None
+            and self.min_mm > self.max_mm
+        ):
+            raise ValueError("dimension_range_invalid")
+        return self
+
+
 class ModelFilters(BaseModel):
     """Canonical additive filter contract shared by browse, facets, and views."""
 
@@ -384,6 +402,10 @@ class ModelFilters(BaseModel):
         description="Exclusive actual PrintJob duration: under three hours is 10800.",
     )
     has_similar_candidates: Optional[bool] = None
+    untagged: bool = False
+    extent_x: ModelDimensionRange | None = None
+    extent_y: ModelDimensionRange | None = None
+    extent_z: ModelDimensionRange | None = None
 
     @field_validator("printed_after", "printed_before")
     @classmethod
@@ -474,6 +496,7 @@ class ModelBatchMove(BaseModel):
     )
     # Same semantics as ModelUpdate.collection: "" (or missing) means root.
     collection: str = Field(default="", max_length=1024)
+    expected_collection_id: int | None = Field(default=None, gt=0)
 
 
 class ModelBatchTags(BaseModel):

@@ -113,6 +113,9 @@ test.describe("account administration", () => {
 
     const keyName = `e2e-account-key-${stamp}`;
     await page.getByLabel("Key name").fill(keyName);
+    await page.getByLabel("Permissions", { exact: true }).selectOption("library_write");
+    const expires = "2099-12-01T10:00";
+    await page.getByLabel("Expires at (optional)").fill(expires);
     const keyField = await page.getByLabel("Key name").boundingBox();
     const generate = await page
       .getByRole("button", { name: "Generate", exact: true })
@@ -128,13 +131,17 @@ test.describe("account administration", () => {
     );
     await page.getByRole("button", { name: "Generate", exact: true }).click();
     const minted: ApiKeyCreateResponse = await (await keyResponse).json();
+    expect(minted.access).toBe("library_write");
+    expect(Date.parse(minted.expires_at ?? "")).toBe(new Date(expires).getTime());
     await expect(page.getByTitle("Copy API key", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Generate", exact: true })).toBeDisabled();
     const keyRow = page.getByRole("group", { name: `API key: ${keyName}`, exact: true });
     await expect(keyRow).toBeVisible();
     await page.getByRole("button", { name: "Dismiss this secret", exact: true }).click();
     await expect(page.getByTitle("Copy API key", { exact: true })).toHaveCount(0);
-    await expect(keyRow).toBeVisible();
+    await page.reload();
+    await expect(keyRow).toContainText("Read, upload and edit");
+    await expect(keyRow).toContainText("2099");
     const revokeResponse = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === `/api/v1/auth/api-keys/${minted.id}` &&

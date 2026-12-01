@@ -1,16 +1,22 @@
 from __future__ import annotations
 
-from typing import Optional
+from collections.abc import Callable
+from enum import StrEnum
+from typing import Optional, TypeVar
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlmodel import Session
 
 from app.api.session_cookie import extract_access_token
-from app.db.models import User
-from app.db.session import get_session
+from app.db.models import ApiKey, ApiKeyAccess, User
+from app.db.session import get_session, get_session_factory
 from app.modules.identity.auth import (
+    SCOPED_API_KEY_PREFIX,
+    api_key_is_active,
+    find_scoped_api_key,
     get_user_by_id,
+    note_scoped_api_key_use,
     verify_access_token,
 )
 
@@ -28,6 +34,66 @@ class BearerToken(HTTPBearer):
 oauth2_scheme = BearerToken(auto_error=False, scheme_name="BearerAuth")
 
 
+class ApiKeyOperation(StrEnum):
+    READ = "read"
+    UPLOAD = "upload"
+    EDIT = "edit"
+
+
+_ALLOWED_KEY_OPERATIONS = {
+    ApiKeyAccess.ACCOUNT: frozenset(),
+    ApiKeyAccess.LIBRARY_READ: frozenset({ApiKeyOperation.READ}),
+    ApiKeyAccess.LIBRARY_UPLOAD: frozenset(
+        {ApiKeyOperation.READ, ApiKeyOperation.UPLOAD}
+    ),
+    ApiKeyAccess.LIBRARY_EDIT: frozenset({ApiKeyOperation.READ, ApiKeyOperation.EDIT}),
+    ApiKeyAccess.LIBRARY_WRITE: frozenset(ApiKeyOperation),
+}
+
+Endpoint = TypeVar("Endpoint", bound=Callable)
+
+
+def allow_scoped_api_key(operation: ApiKeyOperation) -> Callable[[Endpoint], Endpoint]:
+    """Opt an authenticated REST endpoint into exactly one scoped-key operation."""
+
+    def decorate(endpoint: Endpoint) -> Endpoint:
+        endpoint._api_key_operation = operation
+        return endpoint
+
+    return decorate
+
+
+def require_key_operation(record: ApiKey | None, operation: ApiKeyOperation) -> ApiKey:
+    if record is None or not api_key_is_active(record):
+        raise HTTPException(status_code=401, detail="invalid_api_key")
+    if operation not in _ALLOWED_KEY_OPERATIONS[record.access]:
+        raise HTTPException(status_code=403, detail="api_key_permission_denied")
+    return record
+
+
+def _scoped_key_payload(request: Request, credential: str) -> dict:
+    endpoint = request.scope.get("endpoint")
+    operation = getattr(endpoint, "_api_key_operation", None)
+    if operation is None:
+        raise HTTPException(status_code=403, detail="api_key_permission_denied")
+    with get_session_factory().scoped_session() as session:
+        record = require_key_operation(
+            find_scoped_api_key(session, credential), operation
+        )
+        user = get_user_by_id(session, record.user_id)
+        if user is None or not user.is_active or user.deleted_at is not None:
+            raise HTTPException(status_code=401, detail="invalid_api_key")
+        payload = {
+            "sub": str(record.user_id),
+            "auth_version": user.auth_version,
+            "scope": "read" if operation == ApiKeyOperation.READ else "write",
+            "scoped_api_key_id": record.id,
+            "scoped_api_key_operation": operation,
+        }
+        note_scoped_api_key_use(session, record)
+        return payload
+
+
 def get_token_payload(
     request: Request,
     token: str | None = Depends(oauth2_scheme),
@@ -37,6 +103,8 @@ def get_token_payload(
     FastAPI caches dependency results per request, so stacking
     `get_current_user` + `require_auth` decodes the token exactly once.
     """
+    if token is not None and token.startswith(SCOPED_API_KEY_PREFIX):
+        return _scoped_key_payload(request, token)
     token = extract_access_token(request, token)
     if not token:
         return None

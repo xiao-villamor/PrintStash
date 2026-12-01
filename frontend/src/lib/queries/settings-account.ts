@@ -14,7 +14,7 @@ import {
 } from "@/lib/api/auth";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { onAuthChange } from "@/lib/auth-store";
-import type { ApiKeyRead, UserRead, UserCreate, UserUpdate } from "@/types";
+import type { ApiKeyOptions, ApiKeyRead, UserRead, UserCreate, UserUpdate } from "@/types";
 
 export const accountKeys = {
   apiKeys: (userId: number | null) => ["api-keys", userId] as const,
@@ -58,7 +58,12 @@ export interface ApiKeyReceipt {
 }
 export type ApiKeyCommand = AccountGesture &
   (
-    | { kind: "create"; name: string; receiveReceipt: (receipt: ApiKeyReceipt) => void }
+    | {
+        kind: "create";
+        name: string;
+        options?: ApiKeyOptions;
+        receiveReceipt: (receipt: ApiKeyReceipt) => void;
+      }
     | { kind: "revoke"; id: number }
   );
 export function useApiKeyCommand() {
@@ -81,7 +86,7 @@ export function useApiKeyCommand() {
       requireSessionVersion(command.session);
       const key = accountKeys.apiKeys(command.userId);
       if (command.kind === "create") {
-        const result = await createApiKey(command.name);
+        const result = await createApiKey(command.name, command.options);
         requireSessionVersion(command.session);
         await client.cancelQueries({ queryKey: key });
         requireSessionVersion(command.session);

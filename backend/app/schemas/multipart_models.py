@@ -36,6 +36,13 @@ class MultipartModelListItem(EditingBase):
     updated_at: datetime
 
 
+class MultipartGuideCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=255)
+    body: str = Field(min_length=1, max_length=1_000_000)
+
+
 class MultipartModelCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -43,6 +50,7 @@ class MultipartModelCreate(BaseModel):
     description: Optional[str] = Field(default=None, max_length=1_000_000)
     collection_id: Optional[int] = None
     parts: list[MultipartPartWrite] = Field(default_factory=list, max_length=100)
+    guide: MultipartGuideCreate | None = None
 
 
 class MultipartModelUpdate(BaseModel):
