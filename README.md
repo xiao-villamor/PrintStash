@@ -30,9 +30,12 @@ The default is one container, SQLite, and a persistent volume at `/data`.
 > account becomes the administrator**. For remote access, configure [TLS and access controls](https://www.printstash.org/en/docs/getting-started/installation/#reverse-proxy-with-tls).
 
 ```bash
-mkdir -p printstash && cd printstash
-curl -fsSL https://raw.githubusercontent.com/xiao-villamor/PrintStash/v0.15.1/docker-compose.yml -o docker-compose.yml
-printf 'PRINTSTASH_VERSION=0.15.1\n' > .env
+mkdir -p printstash && cd printstash &&
+release_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/xiao-villamor/PrintStash/releases/latest) &&
+release_tag=${release_url##*/} &&
+printf '%s\n' "$release_tag" | grep -Eq '^v[0-9]+[.][0-9]+[.][0-9]+$' &&
+curl -fsSL "https://raw.githubusercontent.com/xiao-villamor/PrintStash/$release_tag/docker-compose.yml" -o docker-compose.yml &&
+printf 'PRINTSTASH_VERSION=%s\n' "${release_tag#v}" > .env &&
 docker compose up -d
 ```
 
@@ -105,24 +108,20 @@ See the [repository guides](docs/README.md) for deployment and operator referenc
 
 ## Project Status & Roadmap
 
-**Latest published release: PrintStash 0.15.1.** It includes multi-plate 3MF browsing, additional model and
-archive formats, clearer library and multipart workflows, and preview
-recovery on older NAS kernels. See the [release notes](CHANGELOG.md#0151)
-for details and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
-for available images. The [0.16.0 preview notes](docs/0.16.0-release-preview.md)
-cover the next release in preparation.
+**PrintStash 0.16.0 on `main`** includes a larger attachment reader, playable
+video, PDF fit controls, a more readable Model description, and updates to
+printer workflows and production costing. See the [0.16.0 changelog](CHANGELOG.md#0160)
+and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for
+published images.
 
 **Stable today:** the library, G-code revisions with known-good tagging, backups and restore,
 and the one-container Docker deploy on SQLite. **Beta:** the printer integrations marked Beta
 in [Printer Compatibility](#printer-compatibility), meaning Bambu LAN, PrusaLink, OctoPrint and
 the Elegoo Centauri Carbon models.
 
-**Upgrading to 0.15.1:** take a verified backup, stop all API and worker
-processes, and upgrade them together on the same image. Allow
-background processing to refresh changed previews and metadata. Keep the
-previous image and pre-upgrade backup for rollback.
-Read the [0.15.1 upgrade instructions](UPGRADE.md#0151-notes), including the
-additional steps for installations on older releases.
+**Planning an upgrade to 0.16.0?** Verify a backup and upgrade all API and
+worker processes together. See the [0.16.0 upgrade instructions](UPGRADE.md#0160-notes)
+for the database changes and rollback steps.
 
 ## Contributing
 

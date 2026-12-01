@@ -1,8 +1,22 @@
 # PrintStash Upgrade Guide
 
-Use the [0.15.1 notes](#0151-notes) for the latest published release.
-The [0.16.0 preview notes](docs/0.16.0-release-preview.md#upgrade-planning)
-cover preparation for the upcoming release.
+## 0.16.0 notes
+
+Before installing 0.16.0, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
+for the published release. See the [changelog](CHANGELOG.md#0160) for the full scope.
+
+- Verify a backup of the application database, managed files, configuration, and
+  secrets. Back up files indexed from Library sources separately and keep the
+  previous image.
+- Stop all API and worker processes before changing the image, then restart
+  them together on the same version.
+- Startup applies application database migrations and upgrades the DBOS engine
+  schema to 3.7.0. Queued work resumes from the application database.
+- For rollback, stop every process and restore the pre-upgrade backup. A DBOS
+  3.3.0 process may be unable to read the upgraded engine database. See the
+  [DBOS rollback note](CHANGELOG.md#0160) before restarting the earlier image.
+
+For an upgrade to the previous release, use the [0.15.1 notes](#0151-notes).
 
 ## Upgrading with legacy background jobs
 
