@@ -167,15 +167,11 @@ test.describe("Sliced G-code plates", () => {
       const name = `e2e-plate-tray-${count}-${Date.now()}`;
       await page.emulateMedia({ colorScheme: "dark" });
       await uploadModel(page, name, {
+        gcode: false,
         meshFile: {
           name: `${name}.3mf`,
           mimeType: "model/3mf",
           buffer: namedPlateProject(name, count, false),
-        },
-        gcodeFile: {
-          name: `${name}.gcode.3mf`,
-          mimeType: "model/3mf",
-          buffer: namedPlateProject(name, count, true),
         },
       });
       await openModelPage(page, name);
@@ -217,11 +213,22 @@ test.describe("Sliced G-code plates", () => {
               const response = await page.request.get(`/api/v1/files/${mesh.id}/plates`);
               if (!response.ok()) return null;
               const layout: FilePlates = await response.json();
-              return layout.plates.length;
+              return { state: layout.state, count: layout.plates.length };
             },
             { timeout: 60_000 },
           )
-          .toBe(count);
+          .toEqual({ state: "ready", count });
+        const attached = await page.request.post(`/api/v1/models/${modelId}/gcode-revisions`, {
+          multipart: {
+            file: {
+              name: `${name}.gcode.3mf`,
+              mimeType: "model/3mf",
+              buffer: namedPlateProject(name, count, true),
+            },
+            is_recommended: "true",
+          },
+        });
+        expect(attached.ok(), await attached.text()).toBe(true);
         await page.reload();
         const lastSourcePlate = source.getByRole("button", { name: last });
         await expect(lastSourcePlate).toBeVisible();

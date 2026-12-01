@@ -273,7 +273,10 @@ test.describe("collection card", () => {
       const cover = page.getByRole("dialog", { name: "Edit collection cover" });
       await cardButton.focus();
       await cardButton.press("Shift+F10");
-      await menu.getByRole("menuitem", { name: "Edit cover" }).press("Enter");
+      await expect(menu.getByRole("menuitem", { name: "Rename", exact: true })).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(menu.getByRole("menuitem", { name: "Edit cover", exact: true })).toBeFocused();
+      await page.keyboard.press("Enter");
       await cover.getByRole("tab", { name: "Choose models" }).click();
       const preview = cover.getByRole("region", { name: "Cover preview" });
       await expect(preview.getByRole("status")).toHaveText("0 of 4 selected");

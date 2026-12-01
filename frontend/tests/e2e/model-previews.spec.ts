@@ -297,7 +297,7 @@ test.describe("Model preview browsing", () => {
         }),
       );
       await library(page);
-      await page.getByRole("button", { name: "Notifications", exact: true }).click();
+      await page.getByRole("button", { name: /^Notifications(?:, \d+ in progress)?$/ }).click();
       const counts = page.getByText(
         "1000 preview tasks · 250 done · 700 remaining · 40 skipped · 10 failed",
         { exact: true },

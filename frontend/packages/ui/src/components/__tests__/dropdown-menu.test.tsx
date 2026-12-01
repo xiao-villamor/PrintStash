@@ -190,7 +190,7 @@ describe("DropdownMenu", () => {
       expect(screen.getByRole("menu")).toHaveAttribute("data-state", "open");
     });
 
-    it("keeps the panel mounted while it animates out", () => {
+    it("keeps the exiting menu mounted without focusable items", () => {
       const { rerender } = openMenu(
         <DropdownMenu open={true} onOpenChange={vi.fn<(open: boolean) => void>()} trigger={TRIGGER}>
           <MenuItems />
@@ -207,7 +207,9 @@ describe("DropdownMenu", () => {
         </DropdownMenu>,
       );
 
-      expect(screen.getByRole("menu")).toHaveAttribute("data-state", "closed");
+      const menu = screen.getByRole("menu", { hidden: true });
+      expect(menu).toHaveAttribute("data-state", "closed");
+      expect(menu).toHaveAttribute("inert");
     });
 
     it("removes the panel once the exit transition ends", () => {
@@ -230,7 +232,7 @@ describe("DropdownMenu", () => {
         vi.advanceTimersByTime(DURATION.press);
       });
 
-      expect(screen.queryByRole("menu")).toBeNull();
+      expect(screen.queryByRole("menu", { hidden: true })).toBeNull();
     });
 
     it("anchors to the trigger's right edge by default", () => {

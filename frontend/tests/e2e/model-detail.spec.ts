@@ -1460,7 +1460,7 @@ test.describe("model detail route", () => {
     await expect(sidebar).toHaveAttribute("aria-expanded", "false");
     await page.getByRole("button", { name: "Record result", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Record result" });
-    const initialHeight = (await dialog.boundingBox())!.height;
+    const initialHeight = await dialog.evaluate((element) => getComputedStyle(element).height);
 
     for (const [field, count, term, match, label] of [
       ["Printer", 12, "printer 12", "Workshop printer 12", "Workshop printer 12"],
@@ -1472,7 +1472,7 @@ test.describe("model detail route", () => {
       const list = picker.getByRole("listbox", { name: field });
       await expect(list.getByRole("option")).toHaveCount(count);
       expect(await list.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
-      expect((await dialog.boundingBox())!.height).toBeCloseTo(initialHeight, 0);
+      await expect(dialog).toHaveCSS("height", initialHeight);
 
       const search = picker.getByRole("combobox", { name: "Search" });
       await expect(search).toBeFocused();

@@ -334,7 +334,7 @@ export function DropdownMenu({
       tabIndex={role === "dialog" ? undefined : -1}
       aria-label={ariaLabel}
       data-state={animate ? transition.state : "open"}
-      inert={field && !open ? true : undefined}
+      inert={!open || undefined}
       className={cn(
         portal ? "fixed z-dropdown" : "absolute top-full z-dropdown mt-2",
         align === "end" ? "right-0 origin-top-right" : "left-0 origin-top-left",
