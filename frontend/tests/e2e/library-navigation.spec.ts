@@ -1,5 +1,5 @@
 /** Library detail return belongs to the exact displayed history entry. */
-import { expect, test } from "@playwright/test";
+import { expect, test, type WebSocketRoute } from "@playwright/test";
 import { useMockApi } from "./_setup";
 import { scrollToEnd, scrollToLibraryEntry } from "./_scroll";
 import { settleLibraryRead } from "./_library";
@@ -20,9 +20,9 @@ test.describe("Library navigation", () => {
   test("recovers when an import invalidates an automatic library refresh", async ({ page }) => {
     let importing = false;
     let rejected = 0;
-    let revisionReads = 0;
+    const subscription = Promise.withResolvers<WebSocketRoute>();
+    await page.routeWebSocket(/\/api\/v1\/events\/ws\?/, subscription.resolve);
     await page.route("**/api/v1/models/browse/revision", (route) => {
-      revisionReads++;
       return route.fulfill({
         json: { browse_revision: importing ? "r2" : "r1", authorization_revision: "a1" },
       });
@@ -55,15 +55,15 @@ test.describe("Library navigation", () => {
     await expect(
       page.getByRole("heading", { name: "Original bracket", exact: true }),
     ).toBeVisible();
-    await expect.poll(() => revisionReads).toBeGreaterThan(0);
+    const socket = await subscription.promise;
     importing = true;
-    const authorityRead = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/v1/models/browse/revision",
-    );
-    await page.evaluate(() =>
-      document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
-    );
-    await authorityRead;
+    await expect
+      .poll(() => {
+        // The first notice may coalesce with the initial probe on a busy runner.
+        if (rejected === 0) socket.send(JSON.stringify({ type: "resync" }));
+        return rejected;
+      })
+      .toBeGreaterThan(0);
     await expect.poll(() => rejected).toBe(2);
     await expect(
       page.getByRole("heading", { name: "Newly imported bracket", exact: true }),

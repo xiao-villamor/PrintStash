@@ -517,7 +517,7 @@ test.describe("settings route", () => {
     page,
     context,
   }) => {
-    const mcpUrl = "https://printstash.example.test/mcp";
+    const mcpUrl = "https://printstash.example.com/mcp";
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.route("**/api/v1/config/mcp", (route) => route.fulfill({ json: { url: mcpUrl } }));
     await page.goto("/settings?section=access");

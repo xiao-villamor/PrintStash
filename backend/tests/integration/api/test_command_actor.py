@@ -11,9 +11,14 @@ from app.api import command_actor
 from app.core.time import utcnow
 from app.db.models import BrowserDevice
 from app.modules.identity import auth
+from tests.factories.identity import user_config
 
 
 class TestCommandActor:
+    def test_cannot_create_an_internal_actor_for_an_unpersisted_user(self):
+        with pytest.raises(ValueError, match="persisted command actor required"):
+            command_actor.CommandActor.from_user(user_config())
+
     @pytest.mark.parametrize("scope", ["write", "admin"])
     def test_writer_accepts_write_authority(self, make_user, headers_for, scope):
         owner = make_user()

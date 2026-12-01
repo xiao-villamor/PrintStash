@@ -214,6 +214,9 @@ export function DropdownMenu({
     observer?.observe(wrapper);
     if (anchorElement) observer?.observe(anchorElement);
     observer?.observe(panel);
+    // A transform on the parent menu moves this anchor without resizing it.
+    const parentMenu = submenu ? wrapper.closest('[role="menu"]') : null;
+    parentMenu?.addEventListener("transitionend", position);
     panel.addEventListener("pointerdown", holdPosition, true);
     window.addEventListener("pointerup", releasePosition, true);
     window.addEventListener("pointercancel", releasePosition, true);
@@ -224,6 +227,7 @@ export function DropdownMenu({
     return () => {
       observer?.disconnect();
       cancelAnimationFrame(resizeFrame);
+      parentMenu?.removeEventListener("transitionend", position);
       panel.removeEventListener("pointerdown", holdPosition, true);
       window.removeEventListener("pointerup", releasePosition, true);
       window.removeEventListener("pointercancel", releasePosition, true);
