@@ -95,13 +95,20 @@ def launch_job_cost(
     )
 
 
+def printer_hourly_cost(session: Session, printer: Printer) -> Decimal | None:
+    if printer.cost_profile_id is None:
+        return None
+    profile = session.get(PrinterProfile, printer.cost_profile_id)
+    if profile is None or profile.expenses is None:
+        return None
+    return sum(_machine_rates(PrinterExpenses.model_validate(profile.expenses)))
+
+
 def job_cost_snapshot(
     session: Session, printer: Printer, job: PrintJob, file: File | None
 ) -> tuple[dict | None, dict | None]:
-    if printer.cost_profile_id is None:
-        return None, None
-    profile = session.get(PrinterProfile, printer.cost_profile_id)
-    if profile is None or profile.expenses is None:
+    hourly = printer_hourly_cost(session, printer)
+    if hourly is None:
         return None, None
     metadata: Metadata | GcodePlateMetadata | None
     if job.plate_index is not None and file is not None:
@@ -130,9 +137,7 @@ def job_cost_snapshot(
         rate = metadata.filament_cost * 1000 / weight
     rates = JobCostRates(
         currency=runtime_config.currency(session),
-        machine_per_hour=float(
-            sum(_machine_rates(PrinterExpenses.model_validate(profile.expenses)))
-        ),
+        machine_per_hour=float(hourly),
         material_per_kg=rate,
         slicer_seconds=metadata.estimated_time_s if metadata is not None else None,
         slicer_grams=weight,

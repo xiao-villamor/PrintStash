@@ -1,14 +1,22 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlmodel import Session
 
 from app.bootstrap.dependencies import get_hub
-from app.core.security import require_user
+from app.core.security import (
+    McpPrinterOperation,
+    allow_mcp_printer_operation,
+    require_user,
+)
 from app.db.models import (
     CollectionRole,
     File,
     Model,
+    Printer,
     PrinterRole,
     PrintJob,
     RoutingStrategy,
@@ -16,7 +24,7 @@ from app.db.models import (
 )
 from app.db.session import get_session
 from app.modules.identity import printer_rbac, rbac
-from app.modules.printing import fleet, materials
+from app.modules.printing import fleet, materials, print_options
 from app.modules.printing.jobs import wake_dispatch
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import reproducibility_payload
@@ -38,6 +46,7 @@ from app.schemas.fleet import (
     QueueJobUpdate,
 )
 from app.schemas.materials import CompatibilityRead, CompatibilityRequest
+from app.schemas.print_options import PrintCostBasis, PrintOptionsRead
 from app.schemas.printers import PrintJobRead
 
 router = APIRouter(prefix="/fleet", tags=["fleet"])
@@ -79,7 +88,38 @@ def get_fleet_summary(
     )
 
 
+@router.get(
+    "/models/{model_id}/print-options",
+    summary="Rank tested G-code revisions by estimated run cost",
+)
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
+def get_print_options(
+    model_id: int,
+    printer_id: int = Query(gt=0),
+    cost_basis: PrintCostBasis = Query(default="material"),
+    limit: int = Query(default=5, ge=1, le=50),
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> PrintOptionsRead:
+    model = session.get(Model, model_id)
+    if model is None or model.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="model_not_found")
+    rbac.require_model_collection_role(
+        session, current_user, model.collection_id, CollectionRole.EDIT
+    )
+    printer_rbac.require_printer_role(
+        session, current_user, printer_id, PrinterRole.PRINT
+    )
+    printer = session.get(Printer, printer_id)
+    if printer is None or printer.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="printer_not_found")
+    return print_options.print_options(
+        session, model_id, printer, cost_basis=cost_basis, limit=limit
+    )
+
+
 @router.get("/queue", response_model=list[PrintJobRead])
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
 def get_queue(
     history_limit: int = Query(default=20, ge=0, le=100),
     history_offset: int = Query(default=0, ge=0),
@@ -102,10 +142,12 @@ def get_queue(
     response_model=PrintJobRead,
     status_code=status.HTTP_201_CREATED,
 )
+@allow_mcp_printer_operation(McpPrinterOperation.QUEUE)
 async def create_queue_job(
     payload: QueueJobCreate,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    request_id: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
 ) -> PrintJobRead:
     if not current_user.is_superuser:
         if payload.strategy != RoutingStrategy.MANUAL or payload.printer_id is None:
@@ -125,14 +167,20 @@ async def create_queue_job(
                 session, current_user, model.collection_id, CollectionRole.EDIT
             )
     try:
-        job = fleet.enqueue_job(session, payload, current_user)
+        job = fleet.enqueue_job(session, payload, current_user, request_id=request_id)
     except fleet.FleetError as exc:
         status_code = (
             404 if exc.code in {"file_not_found", "printer_not_found"} else 400
         )
-        if exc.code == "material_mismatch_confirmation_required":
+        if exc.code in {
+            "material_mismatch_confirmation_required",
+            "enqueue_request_conflict",
+        }:
             status_code = 409
         raise HTTPException(status_code=status_code, detail=exc.code) from exc
+    if request_id is not None:
+        assert job.id is not None
+        _require_queue_job_role(session, current_user, job.id, PrinterRole.PRINT)
     wake_dispatch()
     return _print_job_read(session, job)
 
@@ -235,6 +283,7 @@ def _require_queue_job_role(
 
 
 @router.patch("/queue/{job_id}", response_model=PrintJobRead)
+@allow_mcp_printer_operation(McpPrinterOperation.QUEUE)
 def patch_queue_job(
     job_id: int,
     payload: QueueJobUpdate,
@@ -259,6 +308,7 @@ def patch_queue_job(
 
 
 @router.delete("/queue/{job_id}", response_model=PrintJobRead)
+@allow_mcp_printer_operation(McpPrinterOperation.QUEUE)
 def delete_queue_job(
     job_id: int,
     current_user: User = Depends(require_user),
@@ -290,6 +340,7 @@ def resolve_active_job(
 
 
 @router.post("/queue/{job_id}/retry", response_model=PrintJobRead)
+@allow_mcp_printer_operation(McpPrinterOperation.QUEUE)
 async def retry_queue_job(
     job_id: int,
     current_user: User = Depends(require_user),

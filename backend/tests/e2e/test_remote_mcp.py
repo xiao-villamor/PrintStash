@@ -5,6 +5,7 @@ import hashlib
 import struct
 import time
 from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -14,18 +15,38 @@ import pytest
 from app.bootstrap.mcp import MCPSettings, build_remote_mcp
 from app.core.config import _overlay
 from app.core.url_safety import PinnedTarget
-from app.db.models import JobKind, StorageConnectionPurpose
+from app.db.models import (
+    CollectionRole,
+    FileRevisionStatus,
+    FileType,
+    JobKind,
+    Model,
+    PrinterRole,
+    PrinterStatus,
+    PrintJob,
+    PrintJobState,
+    StorageConnectionPurpose,
+)
 from app.main import app
 from app.modules.identity import mcp_oauth
-from app.modules.identity.auth import create_access_token
+from app.modules.identity.auth import create_access_token, get_user_by_username
 from app.modules.identity.mcp_oauth import PrintStashOAuth
 from tests.factories import (
     build_collection,
+    build_file,
     build_job,
+    build_material_requirement,
+    build_material_slot,
+    build_metadata,
     build_model,
+    build_print_job,
+    build_printer,
+    build_printer_tool,
     build_similarity_run,
     build_storage_connection,
     build_user,
+    grant_collection_role,
+    grant_printer_role,
 )
 
 RESOURCE = "https://vault.example.test/mcp"
@@ -40,6 +61,7 @@ HEADERS = {
 def remote(api, e2e_db, monkeypatch):
     user = build_user(e2e_db, "remote-mcp", superuser=True, password="Password123")
     other = build_user(e2e_db, "revoked-mcp")
+    printer_user = build_user(e2e_db, "mcp-printer-operator")
     monkeypatch.setitem(_overlay, "mcp_public_url", RESOURCE)
     config = MCPSettings(RESOURCE)
     provider = PrintStashOAuth(RESOURCE)
@@ -63,6 +85,18 @@ def remote(api, e2e_db, monkeypatch):
             user, capabilities, PrintStashOAuth("https://other.example.test/mcp")
         ),
         "unlinked": issue(other, ["printstash:read"]),
+        "printer-reader": issue(
+            printer_user, ["printstash:read", "printstash:printers:read"]
+        ),
+        "printer-operator": issue(
+            printer_user,
+            [
+                "printstash:read",
+                "printstash:printers:read",
+                "printstash:printers:queue",
+                "printstash:printers:control",
+            ],
+        ),
     }
     other.is_active = False
     e2e_db.commit()
@@ -111,6 +145,27 @@ async def call(remote, method, params=None, bearer=None):
         )
 
 
+async def printer_tool(remote, name, *, bearer="printer-operator", **arguments):
+    response = await call(
+        remote, "tools/call", {"name": name, "arguments": arguments}, bearer=bearer
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["result"]
+
+
+@pytest.fixture
+def printer_workflow(remote, e2e_db):
+    actor = get_user_by_username(e2e_db, "mcp-printer-operator")
+    assert actor is not None
+    printer = build_printer(e2e_db, "Queue printer", status=PrinterStatus.OFFLINE)
+    collection = build_collection(e2e_db, "Queue models")
+    model = build_model(e2e_db, "A bracket", collection=collection)
+    artifact = build_file(e2e_db, model, file_type=FileType.GCODE)
+    grant_collection_role(e2e_db, actor, collection, CollectionRole.EDIT)
+    grant_printer_role(e2e_db, actor, printer, PrinterRole.CONTROL)
+    return actor, printer, artifact
+
+
 @pytest.mark.asyncio
 class TestRemoteMcp:
     async def test_publishes_oauth_protected_resource_metadata(self, remote):
@@ -127,7 +182,244 @@ class TestRemoteMcp:
             "printstash:upload",
             "printstash:edit",
             "printstash:admin",
+            "printstash:printers:read",
+            "printstash:printers:queue",
+            "printstash:printers:control",
         }
+
+    async def test_printer_list_obeys_oauth_scopes(self, remote):
+        response = await call(
+            remote,
+            "tools/call",
+            {"name": "list_printers", "arguments": {}},
+            bearer="admin",
+        )
+        assert response.json()["result"]["isError"]
+        assert "403" in response.json()["result"]["content"][0]["text"]
+
+    async def test_finds_cheapest_printable_gcode_for_a_model(
+        self, remote, printer_workflow, e2e_db
+    ):
+        _, printer, artifact = printer_workflow
+        model = e2e_db.get(Model, artifact.model_id)
+        assert model is not None
+        build_printer_tool(e2e_db, printer)
+        build_material_slot(e2e_db, printer, tool_key="tool0")
+        for cost in (4, 2):
+            candidate = build_file(
+                e2e_db,
+                model,
+                file_type=FileType.GCODE,
+                status=FileRevisionStatus.KNOWN_GOOD,
+                metadata={"filament_cost": cost, "nozzle_diameter_mm": 0.4},
+            )
+            build_material_requirement(e2e_db, candidate)
+
+        result = await printer_tool(
+            remote,
+            "get_print_options",
+            bearer="printer-reader",
+            model_id=model.id,
+            printer_id=printer.id,
+        )
+        options = result["structuredContent"]["options"]
+        assert [row["estimated_cost_per_run"] for row in options] == [2, 4]
+        assert options[0]["file_id"] == candidate.id
+
+    async def test_print_statistics_requires_admin_grant(self, remote):
+        response = await printer_tool(remote, "get_print_statistics", bearer="valid")
+        assert response["isError"]
+        assert "403" in response["content"][0]["text"]
+
+    async def test_print_statistics_reports_completed_job_cost(
+        self, remote, printer_workflow, e2e_db
+    ):
+        _, printer, artifact = printer_workflow
+        build_print_job(
+            e2e_db,
+            artifact,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            cost=2.5,
+        )
+        response = await printer_tool(remote, "get_print_statistics", bearer="admin")
+        assert response["structuredContent"]["total_cost"] == 2.5
+
+    async def test_reads_slicer_cost_for_accessible_artifact(
+        self, remote, printer_workflow, e2e_db
+    ):
+        _, _, artifact = printer_workflow
+        build_metadata(e2e_db, artifact, filament_cost=1.25)
+        response = await printer_tool(remote, "get_artifact_cost", file_id=artifact.id)
+        assert response["structuredContent"]["slicer_filament_cost"] == 1.25
+
+    async def test_printer_list_obeys_printer_grants(self, remote, e2e_db):
+        actor = get_user_by_username(e2e_db, "mcp-printer-operator")
+        assert actor is not None
+        allowed = build_printer(e2e_db, "Member printer")
+        build_printer(e2e_db, "Private printer")
+        grant_printer_role(e2e_db, actor, allowed, PrinterRole.VIEW)
+        response = await call(
+            remote,
+            "tools/call",
+            {"name": "list_printers", "arguments": {}},
+            bearer="printer-reader",
+        )
+        printers = response.json()["result"]["structuredContent"]["printers"]
+        assert [printer["id"] for printer in printers] == [allowed.id]
+        assert "moonraker_url" not in printers[0]
+
+    async def test_reads_printer_status_with_grant(self, remote, printer_workflow):
+        _, printer, _ = printer_workflow
+        reply = await printer_tool(remote, "get_printer_status", printer_id=printer.id)
+        assert reply["structuredContent"]["printer"]["id"] == printer.id
+
+    async def test_queue_lists_only_accessible_printer_jobs(
+        self, remote, printer_workflow, e2e_db
+    ):
+        _, printer, artifact = printer_workflow
+        queued = build_print_job(e2e_db, artifact, printer=printer)
+        build_print_job(e2e_db, artifact, printer=build_printer(e2e_db, "Hidden"))
+        reply = await printer_tool(remote, "list_print_queue", bearer="printer-reader")
+        assert [job["id"] for job in reply["structuredContent"]["jobs"]] == [queued.id]
+
+    async def test_enqueue_retry_reuses_one_print_job(self, remote, printer_workflow):
+        _, printer, artifact = printer_workflow
+        args = {
+            "printer_id": printer.id,
+            "file_id": artifact.id,
+            "request_id": str(uuid4()),
+        }
+        first = await printer_tool(remote, "enqueue_print", **args)
+        replay = await printer_tool(remote, "enqueue_print", **args)
+        assert first["structuredContent"]["id"] == replay["structuredContent"]["id"]
+        queued = await printer_tool(remote, "list_print_queue")
+        assert [job["id"] for job in queued["structuredContent"]["jobs"]] == [
+            first["structuredContent"]["id"]
+        ]
+
+    async def test_enqueue_rejects_reuse_with_changed_payload(
+        self, remote, printer_workflow
+    ):
+        _, printer, artifact = printer_workflow
+        args = {
+            "printer_id": printer.id,
+            "file_id": artifact.id,
+            "request_id": str(uuid4()),
+        }
+        first = await printer_tool(remote, "enqueue_print", **args)
+        assert first["structuredContent"]["id"]
+        changed = await printer_tool(remote, "enqueue_print", priority="rush", **args)
+        assert changed["isError"]
+        assert "409" in changed["content"][0]["text"]
+
+    async def test_queue_writes_require_oauth_grant(self, remote, printer_workflow):
+        _, printer, artifact = printer_workflow
+        reply = await printer_tool(
+            remote,
+            "enqueue_print",
+            bearer="printer-reader",
+            printer_id=printer.id,
+            file_id=artifact.id,
+            request_id=str(uuid4()),
+        )
+        assert reply["isError"]
+        assert "403" in reply["content"][0]["text"]
+
+    async def test_queue_update_rejects_stale_version(
+        self, remote, printer_workflow, e2e_db
+    ):
+        _, printer, artifact = printer_workflow
+        job = build_print_job(e2e_db, artifact, printer=printer)
+        old_version = job.updated_at.isoformat()
+        changed = await printer_tool(
+            remote,
+            "update_queued_print",
+            job_id=job.id,
+            expected_updated_at=old_version,
+            priority="rush",
+        )
+        assert changed["structuredContent"]["priority"] == "rush"
+        stale = await printer_tool(
+            remote,
+            "update_queued_print",
+            job_id=job.id,
+            expected_updated_at=old_version,
+            queue_position=1,
+        )
+        assert stale["isError"]
+        assert "409" in stale["content"][0]["text"]
+
+    async def test_removes_a_queued_print(self, remote, printer_workflow, e2e_db):
+        _, printer, artifact = printer_workflow
+        job = build_print_job(e2e_db, artifact, printer=printer)
+        removed = await printer_tool(remote, "remove_queued_print", job_id=job.id)
+        assert removed["structuredContent"]["state"] == "cancelled"
+        e2e_db.expire_all()
+        assert e2e_db.get(PrintJob, job.id).deleted_at is not None
+
+    async def test_retries_a_failed_print(self, remote, printer_workflow, e2e_db):
+        _, printer, artifact = printer_workflow
+        job = build_print_job(
+            e2e_db,
+            artifact,
+            printer=printer,
+            state=PrintJobState.FAILED,
+            retryable=True,
+        )
+        retried = await printer_tool(remote, "retry_print", job_id=job.id)
+        assert retried["structuredContent"]["id"] == job.id
+        assert retried["structuredContent"]["state"] == "queued"
+
+    @pytest.mark.parametrize(
+        ("action", "state"),
+        [
+            ("pause", PrintJobState.PRINTING),
+            ("resume", PrintJobState.PAUSED),
+            ("cancel", PrintJobState.PRINTING),
+        ],
+    )
+    async def test_controls_the_selected_active_print(
+        self, remote, printer_workflow, e2e_db, action, state
+    ):
+        _, printer, artifact = printer_workflow
+        job = build_print_job(e2e_db, artifact, printer=printer, state=state)
+        with patch(
+            f"app.modules.printing.printer_provider.MoonrakerProvider.{action}",
+            new_callable=AsyncMock,
+        ) as command:
+            response = await printer_tool(
+                remote,
+                "control_print",
+                printer_id=printer.id,
+                job_id=job.id,
+                action=action,
+            )
+            assert response["structuredContent"] == {"ok": True}
+            command.assert_awaited_once()
+
+    async def test_control_rejects_a_replaced_active_print(
+        self, remote, printer_workflow, e2e_db
+    ):
+        _, printer, artifact = printer_workflow
+        stale = build_print_job(
+            e2e_db, artifact, printer=printer, state=PrintJobState.COMPLETED
+        )
+        build_print_job(e2e_db, artifact, printer=printer, state=PrintJobState.PRINTING)
+        with patch(
+            "app.modules.printing.printer_provider.MoonrakerProvider.cancel",
+            new_callable=AsyncMock,
+        ) as command:
+            reply = await printer_tool(
+                remote,
+                "control_print",
+                printer_id=printer.id,
+                job_id=stale.id,
+                action="cancel",
+            )
+            assert reply["isError"]
+            assert "409" in reply["content"][0]["text"]
+            command.assert_not_awaited()
 
     async def test_lists_native_protocol_tools(self, remote):
         response = await call(remote, "server/discover", bearer="valid")
@@ -146,6 +438,13 @@ class TestRemoteMcp:
             "apply_batch_change",
             "link_variants",
             "create_project",
+            "list_printers",
+            "list_print_queue",
+            "enqueue_print",
+            "control_print",
+            "get_print_options",
+            "get_artifact_cost",
+            "get_print_statistics",
         }
 
     async def test_discovery_includes_workflow_instructions(self, remote):
@@ -160,6 +459,7 @@ class TestRemoteMcp:
         assert "preview_batch_change" in instructions
         assert "apply_batch_change" in instructions
         assert "check_printstash_update" in instructions
+        assert "get_print_options" in instructions
 
     async def test_legacy_initialize_includes_workflow_guide(self, remote):
         async with remote() as client:

@@ -4,8 +4,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import datetime
+from hashlib import sha256
 from math import isfinite
 from typing import Literal
+from uuid import UUID
 
 from printstash_core.gcode import declared_print_artifact_format
 from printstash_core.printers import PrintArtifactFormat
@@ -517,11 +519,31 @@ def choose_printer(
     return eligible[0], None
 
 
+def _queued_request(session: Session, key: str, fingerprint: str) -> PrintJob | None:
+    job = session.exec(
+        select(PrintJob).where(col(PrintJob.enqueue_request_key) == key)
+    ).one_or_none()
+    if job is not None and (
+        job.enqueue_request_fingerprint != fingerprint or job.deleted_at is not None
+    ):
+        raise FleetError("enqueue_request_conflict")
+    return job
+
+
 def enqueue_job(
     session: Session,
     payload: QueueJobCreate,
     current_user: User,
+    *,
+    request_id: UUID | None = None,
 ) -> PrintJob:
+    key = fingerprint = None
+    if request_id is not None:
+        key = sha256(f"{current_user.id}:{request_id}".encode()).hexdigest()
+        fingerprint = sha256(payload.model_dump_json().encode()).hexdigest()
+        existing = _queued_request(session, key, fingerprint)
+        if existing is not None:
+            return existing
     artifact = session.get(File, payload.file_id)
     if artifact is None or artifact.deleted_at is not None:
         raise FleetError("file_not_found")
@@ -580,13 +602,23 @@ def enqueue_job(
         spool_name=payload.spool_name,
         spool_filament_id=payload.spool_filament_id,
         requested_by=current_user.id,
+        enqueue_request_key=key,
+        enqueue_request_fingerprint=fingerprint,
         created_by=current_user.id,
         updated_by=current_user.id,
         created_at=utcnow(),
         updated_at=utcnow(),
     )
     session.add(job)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        if key is not None and fingerprint is not None:
+            existing = _queued_request(session, key, fingerprint)
+            if existing is not None:
+                return existing
+        raise
     session.refresh(job)
     return job
 

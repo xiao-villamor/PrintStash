@@ -276,16 +276,26 @@ def compatibility_for_printer(
         ).all()
     )
     metadata = session.exec(select(Metadata).where(Metadata.file_id == file_id)).first()
+    return compatibility_for_material_state(
+        requirements,
+        metadata.nozzle_diameter_mm if metadata else None,
+        read_material_state(session, printer_id),
+    )
+
+
+def compatibility_for_material_state(
+    requirements: list[ArtifactMaterialRequirement],
+    nozzle: float | None,
+    state: PrinterMaterialStateRead,
+) -> CompatibilityResult:
     required_types = {
         _normalise(row.material_type)
         for row in requirements
         if row.material_type and row.material_type.strip()
     }
-    nozzle = metadata.nozzle_diameter_mm if metadata else None
     if not required_types and nozzle is None:
         return CompatibilityResult("unknown", ("job_material_unknown",))
 
-    state = read_material_state(session, printer_id)
     loaded = [
         row
         for row in state.slots

@@ -18,6 +18,9 @@ from app.modules.identity.mcp_oauth import (
     ADMIN_SCOPE,
     CONSENT_PATH,
     EDIT_SCOPE,
+    PRINTER_CONTROL_SCOPE,
+    PRINTER_QUEUE_SCOPE,
+    PRINTER_READ_SCOPE,
     READ_SCOPE,
     UPLOAD_SCOPE,
     Consent,
@@ -85,7 +88,10 @@ def _consent_page(nonce: str, grant: Consent, user: User) -> HTMLResponse:
         READ_SCOPE: "Search the library and download files you can read.",
         UPLOAD_SCOPE: "Upload models to collections you can edit.",
         EDIT_SCOPE: "Edit, tag and move models in collections you can edit.",
-        ADMIN_SCOPE: "Manage settings and remote library connections as an administrator.",
+        ADMIN_SCOPE: "Manage settings and remote library connections and read vault-wide print statistics as an administrator.",
+        PRINTER_READ_SCOPE: "Read printer status, print jobs and print cost comparisons for printers you can access.",
+        PRINTER_QUEUE_SCOPE: "Queue, reorder, reassign, retry and remove print jobs on printers you can print to.",
+        PRINTER_CONTROL_SCOPE: "Pause, resume or cancel active prints on printers you can control.",
     }
     permissions = "".join(
         f"<li>{html.escape(descriptions[scope])}</li>"

@@ -18097,6 +18097,170 @@
         "title": "PrintJobState",
         "type": "string"
       },
+      "PrintOption": {
+        "properties": {
+          "color_advisories": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Color Advisories",
+            "type": "array"
+          },
+          "estimated_cost_per_run": {
+            "title": "Estimated Cost Per Run",
+            "type": "number"
+          },
+          "estimated_time_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Time S"
+          },
+          "filament_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filament G"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "machine_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machine Cost"
+          },
+          "material_cost": {
+            "title": "Material Cost",
+            "type": "number"
+          },
+          "material_source": {
+            "enum": [
+              "filament_profile",
+              "slicer"
+            ],
+            "title": "Material Source",
+            "type": "string"
+          },
+          "plate_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plate Index"
+          }
+        },
+        "required": [
+          "file_id",
+          "filename",
+          "plate_index",
+          "estimated_time_s",
+          "filament_g",
+          "material_source",
+          "material_cost",
+          "machine_cost",
+          "estimated_cost_per_run",
+          "color_advisories"
+        ],
+        "title": "PrintOption",
+        "type": "object"
+      },
+      "PrintOptionsRead": {
+        "properties": {
+          "cost_basis": {
+            "enum": [
+              "material",
+              "machine_and_material"
+            ],
+            "title": "Cost Basis",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "excluded": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "format_unsupported",
+                "plate_selection_required",
+                "compatibility_unknown",
+                "compatibility_mismatch",
+                "cost_unknown"
+              ]
+            },
+            "title": "Excluded",
+            "type": "object"
+          },
+          "known_good_revisions": {
+            "title": "Known Good Revisions",
+            "type": "integer"
+          },
+          "matching_revisions": {
+            "title": "Matching Revisions",
+            "type": "integer"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/PrintOption"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "printer_id": {
+            "title": "Printer Id",
+            "type": "integer"
+          },
+          "printer_status": {
+            "$ref": "#/components/schemas/PrinterStatus"
+          }
+        },
+        "required": [
+          "model_id",
+          "printer_id",
+          "printer_status",
+          "currency",
+          "cost_basis",
+          "known_good_revisions",
+          "matching_revisions",
+          "excluded",
+          "options"
+        ],
+        "title": "PrintOptionsRead",
+        "type": "object"
+      },
       "PrintOutcomesRead": {
         "properties": {
           "cancelled": {
@@ -34480,6 +34644,89 @@
         ]
       }
     },
+    "/api/v1/fleet/models/{model_id}/print-options": {
+      "get": {
+        "operationId": "get_print_options_api_v1_fleet_models__model_id__print_options_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cost_basis",
+            "required": false,
+            "schema": {
+              "default": "material",
+              "enum": [
+                "material",
+                "machine_and_material"
+              ],
+              "title": "Cost Basis",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 5,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintOptionsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Rank tested G-code revisions by estimated run cost",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
     "/api/v1/fleet/printers/{printer_id}/maintenance-log": {
       "get": {
         "operationId": "get_maintenance_log_api_v1_fleet_printers__printer_id__maintenance_log_get",
@@ -35041,6 +35288,25 @@
       },
       "post": {
         "operationId": "create_queue_job_api_v1_fleet_queue_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -48296,6 +48562,23 @@
               "title": "Printer Id",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "expected_job_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Job Id"
+            }
           }
         ],
         "responses": {
@@ -49381,6 +49664,23 @@
               "title": "Printer Id",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "expected_job_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Job Id"
+            }
           }
         ],
         "responses": {
@@ -49593,6 +49893,23 @@
             "schema": {
               "title": "Printer Id",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_job_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Job Id"
             }
           }
         ],

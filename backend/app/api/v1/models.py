@@ -59,6 +59,7 @@ from app.api.edit_preconditions import edit_precondition
 from app.core.config import settings
 from app.core.security import (
     ApiKeyOperation,
+    allow_mcp_administration,
     allow_scoped_api_key,
     require_auth,
     require_superuser,
@@ -838,6 +839,7 @@ def vault_stats(
         "and the collections and filaments with the most prints."
     ),
 )
+@allow_mcp_administration
 def print_stats(
     period: str = Query("30d", description="Preset window: 7d, 30d, 90d, 1y, or all"),
     session: Session = Depends(get_session),

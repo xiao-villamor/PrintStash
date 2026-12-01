@@ -8,6 +8,8 @@
 
 ### Added
 
+- View printers and manage the print queue over MCP. Compare tested G-code by estimated run cost, read saved production estimates, and review print statistics.
+
 - Start common MCP workflows with prompts for library organization, part search, design reuse, multipart projects, remote libraries, and upgrades.
 
 - MCP clients receive setup documentation and workflow guidance when connecting to PrintStash.
