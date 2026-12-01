@@ -1,5 +1,6 @@
 """Actors, credentials, resource permissions, browser pairing and share grants."""
 
+from enum import StrEnum
 from typing import ClassVar, Optional
 
 from pydantic import NaiveDatetime
@@ -261,3 +262,26 @@ class ShareLink(SQLModel, table=True):
 
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
     created_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class McpOAuthKind(StrEnum):
+    CLIENT = "client"
+    CONSENT = "consent"
+    CODE = "code"
+    ACCESS = "access"
+    REFRESH = "refresh"
+
+
+class McpOAuthRecord(SQLModel, table=True):
+    """Clients and one-time OAuth grants. Credential keys are SHA-256 digests."""
+
+    __tablename__ = "mcp_oauth_records"
+    __table_args__ = (enum_check("kind", McpOAuthKind),)
+
+    key: str = Field(primary_key=True, max_length=64)
+    kind: McpOAuthKind = Field(sa_column=Column(EnumText(McpOAuthKind), nullable=False))
+    payload: str = Field(sa_column=Column(EncryptedText(), nullable=False))
+    expires_at: int | None = Field(
+        default=None, sa_column=Column(BigInteger, index=True)
+    )
+    grant_id: str | None = Field(default=None, max_length=64, index=True)

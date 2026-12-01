@@ -42,6 +42,14 @@ export default defineConfig(({ mode }) => ({
   server: {
     port: 3000,
     proxy: {
+      "^/(?:mcp(?:/consent/[A-Za-z0-9_-]+)?|authorize|register|token|revoke)(?:\\?|$)": {
+        target: API_TARGET,
+        changeOrigin: false,
+      },
+      "^/\\.well-known/oauth-(?:protected-resource/mcp|authorization-server)$": {
+        target: API_TARGET,
+        changeOrigin: false,
+      },
       "/api/v1": {
         target: API_TARGET,
         changeOrigin: false,

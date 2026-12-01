@@ -12,7 +12,7 @@ from sqlmodel import Session
 
 from app.api.edit_preconditions import edit_precondition
 from app.core.config import settings
-from app.core.security import require_superuser, require_user
+from app.core.security import allow_mcp_administration, require_superuser, require_user
 from app.db.models import SystemConfig, User
 from app.db.session import get_session
 from app.db.transactions import rollback_on_failure
@@ -26,6 +26,11 @@ from app.schemas.editing import EditingBase, EditPrecondition
 from app.schemas.production_costing import PricingRates
 
 router = APIRouter(prefix="/config", tags=["config"])
+
+
+@router.get("/mcp", summary="Read the configured remote MCP URL")
+def get_mcp_connection(_: User = Depends(require_user)) -> dict[str, str | None]:
+    return {"url": settings.mcp_public_url or None}
 
 
 class SetupSampleChoice(BaseModel):
@@ -252,6 +257,7 @@ def enroll_storage_root(
         "Secret values are masked."
     ),
 )
+@allow_mcp_administration
 def get_config(
     response: Response,
     _: object = Depends(require_superuser),
@@ -401,6 +407,7 @@ def makerworld_disconnect(session: Session = Depends(get_session)) -> MakerWorld
         "singleton to take full effect for file operations."
     ),
 )
+@allow_mcp_administration
 def update_config(
     body: VaultConfigUpdate,
     response: Response,

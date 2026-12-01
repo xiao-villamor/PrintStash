@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextvars import ContextVar
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Optional, TypeVar
 
@@ -40,6 +42,20 @@ class ApiKeyOperation(StrEnum):
     EDIT = "edit"
 
 
+@dataclass(frozen=True)
+class DelegatedMCPIdentity:
+    user_id: int
+    auth_version: int
+    expires_at: int
+    operations: frozenset[ApiKeyOperation]
+    administration: bool = False
+
+
+delegated_mcp_identity: ContextVar[DelegatedMCPIdentity | None] = ContextVar(
+    "delegated_mcp_identity", default=None
+)
+
+
 _ALLOWED_KEY_OPERATIONS = {
     ApiKeyAccess.ACCOUNT: frozenset(),
     ApiKeyAccess.LIBRARY_READ: frozenset({ApiKeyOperation.READ}),
@@ -61,6 +77,12 @@ def allow_scoped_api_key(operation: ApiKeyOperation) -> Callable[[Endpoint], End
         return endpoint
 
     return decorate
+
+
+def allow_mcp_administration(endpoint: Endpoint) -> Endpoint:
+    """Let an explicitly approved administrator connection use this route."""
+    endpoint._mcp_administration = True
+    return endpoint
 
 
 def require_key_operation(record: ApiKey | None, operation: ApiKeyOperation) -> ApiKey:
@@ -94,6 +116,12 @@ def _scoped_key_payload(request: Request, credential: str) -> dict:
         return payload
 
 
+def is_library_credential(payload: dict | None) -> bool:
+    return payload is not None and (
+        "scoped_api_key_id" in payload or payload.get("delegated_mcp") is True
+    )
+
+
 def get_token_payload(
     request: Request,
     token: str | None = Depends(oauth2_scheme),
@@ -103,6 +131,26 @@ def get_token_payload(
     FastAPI caches dependency results per request, so stacking
     `get_current_user` + `require_auth` decodes the token exactly once.
     """
+    delegated = delegated_mcp_identity.get()
+    if delegated is not None:
+        endpoint = request.scope.get("endpoint")
+        operation = getattr(endpoint, "_api_key_operation", None)
+        admin = delegated.administration and getattr(
+            endpoint, "_mcp_administration", False
+        )
+        if not admin and operation not in delegated.operations:
+            raise HTTPException(status_code=403, detail="mcp_permission_denied")
+        return {
+            "sub": str(delegated.user_id),
+            "auth_version": delegated.auth_version,
+            "exp": delegated.expires_at,
+            "delegated_mcp": True,
+            "scope": "admin"
+            if admin
+            else "read"
+            if operation == ApiKeyOperation.READ
+            else "write",
+        }
     if token is not None and token.startswith(SCOPED_API_KEY_PREFIX):
         return _scoped_key_payload(request, token)
     token = extract_access_token(request, token)

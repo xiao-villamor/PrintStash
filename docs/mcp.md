@@ -1,86 +1,136 @@
-# PrintStash MCP for Claude Code and Codex
+# Connect an assistant to PrintStash with MCP
 
-The local MCP server connects your coding assistant to a running PrintStash
-instance. It can search Models and collections, upload exported STL, 3MF, OBJ,
-STEP and STP files, and edit Model names, descriptions, collections and tags.
-It uses your PrintStash account's existing collection permissions.
+MCP runs inside your PrintStash server. To connect an assistant, register your
+vault's HTTPS URL in the client and sign in with your PrintStash account.
 
-## Set up the connection
+## Connect from PrintStash
 
-1. Install [uv](https://docs.astral.sh/uv/) on the machine running the
-   assistant. Clone the PrintStash repository or copy
-   [the MCP script](../scripts/printstash_mcp.py) to that machine.
-2. In **Settings → Access → API keys**, name the key and choose **Read, upload
-   and edit** for the full MCP workflow. Choose **Read library** for search only,
-   **Read and upload** for imports, or **Read and edit** for catalog maintenance.
-   You can set an expiry and revoke the key from the same screen.
-3. Set the following variables in the environment that launches the assistant.
+1. Sign in to your vault and open **Settings → Users & Access → MCP connection**.
+2. Select **Copy MCP URL**. The address should start with `https://` and end
+   with `/mcp`. If this section says MCP is disabled, follow [Enable MCP on your server](#enable-mcp-on-your-server).
+3. Pick your client and follow its steps below. When PrintStash opens in your
+   browser, use your usual password or single sign-on, then select **Allow access**.
 
-   | Variable | Value |
-   | --- | --- |
-   | `PRINTSTASH_URL` | Base URL of your instance, for example `https://printstash.example.com` |
-   | `PRINTSTASH_USERNAME` | Required for existing full-account keys; omit for library keys |
-   | `PRINTSTASH_API_KEY` | The named API key from step 2 |
-   | `PRINTSTASH_EXPORT_DIR` | Absolute path to a directory reserved for exported 3D files |
+### Claude Code on your workstation
 
-   Library keys authenticate directly and lose access when revoked or expired.
-   Keep the API key out of prompts and repository configuration. Use HTTPS
-   when sending credentials across an untrusted network. The script runs on the
-   assistant's machine and needs network access to the configured instance.
+Replace the example URL with the one you copied. Run both commands from a
+workstation that can reach your vault.
 
-4. In Claude Code, register the local server from the configured environment.
+```sh
+claude mcp add --transport http --scope user printstash https://vault.example.com/mcp
+claude mcp login printstash
+```
 
-   ```sh
-   claude mcp add --transport stdio --scope user printstash -- uv run --script /absolute/path/to/printstash_mcp.py
-   ```
+After you approve access, run `claude mcp list` and check for **Connected**.
+You can also sign in by opening `/mcp` inside Claude Code and selecting **Authenticate**.
 
-   In Codex, add the following to your user `config.toml`.
+### Codex on your workstation
 
-   ```toml
-   [mcp_servers.printstash]
-   command = "uv"
-   args = ["run", "--script", "/absolute/path/to/printstash_mcp.py"]
-   env_vars = ["PRINTSTASH_URL", "PRINTSTASH_USERNAME", "PRINTSTASH_API_KEY", "PRINTSTASH_EXPORT_DIR"]
-   ```
+Replace the example URL with your own and run the first command. If the
+registration opens a sign-in page, finish there. Otherwise run the second
+command to start sign-in.
 
-   Replace the script path with its full location. If the client cannot find
-   `uv`, use the executable's absolute path. Restart the client to load the
-   server with the configured environment.
+```sh
+codex mcp add printstash --url https://vault.example.com/mcp
+codex mcp login printstash
+```
 
-## Use the tools
+Open or restart Codex and enter `/mcp` to check that PrintStash is available.
+
+### Connect over a private network
+
+Run Claude Code or Codex on a workstation that can reach your vault. If the
+vault uses a private certificate authority, trust it on that workstation
+before connecting. For Claude Code, you can also set `NODE_EXTRA_CA_CERTS` to
+the CA certificate's path when starting the CLI.
+
+### Claude web
+
+1. In PrintStash, select **Add to Claude**.
+2. In Claude, verify the prefilled name and URL, then select **Continue**.
+3. Keep the detected authentication settings and add the connector.
+4. Select **Connect** in Claude and approve access in PrintStash.
+
+Claude web connects from Anthropic's servers. It needs a publicly reachable
+HTTPS address on port 443. For a vault only reachable on your LAN, use Claude
+Code or Codex on that network.
+
+### ChatGPT
+
+Open **Plugins**, select **+**, then **Add custom MCP server**. Paste your MCP
+URL and choose OAuth authentication. ChatGPT needs a server it can reach
+or a Secure MCP Tunnel on a supported workspace. [OpenAI setup guide](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+
+### Enable MCP on your server
+
+If you self-host PrintStash, serve the vault over HTTPS and set
+`VAULT_MCP_PUBLIC_URL` in the PrintStash server environment to the full endpoint,
+such as `https://vault.example.com/mcp`. For the basic Docker Compose file,
+add the variable under the PrintStash service's `environment` section and run
+`docker compose up -d` to apply it. The advanced Compose file reads it from
+`.env`. Reopen **MCP connection** after the service restarts and copy the URL.
+PrintStash handles OAuth for password and SSO accounts. [HTTPS and proxy setup](deployment.md#remote-mcp)
+
+## Try it with your library
+
+Start by asking “List three models from my PrintStash library.” Once the
+assistant can see them, try a workflow below.
 
 | Task | Example |
 | --- | --- |
-| Reuse a design | “Find my router bracket and download the STEP. Save the new version as a separate design.” |
-| Organize several models | “Find untagged mounts in Workshop. Show me which models you would move to Network before applying the move.” |
-| Link printable alternatives | “Upload the reinforced bracket and group it with the original as alternatives.” |
-| Find a functional match | “Find tube holders with an X extent from 24 to 26 mm. Show why each result matched.” |
-| Compare shapes | “Find models with geometry similar to this bracket.” |
-| Create a multipart project | “Upload the base, lid, and two clips as a project with an assembly guide.” |
+| Upload from a coding client | “Upload my exported bracket to Workshop and add the router tag.” |
+| Download a source file | “Find my router bracket and give me a download link to the original STEP.” |
+| Preview a batch | “Find untagged mounts in Workshop. Show me which models you would move to Network. Wait for my confirmation.” |
+| Link printable alternatives | “Group the reinforced bracket and the original as printable alternatives in Workshop.” |
+| Find parts by size | “Find tube holders with an X extent from 24 to 26 mm. Explain why the results matched.” |
+| Make a multipart project | “Turn the base, lid and clips already in my library into a project with an assembly guide.” |
 
-Files download into `PRINTSTASH_EXPORT_DIR`. The MCP verifies the original bytes
-and preserves any file already at the destination. Uploads run as PrintStash
-Jobs. The assistant checks each Job, gets the Model link, and writes the
-description and tags once PrintStash has created the Model. When the Job reuses
-a Model, the assistant can return its link and preserve the existing metadata.
+A remote download returns a short-lived URL for the original file. Treat it as
+a credential until it expires. For small exports up to 2 MiB, a coding client can
+supply base64-encoded bytes to the upload tool. For larger exports, a coding client can request a scoped upload ticket and
+send the file directly to PrintStash over HTTPS as multipart data. Uploads
+use your vault's normal size limit. Ask the assistant to wait for the import
+before editing the description, tagging the Model or adding it to a project.
 
-Bulk moves and tag edits preview up to 50 Models per operation. Review the
-preview before confirming. Its ID is single-use, expires after ten minutes, and
-belongs to the current MCP process. Applying a preview uses the versions of the
-Models that were shown, so concurrent edits are reported as conflicts.
+Collection moves and tag edits use a preview that expires after ten minutes.
+If someone edits a Model after the preview, the batch reports the conflict.
+Dimension search uses the mesh's outer dimensions. Check hole diameters and
+clearance in the CAD file or design notes.
 
-Variants are choices for one part in a Multipart Model. Each choice keeps its
-own Model and files. Projects use separate named parts with quantities and a
-Markdown assembly guide. Wait for the individual file uploads to complete before
-creating the grouping. The grouping and its guide are saved together.
+## Use a prompt
 
-Function search uses PrintStash's hybrid search when AI Search is ready, with
-lexical search available otherwise. Dimension filters refer to the outside
-bounding box of the latest measured mesh. A hole diameter or a fit tolerance
-must be checked from design metadata or the CAD file. Geometric comparison uses
-the optional [Similar Models](similar-models.md) analysis and a reference Model.
+In a client that displays MCP prompts, select a PrintStash prompt to start a
+workflow. You can also ask for the same task in chat. PrintStash includes
+the main workflows and a link to this guide in its MCP server instructions
+for clients that read them.
 
-Search results are paginated. For basic Model search, PrintStash uses relevance
-when text is supplied with the default newest sort. Individual edits use the
-current Model ETag. Passing a tags list replaces the existing list, and an empty
-list clears it.
+| Prompt | Example |
+| --- | --- |
+| Reorganize my library | “Review my entire library. Propose a collection and tag structure, then preview changes before applying them.” |
+| Find a part that fits | “Find a holder for a 25 mm tube and show the evidence for each match.” |
+| Reuse a design | “Find the router mount, download the source and save my revised STL as a variant.” |
+| Build an assembly project | “Group the base, lid and two clips in a project with an assembly guide.” |
+| Connect a remote library | “Connect Archive from my saved NAS connection and queue its first scan.” |
+| Update PrintStash | “Check the latest stable release and help me upgrade this vault.” |
+
+The update prompt checks the installed and published versions using
+`check_printstash_update`, which requires the administrator scope. Applying an
+upgrade requires access to the deployment. With an MCP connection alone, the
+assistant can show the release and the steps for the installation.
+
+## Manage a vault from an assistant
+
+A PrintStash administrator can approve the `printstash:admin` scope to let
+an assistant read and change vault configuration, list or configure storage
+connections, attach a remote library, and queue library scans. Enter storage
+credentials in PrintStash Settings before asking the assistant to use the
+connection.
+
+> List my storage connections. Connect the Archive folder from my existing
+> NAS connection as an external library, then schedule its first scan.
+
+In Codex, request the administrative scope when signing in.
+
+```sh
+codex mcp login printstash --scopes printstash:read,printstash:upload,printstash:edit,printstash:admin
+```

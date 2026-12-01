@@ -87,6 +87,8 @@ from .identity import (
 from .identity import (
     CollectionPermission as CollectionPermission,
 )
+from .identity import McpOAuthKind as McpOAuthKind
+from .identity import McpOAuthRecord as McpOAuthRecord
 from .identity import (
     PrinterPermission as PrinterPermission,
 )

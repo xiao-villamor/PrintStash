@@ -22,7 +22,7 @@ import app.modules.sources.root_binding as source_root_binding
 from app.api.edit_preconditions import edit_precondition
 from app.core.config import settings
 from app.core.http import get_or_404
-from app.core.security import require_superuser
+from app.core.security import allow_mcp_administration, require_superuser
 from app.core.time import utcnow
 from app.db.models import (
     Collection,
@@ -277,6 +277,7 @@ def _to_read(lib: ExternalLibrary) -> LibraryRead:
 @router.get(
     "/locations", response_model=list[str], dependencies=[Depends(require_superuser)]
 )
+@allow_mcp_administration
 def discover_locations(session: Session = Depends(get_session)) -> list[str]:
     """Show usable mounted folders before the explicit Library sources opt-in."""
     from app.modules.sources.library_locations import mounted_directories
@@ -296,6 +297,7 @@ def discover_locations(session: Session = Depends(get_session)) -> list[str]:
     dependencies=[Depends(require_superuser), Depends(require_feature)],
     summary="List external (NAS) libraries",
 )
+@allow_mcp_administration
 def list_libraries(session: Session = Depends(get_session)) -> list[LibraryRead]:
     libs = session.exec(select(ExternalLibrary).order_by(col(ExternalLibrary.id))).all()
     return [_to_read(lib) for lib in libs]
@@ -336,6 +338,7 @@ def _require_source_connection(
     dependencies=[Depends(require_superuser), Depends(require_feature)],
     summary="Create an external library",
 )
+@allow_mcp_administration
 def create_library(
     body: LibraryCreate,
     request: Request,
@@ -398,6 +401,7 @@ def create_library(
     dependencies=[Depends(require_superuser), Depends(require_feature)],
     summary="Update an external library",
 )
+@allow_mcp_administration
 def update_library(
     library_id: int,
     body: LibraryUpdate,
@@ -529,6 +533,7 @@ def _queue_scan(
     summary="Trigger a sync scan of the library now",
     description="Runs as a background Job; poll GET /api/v1/jobs/{job_id}.",
 )
+@allow_mcp_administration
 def scan_now(
     library_id: int,
     current_user: User = Depends(require_superuser),

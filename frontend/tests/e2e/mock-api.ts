@@ -2270,6 +2270,11 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/config/mcp" && req.method === "GET") {
+    sendJson(res, { url: null });
+    return;
+  }
+
   if (url.pathname === "/api/v1/config/preview-look" && req.method === "GET") {
     sendJson(res, { preview_look: configuration.preview_look });
     return;

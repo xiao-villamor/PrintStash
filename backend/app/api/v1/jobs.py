@@ -26,6 +26,7 @@ from app.core.security import (
     ApiKeyOperation,
     allow_scoped_api_key,
     get_token_payload,
+    is_library_credential,
     require_auth,
     require_user,
 )
@@ -95,12 +96,8 @@ def get_job(
 ) -> JobStatus:
     response.headers["Cache-Control"] = "no-store"
     job = _visible(job_id, current_user)
-    if (
-        payload is not None
-        and "scoped_api_key_id" in payload
-        and (
-            job.kind != JobKind.INGESTION_UPLOAD or job.owner_user_id != current_user.id
-        )
+    if is_library_credential(payload) and (
+        job.kind != JobKind.INGESTION_UPLOAD or job.owner_user_id != current_user.id
     ):
         raise HTTPException(status_code=404, detail="job_not_found")
     return job

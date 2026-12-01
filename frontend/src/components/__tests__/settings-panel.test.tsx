@@ -119,6 +119,7 @@ function renderSettings(options: RenderAppOptions = {}) {
       }),
       "GET /api/v1/config": json(VAULT_CONFIG),
       "GET /api/v1/auth/api-keys": json([]),
+      "GET /api/v1/config/mcp": json({ url: null }),
       "GET /api/v1/admin/users": json([]),
       ...collectionTreeRoutes([aCollection({ id: 5, name: "Parts" })]),
       "GET /api/v1/printers": json([]),

@@ -381,6 +381,26 @@ on the API for your provider:
 | `VAULT_OIDC_DISPLAY_NAME` | `Single sign-on` | Login button text. |
 | `VAULT_OIDC_ALLOW_INSECURE_HTTP` | `false` | Allow HTTP provider endpoints for local testing only. |
 
+### Remote MCP
+
+Set `VAULT_MCP_PUBLIC_URL` to the exact HTTPS URL of your vault ending in
+`/mcp`, for example `https://vault.example.com/mcp`. Leave it empty to disable
+remote MCP. PrintStash serves both the MCP resource and its OAuth authorization
+server. People can approve access with their PrintStash password or the vault's
+optional single sign-on.
+
+The proxy must preserve the configured public host and pass through bearer
+authorization. The bundled frontend proxy routes `/mcp`, the consent path under
+it, the OAuth endpoints and both metadata documents. For an external proxy,
+forward `/mcp`, `/mcp/consent/`, `/authorize`, `/token`, `/register`,
+`/revoke`, `/.well-known/oauth-authorization-server` and
+`/.well-known/oauth-protected-resource/mcp` to the API.
+
+PrintStash supports authorization code with S256 PKCE, client ID metadata
+documents and dynamic client registration. An approved scope grants access only
+within the user's role and collection permissions. See
+[how to connect a client](mcp.md#connect-from-printstash).
+
 ### Imports, capacity, and diagnostics
 
 | Variable | Default | Purpose |

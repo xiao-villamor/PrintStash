@@ -176,6 +176,7 @@ services:
       VAULT_OIDC_DISPLAY_NAME: ${VAULT_OIDC_DISPLAY_NAME:-Single sign-on}
       VAULT_OIDC_REDIRECT_URI: ${VAULT_OIDC_REDIRECT_URI:-}
       VAULT_OIDC_ALLOW_INSECURE_HTTP: ${VAULT_OIDC_ALLOW_INSECURE_HTTP:-false}
+      VAULT_MCP_PUBLIC_URL: ${VAULT_MCP_PUBLIC_URL:-}
 
       # --- Imports and capacity ---
       # Per-file cap. Raising it? Also raise VAULT_MAX_REQUEST_MB (frontend) to
