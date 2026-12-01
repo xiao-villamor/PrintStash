@@ -23,8 +23,10 @@ test.describe("model detail", () => {
     const name = `e2e-markdown-${Date.now()}`;
     await uploadGcodeModel(page, name);
     await openModelPage(page, name);
+    await collapseNavigationSidebar(page);
     const modelId = new URL(page.url()).pathname.split("/").at(-1);
-    await clickModelAction(page, "Edit details");
+    const details = page.getByRole("region", { name: "Model details", exact: true });
+    await details.getByRole("button", { name: "Add description", exact: true }).press("Enter");
     const description =
       "## Assembly instructions\n\n- Fit **both** clips.\n- Check [the source](https://www.printables.com/).\n\n| Part | Count |\n| --- | --- |\n| Clip | 2 |";
     const editor = page.getByRole("dialog", { name: "Edit Model details" });

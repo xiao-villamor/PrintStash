@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Keep Model descriptions readable as the 3D preview resizes by giving them the full inspector width and limiting line length.
 - Give attachments a larger reading area, add fit-to-page and fit-to-width controls for PDFs, and use the standard field and tabs in the Markdown editor.
 - Keep the server responsive when removing a printer during a concurrent database write.
 - Keep keyboard focus out of action menus as they close.

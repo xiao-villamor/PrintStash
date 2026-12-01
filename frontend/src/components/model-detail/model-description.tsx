@@ -6,9 +6,15 @@ import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 
-export function ModelDescription({ description }: { description: string }) {
+export function ModelDescription({
+  description,
+  className,
+}: {
+  description: string;
+  className?: string;
+}) {
   return (
-    <div className="min-w-0 overflow-x-auto">
+    <div className={cn("min-w-0 overflow-x-auto", className)}>
       <MarkdownView
         source={description}
         className="wrap-anywhere prose-p:whitespace-pre-line prose-p:text-sm prose-headings:mb-1 prose-headings:mt-0 prose-headings:text-sm prose-headings:font-medium prose-headings:text-muted-foreground"
