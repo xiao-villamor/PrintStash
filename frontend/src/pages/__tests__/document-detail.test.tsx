@@ -53,24 +53,29 @@ function renderDocument(
   options: RenderAppOptions & {
     document?: DocumentRead;
     pdfViewer?: ComponentType<{ file: Blob }>;
+    embeddedDocumentId?: number;
   } = {},
 ) {
   const {
     document: doc = aDocument(),
     pdfViewer,
+    embeddedDocumentId,
     at = "/documents/3",
     routes = {},
     ...rest
   } = options;
-  return renderApp(<DocumentDetailPage pdfViewer={pdfViewer} />, {
-    at,
-    routePath: "/documents/:id",
-    routes: {
-      "GET /api/v1/documents/3": json(doc),
-      ...routes,
+  return renderApp(
+    <DocumentDetailPage pdfViewer={pdfViewer} embeddedDocumentId={embeddedDocumentId} />,
+    {
+      at,
+      routePath: "/documents/:id",
+      routes: {
+        "GET /api/v1/documents/3": json(doc),
+        ...routes,
+      },
+      ...rest,
     },
-    ...rest,
-  });
+  );
 }
 
 /** A pasted screenshot, which is how most images reach a document. */
@@ -87,6 +92,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  window.dispatchEvent(new Event("afterprint"));
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -146,6 +153,47 @@ describe("DocumentDetailPage", () => {
       await user.click(edit);
       expect(edit).toHaveAttribute("aria-selected", "true");
       expect(preview).toHaveAttribute("aria-selected", "false");
+    });
+
+    it("links the embedded document to its full-page editor", async () => {
+      renderDocument({ embeddedDocumentId: 3 });
+
+      expect(await screen.findByRole("heading", { name: "Assembly notes" })).toBeVisible();
+      expect(screen.getByRole("link", { name: "Edit" })).toHaveAttribute(
+        "href",
+        "/documents/3?edit=1",
+      );
+      expect(screen.queryByRole("tab", { name: "Edit" })).toBeNull();
+    });
+
+    it("exports the rendered document through the browser print dialog", async () => {
+      const user = userEvent.setup();
+      const print = vi.spyOn(window, "print").mockImplementation(() => {});
+      renderDocument();
+
+      await user.click(await screen.findByRole("button", { name: "Export as PDF" }));
+
+      expect(print).toHaveBeenCalledOnce();
+      const sheet = document.querySelector("article.document-print-sheet");
+      expect(sheet?.querySelector("h1")).toHaveTextContent("Assembly notes");
+      expect(sheet).toHaveTextContent("Notes");
+    });
+
+    it("makes PDF export available again when the browser print dialog fails", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(window, "print").mockImplementation(() => {
+        throw new Error("Print unavailable");
+      });
+      renderDocument();
+      const button = await screen.findByRole("button", { name: "Export as PDF" });
+
+      await user.click(button);
+
+      expect(
+        await screen.findByText("This request could not be completed. Try again."),
+      ).toBeVisible();
+      expect(button).toBeEnabled();
+      expect(document.querySelector("article.document-print-sheet")).toBeNull();
     });
   });
 
@@ -289,6 +337,27 @@ describe("DocumentDetailPage", () => {
       ).toBeInTheDocument();
       expect(screen.getByPlaceholderText(/Write markdown/)).toHaveValue("# Notes private draft");
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    });
+
+    it("retains a draft when access is revoked during save recovery", async () => {
+      const user = userEvent.setup();
+      const app = renderDocument({
+        routes: { "PUT /api/v1/documents/3": json({ detail: "unavailable" }, 503) },
+      });
+      await user.click(await screen.findByRole("tab", { name: "Edit" }));
+      const editor = screen.getByRole("textbox", { name: "Markdown source" });
+      await user.type(editor, " recovered draft");
+      app.route({ "GET /api/v1/documents/3": json({ detail: "forbidden" }, 403) });
+
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(
+        await screen.findByText("Document access changed. Your draft is kept here for copying."),
+      ).toBeVisible();
+      expect(editor).toHaveValue("# Notes recovered draft");
+      expect(editor).toHaveAttribute("readonly");
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(app.requestsWithMethod("PUT")).toHaveLength(1);
     });
 
     it("never dispatches a retired document gesture", async () => {
@@ -601,6 +670,34 @@ describe("DocumentDetailPage", () => {
       expect(screen.queryByRole("tab", { name: /Edit/ })).toBeNull();
     });
 
+    it("downloads the protected attachment using its original filename", async () => {
+      const user = userEvent.setup();
+      const objectUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:attachment");
+      const releaseUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+      const downloads: string[] = [];
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+        function (this: HTMLAnchorElement) {
+          downloads.push(this.download);
+        },
+      );
+      renderDocument({
+        document: aDocument({ kind: "other", filename: "parts-list.csv", body: null }),
+        routes: {
+          "GET /api/v1/documents/3/file": new Response("nut,bolt", {
+            headers: { "content-type": "text/csv" },
+          }),
+        },
+      });
+
+      await user.click(await screen.findByRole("button", { name: "Download" }));
+
+      await waitFor(() => expect(downloads).toEqual(["parts-list.csv"]));
+      expect(objectUrl).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ size: 8, type: "text/csv" }),
+      );
+      expect(releaseUrl).toHaveBeenCalledWith("blob:attachment");
+    });
+
     it("previews an uploaded guide image", async () => {
       vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:guide-image");
       renderDocument({
@@ -635,6 +732,26 @@ describe("DocumentDetailPage", () => {
       });
 
       expect(await screen.findByText("PDF bytes: application/pdf:9")).toBeInTheDocument();
+    });
+
+    it("opens the protected preview after retrying a failed read", async () => {
+      const user = userEvent.setup();
+      const app = renderDocument({
+        document: aDocument({ kind: "pdf", filename: "manual.pdf", body: null }),
+        pdfViewer: PdfBytes,
+        routes: { "GET /api/v1/documents/3/file": json({ detail: "unavailable" }, 503) },
+      });
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      app.route({
+        "GET /api/v1/documents/3/file": new Response("pdf-bytes", {
+          headers: { "content-type": "application/pdf" },
+        }),
+      });
+
+      await user.click(retry);
+
+      expect(await screen.findByText("PDF bytes: application/pdf:9")).toBeVisible();
+      expect(retry).not.toBeInTheDocument();
     });
 
     it("keeps the download available when a video cannot be decoded", async () => {
