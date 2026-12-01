@@ -120,6 +120,53 @@ def accessible_collection_ids_stmt(
     )
 
 
+def accessible_candidate_collection_ids_stmt(
+    user: User, candidates: SelectOfScalar[int]
+) -> SelectOfScalar[int]:
+    """Check a bounded set of collection IDs by walking toward their grants."""
+    roots = select(col(Collection.id)).where(
+        col(Collection.id).in_(candidates), live(Collection)
+    )
+    if user.is_superuser:
+        return roots
+    ancestors = (
+        select(
+            col(Collection.id).label("id"),
+            col(Collection.id).label("ancestor_id"),
+            col(Collection.parent_id),
+            col(Collection.path),
+        )
+        .where(col(Collection.id).in_(roots))
+        .cte(recursive=True)
+    )
+    parent = aliased(Collection)
+    ancestors = ancestors.union_all(
+        select(ancestors.c.id, parent.id, parent.parent_id, parent.path)
+        .join(parent, parent.id == ancestors.c.parent_id)
+        .where(
+            func.substr(ancestors.c.path, 1, func.length(parent.path) + 1)
+            == parent.path + "/"
+        )
+    )
+    return (
+        select(ancestors.c.id)
+        .join(
+            CollectionPermission,
+            col(CollectionPermission.collection_id) == ancestors.c.ancestor_id,
+        )
+        .join(Collection, col(Collection.id) == ancestors.c.ancestor_id)
+        .where(
+            CollectionPermission.user_id == user.id,
+            live(Collection),
+            or_(
+                ancestors.c.id == ancestors.c.ancestor_id,
+                CollectionPermission.include_descendants,
+            ),
+        )
+        .distinct()
+    )
+
+
 def grant_all_collection_trees(
     session: Session, user_id: int, role: CollectionRole
 ) -> None:

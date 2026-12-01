@@ -6,6 +6,10 @@
 
 - Restore browser extension uploads from MakerWorld and other supported marketplaces on PrintStash v0.15.1. Older servers receive file captures for review in Pending Imports.
 
+### Performance
+
+- Load and restore the library sidebar faster for users with access to shared collections.
+
 ### Added
 
 - Start common MCP workflows with prompts for library organization, part search, design reuse, multipart projects, remote libraries, and upgrades.
