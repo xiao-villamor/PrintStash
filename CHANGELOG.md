@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.16.0
+
+**Back up before upgrading.** This release updates the application database and
+the DBOS engine. Stop all API and worker processes and restart them together on
+the same image. See the [0.16.0 upgrade notes](UPGRADE.md#0160-notes), including the
+[intermittent DBOS restart error](UPGRADE.md#intermittent-dbos-error-on-restart).
+
 ### Fixed
 
 - Retry discovery of pending background work when another source holds the shared lane, so new model covers can start before the next periodic scan.
@@ -9,36 +16,6 @@
 - Keep Connect MCP aligned beside the workspace menu when it opens during the parent menu's animation.
 - Return the OAuth `invalid_grant` error when a remote MCP authorization code or refresh token can no longer be exchanged.
 - Restore browser extension uploads from MakerWorld and other supported marketplaces on PrintStash v0.15.1. Older servers receive file captures for review in Pending Imports.
-
-### Performance
-
-- Load and restore the library sidebar faster for users with access to shared collections.
-
-### Added
-
-- View printers and manage the print queue over MCP. Compare tested G-code by estimated run cost, read saved production estimates, and review print statistics.
-
-- Open Claude setup, ChatGPT's manual setup instructions, or the MCP guide from **Connect MCP** in the workspace menu.
-
-- Start common MCP workflows with prompts for library organization, part search, design reuse, multipart projects, remote libraries, and upgrades.
-
-- MCP clients receive setup documentation and workflow guidance when connecting to PrintStash.
-
-- Connect assistants to PrintStash over HTTPS with OAuth. Users & Access has a prefilled web connector for Claude and links to the setup guide for Claude Code and Codex.
-
-- Grant a user access to all collections at once, or choose whether an individual collection grant includes sub-collections.
-
-- Download original designs from the MCP, preview bulk library changes, link printable variants, search by function or measured dimensions, and create multipart projects with assembly guides.
-
-- Create API keys with a scheduled expiry and library permissions for reading, uploading, or editing Models.
-
-## 0.16.0
-
-**Back up before upgrading.** This release updates the application database and
-the DBOS engine. Stop all API and worker processes and restart them together on
-the same image. See the [0.16.0 upgrade notes](UPGRADE.md#0160-notes).
-
-### Fixed
 
 - Mark Moonraker printers offline when their status connection drops, so queued prints wait for the printer to reconnect.
 - Report storage cleanup for the files in the requested purge, including any still pending, and retry authorized deletions hourly even with Trash expiry disabled.
@@ -126,6 +103,8 @@ the same image. See the [0.16.0 upgrade notes](UPGRADE.md#0160-notes).
 
 ### Performance
 
+- Load and restore the library sidebar faster for users with access to shared collections.
+
 - Model details shows the selected cover during opening and initializes the interactive body after the pane docks.
 - The Library filter picker opens and closes immediately without rerendering the gallery for the toggle.
 
@@ -144,6 +123,22 @@ the same image. See the [0.16.0 upgrade notes](UPGRADE.md#0160-notes).
 - Library cards are 280 px wide and show the revision status as one badge beside the revision, with time, weight and layer height on one line. The model panel shows the same badge in its header, labelled key figures for the recommended revision, and the collection, creation date and source link under the description.
 
 ### Added
+
+- View printers and manage the print queue over MCP. Compare tested G-code by estimated run cost, read saved production estimates, and review print statistics.
+
+- Open Claude setup, ChatGPT's manual setup instructions, or the MCP guide from **Connect MCP** in the workspace menu.
+
+- Start common MCP workflows with prompts for library organization, part search, design reuse, multipart projects, remote libraries, and upgrades.
+
+- MCP clients receive setup documentation and workflow guidance when connecting to PrintStash.
+
+- Connect assistants to PrintStash over HTTPS with OAuth. Users & Access has a prefilled web connector for Claude and links to the setup guide for Claude Code and Codex.
+
+- Grant a user access to all collections at once, or choose whether an individual collection grant includes sub-collections.
+
+- Download original designs from the MCP, preview bulk library changes, link printable variants, search by function or measured dimensions, and create multipart projects with assembly guides.
+
+- Create API keys with a scheduled expiry and library permissions for reading, uploading, or editing Models.
 
 - Play supported video attachments in the document viewer, with native playback controls.
 - Set a printer failure rate to include expected reprints in production estimates.
