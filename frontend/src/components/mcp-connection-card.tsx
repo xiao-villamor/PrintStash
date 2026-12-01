@@ -144,7 +144,7 @@ export function McpConnectionCard({ userId }: { userId: number }) {
             )}
             <div className="settings-preference-row">
               <div>
-                <p>ChatGPT</p>
+                <p>{uiText("ChatGPT")}</p>
                 <p className="settings-row-hint">
                   {uiText("ChatGPT needs a reachable URL or a Secure MCP Tunnel.")}
                 </p>

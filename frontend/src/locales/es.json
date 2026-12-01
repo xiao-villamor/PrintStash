@@ -17,6 +17,7 @@
   "Copy MCP URL": "Copiar URL del MCP",
   "Could not copy MCP URL.": "No se pudo copiar la URL del MCP.",
   "Add to Claude": "Añadir a Claude",
+  "ChatGPT": "ChatGPT",
   "ChatGPT setup": "Configurar ChatGPT",
   "What you can connect": "Qué puedes conectar",
   "Each connection can serve library sources, backup replicas, or both.": "Cada conexión puede servir fuentes de biblioteca, réplicas de copias o ambas.",
