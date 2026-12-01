@@ -105,11 +105,12 @@ See the [repository guides](docs/README.md) for deployment and operator referenc
 
 ## Project Status & Roadmap
 
-**PrintStash 0.15.1** includes multi-plate 3MF browsing, additional model and
+**Latest published release: PrintStash 0.15.1.** It includes multi-plate 3MF browsing, additional model and
 archive formats, clearer library and multipart workflows, and preview
 recovery on older NAS kernels. See the [release notes](CHANGELOG.md#0151)
 for details and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
-for available images.
+for available images. The [0.16.0 preview notes](docs/0.16.0-release-preview.md)
+cover the next release in preparation.
 
 **Stable today:** the library, G-code revisions with known-good tagging, backups and restore,
 and the one-container Docker deploy on SQLite. **Beta:** the printer integrations marked Beta

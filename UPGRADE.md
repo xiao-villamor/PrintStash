@@ -1,5 +1,9 @@
 # PrintStash Upgrade Guide
 
+Use the [0.15.1 notes](#0151-notes) for the latest published release.
+The [0.16.0 preview notes](docs/0.16.0-release-preview.md#upgrade-planning)
+cover preparation for the upcoming release.
+
 ## Upgrading with legacy background jobs
 
 When upgrading from 0.13 or earlier to a build with the fix for issue #656,

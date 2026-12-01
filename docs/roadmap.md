@@ -8,16 +8,15 @@ Roadmap feedback belongs in
 [the public roadmap discussion](https://github.com/xiao-villamor/PrintStash/discussions/1).
 Issues are better for confirmed bugs or scoped implementation work.
 
-## Preparing 0.15.1
+## Preparing 0.16.0
 
-The [0.15.1 changelog](../CHANGELOG.md#0151) records the scope being
-prepared for 0.15.1: multi-plate 3MF browsing, additional model and archive
-formats, library and multipart workflow improvements, and preview recovery on
-older NAS kernels. These changes are on `main` and await release publication.
+The [0.16.0 preview notes](0.16.0-release-preview.md) cover the work on
+`main`, including Model attachments, the printer workspace, production
+costing, and sliced multi-plate revisions. The [Unreleased changelog](../CHANGELOG.md#unreleased)
+tracks the detailed scope.
 
-Read the [0.15.1 upgrade notes](../UPGRADE.md#0151-notes) before updating.
-Download published builds from [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases).
-The 0.15.1 changelog is prepared; image publication is still pending.
+[0.15.1 is the latest published release](https://github.com/xiao-villamor/PrintStash/releases/tag/v0.15.1).
+Read the [0.15.1 upgrade notes](../UPGRADE.md#0151-notes) before updating to it.
 
 SQLite plus local filesystem storage remain the default path; PostgreSQL,
 remote storage, cloud backups, and provider adapters are optional.
