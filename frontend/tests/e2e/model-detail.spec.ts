@@ -824,13 +824,15 @@ test.describe("model detail route", () => {
     { width: 490, viewport: DESKTOP_CHROMIUM.viewport, colorScheme: "light" },
     { width: 734, viewport: DESKTOP_CHROMIUM.viewport, colorScheme: "dark" },
     { width: 734, viewport: { width: 2560, height: 1440 }, colorScheme: "dark" },
+    { width: 400, viewport: { width: 2560, height: 1440 }, colorScheme: "light" },
+    { width: 1100, viewport: { width: 2560, height: 1440 }, colorScheme: "light" },
   ] as const) {
     test(`uses the card width for a Model description at ${width}px on ${viewport.width}×${viewport.height}`, async ({
       page,
     }, testInfo) => {
       await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme });
-      if (width !== 490) {
+      if (width === 734) {
         await page.addInitScript((preferredWidth) => {
           localStorage.setItem("ps-model-detail-inspector-preferred-width", String(preferredWidth));
         }, width);
@@ -852,6 +854,9 @@ test.describe("model detail route", () => {
       await page.goto("/models/1");
       await collapseNavigationSidebar(page);
       const inspector = page.getByTestId("model-detail-sidebar");
+      const resize = page.getByRole("separator", { name: "Resize details panel" });
+      if (width === 400) await resize.press("Home");
+      if (width === 1100) await resize.press("End");
       await expect(inspector).toHaveCSS("width", `${width}px`);
       const details = inspector.getByRole("region", { name: "Model details" });
       const label = details.getByText("Description", { exact: true });
@@ -866,9 +871,35 @@ test.describe("model detail route", () => {
       const detailsBox = (await details.boundingBox())!;
       expect(proseBox.y).toBeGreaterThanOrEqual(labelBox.y + labelBox.height);
       expect(proseBox.x - detailsBox.x).toBeCloseTo(17, 0);
-      expect(detailsBox.x + detailsBox.width - (proseBox.x + proseBox.width)).toBeCloseTo(17, 0);
+      const source = inspector.getByRole("region", { name: "Source and license" });
+      const sourceBox = (await source.boundingBox())!;
+      expect(sourceBox.width).toBeCloseTo(detailsBox.width, 0);
+      expect(sourceBox.y).toBeGreaterThan(detailsBox.y + detailsBox.height);
+      const paragraph = details.getByText(/^Preparing for a major release/);
+      await expect(paragraph).toHaveCSS("font-size", "14px");
+      const lineLimit = await prose.evaluate((heading) =>
+        Number.parseFloat(getComputedStyle(heading.parentElement!.parentElement!).maxWidth),
+      );
+      expect(proseBox.width).toBeCloseTo(Math.min(detailsBox.width - 34, lineLimit), 0);
     });
   }
+
+  test("keeps facts side by side when the description repeats the Model name", async ({ page }) => {
+    const model = aModel({ name: "Assembly", description: "Assembly" });
+    await page.route("**/api/v1/models/1", (route) => route.fulfill({ json: model }));
+    await page.goto("/models/1");
+    await collapseNavigationSidebar(page);
+    await page.getByRole("separator", { name: "Resize details panel" }).press("End");
+    const details = page.getByRole("region", { name: "Model details", exact: true });
+    const source = page.getByRole("region", { name: "Source and license", exact: true });
+    await expect(details.getByRole("button", { name: "Add description" })).toBeVisible();
+    const [detailsBox, sourceBox] = await Promise.all([
+      details.boundingBox(),
+      source.boundingBox(),
+    ]);
+    expect(sourceBox!.y).toBeCloseTo(detailsBox!.y, 0);
+    expect(sourceBox!.x).toBeGreaterThan(detailsBox!.x + detailsBox!.width);
+  });
 
   test("recovers a failed Model read without reloading the route", async ({ page }) => {
     let available = false;

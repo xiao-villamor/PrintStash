@@ -20,7 +20,8 @@ import { getSessionVersion, requireSessionVersion } from "@/lib/session-transpor
 import { Modal } from "@/components/ui/modal";
 import { InlineTitleEditor } from "@/components/inline-title-editor";
 import { GeometryFacts } from "./geometry-facts";
-import { ModelInformation } from "./model-information";
+import { cn } from "@/lib/utils";
+import { getModelDescription, ModelInformation } from "./model-information";
 import { ModelSourceSummary } from "./source-summary";
 import { RelatedProfiles } from "./related-profiles";
 import { useRelatedProfiles } from "./use-related-profiles";
@@ -1725,7 +1726,12 @@ function ModelDetailPresentation({
                       }
                       onFiles={() => openSection("files")}
                     />
-                    <div className="grid items-start gap-3.5 @2xl:grid-cols-2">
+                    <div
+                      className={cn(
+                        "grid items-start gap-3.5",
+                        !getModelDescription(model) && "@2xl:grid-cols-2",
+                      )}
+                    >
                       <ModelInformation
                         model={model}
                         canEdit={canEditModel && auth.isAuthenticated}

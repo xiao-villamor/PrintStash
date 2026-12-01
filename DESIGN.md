@@ -262,7 +262,8 @@ file. Compose it from these blocks, in this order, using the shared parts in
    upload date. The equal-width footer actions are `Record result` and
    `Prepare print`. Print's section row places `Prepare print` at the right edge.
 2. **Model details** and **Source and license** — stacked at the default
-   inspector width and side-by-side from the `@2xl` container width. Each
+   inspector width and side-by-side from the `@2xl` container width when the Model
+   has no description to show. With a description, both sections stack. Each
    body is a `PropertyList`: rows of a fixed label column and a value column,
    separated by `divide-y divide-border`. Edit details is in the section header.
    Source details is a navigation row. A missing value keeps its row and shows
@@ -273,7 +274,8 @@ Inspector rules:
 
 - Labels in inspectors are `text-sm text-muted-foreground` Inter; values are
   `text-sm` foreground. Mono uppercase micro-labels stay in technical tables.
-- A populated Model description uses the full row width beneath its label.
+- A populated Model description uses the inspector width beneath its label,
+  with a maximum line length of 65 characters.
   Markdown headings inside it never exceed `text-sm font-semibold`, and a
   description equal to the Model name is not shown.
 - An external link always shows its destination name and the external icon; an

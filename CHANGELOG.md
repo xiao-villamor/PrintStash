@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Give Model descriptions the full width of their card for easier reading.
+- Keep Model descriptions readable as the 3D preview resizes by giving them the full inspector width and limiting line length.
 - Keep the server responsive when removing a printer during a concurrent database write.
 - Keep keyboard focus out of action menus as they close.
 - Let keyboard users close a read-only Model actions menu with Escape.
