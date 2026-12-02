@@ -1,5 +1,7 @@
 # Database
 
+For a new or changed query shape, follow [database performance and scale tests](database-performance.md).
+
 Read before any schema change, migration, or query that touches soft-deleted rows.
 SQLite is the default installation and PostgreSQL is optional, so every rule here
 has to hold on both.

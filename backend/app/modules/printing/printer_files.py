@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
+from itertools import batched
 from pathlib import PurePosixPath
 from typing import Any
 
-from sqlmodel import Session, select
+from sqlalchemy import Select, func
+from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
-from app.db.models import File, FileType, PrinterFile, PrintJob
+from app.db.models import File, FileType, Printer, PrinterFile, PrintJob
 from app.db.scopes import live
+from app.db.transactions import begin_write
+from app.modules.administration.audit import insert_audited_rows
 
 # The vault marker is appended by build_traceable_remote_filename as the LAST
 # "__"-delimited segment, right before the extension:
@@ -19,7 +23,7 @@ from app.db.scopes import live
 # Anchoring the match to the end (optionally followed by a single extension)
 # means a decoy "vault-f..." embedded earlier in a user-chosen stem can't be
 # matched ahead of the genuine trailing marker. The sha check in
-# _find_marker_match remains the authority, but this stops the *wrong* file id
+# The digest prefix remains the authority, but this stops the wrong file id
 # from ever being consulted.
 _VAULT_MARKER_RE = re.compile(
     r"__vault-f(?P<file_id>\d+)-(?P<sha>[a-fA-F0-9]{8,64})(?=\.[^.]+$|$)",
@@ -84,105 +88,128 @@ def build_traceable_remote_filename(
     return f"{safe_stem[:max_stem_len]}{plate_suffix}__{marker}{suffix}"
 
 
-def _find_marker_match(
-    session: Session,
-    remote_filename: str,
-) -> tuple[int | None, str] | None:
-    match = _VAULT_MARKER_RE.search(PurePosixPath(remote_filename).name)
-    if not match:
-        return None
-    file_id = int(match.group("file_id"))
-    sha_prefix = match.group("sha").lower()
-    file_row = session.get(File, file_id)
-    if (
-        file_row is not None
-        and file_row.file_type == FileType.GCODE
-        and file_row.deleted_at is None
-        and file_row.sha256.lower().startswith(sha_prefix)
-    ):
-        return file_id, "vault_marker"
-    return None, "vault_marker_mismatch"
-
-
-def _find_match(
-    session: Session,
-    printer_id: int,
-    remote_filename: str,
-    size_bytes: int | None,
-) -> tuple[int | None, str]:
-    marker_match = _find_marker_match(session, remote_filename)
-    if marker_match is not None:
-        return marker_match
-
-    job = session.exec(
-        select(PrintJob)
-        .where(
-            PrintJob.printer_id == printer_id,
-            PrintJob.remote_filename == remote_filename,
-            PrintJob.source == "vault",
-        )
-        .order_by(PrintJob.created_at.desc())  # type: ignore[attr-defined]
-    ).first()
-    if job is not None:
-        return job.file_id, "upload_history"
-
-    basename = PurePosixPath(remote_filename).name
-    file_by_name = session.exec(
-        select(File)
-        .where(
-            File.file_type == FileType.GCODE,
-            File.original_filename == basename,
-            live(File),
-        )
-        .order_by(File.uploaded_at.desc())  # type: ignore[attr-defined]
-    ).first()
-    if file_by_name is not None and file_by_name.id is not None:
-        return file_by_name.id, "filename"
-
-    if size_bytes is not None:
-        file_by_size = session.exec(
-            select(File)
-            .where(
-                File.file_type == FileType.GCODE,
-                File.size_bytes == size_bytes,
-                live(File),
+def _latest_per_key(session: Session, ranked: Select) -> dict:
+    candidates = ranked.subquery()
+    return dict(
+        session.execute(
+            select(candidates.c.key, candidates.c.file_id).where(
+                candidates.c.position == 1
             )
-            .order_by(File.uploaded_at.desc())  # type: ignore[attr-defined]
-        ).first()
-        if file_by_size is not None and file_by_size.id is not None:
-            return file_by_size.id, "size"
-
-    return None, "external"
+        ).all()
+    )
 
 
-def upsert_printer_file(
-    session: Session,
+def _inventory_matches(
+    session: Session, printer_id: int, reports: list[tuple[str, int | None]]
+) -> dict[tuple[str, int | None], tuple[int | None, str]]:
+    """Apply the matching ladder in order, querying only keys still unresolved."""
+    matches: dict[tuple[str, int | None], tuple[int | None, str]] = {}
+    markers = {
+        key: marker
+        for key in reports
+        if (marker := _VAULT_MARKER_RE.search(PurePosixPath(key[0]).name))
+    }
+    if markers:
+        ids = {int(m.group("file_id")) for m in markers.values()}
+        digests = dict(
+            session.exec(
+                select(col(File.id), col(File.sha256)).where(
+                    col(File.id).in_(ids), File.file_type == FileType.GCODE, live(File)
+                )
+            ).all()
+        )
+        for key, marker in markers.items():
+            file_id = int(marker.group("file_id"))
+            digest = digests.get(file_id)
+            matches[key] = (
+                (file_id, "vault_marker")
+                if digest and digest.lower().startswith(marker.group("sha").lower())
+                else (None, "vault_marker_mismatch")
+            )
+
+    remaining = set(reports).difference(matches)
+    if remaining:
+        name = col(PrintJob.remote_filename)
+        history = _latest_per_key(
+            session,
+            select(
+                name.label("key"),
+                col(PrintJob.file_id).label("file_id"),
+                func.row_number()
+                .over(
+                    partition_by=name,
+                    order_by=(col(PrintJob.created_at).desc(), col(PrintJob.id)),
+                )
+                .label("position"),
+            ).where(
+                PrintJob.printer_id == printer_id,
+                PrintJob.source == "vault",
+                name.in_({key[0] for key in remaining}),
+            ),
+        )
+        matches.update(
+            {
+                key: (history[key[0]], "upload_history")
+                for key in remaining
+                if key[0] in history
+            }
+        )
+
+    for reason, column in (
+        ("filename", col(File.original_filename)),
+        ("size", col(File.size_bytes)),
+    ):
+        keys = {
+            key: PurePosixPath(key[0]).name if reason == "filename" else key[1]
+            for key in set(reports).difference(matches)
+        }
+        values = {value for value in keys.values() if value is not None}
+        if values:
+            found = _latest_per_key(
+                session,
+                select(
+                    column.label("key"),
+                    col(File.id).label("file_id"),
+                    func.row_number()
+                    .over(
+                        partition_by=column,
+                        order_by=(col(File.uploaded_at).desc(), col(File.id)),
+                    )
+                    .label("position"),
+                ).where(
+                    File.file_type == FileType.GCODE, live(File), column.in_(values)
+                ),
+            )
+            matches.update(
+                {
+                    key: (found[value], reason)
+                    for key, value in keys.items()
+                    if value in found
+                }
+            )
+    return matches
+
+
+def _lock_inventory(session: Session, printer_id: int) -> None:
+    begin_write(session, immediate=True)
+    session.exec(
+        select(col(Printer.id)).where(Printer.id == printer_id).with_for_update()
+    ).one()
+
+
+def _update_inventory_row(
+    row: PrinterFile,
+    file_id: int | None,
+    matched_by: str,
+    size_bytes: int | None,
+    sha256: str | None,
+    modified_at: datetime | None,
     *,
-    printer_id: int,
-    remote_filename: str,
-    file_id: int | None = None,
-    size_bytes: int | None = None,
-    sha256: str | None = None,
-    matched_by: str | None = None,
-    modified_at: datetime | None = None,
+    refresh: bool,
     plate_index: int | None = None,
-) -> PrinterFile:
-    now = utcnow()
-    row = session.exec(
-        select(PrinterFile).where(
-            PrinterFile.printer_id == printer_id,
-            PrinterFile.remote_filename == remote_filename,
-        )
-    ).first()
-    if row is None:
-        row = PrinterFile(printer_id=printer_id, remote_filename=remote_filename)
-
-    if file_id is None and matched_by is None:
-        file_id, matched_by = _find_match(
-            session, printer_id, remote_filename, size_bytes
-        )
-        # Inventory refresh does not carry plate metadata. Keep the known plate
-        # only while the remote file still resolves to the same Artifact.
+) -> None:
+    if refresh:
+        # Keep a known plate only while the same Artifact is still on the printer.
         if (
             row.file_id != file_id
             or row.missing_since is not None
@@ -199,11 +226,50 @@ def upsert_printer_file(
     row.file_id = file_id
     row.size_bytes = size_bytes
     row.sha256 = sha256
-    row.matched_by = matched_by or ("upload_history" if file_id else "external")
+    row.matched_by = matched_by
     row.modified_at = modified_at
-    row.last_seen_at = now
+    row.last_seen_at = row.updated_at = utcnow()
     row.missing_since = None
-    row.updated_at = now
+
+
+def upsert_printer_file(
+    session: Session,
+    *,
+    printer_id: int,
+    remote_filename: str,
+    file_id: int | None = None,
+    size_bytes: int | None = None,
+    sha256: str | None = None,
+    matched_by: str | None = None,
+    modified_at: datetime | None = None,
+    plate_index: int | None = None,
+) -> PrinterFile:
+    _lock_inventory(session, printer_id)
+    row = session.exec(
+        select(PrinterFile).where(
+            PrinterFile.printer_id == printer_id,
+            PrinterFile.remote_filename == remote_filename,
+        )
+    ).first()
+    if row is None:
+        row = PrinterFile(printer_id=printer_id, remote_filename=remote_filename)
+
+    refresh = file_id is None and matched_by is None
+    if refresh:
+        key = (remote_filename, size_bytes)
+        file_id, matched_by = _inventory_matches(session, printer_id, [key]).get(
+            key, (None, "external")
+        )
+    _update_inventory_row(
+        row,
+        file_id,
+        matched_by or ("upload_history" if file_id else "external"),
+        size_bytes,
+        sha256,
+        modified_at,
+        refresh=refresh,
+        plate_index=plate_index,
+    )
     session.add(row)
     session.commit()
     session.refresh(row)
@@ -216,30 +282,43 @@ def sync_printer_files(
     printer_id: int,
     remote_files: list[dict[str, Any]],
 ) -> list[PrinterFile]:
-    seen: set[str] = set()
-    synced: list[PrinterFile] = []
-    for raw in remote_files:
-        remote_filename = _remote_name(raw)
-        if not remote_filename:
-            continue
-        size_bytes = _remote_size(raw)
-        row = upsert_printer_file(
-            session,
-            printer_id=printer_id,
-            remote_filename=remote_filename,
-            size_bytes=size_bytes,
-            sha256=raw.get("sha256") or raw.get("hash"),
-            modified_at=_remote_modified(raw),
-        )
-        seen.add(remote_filename)
-        synced.append(row)
-
-    now = utcnow()
+    _lock_inventory(session, printer_id)
     existing = session.exec(
-        select(PrinterFile).where(
-            PrinterFile.printer_id == printer_id,
-        )
+        select(PrinterFile).where(PrinterFile.printer_id == printer_id)
     ).all()
+    by_name: dict[str, PrinterFile] = {}
+    for row in existing:
+        by_name.setdefault(row.remote_filename, row)
+    seen: set[str] = set()
+    added: list[PrinterFile] = []
+    for batch in batched(remote_files, 256, strict=False):
+        reported = [
+            ((name, _remote_size(raw)), raw)
+            for raw in batch
+            if (name := _remote_name(raw))
+        ]
+        matches = _inventory_matches(session, printer_id, [key for key, _ in reported])
+        for key, raw in reported:
+            name, size = key
+            row = by_name.get(name)
+            if row is None:
+                row = PrinterFile(printer_id=printer_id, remote_filename=name)
+                by_name[name] = row
+                added.append(row)
+            file_id, matched_by = matches.get(key, (None, "external"))
+            _update_inventory_row(
+                row,
+                file_id,
+                matched_by,
+                size,
+                raw.get("sha256") or raw.get("hash"),
+                _remote_modified(raw),
+                refresh=True,
+            )
+            seen.add(name)
+
+    insert_audited_rows(session, added, PrinterFile.remote_filename)
+    now = utcnow()
     for row in existing:
         if row.remote_filename in seen:
             continue

@@ -36,7 +36,7 @@ from printstash_core.library import RevisionError
 from printstash_core.search.passages import SubjectType
 from pydantic import ValidationError
 from sqlalchemy import func
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 from starlette.background import BackgroundTask
 
 import app.modules.library.model_views.detail as models_detail
@@ -1392,7 +1392,7 @@ def get_model_print_jobs(
             PrintJob.model_id == model_id,
             live(PrintJob),
         )
-        .order_by(PrintJob.created_at.desc())  # type: ignore[attr-defined]
+        .order_by(col(PrintJob.created_at).desc(), col(PrintJob.id))
         .limit(50)
     ).all()
     return [

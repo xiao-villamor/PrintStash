@@ -334,9 +334,55 @@ class PrintBatch(SQLModel, table=True):
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
+ACTIVE_PRINT_STATES = (
+    PrintJobState.QUEUED,
+    PrintJobState.UPLOADING,
+    PrintJobState.STARTED,
+    PrintJobState.PRINTING,
+    PrintJobState.PAUSED,
+)
+# SQLModel persists this enum by name. SQLite needs the same literal predicate
+# in the partial index and the reader to exclude completed history up front.
+ACTIVE_PRINT_STATE_PREDICATE = text(
+    "state IN (" + ", ".join(f"'{state.name}'" for state in ACTIVE_PRINT_STATES) + ")"
+)
+
+
 class PrintJob(SQLModel, table=True):
     __tablename__ = "print_jobs"
     __table_args__ = (
+        Index("ix_print_jobs_printer_history", "printer_id", "created_at"),
+        Index("ix_print_jobs_model_history", "model_id", "created_at"),
+        Index(
+            "ix_print_jobs_fleet_history",
+            "finished_at",
+            "created_at",
+            "id",
+            sqlite_where=text("deleted_at IS NULL"),
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_print_jobs_printer_finished",
+            "printer_id",
+            "finished_at",
+            "created_at",
+            "id",
+            sqlite_where=text("deleted_at IS NULL"),
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_print_jobs_active_queue",
+            "deleted_at",
+            "printer_id",
+            sqlite_where=ACTIVE_PRINT_STATE_PREDICATE,
+            postgresql_where=ACTIVE_PRINT_STATE_PREDICATE,
+        ),
+        Index(
+            "ix_print_jobs_deleted_history",
+            "deleted_at",
+            sqlite_where=text("deleted_at IS NOT NULL"),
+            postgresql_where=text("deleted_at IS NOT NULL"),
+        ),
         UniqueConstraint("batch_id", "copy_index", name="uq_print_jobs_batch_copy"),
         Index("uq_print_jobs_enqueue_request_key", "enqueue_request_key", unique=True),
     )
@@ -344,12 +390,10 @@ class PrintJob(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     # Null when the job was logged against an ad-hoc printer that isn't
     # registered in the vault; `printer_name` then carries the free-text label.
-    printer_id: Optional[int] = Field(
-        default=None, foreign_key="printers.id", index=True
-    )
+    printer_id: Optional[int] = Field(default=None, foreign_key="printers.id")
     printer_name: Optional[str] = Field(default=None, max_length=128)
     file_id: int = Field(foreign_key="files.id", index=True)
-    model_id: int = Field(foreign_key="models.id", index=True)
+    model_id: int = Field(foreign_key="models.id")
     batch_id: Optional[int] = Field(
         default=None, foreign_key="print_batches.id", index=True
     )
@@ -478,7 +522,7 @@ class PrintJob(SQLModel, table=True):
     # without a live Spoolman call at the finishing tick.
     spool_filament_id: Optional[int] = Field(default=None, index=True)
 
-    deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    deleted_at: Optional[NaiveDatetime] = Field(default=None)
     deleted_by: Optional[int] = Field(default=None, foreign_key="users.id")
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
     updated_by: Optional[int] = Field(default=None, foreign_key="users.id")

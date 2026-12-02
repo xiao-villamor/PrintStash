@@ -1,5 +1,7 @@
 # Test design
 
+For a new or changed query shape, follow [database performance and scale tests](database-performance.md).
+
 Any time you touch a test — a new file, a new case, an edited assertion, a
 deletion — this reference applies. A one-line assertion change counts; there is no
 "small tweak" carve-out.

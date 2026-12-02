@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from sqlmodel import Session, select
+from sqlalchemy import func
+from sqlmodel import Session, col, select
 
 from app.db.models import (
     FilamentProfile,
@@ -127,23 +128,24 @@ def filament_profile_usage(session: Session) -> dict[int, int]:
     """Live-file count per filament profile id, using the same brand/type
     matching that drives cost estimates.
 
-    Selects only the two matched columns instead of hydrating full Metadata
-    rows — this scans every live file's metadata, so the row stays as thin as
-    the matching logic allows.
+    Group identical raw keys before applying the Python matching rules.
     """
     profiles = cost_profiles(session)
+    if not profiles:
+        return {}
     counts: dict[int, int] = defaultdict(int)
     rows = session.exec(
-        select(Metadata.material_brand, Metadata.material_type)
+        select(Metadata.material_brand, Metadata.material_type, func.count())
         .join(File, File.id == Metadata.file_id)
         .where(live(File))
+        .group_by(col(Metadata.material_brand), col(Metadata.material_type))
     ).all()
-    for material_brand, material_type in rows:
+    for material_brand, material_type, count in rows:
         profile = _matching_filament_profile_by_fields(
             profiles, material_brand, material_type
         )
         if profile is not None and profile.id is not None:
-            counts[profile.id] += 1
+            counts[profile.id] += count
     return dict(counts)
 
 
@@ -154,13 +156,16 @@ def printer_profile_usage(session: Session) -> dict[int, int]:
     from app.db.models import PrinterProfile
 
     profiles = list(session.exec(select(PrinterProfile)).all())
+    if not profiles:
+        return {}
     counts: dict[int, int] = defaultdict(int)
     rows = session.exec(
-        select(Metadata.printer_model)
+        select(Metadata.printer_model, func.count())
         .join(File, File.id == Metadata.file_id)
         .where(live(File))
+        .group_by(col(Metadata.printer_model))
     ).all()
-    for printer_model in rows:
+    for printer_model, count in rows:
         key = _normalise_profile_key(printer_model)
         if key is None:
             continue
@@ -170,6 +175,6 @@ def printer_profile_usage(session: Session) -> dict[int, int]:
                 _normalise_profile_key(profile.printer_model),
             ):
                 if profile.id is not None:
-                    counts[profile.id] += 1
+                    counts[profile.id] += count
                 break
     return dict(counts)

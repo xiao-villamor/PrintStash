@@ -9,7 +9,7 @@ from typing import Optional
 
 from printstash_core.mesh.measurements import encode_volume
 from pydantic import ValidationError
-from sqlalchemy import bindparam, case, func, text
+from sqlalchemy import Select, bindparam, case, func, text
 from sqlmodel import Session, select
 
 from app.core.time import ensure_utc
@@ -94,8 +94,10 @@ def metadata_read(
     return MetadataRead(**data)
 
 
-def _file_tag_names(session: Session, file_ids: list[int]) -> dict[int, list[str]]:
-    if not file_ids:
+def _file_tag_names(
+    session: Session, file_ids: list[int] | Select
+) -> dict[int, list[str]]:
+    if isinstance(file_ids, list) and not file_ids:
         return {}
     result: dict[int, list[str]] = defaultdict(list)
     rows = session.exec(

@@ -325,45 +325,39 @@ def list_visible(
     rows = session.exec(
         stmt.order_by(col(InboxItem.updated_at).desc(), col(InboxItem.id).desc())  # type: ignore[attr-defined]
     ).all()
-    item_ids = [row.id for row in rows if row.id is not None]
-    all_results = (
-        session.exec(
-            select(InboxItemResult)
-            .where(InboxItemResult.inbox_item_id.in_(item_ids))  # type: ignore[attr-defined]
-            .order_by(InboxItemResult.id)  # type: ignore[attr-defined]
-        ).all()
-        if item_ids
-        else []
+    if not rows:
+        return []
+    visible_ids = stmt.with_only_columns(col(InboxItem.id))
+    results_stmt = select(InboxItemResult).where(
+        col(InboxItemResult.inbox_item_id).in_(visible_ids)
     )
     by_item: dict[int, list[InboxItemResult]] = {}
-    for result in all_results:
+    has_provenance = False
+    for result in session.exec(results_stmt.order_by(col(InboxItemResult.id))):
         by_item.setdefault(result.inbox_item_id, []).append(result)
-    provenance_ids = {
-        result.provenance_source_id
-        for result in all_results
-        if result.provenance_source_id is not None
-    }
+        has_provenance |= result.provenance_source_id is not None
     saved_covers = (
         set(
             session.exec(
-                select(ModelSourceCover.provenance_source_id).where(
-                    col(ModelSourceCover.provenance_source_id).in_(provenance_ids),
+                select(col(ModelSourceCover.provenance_source_id)).where(
+                    col(ModelSourceCover.provenance_source_id).in_(
+                        results_stmt.with_only_columns(
+                            col(InboxItemResult.provenance_source_id)
+                        )
+                    ),
                     ModelSourceCover.position == 0,
                 )
             ).all()
         )
-        if provenance_ids
+        if has_provenance
         else set()
     )
-    cover_ids = (
-        {
-            slot.inbox_item_id
-            for slot in session.exec(
-                _cover_slots().where(col(CaptureUploadSlot.inbox_item_id).in_(item_ids))
-            ).all()
-        }
-        if item_ids
-        else set()
+    cover_ids = set(
+        session.execute(
+            _cover_slots()
+            .with_only_columns(col(CaptureUploadSlot.inbox_item_id))
+            .where(col(CaptureUploadSlot.inbox_item_id).in_(visible_ids))
+        ).scalars()
     )
     output = []
     for row in rows:

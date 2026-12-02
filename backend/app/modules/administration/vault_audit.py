@@ -3,10 +3,13 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, select
 
 import app.modules.backups.backup.targets as backup_targets
@@ -88,7 +91,7 @@ def _unowned_storage_details(key: str) -> dict[str, int | str]:
 def _details(row: VaultAuditFinding) -> dict:
     try:
         value = json.loads(row.details_json or "{}")
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return {}
     return value if isinstance(value, dict) else {}
 
@@ -435,6 +438,48 @@ def _check_artifact_cache(session: Session, run: VaultAuditRun) -> None:
         )
 
 
+def _database_artifacts(session: Session):
+    """Load each audit page with its live Files, Metadata presence and cover paths."""
+    model_rows = session.exec(
+        select(Model)
+        .options(lazyload(Model.tags), lazyload(Model.collection_rel))
+        .where(live(Model), Model.hash != SENTINEL_MODEL_HASH)
+        .order_by(col(Model.id))
+    )
+    for page in batched(model_rows.yield_per(128), 128, strict=False):
+        files_by_model = defaultdict(list)
+        metadata_ids = set()
+        for file, metadata_id in session.exec(
+            select(File, col(Metadata.file_id))
+            .outerjoin(Metadata, col(Metadata.file_id) == col(File.id))
+            .where(col(File.model_id).in_([model.id for model in page]), live(File))
+        ):
+            files_by_model[file.model_id].append(file)
+            if metadata_id is not None:
+                metadata_ids.add(metadata_id)
+        thumbnail_ids = {
+            model.thumbnail_file_id for model in page if model.thumbnail_file_id
+        }
+        thumbnails = (
+            dict(
+                session.exec(
+                    select(col(File.id), col(File.thumbnail_path)).where(
+                        col(File.id).in_(thumbnail_ids)
+                    )
+                ).all()
+            )
+            if thumbnail_ids
+            else {}
+        )
+        for model in page:
+            yield (
+                model,
+                files_by_model[model.id],
+                metadata_ids,
+                thumbnails.get(model.thumbnail_file_id),
+            )
+
+
 def _check_database(session: Session, run: VaultAuditRun) -> None:
     backend = get_backend()
     run.current_phase = "database"
@@ -448,18 +493,9 @@ def _check_database(session: Session, run: VaultAuditRun) -> None:
             identifier=str(lifecycle.get("rule_id", "unnamed")),
             details=lifecycle,
         )
-    models = session.exec(select(Model).where(live(Model))).all()
-    for model in models:
-        # The reserved external-job placeholder is database compatibility
-        # state, not a Vault model. It owns no managed storage and must not
-        # make every otherwise-healthy migration preflight fail.
-        if model.hash == SENTINEL_MODEL_HASH:
-            continue
+    for model, files, metadata_ids, thumbnail_path in _database_artifacts(session):
         if _cancelled(session, run):
             return
-        files = session.exec(
-            select(File).where(File.model_id == model.id, live(File))
-        ).all()
         if not files:
             _add(
                 session,
@@ -495,13 +531,6 @@ def _check_database(session: Session, run: VaultAuditRun) -> None:
                 details={"model_id": model.id},
                 repair_action="restore_recommended_revision",
             )
-        metadata_ids = set(
-            session.exec(
-                select(Metadata.file_id).where(
-                    Metadata.file_id.in_([item.id for item in files])
-                )  # type: ignore[union-attr]
-            ).all()
-        )
         for item in files:
             if not item.is_external:
                 direct = backend.direct_path(item.path)
@@ -536,14 +565,9 @@ def _check_database(session: Session, run: VaultAuditRun) -> None:
                     repair_action="reparse_metadata",
                 )
         if model.thumbnail_file_id:
-            thumbnail_file = session.get(File, model.thumbnail_file_id)
             current = (
                 model.thumbnail_path
-                or (
-                    thumbnail_file.thumbnail_path
-                    if thumbnail_file is not None
-                    else None
-                )
+                or thumbnail_path
                 or backend.thumbnail_key(model.thumbnail_file_id)
             )
             legacy = backend.legacy_thumbnail_key(model.thumbnail_file_id)
@@ -1058,7 +1082,7 @@ def _source_readable(row: File) -> bool:
             close = getattr(chunks, "close", None)
             if close is not None:
                 close()
-    except (ArtifactContentError, OSError):
+    except ArtifactContentError, OSError:
         return False
     return True
 

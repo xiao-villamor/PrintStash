@@ -1644,3 +1644,105 @@ class TestModelDocuments:
         image = client.get(upload.json()["url"], headers=admin_headers)
         assert image.content == _PNG
         assert image.headers["cache-control"] == "private, no-store"
+
+
+class TestDocumentListingScale:
+    def test_model_document_summaries_exclude_bodies_at_every_page_size(
+        self, client, admin_headers, make_model, make_document, sql_statements
+    ):
+        model = make_model("Manuals")
+        sizes = []
+        ids = []
+        for i in range(24):
+            ids.append(
+                make_document(f"Guide {i}", model_id=model.id, body="m" * 8192).id
+            )
+            if i in (3, 23):
+                with sql_statements.recording():
+                    response = client.get(
+                        "/api/v1/documents",
+                        params={"model_id": model.id, "limit": i + 1},
+                        headers=admin_headers,
+                    )
+                assert [row["id"] for row in response.json()] == ids[::-1]
+                assert all(
+                    "documents.body" not in record.sql
+                    for record in sql_statements.statements
+                )
+                sizes.append(sql_statements.count)
+        assert sizes[0] == sizes[1]
+
+    @pytest.mark.parametrize("trashed", [False, True])
+    def test_document_listing_resolves_roles_once_per_result_set(
+        self,
+        client,
+        db_session,
+        make_document,
+        make_collection,
+        make_user,
+        sql_statements,
+        trashed,
+    ):
+        viewer = make_user()
+        shared = make_collection("Shared")
+        grant_collection_role(db_session, viewer, shared)
+        headers = bearer(viewer)
+        path = "/api/v1/documents/trash" if trashed else "/api/v1/documents"
+        expected = {}
+        counts = []
+        for i in range(6):
+            collection = make_collection(f"Folder {i}", parent=shared)
+            doc = make_document(collection_id=collection.id, trashed=trashed)
+            expected[doc.id] = (collection.path, "view")
+            if i in (0, 5):
+                client.get(path, headers=headers)
+                with sql_statements.recording():
+                    response = client.get(path, headers=headers)
+                assert response.status_code == 200
+                assert {
+                    row["id"]: (row["collection"], row["effective_role"])
+                    for row in response.json()
+                } == expected
+                counts.append(sql_statements.count)
+        assert counts[0] == counts[1]
+
+    def test_filtered_document_page_cost_is_independent_of_hidden_siblings(
+        self,
+        client,
+        db_session,
+        make_document,
+        make_collection,
+        make_user,
+        sql_statements,
+    ):
+        viewer = make_user()
+        shared, private = make_collection("Shared"), make_collection("Private")
+        child = make_collection("Manuals", parent=shared)
+        grant_collection_role(db_session, viewer, shared)
+        headers = bearer(viewer)
+        expected = []
+        counts = []
+        for i in range(48):
+            visible = i % 4 == 0
+            doc = make_document(
+                f"Guide {i}", collection_id=child.id if visible else private.id
+            )
+            if visible:
+                expected.append(doc.id)
+            if i in (15, 47):
+                params = {
+                    "collection": shared.path,
+                    "q": "guide",
+                    "offset": 1,
+                    "limit": 2,
+                }
+                with sql_statements.recording():
+                    response = client.get(
+                        "/api/v1/documents", headers=headers, params=params
+                    )
+                assert response.status_code == 200
+                assert [row["id"] for row in response.json()] == expected[::-1][1:3]
+                counts.append(
+                    (sql_statements.count, sql_statements.max_bound_parameters)
+                )
+        assert counts[0] == counts[1]

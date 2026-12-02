@@ -31,6 +31,25 @@ def embedding_endpoint():
 
 
 class TestCreateEndpoint:
+    def test_registers_a_configured_environment_endpoint(
+        self, client, auth_headers, embedding_endpoint, monkeypatch
+    ):
+        from app.core.config import _overlay
+
+        for key, value in {
+            "embedding_provider": "openai_compatible",
+            "embedding_endpoint": PROPOSAL["base_url"],
+            "embedding_model": PROPOSAL["model"],
+            "embedding_native_dimension": 4,
+        }.items():
+            monkeypatch.setitem(_overlay, key, value)
+        response = client.post(
+            "/api/v1/config/ai-search/endpoints/from-environment/embedding",
+            headers=auth_headers,
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["model"] == PROPOSAL["model"]
+
     def test_rejects_an_unconfigured_environment_import(self, client, auth_headers):
         response = client.post(
             "/api/v1/config/ai-search/endpoints/from-environment/embedding",
@@ -638,8 +657,9 @@ class TestProposeGeneration:
         assert response.json()["detail"] == "embedding_model_not_found"
         assert db_session.exec(select(IndexGeneration)).all() == []
 
+    @pytest.mark.parametrize("namespace", ["search", "config/ai-search"])
     def test_estimates_a_proposed_local_generation(
-        self, client, auth_headers, db_session, tmp_path, monkeypatch
+        self, client, auth_headers, db_session, tmp_path, monkeypatch, namespace
     ):
         from app.core.config import _overlay
         from app.modules.inference import model_cache
@@ -651,7 +671,7 @@ class TestProposeGeneration:
         model = model_cache.inspect(directory)
 
         response = client.post(
-            "/api/v1/search/generations/estimate",
+            f"/api/v1/{namespace}/generations/estimate",
             headers=auth_headers,
             json={"local_model_id": model.id, "index_backend": "numpy"},
         )
@@ -681,6 +701,8 @@ class TestProposeGeneration:
         proposal = response.json()
         path = f"/api/v1/search/generations/{proposal['id']}"
         assert client.get(path, headers=auth_headers).json() == proposal
+        alias = f"/api/v1/config/ai-search/generations/{proposal['id']}"
+        assert client.get(alias, headers=auth_headers).json() == proposal
         assert client.get(
             "/api/v1/search/generations", headers=auth_headers
         ).json() == [proposal]

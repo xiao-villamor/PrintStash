@@ -286,6 +286,25 @@ class TestCreateCaptureUploadSlots:
         assert db_session.exec(select(StagingLease)).all() == []
         assert db_session.exec(select(CaptureUploadSlot)).all() == []
 
+    def test_owner_recovers_an_unfinished_browser_capture(
+        self, client, user_headers, slots
+    ):
+        headers = user_headers("recover-slots")
+        item_id, reserved = slots(headers)
+        response = client.get(
+            f"/api/v1/inbox/{item_id}/capture-upload", headers=headers
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["recoverable"]
+        assert response.json()["slots"] == reserved
+        statuses = client.get(
+            "/api/v1/inbox/capture-source-status",
+            params={"source_url": CANONICAL_URL},
+            headers=headers,
+        )
+        assert statuses.status_code == 200, statuses.text
+        assert [row["id"] for row in statuses.json()] == [item_id]
+
     def test_hands_back_one_slot_per_declared_file(
         self, client: TestClient, user_headers, staging
     ) -> None:

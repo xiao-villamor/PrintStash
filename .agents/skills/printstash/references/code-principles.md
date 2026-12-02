@@ -1,5 +1,7 @@
 # Code principles: make invalid states unrepresentable
 
+For a new or changed query shape, follow [database performance and scale tests](database-performance.md).
+
 Binding for every backend and frontend change. A reviewer should be able to read
 a type and know every value it can hold; the code should never have to guess.
 

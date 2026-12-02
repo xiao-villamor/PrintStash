@@ -515,6 +515,35 @@ class TestListQueueJobs:
             "rbac-1.gcode",
         ]
 
+    def test_queue_reads_artifact_types_by_batch(
+        self,
+        client,
+        auth_headers,
+        make_print_job,
+        make_file,
+        make_model,
+        make_printer,
+        sql_statements,
+    ):
+        printer = make_printer()
+        model = make_model()
+        counts = []
+        for i in range(24):
+            artifact = make_file(model)
+            state = PrintJobState.COMPLETED if i % 4 == 0 else PrintJobState.QUEUED
+            make_print_job(artifact, printer=printer, state=state)
+            if i in (3, 23):
+                params = {"history_limit": 1, "history_offset": 1}
+                client.get("/api/v1/fleet/queue", headers=auth_headers, params=params)
+                with sql_statements.recording():
+                    response = client.get(
+                        "/api/v1/fleet/queue", headers=auth_headers, params=params
+                    )
+                assert response.status_code == 200
+                assert len(response.json()) == (3 if i == 3 else 19)
+                counts.append(sql_statements.count)
+        assert counts[0] == counts[1]
+
 
 class TestQueueScheduler:
     """The loop that actually sends a queued job to a printer."""

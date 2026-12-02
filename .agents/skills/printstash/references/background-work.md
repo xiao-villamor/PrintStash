@@ -1,5 +1,7 @@
 # Background work
 
+For a new or changed query shape, follow [database performance and scale tests](database-performance.md).
+
 Adding or changing a Job Definition, Work Source, Step, Lane or Derivative
 kind, and how to test it.
 

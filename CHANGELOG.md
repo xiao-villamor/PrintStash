@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Performance
+
+- Reduce database work when listing Documents and profile usage, exporting assemblies and provenance, and preparing search index batches. Printer inventory sync now matches files in batches and commits a complete refresh together.
+
 ## 0.16.0
 
 **Back up before upgrading.** This release updates the application database and

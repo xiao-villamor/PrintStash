@@ -8,6 +8,7 @@ import json
 from collections import defaultdict
 from typing import Any
 
+from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
@@ -98,10 +99,13 @@ def export_payload(session: Session, user: User) -> dict:
         .order_by(Model.name.asc())  # type: ignore[attr-defined]
     )
     stmt = _apply_model_access(stmt, session, user)
-    model_rows = session.exec(stmt).all()
-    model_ids = [m.id for m in model_rows if m.id is not None]
+    model_rows = session.exec(
+        stmt.options(lazyload(Model.tags), lazyload(Model.collection_rel))
+    ).all()
+    model_scope = stmt.order_by(None)
+    model_ids = model_scope.with_only_columns(col(Model.id))
     provenance_by_model: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    if model_ids:
+    if model_rows:
         source_rows = session.exec(
             select(ModelProvenanceSource)
             .where(ModelProvenanceSource.model_id.in_(model_ids))  # type: ignore[union-attr]
@@ -109,12 +113,14 @@ def export_payload(session: Session, user: User) -> dict:
                 ModelProvenanceSource.model_id.asc(), ModelProvenanceSource.id.asc()
             )  # type: ignore[attr-defined]
         ).all()
-        source_ids = [row.id for row in source_rows if row.id is not None]
+        source_ids = select(col(ModelProvenanceSource.id)).where(
+            col(ModelProvenanceSource.model_id).in_(model_ids)
+        )
         captures_by_source: dict[int, list[ProvenanceCapture]] = defaultdict(list)
         links_by_source: dict[int, list[ArtifactProvenanceLink]] = defaultdict(list)
         covers_by_source: dict[int, ModelSourceCover] = {}
         gallery_by_source: dict[int, list[dict[str, object]]] = defaultdict(list)
-        if source_ids:
+        if source_rows:
             for row in session.exec(
                 select(ProvenanceCapture)
                 .where(ProvenanceCapture.provenance_source_id.in_(source_ids))  # type: ignore[union-attr]
@@ -127,21 +133,14 @@ def export_payload(session: Session, user: User) -> dict:
                 .order_by(ArtifactProvenanceLink.file_id.asc())  # type: ignore[attr-defined]
             ).all():
                 links_by_source[row.provenance_source_id].append(row)
-            covers_by_source = {
-                row.provenance_source_id: row
-                for row in session.exec(
-                    select(ModelSourceCover).where(
-                        ModelSourceCover.provenance_source_id.in_(source_ids),  # type: ignore[union-attr]
-                        ModelSourceCover.position == 0,
-                    )
-                ).all()
-            }
             source_by_id = {source.id: source for source in source_rows}
             for image in session.exec(
                 select(ModelSourceCover)
                 .where(col(ModelSourceCover.provenance_source_id).in_(source_ids))
                 .order_by(ModelSourceCover.position)
             ).all():
+                if image.position == 0:
+                    covers_by_source[image.provenance_source_id] = image
                 owner = source_by_id[image.provenance_source_id]
                 gallery_by_source[image.provenance_source_id].append(
                     {
@@ -206,22 +205,19 @@ def export_payload(session: Session, user: User) -> dict:
                     ),
                 }
             )
-    if not model_ids:
+    if not model_rows:
         models = []
         file_count = 0
     else:
-        collection_ids = {
-            m.collection_id for m in model_rows if m.collection_id is not None
-        }
-        collections = {}
-        if collection_ids:
-            collections = {
-                c.id: c.path
-                for c in session.exec(
-                    select(Collection).where(Collection.id.in_(collection_ids))  # type: ignore[union-attr]
-                ).all()
-                if c.id is not None
-            }
+        collections = dict(
+            session.exec(
+                select(col(Collection.id), col(Collection.path)).where(
+                    col(Collection.id).in_(
+                        model_scope.with_only_columns(col(Model.collection_id))
+                    )
+                )
+            ).all()
+        )
 
         tags_by_model: dict[int, list[str]] = defaultdict(list)
         tag_rows = session.exec(
@@ -244,13 +240,15 @@ def export_payload(session: Session, user: User) -> dict:
             .outerjoin(Metadata, Metadata.file_id == File.id)
             .order_by(File.model_id.asc(), File.version.asc())  # type: ignore[attr-defined]
         ).all()
-        file_tags_by_id = _file_tag_names(
-            session,
-            [
-                file_row.id
-                for file_row, _metadata in file_rows
-                if file_row.id is not None
-            ],
+        file_tags_by_id = (
+            _file_tag_names(
+                session,
+                select(col(File.id)).where(
+                    col(File.model_id).in_(model_ids), live(File)
+                ),
+            )
+            if file_rows
+            else {}
         )
         for file_row, metadata in file_rows:
             gcode_revision_number = None

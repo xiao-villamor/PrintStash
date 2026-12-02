@@ -122,8 +122,24 @@ def pending(session: Session, generation: IndexGeneration) -> list[WorkInput]:
         )
         .exists()
     )
+    previous = (
+        select(PassageVector.vector_blob)
+        .join(IndexGeneration, IndexGeneration.id == PassageVector.generation_id)
+        .where(
+            IndexGeneration.space_id == generation.space_id,
+            IndexGeneration.id != generation.id,
+            PassageVector.passage_id == SearchPassage.id,
+            PassageVector.input_hash == SearchPassage.content_hash,
+            PassageVector.native_dimension == space.dimension,
+            PassageVector.unit_kind == "passage",
+        )
+        .order_by(PassageVector.id.desc())
+        .limit(1)
+        .correlate(SearchPassage)
+        .scalar_subquery()
+    )
     statement = (
-        select(SearchPassage)
+        select(SearchPassage, previous)
         .where(
             SearchPassage.id.in_(generations.missing(session, generation.id, space)),
             ~deferred,
@@ -137,29 +153,15 @@ def pending(session: Session, generation: IndexGeneration) -> list[WorkInput]:
     if not rows and generation.passage_after_id:
         rows = session.exec(statement).all()
     work = []
-    for passage in rows:
+    for passage, previous_blob in rows:
         value, truncated = document_input(space, passage.text)
-        previous = session.exec(
-            select(PassageVector.vector_blob)
-            .join(IndexGeneration, IndexGeneration.id == PassageVector.generation_id)
-            .where(
-                IndexGeneration.space_id == generation.space_id,
-                IndexGeneration.id != generation.id,
-                PassageVector.passage_id == passage.id,
-                PassageVector.input_hash == passage.content_hash,
-                PassageVector.native_dimension == space.dimension,
-                PassageVector.unit_kind == "passage",
-            )
-            .order_by(PassageVector.id.desc())
-            .limit(1)
-        ).first()
         work.append(
             WorkInput(
                 passage.id,
                 passage.content_hash,
                 value,
                 truncated or passage.truncated,
-                previous,
+                previous_blob,
             )
         )
     return work

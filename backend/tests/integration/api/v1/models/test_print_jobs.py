@@ -341,6 +341,97 @@ class TestCreateManualPrintJob:
 
 
 class TestImportPrintJobsFromPrinter:
+    def test_audited_history_import_scales_by_report(
+        self,
+        client,
+        db_session,
+        auth_headers,
+        make_model,
+        make_printer,
+        monkeypatch,
+        sql_statements,
+    ):
+        from unittest.mock import AsyncMock
+
+        from sqlmodel import col, select
+
+        from app.db.models import AuditLog, FileRevisionStatus, PrintJob
+        from app.modules.administration.audit import install_audit_listeners
+        from tests.factories import build_file
+
+        install_audit_listeners()
+        counts = []
+        for size in (4, 32):
+            model = make_model()
+            printer = make_printer()
+            files = [
+                build_file(
+                    db_session,
+                    model,
+                    filename=f"RÉVISION-{i}.gcode",
+                    file_type=FileType.GCODE,
+                    status=FileRevisionStatus.FAILED
+                    if i % 4 == 2
+                    else FileRevisionStatus.NEEDS_TEST,
+                    metadata={
+                        "material_type": "PLA",
+                        "filament_weight_g": 8.0,
+                        "filament_cost": 2.5,
+                    },
+                )
+                for i in range(size)
+            ]
+            history = [
+                {
+                    "filename": file.original_filename.lower(),
+                    "status": "cancelled" if i % 4 == 3 else "completed",
+                }
+                for i, file in enumerate(files)
+            ]
+            history += [history[0], {"filename": "unmatched.gcode"}]
+            monkeypatch.setattr(
+                "app.modules.printing.job_import.MoonrakerClient.get_print_history",
+                AsyncMock(return_value=history),
+            )
+            url = f"/api/v1/models/{model.id}/print-jobs/import-printer/{printer.id}"
+            per_size = []
+            for first in (True, False):
+                with sql_statements.recording():
+                    response = client.post(url, headers=auth_headers)
+                assert response.status_code == 200, response.text
+                assert [r["imported"] for r in response.json()] == [first] * size + [
+                    False
+                ]
+                per_size.append(sql_statements.count)
+            db_session.expire_all()
+            jobs = db_session.exec(
+                select(PrintJob)
+                .where(PrintJob.model_id == model.id)
+                .order_by(col(PrintJob.id))
+            ).all()
+            assert [j.cost for j in jobs] == [
+                None if i % 4 == 3 else 2.5 for i in range(size)
+            ]
+            assert [f.revision_status for f in files] == [
+                FileRevisionStatus.FAILED
+                if i % 4 == 2
+                else FileRevisionStatus.NEEDS_TEST
+                if i % 4 == 3
+                else FileRevisionStatus.KNOWN_GOOD
+                for i in range(size)
+            ]
+            created = db_session.exec(
+                select(AuditLog).where(
+                    AuditLog.resource_type == "print_jobs",
+                    AuditLog.action == "create",
+                    col(AuditLog.resource_id).in_([j.id for j in jobs]),
+                )
+            ).all()
+            assert {r.resource_id for r in created} == {j.id for j in jobs}
+            assert all(r.actor_id is not None for r in created)
+            counts.append(per_size)
+        assert counts[0] == counts[1], counts
+
     def test_refuses_a_printer_with_no_address_to_ask(
         self, client: TestClient, db_session: Session, auth_headers, model: Model
     ) -> None:

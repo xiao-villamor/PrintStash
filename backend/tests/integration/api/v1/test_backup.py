@@ -24,6 +24,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import BackgroundTasks, HTTPException
 from fastapi.testclient import TestClient
+from sqlmodel import select
 
 import app.modules.backups.backup.adoption as backup_adoption
 import app.modules.backups.backup.caches as backup_caches
@@ -1580,3 +1581,33 @@ class TestBackupRunAdministration:
         response = getattr(client, method)(path, headers=admin_headers)
         assert response.status_code == 404
         assert response.json()["detail"] == code
+
+
+class TestAdoptLocalBackup:
+    def test_discovers_then_adopts_a_released_archive(
+        self, client, admin_headers, backup_env, a_backup
+    ):
+        archive = Path(a_backup.path)
+        with backup_env.new_session() as session:
+            receipt = session.exec(
+                select(OwnedStorageObject).where(
+                    OwnedStorageObject.key == str(archive),
+                    OwnedStorageObject.object_kind == "backup",
+                )
+            ).one()
+            session.delete(receipt)
+            session.commit()
+        discovered = client.get("/api/v1/backups/unowned-local", headers=admin_headers)
+        assert discovered.status_code == 200, discovered.text
+        assert archive.name in discovered.text
+        adopted = client.post(
+            "/api/v1/backups/adopt-local",
+            params={"filename": archive.name},
+            headers=admin_headers,
+        )
+        assert adopted.status_code == 200, adopted.text
+        assert adopted.json()["backup_id"] == a_backup.id
+        assert (
+            client.get("/api/v1/backups/unowned-local", headers=admin_headers).json()
+            == []
+        )

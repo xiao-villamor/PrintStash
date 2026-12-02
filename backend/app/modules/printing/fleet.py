@@ -41,6 +41,7 @@ from app.db.models import (
     RoutingStrategy,
     User,
 )
+from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE, ACTIVE_PRINT_STATES
 from app.db.scopes import live
 from app.modules.media.sliced_gcode import selected_plate
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
@@ -66,13 +67,7 @@ class FleetError(Exception):
         self.code = code
 
 
-_ACTIVE_STATES = {
-    PrintJobState.QUEUED,
-    PrintJobState.UPLOADING,
-    PrintJobState.STARTED,
-    PrintJobState.PRINTING,
-    PrintJobState.PAUSED,
-}
+_ACTIVE_STATES = frozenset(ACTIVE_PRINT_STATES)
 _RESOLVABLE_STATES = _ACTIVE_STATES - {PrintJobState.QUEUED}
 _PRINTER_EXECUTING_STATES = {PrinterStatus.PRINTING, PrinterStatus.PAUSED}
 
@@ -815,7 +810,7 @@ def list_queue_page(
     active = list(
         session.exec(
             select(PrintJob)
-            .where(PrintJob.state.in_(_ACTIVE_STATES), live(PrintJob), visibility)
+            .where(ACTIVE_PRINT_STATE_PREDICATE, live(PrintJob), visibility)
             .order_by(
                 case(
                     (PrintJob.priority == JobPriority.RUSH, 0),
@@ -834,8 +829,11 @@ def list_queue_page(
             .where(
                 PrintJob.state.notin_(_ACTIVE_STATES),  # type: ignore[union-attr]
                 live(PrintJob),
-                visibility,
-                live(PrintJob),
+                # Unassigned Jobs are visible only while queued, so the
+                # terminal page can use its printer index without an OR.
+                col(PrintJob.printer_id).in_(visible_printer_ids)
+                if visible_printer_ids is not None
+                else True,
             )
             .order_by(
                 PrintJob.finished_at.desc(),  # type: ignore[union-attr]

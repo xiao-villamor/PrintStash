@@ -201,9 +201,9 @@ class RestoreMarker(SQLModel, table=True):
     )
 
     id: Optional[int] = Field(default=None, primary_key=True)
-    backup_id: str = Field(max_length=255, index=True)
+    backup_id: str = Field(max_length=255)
     operation_nonce: str = Field(
-        default_factory=lambda: secrets.token_hex(32), max_length=64, index=True
+        default_factory=lambda: secrets.token_hex(32), max_length=64
     )
     archive_sha256: str = Field(default="", max_length=64, index=True)
     state: str = Field(default="database_active", max_length=32, index=True)

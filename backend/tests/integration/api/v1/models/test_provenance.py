@@ -1049,6 +1049,15 @@ class TestConditionalProvenance:
 
 
 class TestRelatedProfilesAuthorization:
+    def test_reader_can_view_a_model_without_related_profiles(
+        self, client, auth_headers, model
+    ):
+        response = client.get(
+            f"/api/v1/models/{model.id}/related-profiles", headers=auth_headers
+        )
+        assert response.status_code == 200, response.text
+        assert response.json() == {"items": [], "has_more": False}
+
     def test_requires_authentication(self, client, model):
         assert (
             client.get(f"/api/v1/models/{model.id}/related-profiles").status_code == 401

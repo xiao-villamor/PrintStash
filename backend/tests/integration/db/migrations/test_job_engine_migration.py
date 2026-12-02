@@ -28,7 +28,7 @@ from tests.factories.migration_rows import (
     RELEASED_V0121_REVISION,
     create_released_v0121_postgres_schema,
     create_released_v0121_sqlite_schema,
-    seed_released_v0121_rows,
+    seed_released_job_history,
     seed_schema_row,
 )
 
@@ -74,12 +74,15 @@ class TestRunMigrations:
             "sqlite-0.13",
             "sqlite-before-check",
             pytest.param("postgres-release", marks=pytest.mark.postgres),
+            pytest.param("postgres-0.13", marks=pytest.mark.postgres),
+            pytest.param("postgres-before-check", marks=pytest.mark.postgres),
         ],
     )
     def test_upgrades_legacy_generic_jobs(
         self, tmp_path: Path, starting_point: str
     ) -> None:
-        if starting_point == "postgres-release":
+        engine_name, stage = starting_point.split("-", 1)
+        if engine_name == "postgres":
             from tests.containers import fresh_postgres_database
 
             url = fresh_postgres_database("generic_jobs")
@@ -93,37 +96,12 @@ class TestRunMigrations:
         try:
             with engine.begin() as connection:
                 create_released_schema(connection)
-                seed_released_v0121_rows(connection)
-                for job_id, kind, state in (
-                    ("legacy-completed", "generic", "completed"),
-                    ("legacy-running", "generic", "running"),
-                    ("legacy-url", "url", "completed"),
-                ):
-                    seed_schema_row(
-                        connection,
-                        "background_jobs",
-                        id=job_id,
-                        owner_user_id=1,
-                        kind=kind,
-                        state=state,
-                        status_json='{"model_id":1,"file_id":1}',
-                    )
-                seed_schema_row(
-                    connection,
-                    "inbox_items",
-                    id=1,
-                    owner_user_id=1,
-                    source_kind="BROWSER",
-                    state="COMPLETED",
-                    manifest_json="{}",
-                    requested_tags_json="[]",
-                    background_job_id="legacy-completed",
-                )
+                seed_released_job_history(connection)
             command.stamp(config, RELEASED_V0121_REVISION)
             earlier_revision = {
-                "sqlite-0.13": "e916c791628c",
-                "sqlite-before-check": "ca576b5337d2",
-            }.get(starting_point)
+                "0.13": "e916c791628c",
+                "before-check": "ca576b5337d2",
+            }.get(stage)
             if earlier_revision is not None:
                 command.upgrade(config, earlier_revision)
 

@@ -1,5 +1,7 @@
 # Backend
 
+For a new or changed query shape, follow [database performance and scale tests](database-performance.md).
+
 FastAPI + SQLModel + Alembic under `backend/app/`. Capability owners and allowed
 dependencies are summarized in the architecture map below and enforced by
 `backend/tests/repo/test_forbidden_imports.py`.

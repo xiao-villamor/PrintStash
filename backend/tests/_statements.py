@@ -41,7 +41,13 @@ class StatementLog:
 
         def record(conn, cursor, statement, parameters, context, executemany):
             # executemany binds one row's parameters per execution.
-            row = parameters[0] if executemany and parameters else parameters
+            # Psycopg can pass a flattened named-parameter mapping for a
+            # multi-row INSERT ... RETURNING even when executemany is true.
+            row = (
+                parameters[0]
+                if executemany and isinstance(parameters, (list, tuple)) and parameters
+                else parameters
+            )
             bound = len(row) if isinstance(row, (tuple, list, dict)) else 0
             self.statements.append(Statement(statement, bound))
 
