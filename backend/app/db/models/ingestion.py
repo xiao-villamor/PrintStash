@@ -18,6 +18,7 @@ from sqlmodel import Field
 
 from app.core.time import utcnow
 from app.db.enum_columns import EnumText, enum_check
+from app.db.filesystem_identity import FilesystemIdentity
 
 from .base import SQLModel
 from .types import (
@@ -208,10 +209,10 @@ class StagingLease(SQLModel, table=True):
     size_bytes: int
     sha256: str = Field(max_length=64, index=True)
     device: Optional[int] = Field(
-        default=None, sa_column=Column(BigInteger, nullable=True)
+        default=None, sa_column=Column(FilesystemIdentity, nullable=True)
     )
     inode: Optional[int] = Field(
-        default=None, sa_column=Column(BigInteger, nullable=True)
+        default=None, sa_column=Column(FilesystemIdentity, nullable=True)
     )
     ctime_ns: Optional[int] = Field(
         default=None, sa_column=Column(BigInteger, nullable=True)

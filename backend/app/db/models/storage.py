@@ -22,6 +22,7 @@ from sqlmodel import Field, select
 from app.core.time import utcnow
 from app.db.encrypted import EncryptedText
 from app.db.enum_columns import EnumText, enum_check
+from app.db.filesystem_identity import FilesystemIdentity
 
 from .base import SQLModel
 from .library import LibraryRevision
@@ -107,10 +108,10 @@ class OwnedStorageObject(SQLModel, table=True):
     etag: Optional[str] = Field(default=None, max_length=255)
     version_id: Optional[str] = Field(default=None, max_length=1024)
     device: Optional[int] = Field(
-        default=None, sa_column=Column(BigInteger, nullable=True)
+        default=None, sa_column=Column(FilesystemIdentity, nullable=True)
     )
     inode: Optional[int] = Field(
-        default=None, sa_column=Column(BigInteger, nullable=True)
+        default=None, sa_column=Column(FilesystemIdentity, nullable=True)
     )
     ctime_ns: Optional[int] = Field(
         default=None, sa_column=Column(BigInteger, nullable=True)
@@ -162,10 +163,10 @@ class StorageDeleteIntent(SQLModel, table=True):
     etag: Optional[str] = Field(default=None, max_length=255)
     version_id: Optional[str] = Field(default=None, max_length=1024)
     device: Optional[int] = Field(
-        default=None, sa_column=Column(BigInteger, nullable=True)
+        default=None, sa_column=Column(FilesystemIdentity, nullable=True)
     )
     inode: Optional[int] = Field(
-        default=None, sa_column=Column(BigInteger, nullable=True)
+        default=None, sa_column=Column(FilesystemIdentity, nullable=True)
     )
     ctime_ns: Optional[int] = Field(
         default=None, sa_column=Column(BigInteger, nullable=True)

@@ -18,7 +18,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
+import stat
 from contextlib import contextmanager
+from functools import wraps
 from threading import get_ident
 
 import anyio
@@ -44,6 +47,8 @@ from app.db.models import (
 )
 from app.db.session import get_session_factory, override_session_factory
 from app.modules.ingestion import inbox
+from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_deletion import process_storage_delete_intents
 from app.schemas.inbox import CaptureUploadSlotsCreate
 from tests.fakes.thread_sessions import ThreadBoundSessionFactory
 from tests.integration.api.v1.inbox.conftest import CANONICAL_URL, capture_source
@@ -139,6 +144,37 @@ def slots(client: TestClient, staging):
         return body["item"]["id"], body["slots"]
 
     return run
+
+
+@pytest.fixture
+def unsigned_capture_inode(
+    local_storage, staging, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Simulate high-bit inodes on the test volume for staging and publication."""
+    device = staging.stat().st_dev
+
+    def with_unsigned_inode(read_stat):
+        @wraps(read_stat)
+        def read(*args, **kwargs):
+            info = read_stat(*args, **kwargs)
+            if info.st_dev != device or not stat.S_ISREG(info.st_mode):
+                return info
+            fields = list(info)
+            fields[stat.ST_INO] = info.st_ino | (1 << 63)
+            return os.stat_result(
+                fields,
+                {
+                    "st_atime_ns": info.st_atime_ns,
+                    "st_mtime_ns": info.st_mtime_ns,
+                    "st_ctime_ns": info.st_ctime_ns,
+                },
+            )
+
+        return read
+
+    monkeypatch.setattr(os, "lstat", with_unsigned_inode(os.lstat))
+    monkeypatch.setattr(os, "stat", with_unsigned_inode(os.stat))
+    monkeypatch.setattr(os, "fstat", with_unsigned_inode(os.fstat))
 
 
 class TestCreateCaptureUploadSlots:
@@ -372,6 +408,58 @@ class TestCreateCaptureUploadSlots:
 
 
 class TestPutCaptureUploadSlot:
+    def test_finalizes_a_whole_upload_with_an_unsigned_inode(
+        self, client: TestClient, user_headers, slots, unsigned_capture_inode
+    ) -> None:
+        headers = user_headers("unsigned-inode-whole")
+        item_id, opened = slots(headers)
+        slot_id = opened[0]["id"]
+
+        uploaded = client.put(
+            f"/api/v1/inbox/capture-upload-slots/{slot_id}",
+            headers={**headers, **OCTET},
+            content=BODY,
+        )
+        assert uploaded.status_code == 200, uploaded.text
+        finalized = client.post(
+            f"/api/v1/inbox/{item_id}/capture-upload-finalize", headers=headers
+        )
+
+        assert finalized.status_code == 200, finalized.text
+        assert finalized.json()["state"] == "review"
+
+    def test_removes_a_canceled_upload_with_an_unsigned_inode(
+        self,
+        client: TestClient,
+        db_session,
+        user_headers,
+        slots,
+        unsigned_capture_inode,
+    ) -> None:
+        headers = user_headers("unsigned-inode-cancel")
+        item_id, opened = slots(headers)
+        slot_id = opened[0]["id"]
+        uploaded = client.put(
+            f"/api/v1/inbox/capture-upload-slots/{slot_id}",
+            headers={**headers, **OCTET},
+            content=BODY,
+        )
+        assert uploaded.status_code == 200, uploaded.text
+        slot = db_session.get(CaptureUploadSlot, slot_id)
+        assert slot is not None
+        assert slot.storage_key is not None
+        storage_key = slot.storage_key
+        backend = get_backend()
+        assert backend.read_bytes(storage_key) == BODY
+
+        canceled = client.delete(
+            f"/api/v1/inbox/{item_id}/capture-upload", headers=headers
+        )
+        assert canceled.status_code == 204, canceled.text
+        process_storage_delete_intents()
+
+        assert not backend.exists(storage_key)
+
     def test_accepts_the_bytes_the_slot_was_opened_for(
         self, client: TestClient, user_headers, slots
     ) -> None:
@@ -803,6 +891,26 @@ class TestCaptureUploadParts:
         return client.post(
             f"/api/v1/inbox/capture-upload-slots/{slot_id}/complete", headers=headers
         )
+
+    def test_resumes_an_upload_with_an_unsigned_inode(
+        self, client: TestClient, user_headers, slots, unsigned_capture_inode
+    ) -> None:
+        headers = user_headers("unsigned-inode-parts")
+        item_id, opened = slots(headers, self.DATA)
+        slot_id = opened[0]["id"]
+
+        first = self._part(client, headers, slot_id, 0, self.DATA[:8])
+        assert first.status_code == 200, first.text
+        resumed = self._part(client, headers, slot_id, 8, self.DATA[8:])
+        assert resumed.status_code == 200, resumed.text
+        completed = self._complete(client, headers, slot_id)
+        assert completed.status_code == 200, completed.text
+        finalized = client.post(
+            f"/api/v1/inbox/{item_id}/capture-upload-finalize", headers=headers
+        )
+
+        assert finalized.status_code == 200, finalized.text
+        assert finalized.json()["state"] == "review"
 
     def test_publishes_a_file_sent_in_parts(
         self, client: TestClient, user_headers, slots
