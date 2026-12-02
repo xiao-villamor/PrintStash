@@ -21,6 +21,7 @@ interface StoreBrowser {
     fixture: Fixture,
   ): Promise<{ remove(): Promise<void> }>;
   execute<T>(script: () => T): Promise<T>;
+  reloadSession(): Promise<string>;
   url(url: string): Promise<void>;
   waitUntil(condition: () => Promise<boolean>, options?: { timeout: number }): Promise<void>;
 }
@@ -29,6 +30,9 @@ declare const browser: StoreBrowser;
 declare function before(callback: () => Promise<void>): void;
 declare function after(callback: () => Promise<void>): void;
 declare const chrome: {
+  storage: {
+    local: { get(key: string): Promise<{ deviceCredential?: string }> };
+  };
   tabs: object;
   permissions: {
     contains(query: { origins?: string[] }): Promise<boolean>;
@@ -163,14 +167,16 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
   let popup: string;
   let headers: { Authorization: string };
   let release: string;
+  let directory: string;
   let usedPairingCode: string;
   let proxy: Awaited<ReturnType<typeof captureUploadProxy>>;
 
   before(async () => {
     const base = process.env.PRINTSTASH_EXTENSION_CAPTURE_BASE_URL;
-    const directory = process.env.PRINTSTASH_EXTENSION_DIST;
+    const extensionDirectory = process.env.PRINTSTASH_EXTENSION_DIST;
     const version = process.env.PRINTSTASH_EXTENSION_CAPTURE_VERSION;
-    assert.ok(base && directory && version, "Run this spec with pnpm test:store-capture");
+    assert.ok(base && extensionDirectory && version, "Run this spec with pnpm test:store-capture");
+    directory = extensionDirectory;
     proxy = await captureUploadProxy(base);
     vault = proxy.url;
     release = version;
@@ -286,6 +292,33 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
     );
     return saved;
   }
+
+  it("retains the pairing credential after restarting Chrome", async () => {
+    const credentialFingerprint = () =>
+      browser.execute(async () => {
+        const { deviceCredential } = await chrome.storage.local.get("deviceCredential");
+        if (!deviceCredential) return null;
+        const digest = await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(deviceCredential),
+        );
+        return Array.from(new Uint8Array(digest)).join(",");
+      });
+    const beforeRestart = await credentialFingerprint();
+    assert.ok(beforeRestart);
+
+    await browser.reloadSession();
+    const extensionId = await installChromeExtension(browser, directory);
+    assert.equal(`chrome-extension://${extensionId}/popup.html`, popup);
+    await browser.url(popup);
+    await browser.waitUntil(
+      async () => (await browser.$("#connection-title").getText()) === "Connected",
+    );
+    assert.ok(
+      (await credentialFingerprint()) === beforeRestart,
+      "Chrome lost the original pairing credential",
+    );
+  });
 
   it("keeps the existing connection after rejecting a used pairing code", async () => {
     await browser.$("#edit-connection").click();
