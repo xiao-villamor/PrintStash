@@ -78,7 +78,13 @@ function makerWorldFixture({ sourceId, challenge, selectedSize = 16 }: MakerWorl
                 sourceItemId: sourceId,
                 source: { title },
                 files: [
-                  { id: "first", filename: "café—第一.3mf", fileType: "other", sizeBytes: 16 },
+                  {
+                    id: "first",
+                    filename: "café—第一.3mf",
+                    fileType: "other",
+                    sizeBytes: 16,
+                    profile: { id: "first", name: ">14h print", origin: "provider" },
+                  },
                   {
                     id: "selected",
                     filename: "selected.3mf",

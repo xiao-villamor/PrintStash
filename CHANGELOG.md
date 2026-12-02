@@ -5,6 +5,7 @@
 ### Fixed
 
 - Fix browser-extension uploads returning a server error on filesystems that use unsigned 64-bit inode numbers.
+- Keep MakerWorld packages selectable when a print profile name contains a greater-than sign.
 
 ### Performance
 

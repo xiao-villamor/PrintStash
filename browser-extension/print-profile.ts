@@ -35,7 +35,7 @@ export function validateCaptureProfile(value: unknown, expectedId: string): Capt
     throw new Error("Invalid profile identity.");
   function text(key: string, limit = 512): string {
     const item = raw[key];
-    if (typeof item !== "string" || !item.trim() || item.length > limit || /[\p{Cc}<>]/u.test(item))
+    if (typeof item !== "string" || !item.trim() || item.length > limit || /[\p{Cc}<]/u.test(item))
       throw new Error("Invalid profile text.");
     return item;
   }
