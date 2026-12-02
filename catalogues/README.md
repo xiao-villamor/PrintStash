@@ -207,7 +207,7 @@ that folder, so a submission is a copy and, on each release, a version bump.
 4. **When the shots change:** refresh `screenshots/` from the repository's own
    `screenshots/` (the package ships `1.png`, `2.png` and `3.png`, copied from
    `01-vault-overview.png`, `03-gcode-viewer.png` and `02-model-detail.png`), and
-   re-render `icon.png` from [`icon.svg`](../icon.svg) at 256×256.
+   render `icon.png` at 256×256 from the release's [dark app icon](../frontend/public/icon-dark.svg).
 5. Validate with the store's own validator before opening the PR:
    `npm install && node .github/scripts/validate-servapps.js PrintStash`. It renders
    the template with whiskers, the engine Cosmos installs with, checks the schema,
@@ -240,8 +240,9 @@ app.
 
 - **Repository:** `xiao-villamor/printstash-runtipi` (to be created), with
   `apps/printstash/` at the root: `config.json`, `docker-compose.yml`,
-  `metadata/description.md` and `metadata/logo.jpg` exported from
-  [`icon.svg`](../icon.svg). Structure it following
+  `metadata/description.md` and the square `metadata/logo.jpg` from this
+  source package. Export the JPEG from the release's [dark app icon](../frontend/public/icon-dark.svg).
+  Structure it following
   <https://runtipi.io/docs/guides/create-your-own-app-store>.
 - **Every release:** copy `catalogues/runtipi/printstash/` into `apps/printstash/`,
   increment `tipi_version` (Runtipi offers the update when it changes), and set
