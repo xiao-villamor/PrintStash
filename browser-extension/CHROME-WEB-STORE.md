@@ -8,7 +8,8 @@ La interfaz y los textos de la ficha están en inglés.
 
 En GitHub, abre **Actions → CI**, elige una ejecución y descarga
 `printstash-browser-extension-<version>-chrome.zip` desde **Artifacts**.
-El job **Browser extension** instala el ZIP en Chrome y prueba la captura de
+El job **Browser extension** instala el ZIP en Chrome y prueba el emparejamiento,
+las pestañas no compatibles, la carga manual desde Printables y la captura de
 MakerWorld con instalaciones limpias de PrintStash v0.15.1 y v0.16.0. Si ambas
 pruebas pasan, publica durante 30 días el mismo ZIP para subir a Chrome Web
 Store. Para generarlo a demanda, usa **Run workflow** sobre `main`.
@@ -26,7 +27,7 @@ El comando comprueba formato, lint, tipos, las pruebas de comportamiento y los
 builds de Chrome, Firefox y Edge. Después genera el ZIP de Chrome y comprueba
 su contenido real: manifiesto en la raíz, permisos, páginas, dependencias e iconos.
 `test:store-capture` requiere Docker, Chrome, una versión de ChromeDriver
-compatible, curl, jq y unzip. La prueba simula las respuestas de MakerWorld
+compatible, curl, jq y unzip. La prueba simula las respuestas de los sitios externos
 y usa servidores PrintStash reales para el emparejamiento, la transferencia y
 la comprobación del registro guardado en Pending Imports.
 

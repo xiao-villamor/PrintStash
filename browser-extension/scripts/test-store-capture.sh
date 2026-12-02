@@ -64,7 +64,7 @@ for release in 0.15.1 0.16.0; do
   done
   PRINTSTASH_EXTENSION_CAPTURE_BASE_URL="$vault" \
     PRINTSTASH_EXTENSION_CAPTURE_VERSION="$release" \
-    pnpm test:e2e --logLevel warn --spec tests/store/makerworld-capture.e2e.ts
+    pnpm test:e2e --logLevel warn --spec tests/store/capture.e2e.ts
   docker rm -fv "$container" >/dev/null
   container=""
 done

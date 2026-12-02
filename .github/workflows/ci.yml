@@ -265,7 +265,7 @@ jobs:
           pnpm test:store
           version="$(node -p "require('./package.json').version")"
           echo "path=.output/printstash-browser-extension-$version-chrome.zip" >> "$GITHUB_OUTPUT"
-      - name: Verify packaged MakerWorld capture against released servers
+      - name: Verify packaged capture against released servers
         env:
           STORE_ZIP: ${{ steps.chrome-package.outputs.path }}
         run: pnpm test:store-capture "$STORE_ZIP"

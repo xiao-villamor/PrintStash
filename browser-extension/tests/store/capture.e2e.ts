@@ -1,4 +1,4 @@
-/** Exercise the submitted ZIP with a real server. Only the MakerWorld side is a fixture. */
+/** Exercise the submitted ZIP with a real server and controlled marketplace responses. */
 import assert from "node:assert/strict";
 
 import { installChromeExtension } from "../e2e/_chrome_extension";
@@ -16,9 +16,9 @@ interface StoreBrowser {
   webExtensionInstall(parameters: {
     extensionData: { type: "path"; path: string };
   }): Promise<{ extension: string }>;
-  addInitScript(
-    script: (fixture: MakerWorldFixture) => void,
-    fixture: MakerWorldFixture,
+  addInitScript<Fixture>(
+    script: (fixture: Fixture) => void,
+    fixture: Fixture,
   ): Promise<{ remove(): Promise<void> }>;
   execute<T>(script: () => T): Promise<T>;
   url(url: string): Promise<void>;
@@ -30,7 +30,10 @@ declare function before(callback: () => Promise<void>): void;
 declare function after(callback: () => Promise<void>): void;
 declare const chrome: {
   tabs: object;
-  permissions: { contains(query: { origins?: string[] }): Promise<boolean> };
+  permissions: {
+    contains(query: { origins?: string[] }): Promise<boolean>;
+    request(query: { origins?: string[] }): Promise<boolean>;
+  };
   scripting: object;
 };
 
@@ -118,6 +121,33 @@ function makerWorldFixture({ sourceId, challenge, selectedSize = 16 }: MakerWorl
   };
 }
 
+function denyPrintablesPermission(_fixture: null) {
+  if (location.protocol !== "chrome-extension:" || location.pathname !== "/popup.html") return;
+  Object.assign(chrome.tabs, {
+    query: async () => [
+      {
+        id: 42,
+        title: "Printables manual attachment",
+        url: "https://www.printables.com/model/2345-manual-attachment",
+      },
+    ],
+  });
+  const contains = chrome.permissions.contains.bind(chrome.permissions);
+  const request = chrome.permissions.request.bind(chrome.permissions);
+  const asksForMetadata = ({ origins }: { origins?: string[] }) =>
+    origins?.includes("https://api.printables.com/*") === true;
+  Object.assign(chrome.permissions, {
+    contains: (query: { origins?: string[] }) =>
+      asksForMetadata(query)
+        ? Promise.resolve(false)
+        : query.origins?.includes("https://*.printables.com/*")
+          ? Promise.resolve(true)
+          : contains(query),
+    request: (query: { origins?: string[] }) =>
+      asksForMetadata(query) ? Promise.resolve(false) : request(query),
+  });
+}
+
 interface PendingImport {
   id: number;
   state: string;
@@ -133,6 +163,7 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
   let popup: string;
   let headers: { Authorization: string };
   let release: string;
+  let usedPairingCode: string;
   let proxy: Awaited<ReturnType<typeof captureUploadProxy>>;
 
   before(async () => {
@@ -145,6 +176,7 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
     release = version;
     const prepared = await prepareCaptureServer(vault);
     headers = prepared.headers;
+    usedPairingCode = prepared.pairing.code;
     const extensionId = await installChromeExtension(browser, directory);
     popup = `chrome-extension://${extensionId}/popup.html`;
     await browser.url(popup);
@@ -167,8 +199,12 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
 
   after(async () => proxy?.close());
 
-  async function onMakerWorld(fixture: MakerWorldFixture, test: () => Promise<void>) {
-    const preload = await browser.addInitScript(makerWorldFixture, fixture);
+  async function withFixture<Fixture>(
+    script: (fixture: Fixture) => void,
+    fixture: Fixture,
+    test: () => Promise<void>,
+  ) {
+    const preload = await browser.addInitScript(script, fixture);
     try {
       await test();
     } finally {
@@ -176,7 +212,7 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
     }
   }
 
-  async function reviewPackages(fileNames: string[]) {
+  async function openCapture() {
     await browser.url(popup);
     await browser.waitUntil(
       () =>
@@ -186,6 +222,10 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
         }),
       { timeout: 10_000 },
     );
+  }
+
+  async function reviewPackages(fileNames: string[]) {
+    await openCapture();
     await browser.$("#capture").click();
     for (const filename of ["café—第一.3mf", "selected.3mf"]) {
       const option = browser.$(`#candidate-list label:has([title="${filename}"]) input`);
@@ -204,7 +244,7 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
     );
   }
 
-  async function assertReview(sourceId: string, names: string[], selectedSize = 16) {
+  async function persistedReview() {
     try {
       await browser.waitUntil(
         async () => (await browser.$("#status-title-text").getText()) === "Sent to Pending Imports",
@@ -212,7 +252,7 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
       );
     } catch (error) {
       const status = await browser.$("#status").getText();
-      throw new Error(`MakerWorld transfer did not reach Pending Imports. Popup: ${status}`, {
+      throw new Error(`Transfer did not reach Pending Imports. Popup: ${status}`, {
         cause: error,
       });
     }
@@ -228,6 +268,11 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
       "Pending Import link readback",
     );
     assert.equal(saved.state, "review");
+    return saved;
+  }
+
+  async function assertReview(sourceId: string, names: string[], selectedSize = 16) {
+    const saved = await persistedReview();
     assert.equal(saved.manifest.source.provider, "makerworld");
     assert.equal(saved.manifest.source.source_item_id, sourceId);
     assert.deepEqual(
@@ -242,8 +287,78 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
     return saved;
   }
 
+  it("keeps the existing connection after rejecting a used pairing code", async () => {
+    await browser.$("#edit-connection").click();
+    await browser.$("#pairing-code").setValue(usedPairingCode);
+    if (await browser.$("#marketplace-access").isSelected())
+      await browser.$("#marketplace-access-row label").click();
+    await browser.$("#connect").click();
+    await browser.waitUntil(() =>
+      browser.execute(
+        () => document.querySelector("#pairing-code")?.getAttribute("aria-invalid") === "true",
+      ),
+    );
+    await browser.$("#cancel-edit").click();
+    await browser.url(popup);
+    await browser.waitUntil(
+      async () => (await browser.$("#connection-title").getText()) === "Connected",
+    );
+    const devices = await readJson<unknown[]>(
+      await fetch(`${vault}/api/v1/browser-pairings`, { headers }),
+      "paired device list",
+    );
+    assert.equal(devices.length, 1);
+  });
+
+  it("hides the capture action on an unsupported tab", async () => {
+    // With no marketplace fixture installed, Chrome reports the extension tab itself.
+    await browser.url(popup);
+    await browser.waitUntil(() =>
+      browser.execute(
+        () => document.querySelector("#unsupported-page")?.checkVisibility() === true,
+      ),
+    );
+    assert.equal(
+      await browser.execute(() => document.querySelector("#capture")?.checkVisibility()),
+      false,
+    );
+  });
+
+  it("uploads a manual Printables attachment after optional permission is denied", async () => {
+    await withFixture(denyPrintablesPermission, null, async () => {
+      await openCapture();
+      await browser.$("#capture").click();
+      await browser.waitUntil(() =>
+        browser.execute(
+          () => document.querySelector("#manual-file-panel")?.checkVisibility() === true,
+        ),
+      );
+      const size = await browser.execute(() => {
+        const input = document.querySelector<HTMLInputElement>("#manual-file");
+        if (!input) throw new Error("Missing file picker");
+        const data = new DataTransfer();
+        const file = new File(["solid manual\nendsolid manual\n"], "manual.stl", {
+          type: "model/stl",
+        });
+        data.items.add(file);
+        input.files = data.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        return file.size;
+      });
+      assert.equal(await browser.$("#manual-file-name").getText(), "manual.stl");
+      await browser.$("#capture").click();
+      const saved = await persistedReview();
+      assert.equal(saved.manifest.source.provider, "printables");
+      assert.equal(saved.manifest.source.source_item_id, "2345");
+      assert.deepEqual(
+        saved.manifest.files.map(({ name, size }) => ({ name, size })),
+        [{ name: "manual.stl", size }],
+      );
+    });
+  });
+
   it("persists only the selected MakerWorld package in Pending Imports", async () => {
-    await onMakerWorld({ sourceId: "1234" }, async () => {
+    await withFixture(makerWorldFixture, { sourceId: "1234" }, async () => {
       await reviewPackages(["selected.3mf"]);
       await browser.$("#capture").click();
       await assertReview("1234", ["selected.3mf"]);
@@ -251,7 +366,7 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
   });
 
   it("offers a manual attachment after a MakerWorld verification challenge", async () => {
-    await onMakerWorld({ sourceId: "1235", challenge: true }, async () => {
+    await withFixture(makerWorldFixture, { sourceId: "1235", challenge: true }, async () => {
       await reviewPackages(["selected.3mf"]);
       await browser.$("#capture").click();
       await browser.waitUntil(async () =>
@@ -270,7 +385,7 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
 
   it("recovers from a server error on the second file without duplicating the import", async () => {
     const names = ["café—第一.3mf", "selected.3mf"];
-    await onMakerWorld({ sourceId: "1236" }, async () => {
+    await withFixture(makerWorldFixture, { sourceId: "1236" }, async () => {
       await reviewPackages(names);
       proxy.failUpload(2);
       await browser.$("#capture").click();
@@ -301,7 +416,7 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
   it("transfers a package one byte above the multipart boundary", async () => {
     const partSize = 8 * 1024 * 1024;
     const selectedSize = partSize + 1;
-    await onMakerWorld({ sourceId: "1238", selectedSize }, async () => {
+    await withFixture(makerWorldFixture, { sourceId: "1238", selectedSize }, async () => {
       await reviewPackages(["selected.3mf"]);
       const uploadStart = proxy.uploads.length;
       await browser.$("#capture").click();
@@ -325,7 +440,7 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
   });
 
   it("requires reconnecting if the paired device is revoked during review", async () => {
-    await onMakerWorld({ sourceId: "1237" }, async () => {
+    await withFixture(makerWorldFixture, { sourceId: "1237" }, async () => {
       await reviewPackages(["selected.3mf"]);
       const devices = await readJson<{ id: number }[]>(
         await fetch(`${vault}/api/v1/browser-pairings`, { headers }),

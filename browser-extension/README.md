@@ -15,15 +15,16 @@ with its manifest at the root. Chrome and Edge exclude Firefox-specific metadata
 
 Open **Actions → CI**, select a run, and download
 `printstash-browser-extension-<version>-chrome.zip` from **Artifacts**.
-The **Browser extension** job installs that ZIP in Chrome and tests MakerWorld
-capture against clean Docker installs of PrintStash v0.15.1 and v0.16.0.
+The **Browser extension** job installs that ZIP in Chrome and tests pairing,
+unsupported tabs, Printables manual attachment, and MakerWorld transfers against
+clean Docker installs of PrintStash v0.15.1 and v0.16.0.
 It publishes the ZIP for 30 days after both server runs pass. Use **Run workflow**
 on `main` to generate a fresh package on demand.
 
 Run `pnpm test:store-capture` after packaging to repeat the Chrome checks locally.
 It requires Docker, Chrome, a matching ChromeDriver, curl, jq and unzip.
 Set `PRINTSTASH_EXTENSION_BROWSER_BINARY` and `PRINTSTASH_EXTENSION_CHROMEDRIVER`
-if the browser and driver are outside your PATH. The test uses MakerWorld
+if the browser and driver are outside your PATH. The test uses marketplace
 fixtures and real PrintStash pairing, transfer and Pending Imports storage.
 
 The [publishing guide](CHROME-WEB-STORE.md) includes listing copy, permission
