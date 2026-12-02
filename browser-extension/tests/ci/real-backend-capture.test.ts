@@ -6,15 +6,7 @@ import { claimBrowserPairing } from "../../core.ts";
 import { captureSequentialFiles } from "../../sequential-capture.ts";
 import { captureDestinations } from "../../capture-preferences.ts";
 import { captureRichFiles } from "../../capture-transport.ts";
-
-interface SetupResponse {
-  access_token: string;
-}
-
-interface PairingResponse {
-  code: string;
-  expires_at: string;
-}
+import { prepareCaptureServer, readJson } from "../support/capture-server.ts";
 
 interface CaptureResult {
   id: number;
@@ -38,55 +30,11 @@ function requiredEnvironment(name: string): string {
   return value;
 }
 
-async function readJson<T>(response: Response, action: string): Promise<T> {
-  if (!response.ok) {
-    throw new Error(`${action} failed with HTTP ${response.status}: ${await response.text()}`);
-  }
-  return response.json();
-}
-
 describe("production extension capture against a real backend", () => {
   it("enforces the paired-device capture lifecycle", async () => {
     const vault = requiredEnvironment("PRINTSTASH_EXTENSION_CAPTURE_BASE_URL").replace(/\/$/, "");
-    const preparation = await fetch(`${vault}/api/v1/setup/session`, {
-      method: "POST",
-      headers: { Origin: vault },
-    });
-    const cookie = preparation.headers.get("set-cookie")?.split(";")[0] ?? "";
-    const { csrf } = await readJson<{ csrf: string }>(preparation, "browser preparation");
-    const suffix = randomBytes(8).toString("hex");
-    const username = `ci-owner-${suffix}`;
-    const password = `PrintStash-ci-${randomBytes(16).toString("hex")}`;
-
-    const setup = await readJson<SetupResponse>(
-      await fetch(`${vault}/api/v1/setup`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Origin: vault,
-          Cookie: cookie,
-          "X-PrintStash-Setup-CSRF": csrf,
-        },
-        body: JSON.stringify({
-          username,
-          password,
-          storage_backend: "local",
-        }),
-      }),
-      "first-run setup",
-    );
-    expect(setup.access_token).toBeTruthy();
-
-    const pairing = await readJson<PairingResponse>(
-      await fetch(`${vault}/api/v1/browser-pairings`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${setup.access_token}`,
-          Accept: "application/json",
-        },
-      }),
-      "pairing code creation",
-    );
+    const { accessToken, pairing, suffix } = await prepareCaptureServer(vault);
+    expect(accessToken).toBeTruthy();
     expect(pairing.code).toHaveLength(32);
     expect(pairing.expires_at).toBeTruthy();
 
@@ -147,7 +95,7 @@ describe("production extension capture against a real backend", () => {
       await fetch(`${vault}/api/v1/collections`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${setup.access_token}`,
+          Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ name: `Capture collection ${suffix}` }),
@@ -203,7 +151,7 @@ describe("production extension capture against a real backend", () => {
       requested_tags: string[];
     }>(
       await fetch(`${vault}/api/v1/inbox/${incremental.id}`, {
-        headers: { Authorization: `Bearer ${setup.access_token}` },
+        headers: { Authorization: `Bearer ${accessToken}` },
       }),
       "suggestions readback",
     );
@@ -280,7 +228,7 @@ describe("production extension capture against a real backend", () => {
 
     const devices = await readJson<Array<{ id: number; name: string }>>(
       await fetch(`${vault}/api/v1/browser-pairings`, {
-        headers: { Authorization: `Bearer ${setup.access_token}` },
+        headers: { Authorization: `Bearer ${accessToken}` },
       }),
       "paired-device readback",
     );
@@ -288,7 +236,7 @@ describe("production extension capture against a real backend", () => {
 
     const inbox = await readJson<Array<{ id: number; state: string }>>(
       await fetch(`${vault}/api/v1/inbox?include_completed=true`, {
-        headers: { Authorization: `Bearer ${setup.access_token}` },
+        headers: { Authorization: `Bearer ${accessToken}` },
       }),
       "Pending Import readback",
     );
@@ -298,7 +246,7 @@ describe("production extension capture against a real backend", () => {
     if (!device) throw new Error("Paired browser missing from its owner's device list");
     const revoked = await fetch(`${vault}/api/v1/browser-pairings/${device.id}`, {
       method: "DELETE",
-      headers: { Authorization: `Bearer ${setup.access_token}` },
+      headers: { Authorization: `Bearer ${accessToken}` },
     });
     expect(revoked.status).toBe(204);
     await expect(captureRichFiles(captureRequest)).rejects.toMatchObject({
@@ -307,7 +255,7 @@ describe("production extension capture against a real backend", () => {
     });
     const afterRevocation = await readJson<Array<{ id: number; state: string }>>(
       await fetch(`${vault}/api/v1/inbox?include_completed=true`, {
-        headers: { Authorization: `Bearer ${setup.access_token}` },
+        headers: { Authorization: `Bearer ${accessToken}` },
       }),
       "Pending Import readback after revoked capture",
     );

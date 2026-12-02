@@ -236,8 +236,8 @@ jobs:
           if-no-files-found: ignore
 
   browser-extension:
-    name: Browser extension quick
-    runs-on: ubuntu-latest
+    name: Browser extension
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
       run:
@@ -259,7 +259,24 @@ jobs:
       - name: Build browser variants and run unit tests
         run: pnpm test
       - name: Verify Chrome Web Store package
-        run: pnpm zip:chrome && pnpm test:store
+        id: chrome-package
+        run: |
+          pnpm zip:chrome
+          pnpm test:store
+          version="$(node -p "require('./package.json').version")"
+          echo "path=.output/printstash-browser-extension-$version-chrome.zip" >> "$GITHUB_OUTPUT"
+      - name: Verify packaged MakerWorld capture against released servers
+        env:
+          STORE_ZIP: ${{ steps.chrome-package.outputs.path }}
+        run: pnpm test:store-capture "$STORE_ZIP"
+      - name: Upload verified Chrome Web Store ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          path: browser-extension/${{ steps.chrome-package.outputs.path }}
+          archive: false
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
 
   gate:
     name: PR gate
