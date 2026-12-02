@@ -602,8 +602,8 @@ jobs:
       - name: Install extension dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build Chrome extension and package it for real-browser tests
-        run: pnpm zip:chrome
+      - name: Build Chrome extension for real-browser tests
+        run: pnpm build:chrome
 
       - name: Install backend runtime for capture boundary
         uses: astral-sh/setup-uv@v8.1.0
@@ -713,17 +713,6 @@ jobs:
         with:
           name: browser-extension-chromedriver-log
           path: ${{ runner.temp }}/printstash-chromedriver.log
-
-      - name: Upload Chrome Web Store ZIP
-        uses: actions/upload-artifact@v7
-        with:
-          path: browser-extension/.output/printstash-browser-extension-*-chrome.zip
-          # Upload the tested ZIP itself so it can go straight to the store.
-          archive: false
-          # WXT builds into .output; only the ZIP above is included.
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 30
 
   library-startup:
     name: Production library startup (${{ matrix.distribution }})

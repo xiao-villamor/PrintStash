@@ -13,12 +13,19 @@ extension and generate `.output/printstash-browser-extension-0.14.1-chrome.zip`
 (the filename follows `package.json`). The ZIP contains the production extension
 with its manifest at the root. Chrome and Edge exclude Firefox-specific metadata.
 
-GitHub Actions also generates the ZIP on pull requests, pushes to `main`, release
-CI, nightly runs and manual runs. Open **Actions → CI**, select the run, then
-download `printstash-browser-extension-<version>-chrome.zip` from **Artifacts**.
-The **Browser extension** job publishes it only after its checks pass. This is
-the extension ZIP itself, ready to upload to Chrome Web Store, and is retained
-for 30 days. Use **Run workflow** on `main` to generate a fresh package on demand.
+Open **Actions → CI**, select a run, and download
+`printstash-browser-extension-<version>-chrome.zip` from **Artifacts**.
+The **Browser extension** job installs that ZIP in Chrome and tests pairing
+across a browser restart, unsupported tabs, Printables manual attachment, and
+MakerWorld transfers against clean Docker installs of PrintStash v0.15.1 and v0.16.0.
+It publishes the ZIP for 30 days after both server runs pass. Use **Run workflow**
+on `main` to generate a fresh package on demand.
+
+Run `pnpm test:store-capture` after packaging to repeat the Chrome checks locally.
+It requires Docker, Chrome, a matching ChromeDriver, curl, jq and unzip.
+Set `PRINTSTASH_EXTENSION_BROWSER_BINARY` and `PRINTSTASH_EXTENSION_CHROMEDRIVER`
+if the browser and driver are outside your PATH. The test uses marketplace
+fixtures and real PrintStash pairing, transfer and Pending Imports storage.
 
 The [publishing guide](CHROME-WEB-STORE.md) includes listing copy, permission
 justifications, privacy disclosures and reviewer instructions. **Help & privacy**

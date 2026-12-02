@@ -91,6 +91,30 @@ class TestBrowserRunners:
 
 
 class TestQuickGate:
+    def test_publishes_only_the_zip_that_passed_packaged_capture(self) -> None:
+        steps = _workflow("ci.yml")["jobs"]["browser-extension"]["steps"]
+        build = next(step for step in steps if step.get("id") == "chrome-package")
+        verify = next(
+            step for step in steps if "pnpm test:store-capture" in step.get("run", "")
+        )
+        upload = next(
+            step
+            for step in steps
+            if step.get("name") == "Upload verified Chrome Web Store ZIP"
+        )
+
+        assert steps.index(build) < steps.index(verify) < steps.index(upload)
+        assert verify["env"]["STORE_ZIP"] == "${{ steps.chrome-package.outputs.path }}"
+        assert verify["run"] == 'pnpm test:store-capture "$STORE_ZIP"'
+        assert (
+            upload["with"]["path"]
+            == "browser-extension/${{ steps.chrome-package.outputs.path }}"
+        )
+        assert upload["with"]["archive"] is False
+        assert not verify.get("if")
+        assert not verify.get("continue-on-error")
+        assert not upload.get("if")
+
     def test_qualifies_viewer_pilot_in_browser_gate(self) -> None:
         job = _workflow("ci.yml")["jobs"]["browser-smoke"]
         step = next(
