@@ -473,7 +473,12 @@ class TestRuntimeImageBackup(unittest.TestCase):
         )
         backend.provision_root()
         # Same server key, enrolled for the address used inside the final image.
-        key_fields = host_key.split()
+        # Some ssh-keyscan versions print SSH banners before the actual keys.
+        key_fields = next(
+            line.split()
+            for line in host_key.splitlines()
+            if line.startswith(f"[{host}]:{port} ")
+        )
         image_host_key = (
             f"[host.docker.internal]:{port} {key_fields[1]} {key_fields[2]}"
         )
