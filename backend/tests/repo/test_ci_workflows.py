@@ -1137,6 +1137,18 @@ class TestPublicationGuards:
 
 
 class TestImageGraph:
+    def test_builds_release_images_from_the_checked_out_context(self) -> None:
+        steps = _workflow("container-publish.yml")["jobs"]["build"]["steps"]
+        checkout = next(
+            step
+            for step in steps
+            if step.get("uses", "").startswith("actions/checkout@")
+        )
+        bake = next(step for step in steps if step.get("id") == "bake")
+
+        assert steps.index(checkout) < steps.index(bake)
+        assert bake["with"].get("source") == "."
+
     def test_builds_four_targets_on_each_native_architecture(self) -> None:
         workflow = _workflow("container-publish.yml")
         rows = workflow["jobs"]["build"]["strategy"]["matrix"]["include"]

@@ -47,10 +47,12 @@ jobs:
         run: echo "owner=${OWNER,,}" >> "$GITHUB_OUTPUT"
       # One BuildKit solve per native architecture. The unified target consumes
       # the API and frontend targets from this same graph, not another build.
+      # Use the checkout so BuildKit applies each target's .dockerignore.
       - name: Build four platform images by digest
         id: bake
         uses: docker/bake-action@v7
         with:
+          source: .
           files: docker-bake.hcl
           targets: publish
           set: |
