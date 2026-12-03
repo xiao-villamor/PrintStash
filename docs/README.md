@@ -35,4 +35,21 @@ Use **View jobs** on a revision to see the individual records. Use **Status**
 in the job list to inspect a particular outcome. This report is available to
 superusers and covers live records.
 
+### Monthly export from a source checkout
+
+With direct database access, run from `backend/`:
+
+```sh
+uv sync --extra analytics
+uv run --extra analytics python -m scripts.monthly_print_statistics
+```
+
+The command reads the configured vault and writes JSON to standard output.
+It groups terminal jobs by UTC calendar month and registered printer, with a
+separate unassigned group. It includes external jobs and uses the creation
+time when the finish time is missing. Filament and cost sum the saved effective
+grams and saved costs of completed jobs. Coverage counts distinguish known
+values, including zero, from missing ones. The export only includes live records.
+It uses an in-memory DuckDB snapshot and requires operator-level database access.
+
 For development, see [CONTRIBUTING.md](../CONTRIBUTING.md).

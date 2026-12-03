@@ -5,6 +5,7 @@
 ### Added
 
 - Statistics now lets administrators inspect outcomes by printer and G-code revision, see frozen filament costs and their coverage, and open the jobs behind the totals.
+- An optional DuckDB command exports monthly print outcomes, filament usage, and recorded cost by printer.
 
 ### Fixed
 

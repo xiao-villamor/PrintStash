@@ -35,6 +35,7 @@ def history(db_session):
     )
     profile = FilamentProfile(name="PLA", material_type="PLA", cost_per_kg=20)
     db_session.add(profile)
+    assert previous.id is not None
     db_session.add(Metadata(file_id=previous.id, material_type="PLA"))
     db_session.commit()
 
@@ -82,133 +83,145 @@ def report(client, auth_headers, history):
     return response.json()
 
 
-def test_reports_terminal_jobs_by_recorded_revision(history, report):
-    assert report["totals"] == {
-        "completed": 3,
-        "failed": 2,
-        "cancelled": 1,
-        "known_cost": 2,
-        "total_cost": 2,
-    }
-    previous, current, unknown = report["revisions"]
-    assert previous["revision"]["file_id"] == history["previous"].id
-    assert previous["revision"]["filename"] == history["previous"].original_filename
-    assert previous["revision"]["version"] == 1
-    assert previous["completed"] == 3
-    assert current["revision"]["file_id"] == history["current"].id
-    assert (current["failed"], current["cancelled"]) == (1, 1)
-    assert current["total_cost"] is None
-    assert unknown["revision"] is None
-    assert unknown["failed"] == 1
+class TestPrinterPrintHistory:
+    def test_reports_terminal_jobs_by_recorded_revision(self, history, report):
+        assert report["totals"] == {
+            "completed": 3,
+            "failed": 2,
+            "cancelled": 1,
+            "known_cost": 2,
+            "total_cost": 2,
+        }
+        previous, current, unknown = report["revisions"]
+        assert previous["revision"]["file_id"] == history["previous"].id
+        assert previous["revision"]["filename"] == history["previous"].original_filename
+        assert previous["revision"]["version"] == 1
+        assert previous["completed"] == 3
+        assert current["revision"]["file_id"] == history["current"].id
+        assert (current["failed"], current["cancelled"]) == (1, 1)
+        assert current["total_cost"] is None
+        assert unknown["revision"] is None
+        assert unknown["failed"] == 1
 
-
-def test_reconciles_evidence_across_pages(client, auth_headers, history, report):
-    params = {
-        "period": "7d",
-        "end_at": report["end_at"],
-        "state": "completed",
-        "revision": history["previous"].id,
-        "limit": 2,
-    }
-    url = history["path"] + "/jobs"
-    first = client.get(url, params=params, headers=auth_headers).json()
-    second = client.get(url, params=dict(params, offset=2), headers=auth_headers).json()
-    assert first["has_more"] is True
-    assert second["has_more"] is False
-    jobs = first["items"] + second["items"]
-    assert [row["id"] for row in jobs] == [
-        history["unknown_cost"].id,
-        history["reprint"].id,
-        history["first"].id,
-    ]
-    assert len(jobs) == report["totals"]["completed"]
-    assert [row["cost"] for row in jobs] == [None, 0, 2]
-
-
-def test_keeps_frozen_cost_after_tariff_change(
-    client, auth_headers, db_session, history, report
-):
-    history["profile"].cost_per_kg = 30
-    db_session.add(history["profile"])
-    db_session.commit()
-
-    params = {"period": "7d", "end_at": report["end_at"]}
-    aggregate = client.get(history["path"], params=params, headers=auth_headers).json()
-    evidence = client.get(
-        history["path"] + "/jobs",
-        params=dict(params, state="completed"),
-        headers=auth_headers,
-    ).json()
-    assert aggregate == report
-    assert {row["id"]: row["cost"] for row in evidence["items"]} == {
-        history["first"].id: 2,
-        history["reprint"].id: 0,
-        history["unknown_cost"].id: None,
-    }
-
-
-def test_lists_only_unattributed_jobs_for_unknown_revision(
-    client, auth_headers, history, report
-):
-    response = client.get(
-        history["path"] + "/jobs",
-        params={
+    def test_reconciles_evidence_across_pages(
+        self, client, auth_headers, history, report
+    ):
+        params = {
             "period": "7d",
             "end_at": report["end_at"],
-            "revision": "unknown",
-            "state": "failed",
-        },
-        headers=auth_headers,
-    )
-    assert response.status_code == 200, response.text
-    [job] = response.json()["items"]
-    assert job["id"] == history["external"].id
-    assert job["revision"] is None
+            "state": "completed",
+            "revision": history["previous"].id,
+            "limit": 2,
+        }
+        url = history["path"] + "/jobs"
+        first = client.get(url, params=params, headers=auth_headers).json()
+        second = client.get(
+            url, params=dict(params, offset=2), headers=auth_headers
+        ).json()
+        assert first["has_more"] is True
+        assert second["has_more"] is False
+        jobs = first["items"] + second["items"]
+        assert [row["id"] for row in jobs] == [
+            history["unknown_cost"].id,
+            history["reprint"].id,
+            history["first"].id,
+        ]
+        assert len(jobs) == report["totals"]["completed"]
+        assert [row["cost"] for row in jobs] == [None, 0, 2]
 
+    def test_keeps_frozen_cost_after_tariff_change(
+        self, client, auth_headers, db_session, history, report
+    ):
+        history["profile"].cost_per_kg = 30
+        db_session.add(history["profile"])
+        db_session.commit()
 
-def test_paginates_revision_groups(client, auth_headers, history, report):
-    response = client.get(
-        history["path"],
-        params={"period": "7d", "end_at": report["end_at"], "limit": 1, "offset": 1},
-        headers=auth_headers,
-    )
-    assert response.json()["revisions"] == [report["revisions"][1]]
-    assert response.json()["has_more"] is True
+        params = {"period": "7d", "end_at": report["end_at"]}
+        aggregate = client.get(
+            history["path"], params=params, headers=auth_headers
+        ).json()
+        evidence = client.get(
+            history["path"] + "/jobs",
+            params=dict(params, state="completed"),
+            headers=auth_headers,
+        ).json()
+        assert aggregate == report
+        assert {row["id"]: row["cost"] for row in evidence["items"]} == {
+            history["first"].id: 2,
+            history["reprint"].id: 0,
+            history["unknown_cost"].id: None,
+        }
 
+    def test_lists_only_unattributed_jobs_for_unknown_revision(
+        self, client, auth_headers, history, report
+    ):
+        response = client.get(
+            history["path"] + "/jobs",
+            params={
+                "period": "7d",
+                "end_at": report["end_at"],
+                "revision": "unknown",
+                "state": "failed",
+            },
+            headers=auth_headers,
+        )
+        assert response.status_code == 200, response.text
+        [job] = response.json()["items"]
+        assert job["id"] == history["external"].id
+        assert job["revision"] is None
 
-@pytest.mark.parametrize("record", ["previous", "model", "collection", "printer"])
-def test_respects_trash_scope(client, auth_headers, db_session, history, record):
-    history[record].deleted_at = utcnow()
-    db_session.add(history[record])
-    db_session.commit()
-    report = client.get(history["path"], headers=auth_headers).json()
-    assert all(
-        row["revision"] is None or row["revision"]["file_id"] != history["previous"].id
-        for row in report["revisions"]
-    )
-    evidence = client.get(
-        history["path"] + "/jobs",
-        params={"end_at": report["end_at"], "revision": history["previous"].id},
-        headers=auth_headers,
-    )
-    assert evidence.json()["items"] == []
+    def test_paginates_revision_groups(self, client, auth_headers, history, report):
+        response = client.get(
+            history["path"],
+            params={
+                "period": "7d",
+                "end_at": report["end_at"],
+                "limit": 1,
+                "offset": 1,
+            },
+            headers=auth_headers,
+        )
+        assert response.json()["revisions"] == [report["revisions"][1]]
+        assert response.json()["has_more"] is True
 
+    @pytest.mark.parametrize("record", ["previous", "model", "collection", "printer"])
+    def test_respects_trash_scope(
+        self, client, auth_headers, db_session, history, record
+    ):
+        history[record].deleted_at = utcnow()
+        db_session.add(history[record])
+        db_session.commit()
+        report = client.get(history["path"], headers=auth_headers).json()
+        assert all(
+            row["revision"] is None
+            or row["revision"]["file_id"] != history["previous"].id
+            for row in report["revisions"]
+        )
+        evidence = client.get(
+            history["path"] + "/jobs",
+            params={"end_at": report["end_at"], "revision": history["previous"].id},
+            headers=auth_headers,
+        )
+        assert evidence.json()["items"] == []
 
-@pytest.mark.parametrize("suffix", ["", "/jobs"])
-def test_requires_superuser(client, user_headers, suffix):
-    url = f"{PATH}/1{suffix}?end_at={utcnow().isoformat().replace('+00:00', 'Z')}"
-    assert client.get(url).status_code == 401
-    assert client.get(url, headers=user_headers("history-member")).status_code == 403
+    @pytest.mark.parametrize("suffix", ["", "/jobs"])
+    def test_requires_superuser(self, client, user_headers, suffix):
+        url = f"{PATH}/1{suffix}?end_at={utcnow().isoformat().replace('+00:00', 'Z')}"
+        assert client.get(url).status_code == 401
+        assert (
+            client.get(url, headers=user_headers("history-member")).status_code == 403
+        )
 
-
-def test_preserves_historic_statistics_on_the_same_jobs(client, auth_headers, history):
-    response = client.get(
-        "/api/v1/models/stats/prints",
-        params={"period": "7d"},
-        headers=auth_headers,
-    )
-    assert response.status_code == 200
-    body = response.json()
-    assert body["total_prints"] == 4
-    assert body["total_cost"] == 8  # 2 on the selected printer, 6 on the other one.
-    assert body["data_coverage"]["known_cost"] == 3
+    def test_preserves_historic_statistics_on_the_same_jobs(
+        self, client, auth_headers, history
+    ):
+        response = client.get(
+            "/api/v1/models/stats/prints",
+            params={"period": "7d"},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["total_prints"] == 4
+        assert body["total_cost"] == 8  # 2 on the selected printer, 6 on the other one.
+        assert body["data_coverage"]["known_cost"] == 3

@@ -57,6 +57,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+analytics = ["duckdb>=1.4,<2"]
 async-db = [
     "aiosqlite>=0.22,<1",
 ]
@@ -80,6 +81,7 @@ storage-opendal = [
     "opendal==0.47.12",
 ]
 dev = [
+    "duckdb>=1.4,<2",
     # Builds tiny licensed ONNX contract fixtures; never downloads model weights.
     "onnx>=1.22,<2",
     # Shipped as the `async-db` extra for operators; installed for every
