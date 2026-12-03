@@ -85,6 +85,8 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session
+from app.modules.analytics.jobs import nudge_projection
+from app.modules.analytics.reads import revision_receipt
 from app.modules.identity import rbac
 from app.modules.ingestion import library_transfer, staging_leases
 from app.modules.ingestion.ingestion import add_gcode_revision_to_model
@@ -1512,6 +1514,7 @@ def get_artifact_outcomes(
 def create_manual_print_job(
     model_id: int,
     payload: ManualPrintJobCreate,
+    response: Response,
     current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> ModelPrintJobRead:
@@ -1560,7 +1563,13 @@ def create_manual_print_job(
             session, job
         )
     session.add(job)
+    session.flush()
+    assert job.id is not None
+    receipt = revision_receipt(session, job.id)
     session.commit()
+    if receipt is not None:
+        response.headers["X-PrintStash-Analytics-Revision"] = receipt
+    nudge_projection()
     session.refresh(job)
 
     revision_numbers = _gcode_revision_numbers(session, model_id)

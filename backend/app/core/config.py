@@ -222,6 +222,9 @@ class Settings(BaseSettings):
     # that has new work, so the interval only bounds how long a lost nudge waits.
     process_role: ProcessRole = ProcessRole.ALL
     api_runs_jobs: bool = True
+    analytics_url: SecretStr = SecretStr("")
+    analytics_telemetry_enabled: bool = False
+    analytics_telemetry_retention_days: int = Field(default=90, ge=1, le=3650)
     executor_id: str | None = Field(default=None, min_length=1, max_length=128)
     shared_storage: bool = False
     # DBOS polls each lane. This is dispatch latency, separate from the

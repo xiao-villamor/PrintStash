@@ -225,7 +225,7 @@ jobs:
             paths: tests/integration/bootstrap tests/integration/core tests/integration/db/test_*.py tests/integration/db/models tests/integration/db/derived_objects tests/integration/main tests/integration/postgres tests/integration/runtime tests/integration/scripts
           - suite: integration-domains-a
             lane: full-ordinary
-            paths: tests/integration/modules/administration tests/integration/modules/backups tests/integration/modules/derivatives tests/integration/modules/identity tests/integration/modules/inference tests/integration/modules/ingestion tests/integration/modules/library tests/integration/modules/media
+            paths: tests/integration/modules/administration tests/integration/modules/analytics tests/integration/modules/backups tests/integration/modules/derivatives tests/integration/modules/identity tests/integration/modules/inference tests/integration/modules/ingestion tests/integration/modules/library tests/integration/modules/media
           - suite: integration-domains-b
             lane: full-ordinary
             paths: tests/integration/modules/notifications tests/integration/modules/printing tests/integration/modules/search tests/integration/modules/similarity tests/integration/modules/sources tests/integration/modules/storage tests/integration/modules/work
@@ -272,6 +272,10 @@ jobs:
             lane: full-resources
             paths: tests
             markers: native_host and not postgres and not s3 and not remote_storage and not bgcode
+          - suite: services-clickhouse
+            lane: full-resources
+            paths: tests
+            markers: clickhouse and not postgres and not s3 and not remote_storage and not bgcode and not native_host
     defaults:
       run:
         working-directory: backend

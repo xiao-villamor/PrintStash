@@ -207,6 +207,14 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
                         archive_path, staging_dir
                     )
                 )
+                from app.modules.analytics.telemetry_archive import (
+                    ARTIFACT,
+                    require_ledger_destination,
+                    restore_ledger,
+                )
+
+                ledger_path = staging_dir / ARTIFACT
+                require_ledger_destination(ledger_path)
                 # Detect replacement/in-place mutation while the archive was
                 # being staged, before any live blob or database mutation.
                 _downloads_module._require_backup_archive_owned(meta)
@@ -453,6 +461,9 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
                             journal_state = replace(journal_state, database_active=True)
                     else:
                         db_swapped = True
+                    # This is idempotent on a forward retry after the database
+                    # swap. The restore fence still holds all analytics Jobs.
+                    restore_ledger(ledger_path)
                     _restore_journal_module._append_restore_journal(
                         journal_path,
                         {

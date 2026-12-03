@@ -60,7 +60,7 @@ def _read_manifest_from_stream(body: Any) -> _contracts_module.BackupMeta | None
                 return None
             try:
                 parsed = json.loads(stream.read().decode("utf-8"))
-            except (ValueError, UnicodeDecodeError):
+            except ValueError, UnicodeDecodeError:
                 return None
             if not isinstance(parsed, dict):
                 return None
@@ -117,7 +117,7 @@ def _restore_key_map(tar: tarfile.TarFile) -> dict[str, str]:
         return {}
     try:
         manifest = json.loads(f.read().decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         return {}
     result: dict[str, str] = {}
     for entry in manifest.get("files", []):
@@ -248,3 +248,46 @@ def _validate_restore_key(key: str) -> None:
         get_backend().validate_restore_key(key)
     except Exception as exc:
         raise RuntimeError("backup_restore_key_outside_storage") from exc
+
+
+def _telemetry_member(tar: tarfile.TarFile, manifest: dict):
+    """Validate declaration, membership and length of the optional ledger."""
+    from app.modules.analytics.telemetry_archive import ARTIFACT
+
+    members = [member for member in tar.getmembers() if member.name == ARTIFACT]
+    if "analytics_telemetry" not in manifest:
+        if members:
+            raise RuntimeError("backup_telemetry_invalid")
+        return None
+    metadata = manifest["analytics_telemetry"]
+    if (
+        not isinstance(metadata, dict)
+        or type(metadata.get("size")) is not int
+        or type(metadata.get("rows")) is not int
+        or metadata["size"] < 0
+        or metadata["rows"] < 0
+        or not isinstance(metadata.get("sha256"), str)
+        or len(metadata["sha256"]) != 64
+        or any(character not in "0123456789abcdef" for character in metadata["sha256"])
+        or len(members) != 1
+        or not members[0].isfile()
+        or members[0].size != metadata["size"]
+    ):
+        raise RuntimeError("backup_telemetry_invalid")
+    return members[0], metadata
+
+
+def _verify_telemetry_member(tar: tarfile.TarFile, manifest: dict) -> None:
+    declared = _telemetry_member(tar, manifest)
+    if declared is None:
+        return
+    member, metadata = declared
+    stream = tar.extractfile(member)
+    if stream is None:
+        raise RuntimeError("backup_telemetry_invalid")
+    digest = hashlib.sha256()
+    with stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    if digest.hexdigest() != metadata["sha256"]:
+        raise RuntimeError("backup_telemetry_invalid")

@@ -454,6 +454,7 @@ class TestDeepSuite:
             "services-remote-storage",
             "services-bgcode",
             "services-native",
+            "services-clickhouse",
         }
         assert all(
             row["paths"] == "tests" for row in resources if row["markers"] != "postgres"
@@ -652,13 +653,13 @@ class TestDeepSuite:
             pytest.param(
                 "full-ordinary",
                 ["-n", "auto", "--dist", "worksteal"],
-                "not coverage_gate and not scale and not postgres and not s3 and not remote_storage and not bgcode and not native_host",
+                "not coverage_gate and not scale and not postgres and not s3 and not remote_storage and not bgcode and not native_host and not clickhouse",
                 id="ordinary",
             ),
             pytest.param(
                 "full-resources",
                 [],
-                "(postgres or s3 or remote_storage or bgcode or native_host) and not coverage_gate and not scale",
+                "(postgres or s3 or remote_storage or bgcode or native_host or clickhouse) and not coverage_gate and not scale",
                 id="resources",
             ),
         ],

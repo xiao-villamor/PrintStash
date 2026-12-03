@@ -41,6 +41,40 @@ async def _upload_and_wait(api, headers, *, model_name: str) -> dict:
 
 class TestBackupRestore:
     @pytest.mark.asyncio
+    async def test_restores_backed_up_telemetry_samples(
+        self, api, tmp_path, monkeypatch
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from pydantic import SecretStr
+
+        from app.modules.analytics.duckdb_projection import connect
+        from app.modules.analytics.telemetry import append_duckdb, from_snapshot
+
+        headers = await _setup_and_login(api, tmp_path)
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        path = tmp_path / "analytics.duckdb"
+        at = datetime(2026, 1, 1, tzinfo=UTC)
+        append_duckdb(path, [from_snapshot(1, at, None, None)], 90)
+        created = await create_backup(api, headers)
+        append_duckdb(
+            path, [from_snapshot(2, at + timedelta(seconds=5), None, None)], 90
+        )
+
+        restored = await api.post(
+            f"/api/v1/backups/{created['backup_id']}/restore", headers=headers
+        )
+
+        assert restored.status_code == 200, restored.text
+        with connect(path) as analytics:
+            assert analytics.sql(
+                "SELECT printer_id FROM printer_telemetry"
+            ).fetchall() == [(1,)]
+
+    @pytest.mark.asyncio
     async def test_manual_backup_exposes_worker_phases_through_the_jobs_api(
         self, api, tmp_path
     ):

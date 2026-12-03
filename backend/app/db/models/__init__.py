@@ -1,6 +1,7 @@
 """Register every domain table and expose the shared SQLModel metadata."""
 
 # Versioned database contracts also install on the direct create_all path.
+from app.db import analytics_capture as _analytics_capture  # noqa: F401, E402
 from app.db import (
     browser_edit_contracts_v1 as _browser_edit_contracts_v1,  # noqa: F401, E402
 )
@@ -50,6 +51,11 @@ from .administration import VaultAuditPolicy as VaultAuditPolicy
 from .administration import (
     VaultAuditRun as VaultAuditRun,
 )
+from .analytics import AnalyticsChange as AnalyticsChange
+from .analytics import AnalyticsFactKind as AnalyticsFactKind
+from .analytics import AnalyticsProjectionState as AnalyticsProjectionState
+from .analytics import AnalyticsTelemetryStart as AnalyticsTelemetryStart
+from .analytics import PrintTelemetrySummary as PrintTelemetrySummary
 from .artifact_uploads import ArtifactUploadPart as ArtifactUploadPart
 from .artifact_uploads import ArtifactUploadSession as ArtifactUploadSession
 from .backups import (

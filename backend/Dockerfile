@@ -74,11 +74,11 @@ COPY --chmod=0644 packages/printstash-core/pyproject.toml ./packages/printstash-
 
 FROM base AS dependencies-common
 # The heavy transitive dependencies depend on lockfiles, not application source.
-RUN uv sync --frozen --no-dev --no-editable --no-install-workspace
+RUN uv sync --frozen --no-dev --no-editable --extra analytics --extra analytics-clickhouse --no-install-workspace
 
 FROM dependencies-common AS dependencies-lite
 COPY --chmod=0644 packages/printstash-core/src ./packages/printstash-core/src
-RUN uv sync --frozen --no-dev --no-editable \
+RUN uv sync --frozen --no-dev --no-editable --extra analytics --extra analytics-clickhouse \
  && uv cache clean \
  && rm -rf "$UV_CACHE_DIR"
 
@@ -95,9 +95,9 @@ COPY --from=opendal-builder /wheels /tmp/opendal-wheels
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-client libvulkan1 mesa-vulkan-drivers libegl1 libgl1 libgl1-mesa-dri libglx-mesa0 \
  && rm -rf /var/lib/apt/lists/* \
- && uv sync --frozen --no-dev --no-editable --extra full --extra gpu --no-install-workspace
+ && uv sync --frozen --no-dev --no-editable --extra analytics --extra analytics-clickhouse --extra full --extra gpu --no-install-workspace
 COPY --chmod=0644 packages/printstash-core/src ./packages/printstash-core/src
-RUN uv sync --frozen --no-dev --no-editable --extra full --extra gpu \
+RUN uv sync --frozen --no-dev --no-editable --extra analytics --extra analytics-clickhouse --extra full --extra gpu \
  && uv pip install --reinstall "/tmp/opendal-wheels/opendal-${OPENDAL_PYTHON_VERSION}-"*.whl \
  && .venv/bin/python -c 'import opendal, asyncssh, wgpu, onnxruntime, OCP.BRep, OCP.STEPControl' \
  && rm -rf /tmp/opendal-wheels \

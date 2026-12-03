@@ -1,0 +1,63 @@
+"""Source contract for terminal print jobs and the first monthly report."""
+
+from dataclasses import dataclass
+from datetime import date
+
+from sqlalchemy import func, select
+from sqlmodel import col
+
+from app.db.models import Collection, File, Model, Printer, PrintJob, PrintJobState
+from app.db.scopes import live
+
+_TERMINAL_STATES = (
+    PrintJobState.COMPLETED,
+    PrintJobState.FAILED,
+    PrintJobState.CANCELLED,
+)
+
+
+@dataclass(frozen=True)
+class MonthlyPrinterTotals:
+    month: date
+    printer_id: int | None
+    printer_name: str | None
+    completed: int
+    failed: int
+    cancelled: int
+    filament_g: float | None
+    total_cost: float | None
+    known_filament: int
+    known_cost: int
+
+
+def live_terminal_prints():
+    """Read the fields shared by the snapshot and incremental report."""
+    return (
+        select(
+            col(PrintJob.id),
+            col(PrintJob.printer_id),
+            col(Printer.name).label("printer_name"),
+            func.coalesce(col(PrintJob.finished_at), col(PrintJob.created_at)).label(
+                "occurred_at"
+            ),
+            col(PrintJob.state),
+            col(PrintJob.filament_g_effective).label("filament_g"),
+            col(PrintJob.cost),
+        )
+        .select_from(PrintJob)
+        .join(File, col(File.id) == PrintJob.file_id)
+        .join(
+            Model,
+            (col(Model.id) == PrintJob.model_id) & (col(Model.id) == File.model_id),
+        )
+        .outerjoin(Collection, col(Collection.id) == Model.collection_id)
+        .outerjoin(Printer, col(Printer.id) == PrintJob.printer_id)
+        .where(
+            live(PrintJob),
+            live(File),
+            live(Model),
+            live(Collection),
+            live(Printer),
+            col(PrintJob.state).in_(_TERMINAL_STATES),
+        )
+    )

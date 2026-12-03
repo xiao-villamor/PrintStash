@@ -93,8 +93,8 @@ parallel=(-n auto --dist worksteal)
 # A scale job runs one benchmark at a time. Four Deep CI matrix jobs provide
 # parallelism across runners; sharing one runner across seeded 100k-Model
 # databases exhausted the 30-minute job cap without a test result.
-resource_expression="postgres or s3 or remote_storage or bgcode or native_host"
-non_resource_expression="not postgres and not s3 and not remote_storage and not bgcode and not native_host"
+resource_expression="postgres or s3 or remote_storage or bgcode or native_host or clickhouse"
+non_resource_expression="not postgres and not s3 and not remote_storage and not bgcode and not native_host and not clickhouse"
 # Timed at the supported library size; only its own lane selects it.
 not_scale="not scale"
 

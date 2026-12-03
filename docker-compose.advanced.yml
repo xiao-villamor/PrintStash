@@ -10,6 +10,7 @@
 # Optional extras (all internal-only, never published to the host):
 #   --profile postgres   PostgreSQL instead of SQLite (also set VAULT_DB_URL below)
 #   --profile s3         SeaweedFS as a local S3-compatible store
+#   --profile clickhouse  ClickHouse for analytics with split workers
 #   --profile workers    Background-work containers beside the API; needs
 #                        PostgreSQL, VAULT_PROCESS_ROLE=api and
 #                        VAULT_SHARED_STORAGE=true (docs/deployment.md#background-work-and-workers)
@@ -199,6 +200,10 @@ services:
       VAULT_PROCESS_ROLE: ${VAULT_PROCESS_ROLE:-all}
       VAULT_API_RUNS_JOBS: ${VAULT_API_RUNS_JOBS:-true}
       VAULT_SHARED_STORAGE: ${VAULT_SHARED_STORAGE:-false}
+      # Analytics uses a local DuckDB file in the unified process, or an internal ClickHouse server.
+      VAULT_ANALYTICS_URL: ${VAULT_ANALYTICS_URL:-}
+      VAULT_ANALYTICS_TELEMETRY_ENABLED: ${VAULT_ANALYTICS_TELEMETRY_ENABLED:-false}
+      VAULT_ANALYTICS_TELEMETRY_RETENTION_DAYS: ${VAULT_ANALYTICS_TELEMETRY_RETENTION_DAYS:-90}
       # Native mesh slots across processes sharing the local data root (unset:
       # one per two usable CPUs, 1 to 4; fractional quotas round up). Memory
       # admission can hold back large models. Settings → Background work
@@ -304,6 +309,27 @@ services:
       retries: 5
       start_period: 10s
 
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8@sha256:0152dd511befe6a2c2ef53e930726179669b08116da78500b37c51c96ff5ee77
+    restart: unless-stopped
+    logging: *default-logging
+    profiles:
+      - clickhouse
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-printstash}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-printstash}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+    volumes:
+      - printstash_clickhouse:/var/lib/clickhouse
+    networks:
+      - printstash_net
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
   seaweedfs:
     image: chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d
     container_name: ${SEAWEEDFS_CONTAINER_NAME:-printstash-seaweedfs}
@@ -334,4 +360,5 @@ networks:
 volumes:
   printstash:
   printstash_postgres:
+  printstash_clickhouse:
   printstash_seaweedfs:

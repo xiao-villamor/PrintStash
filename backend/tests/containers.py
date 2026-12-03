@@ -186,6 +186,38 @@ def require_docker(resource: str) -> None | NoReturn:
     )
 
 
+def clickhouse_connection() -> str:
+    """A dedicated test database on the session's real ClickHouse Server."""
+    from testcontainers.core.container import DockerContainer
+    from testcontainers.core.wait_strategies import HttpWaitStrategy
+
+    def start() -> str:
+        container = _start_container(
+            lambda: (
+                DockerContainer(
+                    "clickhouse/clickhouse-server:25.8"
+                    "@sha256:0152dd511befe6a2c2ef53e930726179669b08116da78500b37c51c96ff5ee77"
+                )
+                .with_env("CLICKHOUSE_DB", "printstash")
+                .with_env("CLICKHOUSE_USER", "printstash")
+                .with_env("CLICKHOUSE_PASSWORD", "clickhouse-test-password")
+                .with_exposed_ports(8123)
+                .waiting_for(
+                    HttpWaitStrategy(8123, "/ping").with_startup_timeout(
+                        STARTUP_TIMEOUT_S
+                    )
+                )
+            )
+        )
+        _started.append(container)
+        return (
+            f"clickhouse://printstash:clickhouse-test-password@{container.get_container_host_ip()}:"
+            f"{container.get_exposed_port(8123)}/printstash"
+        )
+
+    return _resolve("clickhouse", "ClickHouse Server", start)
+
+
 def _start_postgres() -> str:
     from testcontainers.community.postgres import PostgresContainer
 

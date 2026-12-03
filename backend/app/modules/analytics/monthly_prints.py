@@ -1,71 +1,26 @@
 """Build the monthly print report from a live source snapshot in DuckDB."""
 
 import json
-from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 
 import duckdb
-from sqlalchemy import func, select
-from sqlmodel import Session, col
+from sqlmodel import Session
 
-from app.db.models import Collection, File, Model, Printer, PrintJob, PrintJobState
-from app.db.scopes import live
+from app.modules.analytics.print_facts import MonthlyPrinterTotals, live_terminal_prints
 
 _BATCH_SIZE = 4096
-_TERMINAL_STATES = (
-    PrintJobState.COMPLETED,
-    PrintJobState.FAILED,
-    PrintJobState.CANCELLED,
-)
-
-
-@dataclass(frozen=True)
-class MonthlyPrinterTotals:
-    month: date
-    printer_id: int | None
-    printer_name: str | None
-    completed: int
-    failed: int
-    cancelled: int
-    filament_g: float | None
-    total_cost: float | None
-    known_filament: int
-    known_cost: int
+DUCKDB_SETTINGS: dict[str, str | bool | int | float | list[str]] = {
+    "enable_external_access": "false",
+    "autoinstall_known_extensions": "false",
+    "autoload_known_extensions": "false",
+    "lock_configuration": "true",
+}
 
 
 def monthly_printer_totals(session: Session) -> list[MonthlyPrinterTotals]:
     """Report one UTC month per printer for an operator with direct DB access."""
-    source = (
-        select(
-            col(PrintJob.id),
-            col(PrintJob.printer_id),
-            col(Printer.name).label("printer_name"),
-            func.coalesce(col(PrintJob.finished_at), col(PrintJob.created_at)).label(
-                "occurred_at"
-            ),
-            col(PrintJob.state),
-            col(PrintJob.filament_g_effective).label("filament_g"),
-            col(PrintJob.cost),
-        )
-        .select_from(PrintJob)
-        .join(File, col(File.id) == PrintJob.file_id)
-        .join(
-            Model,
-            (col(Model.id) == PrintJob.model_id) & (col(Model.id) == File.model_id),
-        )
-        .outerjoin(Collection, col(Collection.id) == Model.collection_id)
-        .outerjoin(Printer, col(Printer.id) == PrintJob.printer_id)
-        .where(
-            live(PrintJob),
-            live(File),
-            live(Model),
-            live(Collection),
-            live(Printer),
-            col(PrintJob.state).in_(_TERMINAL_STATES),
-        )
-        .execution_options(yield_per=_BATCH_SIZE)
-    )
-    with duckdb.connect(config={"enable_external_access": "false"}) as analytics:
+    source = live_terminal_prints().execution_options(yield_per=_BATCH_SIZE)
+    with duckdb.connect(config=DUCKDB_SETTINGS) as analytics:
         analytics.execute("""
             CREATE TABLE print_job (
                 id BIGINT PRIMARY KEY,
@@ -100,19 +55,34 @@ def monthly_printer_totals(session: Session) -> list[MonthlyPrinterTotals]:
                     [payload],
                 )
 
-        totals = analytics.execute("""
-            SELECT date_trunc('month', occurred_at)::DATE AS month,
-                   printer_id,
-                   printer_name,
-                   count(*) FILTER (WHERE state = 'completed'),
-                   count(*) FILTER (WHERE state = 'failed'),
-                   count(*) FILTER (WHERE state = 'cancelled'),
-                   round_even(fsum(filament_g) FILTER (WHERE state = 'completed'), 2),
-                   round_even(fsum(cost) FILTER (WHERE state = 'completed'), 4),
-                   count(filament_g) FILTER (WHERE state = 'completed'),
-                   count(cost) FILTER (WHERE state = 'completed')
-            FROM print_job
-            GROUP BY month, printer_id, printer_name
-            ORDER BY month, printer_id NULLS LAST
-        """).fetchall()
-    return [MonthlyPrinterTotals(*row) for row in totals]
+        return read_monthly_printer_totals(analytics)
+
+
+def read_monthly_printer_totals(
+    analytics: duckdb.DuckDBPyConnection,
+    *,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[MonthlyPrinterTotals]:
+    query = """
+        SELECT date_trunc('month', occurred_at)::DATE AS month,
+               printer_id,
+               printer_name,
+               count(*) FILTER (WHERE state = 'completed'),
+               count(*) FILTER (WHERE state = 'failed'),
+               count(*) FILTER (WHERE state = 'cancelled'),
+               round_even(fsum(filament_g) FILTER (WHERE state = 'completed'), 2),
+               round_even(fsum(cost) FILTER (WHERE state = 'completed'), 4),
+               count(filament_g) FILTER (WHERE state = 'completed'),
+               count(cost) FILTER (WHERE state = 'completed')
+        FROM print_job
+        WHERE state IS NOT NULL
+        GROUP BY month, printer_id, printer_name
+        ORDER BY month, printer_id NULLS LAST
+    """
+    totals = (
+        analytics.execute(query)
+        if limit is None
+        else analytics.execute(query + " LIMIT ? OFFSET ?", [limit, offset])
+    )
+    return [MonthlyPrinterTotals(*row) for row in totals.fetchall()]

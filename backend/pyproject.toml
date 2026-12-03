@@ -58,6 +58,7 @@ dependencies = [
 
 [project.optional-dependencies]
 analytics = ["duckdb>=1.4,<2"]
+analytics-clickhouse = ["clickhouse-connect>=0.10,<2"]
 async-db = [
     "aiosqlite>=0.22,<1",
 ]
@@ -81,6 +82,7 @@ storage-opendal = [
     "opendal==0.47.12",
 ]
 dev = [
+    "clickhouse-connect>=0.10,<2",
     "duckdb>=1.4,<2",
     # Builds tiny licensed ONNX contract fixtures; never downloads model weights.
     "onnx>=1.22,<2",
@@ -153,6 +155,7 @@ markers = [
     "native_host: real native contention measured with exclusive suite host access (serial resource phase)",
     "bgcode: builds and runs the official converter through Docker",
     "postgres: runs against a real PostgreSQL container (tests/containers.py)",
+    "clickhouse: runs against a real ClickHouse Server container (tests/containers.py)",
     "remote_storage: runs against real Nextcloud and OpenSSH containers (tests/containers.py)",
     "s3: runs against a real SeaweedFS container (tests/containers.py)",
     "slow: large real fixtures or long simulations; excluded from the fast lane",

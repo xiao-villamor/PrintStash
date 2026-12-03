@@ -1,0 +1,50 @@
+"""Operational visibility into the print projection's committed progress."""
+
+from sqlalchemy import func, select
+from sqlmodel import Session, col
+
+from app.core.config import settings
+from app.core.time import ensure_utc
+from app.db.models import AnalyticsChange, AnalyticsFactKind, Job, JobKind, JobState
+from app.modules.analytics.configuration import configured_analytics
+from app.modules.analytics.generation import needs_rebuild
+
+
+def projection_health(session: Session) -> dict[str, object]:
+    config = configured_analytics()
+    if config is None:
+        reason = (
+            "dependency_unavailable"
+            if settings.analytics_url.get_secret_value()
+            else "disabled"
+        )
+        return {"ok": True, "available": False, "reason": reason}
+    pending = session.execute(
+        select(func.count())
+        .select_from(AnalyticsChange)
+        .where(
+            col(AnalyticsChange.fact_kind) == AnalyticsFactKind.PRINT_JOB,
+            col(AnalyticsChange.applied_revision) < col(AnalyticsChange.revision),
+        )
+    ).scalar_one()
+    if needs_rebuild(session, config):
+        return {
+            "ok": True,
+            "available": False,
+            "reason": "rebuilding",
+            "pending_changes": pending,
+        }
+    completed_at = session.execute(
+        select(func.max(col(Job.finished_at))).where(
+            col(Job.kind) == JobKind.ANALYTICS_PROJECT,
+            col(Job.state) == JobState.COMPLETED,
+        )
+    ).scalar_one()
+    return {
+        "ok": True,
+        "available": True,
+        "pending_changes": pending,
+        "last_projection_at": ensure_utc(completed_at).isoformat()
+        if completed_at is not None
+        else None,
+    }

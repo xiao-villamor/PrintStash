@@ -12,10 +12,17 @@ from sqlmodel import Session, SQLModel
 
 from alembic import command
 from app.db.migrate import _alembic_config
+from app.db.models import File, PrintJobState
 from app.db.url import normalize_database_url
 from app.modules.administration.database_transfer import DatabaseTransferError, transfer
 from tests.containers import postgres_url
-from tests.factories import build_file, build_model, build_multipart_model, build_tag
+from tests.factories import (
+    build_file,
+    build_model,
+    build_multipart_model,
+    build_print_job,
+    build_tag,
+)
 from tests.factories.migration_rows import seed_schema_row
 
 pytestmark = pytest.mark.postgres
@@ -95,6 +102,52 @@ def databases(tmp_path):
 
 
 class TestDatabaseTransfer:
+    def test_preserves_analytic_revisions_in_portable_copies(self, databases, tmp_path):
+        from app.modules.administration.database_transfer import snapshot_postgres
+
+        source, target, _blob, _model_id, file_id = databases
+        with Session(source) as session:
+            job = build_print_job(session, session.get_one(File, file_id))
+            job.state = PrintJobState.COMPLETED
+            session.commit()
+        snapshot = create_engine(f"sqlite:///{tmp_path / 'snapshot.sqlite'}")
+
+        result = transfer(source, target, dry_run=False)
+        portable = snapshot_postgres(target, snapshot)
+
+        source_proof = next(
+            table for table in result.tables if table.name == "analytics_changes"
+        )
+        portable_proof = next(
+            table for table in portable.tables if table.name == "analytics_changes"
+        )
+        assert source_proof.rows == 1
+        assert source_proof == portable_proof
+        snapshot.dispose()
+
+    def test_postgres_capture_rolls_back_and_coalesces_commits(self, databases):
+        from app.modules.analytics.outbox import pending_print_jobs
+
+        source, target, _blob, _model_id, file_id = databases
+        transfer(source, target, dry_run=False)
+        with Session(target) as session:
+            job = build_print_job(session, session.get_one(File, file_id))
+            params = {"job_id": job.id}
+            session.execute(
+                text("UPDATE print_jobs SET cost = 5 WHERE id = :job_id"), params
+            )
+            session.rollback()
+            [initial] = pending_print_jobs(session)
+            assert initial.revision == 1
+
+            session.execute(
+                text("UPDATE print_jobs SET cost = 7 WHERE id = :job_id"), params
+            )
+            session.commit()
+            [updated] = pending_print_jobs(session)
+            assert updated.subject_id == initial.subject_id
+            assert updated.revision == 2
+
     def test_refuses_unknown_tables_in_a_transfer_destination(self, databases):
         source, target, *_ = databases
         with target.begin() as connection:

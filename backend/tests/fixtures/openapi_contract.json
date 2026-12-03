@@ -91,6 +91,16 @@
         "title": "ActiveJobResolution",
         "type": "object"
       },
+      "AnalyticsUnavailableReason": {
+        "enum": [
+          "disabled",
+          "rebuilding",
+          "dependency_unavailable",
+          "engine_unavailable"
+        ],
+        "title": "AnalyticsUnavailableReason",
+        "type": "string"
+      },
       "ApiKeyAccess": {
         "enum": [
           "account",
@@ -9663,6 +9673,9 @@
         "description": "Every Job Definition, named ``<owner>.<verb>`` after the owning module.\n\nA Job's ``kind`` is one of these and nothing else: the catalog refuses a\ndefinition whose name is not listed here, and the API publishes the list,\nso a client can switch over it exhaustively. Adding a definition adds its\nmember here, in the owner's block.",
         "enum": [
           "administration.audit",
+          "analytics.project",
+          "analytics.telemetry",
+          "analytics.telemetry_summary",
           "backups.automatic",
           "backups.create",
           "backups.retry_destination",
@@ -14244,6 +14257,156 @@
           "model_ids"
         ],
         "title": "ModelsCover",
+        "type": "object"
+      },
+      "MonthlyAnalyticsReport": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "pending_changes": {
+            "title": "Pending Changes",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/MonthlyPrinterTotals"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "const": "ready",
+            "default": "ready",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "as_of",
+          "pending_changes",
+          "stale",
+          "rows"
+        ],
+        "title": "MonthlyAnalyticsReport",
+        "type": "object"
+      },
+      "MonthlyAnalyticsUnavailable": {
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/AnalyticsUnavailableReason"
+          },
+          "status": {
+            "const": "unavailable",
+            "default": "unavailable",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "MonthlyAnalyticsUnavailable",
+        "type": "object"
+      },
+      "MonthlyPrinterTotals": {
+        "properties": {
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "integer"
+          },
+          "completed": {
+            "title": "Completed",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "filament_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filament G"
+          },
+          "known_cost": {
+            "title": "Known Cost",
+            "type": "integer"
+          },
+          "known_filament": {
+            "title": "Known Filament",
+            "type": "integer"
+          },
+          "month": {
+            "format": "date",
+            "title": "Month",
+            "type": "string"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "printer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Name"
+          },
+          "total_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Cost"
+          }
+        },
+        "required": [
+          "month",
+          "printer_id",
+          "printer_name",
+          "completed",
+          "failed",
+          "cancelled",
+          "filament_g",
+          "total_cost",
+          "known_filament",
+          "known_cost"
+        ],
+        "title": "MonthlyPrinterTotals",
         "type": "object"
       },
       "MoonrakerConfigRead": {
@@ -25055,6 +25218,124 @@
         "title": "TagSetUpdate",
         "type": "object"
       },
+      "TemperaturePoint": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "bed_max_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bed Max C"
+          },
+          "bed_min_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bed Min C"
+          },
+          "chamber_max_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chamber Max C"
+          },
+          "chamber_min_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chamber Min C"
+          },
+          "nozzle_max_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nozzle Max C"
+          },
+          "nozzle_min_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nozzle Min C"
+          },
+          "samples": {
+            "title": "Samples",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "samples"
+        ],
+        "title": "TemperaturePoint",
+        "type": "object"
+      },
+      "TemperatureSeries": {
+        "properties": {
+          "end_at": {
+            "format": "date-time",
+            "title": "End At",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/TemperaturePoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "start_at": {
+            "format": "date-time",
+            "title": "Start At",
+            "type": "string"
+          },
+          "step_seconds": {
+            "title": "Step Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start_at",
+          "end_at",
+          "step_seconds",
+          "points"
+        ],
+        "title": "TemperatureSeries",
+        "type": "object"
+      },
       "TimeBucketRead": {
         "properties": {
           "bucket": {
@@ -28354,6 +28635,168 @@
         "summary": "Restore Resource",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/v1/analytics/printers/{printer_id}/temperatures": {
+      "get": {
+        "operationId": "printer_temperature_series_api_v1_analytics_printers__printer_id__temperatures_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_at",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "title": "Start At",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_at",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "title": "End At",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/TemperatureSeries"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MonthlyAnalyticsUnavailable"
+                    }
+                  ],
+                  "title": "Response Printer Temperature Series Api V1 Analytics Printers  Printer Id  Temperatures Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read bounded temperature bands for a printer",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/prints/monthly": {
+      "get": {
+        "operationId": "monthly_prints_api_v1_analytics_prints_monthly_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "fresh",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-f0-9]{32}\\.[1-9][0-9]{0,17}\\.[1-9][0-9]{0,17}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fresh"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MonthlyAnalyticsReport"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MonthlyAnalyticsUnavailable"
+                    }
+                  ],
+                  "title": "Response Monthly Prints Api V1 Analytics Prints Monthly Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read projected monthly print totals by printer",
+        "tags": [
+          "analytics"
         ]
       }
     },
