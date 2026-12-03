@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from time import monotonic
-from typing import Optional
+from typing import Literal, Optional
 
-from sqlalchemy import case, func
-from sqlmodel import Session, select
+from sqlalchemy import and_, case, func
+from sqlalchemy.engine import RowMapping
+from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
+    SENTINEL_FILE_HASH,
     SENTINEL_MODEL_HASH,
     Collection,
     File,
@@ -38,6 +40,16 @@ from app.schemas.models import (
     StorageUsageRead,
     TimeBucketRead,
     VaultStatsRead,
+)
+from app.schemas.print_history_statistics import (
+    FinishedPrintState,
+    PrintedRevision,
+    PrintedRevisionTotals,
+    PrinterPrintHistoryRead,
+    PrintHistoryJobRead,
+    PrintHistoryJobsRead,
+    PrintHistoryTotals,
+    StatsPeriod,
 )
 
 from .access import _apply_model_access
@@ -507,4 +519,165 @@ def print_statistics(session: Session, period: str) -> PrintStatisticsRead:
             slicer_filament=slicer_filament,
             known_cost=known_cost,
         ),
+    )
+
+
+def _printer_history_rows(printer_id: int, period: StatsPeriod, end_at: datetime):
+    anchor = func.coalesce(PrintJob.finished_at, PrintJob.created_at)
+    known_revision = and_(
+        File.file_type == FileType.GCODE,
+        File.sha256 != SENTINEL_FILE_HASH,
+        Model.hash != SENTINEL_MODEL_HASH,
+    )
+    end_at = ensure_utc(end_at).replace(tzinfo=None)
+    query = (
+        select(
+            PrintJob.id,
+            func.coalesce(
+                PrintJob.external_display_name, PrintJob.remote_filename
+            ).label("filename"),
+            PrintJob.state,
+            anchor.label("occurred_at"),
+            case((PrintJob.state == PrintJobState.COMPLETED, PrintJob.cost)).label(
+                "cost"
+            ),
+            case((known_revision, File.id)).label("file_id"),
+            case((known_revision, Model.name)).label("model_name"),
+            case((known_revision, File.original_filename)).label("revision_filename"),
+            case((known_revision, File.version)).label("version"),
+            case((known_revision, File.revision_label)).label("revision_label"),
+        )
+        .select_from(PrintJob)
+        .join(Printer, Printer.id == PrintJob.printer_id)
+        .join(File, File.id == PrintJob.file_id)
+        .join(Model, and_(Model.id == PrintJob.model_id, Model.id == File.model_id))
+        .outerjoin(Collection, Collection.id == Model.collection_id)
+        .where(
+            PrintJob.printer_id == printer_id,
+            col(PrintJob.state).in_(
+                (PrintJobState.COMPLETED, PrintJobState.FAILED, PrintJobState.CANCELLED)
+            ),
+            live(PrintJob),
+            live(Printer),
+            live(File),
+            live(Model),
+            live(Collection),
+            anchor < end_at,
+        )
+    )
+    lookback = _STATS_PERIODS[period]
+    if lookback is not None:
+        query = query.where(anchor >= end_at - timedelta(days=lookback))
+    return query.subquery()
+
+
+def _history_totals(rows):
+    return (
+        func.count(case((rows.c.state == PrintJobState.COMPLETED, 1))).label(
+            "completed"
+        ),
+        func.count(case((rows.c.state == PrintJobState.FAILED, 1))).label("failed"),
+        func.count(case((rows.c.state == PrintJobState.CANCELLED, 1))).label(
+            "cancelled"
+        ),
+        func.count(rows.c.cost).label("known_cost"),
+        func.sum(rows.c.cost).label("total_cost"),
+    )
+
+
+def _printed_revision(row: RowMapping) -> PrintedRevision | None:
+    if row["file_id"] is None:
+        return None
+    return PrintedRevision(
+        file_id=row["file_id"],
+        model_name=row["model_name"],
+        filename=row["revision_filename"],
+        version=row["version"],
+        label=row["revision_label"],
+    )
+
+
+def printer_print_history(
+    session: Session,
+    printer_id: int,
+    period: StatsPeriod,
+    end_at: datetime,
+    limit: int,
+    offset: int,
+) -> PrinterPrintHistoryRead:
+    rows = _printer_history_rows(printer_id, period, end_at)
+    totals = _history_totals(rows)
+    total = session.execute(select(*totals).select_from(rows)).mappings().one()
+    revision = (
+        rows.c.file_id,
+        rows.c.model_name,
+        rows.c.revision_filename,
+        rows.c.version,
+        rows.c.revision_label,
+    )
+    page = (
+        session.execute(
+            select(*revision, *totals)
+            .group_by(*revision)
+            .order_by(
+                func.max(rows.c.occurred_at).desc(), rows.c.file_id.asc().nulls_last()
+            )
+            .offset(offset)
+            .limit(limit + 1)
+        )
+        .mappings()
+        .all()
+    )
+    return PrinterPrintHistoryRead(
+        end_at=end_at,
+        totals=PrintHistoryTotals.model_validate(total),
+        revisions=[
+            PrintedRevisionTotals.model_validate(
+                dict(row, revision=_printed_revision(row))
+            )
+            for row in page[:limit]
+        ],
+        has_more=len(page) > limit,
+    )
+
+
+def printer_print_history_jobs(
+    session: Session,
+    printer_id: int,
+    period: StatsPeriod,
+    end_at: datetime,
+    limit: int,
+    offset: int,
+    state: FinishedPrintState | None,
+    revision: int | Literal["unknown"] | None,
+) -> PrintHistoryJobsRead:
+    rows = _printer_history_rows(printer_id, period, end_at)
+    query = select(rows)
+    if state is not None:
+        query = query.where(rows.c.state == PrintJobState(state))
+    if revision == "unknown":
+        query = query.where(rows.c.file_id.is_(None))
+    elif revision is not None:
+        query = query.where(rows.c.file_id == revision)
+    page = (
+        session.execute(
+            query.order_by(rows.c.occurred_at.desc(), rows.c.id.desc())
+            .offset(offset)
+            .limit(limit + 1)
+        )
+        .mappings()
+        .all()
+    )
+    return PrintHistoryJobsRead(
+        items=[
+            PrintHistoryJobRead.model_validate(
+                dict(
+                    row,
+                    revision=_printed_revision(row),
+                    occurred_at=ensure_utc(row["occurred_at"]),
+                )
+            )
+            for row in page[:limit]
+        ],
+        has_more=len(page) > limit,
     )

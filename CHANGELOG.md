@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Statistics now lets administrators inspect outcomes by printer and G-code revision, see frozen filament costs and their coverage, and open the jobs behind the totals.
+
 ### Fixed
 
 - Fix browser-extension uploads returning a server error on filesystems that use unsigned 64-bit inode numbers.

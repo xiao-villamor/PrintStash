@@ -21,4 +21,18 @@ the main user guide.
 | Compatibility | [Printer and storage support](provider-support.md) · [Known limitations](known-limitations.md) · [Roadmap](roadmap.md) |
 | Older installations | [0.13 migration](0.13.0-release-guide.md) · [MinIO migration](minio-migration.md) |
 
+## Printer statistics
+
+In **Statistics → Printer history**, select a registered printer and a period.
+The success rate divides completed jobs by completed plus failed jobs.
+Cancellations have their own count. Jobs use the finish time when available
+and the recorded creation time otherwise. Each reprint counts as its own job.
+Jobs with no known G-code revision appear under **Unknown revision**.
+
+**Frozen filament cost** sums the saved filament costs of completed jobs.
+The coverage count shows how many completed jobs contributed a known amount.
+Use **View jobs** on a revision to see the individual records. Use **Status**
+in the job list to inspect a particular outcome. This report is available to
+superusers and covers live records.
+
 For development, see [CONTRIBUTING.md](../CONTRIBUTING.md).

@@ -24,7 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StatisticsPage from "@/pages/statistics";
 import { queryKeys } from "@/lib/query-client";
 import { json, renderApp, memberSession, type RenderAppOptions } from "@/test-support/render";
-import { aVaultConfig } from "@/test-support/factories";
+import { aPrinter, aVaultConfig } from "@/test-support/factories";
 import type { PrintStatisticsRead } from "@/types";
 
 const WIDGET_PREFERENCE_KEY = "printstash:statistics-widgets";
@@ -556,5 +556,101 @@ describe("Statistics authoritative currency", () => {
     expect(
       app.requestsWithMethod("GET").filter((request) => request.url.includes("/api/v1/config")),
     ).toHaveLength(0);
+  });
+});
+
+describe("Printer history in Statistics", () => {
+  const endAt = "2026-01-31T00:00:00Z";
+  const revision = {
+    file_id: 17,
+    model_name: "Bracket",
+    filename: "bracket.gcode",
+    version: 1,
+    label: null,
+  };
+  const totals = { completed: 2, failed: 1, cancelled: 1, known_cost: 1, total_cost: 2 };
+  const url = "/api/v1/models/stats/prints/printers/4";
+
+  function renderHistory() {
+    return renderStatistics({
+      routes: {
+        "GET /api/v1/printers": json([aPrinter({ id: 4, name: "Test bench" })]),
+        [`GET ${url}`]: json({
+          totals,
+          end_at: endAt,
+          revisions: [{ ...totals, revision }],
+          has_more: false,
+        }),
+        [`GET ${url}/jobs`]: (request) => {
+          const secondPage =
+            new URL(request, window.location.origin).searchParams.get("offset") === "20";
+          return json({
+            items: [
+              {
+                id: secondPage ? 7 : 8,
+                filename: "bracket.gcode",
+                state: "completed",
+                revision,
+                occurred_at: endAt,
+                cost: secondPage ? 2 : null,
+              },
+            ],
+            has_more: !secondPage,
+          });
+        },
+      },
+    });
+  }
+
+  async function selectPrinter(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("tab", { name: "Printer history" }));
+    await user.click(await screen.findByRole("button", { name: "Printer" }));
+    await user.click(screen.getByRole("option", { name: "Test bench" }));
+  }
+
+  it("shows a decided-job denominator beside frozen cost coverage", async () => {
+    renderHistory();
+    await selectPrinter(userEvent.setup());
+    const row = await screen.findByRole("row", { name: /Bracket/ });
+    expect(row).toHaveTextContent("66.7% (2 of 3)");
+    expect(row).toHaveTextContent("1 of 2 completed with known cost");
+    expect(row).toHaveTextContent("$2.00");
+  });
+
+  it("carries the selected reporting scope into paginated jobs", async () => {
+    const user = userEvent.setup();
+    const app = renderHistory();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Period" }), "7d");
+    await selectPrinter(user);
+    await user.click(await screen.findByRole("button", { name: "View jobs" }));
+
+    const first = await screen.findByRole("table", { name: "Print jobs" });
+    expect(within(first).getByText("Unknown")).toBeVisible();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Status" }), "completed");
+    await user.click(await screen.findByRole("button", { name: "Next page" }));
+
+    const second = await screen.findByRole("table", { name: "Print jobs" });
+    expect(within(second).getByText("$2.00")).toBeVisible();
+    const last = app
+      .requests()
+      .filter(({ url: target }) => target.includes(`${url}/jobs`))
+      .at(-1);
+    expect(last?.url).toContain(`${url}/jobs?`);
+    expect(
+      Object.fromEntries(new URL(last?.url ?? "", window.location.origin).searchParams),
+    ).toEqual({
+      period: "7d",
+      limit: "20",
+      offset: "20",
+      end_at: endAt,
+      revision: "17",
+      state: "completed",
+    });
+  });
+
+  it("keeps the printer history entry point hidden from members", async () => {
+    renderStatistics({ auth: memberSession() });
+    await screen.findByRole("tab", { name: "Overview" });
+    expect(screen.queryByRole("tab", { name: "Printer history" })).not.toBeInTheDocument();
   });
 });

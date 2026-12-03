@@ -21,6 +21,7 @@ import {
 } from "recharts";
 import { BarChart3, Settings2 } from "lucide-react";
 
+import { PrinterPrintHistory } from "@/components/printer-print-history";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
@@ -846,7 +847,7 @@ export default function StatisticsPage() {
   const { locale, t } = useI18n();
   const { user } = useAuth();
   const [period, setPeriod] = useState<StatsPeriod>("30d");
-  const [section, setSection] = useState<"overview" | "rankings">("overview");
+  const [section, setSection] = useState<"overview" | "rankings" | "printer-history">("overview");
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const focusFirstWidget = useCallback((button: HTMLButtonElement | null) => {
     button?.focus({ preventScroll: true });
@@ -878,45 +879,47 @@ export default function StatisticsPage() {
         actions={
           <div className="flex flex-wrap items-center gap-3">
             <PeriodSelector period={period} onChange={setPeriod} />
-            <DropdownMenu
-              portal
-              open={customizeOpen}
-              onOpenChange={setCustomizeOpen}
-              role="dialog"
-              aria-label={uiText("Visible statistics panels")}
-              trigger={
-                <Button
-                  data-menu-trigger
-                  variant="outline"
-                  size="xs"
-                  aria-haspopup="dialog"
-                  aria-expanded={customizeOpen}
-                  onClick={() => setCustomizeOpen((open) => !open)}
-                >
-                  <Settings2 className="h-3.5 w-3.5" />
-                  {translateUiText(locale, "Customize")}
-                </Button>
-              }
-              contentClassName="w-64 border border-border bg-popover p-2 text-popover-foreground shadow-md"
-            >
-              <p className="px-2 pb-2 text-xs font-semibold">
-                {uiText("Visible statistics panels")}
-              </p>
-              {WIDGETS.map((widget, index) => (
-                <label
-                  key={widget.id}
-                  className="flex cursor-action items-center gap-2 rounded px-2 py-2 text-sm hover:bg-popover-hover"
-                >
-                  <Checkbox
-                    ref={customizeOpen && index === 0 ? focusFirstWidget : undefined}
-                    checked={visibleWidgets.has(widget.id)}
-                    onChange={() => toggleWidget(widget.id)}
-                    className="shrink-0"
-                  />
-                  {translateUiText(locale, widget.label)}
-                </label>
-              ))}
-            </DropdownMenu>
+            {section !== "printer-history" && (
+              <DropdownMenu
+                portal
+                open={customizeOpen}
+                onOpenChange={setCustomizeOpen}
+                role="dialog"
+                aria-label={uiText("Visible statistics panels")}
+                trigger={
+                  <Button
+                    data-menu-trigger
+                    variant="outline"
+                    size="xs"
+                    aria-haspopup="dialog"
+                    aria-expanded={customizeOpen}
+                    onClick={() => setCustomizeOpen((open) => !open)}
+                  >
+                    <Settings2 className="h-3.5 w-3.5" />
+                    {translateUiText(locale, "Customize")}
+                  </Button>
+                }
+                contentClassName="w-64 border border-border bg-popover p-2 text-popover-foreground shadow-md"
+              >
+                <p className="px-2 pb-2 text-xs font-semibold">
+                  {uiText("Visible statistics panels")}
+                </p>
+                {WIDGETS.map((widget, index) => (
+                  <label
+                    key={widget.id}
+                    className="flex cursor-action items-center gap-2 rounded px-2 py-2 text-sm hover:bg-popover-hover"
+                  >
+                    <Checkbox
+                      ref={customizeOpen && index === 0 ? focusFirstWidget : undefined}
+                      checked={visibleWidgets.has(widget.id)}
+                      onChange={() => toggleWidget(widget.id)}
+                      className="shrink-0"
+                    />
+                    {translateUiText(locale, widget.label)}
+                  </label>
+                ))}
+              </DropdownMenu>
+            )}
           </div>
         }
       />
@@ -926,6 +929,9 @@ export default function StatisticsPage() {
         tabs={[
           { key: "overview", label: t("Overview") },
           { key: "rankings", label: t("Rankings") },
+          ...(user?.is_superuser
+            ? [{ key: "printer-history" as const, label: uiText("Printer history") }]
+            : []),
         ]}
         active={section}
         onChange={setSection}
@@ -938,12 +944,15 @@ export default function StatisticsPage() {
           onRetry={() => void config.refetch()}
         />
       )}
-      {isLoading && (
+      {section === "printer-history" && user?.is_superuser && (
+        <PrinterPrintHistory period={period} currency={currency} />
+      )}
+      {section !== "printer-history" && isLoading && (
         <div className="animate-panel-in py-16 text-center text-sm text-muted-foreground">
           {translateUiText(locale, "Loading statistics…")}
         </div>
       )}
-      {isError && (
+      {section !== "printer-history" && isError && (
         <Card className="animate-panel-in">
           <ErrorState
             layout="block"
@@ -954,12 +963,14 @@ export default function StatisticsPage() {
         </Card>
       )}
       {data && !denied && (
-        <StatsContent
-          stats={data}
-          currency={currency}
-          visibleWidgets={visibleWidgets}
-          section={section}
-        />
+        <div hidden={section === "printer-history"}>
+          <StatsContent
+            stats={data}
+            currency={currency}
+            visibleWidgets={visibleWidgets}
+            section={section === "printer-history" ? "overview" : section}
+          />
+        </div>
       )}
     </PageContainer>
   );
