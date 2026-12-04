@@ -1,5 +1,6 @@
 """Projected analytics follows the existing statistics authorization boundary."""
 
+import pytest
 from pydantic import SecretStr
 
 from app.core.config import _overlay
@@ -23,6 +24,40 @@ class TestMonthlyAnalytics:
         response = client.get(_PATH, headers=auth_headers)
 
         assert response.json() == {"status": "unavailable", "reason": "disabled"}
+
+    def test_reports_rebuilding_before_the_first_projection(
+        self, client, auth_headers, monkeypatch, tmp_path
+    ):
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+
+        response = client.get(_PATH, headers=auth_headers)
+
+        assert response.json() == {"status": "unavailable", "reason": "rebuilding"}
+
+    def test_reports_a_missing_projection_table_as_unavailable(
+        self, client, auth_headers, monkeypatch, tmp_path, work_engine
+    ):
+        from app.modules.analytics.duckdb_projection import connect
+
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+        with connect(tmp_path / "analytics.duckdb") as engine:
+            engine.execute("DROP TABLE print_job_monthly")
+            engine.execute("DROP TABLE print_job")
+
+        response = client.get(_PATH, headers=auth_headers)
+
+        assert response.json() == {
+            "status": "unavailable",
+            "reason": "engine_unavailable",
+        }
 
     def test_reads_the_projected_revision(
         self,
@@ -79,6 +114,37 @@ class TestMonthlyAnalytics:
 
 
 class TestPrinterTemperatureSeries:
+    @pytest.mark.parametrize("end_at", ["2026-01-01T00:00:00Z", "2025-12-31T23:59:59Z"])
+    def test_rejects_an_empty_or_reversed_range(
+        self, client, auth_headers, make_printer, end_at
+    ):
+        printer = make_printer()
+
+        response = client.get(
+            f"/api/v1/analytics/printers/{printer.id}/temperatures",
+            params={"start_at": "2026-01-01T00:00:00Z", "end_at": end_at},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422
+        assert response.json()["detail"] == "invalid_telemetry_range"
+
+    def test_reports_when_temperature_analytics_is_disabled(
+        self, client, auth_headers, make_printer
+    ):
+        printer = make_printer()
+
+        response = client.get(
+            f"/api/v1/analytics/printers/{printer.id}/temperatures",
+            params={
+                "start_at": "2026-01-01T00:00:00Z",
+                "end_at": "2026-01-01T00:15:00Z",
+            },
+            headers=auth_headers,
+        )
+
+        assert response.json() == {"status": "unavailable", "reason": "disabled"}
+
     def test_requires_printer_access(self, client, user_headers, make_printer):
         printer = make_printer()
 

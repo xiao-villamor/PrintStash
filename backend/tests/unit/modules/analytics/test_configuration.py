@@ -81,3 +81,15 @@ class TestClickHouseReadAccount:
             RuntimeError, match="separate user on the same ClickHouse database"
         ):
             configured_analytics()
+
+    @pytest.mark.parametrize("writer", ["", "duckdb:///analytics.duckdb"])
+    def test_requires_a_clickhouse_writer_for_a_reader(self, monkeypatch, writer):
+        monkeypatch.setitem(_overlay, "analytics_url", SecretStr(writer))
+        monkeypatch.setitem(
+            _overlay,
+            "analytics_read_url",
+            SecretStr("clickhouse://reader@clickhouse/db"),
+        )
+
+        with pytest.raises(RuntimeError, match="VAULT_ANALYTICS_READ_URL requires"):
+            configured_analytics()

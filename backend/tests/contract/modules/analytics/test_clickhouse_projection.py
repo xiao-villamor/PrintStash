@@ -6,7 +6,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.config import _overlay
-from app.db.models import PrintJobState
+from app.db.models import JobKind, PrintJobState, PrintTelemetrySummary
 from app.modules.analytics.clickhouse_projection import (
     QueryClass,
     connect,
@@ -17,9 +17,12 @@ from app.modules.analytics.clickhouse_projection import (
     signed_monthly_query,
 )
 from app.modules.analytics.configuration import ClickHouseConfig, configured_analytics
+from app.modules.analytics.drilldown import clickhouse_printer_job_page
 from app.modules.analytics.monthly_prints import monthly_printer_totals
+from app.modules.analytics.reads import MonthlyAnalyticsReport, monthly_report
 from app.modules.analytics.telemetry import append_clickhouse, from_snapshot
 from app.modules.analytics.telemetry_archive import export_ledger, restore_ledger
+from app.modules.work import nudge
 from tests.containers import clickhouse_connection
 from tests.factories import build_file, build_model, build_print_job, build_printer
 
@@ -189,3 +192,131 @@ class TestClickHouseReadAccount:
         assert clickhouse_client.query(
             "SELECT count() FROM printer_telemetry"
         ).result_rows == [(1,)]
+
+
+class TestClickHouseAnalyticsJobs:
+    def test_recovers_a_missing_native_projection(
+        self, db_session, clickhouse_client, work_engine
+    ):
+        job = build_print_job(
+            db_session,
+            build_file(db_session, build_model(db_session)),
+            printer=build_printer(db_session),
+            state=PrintJobState.COMPLETED,
+            cost=2.5,
+        )
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+        clickhouse_client.command("DROP TABLE analytics_print_job SYNC")
+        job.cost = 7
+        db_session.commit()
+
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+
+        report = monthly_report(20, 0, None)
+        assert isinstance(report, MonthlyAnalyticsReport)
+        assert report.stale is False
+        [row] = report.rows
+        assert row.total_cost == 7
+
+    def test_freezes_the_summary_from_native_samples(
+        self, db_session, clickhouse_client, monkeypatch
+    ):
+        from unittest.mock import Mock
+
+        from printstash_core.printers.models import (
+            PrinterSnapshot,
+            PrintSnapshot,
+            TemperatureSnapshot,
+        )
+
+        from app.modules.analytics.thermal_jobs import definition
+
+        monkeypatch.setitem(_overlay, "analytics_telemetry_enabled", True)
+        start = datetime.now(UTC).replace(second=0, microsecond=0)
+        printer = build_printer(db_session)
+        job = build_print_job(
+            db_session,
+            build_file(db_session, build_model(db_session)),
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            started_at=start,
+            finished_at=start + timedelta(seconds=5),
+        )
+        snapshot = PrinterSnapshot(
+            print=PrintSnapshot(state="printing"),
+            temperatures={"extruder": TemperatureSnapshot(215)},
+        )
+        append_clickhouse(
+            clickhouse_client, [from_snapshot(printer.id, start, snapshot, job.id)], 90
+        )
+
+        definition().steps[0].fn(Mock(subject_key=str(job.id)))
+
+        result = db_session.get_one(PrintTelemetrySummary, job.id)
+        assert (result.samples, result.missed_samples, result.nozzle_peak_c) == (
+            1,
+            1,
+            215,
+        )
+
+    def test_records_a_native_telemetry_occurrence(
+        self, db_session, clickhouse_client, monkeypatch, work_engine
+    ):
+        from unittest.mock import AsyncMock, Mock
+
+        from printstash_core.printers import Capability
+        from printstash_core.printers.models import ProviderCapabilities
+
+        from app.modules.analytics import telemetry_jobs
+
+        monkeypatch.setitem(_overlay, "analytics_telemetry_enabled", True)
+        printer = build_printer(db_session)
+        provider = Mock(
+            capabilities=ProviderCapabilities({Capability.LIVE_STATUS}),
+            query_status=AsyncMock(return_value={"extruder": {"temperature": 208}}),
+        )
+        monkeypatch.setattr(
+            telemetry_jobs, "provider_builder", lambda: lambda _: provider
+        )
+
+        nudge(JobKind.ANALYTICS_TELEMETRY)
+        work_engine.drain()
+
+        assert clickhouse_client.query(
+            "SELECT DISTINCT printer_id, nozzle_c FROM printer_telemetry"
+        ).result_rows == [(printer.id, 208)]
+
+
+class TestClickHousePrinterJobPage:
+    def test_continues_through_matching_timestamps(self, db_session, clickhouse_client):
+        file = build_file(db_session, build_model(db_session))
+        printer = build_printer(db_session)
+        other = build_printer(db_session)
+        at = datetime(2026, 1, 1, tzinfo=UTC)
+        first = build_print_job(
+            db_session,
+            file,
+            printer=printer,
+            state=PrintJobState.FAILED,
+            finished_at=at,
+        )
+        second = build_print_job(
+            db_session,
+            file,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            finished_at=at,
+        )
+        build_print_job(
+            db_session, file, printer=other, state=PrintJobState.FAILED, finished_at=at
+        )
+        rebuild_print_projection(db_session, clickhouse_client)
+
+        [latest] = clickhouse_printer_job_page(clickhouse_client, printer.id, 1)
+        remainder = clickhouse_printer_job_page(
+            clickhouse_client, printer.id, 2, latest.cursor
+        )
+
+        assert [row.id for row in [latest, *remainder]] == [second.id, first.id]

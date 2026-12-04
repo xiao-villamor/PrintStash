@@ -132,3 +132,25 @@ class TestProjectPrintJobs:
                 assert reader.execute("SELECT value FROM example").fetchone() is None
                 writer.commit()
                 assert reader.execute("SELECT value FROM example").fetchone() == (7,)
+
+    def test_reads_older_projections_without_a_monthly_table(
+        self, db_session, make_model, make_file, make_print_job, tmp_path
+    ):
+        make_print_job(make_file(make_model()), state=PrintJobState.COMPLETED, cost=2.5)
+        path = tmp_path / "analytics.duckdb"
+        project_print_jobs(db_session, path)
+        with connect(path) as stored:
+            stored.execute("DROP TABLE print_job_monthly")
+
+        [row] = projected_monthly_totals(path)
+
+        assert row.total_cost == 2.5
+
+    def test_rejects_a_database_without_a_fact_table(self, db_session, tmp_path):
+        from app.modules.analytics.duckdb_projection import projection_matches
+
+        path = tmp_path / "analytics.duckdb"
+        with connect(path):
+            pass
+
+        assert projection_matches(db_session, path) is False

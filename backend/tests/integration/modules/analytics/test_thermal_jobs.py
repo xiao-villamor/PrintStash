@@ -68,3 +68,32 @@ class TestThermalSummaryJob:
             2,
             215,
         )
+
+    def test_waits_until_telemetry_has_started(self, db_session, tmp_path, monkeypatch):
+        from app.modules.analytics.thermal_jobs import ThermalSummarySource
+
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setitem(_overlay, "analytics_telemetry_enabled", True)
+
+        assert ThermalSummarySource().pending(db_session, now=_START, limit=1) == []
+
+    def test_skips_a_print_without_a_start_time(
+        self, db_session, make_file, make_model, make_print_job, tmp_path, monkeypatch
+    ):
+        from unittest.mock import Mock
+
+        from app.modules.analytics.thermal_jobs import definition
+
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setitem(_overlay, "analytics_telemetry_enabled", True)
+        job = make_print_job(make_file(make_model()), state=PrintJobState.QUEUED)
+
+        definition().steps[0].fn(Mock(subject_key=str(job.id)))
+
+        assert db_session.get(PrintTelemetrySummary, job.id) is None
