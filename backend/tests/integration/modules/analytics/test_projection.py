@@ -1,8 +1,8 @@
 """Late thermal results stay attached to their projected print."""
 
-from app.db.models import PrintJobState, PrintTelemetrySummary
+from app.db.models import PrintJobState
 from app.modules.analytics.duckdb_projection import connect, project_print_jobs
-from app.modules.analytics.outbox import record_print_change
+from tests.factories.analytics import build_print_telemetry_summary
 
 
 class TestThermalProjection:
@@ -13,13 +13,7 @@ class TestThermalProjection:
         path = tmp_path / "analytics.duckdb"
         project_print_jobs(db_session, path)
         db_session.commit()
-        db_session.add(
-            PrintTelemetrySummary(
-                print_job_id=job.id, samples=4, missed_samples=1, nozzle_peak_c=220
-            )
-        )
-        record_print_change(db_session, job.id)
-        db_session.commit()
+        build_print_telemetry_summary(db_session, job)
 
         project_print_jobs(db_session, path)
         db_session.commit()

@@ -22,7 +22,7 @@ from app.modules.analytics.generation import (
     needs_rebuild,
     verification_due,
 )
-from app.modules.analytics.outbox import pending_print_job_query
+from app.modules.analytics.outbox import pending_query
 from app.modules.work import events, nudge
 from app.modules.work.contracts import JobContext, JobDefinition, Step, WorkItem
 from app.modules.work.sources import idle_window
@@ -44,7 +44,7 @@ class PrintProjectionSource:
         if (
             not needs_rebuild(session, config)
             and not verification_due(session, now)
-            and session.exec(pending_print_job_query().limit(1)).first() is None
+            and session.exec(pending_query().limit(1)).first() is None
         ):
             return []
         return [WorkItem(subject_key=_SUBJECT, priority=WorkPriority.BACKFILL)]
@@ -68,14 +68,14 @@ def _project(ctx: JobContext) -> None:
         verify = (
             not rebuild
             and verification_due(session, now)
-            and session.exec(pending_print_job_query().limit(1)).first() is None
+            and session.exec(pending_query().limit(1)).first() is None
         )
 
         def verify_or_rebuild(proof: Callable[[], bool]) -> bool:
             nonlocal verify
             if not verify or proof():
                 return rebuild
-            if session.exec(pending_print_job_query().limit(1)).first() is not None:
+            if session.exec(pending_query().limit(1)).first() is not None:
                 verify = False
                 return rebuild
             logger.warning("Print analytics projection differs from its source")
@@ -91,6 +91,9 @@ def _project(ctx: JobContext) -> None:
             if rebuild:
                 duckdb_projection.rebuild_print_projection(session, config.path)
             count = duckdb_projection.project_print_jobs(session, config.path)
+            statistics_count = duckdb_projection.project_statistics(
+                session, config.path
+            )
         else:
             from app.modules.analytics import clickhouse_projection
 
@@ -107,15 +110,19 @@ def _project(ctx: JobContext) -> None:
                 if rebuild:
                     clickhouse_projection.rebuild_print_projection(session, client)
                 count = clickhouse_projection.project_print_jobs(session, client)
-        if rebuild or verify or count:
+                statistics_count = clickhouse_projection.project_statistics(
+                    session, client
+                )
+        changed = rebuild or count > 0 or statistics_count > 0
+        if changed or verify:
             generation.verified_at = (
                 now if rebuild or verify else active.verified_at if active else None
             )
             previous = active.applied_generation if active is not None else 0
-            generation.applied_generation = previous + int(rebuild or count > 0)
+            generation.applied_generation = previous + int(changed)
             session.merge(generation)
         session.commit()
-    if rebuild or count:
+    if changed:
         events.analytics_changed()
     ctx.update(result={"projected_print_jobs": count})
 

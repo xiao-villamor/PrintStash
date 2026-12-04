@@ -32,8 +32,28 @@ def integer(name: str, *, nullable: bool = True) -> ColumnLayout:
     return ColumnLayout(name, "int64", "BIGINT", "Int64", nullable)
 
 
-def measure(name: str) -> ColumnLayout:
-    return ColumnLayout(name, "float64", "DOUBLE", "Float64")
+def measure(name: str, *, nullable: bool = True) -> ColumnLayout:
+    return ColumnLayout(name, "float64", "DOUBLE", "Float64", nullable)
+
+
+def string(name: str, *, nullable: bool = True) -> ColumnLayout:
+    return ColumnLayout(name, "string", "VARCHAR", "String", nullable)
+
+
+def timestamp(name: str, *, nullable: bool = True) -> ColumnLayout:
+    return ColumnLayout(
+        name, "timestamp", "TIMESTAMP", "DateTime64(6, 'UTC')", nullable
+    )
+
+
+def boolean(name: str, *, nullable: bool = True) -> ColumnLayout:
+    return ColumnLayout(name, "boolean", "BOOLEAN", "Bool", nullable)
+
+
+IDENTITY_COLUMNS = (
+    integer("id", nullable=False),
+    ColumnLayout("revision", "int64", "BIGINT", "UInt64", False),
+)
 
 
 THERMAL_COLUMNS = (
@@ -51,19 +71,52 @@ THERMAL_COLUMNS = (
     integer("bed_heatup_seconds"),
 )
 
+# One terminal print_jobs row, keyed by id. Metadata and the thermal summary
+# contribute at most one row each. A null state marks a tombstone; the nullable
+# physical payload can represent it without manufacturing values.
 PRINT_FACT = (
-    integer("id", nullable=False),
-    ColumnLayout("revision", "int64", "BIGINT", "UInt64", False),
+    *IDENTITY_COLUMNS,
     integer("printer_id"),
-    ColumnLayout("printer_name", "string", "VARCHAR", "String"),
-    ColumnLayout("occurred_at", "timestamp", "TIMESTAMP", "DateTime64(6, 'UTC')"),
-    ColumnLayout("state", "string", "VARCHAR", "String"),
+    string("printer_name"),
+    timestamp("occurred_at"),
+    string("state"),
     measure("filament_g"),
     measure("cost"),
     integer("model_id"),
-    ColumnLayout("material_type", "string", "VARCHAR", "String"),
-    ColumnLayout("started_at", "timestamp", "TIMESTAMP", "DateTime64(6, 'UTC')"),
+    string("material_type"),
+    timestamp("started_at"),
     *THERMAL_COLUMNS,
+    string("source"),
+    integer("file_id"),
+    integer("gcode_revision_id"),
+    integer("batch_id"),
+    integer("spool_id"),
+    integer("spool_filament_id"),
+    integer("requested_by"),
+    timestamp("created_at"),
+    timestamp("finished_at"),
+    integer("actual_duration_s"),
+    measure("filament_used_g"),
+    measure("progress"),
+    integer("dispatch_attempts"),
+    string("production_currency"),
+    measure("production_material_cost"),
+    measure("production_machine_cost"),
+    measure("production_total_cost"),
+    boolean("production_cost_estimated"),
+    integer("estimated_time_s"),
+    measure("filament_weight_g"),
+    measure("layer_height_mm"),
+    measure("nozzle_diameter_mm"),
+    measure("infill_percent"),
+    integer("wall_loops"),
+    boolean("support_material"),
+    measure("nozzle_temperature_c"),
+    measure("bed_temperature_c"),
+    string("slicer_name"),
+    string("slicer_version"),
+    string("material_brand"),
+    string("recorded_printer_name"),
 )
 
 TELEMETRY_LEDGER = (
