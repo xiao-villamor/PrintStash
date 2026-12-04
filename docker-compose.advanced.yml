@@ -202,8 +202,9 @@ services:
       VAULT_SHARED_STORAGE: ${VAULT_SHARED_STORAGE:-false}
       # Analytics uses a local DuckDB file in the unified process, or an internal ClickHouse server.
       VAULT_ANALYTICS_URL: ${VAULT_ANALYTICS_URL:-}
+      VAULT_ANALYTICS_READ_URL: ${VAULT_ANALYTICS_READ_URL:-}
       VAULT_ANALYTICS_TELEMETRY_ENABLED: ${VAULT_ANALYTICS_TELEMETRY_ENABLED:-false}
-      VAULT_ANALYTICS_TELEMETRY_RETENTION_DAYS: ${VAULT_ANALYTICS_TELEMETRY_RETENTION_DAYS:-90}
+      VAULT_ANALYTICS_TELEMETRY_RETENTION: ${VAULT_ANALYTICS_TELEMETRY_RETENTION:-${VAULT_ANALYTICS_TELEMETRY_RETENTION_DAYS:-90}d}
       # Native mesh slots across processes sharing the local data root (unset:
       # one per two usable CPUs, 1 to 4; fractional quotas round up). Memory
       # admission can hold back large models. Settings → Background work
@@ -316,11 +317,13 @@ services:
     profiles:
       - clickhouse
     environment:
-      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-printstash}
-      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-printstash}
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+      CLICKHOUSE_DB: printstash
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+      CLICKHOUSE_WRITER_PASSWORD: ${CLICKHOUSE_WRITER_PASSWORD:-}
+      CLICKHOUSE_READER_PASSWORD: ${CLICKHOUSE_READER_PASSWORD:-}
     volumes:
       - printstash_clickhouse:/var/lib/clickhouse
+      - ./deploy/clickhouse/analytics-users.xml:/etc/clickhouse-server/users.d/analytics-users.xml:ro
     networks:
       - printstash_net
     healthcheck:

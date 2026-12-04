@@ -57,8 +57,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-analytics = ["duckdb>=1.4,<2"]
-analytics-clickhouse = ["clickhouse-connect>=0.10,<2"]
+# Ibis loads its SQL compiler registry at runtime, which imports packaging
+# even when only compiling DuckDB and ClickHouse SQL.
+analytics = ["duckdb>=1.4,<2", "ibis-framework>=12,<13", "packaging>=25,<27"]
+analytics-clickhouse = ["clickhouse-connect>=0.10,<2", "ibis-framework>=12,<13", "packaging>=25,<27"]
 async-db = [
     "aiosqlite>=0.22,<1",
 ]
@@ -82,8 +84,10 @@ storage-opendal = [
     "opendal==0.47.12",
 ]
 dev = [
+    "chdb>=4.5,<5",
     "clickhouse-connect>=0.10,<2",
     "duckdb>=1.4,<2",
+    "ibis-framework>=12,<13",
     # Builds tiny licensed ONNX contract fixtures; never downloads model weights.
     "onnx>=1.22,<2",
     # Shipped as the `async-db` extra for operators; installed for every
@@ -190,6 +194,7 @@ DEP002 = [
     "greenlet",
     "lxml",
     "networkx",
+    "packaging",
     "psycopg",
     "python-multipart",
     "uvicorn",

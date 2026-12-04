@@ -10,11 +10,20 @@ from app.core.security import require_superuser, require_user
 from app.core.time import ensure_utc
 from app.db.models import PrinterRole, User
 from app.db.session import get_session
+from app.modules.administration.runtime_config import get_config
 from app.modules.analytics.reads import (
     MonthlyAnalyticsReport,
     MonthlyAnalyticsUnavailable,
     PrintRevision,
     monthly_report,
+)
+from app.modules.analytics.retention import (
+    RetentionConfirmationRequired,
+    RetentionConflict,
+    RetentionSettings,
+    UpdateRetention,
+    read_retention,
+    update_retention,
 )
 from app.modules.analytics.telemetry_series import (
     TemperatureSeries,
@@ -56,3 +65,34 @@ def printer_temperature_series(
     if ensure_utc(start_at) >= ensure_utc(end_at):
         raise HTTPException(status_code=422, detail="invalid_telemetry_range")
     return read_temperature_series(printer_id, start_at, end_at)
+
+
+@router.get(
+    "/telemetry/retention",
+    dependencies=[Depends(require_superuser)],
+    summary="Read the effective telemetry retention policy",
+)
+def telemetry_retention(session: Session = Depends(get_session)) -> RetentionSettings:
+    return read_retention(get_config(session))
+
+
+@router.put(
+    "/telemetry/retention",
+    dependencies=[Depends(require_superuser)],
+    summary="Change the telemetry retention policy",
+)
+def set_telemetry_retention(
+    body: UpdateRetention, session: Session = Depends(get_session)
+) -> RetentionSettings:
+    try:
+        result = update_retention(session, get_config(session), body)
+    except RetentionConflict:
+        raise HTTPException(
+            status_code=409, detail="telemetry_retention_changed"
+        ) from None
+    except RetentionConfirmationRequired:
+        raise HTTPException(
+            status_code=422, detail="telemetry_retention_confirmation_required"
+        ) from None
+    session.commit()
+    return result

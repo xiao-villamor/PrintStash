@@ -21,6 +21,7 @@ from sqlmodel import Session, SQLModel
 
 from app.db import (
     analytics_capture,
+    analytics_metadata_capture_v1,
     library_authorization_v2,
     library_browse_v2,
     library_browse_v4,
@@ -142,6 +143,7 @@ def _copying_library_rows(connection):
     removal; successful copies reinstall them before publication. The snapshot
     contains the source epoch; admitted restore renews it before this copy.
     """
+    analytics_metadata_capture_v1.uninstall(connection)
     analytics_capture.uninstall(connection)
     library_browse_v4.uninstall(connection)
     library_browse_v2.uninstall(connection)
@@ -154,6 +156,7 @@ def _copying_library_rows(connection):
     library_browse_v2.install(connection)
     library_browse_v4.install(connection)
     analytics_capture.install(connection)
+    analytics_metadata_capture_v1.install(connection)
 
 
 def _defer_foreign_keys(

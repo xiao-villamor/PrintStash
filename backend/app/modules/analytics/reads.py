@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from functools import lru_cache
 from time import monotonic, sleep
 from typing import Literal
 
@@ -10,9 +11,18 @@ from pydantic import BaseModel
 from sqlmodel import Session
 
 from app.core.config import settings
-from app.db.models import AnalyticsChange, AnalyticsFactKind, LibraryRevision
+from app.db.models import (
+    AnalyticsChange,
+    AnalyticsFactKind,
+    AnalyticsProjectionState,
+    LibraryRevision,
+)
 from app.db.session import get_session_factory
-from app.modules.analytics.configuration import DuckDBConfig, configured_analytics
+from app.modules.analytics.configuration import (
+    AnalyticsConfig,
+    DuckDBConfig,
+    configured_analytics,
+)
 from app.modules.analytics.health import projection_health
 from app.modules.analytics.print_facts import MonthlyPrinterTotals
 
@@ -76,7 +86,11 @@ def monthly_report(
                 return MonthlyAnalyticsUnavailable(
                     reason=AnalyticsUnavailableReason.REBUILDING
                 )
-            if fresh is None:
+            active = session.get(AnalyticsProjectionState, 1)
+            stamp = (active.source_epoch, active.applied_generation) if active else None
+            if "reason" in status:
+                ready = False
+            elif fresh is None:
                 ready = status["pending_changes"] == 0
             else:
                 change = session.get(
@@ -92,31 +106,19 @@ def monthly_report(
             break
         sleep(0.05)
     if isinstance(config, DuckDBConfig):
-        from duckdb import Error
-
-        from app.modules.analytics.duckdb_projection import projected_monthly_totals
-
-        try:
-            rows = projected_monthly_totals(config.path, limit=limit, offset=offset)
-        except Error:
-            return MonthlyAnalyticsUnavailable(
-                reason=AnalyticsUnavailableReason.ENGINE_UNAVAILABLE
-            )
+        from duckdb import Error as EngineError
     else:
-        from clickhouse_connect.driver.exceptions import ClickHouseError
+        from clickhouse_connect.driver.exceptions import ClickHouseError as EngineError
 
-        from app.modules.analytics.clickhouse_projection import (
-            connect,
-            projected_monthly_totals,
+    try:
+        if stamp is None or status.get("reason"):
+            rows = _monthly_rows(config, limit, offset)
+        else:
+            rows = _cached_monthly_rows(config, limit, offset, *stamp)
+    except EngineError:
+        return MonthlyAnalyticsUnavailable(
+            reason=AnalyticsUnavailableReason.ENGINE_UNAVAILABLE
         )
-
-        try:
-            with connect(config) as client:
-                rows = projected_monthly_totals(client, limit=limit, offset=offset)
-        except ClickHouseError:
-            return MonthlyAnalyticsUnavailable(
-                reason=AnalyticsUnavailableReason.ENGINE_UNAVAILABLE
-            )
     return MonthlyAnalyticsReport.model_validate(
         {
             "as_of": status["last_projection_at"],
@@ -125,3 +127,28 @@ def monthly_report(
             "rows": rows,
         }
     )
+
+
+@lru_cache(maxsize=128)
+def _cached_monthly_rows(
+    config: AnalyticsConfig, limit: int, offset: int, _epoch: str, _generation: int
+) -> tuple[MonthlyPrinterTotals, ...]:
+    return _monthly_rows(config, limit, offset)
+
+
+def _monthly_rows(
+    config: AnalyticsConfig, limit: int, offset: int
+) -> tuple[MonthlyPrinterTotals, ...]:
+    if isinstance(config, DuckDBConfig):
+        from app.modules.analytics.duckdb_projection import projected_monthly_totals
+
+        return tuple(projected_monthly_totals(config.path, limit=limit, offset=offset))
+    else:
+        from app.modules.analytics.clickhouse_projection import (
+            QueryClass,
+            connect,
+            projected_monthly_totals,
+        )
+
+        with connect(config, read=QueryClass.INTERACTIVE) as client:
+            return tuple(projected_monthly_totals(client, limit=limit, offset=offset))

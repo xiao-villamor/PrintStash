@@ -35,6 +35,7 @@ from __future__ import annotations
 import os
 import subprocess
 import time
+from pathlib import Path
 from typing import Any, Callable, NoReturn
 
 import pytest
@@ -199,8 +200,17 @@ def clickhouse_connection() -> str:
                     "@sha256:0152dd511befe6a2c2ef53e930726179669b08116da78500b37c51c96ff5ee77"
                 )
                 .with_env("CLICKHOUSE_DB", "printstash")
-                .with_env("CLICKHOUSE_USER", "printstash")
-                .with_env("CLICKHOUSE_PASSWORD", "clickhouse-test-password")
+                .with_env("CLICKHOUSE_SKIP_USER_SETUP", "1")
+                .with_env("CLICKHOUSE_WRITER_PASSWORD", "clickhouse-test-writer")
+                .with_env("CLICKHOUSE_READER_PASSWORD", "clickhouse-test-reader")
+                .with_volume_mapping(
+                    str(
+                        Path(__file__).resolve().parents[2]
+                        / "deploy/clickhouse/analytics-users.xml"
+                    ),
+                    "/etc/clickhouse-server/users.d/analytics-users.xml",
+                    "ro",
+                )
                 .with_exposed_ports(8123)
                 .waiting_for(
                     HttpWaitStrategy(8123, "/ping").with_startup_timeout(
@@ -211,7 +221,7 @@ def clickhouse_connection() -> str:
         )
         _started.append(container)
         return (
-            f"clickhouse://printstash:clickhouse-test-password@{container.get_container_host_ip()}:"
+            f"clickhouse://printstash_writer:clickhouse-test-writer@{container.get_container_host_ip()}:"
             f"{container.get_exposed_port(8123)}/printstash"
         )
 

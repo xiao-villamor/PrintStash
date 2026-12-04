@@ -5950,6 +5950,27 @@
         "title": "CultsConnectRequest",
         "type": "object"
       },
+      "Days": {
+        "properties": {
+          "days": {
+            "maximum": 3650.0,
+            "minimum": 1.0,
+            "title": "Days",
+            "type": "integer"
+          },
+          "mode": {
+            "const": "days",
+            "default": "days",
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "days"
+        ],
+        "title": "Days",
+        "type": "object"
+      },
       "DecisionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8013,6 +8034,18 @@
         "title": "FleetSummary",
         "type": "object"
       },
+      "Forever": {
+        "properties": {
+          "mode": {
+            "const": "forever",
+            "default": "forever",
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "title": "Forever",
+        "type": "object"
+      },
       "GcApprovalRequest": {
         "properties": {
           "digest": {
@@ -9495,6 +9528,18 @@
           "runtime_available"
         ],
         "title": "InferenceModelRead",
+        "type": "object"
+      },
+      "Inherit": {
+        "properties": {
+          "mode": {
+            "const": "inherit",
+            "default": "inherit",
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "title": "Inherit",
         "type": "object"
       },
       "InventoryBucket": {
@@ -21839,6 +21884,88 @@
         "title": "RetainRequest",
         "type": "object"
       },
+      "RetentionSettings": {
+        "properties": {
+          "effective": {
+            "discriminator": {
+              "mapping": {
+                "days": "#/components/schemas/Days",
+                "forever": "#/components/schemas/Forever"
+              },
+              "propertyName": "mode"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Days"
+              },
+              {
+                "$ref": "#/components/schemas/Forever"
+              }
+            ],
+            "title": "Effective"
+          },
+          "inherited": {
+            "discriminator": {
+              "mapping": {
+                "days": "#/components/schemas/Days",
+                "forever": "#/components/schemas/Forever"
+              },
+              "propertyName": "mode"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Days"
+              },
+              {
+                "$ref": "#/components/schemas/Forever"
+              }
+            ],
+            "title": "Inherited"
+          },
+          "selection": {
+            "discriminator": {
+              "mapping": {
+                "days": "#/components/schemas/Days",
+                "forever": "#/components/schemas/Forever",
+                "inherit": "#/components/schemas/Inherit"
+              },
+              "propertyName": "mode"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Days"
+              },
+              {
+                "$ref": "#/components/schemas/Forever"
+              },
+              {
+                "$ref": "#/components/schemas/Inherit"
+              }
+            ],
+            "title": "Selection"
+          },
+          "source": {
+            "$ref": "#/components/schemas/RetentionSource"
+          }
+        },
+        "required": [
+          "effective",
+          "inherited",
+          "source",
+          "selection"
+        ],
+        "title": "RetentionSettings",
+        "type": "object"
+      },
+      "RetentionSource": {
+        "enum": [
+          "default",
+          "environment",
+          "settings"
+        ],
+        "title": "RetentionSource",
+        "type": "string"
+      },
       "RevisionBatchLabels": {
         "additionalProperties": false,
         "properties": {
@@ -25698,6 +25825,46 @@
         "title": "UnconfiguredBedMesh",
         "type": "object"
       },
+      "UpdateRetention": {
+        "properties": {
+          "confirm_reduction": {
+            "default": false,
+            "title": "Confirm Reduction",
+            "type": "boolean"
+          },
+          "expected": {
+            "$ref": "#/components/schemas/RetentionSettings"
+          },
+          "selection": {
+            "discriminator": {
+              "mapping": {
+                "days": "#/components/schemas/Days",
+                "forever": "#/components/schemas/Forever",
+                "inherit": "#/components/schemas/Inherit"
+              },
+              "propertyName": "mode"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Days"
+              },
+              {
+                "$ref": "#/components/schemas/Forever"
+              },
+              {
+                "$ref": "#/components/schemas/Inherit"
+              }
+            ],
+            "title": "Selection"
+          }
+        },
+        "required": [
+          "selection",
+          "expected"
+        ],
+        "title": "UpdateRetention",
+        "type": "object"
+      },
       "UrlIngestRequest": {
         "description": "Body for POST /ingest/url.\n\n``url`` may be a direct file/.zip link *or* a model *page* on a supported\nhost (Printables / Thingiverse); pages are resolved to their download link\nserver-side. Authenticated MakerWorld packages are captured by the browser\nextension and uploaded through the inbox. The optional cookie fields remain\naccepted for backwards compatibility; ``makerworld_cookie`` is ignored.",
         "properties": {
@@ -28795,6 +28962,76 @@
           }
         ],
         "summary": "Read projected monthly print totals by printer",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/telemetry/retention": {
+      "get": {
+        "operationId": "telemetry_retention_api_v1_analytics_telemetry_retention_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read the effective telemetry retention policy",
+        "tags": [
+          "analytics"
+        ]
+      },
+      "put": {
+        "operationId": "set_telemetry_retention_api_v1_analytics_telemetry_retention_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRetention"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Change the telemetry retention policy",
         "tags": [
           "analytics"
         ]

@@ -6,6 +6,8 @@ from datetime import datetime
 import duckdb
 from sqlmodel import Session
 
+from app.modules.analytics.layout import Dialect
+from app.modules.analytics.metrics import monthly_print_query
 from app.modules.analytics.print_facts import MonthlyPrinterTotals, live_terminal_prints
 
 _BATCH_SIZE = 4096
@@ -64,22 +66,7 @@ def read_monthly_printer_totals(
     limit: int | None = None,
     offset: int = 0,
 ) -> list[MonthlyPrinterTotals]:
-    query = """
-        SELECT date_trunc('month', occurred_at)::DATE AS month,
-               printer_id,
-               printer_name,
-               count(*) FILTER (WHERE state = 'completed'),
-               count(*) FILTER (WHERE state = 'failed'),
-               count(*) FILTER (WHERE state = 'cancelled'),
-               round_even(fsum(filament_g) FILTER (WHERE state = 'completed'), 2),
-               round_even(fsum(cost) FILTER (WHERE state = 'completed'), 4),
-               count(filament_g) FILTER (WHERE state = 'completed'),
-               count(cost) FILTER (WHERE state = 'completed')
-        FROM print_job
-        WHERE state IS NOT NULL
-        GROUP BY month, printer_id, printer_name
-        ORDER BY month, printer_id NULLS LAST
-    """
+    query = monthly_print_query(Dialect.DUCKDB)
     totals = (
         analytics.execute(query)
         if limit is None

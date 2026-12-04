@@ -412,6 +412,56 @@ class TestLiteImageTransports(unittest.TestCase):
         self.assertFalse(result["providers"]["gdrive"])
 
 
+class TestRuntimeImageAnalytics(unittest.TestCase):
+    def test_boots_with_the_embedded_projection_enabled(self) -> None:
+        account = {
+            "username": "analytics-contract",
+            "password": "test-image-only-password",
+        }
+        container = (
+            DockerContainer(IMAGE)
+            .with_env("VAULT_SETUP_MODE", "environment")
+            .with_env("VAULT_SETUP_ADMIN_USERNAME", account["username"])
+            .with_env("VAULT_SETUP_ADMIN_PASSWORD", account["password"])
+            .with_exposed_ports(8000)
+            .waiting_for(
+                HttpWaitStrategy(8000, "/api/v1/health").with_startup_timeout(120)
+            )
+        )
+        with container:
+            base = f"http://{container.get_container_host_ip()}:{container.get_exposed_port(8000)}"
+            with httpx.Client(base_url=base, timeout=15) as api:
+                login = (
+                    api.post("/api/v1/auth/login", json=account)
+                    .raise_for_status()
+                    .json()
+                )
+                api.headers["Authorization"] = "Bearer " + login["access_token"]
+                deadline = time.monotonic() + 30
+                while True:
+                    report = (
+                        api.get("/api/v1/analytics/prints/monthly")
+                        .raise_for_status()
+                        .json()
+                    )
+                    if report["status"] == "ready" or time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.25)
+                self.assertEqual(report["status"], "ready", report)
+                self.assertEqual(report["pending_changes"], 0)
+                self.assertEqual(report["rows"], [])
+            modules = container.exec(
+                [
+                    "/app/.venv/bin/python",
+                    "-c",
+                    "from importlib.util import find_spec; "
+                    "assert find_spec('duckdb') and find_spec('ibis'); "
+                    "assert not find_spec('chdb') and not find_spec('pyarrow')",
+                ]
+            )
+            self.assertEqual(modules.exit_code, 0, modules.output)
+
+
 class TestRuntimeImageBackup(unittest.TestCase):
     def test_restores_s3_backup_from_shipped_image(self) -> None:
         endpoint = s3_endpoint()
@@ -609,16 +659,20 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True)
     parser.add_argument("--variant", required=True, choices=("full", "lite"))
+    parser.add_argument("--analytics-only", action="store_true")
     arguments = parser.parse_args()
     IMAGE, VARIANT = arguments.image, arguments.variant
     classes = (
         TestRuntimeImageEntrypoint,
+        TestRuntimeImageAnalytics,
         *(
             (TestFullImageTransports, TestFullImageStepGeometry, TestRuntimeImageBackup)
             if VARIANT == "full"
             else (TestLiteImageTransports,)
         ),
     )
+    if arguments.analytics_only:
+        classes = (TestRuntimeImageAnalytics,)
     suite = unittest.TestSuite(
         unittest.defaultTestLoader.loadTestsFromTestCase(case) for case in classes
     )

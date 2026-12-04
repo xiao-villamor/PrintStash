@@ -2,6 +2,8 @@
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from enum import StrEnum
+from hashlib import sha256
 
 import clickhouse_connect
 from clickhouse_connect.driver.client import Client
@@ -9,6 +11,13 @@ from sqlalchemy.engine import RowMapping
 from sqlmodel import Session
 
 from app.modules.analytics.configuration import ClickHouseConfig
+from app.modules.analytics.generation import INSUFFICIENT_PROJECTION_SPACE
+from app.modules.analytics.layout import PRINT_FACT, Dialect, physical_columns
+from app.modules.analytics.metrics import monthly_print_query
+from app.modules.analytics.outcomes import (
+    CLICKHOUSE_COMBO_CUBE,
+    CLICKHOUSE_COMBO_GROUPS,
+)
 from app.modules.analytics.print_facts import MonthlyPrinterTotals
 from app.modules.analytics.projection import (
     PRINT_COLUMNS,
@@ -26,43 +35,89 @@ def project_print_jobs(session: Session, client: Client) -> int:
     return project_pending_print_jobs(session, lambda rows: _apply(client, rows))
 
 
-def connect(config: ClickHouseConfig) -> Client:
+class QueryClass(StrEnum):
+    INTERACTIVE = "interactive"
+    DRILLDOWN = "drilldown"
+    SERIES = "series"
+    LOOKUP = "lookup"
+    BATCH = "batch"
+
+
+_QUERY_BUDGETS = {
+    QueryClass.INTERACTIVE: (4, 5, 256 * 1024**2),
+    QueryClass.DRILLDOWN: (2, 5, 128 * 1024**2),
+    QueryClass.SERIES: (2, 5, 256 * 1024**2),
+    QueryClass.LOOKUP: (1, 2, 64 * 1024**2),
+    QueryClass.BATCH: (1, 30, 256 * 1024**2),
+}
+
+
+def connect(config: ClickHouseConfig, *, read: QueryClass | None = None) -> Client:
+    account = (
+        config.reader if read is not None and config.reader is not None else config
+    )
+    query_settings: dict[str, int] = {}
+    if read is not None:
+        threads, timeout, memory = _QUERY_BUDGETS[read]
+        query_settings = {
+            "max_threads": threads,
+            "max_execution_time": timeout,
+            "max_memory_usage": memory,
+        }
     return clickhouse_connect.get_client(
         host=config.host,
         port=config.port,
         database=config.database,
-        username=config.username,
-        password=config.password.get_secret_value(),
+        username=account.username,
+        password=account.password.get_secret_value(),
         secure=config.secure,
         connect_timeout=5,
         send_receive_timeout=30,
+        settings=query_settings,
     )
 
 
-def _ensure_table(client: Client, table: str) -> None:
-    client.command(f"""
+# Signed measures can be combined before ClickHouse merges old versions.
+_MONTHLY_AGGREGATE = """
+    SELECT toDate(toStartOfMonth(occurred_at)) AS month, printer_id, printer_name,
+           sumIf(sign, state = 'completed') AS completed,
+           sumIf(sign, state = 'failed') AS failed,
+           sumIf(sign, state = 'cancelled') AS cancelled,
+           sumIf(sign * ifNull(filament_g, 0), state = 'completed') AS filament_sum,
+           sumIf(sign * ifNull(cost, 0), state = 'completed') AS cost_sum,
+           sumIf(sign, state = 'completed' AND isNotNull(filament_g)) AS known_filament,
+           sumIf(sign, state = 'completed' AND isNotNull(cost)) AS known_cost
+"""
+_MONTHLY_GROUPS = "GROUP BY month, printer_id, printer_name"
+
+
+def print_table_ddl(table: str) -> str:
+    return f"""
         CREATE TABLE IF NOT EXISTS {table} (
-            id Int64,
-            revision UInt64,
-            printer_id Nullable(Int64),
-            printer_name Nullable(String),
-            occurred_at Nullable(DateTime64(6, 'UTC')),
-            state Nullable(String),
-            filament_g Nullable(Float64),
-            cost Nullable(Float64),
-            sign Int8
+            {physical_columns(PRINT_FACT, Dialect.CLICKHOUSE)},
+            sign Int8,
+            INDEX by_printer printer_id TYPE set(1000) GRANULARITY 4,
+            INDEX by_model model_id TYPE bloom_filter GRANULARITY 4,
+            INDEX by_occurrence occurred_at TYPE minmax GRANULARITY 4,
+            PROJECTION by_printer_month ({_MONTHLY_AGGREGATE} {_MONTHLY_GROUPS}),
+            PROJECTION combo_outcomes ({CLICKHOUSE_COMBO_CUBE} {CLICKHOUSE_COMBO_GROUPS})
         )
         ENGINE = VersionedCollapsingMergeTree(sign, revision)
         ORDER BY id
-        SETTINGS non_replicated_deduplication_window = 100
-    """)
+        SETTINGS non_replicated_deduplication_window = 100,
+                 deduplicate_merge_projection_mode = 'rebuild', allow_nullable_key = 1
+    """
+
+
+def _ensure_table(client: Client, table: str) -> None:
+    client.command(print_table_ddl(table))
 
 
 def _apply(client: Client, changes: Sequence[RowMapping]) -> None:
     _ensure_table(client, _TABLE)
     previous = client.query(
-        """
-        SELECT id, revision, printer_id, printer_name, occurred_at, state, filament_g, cost
+        f"""
+        SELECT {", ".join(PRINT_COLUMNS)}
         FROM analytics_print_job FINAL
         WHERE id IN %(ids)s AND sign = 1
         """,
@@ -81,11 +136,13 @@ def _apply(client: Client, changes: Sequence[RowMapping]) -> None:
         # a deleted job after the earlier state and its cancellation merge.
         writes.append((*row, 1))
     if writes:
+        identity = sorted((change["id"], change["revision"]) for change in changes)
+        token = sha256(repr(identity).encode()).hexdigest()
         client.insert(
             _TABLE,
             writes,
             column_names=(*PRINT_COLUMNS, "sign"),
-            settings={"insert_deduplicate": 1},
+            settings={"insert_deduplicate": 1, "insert_deduplication_token": token},
         )
 
 
@@ -103,7 +160,7 @@ def rebuild_print_projection(session: Session, client: Client) -> int:
     """).result_rows[0][0]
     free = client.query("SELECT min(free_space) FROM system.disks").result_rows[0][0]
     if free < allocated:
-        raise RuntimeError("Insufficient disk space to rebuild print analytics")
+        raise RuntimeError(INSUFFICIENT_PROJECTION_SPACE)
     client.command("DROP TABLE IF EXISTS analytics_print_job_build SYNC")
     _ensure_table(client, _BUILD)
     expected = SnapshotProof()
@@ -148,25 +205,29 @@ def projection_matches(session: Session, client: Client) -> bool:
     return expected.covers(actual)
 
 
+def live_monthly_query() -> str:
+    return (
+        "WITH live_print_job AS (SELECT * FROM analytics_print_job FINAL WHERE sign = 1) "
+        + monthly_print_query(Dialect.CLICKHOUSE)
+    )
+
+
+def signed_monthly_query() -> str:
+    return f"""
+        SELECT month, printer_id, printer_name, completed, failed, cancelled,
+               if(known_filament > 0, roundBankers(filament_sum, 2), NULL) AS filament_g,
+               if(known_cost > 0, roundBankers(cost_sum, 4), NULL) AS total_cost,
+               known_filament, known_cost
+        FROM ({_MONTHLY_AGGREGATE} FROM analytics_print_job {_MONTHLY_GROUPS})
+        WHERE completed + failed + cancelled > 0
+        ORDER BY month, printer_id NULLS LAST
+    """
+
+
 def projected_monthly_totals(
     client: Client, *, limit: int | None = None, offset: int = 0
 ) -> list[MonthlyPrinterTotals]:
-    query = """
-        SELECT toDate(toStartOfMonth(occurred_at)) AS month,
-               printer_id,
-               printer_name,
-               countIf(state = 'completed') AS completed,
-               countIf(state = 'failed') AS failed,
-               countIf(state = 'cancelled') AS cancelled,
-               if(known_filament = 0, NULL, roundBankers(sumIf(filament_g, state = 'completed'), 2)),
-               if(known_cost = 0, NULL, roundBankers(sumIf(cost, state = 'completed'), 4)),
-               countIf(state = 'completed' AND filament_g IS NOT NULL) AS known_filament,
-               countIf(state = 'completed' AND cost IS NOT NULL) AS known_cost
-        FROM analytics_print_job FINAL
-        WHERE sign = 1 AND state IS NOT NULL
-        GROUP BY month, printer_id, printer_name
-        ORDER BY month, printer_id NULLS LAST
-    """
+    query = signed_monthly_query()
     report = (
         client.query(query)
         if limit is None

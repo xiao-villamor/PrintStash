@@ -10,7 +10,14 @@ from sqlalchemy.engine import RowMapping
 from sqlmodel import Session, col
 
 from app.core.time import ensure_utc
-from app.db.models import AnalyticsChange, AnalyticsFactKind, PrintJob
+from app.db.models import (
+    AnalyticsChange,
+    AnalyticsFactKind,
+    Metadata,
+    PrintJob,
+    PrintTelemetrySummary,
+)
+from app.modules.analytics.layout import PRINT_FACT, THERMAL_COLUMNS
 from app.modules.analytics.outbox import (
     PendingPrintJob,
     acknowledge_print_jobs,
@@ -25,7 +32,7 @@ def project_pending_print_jobs(
     """The source read uses one snapshot; acknowledgements belong to the caller."""
     pending = pending_print_job_query().cte("pending")
     facts = (
-        live_terminal_prints()
+        _print_fact_source()
         .where(col(PrintJob.id).in_(select(pending.c.subject_id)))
         .subquery("live_facts")
     )
@@ -34,12 +41,7 @@ def project_pending_print_jobs(
             select(
                 pending.c.subject_id.label("id"),
                 pending.c.revision,
-                facts.c.printer_id,
-                facts.c.printer_name,
-                facts.c.occurred_at,
-                facts.c.state,
-                facts.c.filament_g,
-                facts.c.cost,
+                *(facts.c[key] for key in PRINT_COLUMNS[2:]),
             )
             .select_from(pending)
             .outerjoin(facts, facts.c.id == pending.c.subject_id)
@@ -59,7 +61,7 @@ def project_pending_print_jobs(
 def print_job_snapshot():
     """Stream source facts and the revision visible in the same SQL snapshot."""
     return (
-        live_terminal_prints()
+        _print_fact_source()
         .add_columns(func.coalesce(col(AnalyticsChange.revision), 0).label("revision"))
         .outerjoin(
             AnalyticsChange,
@@ -71,16 +73,27 @@ def print_job_snapshot():
     )
 
 
-PRINT_COLUMNS = (
-    "id",
-    "revision",
-    "printer_id",
-    "printer_name",
-    "occurred_at",
-    "state",
-    "filament_g",
-    "cost",
-)
+PRINT_COLUMNS = tuple(column.name for column in PRINT_FACT)
+
+
+def _print_fact_source():
+    return (
+        live_terminal_prints()
+        .add_columns(
+            col(PrintJob.model_id),
+            func.nullif(col(Metadata.material_type), "").label("material_type"),
+            col(PrintJob.started_at),
+            *(
+                getattr(PrintTelemetrySummary, column.name)
+                for column in THERMAL_COLUMNS
+            ),
+        )
+        .outerjoin(Metadata, col(Metadata.file_id) == col(PrintJob.file_id))
+        .outerjoin(
+            PrintTelemetrySummary,
+            col(PrintTelemetrySummary.print_job_id) == col(PrintJob.id),
+        )
+    )
 
 
 def source_proof(session: Session) -> "SnapshotProof":

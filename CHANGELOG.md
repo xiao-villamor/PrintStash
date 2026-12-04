@@ -4,9 +4,9 @@
 
 ### Added
 
+- Add monthly print aggregates, bounded printer temperature series, editable telemetry retention, and projection health in DuckDB or ClickHouse.
 - Statistics now lets administrators inspect outcomes by printer and G-code revision, see frozen filament costs and their coverage, and open the jobs behind the totals.
 - An optional DuckDB command exports monthly print outcomes, filament usage, and recorded cost by printer.
-- An opt-in background projector keeps monthly print totals in DuckDB or ClickHouse, with projection status in operational health.
 
 ### Fixed
 

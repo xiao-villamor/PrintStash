@@ -53,7 +53,11 @@ class AnalyticsProjectionState(SQLModel, table=True):
     source_epoch: str = Field(max_length=32)
     destination: str = Field(max_length=64)
     layout: int
+    layout_fingerprint: str | None = Field(default=None, max_length=64)
     verified_at: NaiveDatetime | None = None
+    applied_generation: int = Field(
+        default=0, sa_column=Column(BigInteger, nullable=False, server_default="0")
+    )
 
 
 class AnalyticsTelemetryStart(SQLModel, table=True):

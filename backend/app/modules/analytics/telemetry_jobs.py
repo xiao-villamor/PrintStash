@@ -19,6 +19,7 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.analytics.configuration import DuckDBConfig, configured_analytics
+from app.modules.analytics.retention import retention_days
 from app.modules.analytics.telemetry import (
     TelemetrySample,
     append_clickhouse,
@@ -101,10 +102,11 @@ def _sample(ctx: JobContext) -> None:
     )
     if ctx.cancelled():
         return
-    retention = settings.analytics_telemetry_retention_days
+    with get_session_factory().scoped_session() as session:
+        retention = retention_days(session)
     if isinstance(config, DuckDBConfig):
         config.path.parent.mkdir(parents=True, exist_ok=True)
-        append_duckdb(config.path, samples, retention)
+        append_duckdb(config.path, samples, retention, at=sampled_at)
     else:
         from app.modules.analytics.clickhouse_projection import connect
 

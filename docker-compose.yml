@@ -15,6 +15,7 @@ services:
       VAULT_RESTART_ENABLED: "true"
       VAULT_ANALYTICS_URL: ${VAULT_ANALYTICS_URL-duckdb:///analytics/prints.duckdb}
       VAULT_ANALYTICS_TELEMETRY_ENABLED: ${VAULT_ANALYTICS_TELEMETRY_ENABLED:-true}
+      VAULT_ANALYTICS_TELEMETRY_RETENTION: ${VAULT_ANALYTICS_TELEMETRY_RETENTION:-${VAULT_ANALYTICS_TELEMETRY_RETENTION_DAYS:-90}d}
     volumes:
       # Everything PrintStash keeps: database, files, thumbnails, staging,
       # backups and caches. Keep it one mount, so imports hard-link into the

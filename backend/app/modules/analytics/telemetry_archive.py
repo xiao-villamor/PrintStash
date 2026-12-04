@@ -12,6 +12,7 @@ from pydantic import TypeAdapter
 
 from app.core.time import ensure_utc
 from app.modules.analytics.configuration import DuckDBConfig, configured_analytics
+from app.modules.analytics.rollups import rebuild_duck_rollups
 from app.modules.analytics.telemetry import TelemetrySample
 
 ARTIFACT = "printer-telemetry.jsonl"
@@ -113,41 +114,51 @@ def restore_ledger(path: Path) -> None:
         if not path.exists() and not config.path.is_file():
             return
         from app.modules.analytics.duckdb_projection import connect
-        from app.modules.analytics.telemetry import duckdb_record, ensure_duckdb_ledger
+        from app.modules.analytics.duckdb_telemetry import (
+            clear_duckdb_ledger,
+            ensure_duckdb_ledger,
+            insert_duckdb_records,
+        )
+        from app.modules.analytics.telemetry import (
+            _ensure_duckdb_retention,
+            duckdb_record,
+        )
 
         config.path.parent.mkdir(parents=True, exist_ok=True)
         with connect(config.path) as engine:
             engine.begin()
             try:
                 ensure_duckdb_ledger(engine)
-                engine.execute("DELETE FROM printer_telemetry")
+                clear_duckdb_ledger(engine)
+                _ensure_duckdb_retention(engine)
                 engine.execute("DELETE FROM printer_telemetry_retention")
                 for batch in batches:
-                    engine.executemany(
-                        "INSERT INTO printer_telemetry VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        [duckdb_record(sample) for sample in batch],
+                    insert_duckdb_records(
+                        engine, [duckdb_record(sample) for sample in batch]
                     )
+                rebuild_duck_rollups(engine)
                 engine.commit()
             except BaseException:
                 engine.rollback()
                 raise
     else:
-        from app.core.config import settings
+        from app.db.session import get_session_factory
         from app.modules.analytics.clickhouse_projection import connect
+        from app.modules.analytics.retention import retention_days
         from app.modules.analytics.telemetry import ensure_clickhouse_ledger
 
+        with get_session_factory().scoped_session() as session:
+            days = retention_days(session)
         with connect(config) as client:
             if not path.exists() and not client.command(
                 "EXISTS TABLE printer_telemetry"
             ):
                 return
             client.command("DROP TABLE IF EXISTS printer_telemetry_restore SYNC")
-            ensure_clickhouse_ledger(
-                client, settings.analytics_telemetry_retention_days
-            )
+            ensure_clickhouse_ledger(client, days)
             ensure_clickhouse_ledger(
                 client,
-                settings.analytics_telemetry_retention_days,
+                days,
                 table="printer_telemetry_restore",
             )
             for batch in batches:

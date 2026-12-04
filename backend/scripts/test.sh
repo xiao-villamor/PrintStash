@@ -29,6 +29,8 @@ Lanes
              (25,000 collections, 100,000 Models). Deep CI runs it on manual dispatch;
              every other lane deselects it. Deterministic scaling checks run
              in `pr` (tests/repo/test_read_scaling.py).
+  analytics-scale  monthly reports and telemetry series, including ClickHouse Server.
+             Deep CI runs it on native AMD64 and ARM64.
   full-ordinary  full-suite tests without container resource markers.
              A separate CI phase; includes slow tests.
   full-resources full-suite container resource tests, serially.
@@ -197,6 +199,10 @@ case "$lane" in
   scale)
     add_paths tests/repo/test_read_scale_budgets.py
     export PRINTSTASH_TEST_NO_EXTERNAL=1
+    exec uv run pytest -m "scale" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
+    ;;
+  analytics-scale)
+    add_paths tests/repo/test_analytics_scale_budgets.py
     exec uv run pytest -m "scale" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
     ;;
   *)

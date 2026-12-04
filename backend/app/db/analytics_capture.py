@@ -4,6 +4,8 @@ from sqlalchemy import DDL, Connection, event, inspect
 from sqlalchemy.engine.mock import MockConnection
 from sqlmodel import SQLModel
 
+from app.db import analytics_metadata_capture_v1
+
 _NAME = "ps_analytics_print_job_v1"
 _ACTIONS = (("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD"))
 _FIELDS = (
@@ -14,6 +16,7 @@ _FIELDS = (
     "filament_g_effective",
     "cost",
     "finished_at",
+    "started_at",
     "created_at",
     "deleted_at",
     "dedupe_absorbed_at",
@@ -154,6 +157,8 @@ def _fresh_schema(metadata, connection: Connection, **_kwargs) -> None:
         *_DEPENDENCIES,
     }.issubset(inspect(connection).get_table_names()):
         install(connection)
+        if inspect(connection).has_table("metadata"):
+            analytics_metadata_capture_v1.install(connection)
 
 
 event.listen(SQLModel.metadata, "after_create", _fresh_schema)

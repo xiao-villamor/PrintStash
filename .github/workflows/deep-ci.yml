@@ -413,6 +413,71 @@ jobs:
           -vv -s --durations=0 -o faulthandler_timeout=120
           -k "${{ matrix.test }} and ${{ matrix.reader }}"
 
+  backend-analytics-scale:
+    name: Analytics at supported scale (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v8.1.0
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14.10"
+      - name: Install backend dependencies
+        run: uv sync --extra dev --extra full --frozen
+      - name: Time analytics at 100,000 prints and one year of telemetry
+        run: ./scripts/test.sh analytics-scale -vv -s --durations=0
+
+  analytics-runtime-images:
+    name: Analytics image (${{ matrix.arch }}, ${{ matrix.variant }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, variant: full, runner: ubuntu-latest }
+          - { arch: amd64, variant: lite, runner: ubuntu-latest }
+          - { arch: arm64, variant: full, runner: ubuntu-24.04-arm }
+          - { arch: arm64, variant: lite, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v8.1.0
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14.10"
+      - name: Install image test clients
+        working-directory: backend
+        run: uv sync --extra dev --frozen
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the native runtime image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          load: true
+          tags: printstash:analytics-smoke
+          build-args: PRINTSTASH_VARIANT=${{ matrix.variant }}
+          cache-from: type=gha,scope=analytics-${{ matrix.variant }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=analytics-${{ matrix.variant }}-${{ matrix.arch }}
+      - name: Verify the embedded projection starts
+        working-directory: backend
+        run: ./scripts/test.sh image --image printstash:analytics-smoke --variant ${{ matrix.variant }} --analytics-only
+
   frontend-coverage:
     name: Frontend branch coverage
     runs-on: ubuntu-latest

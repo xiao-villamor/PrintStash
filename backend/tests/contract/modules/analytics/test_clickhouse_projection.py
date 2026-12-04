@@ -8,11 +8,13 @@ from pydantic import SecretStr
 from app.core.config import _overlay
 from app.db.models import PrintJobState
 from app.modules.analytics.clickhouse_projection import (
+    QueryClass,
     connect,
     project_print_jobs,
     projected_monthly_totals,
     projection_matches,
     rebuild_print_projection,
+    signed_monthly_query,
 )
 from app.modules.analytics.configuration import ClickHouseConfig, configured_analytics
 from app.modules.analytics.monthly_prints import monthly_printer_totals
@@ -26,7 +28,13 @@ pytestmark = pytest.mark.clickhouse
 
 @pytest.fixture
 def clickhouse_client(monkeypatch):
-    monkeypatch.setitem(_overlay, "analytics_url", SecretStr(clickhouse_connection()))
+    write_url = clickhouse_connection()
+    monkeypatch.setitem(_overlay, "analytics_url", SecretStr(write_url))
+    read_url = write_url.replace(
+        "printstash_writer:clickhouse-test-writer",
+        "printstash_reader:clickhouse-test-reader",
+    )
+    monkeypatch.setitem(_overlay, "analytics_read_url", SecretStr(read_url))
     config = configured_analytics()
     assert isinstance(config, ClickHouseConfig)
     with connect(config) as client:
@@ -77,6 +85,23 @@ class TestClickHouseProjection:
         assert projection_matches(db_session, clickhouse_client)
         assert projected_monthly_totals(clickhouse_client) == []
 
+    def test_reads_the_signed_monthly_projection(self, db_session, clickhouse_client):
+        job = build_print_job(
+            db_session,
+            build_file(db_session, build_model(db_session)),
+            printer=build_printer(db_session),
+            state=PrintJobState.COMPLETED,
+            cost=2.5,
+        )
+        rebuild_print_projection(db_session, clickhouse_client)
+
+        report = clickhouse_client.query(
+            signed_monthly_query(), settings={"force_optimize_projection": 1}
+        ).result_rows
+
+        assert report[0][1] == job.printer_id
+        assert report[0][7] == 2.5
+
 
 class TestClickHouseTelemetry:
     def test_restores_only_the_archived_telemetry(self, clickhouse_client, tmp_path):
@@ -100,3 +125,67 @@ class TestClickHouseTelemetry:
             "SELECT printer_id, state FROM printer_telemetry"
         ).result_rows
         assert rows == [(1, "offline")]
+
+    def test_reads_temperature_rollups_without_counting_offline_samples(
+        self, clickhouse_client
+    ):
+        from dataclasses import replace
+
+        from app.modules.analytics.telemetry import TelemetryPrinterState
+        from app.modules.analytics.telemetry_series import (
+            TemperatureSeries,
+            read_temperature_series,
+        )
+
+        start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        sample = from_snapshot(1, start, None, None)
+        append_clickhouse(
+            clickhouse_client,
+            [replace(sample, state=TelemetryPrinterState.IDLE, nozzle_c=199)],
+            90,
+        )
+        append_clickhouse(
+            clickhouse_client,
+            [replace(sample, sampled_at=start + timedelta(seconds=5))],
+            90,
+        )
+
+        series = read_temperature_series(1, start, start + timedelta(days=1))
+
+        assert isinstance(series, TemperatureSeries)
+        assert (series.points[0].samples, series.points[0].nozzle_max_c) == (1, 199)
+        assert series.points[1].samples == 0
+
+
+class TestClickHouseReadAccount:
+    def test_denies_ddl_on_the_analytics_database(self, clickhouse_client):
+        from clickhouse_connect.driver.exceptions import DatabaseError
+
+        config = configured_analytics()
+        assert isinstance(config, ClickHouseConfig)
+        with connect(config, read=QueryClass.INTERACTIVE) as reader:
+            assert reader.command("SELECT currentUser()") == "printstash_reader"
+            with pytest.raises(DatabaseError, match="READONLY|ACCESS_DENIED"):
+                reader.command(
+                    "CREATE TABLE should_not_exist (id UInt64) ENGINE = Memory"
+                )
+
+    def test_reconciles_a_retention_change_without_replacing_the_ledger(
+        self, clickhouse_client
+    ):
+        append_clickhouse(
+            clickhouse_client, [from_snapshot(1, datetime.now(UTC), None, None)], 90
+        )
+        append_clickhouse(clickhouse_client, [], 30)
+        shortened = str(
+            clickhouse_client.command("SHOW CREATE TABLE printer_telemetry")
+        )
+        assert "toIntervalDay(30)" in shortened
+
+        append_clickhouse(clickhouse_client, [], None)
+        assert "TTL " not in str(
+            clickhouse_client.command("SHOW CREATE TABLE printer_telemetry")
+        )
+        assert clickhouse_client.query(
+            "SELECT count() FROM printer_telemetry"
+        ).result_rows == [(1,)]

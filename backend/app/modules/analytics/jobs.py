@@ -8,7 +8,13 @@ from sqlmodel import Session
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import utcnow
-from app.db.models import JobKind, LaneName, ReconcileCursor, WorkPriority
+from app.db.models import (
+    AnalyticsProjectionState,
+    JobKind,
+    LaneName,
+    ReconcileCursor,
+    WorkPriority,
+)
 from app.db.session import get_session_factory
 from app.modules.analytics.configuration import DuckDBConfig, configured_analytics
 from app.modules.analytics.generation import (
@@ -56,6 +62,7 @@ def _project(ctx: JobContext) -> None:
         raise RuntimeError("Analytics was disabled before the projection started")
     with get_session_factory().scoped_session() as session:
         generation = expected_generation(session, config)
+        active = session.get(AnalyticsProjectionState, 1)
         rebuild = needs_rebuild(session, config)
         now = utcnow()
         verify = (
@@ -100,8 +107,12 @@ def _project(ctx: JobContext) -> None:
                 if rebuild:
                     clickhouse_projection.rebuild_print_projection(session, client)
                 count = clickhouse_projection.project_print_jobs(session, client)
-        if rebuild or verify:
-            generation.verified_at = now
+        if rebuild or verify or count:
+            generation.verified_at = (
+                now if rebuild or verify else active.verified_at if active else None
+            )
+            previous = active.applied_generation if active is not None else 0
+            generation.applied_generation = previous + int(rebuild or count > 0)
             session.merge(generation)
         session.commit()
     if rebuild or count:

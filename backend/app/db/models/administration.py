@@ -157,6 +157,7 @@ class SystemConfig(SQLModel, table=True):
     )
     storage_min_free_bytes: Optional[int] = Field(default=None)
     trash_retention_days: Optional[int] = Field(default=None)
+    analytics_telemetry_retention: str | None = Field(default=None, max_length=8)
 
     # Backup S3 destination (separate from vault S3 — allows local vault + cloud backups)
     backup_s3_bucket: Optional[str] = Field(default=None, max_length=256)

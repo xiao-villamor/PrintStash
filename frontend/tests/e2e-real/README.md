@@ -35,6 +35,8 @@ caption conflict handling remains covered by the caption API and component suite
 `account.spec.ts` verifies password confirmation, password visibility, optional email,
 account deletion across reloads, and the API key receipt.
 
+`settings.spec.ts` verifies that shortening printer telemetry retention requires confirmation and that the confirmed policy survives reload.
+
 `batch.spec.ts` reveals a Model checkbox on hover before starting selection and applying real tags, deletes and moves, including undo and viewer permission checks.
 
 `multipart-models.spec.ts` selects and deletes sets in desktop and mobile galleries, checks the detail and build planning screens, and verifies that member Models and G-code revisions remain available.

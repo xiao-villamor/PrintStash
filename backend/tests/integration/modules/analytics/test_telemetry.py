@@ -77,3 +77,135 @@ class TestTemperatureSeries:
         )
         assert not series.points[1].samples
         assert series.points[1].nozzle_min_c is None
+
+    def test_rollup_preserves_peaks_with_a_partial_last_bucket(
+        self, monkeypatch, tmp_path
+    ):
+        from dataclasses import replace
+
+        from pydantic import SecretStr
+
+        from app.core.config import _overlay
+        from app.modules.analytics.telemetry import TelemetryPrinterState
+        from app.modules.analytics.telemetry_series import (
+            TemperatureSeries,
+            read_temperature_series,
+        )
+
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        path = tmp_path / "analytics.duckdb"
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        record = replace(
+            from_snapshot(1, start, None, None), state=TelemetryPrinterState.IDLE
+        )
+        end = start + timedelta(days=1, seconds=15)
+        readings = [
+            replace(record, nozzle_c=200),
+            replace(record, sampled_at=start + timedelta(minutes=1), nozzle_c=240),
+            replace(record, sampled_at=end - timedelta(seconds=5), nozzle_c=201),
+            replace(record, sampled_at=end, nozzle_c=300),
+        ]
+        for reading in readings:
+            append_duckdb(path, [reading], 90)
+            append_duckdb(path, [reading], 90)
+
+        series = read_temperature_series(1, start, end)
+
+        assert isinstance(series, TemperatureSeries)
+        assert len(series.points) <= 720
+        first, last = series.points[0], series.points[-1]
+        assert (first.samples, first.nozzle_min_c, first.nozzle_max_c) == (2, 200, 240)
+        assert (last.samples, last.nozzle_max_c) == (1, 201)
+
+
+class TestDuckDBLedgerPartitions:
+    def test_drops_an_expired_month_without_removing_boundary_readings(self, tmp_path):
+        from app.modules.analytics.duckdb_projection import connect
+
+        path = tmp_path / "analytics.duckdb"
+        for month in (1, 2, 3):
+            sampled_at = datetime(2026, month, 20, tzinfo=UTC)
+            append_duckdb(path, [from_snapshot(month, sampled_at, None, None)], None)
+
+        append_duckdb(path, [], 35, at=datetime(2026, 3, 21, tzinfo=UTC))
+
+        with connect(path) as stored:
+            assert stored.execute(
+                "SELECT printer_id FROM printer_telemetry ORDER BY printer_id"
+            ).fetchall() == [(2,), (3,)]
+            assert (
+                stored.execute(
+                    "SELECT 1 FROM information_schema.tables WHERE table_name = 'printer_telemetry_202601'"
+                ).fetchone()
+                is None
+            )
+
+    def test_adopts_a_prepartition_ledger_in_place(self, tmp_path):
+        from app.modules.analytics.duckdb_projection import connect
+        from app.modules.analytics.layout import (
+            TELEMETRY_LEDGER,
+            Dialect,
+            physical_columns,
+        )
+
+        path = tmp_path / "analytics.duckdb"
+        with connect(path) as stored:
+            stored.execute(
+                f"CREATE TABLE printer_telemetry ({physical_columns(TELEMETRY_LEDGER, Dialect.DUCKDB)})"
+            )
+            stored.execute(
+                "INSERT INTO printer_telemetry (printer_id, sampled_at, state) VALUES (10, '2026-01-02', 'idle')"
+            )
+            stored.execute(
+                "INSERT INTO printer_telemetry (printer_id, sampled_at, state) VALUES (11, '2026-02-02', 'printing')"
+            )
+
+        append_duckdb(path, [], None)
+
+        with connect(path) as stored:
+            assert stored.execute(
+                "SELECT printer_id, state FROM printer_telemetry ORDER BY printer_id"
+            ).fetchall() == [(10, "idle"), (11, "printing")]
+
+    def test_rollup_excludes_readings_before_an_unaligned_start(
+        self, monkeypatch, tmp_path
+    ):
+        from dataclasses import replace
+
+        from pydantic import SecretStr
+
+        from app.core.config import _overlay
+        from app.modules.analytics.telemetry import TelemetryPrinterState
+        from app.modules.analytics.telemetry_series import (
+            TemperatureSeries,
+            read_temperature_series,
+        )
+
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        at = datetime(2026, 1, 1, tzinfo=UTC)
+        record = replace(
+            from_snapshot(1, at, None, None), state=TelemetryPrinterState.IDLE
+        )
+        append_duckdb(
+            tmp_path / "analytics.duckdb",
+            [
+                replace(record, nozzle_c=300),
+                replace(record, sampled_at=at + timedelta(seconds=10), nozzle_c=210),
+                replace(record, sampled_at=at + timedelta(minutes=1), nozzle_c=220),
+            ],
+            90,
+        )
+
+        start = at + timedelta(seconds=5)
+        series = read_temperature_series(1, start, at + timedelta(days=1, seconds=15))
+
+        assert isinstance(series, TemperatureSeries)
+        assert len(series.points) <= 720
+        assert series.points[0].at == start
+        assert (series.points[0].samples, series.points[0].nozzle_max_c) == (2, 220)

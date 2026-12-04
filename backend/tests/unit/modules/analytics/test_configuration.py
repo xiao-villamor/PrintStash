@@ -57,3 +57,27 @@ class TestConfiguredDuckDBPath:
         )
 
         assert configured_analytics() is None
+
+
+class TestClickHouseReadAccount:
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "clickhouse://writer:secret@clickhouse:8123/printstash",
+            "clickhouse://reader:secret@other:8123/printstash",
+        ],
+    )
+    def test_rejects_a_reader_with_the_wrong_destination_or_identity(
+        self, monkeypatch, url
+    ):
+        monkeypatch.setitem(
+            _overlay,
+            "analytics_url",
+            SecretStr("clickhouse://writer:secret@clickhouse:8123/printstash"),
+        )
+        monkeypatch.setitem(_overlay, "analytics_read_url", SecretStr(url))
+
+        with pytest.raises(
+            RuntimeError, match="separate user on the same ClickHouse database"
+        ):
+            configured_analytics()

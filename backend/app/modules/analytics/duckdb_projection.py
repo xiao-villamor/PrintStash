@@ -1,19 +1,31 @@
 """Incrementally project committed print jobs into an embedded DuckDB file."""
 
+import atexit
 import json
 import shutil
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from threading import Lock
 
 import duckdb
 from sqlalchemy.engine import RowMapping
 from sqlmodel import Session
 
+from app.modules.analytics.generation import INSUFFICIENT_PROJECTION_SPACE
+from app.modules.analytics.layout import PRINT_FACT, Dialect, physical_columns
+from app.modules.analytics.metrics import monthly_print_query
 from app.modules.analytics.monthly_prints import (
     DUCKDB_SETTINGS,
     MonthlyPrinterTotals,
     read_monthly_printer_totals,
+)
+from app.modules.analytics.outcomes import (
+    duck_affected_combos,
+    duck_build_outcomes,
+    duck_refresh_outcomes,
 )
 from app.modules.analytics.projection import (
     PRINT_COLUMNS,
@@ -24,8 +36,52 @@ from app.modules.analytics.projection import (
 )
 
 
-def connect(path: Path):
-    return duckdb.connect(str(path), config=DUCKDB_SETTINGS)
+@dataclass(frozen=True)
+class _OpenVault:
+    path: Path
+    identity: tuple[int, int] | None
+    engine: duckdb.DuckDBPyConnection
+
+
+_open_vault: _OpenVault | None = None
+_connection_lock = Lock()
+
+
+def _file_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino
+
+
+@atexit.register
+def _close_analytics_database() -> None:
+    global _open_vault
+    with _connection_lock:
+        if _open_vault is not None:
+            _open_vault.engine.close()
+            _open_vault = None
+
+
+@contextmanager
+def connect(path: Path) -> Iterator[duckdb.DuckDBPyConnection]:
+    """Reuse the vault's connection and give each caller an independent cursor."""
+    global _open_vault
+    with _connection_lock:
+        if (
+            _open_vault is None
+            or _open_vault.path != path
+            or _open_vault.identity != _file_identity(path)
+        ):
+            if _open_vault is not None:
+                _open_vault.engine.close()
+                _open_vault = None
+            engine = duckdb.connect(str(path), config=DUCKDB_SETTINGS)
+            _open_vault = _OpenVault(path, _file_identity(path), engine)
+        cursor = _open_vault.engine.cursor()
+    with cursor:
+        yield cursor
 
 
 def project_print_jobs(session: Session, path: Path) -> int:
@@ -35,21 +91,79 @@ def project_print_jobs(session: Session, path: Path) -> int:
 
 def _apply(path: Path, rows: Sequence[RowMapping]) -> None:
     with connect(path) as analytics:
-        _ensure_table(analytics, "print_job")
-        _upsert(analytics, "print_job", rows)
+        analytics.begin()
+        try:
+            _ensure_table(analytics, "print_job")
+            ids = [row["id"] for row in rows]
+            previous = _affected_months(analytics, ids)
+            combos = duck_affected_combos(analytics, ids)
+            _upsert(analytics, "print_job", rows)
+            if _table_exists(analytics, "print_job_monthly"):
+                _refresh_months(analytics, previous | _affected_months(analytics, ids))
+            else:
+                _build_monthly(analytics)
+            if _table_exists(analytics, "combo_outcomes"):
+                duck_refresh_outcomes(
+                    analytics, combos | duck_affected_combos(analytics, ids)
+                )
+            else:
+                duck_build_outcomes(analytics)
+            analytics.commit()
+        except BaseException:
+            analytics.rollback()
+            raise
+
+
+def _table_exists(analytics, table: str) -> bool:
+    return bool(
+        analytics.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema = 'main' AND table_name = ?",
+            [table],
+        ).fetchall()[0][0]
+    )
+
+
+def _affected_months(analytics, ids: list[int]) -> set:
+    return {
+        row[0]
+        for row in analytics.execute(
+            "SELECT DISTINCT date_trunc('month', occurred_at)::DATE FROM print_job "
+            "WHERE id IN (SELECT unnest(?::BIGINT[])) AND occurred_at IS NOT NULL",
+            [ids],
+        ).fetchall()
+    }
+
+
+def _build_monthly(analytics) -> None:
+    analytics.execute("DROP TABLE IF EXISTS print_job_monthly")
+    analytics.execute(
+        "CREATE TABLE print_job_monthly AS " + monthly_print_query(Dialect.DUCKDB)
+    )
+
+
+def _refresh_months(analytics, months: set) -> None:
+    if not months:
+        return
+    selected = [sorted(months)]
+    analytics.execute(
+        "DELETE FROM print_job_monthly WHERE month IN (SELECT unnest(?::DATE[]))",
+        selected,
+    )
+    analytics.execute(
+        "INSERT INTO print_job_monthly WITH print_job AS (SELECT * FROM main.print_job "
+        "WHERE date_trunc('month', occurred_at)::DATE IN (SELECT unnest(?::DATE[]))) "
+        + monthly_print_query(Dialect.DUCKDB),
+        selected,
+    )
 
 
 def _ensure_table(analytics, table: str) -> None:
     analytics.execute(f"""
         CREATE TABLE IF NOT EXISTS {table} (
-            id BIGINT PRIMARY KEY,
-            revision BIGINT NOT NULL,
-            printer_id BIGINT,
-            printer_name VARCHAR,
-            occurred_at TIMESTAMP,
-            state VARCHAR CHECK (state IN ('completed', 'failed', 'cancelled')),
-            filament_g DOUBLE,
-            cost DOUBLE,
+            {physical_columns(PRINT_FACT, Dialect.DUCKDB)},
+            PRIMARY KEY (id),
+            CHECK (state IN ('completed', 'failed', 'cancelled')),
             CHECK ((state IS NULL) = (occurred_at IS NULL))
         )
     """)
@@ -59,24 +173,14 @@ def _upsert(analytics, table: str, rows: Sequence[RowMapping]) -> None:
     payload = json.dumps(
         [dict(row) for row in rows], default=datetime.isoformat, allow_nan=False
     )
+    structure = ", ".join(f"{item.name} {item.duckdb}" for item in PRINT_FACT)
+    update = ", ".join(f"{name} = excluded.{name}" for name in PRINT_COLUMNS[1:])
     analytics.execute(
         f"""
         INSERT INTO {table}
         SELECT job.*
-        FROM (
-            SELECT unnest(CAST(?::JSON AS STRUCT(
-                id BIGINT, revision BIGINT, printer_id BIGINT, printer_name VARCHAR,
-                occurred_at TIMESTAMP, state VARCHAR, filament_g DOUBLE, cost DOUBLE
-            )[])) AS job
-        )
-        ON CONFLICT (id) DO UPDATE SET
-            revision = excluded.revision,
-            printer_id = excluded.printer_id,
-            printer_name = excluded.printer_name,
-            occurred_at = excluded.occurred_at,
-            state = excluded.state,
-            filament_g = excluded.filament_g,
-            cost = excluded.cost
+        FROM (SELECT unnest(CAST(?::JSON AS STRUCT({structure})[])) AS job)
+        ON CONFLICT (id) DO UPDATE SET {update}
         WHERE excluded.revision > {table}.revision
         """,
         [payload],
@@ -86,7 +190,7 @@ def _upsert(analytics, table: str, rows: Sequence[RowMapping]) -> None:
 def rebuild_print_projection(session: Session, path: Path) -> int:
     """Replace the active projection only after the new snapshot is complete."""
     if path.exists() and shutil.disk_usage(path.parent).free < path.stat().st_size:
-        raise RuntimeError("Insufficient disk space to rebuild print analytics")
+        raise RuntimeError(INSUFFICIENT_PROJECTION_SPACE)
     source = print_job_snapshot()
     expected = SnapshotProof()
     with connect(path) as analytics:
@@ -111,6 +215,12 @@ def rebuild_print_projection(session: Session, path: Path) -> int:
                 )
             analytics.execute("DROP TABLE IF EXISTS print_job")
             analytics.execute("ALTER TABLE print_job_build RENAME TO print_job")
+            _build_monthly(analytics)
+            duck_build_outcomes(analytics)
+            analytics.execute(
+                "CREATE INDEX analytics_by_printer ON print_job (printer_id)"
+            )
+            analytics.execute("CREATE INDEX analytics_by_model ON print_job (model_id)")
             analytics.commit()
         except BaseException:
             analytics.rollback()
@@ -120,10 +230,7 @@ def rebuild_print_projection(session: Session, path: Path) -> int:
 
 def projection_matches(session: Session, path: Path) -> bool:
     with connect(path) as analytics:
-        if not analytics.execute(
-            "SELECT count(*) FROM information_schema.tables "
-            "WHERE table_schema = 'main' AND table_name = 'print_job'"
-        ).fetchall()[0][0]:
+        if not _table_exists(analytics, "print_job"):
             return False
         actual = SnapshotProof()
         cursor = analytics.execute(
@@ -140,4 +247,12 @@ def projected_monthly_totals(
 ) -> list[MonthlyPrinterTotals]:
     """Read the persisted aggregate for an operator-owned projection."""
     with connect(path) as analytics:
-        return read_monthly_printer_totals(analytics, limit=limit, offset=offset)
+        if not _table_exists(analytics, "print_job_monthly"):
+            return read_monthly_printer_totals(analytics, limit=limit, offset=offset)
+        query = "SELECT * FROM print_job_monthly ORDER BY month, printer_id NULLS LAST"
+        cursor = (
+            analytics.execute(query)
+            if limit is None
+            else analytics.execute(query + " LIMIT ? OFFSET ?", [limit, offset])
+        )
+        return [MonthlyPrinterTotals(*row) for row in cursor.fetchall()]

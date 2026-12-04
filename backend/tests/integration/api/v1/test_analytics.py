@@ -4,6 +4,7 @@ from pydantic import SecretStr
 
 from app.core.config import _overlay
 from app.db.models import FileType, JobKind
+from app.modules.analytics import reads
 from app.modules.work import nudge
 
 _PATH = "/api/v1/analytics/prints/monthly"
@@ -45,6 +46,17 @@ class TestMonthlyAnalytics:
         nudge(JobKind.ANALYTICS_PROJECT)
         work_engine.drain()
 
+        read = reads._monthly_rows
+        queries = []
+
+        def observe(*args):
+            queries.append(args)
+            return read(*args)
+
+        monkeypatch.setattr(reads, "_monthly_rows", observe)
+        client.get(_PATH, headers=auth_headers).raise_for_status()
+        client.get(_PATH, headers=auth_headers).raise_for_status()
+
         creation = client.post(
             f"/api/v1/models/{model.id}/print-jobs",
             headers=auth_headers,
@@ -56,6 +68,7 @@ class TestMonthlyAnalytics:
         work_engine.drain()
         fresh = client.get(_PATH, params={"fresh": token}, headers=auth_headers)
 
+        assert len(queries) == 2
         assert stale.json()["stale"] is True
         assert stale.json()["rows"] == []
         assert fresh.json()["stale"] is False
@@ -79,3 +92,69 @@ class TestPrinterTemperatureSeries:
         )
 
         assert response.status_code == 403
+
+
+class TestTelemetryRetention:
+    path = "/api/v1/analytics/telemetry/retention"
+
+    def test_denies_nonadministrators(self, client, user_headers):
+        assert client.get(self.path, headers=user_headers("member")).status_code == 403
+
+    def test_requires_confirmation_to_shorten_retention(self, client, auth_headers):
+        current = client.get(self.path, headers=auth_headers).json()
+
+        response = client.put(
+            self.path,
+            headers=auth_headers,
+            json={"selection": {"mode": "days", "days": 30}, "expected": current},
+        )
+
+        assert response.status_code == 422
+        assert response.json()["detail"] == "telemetry_retention_confirmation_required"
+
+    def test_restores_the_environment_setting_after_clearing_override(
+        self, client, auth_headers, monkeypatch
+    ):
+        monkeypatch.setitem(_overlay, "analytics_telemetry_retention", "120d")
+        current = client.get(self.path, headers=auth_headers).json()
+        changed = client.put(
+            self.path,
+            headers=auth_headers,
+            json={"selection": {"mode": "forever"}, "expected": current},
+        ).json()
+
+        result = client.put(
+            self.path,
+            headers=auth_headers,
+            json={
+                "selection": {"mode": "inherit"},
+                "expected": changed,
+                "confirm_reduction": True,
+            },
+        ).json()
+
+        assert result["source"] == "environment"
+        assert result["effective"] == {"mode": "days", "days": 120}
+
+    def test_rejects_an_edit_of_an_outdated_policy(self, client, auth_headers):
+        prior = client.get(self.path, headers=auth_headers).json()
+        assert (
+            client.put(
+                self.path,
+                headers=auth_headers,
+                json={"selection": {"mode": "forever"}, "expected": prior},
+            ).status_code
+            == 200
+        )
+
+        result = client.put(
+            self.path,
+            headers=auth_headers,
+            json={
+                "selection": {"mode": "days", "days": 45},
+                "expected": prior,
+                "confirm_reduction": True,
+            },
+        )
+
+        assert result.status_code == 409

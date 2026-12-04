@@ -22,6 +22,7 @@ from pydantic import (
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.host_cpus import default_native_jobs
+from app.core.telemetry_retention import MAX_DAYS, RetentionText
 
 # ---------------------------------------------------------------------------
 # Shared overlay dict — written by runtime_config, read by ConfigResolver.
@@ -223,8 +224,10 @@ class Settings(BaseSettings):
     process_role: ProcessRole = ProcessRole.ALL
     api_runs_jobs: bool = True
     analytics_url: SecretStr = SecretStr("")
+    analytics_read_url: SecretStr = SecretStr("")
     analytics_telemetry_enabled: bool = False
-    analytics_telemetry_retention_days: int = Field(default=90, ge=1, le=3650)
+    analytics_telemetry_retention: RetentionText | None = None
+    analytics_telemetry_retention_days: int = Field(default=90, ge=1, le=MAX_DAYS)
     executor_id: str | None = Field(default=None, min_length=1, max_length=128)
     shared_storage: bool = False
     # DBOS polls each lane. This is dispatch latency, separate from the

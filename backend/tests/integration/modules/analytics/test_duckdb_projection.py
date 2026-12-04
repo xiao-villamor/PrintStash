@@ -98,3 +98,37 @@ class TestProjectPrintJobs:
         db_session.commit()
 
         assert projected_monthly_totals(path) == []
+
+    def test_rolls_back_fact_updates_if_the_monthly_summary_write_fails(
+        self, db_session, make_model, make_file, make_print_job, tmp_path
+    ):
+        job = make_print_job(
+            make_file(make_model()), state=PrintJobState.COMPLETED, cost=2.5
+        )
+        path = tmp_path / "analytics.duckdb"
+        project_print_jobs(db_session, path)
+        db_session.commit()
+        job.cost = 7
+        db_session.commit()
+        with connect(path) as stored:
+            stored.execute("ALTER TABLE print_job_monthly ADD COLUMN extra VARCHAR")
+
+        with pytest.raises(duckdb.BinderException):
+            project_print_jobs(db_session, path)
+
+        with connect(path) as stored:
+            assert stored.execute("SELECT cost FROM print_job").fetchone() == (2.5,)
+            assert stored.execute(
+                "SELECT total_cost FROM print_job_monthly"
+            ).fetchone() == (2.5,)
+
+    def test_a_parallel_cursor_sees_only_committed_rows(self, tmp_path):
+        path = tmp_path / "analytics.duckdb"
+        with connect(path) as writer:
+            writer.execute("CREATE TABLE example (value INT)")
+            writer.begin()
+            writer.execute("INSERT INTO example VALUES (7)")
+            with connect(path) as reader:
+                assert reader.execute("SELECT value FROM example").fetchone() is None
+                writer.commit()
+                assert reader.execute("SELECT value FROM example").fetchone() == (7,)

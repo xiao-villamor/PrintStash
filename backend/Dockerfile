@@ -150,6 +150,7 @@ RUN chmod 0755 ./docker-entrypoint.sh
 # staging, backups, caches) is a child, and staging must share that mount for
 # imports to publish by hard link instead of copying.
 ENV VAULT_DATA_ROOT=/data \
+    VAULT_ANALYTICS_URL=duckdb:///analytics/prints.duckdb \
     PUID=10001 \
     PGID=10001 \
     PRINTSTASH_IMAGE_VARIANT=${PRINTSTASH_VARIANT}
