@@ -25,3 +25,20 @@ lifespans and `python -m benchmarks.database.upgrade_rehearsal indexes` to
 measure the two index revisions on populated disposable databases. Record the
 tested source revisions, engine versions, row counts, elapsed time and measured
 disk/WAL growth. Label unmeasured writer wait and space outside the database.
+
+## Audit a real deployment
+
+`python -m benchmarks.audit run` (from `backend/`) starts a fresh app on a
+disposable data root, loads a directory of models as an external library
+(hard-linked copy; the source is never written), crawls every GET route found in
+`/openapi.json` with ids taken from the server's own responses, and writes
+`trace.jsonl`, `report.md` and `unresolved.txt` under `--out` (use ignored
+`reports/`). The report ranks routes by statements, latency and response size and
+lists repeated reads, row-by-row writes, full scans and temporary sorts with the
+first application call site. Pass `--baseline <older trace.jsonl>` to see
+statements and milliseconds per route before and after a change;
+`python -m benchmarks.audit report TRACE` re-renders a trace. `--database-url`
+audits PostgreSQL. Repeats of one statement shape are candidates, not verdicts:
+confirm each against the access pattern before batching. Routes needing ids the
+crawl cannot find, and every non-GET route, are outside its coverage. Set
+`TMPDIR`/`--workdir` to a disk with room for the library.
