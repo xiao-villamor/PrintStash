@@ -10,7 +10,11 @@ from sqlmodel import select
 from app.core.config import _overlay
 from app.db.models import AnalyticsProjectionState, JobKind, Metadata, PrinterProvider
 from app.modules.analytics import duckdb_projection
+from app.modules.analytics.configuration import AnalyticsUnavailableReason
+from app.modules.analytics.metric_catalog import MetricKind
+from app.modules.analytics.metric_reads import MetricReport, Rate
 from app.modules.analytics.monthly_prints import monthly_printer_totals
+from app.modules.analytics.reads import MonthlyAnalyticsUnavailable, catalog_metric
 from app.modules.library.model_views import statistics
 from app.modules.library.model_views.access import accessible_live_model_ids_stmt
 from app.modules.work import nudge
@@ -19,6 +23,7 @@ from tests.factories import (
     build_printer_maintenance_log,
     build_printer_maintenance_window,
     build_tag,
+    build_user,
 )
 from tests.factories.analytics import (
     STATISTICS_NOW,
@@ -63,6 +68,51 @@ def _project(work_engine):
 
 
 class TestStatisticsProjection:
+    def test_reads_catalog_metrics_from_the_worker_projection(
+        self, report, e2e_db, work_engine, make_statistics_vault
+    ):
+        make_statistics_vault()
+        operator = build_user(e2e_db, superuser=True)
+        _project(work_engine)
+
+        result = catalog_metric(e2e_db, operator, MetricKind.SUCCESS_RATE)
+
+        assert isinstance(result, MetricReport)
+        assert [row.values["success_rate"] for row in result.rows] == [Rate(2, 3, 3)]
+
+    def test_catalog_reports_pending_dimension_changes(
+        self, report, e2e_db, work_engine, make_statistics_vault
+    ):
+        vault = make_statistics_vault()
+        operator = build_user(e2e_db, superuser=True)
+        _project(work_engine)
+        ready = catalog_metric(e2e_db, operator, MetricKind.SUCCESS_RATE)
+        assert isinstance(ready, MetricReport)
+        assert not ready.projection.pending_fact_changes
+        vault.visible.name = "Renamed"
+        e2e_db.commit()
+
+        pending = catalog_metric(e2e_db, operator, MetricKind.SUCCESS_RATE)
+
+        assert isinstance(pending, MetricReport)
+        assert pending.projection.pending_fact_changes
+        assert pending.projection.generation == ready.projection.generation
+
+    def test_catalog_waits_for_a_compatible_layout(
+        self, report, e2e_db, work_engine, make_statistics_vault
+    ):
+        make_statistics_vault()
+        operator = build_user(e2e_db, superuser=True)
+        _project(work_engine)
+        active = e2e_db.get_one(AnalyticsProjectionState, 1)
+        active.layout_fingerprint = "0" * 64
+        e2e_db.commit()
+
+        result = catalog_metric(e2e_db, operator, MetricKind.SUCCESS_RATE)
+
+        assert isinstance(result, MonthlyAnalyticsUnavailable)
+        assert result.reason is AnalyticsUnavailableReason.REBUILDING
+
     @pytest.mark.asyncio
     async def test_serves_transactional_statistics_with_a_retired_url(
         self, api, tmp_path, monkeypatch, make_statistics_vault
