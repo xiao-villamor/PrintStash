@@ -1,0 +1,374 @@
+"""Committed Statistics facts through the shipped worker and both SQL engines."""
+
+from datetime import datetime, timedelta
+
+import pytest
+from pydantic import SecretStr
+from sqlmodel import select
+
+from app.core.config import _overlay
+from app.db.models import JobKind, Metadata
+from app.modules.analytics import clickhouse_projection, duckdb_projection
+from app.modules.analytics.configuration import configured_analytics
+from app.modules.analytics.monthly_prints import monthly_printer_totals
+from app.modules.analytics.statistics_facts import STATISTICS_TABLES
+from app.modules.analytics.statistics_projection import analytics_table
+from app.modules.library.model_views import statistics
+from app.modules.library.model_views.access import accessible_live_model_ids_stmt
+from app.modules.work import nudge
+from tests.containers import clickhouse_connection
+from tests.factories import (
+    build_printer_maintenance_log,
+    build_printer_maintenance_window,
+    build_tag,
+)
+from tests.factories.analytics import (
+    STATISTICS_NOW,
+    build_print_telemetry_summary,
+    build_statistics_vault,
+)
+
+
+class Report:
+    def __init__(self, path, config):
+        self.path = path
+        self.config = config
+
+    def rows(self, table, columns):
+        if self.config is None:
+            predicate = "state IS NOT NULL" if table == "print_job" else "present"
+            physical = table if table == "print_job" else f"analytics_{table}"
+            with duckdb_projection.connect(self.path) as engine:
+                return engine.execute(
+                    f"SELECT {columns} FROM {physical} WHERE {predicate} ORDER BY id"
+                ).fetchall()
+        predicate = "state IS NOT NULL" if table == "print_job" else "present"
+        with clickhouse_projection.connect(self.config) as engine:
+            return engine.query(
+                f"SELECT {columns} FROM analytics_{table} FINAL WHERE sign = 1 AND {predicate} ORDER BY id"
+            ).result_rows
+
+    def monthly(self):
+        if self.config is None:
+            return duckdb_projection.projected_monthly_totals(self.path)
+        with clickhouse_projection.connect(self.config) as engine:
+            return clickhouse_projection.projected_monthly_totals(engine)
+
+
+@pytest.fixture(
+    params=["duckdb", pytest.param("clickhouse", marks=pytest.mark.clickhouse)]
+)
+def report(request, tmp_path, monkeypatch, e2e_db, work_engine):
+    monkeypatch.setitem(_overlay, "data_root", tmp_path)
+    if request.param == "duckdb":
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics/report.duckdb")
+        )
+        yield Report(tmp_path / "analytics/report.duckdb", None)
+        return
+
+    monkeypatch.setitem(_overlay, "analytics_url", SecretStr(clickhouse_connection()))
+    config = configured_analytics()
+    with clickhouse_projection.connect(config) as client:
+        for name in (
+            "analytics_print_job",
+            *(analytics_table(table) for table in STATISTICS_TABLES),
+        ):
+            client.command(f"DROP TABLE IF EXISTS {name} SYNC")
+    yield Report(None, config)
+
+
+@pytest.fixture
+def make_statistics_vault(e2e_db):
+    return lambda: build_statistics_vault(e2e_db)
+
+
+def _project(work_engine):
+    nudge(JobKind.ANALYTICS_PROJECT)
+    work_engine.drain()
+
+
+class TestStatisticsProjection:
+    def test_matches_the_monthly_reference(
+        self, report, e2e_db, work_engine, make_statistics_vault
+    ):
+        vault = make_statistics_vault()
+        _project(work_engine)
+        for row in (
+            vault.printer,
+            vault.model,
+            vault.artifact,
+            vault.visible,
+            vault.manual,
+        ):
+            row.deleted_at = STATISTICS_NOW
+            e2e_db.commit()
+            _project(work_engine)
+            assert report.monthly() == monthly_printer_totals(e2e_db)
+            row.deleted_at = None
+            e2e_db.commit()
+            _project(work_engine)
+            assert report.monthly() == monthly_printer_totals(e2e_db)
+        assert len(report.monthly()) == 4
+
+    def test_preserves_frozen_costs(
+        self, report, e2e_db, work_engine, make_statistics_vault
+    ):
+        vault = make_statistics_vault()
+        _project(work_engine)
+        vault.profile.cost_per_kg = 100
+        e2e_db.commit()
+        _project(work_engine)
+        assert report.rows("filament_profile", "cost_per_kg, spoolman_filament_id") == [
+            (100, 17)
+        ]
+        assert report.rows(
+            "print_job",
+            "cost, filament_g, production_total_cost, production_cost_estimated",
+        ) == [
+            (0, 0, 0, False),
+            (None, None, None, None),
+            (None, None, None, None),
+            (None, None, None, None),
+        ]
+
+    def test_reuses_current_collection_permissions(
+        self, report, e2e_db, work_engine, make_statistics_vault
+    ):
+        vault = make_statistics_vault()
+        _project(work_engine)
+
+        def allowed_jobs():
+            visible = set(
+                e2e_db.exec(accessible_live_model_ids_stmt(e2e_db, vault.viewer))
+            )
+            return [
+                job_id
+                for job_id, model_id in report.rows("print_job", "id, model_id")
+                if model_id in visible
+            ]
+
+        assert allowed_jobs() == [vault.manual.id, vault.cancelled.id, vault.failed.id]
+        vault.model.collection_id = vault.restricted.id
+        e2e_db.commit()
+        assert allowed_jobs() == []
+        _project(work_engine)
+        assert report.rows("model", "id, collection_id") == [
+            (vault.model.id, vault.restricted.id)
+        ]
+        vault.model.collection_id = vault.visible.id
+        e2e_db.commit()
+        assert allowed_jobs() == [vault.manual.id, vault.cancelled.id, vault.failed.id]
+        e2e_db.delete(vault.grant)
+        e2e_db.commit()
+        assert allowed_jobs() == []
+
+    def test_supplies_the_five_period_parity_reference(
+        self, report, e2e_db, work_engine, make_statistics_vault, monkeypatch
+    ):
+        make_statistics_vault()
+        monkeypatch.setattr(statistics, "utcnow", lambda: STATISTICS_NOW)
+        _project(work_engine)
+        rows = report.rows(
+            "print_job",
+            "occurred_at, state, cost, filament_g, actual_duration_s, estimated_time_s",
+        )
+        for period, days in (
+            ("7d", 7),
+            ("30d", 30),
+            ("90d", 90),
+            ("1y", 365),
+            ("all", None),
+        ):
+            legacy = statistics.print_statistics(e2e_db, period)
+            window = [
+                row
+                for row in rows
+                if days is None
+                or row[0].replace(tzinfo=None) >= STATISTICS_NOW - timedelta(days=days)
+            ]
+            completed = [row for row in window if row[1] == "completed"]
+            assert legacy.total_prints == len(completed)
+            assert legacy.total_cost == sum(
+                row[2] for row in completed if row[2] is not None
+            )
+            assert legacy.total_filament_g == sum(
+                row[3] for row in completed if row[3] is not None
+            )
+            assert legacy.total_print_time_s == sum(
+                row[4] if row[4] is not None else row[5]
+                for row in completed
+                if row[4] is not None or row[5] is not None
+            )
+            assert legacy.outcomes.failed == sum(row[1] == "failed" for row in window)
+            assert legacy.outcomes.cancelled == sum(
+                row[1] == "cancelled" for row in window
+            )
+
+    def test_tombstones_dependent_library_rows(
+        self, report, e2e_db, work_engine, make_statistics_vault
+    ):
+        vault = make_statistics_vault()
+        tag = build_tag(e2e_db)
+        vault.model.tags.append(tag)
+        e2e_db.commit()
+        _project(work_engine)
+        assert report.rows("model", "tag_ids") == [(str(tag.id),)]
+        assert report.rows("revision", "id, model_id, is_recommended") == [
+            (vault.artifact.id, vault.model.id, True)
+        ]
+        assert report.rows("artifact", "id, size_bytes") == [
+            (vault.artifact.id, vault.artifact.size_bytes)
+        ]
+        vault.artifact.revision_label = "Revised"
+        vault.artifact.size_bytes += 1
+        tag.deleted_at = STATISTICS_NOW
+        e2e_db.commit()
+        _project(work_engine)
+        assert report.rows("revision", "revision_label") == [("Revised",)]
+        assert report.rows("artifact", "size_bytes") == [(vault.artifact.size_bytes,)]
+        assert report.rows("model", "tag_ids") == [(None,)]
+
+        vault.visible.deleted_at = STATISTICS_NOW
+        e2e_db.commit()
+        _project(work_engine)
+        for table in ("collection", "model", "revision", "artifact"):
+            assert (
+                vault.visible.id
+                if table == "collection"
+                else vault.model.id
+                if table == "model"
+                else vault.artifact.id,
+            ) not in report.rows(table, "id")
+        vault.visible.deleted_at = None
+        e2e_db.commit()
+        _project(work_engine)
+        assert report.rows("artifact", "id") == [(vault.artifact.id,)]
+
+    @pytest.mark.parametrize(
+        ("table", "builder", "target", "field", "original", "correction"),
+        [
+            (
+                "maintenance_event",
+                build_printer_maintenance_log,
+                "printer",
+                "counter_value",
+                None,
+                15,
+            ),
+            (
+                "maintenance_window",
+                build_printer_maintenance_window,
+                "printer",
+                "reason",
+                None,
+                None,
+            ),
+            (
+                "print_telemetry_summary",
+                build_print_telemetry_summary,
+                "manual",
+                "missed_samples",
+                1,
+                2,
+            ),
+        ],
+    )
+    def test_reconciles_printer_dependent_facts(
+        self,
+        report,
+        e2e_db,
+        work_engine,
+        make_statistics_vault,
+        table,
+        builder,
+        target,
+        field,
+        original,
+        correction,
+    ):
+        vault = make_statistics_vault()
+        _project(work_engine)
+        row = builder(e2e_db, getattr(vault, target))
+        if table == "maintenance_window":
+            field = "ends_at"
+            original = row.ends_at
+            correction = original + timedelta(hours=1)
+
+        def values():
+            return [
+                value.replace(tzinfo=None) if isinstance(value, datetime) else value
+                for (value,) in report.rows(table, field)
+            ]
+
+        _project(work_engine)
+        assert values() == [original]
+        setattr(row, field, correction)
+        e2e_db.commit()
+        _project(work_engine)
+        assert values() == [correction]
+        vault.printer.deleted_at = STATISTICS_NOW
+        e2e_db.commit()
+        _project(work_engine)
+        assert values() == []
+        vault.printer.deleted_at = None
+        e2e_db.commit()
+        _project(work_engine)
+        assert values() == [correction]
+
+    def test_reconciles_observed_spool(
+        self, report, e2e_db, work_engine, make_statistics_vault
+    ):
+        vault = make_statistics_vault()
+        _project(work_engine)
+        assert report.rows("spool", "id, spool_name") == [(7, "Sample roll")]
+        vault.manual.spool_id = 8
+        vault.manual.spool_name = "Replacement roll"
+        e2e_db.commit()
+        _project(work_engine)
+        assert report.rows("spool", "id, spool_name") == [(8, "Replacement roll")]
+        vault.manual.deleted_at = STATISTICS_NOW
+        e2e_db.commit()
+        _project(work_engine)
+        assert report.rows("spool", "id") == []
+        vault.manual.deleted_at = None
+        e2e_db.commit()
+        _project(work_engine)
+        assert report.rows("spool", "id") == [(8,)]
+
+    def test_reconciles_user_dimension(
+        self, report, e2e_db, work_engine, make_statistics_vault
+    ):
+        vault = make_statistics_vault()
+        _project(work_engine)
+        assert (vault.viewer.id, vault.viewer.username) in report.rows(
+            "user", "id, username"
+        )
+        vault.viewer.username = "renamed"
+        e2e_db.commit()
+        _project(work_engine)
+        assert (vault.viewer.id, "renamed") in report.rows("user", "id, username")
+        vault.viewer.deleted_at = STATISTICS_NOW
+        e2e_db.commit()
+        _project(work_engine)
+        assert (vault.viewer.id,) not in report.rows("user", "id")
+        vault.viewer.deleted_at = None
+        e2e_db.commit()
+        _project(work_engine)
+        assert (vault.viewer.id,) in report.rows("user", "id")
+
+    def test_projects_slicer_corrections(
+        self, report, e2e_db, work_engine, make_statistics_vault
+    ):
+        vault = make_statistics_vault()
+        _project(work_engine)
+        assert report.rows("print_job", "source, gcode_revision_id, wall_loops")[
+            :2
+        ] == [("vault", vault.artifact.id, 2), ("external", None, None)]
+        metadata = e2e_db.exec(
+            select(Metadata).where(Metadata.file_id == vault.artifact.id)
+        ).one()
+        metadata.wall_loops = 5
+        e2e_db.commit()
+        _project(work_engine)
+        assert report.rows("print_job", "wall_loops") == [(5,), (None,), (5,), (5,)]
