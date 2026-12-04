@@ -185,6 +185,17 @@ export interface ModelBoundingBoxRead {
   z_mm: number;
 }
 
+export type FailureCategory =
+  | "adhesion"
+  | "spaghetti"
+  | "clog"
+  | "layer_shift"
+  | "filament_runout"
+  | "power_loss"
+  | "firmware_error"
+  | "user_cancelled"
+  | "unknown";
+
 export interface ModelPrintJobRead {
   id: number;
   printer_id: number | null;
@@ -206,6 +217,7 @@ export interface ModelPrintJobRead {
   gcode_revision_number: number | null;
   revision_label: string | null;
   state: PrintJobState;
+  failure_category: FailureCategory | null;
   material_type: string | null;
   error: string | null;
   filament_used_g: number | null;
@@ -477,6 +489,7 @@ export interface ManualPrintJobCreate {
   started_at?: string | null;
   finished_at?: string | null;
   error?: string | null;
+  failure_category?: FailureCategory;
 }
 
 export interface ImportedPrintJobRead {

@@ -68,6 +68,7 @@ from app.core.security import (
 from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
+    FailureCategory,
     FilamentProfile,
     File,
     FileRevisionStatus,
@@ -78,6 +79,7 @@ from app.db.models import (
     ModelProvenanceSource,
     Printer,
     PrinterFile,
+    PrintFailure,
     PrintJob,
     PrintJobState,
     StagingLease,
@@ -85,7 +87,12 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session
+from app.db.transactions import begin_write
 from app.modules.analytics.jobs import nudge_projection
+from app.modules.analytics.print_facts import (
+    live_terminal_prints,
+    projected_failure_category,
+)
 from app.modules.analytics.reads import revision_receipt
 from app.modules.identity import rbac
 from app.modules.ingestion import library_transfer, staging_leases
@@ -120,6 +127,7 @@ from app.modules.library.trash import (
 from app.modules.media.preview_contracts import PreviewSize, ViewId
 from app.modules.media.source_cover_processing import MAX_SOURCE_COVER_BYTES
 from app.modules.printing import job_import, print_results
+from app.modules.printing.failure_categories import set_failure_category
 from app.modules.printing.moonraker import MoonrakerError
 from app.modules.printing.printer_jobs import reproducibility_payload
 from app.modules.storage import storage
@@ -166,6 +174,7 @@ from app.schemas.models import (
     ModelSort,
     ModelUpdate,
     OutlinerModelRead,
+    PrintFailureCategoryEdit,
     PrintStatisticsRead,
     RevisionBatchLabels,
     RevisionBatchResult,
@@ -1431,9 +1440,10 @@ def get_model_print_jobs(
     profiles = list(session.exec(select(FilamentProfile)).all())
 
     rows = session.exec(
-        select(PrintJob, Printer, File, Metadata)
+        select(PrintJob, Printer, File, Metadata, projected_failure_category())
         .outerjoin(Printer, Printer.id == PrintJob.printer_id)
         .join(File, File.id == PrintJob.file_id)
+        .outerjoin(PrintFailure, col(PrintFailure.job_id) == col(PrintJob.id))
         .outerjoin(Metadata, Metadata.file_id == File.id)
         .where(
             PrintJob.model_id == model_id,
@@ -1461,6 +1471,7 @@ def get_model_print_jobs(
             state=job.state,
             material_type=md.material_type if md else None,
             error=job.error,
+            failure_category=failure_category,
             filament_used_g=job.filament_used_g,
             actual_duration_s=job.actual_duration_s,
             production_cost=job.production_cost,  # type: ignore[arg-type]
@@ -1483,7 +1494,7 @@ def get_model_print_jobs(
                 ),
             ),
         )
-        for job, printer, file, md in rows
+        for job, printer, file, md, failure_category in rows
     ]
 
 
@@ -1565,6 +1576,15 @@ def create_manual_print_job(
     session.add(job)
     session.flush()
     assert job.id is not None
+    category = None
+    if state == PrintJobState.FAILED:
+        category = (
+            payload.failure_category
+            if payload.failure_category is not None
+            else FailureCategory.UNKNOWN
+        )
+        set_failure_category(session, job.id, category)
+        session.flush()
     receipt = revision_receipt(session, job.id)
     session.commit()
     if receipt is not None:
@@ -1590,6 +1610,7 @@ def create_manual_print_job(
         state=job.state,
         material_type=None,
         error=job.error,
+        failure_category=category,
         spool_id=job.spool_id,
         spool_name=job.spool_name,
         started_at=job.started_at,
@@ -1606,6 +1627,38 @@ def create_manual_print_job(
             ),
         ),
     )
+
+
+@router.patch(
+    "/print-jobs/{job_id}/failure-category",
+    response_model=PrintFailureCategoryEdit,
+    summary="Correct the classification of a failed print job",
+)
+def edit_print_failure_category(
+    job_id: int,
+    payload: PrintFailureCategoryEdit,
+    current_user: User = Depends(require_superuser),
+    session: Session = Depends(get_session),
+) -> PrintFailureCategoryEdit:
+    begin_write(session, immediate=True)
+    visible = live_terminal_prints().with_only_columns(col(PrintJob.id))
+    job = session.exec(
+        select(PrintJob)
+        .where(col(PrintJob.id) == job_id, col(PrintJob.id).in_(visible))
+        .with_for_update()
+    ).one_or_none()
+    if job is None:
+        raise HTTPException(status_code=404, detail={"code": "print_job_not_found"})
+    if job.state != PrintJobState.FAILED:
+        raise HTTPException(
+            status_code=409, detail={"code": "failure_category_requires_failed_print"}
+        )
+    set_failure_category(session, job_id, payload.failure_category)
+    job.updated_by = current_user.id
+    job.updated_at = utcnow()
+    session.commit()
+    nudge_projection()
+    return payload
 
 
 @router.post(

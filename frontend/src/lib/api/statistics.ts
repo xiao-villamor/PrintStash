@@ -1,5 +1,5 @@
 import { getJson, GetJsonOptions } from "@/lib/api/request";
-import { PrintStatisticsRead } from "@/types";
+import type { FailureCategory, PrintStatisticsRead } from "@/types";
 
 export type StatsPeriod = "7d" | "30d" | "90d" | "1y" | "all";
 
@@ -41,6 +41,7 @@ interface PrintHistoryJobs {
     filename: string;
     revision: PrintedRevision | null;
     state: FinishedPrintState;
+    failure_category: FailureCategory | null;
     occurred_at: string;
     cost: number | null;
   }[];

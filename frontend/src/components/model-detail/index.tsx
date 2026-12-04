@@ -1986,6 +1986,7 @@ function ModelDetailPresentation({
                     onViewActivity={() => openSection("history")}
                     onDraftClosed={() => setHistoryDraft(null)}
                     onJobCreated={(job) => void printJobQuery.publish(job)}
+                    onCategorySaved={() => void printJobQuery.refetch()}
                   />
                 )}
                 {activeTab === "history" && canViewPrinters && printJobQuery.isPending && (

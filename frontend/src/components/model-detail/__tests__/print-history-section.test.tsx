@@ -65,6 +65,7 @@ function aPrintJob(over: Partial<ModelPrintJobRead> = {}): ModelPrintJobRead {
     gcode_revision_number: 1,
     revision_label: "PLA draft",
     state: "completed",
+    failure_category: null,
     material_type: "PLA",
     error: null,
     filament_used_g: 42,
@@ -94,6 +95,7 @@ function renderHistory(
       modelId={1}
       gcodeFiles={[aGcode()]}
       onJobCreated={onJobCreated}
+      onCategorySaved={() => {}}
     />,
     {
       seed: [
@@ -279,11 +281,18 @@ describe("PrintHistorySection", () => {
         initialEntry: { fileId: 20, state: "failed" },
         routes: {
           "POST /api/v1/models/1/print-jobs": json(
-            aPrintJob({ id: 31, state: "failed", error: "Corner lifted" }),
+            aPrintJob({
+              id: 31,
+              state: "failed",
+              error: "Corner lifted",
+              failure_category: "adhesion",
+            }),
           ),
         },
       });
       await chooseVoron(user);
+      await user.click(screen.getByRole("button", { name: /^Failure category$/ }));
+      await user.click(screen.getByRole("option", { name: "Adhesion" }));
       await user.type(screen.getByRole("textbox", { name: "What went wrong" }), "Corner lifted");
 
       await user.keyboard("{Control>}{Enter}{/Control}");
@@ -294,6 +303,7 @@ describe("PrintHistorySection", () => {
         file_id: 20,
         state: "failed",
         error: "Corner lifted",
+        failure_category: "adhesion",
       });
     });
 

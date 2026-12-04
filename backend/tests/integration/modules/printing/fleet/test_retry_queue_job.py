@@ -17,7 +17,14 @@ from __future__ import annotations
 import pytest
 from sqlmodel import Session
 
-from app.db.models import File, Printer, PrintJobState, User
+from app.db.models import (
+    FailureCategory,
+    File,
+    Printer,
+    PrintFailure,
+    PrintJobState,
+    User,
+)
 from app.modules.printing import fleet
 from app.schemas.fleet import QueueJobCreate
 
@@ -41,12 +48,14 @@ class TestRetryQueueJob:
         job.retryable = True
         job.error = "connection refused"
         db_session.add(job)
+        db_session.add(PrintFailure(job_id=job.id, category=FailureCategory.UNKNOWN))
         db_session.commit()
 
         retried = fleet.retry_queue_job(db_session, int(job.id), operator)
 
         assert retried.state == PrintJobState.QUEUED
         assert retried.error is None
+        assert db_session.get(PrintFailure, retried.id) is None
 
     def test_clears_the_retryable_flag_so_it_is_not_retried_in_a_loop(
         self, db_session: Session, operator: User, artifact: File, printer: Printer

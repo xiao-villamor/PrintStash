@@ -101,6 +101,9 @@ _SQL = {
         _COST,
     ),
     MetricKind.PRINT_OUTCOMES: _metric(*_OUTCOMES),
+    MetricKind.FAILURES_BY_CATEGORY: _metric(
+        Measure("failed", "count(*)", "*"), population=_FAILED
+    ),
     MetricKind.SUCCESS_RATE: _metric(
         Ratio(
             "success_rate",

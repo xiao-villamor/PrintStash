@@ -4,7 +4,11 @@ from sqlalchemy import DDL, Connection, event, inspect
 from sqlalchemy.engine.mock import MockConnection
 from sqlmodel import SQLModel
 
-from app.db import analytics_metadata_capture_v1, analytics_statistics_capture_v2
+from app.db import (
+    analytics_failure_capture_v1,
+    analytics_metadata_capture_v1,
+    analytics_statistics_capture_v2,
+)
 
 _NAME = "ps_analytics_print_job_v1"
 _ACTIONS = (("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD"))
@@ -157,6 +161,9 @@ def _fresh_schema(metadata, connection: Connection, **_kwargs) -> None:
     if {"analytics_changes", *analytics_statistics_capture_v2.SOURCE_TABLES} <= tables:
         analytics_statistics_capture_v2.uninstall(connection)
         analytics_statistics_capture_v2.install(connection)
+        if "print_failures" in tables:
+            analytics_failure_capture_v1.uninstall(connection)
+            analytics_failure_capture_v1.install(connection)
     elif {
         "print_jobs",
         "analytics_changes",

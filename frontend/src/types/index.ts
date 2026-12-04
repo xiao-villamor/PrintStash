@@ -23,6 +23,7 @@ export type {
   ModelPrinterPresenceRead,
   ModelBoundingBoxRead,
   ModelPrintJobRead,
+  FailureCategory,
   ArtifactOutcomeRead,
   ModelListItem,
   ModelPageRead,

@@ -78,6 +78,18 @@ class PrintJobState(str, Enum):
     FAILED = "failed"
 
 
+class FailureCategory(StrEnum):
+    ADHESION = "adhesion"
+    SPAGHETTI = "spaghetti"
+    CLOG = "clog"
+    LAYER_SHIFT = "layer_shift"
+    FILAMENT_RUNOUT = "filament_runout"
+    POWER_LOSS = "power_loss"
+    FIRMWARE_ERROR = "firmware_error"
+    USER_CANCELLED = "user_cancelled"
+    UNKNOWN = "unknown"
+
+
 class VaultAuditMode(str, Enum):
     QUICK = "quick"
     FULL = "full"

@@ -1668,6 +1668,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
                           : "completed",
           material_type: null,
           error: payload.error ?? null,
+          failure_category: jobState === "failed" ? (payload.failure_category ?? "unknown") : null,
           filament_used_g: null,
           actual_duration_s: null,
           filament_cost: null,

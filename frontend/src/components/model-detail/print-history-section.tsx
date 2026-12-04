@@ -13,7 +13,11 @@ import { createManualPrintJob, getModelPrintJobs, importPrintJobsFromPrinter } f
 import { usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
 import { formatCost, formatGrams, timeAgo } from "@/lib/format";
 import { toast } from "@/lib/toast";
-import { FileRead, ModelPrintJobRead } from "@/types";
+import type { FailureCategory, FileRead, ModelPrintJobRead } from "@/types";
+import {
+  PrintFailureCategoryControl,
+  PrintFailureCategoryField,
+} from "@/components/print-failure-category";
 import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
 import { PrintJobCost } from "@/components/print-job-cost";
 import { printJobArtifactLabel } from "@/lib/print-job-reproducibility";
@@ -64,6 +68,7 @@ export function PrintHistorySection({
   modelId,
   gcodeFiles,
   onJobCreated,
+  onCategorySaved,
   initialEntry,
   revisionFilter = null,
   onRevisionFilter,
@@ -78,6 +83,7 @@ export function PrintHistorySection({
   modelId: number;
   gcodeFiles: FileRead[];
   onJobCreated: (job: ModelPrintJobRead) => void;
+  onCategorySaved: () => void;
   initialEntry?: { fileId: number; state: "completed" | "failed" } | null;
   revisionFilter?: number | null;
   onRevisionFilter?: (fileId: number | null) => void;
@@ -114,6 +120,7 @@ export function PrintHistorySection({
   const [startedAt, setStartedAt] = useState("");
   const [finishedAt, setFinishedAt] = useState("");
   const [jobError, setJobError] = useState("");
+  const [failureCategory, setFailureCategory] = useState<FailureCategory>("unknown");
   const [submitting, setSubmitting] = useState(false);
 
   // Spoolman inventory — only surfaced when the integration is enabled.
@@ -137,6 +144,7 @@ export function PrintHistorySection({
     setStartedAt("");
     setFinishedAt("");
     setJobError("");
+    setFailureCategory("unknown");
     setImportResults([]);
     setImportDone(false);
     // Printers come from the shared usePrinters() cache — no fetch needed here.
@@ -182,6 +190,7 @@ export function PrintHistorySection({
         started_at: startedAt || null,
         finished_at: finishedAt || null,
         error: jobState === "completed" ? null : jobError.trim() || null,
+        ...(jobState === "failed" && { failure_category: failureCategory }),
       });
       onJobCreated(job);
       closeRecord();
@@ -520,6 +529,13 @@ export function PrintHistorySection({
                     </p>
                   </div>
                 )}
+                {jobState === "failed" && (
+                  <PrintFailureCategoryField
+                    value={failureCategory}
+                    onChange={setFailureCategory}
+                    disabled={submitting}
+                  />
+                )}
               </div>
             ) : (
               <div className="space-y-2">
@@ -679,6 +695,13 @@ export function PrintHistorySection({
                         <p className="text-sm text-muted-foreground">
                           {uiText("spool · {value1}", { value1: String(job.spool_name ?? "") })}
                         </p>
+                      )}
+                      {job.failure_category && (
+                        <PrintFailureCategoryControl
+                          jobId={job.id}
+                          category={job.failure_category}
+                          onSaved={onCategorySaved}
+                        />
                       )}
                       {job.error && <p className="break-words text-sm text-error">{job.error}</p>}
                     </div>

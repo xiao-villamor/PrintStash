@@ -390,6 +390,7 @@ export function aModelPrintJob(
     gcode_revision_number: 1,
     revision_label: null,
     material_type: null,
+    failure_category: null,
     filament_used_g: null,
     actual_duration_s: null,
     filament_cost: null,
