@@ -15,6 +15,8 @@ import duckdb
 from sqlalchemy.engine import RowMapping
 from sqlmodel import Session
 
+from app.core.time import ensure_utc
+from app.db.models import PrintJobState
 from app.modules.analytics.generation import INSUFFICIENT_PROJECTION_SPACE
 from app.modules.analytics.layout import (
     PRINT_FACT,
@@ -32,6 +34,7 @@ from app.modules.analytics.outcomes import (
     duck_build_outcomes,
     duck_refresh_outcomes,
 )
+from app.modules.analytics.print_facts import DashboardPrint
 from app.modules.analytics.projection import (
     PRINT_COLUMNS,
     SnapshotProof,
@@ -355,3 +358,28 @@ def _upsert_statistics(
 ) -> None:
     _ensure_statistics_table(analytics, name, table)
     _upsert(analytics, name, rows, table.columns)
+
+
+def dashboard_print_rows(path: Path, start_at: datetime | None) -> list[DashboardPrint]:
+    lower_bound = (
+        ensure_utc(start_at).replace(tzinfo=None) if start_at is not None else None
+    )
+    with connect(path) as engine:
+        rows = engine.execute(
+            """
+            SELECT job.state, job.cost, job.filament_g, job.filament_used_g,
+                   job.actual_duration_s, job.occurred_at, model.collection_id,
+                   job.model_id, model.name, collection.name, collection.path,
+                   job.printer_id, job.printer_name,
+                   coalesce(job.printer_name, job.recorded_printer_name),
+                   job.material_type, job.material_brand, job.estimated_time_s
+            FROM print_job AS job
+            LEFT JOIN analytics_model AS model ON model.id = job.model_id AND model.present
+            LEFT JOIN analytics_collection AS collection
+                ON collection.id = model.collection_id AND collection.present
+            WHERE job.state IS NOT NULL AND (?::TIMESTAMP IS NULL OR job.occurred_at >= ?)
+            ORDER BY job.id
+            """,
+            [lower_bound, lower_bound],
+        ).fetchall()
+    return [DashboardPrint(PrintJobState(state), *values) for state, *values in rows]

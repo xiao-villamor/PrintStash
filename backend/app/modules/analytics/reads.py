@@ -7,7 +7,7 @@ from time import monotonic, sleep
 from typing import Literal
 
 from pydantic import BaseModel
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from app.db.models import (
     AnalyticsChange,
@@ -35,7 +35,7 @@ from app.modules.analytics.metric_reads import (
     read_metric,
 )
 from app.modules.analytics.outbox import pending_query
-from app.modules.analytics.print_facts import MonthlyPrinterTotals
+from app.modules.analytics.print_facts import DashboardPrint, MonthlyPrinterTotals
 
 
 class MonthlyAnalyticsUnavailable(BaseModel):
@@ -162,6 +162,43 @@ def catalog_metric(
             reason=AnalyticsUnavailableReason.ENGINE_UNAVAILABLE
         )
     return MetricReport(observed, rows)
+
+
+def projected_dashboard_prints(
+    session: Session, start_at: datetime | None
+) -> list[DashboardPrint] | None:
+    """Read the dashboard projection when it can replace the source safely."""
+    config = configured_analytics()
+    if config is None or needs_rebuild(session, config):
+        return None
+    if session.exec(pending_query().limit(1)).first() is not None:
+        return None
+
+    projection_stamp = select(
+        col(AnalyticsProjectionState.source_epoch),
+        col(AnalyticsProjectionState.applied_generation),
+    ).where(col(AnalyticsProjectionState.id) == 1)
+    before = session.exec(projection_stamp).one_or_none()
+    if before is None:
+        return None
+
+    from duckdb import Error as EngineError
+
+    from app.modules.analytics.duckdb_projection import dashboard_print_rows
+
+    try:
+        rows = dashboard_print_rows(config.path, start_at)
+    except EngineError:
+        return None
+
+    # A worker can apply print facts and dimensions between these reads.
+    # Fall back if a replay is pending or completed during the DuckDB read.
+    if (
+        session.exec(pending_query().limit(1)).first() is not None
+        or session.exec(projection_stamp).one_or_none() != before
+    ):
+        return None
+    return rows
 
 
 @lru_cache(maxsize=128)
