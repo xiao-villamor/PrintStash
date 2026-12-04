@@ -147,14 +147,13 @@ class TestDuckDBLedgerPartitions:
         from app.modules.analytics.duckdb_projection import connect
         from app.modules.analytics.layout import (
             TELEMETRY_LEDGER,
-            Dialect,
             physical_columns,
         )
 
         path = tmp_path / "analytics.duckdb"
         with connect(path) as stored:
             stored.execute(
-                f"CREATE TABLE printer_telemetry ({physical_columns(TELEMETRY_LEDGER, Dialect.DUCKDB)})"
+                f"CREATE TABLE printer_telemetry ({physical_columns(TELEMETRY_LEDGER)})"
             )
             stored.execute(
                 "INSERT INTO printer_telemetry (printer_id, sampled_at, state) VALUES (10, '2026-01-02', 'idle')"

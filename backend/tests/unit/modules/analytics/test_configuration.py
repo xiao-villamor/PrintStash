@@ -38,14 +38,25 @@ class TestConfiguredDuckDBPath:
         with pytest.raises(RuntimeError, match=message):
             configured_analytics()
 
-    def test_rejects_a_worker_topology(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("role", "runs_jobs"),
+        [
+            (ProcessRole.API, False),
+            (ProcessRole.WORKER, True),
+            (ProcessRole.ALL, False),
+        ],
+    )
+    def test_disables_analytics_outside_the_unified_process(
+        self, monkeypatch, tmp_path, role, runs_jobs
+    ):
         monkeypatch.setitem(
             _overlay, "analytics_url", SecretStr("duckdb:///analytics/local.duckdb")
         )
-        monkeypatch.setitem(_overlay, "process_role", ProcessRole.WORKER)
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setitem(_overlay, "process_role", role)
+        monkeypatch.setitem(_overlay, "api_runs_jobs", runs_jobs)
 
-        with pytest.raises(RuntimeError, match="requires a unified PrintStash process"):
-            configured_analytics()
+        assert configured_analytics() is None
 
     def test_is_unavailable_without_the_optional_engine(self, monkeypatch, tmp_path):
         monkeypatch.setitem(
@@ -59,37 +70,19 @@ class TestConfiguredDuckDBPath:
         assert configured_analytics() is None
 
 
-class TestClickHouseReadAccount:
-    @pytest.mark.parametrize(
-        "url",
-        [
-            "clickhouse://writer:secret@clickhouse:8123/printstash",
-            "clickhouse://reader:secret@other:8123/printstash",
-        ],
-    )
-    def test_rejects_a_reader_with_the_wrong_destination_or_identity(
-        self, monkeypatch, url
+class TestLegacyAnalyticsConfiguration:
+    @pytest.mark.parametrize("scheme", ["clickhouse", "clickhouses"])
+    def test_disables_a_retired_url_without_echoing_credentials(
+        self, monkeypatch, caplog, scheme
     ):
-        monkeypatch.setitem(
-            _overlay,
-            "analytics_url",
-            SecretStr("clickhouse://writer:secret@clickhouse:8123/printstash"),
-        )
-        monkeypatch.setitem(_overlay, "analytics_read_url", SecretStr(url))
+        from app.bootstrap.work import validate_topology
 
-        with pytest.raises(
-            RuntimeError, match="separate user on the same ClickHouse database"
-        ):
-            configured_analytics()
-
-    @pytest.mark.parametrize("writer", ["", "duckdb:///analytics.duckdb"])
-    def test_requires_a_clickhouse_writer_for_a_reader(self, monkeypatch, writer):
-        monkeypatch.setitem(_overlay, "analytics_url", SecretStr(writer))
         monkeypatch.setitem(
-            _overlay,
-            "analytics_read_url",
-            SecretStr("clickhouse://reader@clickhouse/db"),
+            _overlay, "analytics_url", SecretStr(f"{scheme}://writer:secret@legacy/db")
         )
 
-        with pytest.raises(RuntimeError, match="VAULT_ANALYTICS_READ_URL requires"):
-            configured_analytics()
+        validate_topology()
+
+        assert configured_analytics() is None
+        assert "UPGRADE.md" in caplog.text
+        assert "writer:secret" not in caplog.text

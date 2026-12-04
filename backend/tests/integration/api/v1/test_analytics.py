@@ -3,7 +3,7 @@
 import pytest
 from pydantic import SecretStr
 
-from app.core.config import _overlay
+from app.core.config import ProcessRole, _overlay
 from app.db.models import FileType, JobKind
 from app.modules.analytics import reads
 from app.modules.work import nudge
@@ -24,6 +24,27 @@ class TestMonthlyAnalytics:
         response = client.get(_PATH, headers=auth_headers)
 
         assert response.json() == {"status": "unavailable", "reason": "disabled"}
+
+    @pytest.mark.parametrize(
+        ("url", "role", "reason"),
+        [
+            (
+                "clickhouse://legacy.invalid/printstash",
+                ProcessRole.ALL,
+                "legacy_configuration",
+            ),
+            ("duckdb:///analytics.duckdb", ProcessRole.API, "unsupported_topology"),
+        ],
+    )
+    def test_reports_the_inactive_projection(
+        self, client, auth_headers, monkeypatch, url, role, reason
+    ):
+        monkeypatch.setitem(_overlay, "analytics_url", SecretStr(url))
+        monkeypatch.setitem(_overlay, "process_role", role)
+
+        response = client.get(_PATH, headers=auth_headers)
+
+        assert response.json() == {"status": "unavailable", "reason": reason}
 
     def test_reports_rebuilding_before_the_first_projection(
         self, client, auth_headers, monkeypatch, tmp_path
@@ -144,6 +165,29 @@ class TestPrinterTemperatureSeries:
         )
 
         assert response.json() == {"status": "unavailable", "reason": "disabled"}
+
+    def test_reports_unavailable_telemetry_in_a_split_deployment(
+        self, client, auth_headers, make_printer, monkeypatch
+    ):
+        printer = make_printer()
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        monkeypatch.setitem(_overlay, "process_role", ProcessRole.API)
+
+        response = client.get(
+            f"/api/v1/analytics/printers/{printer.id}/temperatures",
+            params={
+                "start_at": "2026-01-01T00:00:00Z",
+                "end_at": "2026-01-01T00:15:00Z",
+            },
+            headers=auth_headers,
+        )
+
+        assert response.json() == {
+            "status": "unavailable",
+            "reason": "unsupported_topology",
+        }
 
     def test_requires_printer_access(self, client, user_headers, make_printer):
         printer = make_printer()

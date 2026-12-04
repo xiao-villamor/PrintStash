@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from datetime import datetime
 
-from app.modules.analytics.layout import TELEMETRY_LEDGER, Dialect, physical_columns
+from app.modules.analytics.layout import TELEMETRY_LEDGER, physical_columns
 
 _RAW = "printer_telemetry"
 _TEMPLATE = "printer_telemetry_schema"
@@ -31,7 +31,7 @@ def _partitions(engine) -> set[str]:
 def _create_partition(engine, table: str) -> None:
     engine.execute(f"""
         CREATE TABLE IF NOT EXISTS {table} (
-            {physical_columns(TELEMETRY_LEDGER, Dialect.DUCKDB)},
+            {physical_columns(TELEMETRY_LEDGER)},
             CHECK (state IN ('printing', 'idle', 'paused', 'offline')),
             PRIMARY KEY (printer_id, sampled_at)
         )

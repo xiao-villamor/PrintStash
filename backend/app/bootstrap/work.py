@@ -119,9 +119,22 @@ def validate_topology() -> None:
     """
     from sqlalchemy.engine import make_url
 
-    from app.modules.analytics.configuration import configured_analytics
+    from app.modules.analytics.configuration import (
+        AnalyticsUnavailableReason,
+        analytics_configuration,
+    )
 
-    configured_analytics()
+    config = analytics_configuration()
+    if config is AnalyticsUnavailableReason.LEGACY_CONFIGURATION:
+        logger.warning(
+            "Analytics paused because VAULT_ANALYTICS_URL names a retired engine. "
+            "See UPGRADE.md for preserving telemetry before switching to DuckDB."
+        )
+    elif config is AnalyticsUnavailableReason.UNSUPPORTED_TOPOLOGY:
+        logger.warning(
+            "Embedded DuckDB analytics requires one unified PrintStash process. "
+            "This process will run with analytics disabled."
+        )
 
     role = settings.process_role
     split = listen_lanes() == [] or role is ProcessRole.WORKER

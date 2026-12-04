@@ -1,5 +1,46 @@
 # PrintStash Upgrade Guide
 
+## Switching from ClickHouse to DuckDB
+
+This applies to installations that ran a development build with ClickHouse
+analytics. A retained ClickHouse URL pauses the analytics projection and
+telemetry sampling. The vault and Statistics stay available through the
+transactional SQLite or PostgreSQL database. The health details report
+`legacy_configuration` until the URL is changed.
+
+1. Before replacing the old build, use its Backups screen to create and verify
+   a full PrintStash backup while ClickHouse is still reachable. If telemetry
+   was collected, check the ZIP for `printer-telemetry.jsonl`. Keep the backup,
+   the old build and the ClickHouse volume until you have verified recovery.
+   Raw printer readings can only be recovered from the old ledger or a backup
+   containing it.
+2. Quiesce writes when taking the final backup if you plan to restore it to the
+   production vault. Stop all old API and worker processes. Remove the
+   ClickHouse Compose profile, `VAULT_ANALYTICS_READ_URL` and the old service
+   credentials from the new deployment. Keep the existing transactional
+   database and vault volume.
+3. For one unified process, set `VAULT_PROCESS_ROLE=all`,
+   `VAULT_API_RUNS_JOBS=true` and
+   `VAULT_ANALYTICS_URL=duckdb:///analytics/prints.duckdb`. Use one API server
+   process with a private DuckDB file. From source, install the `analytics`
+   extra. The reconciler rebuilds the print facts, dimensions and monthly
+   totals from the transactional vault, including frozen costs. An existing
+   DuckDB installation may also rebuild its projection after the upgrade, while
+   keeping its telemetry ledger.
+4. To recover the archived readings, restore the verified PrintStash backup on
+   the unified DuckDB deployment. The restore recovers the raw ledger and
+   rebuilds temperature rollups. A full restore also returns the vault to the
+   backup's point in time. Use a separate unified vault to recover or inspect
+   historical readings if the production vault has newer writes. Check the
+   readings for a known printer and time range before removing the old service
+   or volume. Set the intended telemetry retention before resuming sampling,
+   so the normal retention job keeps the historical period you need.
+
+Keep `VAULT_ANALYTICS_URL` empty on split API and worker deployments. With a
+DuckDB URL present, those roles report `unsupported_topology` and continue
+running the transactional vault. Keep any telemetry-bearing backup for restore
+on a unified deployment, since restoring it requires a DuckDB destination.
+
 ## 0.16.0 notes
 
 Before installing 0.16.0, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)

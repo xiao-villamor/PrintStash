@@ -58,9 +58,8 @@ dependencies = [
 
 [project.optional-dependencies]
 # Ibis loads its SQL compiler registry at runtime, which imports packaging
-# even when only compiling DuckDB and ClickHouse SQL.
+# even when only compiling DuckDB SQL.
 analytics = ["duckdb>=1.4,<2", "ibis-framework>=12,<13", "packaging>=25,<27"]
-analytics-clickhouse = ["clickhouse-connect>=0.10,<2", "ibis-framework>=12,<13", "packaging>=25,<27"]
 async-db = [
     "aiosqlite>=0.22,<1",
 ]
@@ -84,8 +83,6 @@ storage-opendal = [
     "opendal==0.47.12",
 ]
 dev = [
-    "chdb>=4.5,<5",
-    "clickhouse-connect>=0.10,<2",
     "duckdb>=1.4,<2",
     "ibis-framework>=12,<13",
     # Builds tiny licensed ONNX contract fixtures; never downloads model weights.
@@ -159,7 +156,6 @@ markers = [
     "native_host: real native contention measured with exclusive suite host access (serial resource phase)",
     "bgcode: builds and runs the official converter through Docker",
     "postgres: runs against a real PostgreSQL container (tests/containers.py)",
-    "clickhouse: runs against a real ClickHouse Server container (tests/containers.py)",
     "remote_storage: runs against real Nextcloud and OpenSSH containers (tests/containers.py)",
     "s3: runs against a real SeaweedFS container (tests/containers.py)",
     "slow: large real fixtures or long simulations; excluded from the fast lane",

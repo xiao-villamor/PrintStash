@@ -1,12 +1,6 @@
-"""Engine-independent column contracts with explicit physical layouts."""
+"""Logical column contracts with their DuckDB storage types."""
 
 from dataclasses import dataclass
-from enum import StrEnum
-
-
-class Dialect(StrEnum):
-    DUCKDB = "duckdb"
-    CLICKHOUSE = "clickhouse"
 
 
 @dataclass(frozen=True)
@@ -14,45 +8,36 @@ class ColumnLayout:
     name: str
     logical: str
     duckdb: str
-    clickhouse: str
     nullable: bool = True
-    clickhouse_codec: str | None = None
 
-    def ddl(self, dialect: Dialect) -> str:
-        if dialect is Dialect.CLICKHOUSE:
-            data_type = (
-                f"Nullable({self.clickhouse})" if self.nullable else self.clickhouse
-            )
-        else:
-            data_type = self.duckdb if self.nullable else f"{self.duckdb} NOT NULL"
+    def ddl(self) -> str:
+        data_type = self.duckdb if self.nullable else f"{self.duckdb} NOT NULL"
         return f"{self.name} {data_type}"
 
 
 def integer(name: str, *, nullable: bool = True) -> ColumnLayout:
-    return ColumnLayout(name, "int64", "BIGINT", "Int64", nullable)
+    return ColumnLayout(name, "int64", "BIGINT", nullable)
 
 
 def measure(name: str, *, nullable: bool = True) -> ColumnLayout:
-    return ColumnLayout(name, "float64", "DOUBLE", "Float64", nullable)
+    return ColumnLayout(name, "float64", "DOUBLE", nullable)
 
 
 def string(name: str, *, nullable: bool = True) -> ColumnLayout:
-    return ColumnLayout(name, "string", "VARCHAR", "String", nullable)
+    return ColumnLayout(name, "string", "VARCHAR", nullable)
 
 
 def timestamp(name: str, *, nullable: bool = True) -> ColumnLayout:
-    return ColumnLayout(
-        name, "timestamp", "TIMESTAMP", "DateTime64(6, 'UTC')", nullable
-    )
+    return ColumnLayout(name, "timestamp", "TIMESTAMP", nullable)
 
 
 def boolean(name: str, *, nullable: bool = True) -> ColumnLayout:
-    return ColumnLayout(name, "boolean", "BOOLEAN", "Bool", nullable)
+    return ColumnLayout(name, "boolean", "BOOLEAN", nullable)
 
 
 IDENTITY_COLUMNS = (
     integer("id", nullable=False),
-    ColumnLayout("revision", "int64", "BIGINT", "UInt64", False),
+    integer("revision", nullable=False),
 )
 
 
@@ -120,25 +105,12 @@ PRINT_FACT = (
 )
 
 TELEMETRY_LEDGER = (
-    ColumnLayout("printer_id", "int64", "BIGINT", "Int64", False, "ZSTD"),
-    ColumnLayout(
-        "sampled_at",
-        "timestamp",
-        "TIMESTAMP",
-        "DateTime64(6, 'UTC')",
-        False,
-        "DoubleDelta, ZSTD",
-    ),
-    ColumnLayout(
-        "state",
-        "string",
-        "VARCHAR",
-        "Enum8('printing' = 1, 'idle' = 2, 'paused' = 3, 'offline' = 4)",
-        False,
-    ),
-    ColumnLayout("print_job_id", "int64", "BIGINT", "Int64", True, "ZSTD"),
+    integer("printer_id", nullable=False),
+    timestamp("sampled_at", nullable=False),
+    string("state", nullable=False),
+    integer("print_job_id"),
     *(
-        ColumnLayout(name, "float64", "DOUBLE", "Float64", True, "Gorilla, ZSTD")
+        measure(name)
         for name in ("nozzle_c", "bed_c", "chamber_c", "progress", "fan", "speed")
     ),
 )
@@ -155,5 +127,5 @@ def logical_schema(columns: tuple[ColumnLayout, ...]):
     )
 
 
-def physical_columns(columns: tuple[ColumnLayout, ...], dialect: Dialect) -> str:
-    return ",\n".join(column.ddl(dialect) for column in columns)
+def physical_columns(columns: tuple[ColumnLayout, ...]) -> str:
+    return ",\n".join(column.ddl() for column in columns)

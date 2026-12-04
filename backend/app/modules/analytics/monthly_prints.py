@@ -6,7 +6,6 @@ from datetime import datetime
 import duckdb
 from sqlmodel import Session
 
-from app.modules.analytics.layout import Dialect
 from app.modules.analytics.metrics import monthly_print_query
 from app.modules.analytics.print_facts import MonthlyPrinterTotals, live_terminal_prints
 
@@ -66,7 +65,7 @@ def read_monthly_printer_totals(
     limit: int | None = None,
     offset: int = 0,
 ) -> list[MonthlyPrinterTotals]:
-    query = monthly_print_query(Dialect.DUCKDB)
+    query = monthly_print_query()
     totals = (
         analytics.execute(query)
         if limit is None

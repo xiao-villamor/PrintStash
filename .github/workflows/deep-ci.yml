@@ -272,10 +272,6 @@ jobs:
             lane: full-resources
             paths: tests
             markers: native_host and not postgres and not s3 and not remote_storage and not bgcode
-          - suite: services-clickhouse
-            lane: full-resources
-            paths: tests
-            markers: clickhouse and not postgres and not s3 and not remote_storage and not bgcode and not native_host
     defaults:
       run:
         working-directory: backend

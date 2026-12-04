@@ -96,7 +96,9 @@
           "disabled",
           "rebuilding",
           "dependency_unavailable",
-          "engine_unavailable"
+          "engine_unavailable",
+          "legacy_configuration",
+          "unsupported_topology"
         ],
         "title": "AnalyticsUnavailableReason",
         "type": "string"

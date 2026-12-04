@@ -48,7 +48,10 @@ def split_vault(tmp_path: Path) -> dict[str, str]:
     # migrate and wait for exactly this schema.
     run_migrations(db_url)
     environment = vault_environment(tmp_path, db_url)
+    environment["VAULT_DATA_ROOT"] = str(tmp_path)
     environment["VAULT_SHARED_STORAGE"] = "true"
+    environment["VAULT_ANALYTICS_URL"] = "duckdb:///analytics/prints.duckdb"
+    environment["VAULT_ANALYTICS_TELEMETRY_ENABLED"] = "true"
     return environment
 
 
@@ -131,6 +134,12 @@ class TestSplitTopology:
     @pytest.mark.critical
     def test_workers_run_what_the_api_accepted(self, converged: dict) -> None:
         assert converged["states"] == {"metadata": "ready", "thumbnail": "ready"}
+
+    def test_split_processes_leave_the_duckdb_file_absent(
+        self, converged: dict
+    ) -> None:
+        data_root = Path(converged["env"]["VAULT_DATA_ROOT"])
+        assert not (data_root / "analytics" / "prints.duckdb").exists()
 
     def test_the_apis_client_hears_what_a_worker_did(self, converged: dict) -> None:
         states = [notice["state"] for notice in converged["notices"]]

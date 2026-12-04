@@ -188,6 +188,31 @@ class TestHealthDetails:
             "distributed_coordination": False,
         }
 
+    @pytest.mark.parametrize(
+        ("url", "role", "reason"),
+        [
+            ("clickhouse://legacy.invalid/printstash", "all", "legacy_configuration"),
+            ("duckdb:///analytics.duckdb", "api", "unsupported_topology"),
+        ],
+    )
+    def test_reports_why_analytics_is_paused(
+        self, client, auth_headers, monkeypatch, url, role, reason
+    ):
+        from pydantic import SecretStr
+
+        from app.core.config import ProcessRole, _overlay
+
+        monkeypatch.setitem(_overlay, "analytics_url", SecretStr(url))
+        monkeypatch.setitem(_overlay, "process_role", ProcessRole(role))
+
+        response = client.get("/api/v1/health/details", headers=auth_headers)
+
+        assert response.json()["components"]["analytics"] == {
+            "ok": True,
+            "available": False,
+            "reason": reason,
+        }
+
     def test_reports_every_component(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:

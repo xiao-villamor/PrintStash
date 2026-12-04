@@ -65,7 +65,6 @@ _RESOURCE_DIRS = {"postgres": "postgres"}
 # and their absence is an error rather than a skip — see `tests/containers.py`.
 _RESOURCES = {
     "bgcode": "official libbgcode build",
-    "clickhouse": "ClickHouse Server",
     "postgres": containers.POSTGRES_RESOURCE,
     "remote_storage": "Nextcloud WebDAV and OpenSSH/SFTP",
     "s3": containers.S3_RESOURCE,

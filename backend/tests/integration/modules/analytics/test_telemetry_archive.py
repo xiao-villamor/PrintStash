@@ -14,6 +14,10 @@ from app.modules.analytics.telemetry_archive import (
     restore_ledger,
     validate_ledger,
 )
+from app.modules.analytics.telemetry_series import (
+    TemperatureSeries,
+    read_temperature_series,
+)
 
 
 @pytest.fixture
@@ -26,6 +30,47 @@ def archive_database(monkeypatch, tmp_path):
 
 
 class TestTelemetryArchive:
+    def test_restores_historical_readings_from_the_portable_archive(
+        self, archive_database, tmp_path
+    ):
+        # The previous server exported UTC DateTime64 and Enum8 values as JSON
+        # timestamps and state strings in the same backup member.
+        archive = tmp_path / "printer-telemetry.jsonl"
+        archive.write_text(
+            '{"printer_id":1,"sampled_at":"2026-01-02T03:04:05.123456+00:00",'
+            '"state":"printing","print_job_id":73,"nozzle_c":210.5,"bed_c":60.0,'
+            '"chamber_c":null,"progress":25.0,"fan":0.0,"speed":100.0}\n'
+        )
+        validate_ledger(archive, 1)
+
+        restore_ledger(archive)
+
+        with connect(archive_database) as analytics:
+            assert analytics.sql("SELECT * FROM printer_telemetry").fetchall() == [
+                (
+                    1,
+                    datetime(2026, 1, 2, 3, 4, 5, 123456),
+                    "printing",
+                    73,
+                    210.5,
+                    60.0,
+                    None,
+                    25.0,
+                    0.0,
+                    100.0,
+                )
+            ]
+        series = read_temperature_series(
+            1, datetime(2026, 1, 2, tzinfo=UTC), datetime(2026, 1, 3, tzinfo=UTC)
+        )
+        assert isinstance(series, TemperatureSeries)
+        [sample] = [point for point in series.points if point.samples]
+        assert (sample.samples, sample.nozzle_min_c, sample.nozzle_max_c) == (
+            1,
+            210.5,
+            210.5,
+        )
+
     def test_omits_a_projection_without_a_ledger(self, archive_database, tmp_path):
         with connect(archive_database):
             pass
@@ -41,8 +86,11 @@ class TestTelemetryArchive:
 
         assert not archive_database.exists()
 
-    def test_requires_a_destination_for_an_archived_ledger(self, tmp_path, monkeypatch):
-        monkeypatch.setitem(_overlay, "analytics_url", SecretStr(""))
+    @pytest.mark.parametrize("url", ["", "clickhouse://legacy.invalid/printstash"])
+    def test_requires_a_destination_for_an_archived_ledger(
+        self, tmp_path, monkeypatch, url
+    ):
+        monkeypatch.setitem(_overlay, "analytics_url", SecretStr(url))
         archive = tmp_path / "ledger.jsonl"
         archive.touch()
 

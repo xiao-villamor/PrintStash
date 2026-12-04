@@ -1,22 +1,20 @@
-"""Committed Statistics facts through the shipped worker and both SQL engines."""
+"""Committed Statistics facts through the shipped worker and embedded DuckDB."""
 
 from datetime import datetime, timedelta
+from hashlib import sha256
 
 import pytest
 from pydantic import SecretStr
 from sqlmodel import select
 
 from app.core.config import _overlay
-from app.db.models import JobKind, Metadata, PrinterProvider
-from app.modules.analytics import clickhouse_projection, duckdb_projection
-from app.modules.analytics.configuration import configured_analytics
+from app.db.models import AnalyticsProjectionState, JobKind, Metadata, PrinterProvider
+from app.modules.analytics import duckdb_projection
 from app.modules.analytics.monthly_prints import monthly_printer_totals
-from app.modules.analytics.statistics_facts import STATISTICS_TABLES
-from app.modules.analytics.statistics_projection import analytics_table
 from app.modules.library.model_views import statistics
 from app.modules.library.model_views.access import accessible_live_model_ids_stmt
 from app.modules.work import nudge
-from tests.containers import clickhouse_connection
+from tests.e2e._backup_helpers import setup_and_login
 from tests.factories import (
     build_printer_maintenance_log,
     build_printer_maintenance_window,
@@ -30,52 +28,28 @@ from tests.factories.analytics import (
 
 
 class Report:
-    def __init__(self, path, config):
+    def __init__(self, path):
         self.path = path
-        self.config = config
 
     def rows(self, table, columns):
-        if self.config is None:
-            predicate = "state IS NOT NULL" if table == "print_job" else "present"
-            physical = table if table == "print_job" else f"analytics_{table}"
-            with duckdb_projection.connect(self.path) as engine:
-                return engine.execute(
-                    f"SELECT {columns} FROM {physical} WHERE {predicate} ORDER BY id"
-                ).fetchall()
         predicate = "state IS NOT NULL" if table == "print_job" else "present"
-        with clickhouse_projection.connect(self.config) as engine:
-            return engine.query(
-                f"SELECT {columns} FROM analytics_{table} FINAL WHERE sign = 1 AND {predicate} ORDER BY id"
-            ).result_rows
+        physical = table if table == "print_job" else f"analytics_{table}"
+        with duckdb_projection.connect(self.path) as engine:
+            return engine.execute(
+                f"SELECT {columns} FROM {physical} WHERE {predicate} ORDER BY id"
+            ).fetchall()
 
     def monthly(self):
-        if self.config is None:
-            return duckdb_projection.projected_monthly_totals(self.path)
-        with clickhouse_projection.connect(self.config) as engine:
-            return clickhouse_projection.projected_monthly_totals(engine)
+        return duckdb_projection.projected_monthly_totals(self.path)
 
 
-@pytest.fixture(
-    params=["duckdb", pytest.param("clickhouse", marks=pytest.mark.clickhouse)]
-)
-def report(request, tmp_path, monkeypatch, e2e_db, work_engine):
+@pytest.fixture
+def report(tmp_path, monkeypatch, e2e_db, work_engine):
     monkeypatch.setitem(_overlay, "data_root", tmp_path)
-    if request.param == "duckdb":
-        monkeypatch.setitem(
-            _overlay, "analytics_url", SecretStr("duckdb:///analytics/report.duckdb")
-        )
-        yield Report(tmp_path / "analytics/report.duckdb", None)
-        return
-
-    monkeypatch.setitem(_overlay, "analytics_url", SecretStr(clickhouse_connection()))
-    config = configured_analytics()
-    with clickhouse_projection.connect(config) as client:
-        for name in (
-            "analytics_print_job",
-            *(analytics_table(table) for table in STATISTICS_TABLES),
-        ):
-            client.command(f"DROP TABLE IF EXISTS {name} SYNC")
-    yield Report(None, config)
+    monkeypatch.setitem(
+        _overlay, "analytics_url", SecretStr("duckdb:///analytics/report.duckdb")
+    )
+    return Report(tmp_path / "analytics/report.duckdb")
 
 
 @pytest.fixture
@@ -89,6 +63,62 @@ def _project(work_engine):
 
 
 class TestStatisticsProjection:
+    @pytest.mark.asyncio
+    async def test_serves_transactional_statistics_with_a_retired_url(
+        self, api, tmp_path, monkeypatch, make_statistics_vault
+    ):
+        headers = await setup_and_login(api, tmp_path)
+        make_statistics_vault()
+        monkeypatch.setitem(
+            _overlay,
+            "analytics_url",
+            SecretStr("clickhouse://legacy.invalid/printstash"),
+        )
+
+        response = await api.get(
+            "/api/v1/models/stats/prints?period=all", headers=headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["total_prints"] == 2
+
+    def test_rebuilds_an_acknowledged_projection_for_a_new_destination(
+        self, report, e2e_db, work_engine, make_statistics_vault, monkeypatch, tmp_path
+    ):
+        vault = make_statistics_vault()
+        _project(work_engine)
+        state = e2e_db.get_one(AnalyticsProjectionState, 1)
+        retired_destination = sha256(
+            b"clickhouse:False:legacy:8123/printstash"
+        ).hexdigest()
+        state.destination = retired_destination
+        previous = state.applied_generation
+        e2e_db.commit()
+        monkeypatch.setitem(
+            _overlay,
+            "analytics_url",
+            SecretStr("duckdb:///analytics/replacement.duckdb"),
+        )
+
+        _project(work_engine)
+
+        replacement = tmp_path / "analytics/replacement.duckdb"
+        assert replacement.is_file()
+        assert (
+            sum(
+                row.completed
+                for row in duckdb_projection.projected_monthly_totals(replacement)
+            )
+            == 2
+        )
+        with duckdb_projection.connect(replacement) as analytics:
+            assert analytics.execute(
+                "SELECT cost FROM print_job WHERE id = ?", [vault.manual.id]
+            ).fetchone() == (0,)
+        e2e_db.refresh(state)
+        assert state.destination == sha256(f"duckdb:{replacement}".encode()).hexdigest()
+        assert state.applied_generation == previous + 1
+
     def test_matches_the_monthly_reference(
         self, report, e2e_db, work_engine, make_statistics_vault
     ):

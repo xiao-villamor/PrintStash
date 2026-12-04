@@ -23,10 +23,6 @@ class Resolution(IntEnum):
     def duck_bucket(self) -> str:
         return f"date_trunc('{self.name.lower()}', sampled_at)"
 
-    @property
-    def clickhouse_bucket(self) -> str:
-        return f"toStartOfInterval(sampled_at, INTERVAL 1 {self.name})"
-
 
 def _duck_aggregates() -> str:
     fields = ["count(*) AS samples"]
@@ -34,22 +30,6 @@ def _duck_aggregates() -> str:
         for fn in ("sum", "count", "min", "max"):
             fields.append(f"{fn}({column}) AS {column}_{fn}")
         fields.append(f"arg_max({column}, sampled_at) AS {column}_last")
-    return ", ".join(fields)
-
-
-def _clickhouse_aggregates() -> str:
-    online = "state != 'offline'"
-    fields = [f"countIf({online}) AS samples"]
-    for column in _COLUMNS:
-        fields.extend(
-            (
-                f"sumOrNullIf({column}, {online}) AS {column}_sum",
-                f"countIf({online} AND isNotNull({column})) AS {column}_count",
-                f"minOrNullIf({column}, {online}) AS {column}_min",
-                f"maxOrNullIf({column}, {online}) AS {column}_max",
-                f"argMaxOrNullIf({column}, sampled_at, {online}) AS {column}_last",
-            )
-        )
     return ", ".join(fields)
 
 
@@ -114,61 +94,3 @@ def refresh_duck_rollups(
             """,
             bindings,
         )
-
-
-def _clickhouse_projections() -> dict[str, str]:
-    return {
-        **{level.name_sql: _clickhouse_rollup_select(level) for level in Resolution},
-        "telemetry_by_job": (
-            "SELECT printer_id, print_job_id, sampled_at, state, nozzle_c, bed_c, chamber_c "
-            "ORDER BY print_job_id, sampled_at"
-        ),
-    }
-
-
-def clickhouse_projection_ddl() -> str:
-    return ",\n".join(
-        f"PROJECTION {name} ({select})"
-        for name, select in _clickhouse_projections().items()
-    )
-
-
-def _clickhouse_rollup_select(level: Resolution) -> str:
-    return (
-        f"SELECT printer_id, {level.clickhouse_bucket} AS bucket, {_clickhouse_aggregates()} "
-        "GROUP BY printer_id, bucket"
-    )
-
-
-def ensure_clickhouse_rollups(client) -> None:
-    installed = {
-        row[0]
-        for row in client.query(
-            "SELECT name FROM system.projections WHERE database = currentDatabase() "
-            "AND table = 'printer_telemetry'"
-        ).result_rows
-    }
-    for name, select in _clickhouse_projections().items():
-        if name not in installed:
-            if name == "telemetry_by_job":
-                client.command(
-                    "ALTER TABLE printer_telemetry MODIFY SETTING allow_nullable_key = 1"
-                )
-            client.command(
-                f"ALTER TABLE printer_telemetry ADD PROJECTION IF NOT EXISTS "
-                f"{name} ({select})"
-            )
-            client.command(
-                f"ALTER TABLE printer_telemetry MATERIALIZE PROJECTION {name}"
-            )
-
-
-def clickhouse_rollup_query(level: Resolution) -> str:
-    return f"""
-        SELECT printer_id, {level.clickhouse_bucket} AS bucket, {_clickhouse_aggregates()}
-        FROM printer_telemetry
-        WHERE printer_id = %(printer_id)s
-          AND {level.clickhouse_bucket} >= toDateTime64(%(complete_start)s, 6, 'UTC')
-          AND {level.clickhouse_bucket} < toDateTime64(%(complete_end)s, 6, 'UTC')
-        GROUP BY printer_id, bucket
-    """
