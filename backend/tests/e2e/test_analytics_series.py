@@ -17,67 +17,68 @@ def _at(seconds: int) -> datetime:
     return _START + timedelta(seconds=seconds)
 
 
-@pytest.mark.asyncio
-async def test_returns_rollup_series_with_explicit_coverage(
-    api, superuser_headers, e2e_db, monkeypatch, tmp_path
-):
-    monkeypatch.setitem(_overlay, "data_root", tmp_path)
-    monkeypatch.setitem(
-        _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
-    )
-    printer = build_printer(e2e_db)
-    append_duckdb(
-        tmp_path / "analytics.duckdb",
-        [
-            TelemetrySample(
-                printer.id, _at(i), state, None, nozzle, None, None, None, fan, None
-            )
-            for i, state, nozzle, fan in (
-                (0, State.PRINTING, 100, 25),
-                (5, State.PRINTING, 200, 50),
-                (10, State.OFFLINE, None, None),
-                (300, State.IDLE, 0, 0),
-                (303, State.IDLE, 1000, 100),
-            )
-        ],
-        None,
-    )
+class TestTelemetrySeries:
+    @pytest.mark.asyncio
+    async def test_returns_rollup_series_with_explicit_coverage(
+        self, api, superuser_headers, e2e_db, monkeypatch, tmp_path
+    ):
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        printer = build_printer(e2e_db)
+        append_duckdb(
+            tmp_path / "analytics.duckdb",
+            [
+                TelemetrySample(
+                    printer.id, _at(i), state, None, nozzle, None, None, None, fan, None
+                )
+                for i, state, nozzle, fan in (
+                    (0, State.PRINTING, 100, 25),
+                    (5, State.PRINTING, 200, 50),
+                    (10, State.OFFLINE, None, None),
+                    (300, State.IDLE, 0, 0),
+                    (303, State.IDLE, 1000, 100),
+                )
+            ],
+            None,
+        )
 
-    response = await api.get(
-        "/api/v1/analytics/series",
-        params={
-            "printer_id": printer.id,
-            "series": "nozzle,fan",
-            "from": _START.isoformat(),
-            "to": _at(24 * 3600 + 1).isoformat(),
-        },
-        headers=superuser_headers,
-    )
+        response = await api.get(
+            "/api/v1/analytics/series",
+            params={
+                "printer_id": printer.id,
+                "series": "nozzle,fan",
+                "from": _START.isoformat(),
+                "to": _at(24 * 3600 + 1).isoformat(),
+            },
+            headers=superuser_headers,
+        )
 
-    assert response.status_code == 200, response.text
-    result = response.json()
-    assert result["step"] == "5m"
-    assert result["tier"] == "1m"
-    assert result["series"]["nozzle"]["avg"][:3] == [150, 500, None]
-    assert result["series"]["nozzle"]["min"][:3] == [100, 0, None]
-    assert result["series"]["nozzle"]["max"][:3] == [200, 1000, None]
-    assert result["series"]["fan"]["last"][:3] == [50, 100, None]
-    assert result["coverage"][:3] == [
-        {"received": 2, "expected": 60},
-        {"received": 2, "expected": 60},
-        {"received": 0, "expected": 60},
-    ]
-    assert result["coverage"][-1] == {"received": 0, "expected": 1}
-    assert result["partial_last"] is True
-    assert result["gaps"][:2] == [
-        {
-            "from": "2026-03-01T00:00:10Z",
-            "to": "2026-03-01T00:00:15Z",
-            "reason": "offline",
-        },
-        {
-            "from": "2026-03-01T00:00:15Z",
-            "to": "2026-03-01T00:05:00Z",
-            "reason": "no_data",
-        },
-    ]
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["step"] == "5m"
+        assert result["tier"] == "1m"
+        assert result["series"]["nozzle"]["avg"][:3] == [150, 500, None]
+        assert result["series"]["nozzle"]["min"][:3] == [100, 0, None]
+        assert result["series"]["nozzle"]["max"][:3] == [200, 1000, None]
+        assert result["series"]["fan"]["last"][:3] == [50, 100, None]
+        assert result["coverage"][:3] == [
+            {"received": 2, "expected": 60},
+            {"received": 2, "expected": 60},
+            {"received": 0, "expected": 60},
+        ]
+        assert result["coverage"][-1] == {"received": 0, "expected": 1}
+        assert result["partial_last"] is True
+        assert result["gaps"][:2] == [
+            {
+                "from": "2026-03-01T00:00:10Z",
+                "to": "2026-03-01T00:00:15Z",
+                "reason": "offline",
+            },
+            {
+                "from": "2026-03-01T00:00:15Z",
+                "to": "2026-03-01T00:05:00Z",
+                "reason": "no_data",
+            },
+        ]

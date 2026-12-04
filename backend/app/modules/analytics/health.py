@@ -1,6 +1,7 @@
 """Operational visibility into the print projection's committed progress."""
 
 import json
+from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlmodel import Session, col
@@ -52,13 +53,8 @@ def projection_health(session: Session) -> dict[str, object]:
                 "reason": reason,
                 "pending_changes": pending,
             }
-    completed_at = session.execute(
-        select(func.max(col(Job.finished_at))).where(
-            col(Job.kind) == JobKind.ANALYTICS_PROJECT,
-            col(Job.state) == JobState.COMPLETED,
-        )
-    ).scalar_one()
-    as_of = ensure_utc(completed_at).isoformat() if completed_at is not None else None
+    completed_at = latest_projection_at(session)
+    as_of = completed_at.isoformat() if completed_at is not None else None
     return {
         "ok": True,
         "available": True,
@@ -67,3 +63,13 @@ def projection_health(session: Session) -> dict[str, object]:
         "last_projection_at": as_of,
         "as_of": as_of,
     }
+
+
+def latest_projection_at(session: Session) -> datetime | None:
+    completed_at = session.execute(
+        select(func.max(col(Job.finished_at))).where(
+            col(Job.kind) == JobKind.ANALYTICS_PROJECT,
+            col(Job.state) == JobState.COMPLETED,
+        )
+    ).scalar_one()
+    return ensure_utc(completed_at) if completed_at is not None else None

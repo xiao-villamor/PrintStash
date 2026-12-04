@@ -846,6 +846,13 @@ export function PrinterJobHistory({
                 <Suspense fallback={null}>
                   <QueueAgain key={selected.job.id} job={selected.job} printer={printer} />
                 </Suspense>
+                {selected.job.started_at && (
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/printers/${printer.id}?tab=telemetry&job=${selected.job.id}`}>
+                      {uiText("View telemetry")}
+                    </Link>
+                  </Button>
+                )}
                 {archived(selected.job) && (
                   <Button asChild size="sm" variant="outline">
                     <Link href={`/models/${selected.job.model_id}`}>{uiText("Open Model")}</Link>

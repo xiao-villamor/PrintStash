@@ -22,7 +22,7 @@
     "coverage": "pnpm test:coverage && pnpm --filter @printstash/domain test:coverage && pnpm --filter @printstash/ui test:coverage && node scripts/coverage-gate.mjs",
     "test:e2e": "playwright test",
     "test:e2e:bundle": "PLAYWRIGHT_BUNDLED_DEV=1 playwright test",
-    "test:e2e:real": "playwright test --config=playwright.real.config.ts && playwright test --config=playwright.onboarding.config.ts && PLAYWRIGHT_ONBOARDING_LOST_RESPONSE=1 playwright test --config=playwright.onboarding.config.ts && playwright test --config=playwright.environment-admin.config.ts && playwright test --config=playwright.migration.config.ts && playwright test --config=playwright.ai-search.config.ts",
+    "test:e2e:real": "playwright test --config=playwright.real.config.ts && playwright test --config=playwright.onboarding.config.ts && PLAYWRIGHT_ONBOARDING_LOST_RESPONSE=1 playwright test --config=playwright.onboarding.config.ts && playwright test --config=playwright.environment-admin.config.ts && playwright test --config=playwright.migration.config.ts && playwright test --config=playwright.ai-search.config.ts && playwright test --config=playwright.analytics.config.ts",
     "test:e2e:farm": "playwright test --config=playwright.farm.config.ts",
     "test:e2e:pr": "playwright test --config=playwright.real.config.ts --grep @pr-smoke",
     "review:model-detail": "playwright test --config=playwright.review.config.ts",

@@ -78,6 +78,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Localized } from "@/components/ui/localized";
 import { HeaterChart, PartCoolingFan, PrinterProgress } from "@/components/printer-telemetry";
+import { PrinterTelemetryHistory } from "@/components/printer-telemetry-history";
 import {
   CommandReceipt,
   HeaterTarget,
@@ -115,6 +116,7 @@ const FleetAddJobDialog = lazy(() =>
 
 const PRINTER_TABS = [
   "status",
+  "telemetry",
   "files",
   "jobs",
   "materials",
@@ -975,6 +977,12 @@ function PrinterDetailView({
                   },
                 },
                 {
+                  key: "telemetry" as const,
+                  get label() {
+                    return uiText("Telemetry");
+                  },
+                },
+                {
                   key: "files" as const,
                   get label() {
                     return uiText("Files");
@@ -1131,6 +1139,9 @@ function PrinterDetailView({
             </div>
           )}
 
+          {activeTab === "telemetry" && (
+            <PrinterTelemetryHistory key={printerId} printerId={printerId} />
+          )}
           {activeTab === "files" && (
             <PrinterFiles
               printer={printer}

@@ -527,9 +527,9 @@ class TestMetricReads:
         with pytest.raises(ValueError, match="does not support printer_id"):
             query(MetricKind.LIBRARY_GROWTH, MetricFilters(printer_id=1))
 
-    def test_refuses_calendar_on_a_scalar(self, query):
+    def test_refuses_calendar_on_an_unsupported_metric(self, query):
         with pytest.raises(ValueError, match="has no calendar"):
-            query(MetricKind.PRINT_COST, calendar=Calendar(CalendarGrain.DAY))
+            query(MetricKind.FILAMENT_ACCURACY, calendar=Calendar(CalendarGrain.DAY))
 
     def test_refuses_maintenance_without_an_as_of(self, query):
         with pytest.raises(ValueError, match="explicit period end"):

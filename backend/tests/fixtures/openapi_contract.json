@@ -3266,6 +3266,15 @@
         "title": "CacheSettingsRead",
         "type": "object"
       },
+      "CalendarGrain": {
+        "enum": [
+          "day",
+          "week",
+          "month"
+        ],
+        "title": "CalendarGrain",
+        "type": "string"
+      },
       "CancelQueued": {
         "properties": {
           "definition": {
@@ -11971,6 +11980,35 @@
         "title": "MeasuredVolumeRead",
         "type": "object"
       },
+      "Measurement": {
+        "description": "A missing measurement is null and has no contributing samples.",
+        "properties": {
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value",
+          "n"
+        ],
+        "title": "Measurement",
+        "type": "object"
+      },
       "MeshWorkersRead": {
         "properties": {
           "automatic": {
@@ -12394,6 +12432,193 @@
           "volume_measurement"
         ],
         "title": "MetadataRead",
+        "type": "object"
+      },
+      "MetricKind": {
+        "enum": [
+          "monthly_printer_totals",
+          "print_outcomes",
+          "success_rate",
+          "failures_by_category",
+          "print_hours",
+          "print_filament_kg",
+          "print_cost",
+          "cost_per_completed_print",
+          "failed_waste",
+          "duration_accuracy",
+          "filament_accuracy",
+          "queue_wait",
+          "dispatch_retries",
+          "between_failures",
+          "printer_utilization",
+          "since_maintenance",
+          "top_models",
+          "reprint_rate",
+          "unprinted_models",
+          "printed_revisions",
+          "collection_totals",
+          "library_growth",
+          "material_consumption",
+          "effective_cost_per_kg",
+          "spool_consumption",
+          "thermal_stability",
+          "thermal_deviation",
+          "heatup_time"
+        ],
+        "title": "MetricKind",
+        "type": "string"
+      },
+      "MetricProjectionObservation": {
+        "properties": {
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "pending_fact_changes": {
+            "title": "Pending Fact Changes",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "generation",
+          "pending_fact_changes"
+        ],
+        "title": "MetricProjectionObservation",
+        "type": "object"
+      },
+      "MetricRow": {
+        "description": "One result group with its population size and per-measure coverage.",
+        "properties": {
+          "keys": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Keys",
+            "type": "object"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Measurement"
+                },
+                {
+                  "$ref": "#/components/schemas/Rate"
+                }
+              ]
+            },
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "keys",
+          "n",
+          "values"
+        ],
+        "title": "MetricRow",
+        "type": "object"
+      },
+      "MetricSeriesReport": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "coverage": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Coverage",
+            "type": "array"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/MetricKind"
+          },
+          "projection": {
+            "$ref": "#/components/schemas/MetricProjectionObservation"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/MetricRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "step": {
+            "$ref": "#/components/schemas/CalendarGrain"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          },
+          "tz": {
+            "title": "Tz",
+            "type": "string"
+          },
+          "week_start": {
+            "$ref": "#/components/schemas/WeekStart"
+          }
+        },
+        "required": [
+          "metric",
+          "step",
+          "tz",
+          "week_start",
+          "from",
+          "to",
+          "as_of",
+          "projection",
+          "coverage",
+          "rows"
+        ],
+        "title": "MetricSeriesReport",
         "type": "object"
       },
       "MigrationBackupSummary": {
@@ -21991,6 +22216,44 @@
         "title": "QueueJobUpdate",
         "type": "object"
       },
+      "Rate": {
+        "description": "Return components in domain units, with no quotient for zero denominator.",
+        "properties": {
+          "denominator": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Denominator"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "numerator": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Numerator"
+          }
+        },
+        "required": [
+          "numerator",
+          "denominator",
+          "n"
+        ],
+        "title": "Rate",
+        "type": "object"
+      },
       "Reason": {
         "enum": [
           "ready",
@@ -27895,6 +28158,19 @@
         "title": "VolumeUnavailableCause",
         "type": "string"
       },
+      "WeekStart": {
+        "enum": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "title": "WeekStart",
+        "type": "integer"
+      },
       "WorkFailure": {
         "properties": {
           "artifact": {
@@ -29230,6 +29506,187 @@
         ]
       }
     },
+    "/api/v1/analytics/metrics/{metric}/series": {
+      "get": {
+        "operationId": "metric_series_api_v1_analytics_metrics__metric__series_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MetricKind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "step",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CalendarGrain",
+              "default": "day"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "default": "UTC",
+              "maxLength": 100,
+              "title": "Tz",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "week_start",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/WeekStart",
+              "default": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "collection_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "material_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Material Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MetricSeriesReport"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MonthlyAnalyticsUnavailable"
+                    }
+                  ],
+                  "title": "Response Metric Series Api V1 Analytics Metrics  Metric  Series Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read a calendar series from the statistics metric catalog",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
     "/api/v1/analytics/printers/{printer_id}/temperatures": {
       "get": {
         "operationId": "printer_temperature_series_api_v1_analytics_printers__printer_id__temperatures_get",
@@ -29398,15 +29855,6 @@
         "parameters": [
           {
             "in": "query",
-            "name": "printer_id",
-            "required": true,
-            "schema": {
-              "title": "Printer Id",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
             "name": "series",
             "required": true,
             "schema": {
@@ -29417,22 +29865,68 @@
           },
           {
             "in": "query",
-            "name": "from",
-            "required": true,
+            "name": "printer_id",
+            "required": false,
             "schema": {
-              "format": "date-time",
-              "title": "From",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
             }
           },
           {
             "in": "query",
             "name": "to",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "date-time",
-              "title": "To",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "job_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Job Id"
             }
           },
           {
@@ -29517,7 +30011,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Read bounded telemetry series for a printer",
+        "summary": "Read bounded telemetry series for a printer or print",
         "tags": [
           "analytics"
         ]

@@ -159,6 +159,14 @@ temperature is an internal printer measurement and is not a measurement of
 the room. Differences in failure rates by temperature can guide diagnosis,
 but these figures alone cannot identify the cause of a failed print.
 
+## Printer telemetry history
+
+Open a printer's **Telemetry** tab to see recorded state, temperature and
+fan history. Select a range or drag across a chart to zoom. The range and
+step are saved in the URL. Open **View data table** for time bounds,
+values and sample coverage. From a printer's **Jobs** tab, select a run
+and choose **View telemetry** to open its range.
+
 ## Printer telemetry series API
 
 Use `GET /api/v1/analytics/series` with `printer_id`, a comma-separated
@@ -197,3 +205,25 @@ For incremental reads, keep the same step and timezone and send `since`
 with the last **complete** bucket's start time. The response includes only
 bucket starts strictly after that time, so an earlier partial bucket can
 be refreshed when more samples arrive.
+
+To query a print, send `job_id` instead of `from` and `to`. The range
+begins five minutes before its recorded start and ends at the recorded
+finish or the present for an active print. The caller needs current
+view access to the printer. Supplying `printer_id` with `job_id` checks
+that the print belongs to that printer.
+
+## Business calendar series API
+
+Use `GET /api/v1/analytics/metrics/{metric}/series` for calendar metrics.
+Print outcomes, success rate, print hours, filament and cost support
+`step=day`, `week`, or `month`. The `tz` parameter selects the IANA time
+zone. Set `week_start` to a number from 0 (Monday) to 6 (Sunday) to match
+the user's calendar. Optional time bounds are half-open. The endpoint
+applies the metric's existing printer, collection, material and Model
+filters and permissions.
+
+Each row labels its local bucket and reports the population and per-measure
+coverage. Buckets without eligible data are absent. Rates report their
+numerator and denominator. `as_of` identifies the latest completed
+projection and `projection.pending_fact_changes` shows whether source changes
+are waiting to be projected.

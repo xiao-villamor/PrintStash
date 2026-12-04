@@ -102,6 +102,21 @@ class MetricDefinition:
     default_grain: CalendarGrain | None = None
 
 
+# These measures keep their scalar default and also support a calendar query.
+CALENDAR_SCALARS = frozenset(
+    (
+        MetricKind.SUCCESS_RATE,
+        MetricKind.PRINT_HOURS,
+        MetricKind.PRINT_FILAMENT_KG,
+        MetricKind.PRINT_COST,
+    )
+)
+
+
+def supports_calendar(kind: MetricKind) -> bool:
+    return METRICS[kind].default_grain is not None or kind in CALENDAR_SCALARS
+
+
 _PRINT_FILTERS = frozenset(MetricFilter)
 _LIBRARY_FILTERS = frozenset(
     (MetricFilter.PERIOD, MetricFilter.COLLECTION, MetricFilter.MODEL)
