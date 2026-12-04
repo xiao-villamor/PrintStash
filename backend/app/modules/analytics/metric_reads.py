@@ -160,7 +160,12 @@ class VisibleArtifacts:
     ids: tuple[int, ...]
 
 
-type MetricScope = AllFacts | VisiblePrints | VisibleArtifacts
+@dataclass(frozen=True)
+class VisiblePrinters:
+    ids: tuple[int, ...]
+
+
+type MetricScope = AllFacts | VisiblePrints | VisibleArtifacts | VisiblePrinters
 
 
 class MetricReader(Protocol):
@@ -190,6 +195,11 @@ def _scope(
     definition: MetricDefinition,
     filters: MetricFilters,
 ) -> MetricScope:
+    if definition.permission is MetricPermission.PRINTER_VIEW:
+        ids = accessible_printer_ids(session, user)
+        if filters.printer_id is not None:
+            ids.intersection_update((filters.printer_id,))
+        return VisiblePrinters(tuple(sorted(ids)))
     if user.is_superuser:
         return AllFacts()
     if definition.permission is MetricPermission.SUPERUSER:
@@ -261,6 +271,10 @@ def read_metric(
         calendar = Calendar(definition.default_grain)
     if kind is MetricKind.SINCE_MAINTENANCE and filters.end_at is None:
         raise ValueError("Maintenance requires an explicit period end")
+    if kind is MetricKind.PRINTER_UTILIZATION and (
+        filters.start_at is None or filters.end_at is None
+    ):
+        raise ValueError("Printer utilization requires both period bounds")
 
     for kind_filter in MetricFilter:
         if kind_filter is MetricFilter.PERIOD:

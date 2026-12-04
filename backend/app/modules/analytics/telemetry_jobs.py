@@ -21,6 +21,7 @@ from app.db.session import get_session_factory
 from app.modules.analytics.configuration import configured_analytics
 from app.modules.analytics.retention import retention_days
 from app.modules.analytics.telemetry import (
+    SAMPLE_SECONDS,
     TelemetrySample,
     append_duckdb,
     from_snapshot,
@@ -32,7 +33,7 @@ from app.modules.work.async_steps import run_async
 from app.modules.work.contracts import JobContext, JobDefinition, Step
 from app.modules.work.sources import ScheduleSource
 
-_CADENCE = "* * * * * */5"
+_CADENCE = f"* * * * * */{SAMPLE_SECONDS}"
 _NETWORK_TIMEOUT = 3
 
 

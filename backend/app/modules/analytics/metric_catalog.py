@@ -26,6 +26,7 @@ class MetricKind(StrEnum):
     QUEUE_WAIT = "queue_wait"
     DISPATCH_RETRIES = "dispatch_retries"
     BETWEEN_FAILURES = "between_failures"
+    PRINTER_UTILIZATION = "printer_utilization"
     SINCE_MAINTENANCE = "since_maintenance"
     TOP_MODELS = "top_models"
     REPRINT_RATE = "reprint_rate"
@@ -53,6 +54,7 @@ class MetricSource(StrEnum):
     ARTIFACT = "artifact"
     FAILURE_INTERVAL = "failure_interval"
     MAINTENANCE = "maintenance"
+    PRINTER_STATE_INTERVAL = "printer_state_interval"
     THERMAL_SAMPLES = "thermal_samples"
     THERMAL_SUMMARY = "thermal_summary"
 
@@ -73,6 +75,7 @@ class QueryClass(StrEnum):
 class MetricPermission(StrEnum):
     COLLECTION_VIEW = "collection_view"
     SUPERUSER = "superuser"
+    PRINTER_VIEW = "printer_view"
     COLLECTION_AND_PRINTER_VIEW = "collection_and_printer_view"
 
 
@@ -181,6 +184,17 @@ METRICS: Mapping[MetricKind, MetricDefinition] = MappingProxyType(
             source=MetricSource.FAILURE_INTERVAL,
             keys=("printer_id",),
             permission=MetricPermission.SUPERUSER,
+        ),
+        MetricKind.PRINTER_UTILIZATION: _metric(
+            "offline_seconds",
+            "maintenance_seconds",
+            "unknown_seconds",
+            rate="utilization",
+            source=MetricSource.PRINTER_STATE_INTERVAL,
+            keys=("printer_id",),
+            permission=MetricPermission.PRINTER_VIEW,
+            filters=_FLEET_FILTERS,
+            query_class=QueryClass.BATCH,
         ),
         MetricKind.SINCE_MAINTENANCE: _metric(
             "elapsed_hours",

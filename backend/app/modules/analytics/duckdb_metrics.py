@@ -8,6 +8,10 @@ from typing import TYPE_CHECKING
 import duckdb
 
 from app.modules.analytics.duckdb_projection import connect
+from app.modules.analytics.duckdb_state_intervals import (
+    StateIntervalRange,
+    read_utilization,
+)
 from app.modules.analytics.metric_catalog import (
     METRICS,
     CalendarGrain,
@@ -27,6 +31,8 @@ from app.modules.analytics.metric_reads import (
     MetricStoreUnavailable,
     Rate,
     VisibleArtifacts,
+    VisiblePrinters,
+    VisiblePrints,
 )
 
 if TYPE_CHECKING:
@@ -297,7 +303,9 @@ def _where(clauses: list[str]) -> str:
     return " AND ".join(clauses) if clauses else "TRUE"
 
 
-def _bind_scope(scope: MetricScope, bindings: dict) -> tuple[str, str]:
+def _bind_scope(
+    scope: AllFacts | VisibleArtifacts | VisiblePrints, bindings: dict
+) -> tuple[str, str]:
     if isinstance(scope, AllFacts):
         return "", "TRUE"
     bindings["models"] = [row.id for row in scope.models]
@@ -507,10 +515,49 @@ class DuckDBMetricReader:
             ) from exc
 
 
+def _read_utilization(
+    engine: "DuckDBPyConnection", filters: MetricFilters, scope: VisiblePrinters
+) -> list[MetricRow]:
+    if filters.start_at is None or filters.end_at is None:
+        raise ValueError("Printer utilization requires both period bounds")
+    rows = read_utilization(
+        engine, scope.ids, StateIntervalRange(filters.start_at, filters.end_at)
+    )
+    return [
+        MetricRow(
+            keys={"printer_id": row.printer_id},
+            n=row.observed_intervals,
+            values={
+                "utilization": Rate(
+                    row.printing_us / 1_000_000,
+                    row.available_us / 1_000_000,
+                    row.available_intervals,
+                ),
+                "offline_seconds": Measurement(
+                    row.offline_us / 1_000_000, row.offline_intervals
+                ),
+                "maintenance_seconds": Measurement(
+                    row.maintenance_us / 1_000_000, row.maintenance_intervals
+                ),
+                "unknown_seconds": Measurement(
+                    row.unknown_us / 1_000_000, row.unknown_intervals
+                ),
+            },
+        )
+        for row in rows
+    ]
+
+
 def _read(
     engine: "DuckDBPyConnection", request: MetricRequest, scope: MetricScope
 ) -> list[MetricRow]:
     definition = METRICS[request.kind]
+    if definition.source is MetricSource.PRINTER_STATE_INTERVAL:
+        if not isinstance(scope, VisiblePrinters):
+            raise ValueError("Printer utilization requires a live printer scope")
+        return _read_utilization(engine, request.filters, scope)
+    if isinstance(scope, VisiblePrinters):
+        raise ValueError("Printer scope is only supported for utilization")
     sql = _SQL[request.kind]
     filters = request.filters
     calendar = request.calendar
