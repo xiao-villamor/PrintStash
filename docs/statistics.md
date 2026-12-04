@@ -75,6 +75,8 @@ collection before jobs and Artifacts can contribute. Moving a Model or
 revoking a grant changes that scope independently of the projection. Thermal
 metrics also require view access to the printer. Queue wait, dispatch
 retries, between failures, and since maintenance require a superuser.
+Printer utilization requires current view access to the printer. It uses
+operational states and maintenance windows without reading job identities.
 
 ## Metric reference
 
@@ -85,6 +87,7 @@ retries, between failures, and since maintenance require a superuser.
 | `monthly_printer_totals` | Terminal jobs, per printer and calendar month by default | Print | Counts jobs by outcome. Sums effective grams and frozen cost for completed jobs, with separate known-grams and known-cost counts. An unassigned printer can form a group. |
 | `print_outcomes` | Terminal jobs, per calendar day by default | Print | Counts completed, failed, and cancelled jobs separately. |
 | `success_rate` | Terminal jobs, one result per selection | Print | Completed ÷ (completed + failed). The denominator counts jobs with a success or failure outcome. |
+| `failures_by_category` | Failed jobs, per recorded category | Print | Counts failed jobs. Historical or unclassified failures contribute to the unknown category. |
 | `print_hours` | Completed jobs, one result per selection | Print | Sum recorded duration, or estimated duration when missing, divided by 3,600. Coverage counts jobs with either input. |
 | `print_filament_kg` | Completed jobs, one result per selection | Print | Sum known effective grams divided by 1,000. |
 | `print_cost` | Completed jobs, one result per selection | Print | Sum known frozen filament costs. Costs are rounded to four decimal places. |
@@ -100,7 +103,29 @@ retries, between failures, and since maintenance require a superuser.
 | `queue_wait` | Terminal jobs with a valid start, per printer | Print | Median and 95th percentile of start minus creation time, in seconds. Starts before creation and missing starts do not contribute. |
 | `dispatch_retries` | Terminal jobs with dispatch attempts, per printer | Print | Sum additional attempts after the first. A job with one attempt contributes zero retries. |
 | `between_failures` | Consecutive failures within the selected jobs, per printer | Print | Mean count of completed jobs and mean actual print hours between failures. An interval with a missing completed-job duration contributes to the count but has unknown hours. |
+| `printer_utilization` | Printer state intervals and maintenance windows, per printer | Fleet | Observed printing seconds outside maintenance ÷ observed online seconds outside maintenance. Returns offline, maintenance, and unknown seconds separately. Both period bounds are required. |
 | `since_maintenance` | Latest eligible maintenance event and subsequent completed jobs, per printer and maintenance category | Fleet | Hours from the latest event in the period to the explicit period end. Print hours sum actual durations for completed jobs since the event in the selection. With no such jobs, print hours are zero. With jobs but no known durations, print hours are unknown. |
+
+#### Printer state intervals
+
+The analytics reader derives one row per contiguous state from the telemetry
+ledger. Its key is the printer ID and UTC start timestamp. Each interval
+covers `[starts_at, ends_at)`. Both timestamps and the printer ID are required.
+The nullable state is `printing`, `idle`, `paused`, or `offline`. A null state
+represents coverage missing from the ledger.
+
+A sample covers at most its five-second capture slot. A newer sample can
+end the slot early. The reader clips intervals to the requested range and
+returns a gap for uncovered time, including before the earliest retained
+sample and after the last covered slot.
+
+Idle and paused time count as available. Overlapping maintenance windows
+are merged before measuring their intersection with observed online time.
+Offline and unknown time are excluded from both the printing time and the
+available time. A printer with zero available seconds has a null utilization
+rate. The report's `n` counts observed state intervals, and each measure has
+its own count of contributing intervals. The metric reads maintenance from
+the current committed projection. The report indicates pending fact changes.
 
 ### Library and material
 
@@ -133,6 +158,3 @@ Room temperature and humidity are not captured by these metrics. Chamber
 temperature is an internal printer measurement and is not a measurement of
 the room. Differences in failure rates by temperature can guide diagnosis,
 but these figures alone cannot identify the cause of a failed print.
-
-Failure-category metrics and utilization based on printer state intervals
-are outside this catalog.

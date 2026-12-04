@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from app.db.models import FileType, PrintJobState
+from app.db.models import FileType, PrinterRole, PrintJobState
 from app.modules.analytics.duckdb_metrics import DuckDBMetricReader
 from app.modules.analytics.duckdb_projection import rebuild_print_projection
 from app.modules.analytics.metric_catalog import METRICS, CalendarGrain, MetricKind
@@ -32,6 +32,9 @@ from tests.factories.analytics import build_print_telemetry_summary
 
 _MAR_29 = datetime(2026, 3, 29, tzinfo=UTC)
 _AS_OF = datetime(2026, 3, 30, tzinfo=UTC)
+_UTILIZATION_FILTERS = MetricFilters(
+    start_at=_MAR_29, end_at=_MAR_29 + timedelta(seconds=5)
+)
 
 
 class _DuckDBContractStore:
@@ -43,6 +46,188 @@ class _DuckDBContractStore:
         rebuild_print_projection(session, self.path)
         if samples:
             append_duckdb(self.path, samples, None)
+
+
+class TestPrinterUtilization:
+    @pytest.mark.parametrize(
+        ("state", "rate", "offline", "unknown"),
+        [
+            (
+                TelemetryPrinterState.IDLE,
+                Rate(0, 5, 1),
+                Measurement(0, 0),
+                Measurement(0, 0),
+            ),
+            (
+                TelemetryPrinterState.PAUSED,
+                Rate(0, 5, 1),
+                Measurement(0, 0),
+                Measurement(0, 0),
+            ),
+            (
+                TelemetryPrinterState.OFFLINE,
+                Rate(0, 0, 0),
+                Measurement(5, 1),
+                Measurement(0, 0),
+            ),
+            (None, Rate(0, 0, 0), Measurement(0, 0), Measurement(5, 1)),
+        ],
+    )
+    def test_distinguishes_zero_utilization_from_no_available_time(
+        self,
+        metric_store,
+        db_session,
+        make_printer,
+        make_user,
+        state,
+        rate,
+        offline,
+        unknown,
+    ):
+        admin = make_user(superuser=True)
+        printer = make_printer()
+        samples = (
+            [
+                TelemetrySample(
+                    printer.id, _MAR_29, state, None, None, None, None, None, None, None
+                )
+            ]
+            if state is not None
+            else []
+        )
+        metric_store.publish(db_session, samples)
+
+        [row] = read_metric(
+            metric_store.reader,
+            db_session,
+            admin,
+            MetricKind.PRINTER_UTILIZATION,
+            _UTILIZATION_FILTERS,
+        )
+        assert row.keys == {"printer_id": printer.id}
+        assert row.values["utilization"] == rate
+        assert row.values["offline_seconds"] == offline
+        assert row.values["unknown_seconds"] == unknown
+
+    @pytest.mark.parametrize("hidden", ["ungranted", "revoked", "trashed"])
+    def test_resolves_current_printer_visibility_before_aggregation(
+        self,
+        metric_store,
+        db_session,
+        make_printer,
+        make_user,
+        grant_printer_role,
+        hidden,
+    ):
+        viewer = make_user(superuser=hidden == "trashed")
+        allowed = make_printer()
+        private = make_printer()
+        grant_printer_role(viewer, allowed, PrinterRole.VIEW)
+        grant = (
+            grant_printer_role(viewer, private, PrinterRole.VIEW)
+            if hidden == "revoked"
+            else None
+        )
+        metric_store.publish(
+            db_session,
+            [
+                TelemetrySample(
+                    printer.id,
+                    _MAR_29,
+                    TelemetryPrinterState.PRINTING,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                for printer in (allowed, private)
+            ],
+        )
+        if grant is not None:
+            db_session.delete(grant)
+        if hidden == "trashed":
+            private.deleted_at = _MAR_29
+        db_session.commit()
+
+        rows = read_metric(
+            metric_store.reader,
+            db_session,
+            viewer,
+            MetricKind.PRINTER_UTILIZATION,
+            _UTILIZATION_FILTERS,
+        )
+        assert [row.keys for row in rows] == [{"printer_id": allowed.id}]
+
+    def test_excludes_trashed_maintenance_after_projection(
+        self,
+        metric_store,
+        db_session,
+        make_printer,
+        make_user,
+        make_printer_maintenance_window,
+    ):
+        admin = make_user(superuser=True)
+        printer = make_printer()
+        window = make_printer_maintenance_window(
+            printer,
+            starts_at=_MAR_29 - timedelta(seconds=1),
+            ends_at=_AS_OF,
+        )
+        metric_store.publish(
+            db_session,
+            [
+                TelemetrySample(
+                    printer.id,
+                    _MAR_29,
+                    TelemetryPrinterState.PRINTING,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            ],
+        )
+        metric_args = (
+            metric_store.reader,
+            db_session,
+            admin,
+            MetricKind.PRINTER_UTILIZATION,
+            _UTILIZATION_FILTERS,
+        )
+        [before] = read_metric(*metric_args)
+        assert before.values["utilization"] == Rate(0, 0, 0)
+
+        window.deleted_at = _AS_OF
+        db_session.commit()
+        metric_store.publish(db_session)
+
+        [after] = read_metric(*metric_args)
+        assert after.values["utilization"] == Rate(5, 5, 1)
+
+    @pytest.mark.parametrize(
+        "filters",
+        [
+            MetricFilters(start_at=_MAR_29),
+            MetricFilters(end_at=_AS_OF),
+        ],
+    )
+    def test_requires_an_explicit_period(
+        self, metric_store, db_session, make_user, filters
+    ):
+        admin = make_user(superuser=True)
+        with pytest.raises(ValueError, match="both period bounds"):
+            read_metric(
+                metric_store.reader,
+                db_session,
+                admin,
+                MetricKind.PRINTER_UTILIZATION,
+                filters,
+            )
 
 
 @pytest.fixture(params=[_DuckDBContractStore], ids=["duckdb"])

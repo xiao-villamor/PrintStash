@@ -17,6 +17,8 @@ from app.modules.analytics.duckdb_telemetry import (
 )
 from app.modules.analytics.rollups import refresh_duck_rollups
 
+SAMPLE_SECONDS = 5
+
 
 class TelemetryPrinterState(StrEnum):
     PRINTING = "printing"
@@ -37,8 +39,6 @@ class TelemetrySample:
     progress: float | None
     fan: float | None
     speed: float | None
-
-
 
 
 def _finite(value: float | None) -> float | None:

@@ -14,9 +14,9 @@ from app.modules.analytics.rollups import (
     Resolution,
     duck_rollups_exist,
 )
+from app.modules.analytics.telemetry import SAMPLE_SECONDS
 
 _MAX_POINTS = 720
-_SAMPLE_SECONDS = 5
 _TEMPERATURES = ("nozzle_c", "bed_c", "chamber_c")
 _BANDS = ", ".join(
     f"{column}_{fn}" for column in _TEMPERATURES for fn in ("min", "max")
@@ -64,7 +64,7 @@ class SeriesWindow:
             (level for level in reversed(Resolution) if minimum >= level), None
         )
         anchor = resolution.floor(start) if resolution else start
-        quantum = int(resolution) if resolution else _SAMPLE_SECONDS
+        quantum = int(resolution) if resolution else SAMPLE_SECONDS
         step = ceil((end - anchor).total_seconds() / (_MAX_POINTS * quantum)) * quantum
         return cls(start, end, anchor, max(step, quantum), resolution)
 
