@@ -20,7 +20,6 @@ from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.analytics.configuration import DuckDBConfig, configured_analytics
 from app.modules.analytics.jobs import nudge_projection
-from app.modules.analytics.outbox import record_print_change
 from app.modules.analytics.thermal import summarize
 from app.modules.work.contracts import JobContext, JobDefinition, Step, WorkItem
 
@@ -135,7 +134,6 @@ def _summarize(ctx: JobContext) -> None:
                     (row for block in blocks for row in block),
                 )
         session.add(summary)
-        record_print_change(session, job_id)
         session.commit()
     nudge_projection()
 

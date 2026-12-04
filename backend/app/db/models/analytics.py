@@ -13,6 +13,17 @@ from .base import SQLModel
 
 class AnalyticsFactKind(StrEnum):
     PRINT_JOB = "print_job"
+    PRINTER = "printer"
+    MODEL = "model"
+    COLLECTION = "collection"
+    REVISION = "revision"
+    FILAMENT_PROFILE = "filament_profile"
+    SPOOL = "spool"
+    USER = "user"
+    ARTIFACT = "artifact"
+    MAINTENANCE_EVENT = "maintenance_event"
+    MAINTENANCE_WINDOW = "maintenance_window"
+    PRINT_TELEMETRY_SUMMARY = "print_telemetry_summary"
 
 
 _PENDING = text("applied_revision < revision")

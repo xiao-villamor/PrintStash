@@ -8,11 +8,11 @@ from uuid import uuid4
 import pytest
 from printstash_core.inference import EmbeddingSpace as SpaceContract
 from sqlalchemy import create_engine, inspect, make_url, text
-from sqlmodel import Session, SQLModel
+from sqlmodel import Session, SQLModel, col, select
 
 from alembic import command
 from app.db.migrate import _alembic_config
-from app.db.models import File, PrintJobState
+from app.db.models import AnalyticsChange, AnalyticsFactKind, File, PrintJobState
 from app.db.url import normalize_database_url
 from app.modules.administration.database_transfer import DatabaseTransferError, transfer
 from tests.containers import postgres_url
@@ -105,11 +105,12 @@ class TestDatabaseTransfer:
     def test_preserves_analytic_revisions_in_portable_copies(self, databases, tmp_path):
         from app.modules.administration.database_transfer import snapshot_postgres
 
-        source, target, _blob, _model_id, file_id = databases
+        source, target, _blob, model_id, file_id = databases
         with Session(source) as session:
             job = build_print_job(session, session.get_one(File, file_id))
             job.state = PrintJobState.COMPLETED
             session.commit()
+            job_id = job.id
         snapshot = create_engine(f"sqlite:///{tmp_path / 'snapshot.sqlite'}")
 
         result = transfer(source, target, dry_run=False)
@@ -121,8 +122,21 @@ class TestDatabaseTransfer:
         portable_proof = next(
             table for table in portable.tables if table.name == "analytics_changes"
         )
-        assert source_proof.rows == 1
         assert source_proof == portable_proof
+        with Session(snapshot) as session:
+            subjects = set(
+                session.exec(
+                    select(
+                        col(AnalyticsChange.fact_kind), col(AnalyticsChange.subject_id)
+                    )
+                )
+            )
+            assert subjects == {
+                (AnalyticsFactKind.MODEL, model_id),
+                (AnalyticsFactKind.ARTIFACT, file_id),
+                (AnalyticsFactKind.REVISION, file_id),
+                (AnalyticsFactKind.PRINT_JOB, job_id),
+            }
         snapshot.dispose()
 
     def test_postgres_captures_only_committed_revisions(self, databases):

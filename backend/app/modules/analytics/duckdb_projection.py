@@ -7,6 +7,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from threading import Lock
 
@@ -15,7 +16,12 @@ from sqlalchemy.engine import RowMapping
 from sqlmodel import Session
 
 from app.modules.analytics.generation import INSUFFICIENT_PROJECTION_SPACE
-from app.modules.analytics.layout import PRINT_FACT, Dialect, physical_columns
+from app.modules.analytics.layout import (
+    PRINT_FACT,
+    ColumnLayout,
+    Dialect,
+    physical_columns,
+)
 from app.modules.analytics.metrics import monthly_print_query
 from app.modules.analytics.monthly_prints import (
     DUCKDB_SETTINGS,
@@ -33,6 +39,12 @@ from app.modules.analytics.projection import (
     print_job_snapshot,
     project_pending_print_jobs,
     source_proof,
+)
+from app.modules.analytics.statistics_facts import STATISTICS_TABLES, FactTable
+from app.modules.analytics.statistics_projection import (
+    analytics_table,
+    project_pending,
+    snapshot,
 )
 
 
@@ -169,12 +181,21 @@ def _ensure_table(analytics, table: str) -> None:
     """)
 
 
-def _upsert(analytics, table: str, rows: Sequence[RowMapping]) -> None:
+def _upsert(
+    analytics,
+    table: str,
+    rows: Sequence[RowMapping],
+    columns: tuple[ColumnLayout, ...] = PRINT_FACT,
+) -> None:
     payload = json.dumps(
-        [dict(row) for row in rows], default=datetime.isoformat, allow_nan=False
+        [{column.name: row[column.name] for column in columns} for row in rows],
+        default=datetime.isoformat,
+        allow_nan=False,
     )
-    structure = ", ".join(f"{item.name} {item.duckdb}" for item in PRINT_FACT)
-    update = ", ".join(f"{name} = excluded.{name}" for name in PRINT_COLUMNS[1:])
+    structure = ", ".join(f"{item.name} {item.duckdb}" for item in columns)
+    update = ", ".join(
+        f"{column.name} = excluded.{column.name}" for column in columns[1:]
+    )
     analytics.execute(
         f"""
         INSERT INTO {table}
@@ -196,6 +217,8 @@ def rebuild_print_projection(session: Session, path: Path) -> int:
     with connect(path) as analytics:
         analytics.begin()
         try:
+            for table in STATISTICS_TABLES:
+                _rebuild_statistics_table(session, analytics, table)
             _ensure_table(analytics, "print_job_build")
             with session.execute(source) as rows:
                 for batch in rows.mappings().partitions():
@@ -239,7 +262,13 @@ def projection_matches(session: Session, path: Path) -> bool:
         )
         while batch := cursor.fetchmany(4096):
             actual.add(batch)
-    return source_proof(session).covers(actual)
+        return source_proof(session).covers(actual) and all(
+            _table_exists(analytics, analytics_table(table))
+            and _matches_statistics_table(
+                session, analytics, table, analytics_table(table)
+            )
+            for table in STATISTICS_TABLES
+        )
 
 
 def projected_monthly_totals(
@@ -256,3 +285,76 @@ def projected_monthly_totals(
             else analytics.execute(query + " LIMIT ? OFFSET ?", [limit, offset])
         )
         return [MonthlyPrinterTotals(*row) for row in cursor.fetchall()]
+
+
+def _ensure_statistics_table(analytics, name: str, table: FactTable) -> None:
+    analytics.execute(f"""
+        CREATE TABLE IF NOT EXISTS {name} (
+            {physical_columns(table.columns, Dialect.DUCKDB)},
+            PRIMARY KEY (id),
+            {table.live_check}
+        )
+    """)
+
+
+def _matches_statistics_table(
+    session: Session,
+    analytics,
+    table: FactTable,
+    name: str,
+    expected: SnapshotProof | None = None,
+) -> bool:
+    if expected is None:
+        expected = SnapshotProof()
+        with session.execute(snapshot(table)) as rows:
+            expected.add(
+                tuple(row[key] for key in table.names) for row in rows.mappings()
+            )
+    actual = SnapshotProof()
+    cursor = analytics.execute(
+        f"SELECT {', '.join(table.names)} FROM {name} WHERE present ORDER BY id"
+    )
+    while batch := cursor.fetchmany(4096):
+        actual.add(batch)
+    return expected.covers(actual)
+
+
+def _rebuild_statistics_table(session: Session, analytics, table: FactTable) -> None:
+    name = analytics_table(table)
+    build = f"{name}_build"
+    _ensure_statistics_table(analytics, build, table)
+    expected = SnapshotProof()
+    with session.execute(snapshot(table)) as rows:
+        for batch in rows.mappings().partitions():
+            _upsert(analytics, build, batch, table.columns)
+            expected.add(tuple(row[key] for key in table.names) for row in batch)
+    if not _matches_statistics_table(session, analytics, table, build, expected):
+        raise RuntimeError(
+            f"The rebuilt {name} projection does not match the source snapshot"
+        )
+    analytics.execute(f"DROP TABLE IF EXISTS {name}")
+    analytics.execute(f"ALTER TABLE {build} RENAME TO {name}")
+
+
+def project_statistics(session: Session, path: Path) -> int:
+    with connect(path) as analytics:
+        analytics.begin()
+        try:
+            count = 0
+            for table in STATISTICS_TABLES:
+                name = analytics_table(table)
+                count += project_pending(
+                    session, table, partial(_upsert_statistics, analytics, name, table)
+                )
+            analytics.commit()
+        except BaseException:
+            analytics.rollback()
+            raise
+    return count
+
+
+def _upsert_statistics(
+    analytics, name: str, table: FactTable, rows: Sequence[RowMapping]
+) -> None:
+    _ensure_statistics_table(analytics, name, table)
+    _upsert(analytics, name, rows, table.columns)

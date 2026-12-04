@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import partial
 from hashlib import sha256
 
 import clickhouse_connect
@@ -25,6 +26,12 @@ from app.modules.analytics.projection import (
     print_job_snapshot,
     project_pending_print_jobs,
     source_proof,
+)
+from app.modules.analytics.statistics_facts import STATISTICS_TABLES, FactTable
+from app.modules.analytics.statistics_projection import (
+    analytics_table,
+    project_pending,
+    snapshot,
 )
 
 _TABLE = "analytics_print_job"
@@ -115,10 +122,16 @@ def _ensure_table(client: Client, table: str) -> None:
 
 def _apply(client: Client, changes: Sequence[RowMapping]) -> None:
     _ensure_table(client, _TABLE)
+    _apply_changes(client, _TABLE, PRINT_COLUMNS, changes)
+
+
+def _apply_changes(
+    client: Client, table: str, columns: tuple[str, ...], changes: Sequence[RowMapping]
+) -> None:
     previous = client.query(
         f"""
-        SELECT {", ".join(PRINT_COLUMNS)}
-        FROM analytics_print_job FINAL
+        SELECT {", ".join(columns)}
+        FROM {table} FINAL
         WHERE id IN %(ids)s AND sign = 1
         """,
         parameters={"ids": tuple(change["id"] for change in changes)},
@@ -131,7 +144,7 @@ def _apply(client: Client, changes: Sequence[RowMapping]) -> None:
             if prior[1] >= change["revision"]:
                 continue
             writes.append((*prior, -1))
-        row = tuple(_utc(value) for value in (change[key] for key in PRINT_COLUMNS))
+        row = tuple(_utc(value) for value in (change[key] for key in columns))
         # Keep the tombstone as the newest revision so replay cannot resurrect
         # a deleted job after the earlier state and its cancellation merge.
         writes.append((*row, 1))
@@ -139,25 +152,32 @@ def _apply(client: Client, changes: Sequence[RowMapping]) -> None:
         identity = sorted((change["id"], change["revision"]) for change in changes)
         token = sha256(repr(identity).encode()).hexdigest()
         client.insert(
-            _TABLE,
+            table,
             writes,
-            column_names=(*PRINT_COLUMNS, "sign"),
+            column_names=(*columns, "sign"),
             settings={"insert_deduplicate": 1, "insert_deduplication_token": token},
         )
 
 
 def projection_exists(client: Client) -> bool:
-    return bool(client.command("EXISTS TABLE analytics_print_job"))
+    names = {
+        name for (name,) in client.query("SHOW TABLES LIKE 'analytics_%'").result_rows
+    }
+    return {_TABLE, *(analytics_table(table) for table in STATISTICS_TABLES)} <= names
 
 
 def rebuild_print_projection(session: Session, client: Client) -> int:
     """Build and check a shadow table before exchanging it with the active one."""
     _ensure_table(client, _TABLE)
-    allocated = client.query("""
+    names = (_TABLE, *(analytics_table(table) for table in STATISTICS_TABLES))
+    allocated = client.query(
+        """
         SELECT coalesce(sum(bytes_on_disk), 0)
         FROM system.parts
-        WHERE database = currentDatabase() AND table = 'analytics_print_job' AND active
-    """).result_rows[0][0]
+        WHERE database = currentDatabase() AND table IN %(tables)s AND active
+        """,
+        parameters={"tables": names},
+    ).result_rows[0][0]
     free = client.query("SELECT min(free_space) FROM system.disks").result_rows[0][0]
     if free < allocated:
         raise RuntimeError(INSUFFICIENT_PROJECTION_SPACE)
@@ -182,6 +202,14 @@ def rebuild_print_projection(session: Session, client: Client) -> int:
         raise RuntimeError(
             "The rebuilt print projection does not match the source snapshot"
         )
+    for table in STATISTICS_TABLES:
+        _build_statistics_table(session, client, table)
+    # Every shadow has been checked before publishing the replacement. The
+    # source generation marker advances only after all exchanges succeed.
+    for table in STATISTICS_TABLES:
+        name = analytics_table(table)
+        client.command(f"EXCHANGE TABLES {name} AND {name}_build")
+        client.command(f"DROP TABLE {name}_build SYNC")
     client.command("EXCHANGE TABLES analytics_print_job AND analytics_print_job_build")
     client.command("DROP TABLE analytics_print_job_build SYNC")
     return expected.count
@@ -202,7 +230,10 @@ def projection_matches(session: Session, client: Client) -> bool:
     ) as blocks:
         for block in blocks:
             actual.add(block)
-    return expected.covers(actual)
+    return expected.covers(actual) and all(
+        _matches_statistics_table(session, client, table, analytics_table(table))
+        for table in STATISTICS_TABLES
+    )
 
 
 def live_monthly_query() -> str:
@@ -237,3 +268,77 @@ def projected_monthly_totals(
         )
     )
     return [MonthlyPrinterTotals(*row) for row in report.result_rows]
+
+
+def statistics_table_ddl(name: str, table: FactTable) -> str:
+    return f"""
+        CREATE TABLE IF NOT EXISTS {name} (
+            {physical_columns(table.columns, Dialect.CLICKHOUSE)},
+            sign Int8,
+            CONSTRAINT live_values {table.live_check}
+        )
+        ENGINE = VersionedCollapsingMergeTree(sign, revision)
+        ORDER BY id
+        SETTINGS non_replicated_deduplication_window = 100
+    """
+
+
+def _upsert_statistics(
+    client: Client, name: str, table: FactTable, rows: Sequence[RowMapping]
+) -> None:
+    client.command(statistics_table_ddl(name, table))
+    _apply_changes(client, name, table.names, rows)
+
+
+def project_statistics(session: Session, client: Client) -> int:
+    return sum(
+        project_pending(
+            session,
+            table,
+            partial(_upsert_statistics, client, analytics_table(table), table),
+        )
+        for table in STATISTICS_TABLES
+    )
+
+
+def _matches_statistics_table(
+    session: Session,
+    client: Client,
+    table: FactTable,
+    name: str,
+    expected: SnapshotProof | None = None,
+) -> bool:
+    if expected is None:
+        expected = SnapshotProof()
+        with session.execute(snapshot(table)) as rows:
+            expected.add(
+                tuple(row[key] for key in table.names) for row in rows.mappings()
+            )
+    actual = SnapshotProof()
+    with client.query_row_block_stream(
+        f"SELECT {', '.join(table.names)} FROM {name} FINAL WHERE sign = 1 AND present ORDER BY id"
+    ) as blocks:
+        for block in blocks:
+            actual.add(block)
+    return expected.covers(actual)
+
+
+def _build_statistics_table(session: Session, client: Client, table: FactTable) -> None:
+    name = analytics_table(table)
+    build = f"{name}_build"
+    client.command(f"DROP TABLE IF EXISTS {build} SYNC")
+    client.command(statistics_table_ddl(build, table))
+    expected = SnapshotProof()
+    with session.execute(snapshot(table)) as rows:
+        for batch in rows.mappings().partitions():
+            client.insert(
+                build,
+                [(*(_utc(row[key]) for key in table.names), 1) for row in batch],
+                column_names=(*table.names, "sign"),
+            )
+            expected.add(tuple(row[key] for key in table.names) for row in batch)
+    if not _matches_statistics_table(session, client, table, build, expected):
+        raise RuntimeError(
+            f"The rebuilt {name} projection does not match the source snapshot"
+        )
+    client.command(statistics_table_ddl(name, table))

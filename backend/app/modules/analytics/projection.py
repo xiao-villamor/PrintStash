@@ -5,14 +5,17 @@ from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 from hashlib import sha256
 
-from sqlalchemy import func, select
+from sqlalchemy import Float, case, cast, func, select
 from sqlalchemy.engine import RowMapping
 from sqlmodel import Session, col
 
 from app.core.time import ensure_utc
 from app.db.models import (
+    SENTINEL_FILE_HASH,
     AnalyticsChange,
     AnalyticsFactKind,
+    File,
+    FileType,
     Metadata,
     PrintJob,
     PrintTelemetrySummary,
@@ -87,6 +90,55 @@ def _print_fact_source():
                 getattr(PrintTelemetrySummary, column.name)
                 for column in THERMAL_COLUMNS
             ),
+            col(PrintJob.source),
+            col(PrintJob.file_id),
+            case(
+                (
+                    (
+                        (col(File.file_type) == FileType.GCODE)
+                        & (col(File.sha256) != SENTINEL_FILE_HASH)
+                    ),
+                    col(File.id),
+                ),
+            ).label("gcode_revision_id"),
+            col(PrintJob.batch_id),
+            col(PrintJob.spool_id),
+            col(PrintJob.spool_filament_id),
+            col(PrintJob.requested_by),
+            col(PrintJob.created_at),
+            col(PrintJob.finished_at),
+            col(PrintJob.actual_duration_s),
+            col(PrintJob.filament_used_g),
+            col(PrintJob.progress),
+            col(PrintJob.dispatch_attempts),
+            col(PrintJob.production_cost)["currency"]
+            .as_string()
+            .label("production_currency"),
+            cast(col(PrintJob.production_cost)["material"].as_float(), Float).label(
+                "production_material_cost"
+            ),
+            cast(col(PrintJob.production_cost)["machine"].as_float(), Float).label(
+                "production_machine_cost"
+            ),
+            cast(col(PrintJob.production_cost)["total"].as_float(), Float).label(
+                "production_total_cost"
+            ),
+            col(PrintJob.production_cost)["estimated"]
+            .as_boolean()
+            .label("production_cost_estimated"),
+            col(Metadata.estimated_time_s),
+            col(Metadata.filament_weight_g),
+            col(Metadata.layer_height_mm),
+            col(Metadata.nozzle_diameter_mm),
+            col(Metadata.infill_percent),
+            col(Metadata.wall_loops),
+            col(Metadata.support_material),
+            col(Metadata.nozzle_temperature_c),
+            col(Metadata.bed_temperature_c),
+            col(Metadata.slicer_name),
+            col(Metadata.slicer_version),
+            col(Metadata.material_brand),
+            col(PrintJob.printer_name).label("recorded_printer_name"),
         )
         .outerjoin(Metadata, col(Metadata.file_id) == col(PrintJob.file_id))
         .outerjoin(

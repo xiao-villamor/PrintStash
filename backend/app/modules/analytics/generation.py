@@ -9,12 +9,23 @@ from app.core.time import ensure_utc
 from app.db.models import AnalyticsProjectionState, LibraryRevision
 from app.modules.analytics.configuration import AnalyticsConfig
 from app.modules.analytics.layout import PRINT_FACT
+from app.modules.analytics.statistics_facts import STATISTICS_TABLES
 
-_PRINT_LAYOUT = 4
-_LAYOUT_FINGERPRINT = sha256(repr((_PRINT_LAYOUT, PRINT_FACT)).encode()).hexdigest()
+_PRINT_LAYOUT = 5
+_LAYOUT_FINGERPRINT = sha256(
+    repr(
+        (
+            _PRINT_LAYOUT,
+            PRINT_FACT,
+            tuple(
+                (table.kind, table.columns, table.values) for table in STATISTICS_TABLES
+            ),
+        )
+    ).encode()
+).hexdigest()
 INSUFFICIENT_PROJECTION_SPACE = "analytics_insufficient_projection_space"
 # The monthly report reads a stable subset of columns shared by both layouts.
-_READABLE_LAYOUTS = {1, 2, 3, _PRINT_LAYOUT}
+_READABLE_LAYOUTS = {1, 2, 3, 4, _PRINT_LAYOUT}
 _VERIFICATION_INTERVAL = timedelta(days=1)
 
 
