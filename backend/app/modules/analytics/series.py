@@ -1,0 +1,357 @@
+"""Read columnar telemetry series from a single DuckDB snapshot."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from typing import TYPE_CHECKING, Annotated, Literal
+
+from pydantic import BaseModel, Field
+
+from app.core.time import ensure_utc
+from app.modules.analytics.configuration import (
+    AnalyticsUnavailableReason,
+    analytics_configuration,
+)
+from app.modules.analytics.duckdb_state_intervals import (
+    PrinterStateInterval,
+    StateIntervalRange,
+    read_printer_state_intervals,
+)
+from app.modules.analytics.reads import MonthlyAnalyticsUnavailable
+from app.modules.analytics.rollups import Resolution, duck_rollups_exist
+from app.modules.analytics.series_window import (
+    SeriesBucket,
+    SeriesStep,
+    SeriesWindow,
+    SeriesWindowError,
+)
+from app.modules.analytics.telemetry import TelemetryPrinterState
+
+if TYPE_CHECKING:
+    from duckdb import DuckDBPyConnection
+
+
+class SeriesName(StrEnum):
+    NOZZLE = "nozzle"
+    BED = "bed"
+    CHAMBER = "chamber"
+    FAN = "fan"
+    PROGRESS = "progress"
+
+    @property
+    def column(self) -> str:
+        return {
+            self.NOZZLE: "nozzle_c",
+            self.BED: "bed_c",
+            self.CHAMBER: "chamber_c",
+            self.FAN: "fan",
+            self.PROGRESS: "progress",
+        }[self]
+
+    @property
+    def kind(self) -> "SeriesKind":
+        if self in (self.FAN, self.PROGRESS):
+            return SeriesKind.LAST
+        return SeriesKind.GAUGE
+
+
+class SeriesKind(StrEnum):
+    GAUGE = "gauge"
+    LAST = "last"
+
+
+class SeriesUnit(StrEnum):
+    CELSIUS = "celsius"
+    PERCENT = "percent"
+
+
+class SeriesTier(StrEnum):
+    RAW = "raw"
+    MINUTE = "1m"
+    HOUR = "1h"
+
+
+class GapReason(StrEnum):
+    OFFLINE = "offline"
+    NO_DATA = "no_data"
+    RETENTION = "retention"
+
+
+class GaugeSeries(BaseModel):
+    kind: Literal[SeriesKind.GAUGE] = SeriesKind.GAUGE
+    unit: Literal[SeriesUnit.CELSIUS] = SeriesUnit.CELSIUS
+    avg: list[float | None]
+    min: list[float | None]
+    max: list[float | None]
+    n: list[int]
+
+
+class LastSeries(BaseModel):
+    kind: Literal[SeriesKind.LAST] = SeriesKind.LAST
+    unit: Literal[SeriesUnit.PERCENT] = SeriesUnit.PERCENT
+    last: list[float | None]
+    n: list[int]
+
+
+@dataclass(frozen=True)
+class Coverage:
+    received: int
+    expected: int
+
+
+class Gap(BaseModel):
+    starts_at: datetime = Field(serialization_alias="from")
+    ends_at: datetime = Field(serialization_alias="to")
+    reason: GapReason
+
+
+class TelemetrySeries(BaseModel):
+    step: SeriesStep
+    tier: SeriesTier
+    starts_at: datetime = Field(serialization_alias="from")
+    ends_at: datetime = Field(serialization_alias="to")
+    tz: str
+    t: list[datetime]
+    coverage: list[Coverage]
+    series: dict[
+        SeriesName, Annotated[GaugeSeries | LastSeries, Field(discriminator="kind")]
+    ]
+    partial_last: bool
+    gaps: list[Gap]
+    state: list[PrinterStateInterval]
+    retention_from: datetime | None
+    as_of: datetime
+
+
+def parse_series_names(value: str) -> tuple[SeriesName, ...]:
+    try:
+        names = tuple(SeriesName(name) for name in value.split(","))
+    except ValueError:
+        raise SeriesWindowError("Unknown telemetry series") from None
+    if len(set(names)) != len(names):
+        raise SeriesWindowError("Duplicate telemetry series")
+    return names
+
+
+def read_series(
+    printer_id: int,
+    names: tuple[SeriesName, ...],
+    start: datetime,
+    end: datetime,
+    timezone: str,
+    step: SeriesStep | None,
+    since: datetime | None = None,
+) -> TelemetrySeries | MonthlyAnalyticsUnavailable:
+    as_of = datetime.now(UTC)
+    window = SeriesWindow.plan(start, end, timezone, step)
+    if since is None:
+        buckets = window.buckets
+    else:
+        if since.utcoffset() is None:
+            raise SeriesWindowError("Series cursor must include a timezone")
+        buckets = tuple(
+            bucket for bucket in window.buckets if bucket.at > since.astimezone(UTC)
+        )
+    config = analytics_configuration()
+    if isinstance(config, AnalyticsUnavailableReason):
+        return MonthlyAnalyticsUnavailable(reason=config)
+    if not config.path.is_file():
+        return MonthlyAnalyticsUnavailable(reason=AnalyticsUnavailableReason.REBUILDING)
+
+    from app.modules.analytics.duckdb_projection import connect
+
+    with connect(config.path) as engine:
+        engine.begin()
+        tables = {
+            row[0]
+            for row in engine.execute(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main' "
+                "AND table_name IN ('printer_telemetry', 'printer_telemetry_retention')"
+            ).fetchall()
+        }
+        tier = window.tier if window.tier and duck_rollups_exist(engine) else None
+        rows = (
+            _read_buckets(engine, printer_id, buckets, tier, names)
+            if buckets and "printer_telemetry" in tables
+            else {}
+        )
+        intervals = (
+            read_printer_state_intervals(
+                engine,
+                printer_id,
+                StateIntervalRange(buckets[0].starts_at, buckets[-1].ends_at),
+            )
+            if buckets
+            else []
+        )
+        retention_from = (
+            _retention_from(engine) if "printer_telemetry_retention" in tables else None
+        )
+        engine.commit()
+
+    counts = [rows[index][0] if index in rows else 0 for index in range(len(buckets))]
+    return TelemetrySeries(
+        step=window.step,
+        tier={
+            None: SeriesTier.RAW,
+            Resolution.MINUTE: SeriesTier.MINUTE,
+            Resolution.HOUR: SeriesTier.HOUR,
+        }[tier],
+        starts_at=window.buckets[0].starts_at,
+        ends_at=window.buckets[-1].ends_at,
+        tz=timezone,
+        t=[bucket.at for bucket in buckets],
+        coverage=[
+            Coverage(received, bucket.expected_samples)
+            for received, bucket in zip(counts, buckets, strict=True)
+        ],
+        series={
+            name: _columns(name, _series_values(rows, len(buckets), index))
+            for index, name in enumerate(names)
+        },
+        partial_last=min(window.buckets[-1].ends_at, as_of)
+        < window.buckets[-1].boundary,
+        gaps=list(_gaps(intervals, retention_from)),
+        state=intervals,
+        retention_from=retention_from,
+        as_of=as_of,
+    )
+
+
+def _retention_from(engine: "DuckDBPyConnection") -> datetime | None:
+    row = engine.execute(
+        "SELECT pruned_at, days FROM printer_telemetry_retention"
+    ).fetchone()
+    if row is None or row[1] is None:
+        return None
+    return ensure_utc(row[0]) - timedelta(days=row[1])
+
+
+def _gaps(intervals: Sequence[PrinterStateInterval], retention_from: datetime | None):
+    for interval in intervals:
+        start, end = interval.starts_at, interval.ends_at
+        if interval.state is TelemetryPrinterState.OFFLINE:
+            yield Gap(starts_at=start, ends_at=end, reason=GapReason.OFFLINE)
+        elif interval.state is None:
+            if retention_from is not None and start < retention_from:
+                yield Gap(
+                    starts_at=start,
+                    ends_at=min(end, retention_from),
+                    reason=GapReason.RETENTION,
+                )
+                start = retention_from
+            if start < end:
+                yield Gap(starts_at=start, ends_at=end, reason=GapReason.NO_DATA)
+
+
+def _read_buckets(
+    engine: "DuckDBPyConnection",
+    printer_id: int,
+    buckets: tuple[SeriesBucket, ...],
+    tier: Resolution | None,
+    names: tuple[SeriesName, ...],
+) -> dict[int, tuple]:
+    # Only complete persisted buckets can join a requested bucket. Read raw
+    # samples at the clipped edges so out-of-range values cannot leak in.
+    raw: list[tuple[int, datetime, datetime]] = []
+    rolled: list[tuple[int, datetime, datetime]] = []
+    for index, bucket in enumerate(buckets):
+        start, end = bucket.starts_at, bucket.ends_at
+        if tier is not None:
+            first, last = tier.floor(start), tier.floor(end)
+            if first < start:
+                first += timedelta(seconds=tier)
+            if first < last:
+                rolled.append((index, first, last))
+                if start < first:
+                    raw.append((index, start, first))
+                start = last
+        if start < end:
+            raw.append((index, start, end))
+
+    columns = [name.column for name in names]
+    queries = []
+    bindings: list[object] = []
+    if raw:
+        fields = ", ".join(
+            f"{column}::DOUBLE, ({column} IS NOT NULL)::BIGINT, {column}, {column}, {column}"
+            for column in columns
+        )
+        queries.append(
+            _source(
+                "printer_telemetry", "sampled_at", "1", fields, "AND state != 'offline'"
+            )
+        )
+        bindings.extend(_bindings(raw, printer_id))
+    if rolled and tier is not None:
+        fields = ", ".join(
+            f"{column}_{field}"
+            for column in columns
+            for field in ("sum", "count", "min", "max", "last")
+        )
+        queries.append(_source(tier.name_sql, "bucket", "samples", fields, ""))
+        bindings.extend(_bindings(rolled, printer_id))
+
+    aliases = ", ".join(
+        f"{column}_{field}"
+        for column in columns
+        for field in ("sum", "count", "min", "max", "last")
+    )
+    aggregates = ", ".join(
+        f"sum({column}_sum) / nullif(sum({column}_count), 0), "
+        f"min({column}_min), max({column}_max), arg_max({column}_last, reading_at), sum({column}_count)"
+        for column in columns
+    )
+    return {
+        index: tuple(values)
+        for index, *values in engine.execute(
+            f"""
+            WITH readings(b, reading_at, samples, {aliases}) AS ({" UNION ALL ".join(queries)})
+            SELECT b, sum(samples), {aggregates}
+            FROM readings GROUP BY b
+            """,
+            bindings,
+        ).fetchall()
+    }
+
+
+def _source(table: str, at: str, count: str, fields: str, extra: str) -> str:
+    return f"""
+        SELECT windows.b, source.{at}, {count}, {fields}
+        FROM {table} AS source
+        JOIN (SELECT unnest(?::INTEGER[]) AS b, unnest(?::TIMESTAMP[]) AS lo,
+                     unnest(?::TIMESTAMP[]) AS hi) AS windows
+          ON source.{at} >= windows.lo AND source.{at} < windows.hi
+        WHERE printer_id = ? AND source.{at} >= ? AND source.{at} < ? {extra}
+    """
+
+
+def _bindings(
+    windows: list[tuple[int, datetime, datetime]], printer_id: int
+) -> list[object]:
+    indexes, starts, ends = zip(*windows, strict=True)
+    lo = [start.replace(tzinfo=None) for start in starts]
+    hi = [end.replace(tzinfo=None) for end in ends]
+    return [indexes, lo, hi, printer_id, lo[0], hi[-1]]
+
+
+def _series_values(rows: dict[int, tuple], count: int, index: int) -> list[tuple]:
+    start = 1 + index * 5
+    return [
+        rows[bucket][start : start + 5]
+        if bucket in rows
+        else (None, None, None, None, 0)
+        for bucket in range(count)
+    ]
+
+
+def _columns(name: SeriesName, values: list[tuple]) -> GaugeSeries | LastSeries:
+    avg = [row[0] for row in values]
+    lo = [row[1] for row in values]
+    hi = [row[2] for row in values]
+    last = [row[3] for row in values]
+    n = [row[4] for row in values]
+    if name.kind is SeriesKind.GAUGE:
+        return GaugeSeries(avg=avg, min=lo, max=hi, n=n)
+    return LastSeries(last=last, n=n)

@@ -5929,6 +5929,24 @@
         "title": "CostedPrinter",
         "type": "object"
       },
+      "Coverage": {
+        "properties": {
+          "expected": {
+            "title": "Expected",
+            "type": "integer"
+          },
+          "received": {
+            "title": "Received",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "received",
+          "expected"
+        ],
+        "title": "Coverage",
+        "type": "object"
+      },
       "CultsConnectRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8061,6 +8079,112 @@
           }
         },
         "title": "Forever",
+        "type": "object"
+      },
+      "Gap": {
+        "properties": {
+          "from": {
+            "format": "date-time",
+            "title": "From",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/GapReason"
+          },
+          "to": {
+            "format": "date-time",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "reason"
+        ],
+        "title": "Gap",
+        "type": "object"
+      },
+      "GapReason": {
+        "enum": [
+          "offline",
+          "no_data",
+          "retention"
+        ],
+        "title": "GapReason",
+        "type": "string"
+      },
+      "GaugeSeries": {
+        "properties": {
+          "avg": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Avg",
+            "type": "array"
+          },
+          "kind": {
+            "const": "gauge",
+            "default": "gauge",
+            "title": "Kind",
+            "type": "string"
+          },
+          "max": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Max",
+            "type": "array"
+          },
+          "min": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Min",
+            "type": "array"
+          },
+          "n": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "N",
+            "type": "array"
+          },
+          "unit": {
+            "const": "celsius",
+            "default": "celsius",
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "avg",
+          "min",
+          "max",
+          "n"
+        ],
+        "title": "GaugeSeries",
         "type": "object"
       },
       "GcApprovalRequest": {
@@ -10277,6 +10401,49 @@
           }
         },
         "title": "LaneUpdate",
+        "type": "object"
+      },
+      "LastSeries": {
+        "properties": {
+          "kind": {
+            "const": "last",
+            "default": "last",
+            "title": "Kind",
+            "type": "string"
+          },
+          "last": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Last",
+            "type": "array"
+          },
+          "n": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "N",
+            "type": "array"
+          },
+          "unit": {
+            "const": "percent",
+            "default": "percent",
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "last",
+          "n"
+        ],
+        "title": "LastSeries",
         "type": "object"
       },
       "LegacyInboxManifestRead": {
@@ -20667,6 +20834,43 @@
         "title": "PrinterStatRead",
         "type": "object"
       },
+      "PrinterStateInterval": {
+        "description": "One maximal [starts_at, ends_at) span, keyed by printer and start.\n\nEndpoints are UTC. A null state denotes unobserved time, including time\nbeyond retention. Offline is a state the sampler actually recorded.",
+        "properties": {
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "printer_id": {
+            "title": "Printer Id",
+            "type": "integer"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TelemetryPrinterState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "printer_id",
+          "starts_at",
+          "ends_at",
+          "state"
+        ],
+        "title": "PrinterStateInterval",
+        "type": "object"
+      },
       "PrinterStatus": {
         "enum": [
           "unknown",
@@ -23115,6 +23319,41 @@
         "title": "SeparateIntake",
         "type": "object"
       },
+      "SeriesName": {
+        "enum": [
+          "nozzle",
+          "bed",
+          "chamber",
+          "fan",
+          "progress"
+        ],
+        "title": "SeriesName",
+        "type": "string"
+      },
+      "SeriesStep": {
+        "enum": [
+          "5s",
+          "15s",
+          "30s",
+          "1m",
+          "5m",
+          "15m",
+          "1h",
+          "6h",
+          "1d"
+        ],
+        "title": "SeriesStep",
+        "type": "string"
+      },
+      "SeriesTier": {
+        "enum": [
+          "raw",
+          "1m",
+          "1h"
+        ],
+        "title": "SeriesTier",
+        "type": "string"
+      },
       "SetTemperature": {
         "additionalProperties": false,
         "properties": {
@@ -25404,6 +25643,131 @@
           }
         },
         "title": "TagSetUpdate",
+        "type": "object"
+      },
+      "TelemetryPrinterState": {
+        "enum": [
+          "printing",
+          "idle",
+          "paused",
+          "offline"
+        ],
+        "title": "TelemetryPrinterState",
+        "type": "string"
+      },
+      "TelemetrySeries": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "coverage": {
+            "items": {
+              "$ref": "#/components/schemas/Coverage"
+            },
+            "title": "Coverage",
+            "type": "array"
+          },
+          "from": {
+            "format": "date-time",
+            "title": "From",
+            "type": "string"
+          },
+          "gaps": {
+            "items": {
+              "$ref": "#/components/schemas/Gap"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
+          "partial_last": {
+            "title": "Partial Last",
+            "type": "boolean"
+          },
+          "retention_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention From"
+          },
+          "series": {
+            "additionalProperties": {
+              "discriminator": {
+                "mapping": {
+                  "gauge": "#/components/schemas/GaugeSeries",
+                  "last": "#/components/schemas/LastSeries"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/GaugeSeries"
+                },
+                {
+                  "$ref": "#/components/schemas/LastSeries"
+                }
+              ]
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/SeriesName"
+            },
+            "title": "Series",
+            "type": "object"
+          },
+          "state": {
+            "items": {
+              "$ref": "#/components/schemas/PrinterStateInterval"
+            },
+            "title": "State",
+            "type": "array"
+          },
+          "step": {
+            "$ref": "#/components/schemas/SeriesStep"
+          },
+          "t": {
+            "items": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "title": "T",
+            "type": "array"
+          },
+          "tier": {
+            "$ref": "#/components/schemas/SeriesTier"
+          },
+          "to": {
+            "format": "date-time",
+            "title": "To",
+            "type": "string"
+          },
+          "tz": {
+            "title": "Tz",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "tier",
+          "from",
+          "to",
+          "tz",
+          "t",
+          "coverage",
+          "series",
+          "partial_last",
+          "gaps",
+          "state",
+          "retention_from",
+          "as_of"
+        ],
+        "title": "TelemetrySeries",
         "type": "object"
       },
       "TemperaturePoint": {
@@ -29023,6 +29387,137 @@
           }
         ],
         "summary": "Read projected monthly print totals by printer",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/series": {
+      "get": {
+        "operationId": "printer_series_api_v1_analytics_series_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "series",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "title": "Series",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "title": "From",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "title": "To",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "step",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SeriesStep"
+                },
+                {
+                  "const": "auto",
+                  "type": "string"
+                }
+              ],
+              "default": "auto",
+              "title": "Step"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "default": "UTC",
+              "maxLength": 100,
+              "title": "Tz",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/TelemetrySeries"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MonthlyAnalyticsUnavailable"
+                    }
+                  ],
+                  "title": "Response Printer Series Api V1 Analytics Series Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read bounded telemetry series for a printer",
         "tags": [
           "analytics"
         ]

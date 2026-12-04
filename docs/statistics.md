@@ -158,3 +158,42 @@ Room temperature and humidity are not captured by these metrics. Chamber
 temperature is an internal printer measurement and is not a measurement of
 the room. Differences in failure rates by temperature can guide diagnosis,
 but these figures alone cannot identify the cause of a failed print.
+
+## Printer telemetry series API
+
+Use `GET /api/v1/analytics/series` with `printer_id`, a comma-separated
+`series` list, and offset-aware `from` and `to` instants. The caller needs
+view access to the printer. The series are `nozzle`, `bed`, `chamber`,
+`fan`, and `progress`. Temperatures include an average, minimum, maximum
+and count. Fan and progress include the last reported value and count.
+
+The `step` defaults to `auto`. The available steps in ascending order are
+`5s`, `15s`, `30s`, `1m`, `5m`, `15m`, `1h`, `6h`, and `1d`. Automatic
+selection uses the finest step with at most 720 intersecting buckets.
+For example, an hour aligned to the five-second grid has 720 points at
+`5s`. The same hour shifted by one second touches 721 buckets at `5s`
+and uses `15s`. A manual step must produce 30–2,000 points or the server
+returns HTTP 422. Counts include clipped buckets at both ends.
+
+Steps through one hour align in UTC. The six-hour and daily steps align to
+civil time in `tz`, which defaults to `UTC`. A six-hour bucket can be five
+or seven hours long at a daylight-saving transition. Boundaries in zones
+such as Asia/Kolkata and Asia/Kathmandu use minute rollups. A response
+reports the selected input `tier`; clipped portions that cut through
+persisted rollups use raw samples.
+
+The UTC start of each bucket appears in `t`. Samples are counted within
+the half-open request range. Coverage gives the received online samples and
+the expected count based on the five-second cadence within the requested
+part of each bucket. Individual series also report the number of known
+values. A bucket with no known values has null measurements. A clipped
+or still-open final bucket sets `partial_last`. The `state` intervals and
+`gaps` cover the returned portion of the request. Gaps distinguish recorded
+`offline` time, `no_data`, and missing time before the committed
+`retention_from` cutoff, when known. `as_of` is the UTC time at which the
+reader began serving the snapshot.
+
+For incremental reads, keep the same step and timezone and send `since`
+with the last **complete** bucket's start time. The response includes only
+bucket starts strictly after that time, so an earlier partial bucket can
+be refreshed when more samples arrive.

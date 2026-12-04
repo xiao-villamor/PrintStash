@@ -1,0 +1,147 @@
+"""DuckDB rollups and raw samples produce the same public series."""
+
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from pydantic import SecretStr
+
+from app.core.config import _overlay
+from app.modules.analytics.duckdb_projection import connect
+from app.modules.analytics.rollups import Resolution
+from app.modules.analytics.series import (
+    GaugeSeries,
+    LastSeries,
+    SeriesName,
+    SeriesTier,
+    TelemetrySeries,
+    read_series,
+)
+from app.modules.analytics.series_window import SeriesStep
+from app.modules.analytics.telemetry import TelemetryPrinterState as State
+from app.modules.analytics.telemetry import TelemetrySample, append_duckdb
+
+_START = datetime(2026, 3, 29, tzinfo=UTC)
+
+
+@pytest.fixture
+def ledger(monkeypatch, tmp_path):
+    monkeypatch.setitem(_overlay, "data_root", tmp_path)
+    monkeypatch.setitem(
+        _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+    )
+    return tmp_path / "analytics.duckdb"
+
+
+class TestReadSeries:
+    @pytest.mark.parametrize(
+        ("timezone", "step", "tier"),
+        [
+            pytest.param(
+                "UTC",
+                SeriesStep.FIVE_MINUTES,
+                SeriesTier.MINUTE,
+                id="utc-minute-source",
+            ),
+            pytest.param("UTC", SeriesStep.HOUR, SeriesTier.HOUR, id="utc-hour-source"),
+            pytest.param(
+                "Europe/Madrid",
+                SeriesStep.SIX_HOURS,
+                SeriesTier.HOUR,
+                id="madrid-six-hour",
+            ),
+            pytest.param(
+                "Europe/Madrid", SeriesStep.DAY, SeriesTier.HOUR, id="madrid-day"
+            ),
+            pytest.param(
+                "Asia/Kolkata", SeriesStep.DAY, SeriesTier.MINUTE, id="kolkata-day"
+            ),
+            pytest.param(
+                "Asia/Kathmandu", SeriesStep.DAY, SeriesTier.MINUTE, id="kathmandu-day"
+            ),
+        ],
+    )
+    def test_rollup_matches_raw_samples(self, ledger, timezone, step, tier):
+        boundary = _START.astimezone(ZoneInfo(timezone)).replace(hour=0, minute=0)
+        boundary = boundary.astimezone(UTC)
+        start = boundary + timedelta(seconds=3)
+        end = boundary + step.width * 31 + timedelta(seconds=1)
+        append_duckdb(
+            ledger,
+            [
+                TelemetrySample(
+                    1, at, State.PRINTING, None, nozzle, None, None, None, fan, None
+                )
+                for at, nozzle, fan in (
+                    (boundary, 900, 100),
+                    (start, 100, 25),
+                    (start + timedelta(seconds=5), 200, 80),
+                    (start + timedelta(minutes=1), 300, 50),
+                    (start + timedelta(minutes=1, seconds=5), 500, None),
+                    (end - timedelta(seconds=1), 0, 0),
+                    (end, 900, 100),
+                )
+            ],
+            None,
+        )
+        names = (SeriesName.NOZZLE, SeriesName.FAN)
+        rolled = read_series(1, names, start, end, timezone, step)
+        with connect(ledger) as engine:
+            for resolution in Resolution:
+                engine.execute(f"DROP TABLE {resolution.name_sql}")
+        raw = read_series(1, names, start, end, timezone, step)
+
+        assert isinstance(rolled, TelemetrySeries)
+        assert rolled.tier is tier
+        assert isinstance(raw, TelemetrySeries)
+        assert raw.tier is SeriesTier.RAW
+        assert rolled.t == raw.t
+        assert rolled.coverage == raw.coverage
+        assert rolled.series == raw.series
+        gauge = raw.series[SeriesName.NOZZLE]
+        assert isinstance(gauge, GaugeSeries)
+        assert gauge.avg[0] == 275
+        assert gauge.max[0] == 500
+        assert gauge.n[0] == 4
+        assert gauge.avg[-1] == 0
+        assert raw.partial_last
+        fan = raw.series[SeriesName.FAN]
+        assert isinstance(fan, LastSeries)
+        assert fan.last[0] == 50
+
+    def test_reports_the_committed_retention_cutoff(self, ledger):
+        append_duckdb(ledger, [], 90, at=_START + timedelta(days=90))
+
+        result = read_series(
+            1,
+            (SeriesName.NOZZLE,),
+            _START - timedelta(seconds=5),
+            _START + timedelta(seconds=5),
+            "UTC",
+            None,
+        )
+
+        assert isinstance(result, TelemetrySeries)
+        assert result.retention_from == _START
+        assert [
+            (gap.starts_at, gap.ends_at, gap.reason.value) for gap in result.gaps
+        ] == [
+            (_START - timedelta(seconds=5), _START, "retention"),
+            (_START, _START + timedelta(seconds=5), "no_data"),
+        ]
+
+    @pytest.mark.parametrize("cursor_index", [0, 2], ids=["exclusive", "empty-delta"])
+    def test_returns_only_buckets_after_the_cursor(self, ledger, cursor_index):
+        append_duckdb(ledger, [], None)
+        start = _START
+        end = start + timedelta(seconds=15)
+        axis = [start + timedelta(seconds=5 * i) for i in range(3)]
+
+        result = read_series(
+            1, (SeriesName.NOZZLE,), start, end, "UTC", None, axis[cursor_index]
+        )
+
+        assert isinstance(result, TelemetrySeries)
+        assert result.t == axis[cursor_index + 1 :]
+        assert len(result.coverage) == len(result.t)
+        assert [interval.starts_at for interval in result.state] == result.t[:1]

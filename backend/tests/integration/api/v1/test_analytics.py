@@ -268,3 +268,81 @@ class TestTelemetryRetention:
         )
 
         assert result.status_code == 409
+
+
+class TestPrinterSeries:
+    path = "/api/v1/analytics/series"
+    params = {
+        "from": "2026-03-01T00:00:00Z",
+        "to": "2026-03-01T00:01:00Z",
+        "series": "nozzle",
+    }
+
+    def test_requires_authentication(self, client, make_printer):
+        printer = make_printer()
+
+        response = client.get(
+            self.path, params={**self.params, "printer_id": printer.id}
+        )
+
+        assert response.status_code == 401
+
+    def test_reports_disabled_analytics(self, client, auth_headers, make_printer):
+        printer = make_printer()
+
+        response = client.get(
+            self.path,
+            params={**self.params, "printer_id": printer.id},
+            headers=auth_headers,
+        )
+
+        assert response.json() == {"status": "unavailable", "reason": "disabled"}
+
+    def test_requires_printer_access(self, client, user_headers, make_printer):
+        printer = make_printer()
+
+        response = client.get(
+            self.path,
+            params={**self.params, "printer_id": printer.id},
+            headers=user_headers("unassigned-series-member"),
+        )
+
+        assert response.status_code == 403
+
+    @pytest.mark.parametrize(
+        ("params", "detail"),
+        [
+            pytest.param({"step": "5s"}, "30–2000 points", id="manual-limit"),
+            pytest.param(
+                {"series": "nozzle,unknown"},
+                "Unknown telemetry series",
+                id="unknown-series",
+            ),
+            pytest.param(
+                {"series": "nozzle,nozzle"},
+                "Duplicate telemetry series",
+                id="duplicate-series",
+            ),
+            pytest.param(
+                {"tz": "Unknown/Zone"}, "Unknown IANA timezone", id="timezone"
+            ),
+            pytest.param(
+                {"since": "2026-03-01T00:00:00"},
+                "cursor must include a timezone",
+                id="naive-cursor",
+            ),
+        ],
+    )
+    def test_rejects_invalid_series_queries(
+        self, client, auth_headers, make_printer, params, detail
+    ):
+        printer = make_printer()
+
+        response = client.get(
+            self.path,
+            params={**self.params, "printer_id": printer.id, **params},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422, response.text
+        assert detail in response.json()["detail"]
