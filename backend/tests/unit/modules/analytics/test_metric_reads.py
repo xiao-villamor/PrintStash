@@ -12,23 +12,21 @@ _MAR_29 = datetime(2026, 3, 29, tzinfo=UTC)
 _AS_OF = datetime(2026, 3, 30, tzinfo=UTC)
 
 
-def test_period_compares_repeated_wall_times_as_instants():
-    madrid = ZoneInfo("Europe/Madrid")
-    time = datetime(2026, 10, 25, 2, 30, tzinfo=madrid)
-    bounds = MetricFilters(start_at=time, end_at=time.replace(fold=1))
-    assert bounds.end_at.timestamp() - bounds.start_at.timestamp() == 3600
+class TestCalendarPeriod:
+    def test_period_compares_repeated_wall_times_as_instants(self):
+        madrid = ZoneInfo("Europe/Madrid")
+        time = datetime(2026, 10, 25, 2, 30, tzinfo=madrid)
+        bounds = MetricFilters(start_at=time, end_at=time.replace(fold=1))
+        assert bounds.end_at.timestamp() - bounds.start_at.timestamp() == 3600
 
+    def test_rejects_reversed_period(self):
+        with pytest.raises(ValueError, match="start must precede"):
+            MetricFilters(start_at=_AS_OF, end_at=_MAR_29)
 
-def test_rejects_reversed_period():
-    with pytest.raises(ValueError, match="start must precede"):
-        MetricFilters(start_at=_AS_OF, end_at=_MAR_29)
+    def test_rejects_naive_period(self):
+        with pytest.raises(ValueError, match="include a timezone"):
+            MetricFilters(start_at=_MAR_29.replace(tzinfo=None))
 
-
-def test_rejects_naive_period():
-    with pytest.raises(ValueError, match="include a timezone"):
-        MetricFilters(start_at=_MAR_29.replace(tzinfo=None))
-
-
-def test_rejects_unknown_calendar_timezone():
-    with pytest.raises(ValueError, match="Unknown IANA timezone"):
-        Calendar(CalendarGrain.DAY, "Unknown/Timezone")
+    def test_rejects_unknown_calendar_timezone(self):
+        with pytest.raises(ValueError, match="Unknown IANA timezone"):
+            Calendar(CalendarGrain.DAY, "Unknown/Timezone")

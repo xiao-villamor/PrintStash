@@ -184,314 +184,6 @@ def query(db_session, catalog_vault):
     return read
 
 
-def test_catalog_declares_each_kind():
-    assert set(METRICS) == set(MetricKind)
-
-
-def test_monthly_catalog_matches_the_utc_reference(query, db_session):
-    result = query(MetricKind.MONTHLY_PRINTER_TOTALS)
-    reference = monthly_printer_totals(db_session)
-    assert [
-        (
-            r.keys["bucket"],
-            r.keys["printer_id"],
-            r.keys["printer_name"],
-            r.n,
-            r.values["completed"].value,
-            r.values["failed"].value,
-            r.values["cancelled"].value,
-            r.values["filament_g"],
-            r.values["total_cost"],
-        )
-        for r in result
-    ] == [
-        (
-            r.month,
-            r.printer_id,
-            r.printer_name,
-            r.completed + r.failed + r.cancelled,
-            r.completed,
-            r.failed,
-            r.cancelled,
-            Measurement(r.filament_g, r.known_filament),
-            Measurement(r.total_cost, r.known_cost),
-        )
-        for r in reference
-    ]
-
-
-@pytest.mark.parametrize(
-    ("kind", "value", "expected"),
-    [
-        (MetricKind.SUCCESS_RATE, "success_rate", Rate(2, 4, 4)),
-        (MetricKind.PRINT_HOURS, "print_hours", Measurement(3, 2)),
-        (MetricKind.PRINT_FILAMENT_KG, "filament_kg", Measurement(0.2, 2)),
-        (MetricKind.PRINT_COST, "total_cost", Measurement(4, 2)),
-        (MetricKind.COST_PER_COMPLETED_PRINT, "cost_per_print", Rate(4, 2, 2)),
-        (MetricKind.FAILED_WASTE, "measured_grams", Measurement(20, 1)),
-        (MetricKind.FAILED_WASTE, "estimated_grams", Measurement(50, 1)),
-        (MetricKind.FAILED_WASTE, "recorded_cost", Measurement(0.4, 1)),
-        (MetricKind.FAILED_WASTE, "estimated_cost", Measurement(1, 1)),
-        (MetricKind.DURATION_ACCURACY, "p50", Measurement(1.5, 2)),
-        (MetricKind.DURATION_ACCURACY, "p90", Measurement(1.9, 2)),
-        (MetricKind.FILAMENT_ACCURACY, "actual_to_estimated", Rate(200, 200, 2)),
-        (MetricKind.QUEUE_WAIT, "p50_seconds", Measurement(90, 2)),
-        (MetricKind.QUEUE_WAIT, "p95_seconds", Measurement(117, 2)),
-        (MetricKind.DISPATCH_RETRIES, "retries", Measurement(2, 2)),
-        (MetricKind.BETWEEN_FAILURES, "mean_prints", Measurement(2, 1)),
-        (MetricKind.BETWEEN_FAILURES, "mean_hours", Measurement(3, 1)),
-        (MetricKind.SINCE_MAINTENANCE, "elapsed_hours", Measurement(24, 1)),
-        (MetricKind.SINCE_MAINTENANCE, "print_hours", Measurement(3, 2)),
-        (MetricKind.TOP_MODELS, "completed", Measurement(2, 1)),
-        (MetricKind.REPRINT_RATE, "reprint_rate", Rate(1, 1, 1)),
-        (MetricKind.PRINTED_REVISIONS, "revisions", Measurement(1, 2)),
-        (MetricKind.COLLECTION_TOTALS, "total_cost", Measurement(4, 2)),
-        (MetricKind.LIBRARY_GROWTH, "artifacts", Measurement(1, 1)),
-        (MetricKind.LIBRARY_GROWTH, "bytes", Measurement(100, 1)),
-        (MetricKind.MATERIAL_CONSUMPTION, "filament_kg", Measurement(0.2, 2)),
-        (MetricKind.EFFECTIVE_COST_PER_KG, "cost_per_kg", Rate(4, 0.2, 1)),
-        (MetricKind.SPOOL_CONSUMPTION, "filament_kg", Measurement(0.2, 2)),
-        (MetricKind.THERMAL_STABILITY, "stddev_c", Measurement(10, 2)),
-        (MetricKind.THERMAL_DEVIATION, "mean_deviation_c", Measurement(4, 1)),
-        (MetricKind.HEATUP_TIME, "mean_seconds", Measurement(30, 1)),
-    ],
-    ids=lambda parameter: str(parameter) if isinstance(parameter, str) else None,
-)
-def test_metric_measures_its_observed_population(query, kind, value, expected):
-    rows = query(kind, MetricFilters(end_at=_AS_OF))
-    # Nozzle has readings. Other sensors in summary rows have no observation.
-    [observed] = [row.values[value] for row in rows if row.values[value].n]
-    if isinstance(expected, Rate):
-        assert observed == expected
-        assert observed.value == pytest.approx(
-            expected.numerator / expected.denominator
-        )
-    else:
-        assert observed.n == expected.n
-        assert observed.value == pytest.approx(expected.value)
-
-
-@pytest.mark.parametrize(
-    ("calendar", "expected"),
-    [
-        (
-            Calendar(CalendarGrain.DAY, "Europe/Madrid"),
-            [
-                (date(2026, 3, 28), 0, 1, 0),
-                (date(2026, 3, 29), 2, 0, 0),
-                (date(2026, 3, 30), 0, 1, 1),
-            ],
-        ),
-        (
-            Calendar(CalendarGrain.WEEK, "Europe/Madrid", WeekStart.SUNDAY),
-            [
-                (date(2026, 3, 22), 0, 1, 0),
-                (date(2026, 3, 29), 2, 1, 1),
-            ],
-        ),
-        (
-            Calendar(CalendarGrain.MONTH, "Asia/Kathmandu"),
-            [(date(2026, 3, 1), 2, 2, 1)],
-        ),
-    ],
-)
-def test_outcome_buckets_follow_the_local_calendar(query, calendar, expected):
-    assert [
-        (
-            r.keys["bucket"],
-            *(r.values[key].value for key in ("completed", "failed", "cancelled")),
-        )
-        for r in query(MetricKind.PRINT_OUTCOMES, calendar=calendar)
-    ] == expected
-
-
-def test_combines_all_print_filters(query, catalog_vault):
-    _, _, _, _, printer, model, *_ = catalog_vault
-    filters = MetricFilters(
-        start_at=_MAR_29 + timedelta(minutes=30),
-        end_at=_MAR_29 + timedelta(hours=21, minutes=59),
-        printer_id=printer.id,
-        collection_id=model.collection_id,
-        material_type="PLA",
-        model_id=model.id,
-    )
-    [result] = query(MetricKind.PRINT_COST, filters)
-    assert result.values["total_cost"] == Measurement(0, 1)
-
-
-def test_unknown_cost_preserves_an_empty_sample(query):
-    [row] = query(MetricKind.PRINT_COST, MetricFilters(material_type="ABS"))
-    assert row.values["total_cost"] == Measurement(None, 0)
-
-
-def test_empty_rate_has_no_value(query):
-    [row] = query(MetricKind.SUCCESS_RATE, MetricFilters(material_type="ABS"))
-    rate = row.values["success_rate"]
-    assert rate == Rate(0, 0, 0)
-    assert rate.value is None
-
-
-def test_refuses_a_filter_without_a_source_dimension(query):
-    with pytest.raises(ValueError, match="does not support printer_id"):
-        query(MetricKind.LIBRARY_GROWTH, MetricFilters(printer_id=1))
-
-
-def test_refuses_calendar_on_a_scalar(query):
-    with pytest.raises(ValueError, match="has no calendar"):
-        query(MetricKind.PRINT_COST, calendar=Calendar(CalendarGrain.DAY))
-
-
-def test_refuses_maintenance_without_an_as_of(query):
-    with pytest.raises(ValueError, match="explicit period end"):
-        query(MetricKind.SINCE_MAINTENANCE)
-
-
-def test_refuses_fleet_metric_for_non_admin(query, catalog_vault):
-    with pytest.raises(PermissionError, match="superuser"):
-        query(MetricKind.QUEUE_WAIT, user=catalog_vault[2])
-
-
-def test_excludes_revoked_collections_before_projection_refresh(
-    query, catalog_vault, db_session
-):
-    _, _, viewer, grant, *_ = catalog_vault
-    assert query(MetricKind.SUCCESS_RATE, user=viewer)[0].n == 5
-    db_session.delete(grant)
-    db_session.commit()
-
-    assert query(MetricKind.SUCCESS_RATE, user=viewer)[0].n == 0
-
-
-def test_uses_current_collection_to_group_prints(
-    query, catalog_vault, db_session, make_collection, grant_role
-):
-    _, _, viewer, _, _, model, *_ = catalog_vault
-    destination = make_collection("Destination")
-    grant_role(viewer, destination)
-    model.collection_id = destination.id
-    db_session.commit()
-
-    [row] = query(MetricKind.COLLECTION_TOTALS, user=viewer)
-    assert row.keys == {"collection_id": destination.id}
-
-
-def test_excludes_trashed_artifacts_before_projection_refresh(
-    query, catalog_vault, db_session
-):
-    _, _, viewer, _, _, _, _, artifact, _ = catalog_vault
-    assert query(MetricKind.LIBRARY_GROWTH, user=viewer)[0].n == 1
-    artifact.deleted_at = _AS_OF.replace(tzinfo=None)
-    db_session.commit()
-
-    assert query(MetricKind.LIBRARY_GROWTH, user=viewer) == []
-
-
-def test_thermal_samples_require_printer_access(
-    query, catalog_vault, grant_printer_role
-):
-    _, _, viewer, _, printer, *_ = catalog_vault
-    assert query(MetricKind.THERMAL_STABILITY, user=viewer) == []
-    grant_printer_role(viewer, printer)
-
-    [row] = query(MetricKind.THERMAL_STABILITY, user=viewer)
-    assert row.values["stddev_c"] == Measurement(10, 2)
-
-
-def test_lists_only_unprinted_models(query, catalog_vault):
-    unprinted = catalog_vault[6]
-    [row] = query(MetricKind.UNPRINTED_MODELS)
-    assert row.keys == {"model_id": unprinted.id}
-
-
-def test_excludes_trashed_jobs_before_projection_refresh(
-    query, catalog_vault, db_session
-):
-    _, _, viewer, _, _, _, _, _, job = catalog_vault
-    job.deleted_at = _AS_OF.replace(tzinfo=None)
-    db_session.commit()
-
-    [row] = query(MetricKind.SUCCESS_RATE, user=viewer)
-    assert row.values["success_rate"] == Rate(1, 3, 3)
-
-
-def test_local_month_rolls_over_at_fractional_offset(
-    db_session,
-    make_model,
-    make_file,
-    make_print_job,
-    make_user,
-    metric_store,
-):
-    artifact = make_file(make_model())
-    for minute in (14, 15):
-        make_print_job(
-            artifact,
-            state=PrintJobState.COMPLETED,
-            finished_at=datetime(2026, 3, 31, 18, minute),
-        )
-    actor = make_user(superuser=True)
-    metric_store.publish(db_session)
-
-    rows = read_metric(
-        metric_store.reader,
-        db_session,
-        actor,
-        MetricKind.PRINT_OUTCOMES,
-        calendar=Calendar(CalendarGrain.MONTH, "Asia/Kathmandu"),
-    )
-    assert [(row.keys["bucket"], row.values["completed"].value) for row in rows] == [
-        (date(2026, 3, 1), 1),
-        (date(2026, 4, 1), 1),
-    ]
-
-
-def test_thermal_stability_is_empty_before_any_samples(
-    db_session,
-    make_user,
-    metric_store,
-):
-    actor = make_user(superuser=True)
-    metric_store.publish(db_session)
-
-    assert (
-        read_metric(
-            metric_store.reader, db_session, actor, MetricKind.THERMAL_STABILITY
-        )
-        == []
-    )
-
-
-def test_local_day_keeps_both_occurrences_of_the_repeated_hour(
-    db_session,
-    make_model,
-    make_file,
-    make_print_job,
-    make_user,
-    metric_store,
-):
-    artifact = make_file(make_model())
-    for hour in (0, 1, 23):
-        make_print_job(
-            artifact,
-            state=PrintJobState.COMPLETED,
-            finished_at=datetime(2026, 10, 25, hour, 15),
-        )
-    actor = make_user(superuser=True)
-    metric_store.publish(db_session)
-
-    rows = read_metric(
-        metric_store.reader,
-        db_session,
-        actor,
-        MetricKind.PRINT_OUTCOMES,
-        calendar=Calendar(CalendarGrain.DAY, "Europe/Madrid"),
-    )
-    assert [(row.keys["bucket"], row.values["completed"].value) for row in rows] == [
-        (date(2026, 10, 25), 2),
-        (date(2026, 10, 26), 1),
-    ]
-
-
 class _RecordingReader:
     def __init__(self, rows: list[MetricRow]) -> None:
         self.rows = rows
@@ -502,73 +194,373 @@ class _RecordingReader:
         return self.rows
 
 
-def test_catalog_resolves_authorization_before_calling_the_port(
-    db_session,
-    make_collection,
-    make_model,
-    make_file,
-    make_print_job,
-    make_user,
-    grant_role,
-):
-    visible = make_collection("Visible")
-    model = make_model(collection=visible)
-    artifact = make_file(model)
-    job = make_print_job(artifact, state=PrintJobState.COMPLETED)
-    hidden = make_collection("Private")
-    make_print_job(
-        make_file(make_model(collection=hidden)), state=PrintJobState.COMPLETED
+class TestMetricReads:
+    def test_catalog_declares_each_kind(self):
+        assert set(METRICS) == set(MetricKind)
+
+    def test_monthly_catalog_matches_the_utc_reference(self, query, db_session):
+        result = query(MetricKind.MONTHLY_PRINTER_TOTALS)
+        reference = monthly_printer_totals(db_session)
+        assert [
+            (
+                r.keys["bucket"],
+                r.keys["printer_id"],
+                r.keys["printer_name"],
+                r.n,
+                r.values["completed"].value,
+                r.values["failed"].value,
+                r.values["cancelled"].value,
+                r.values["filament_g"],
+                r.values["total_cost"],
+            )
+            for r in result
+        ] == [
+            (
+                r.month,
+                r.printer_id,
+                r.printer_name,
+                r.completed + r.failed + r.cancelled,
+                r.completed,
+                r.failed,
+                r.cancelled,
+                Measurement(r.filament_g, r.known_filament),
+                Measurement(r.total_cost, r.known_cost),
+            )
+            for r in reference
+        ]
+
+    @pytest.mark.parametrize(
+        ("kind", "value", "expected"),
+        [
+            (MetricKind.SUCCESS_RATE, "success_rate", Rate(2, 4, 4)),
+            (MetricKind.PRINT_HOURS, "print_hours", Measurement(3, 2)),
+            (MetricKind.PRINT_FILAMENT_KG, "filament_kg", Measurement(0.2, 2)),
+            (MetricKind.PRINT_COST, "total_cost", Measurement(4, 2)),
+            (MetricKind.COST_PER_COMPLETED_PRINT, "cost_per_print", Rate(4, 2, 2)),
+            (MetricKind.FAILED_WASTE, "measured_grams", Measurement(20, 1)),
+            (MetricKind.FAILED_WASTE, "estimated_grams", Measurement(50, 1)),
+            (MetricKind.FAILED_WASTE, "recorded_cost", Measurement(0.4, 1)),
+            (MetricKind.FAILED_WASTE, "estimated_cost", Measurement(1, 1)),
+            (MetricKind.DURATION_ACCURACY, "p50", Measurement(1.5, 2)),
+            (MetricKind.DURATION_ACCURACY, "p90", Measurement(1.9, 2)),
+            (MetricKind.FILAMENT_ACCURACY, "actual_to_estimated", Rate(200, 200, 2)),
+            (MetricKind.QUEUE_WAIT, "p50_seconds", Measurement(90, 2)),
+            (MetricKind.QUEUE_WAIT, "p95_seconds", Measurement(117, 2)),
+            (MetricKind.DISPATCH_RETRIES, "retries", Measurement(2, 2)),
+            (MetricKind.BETWEEN_FAILURES, "mean_prints", Measurement(2, 1)),
+            (MetricKind.BETWEEN_FAILURES, "mean_hours", Measurement(3, 1)),
+            (MetricKind.SINCE_MAINTENANCE, "elapsed_hours", Measurement(24, 1)),
+            (MetricKind.SINCE_MAINTENANCE, "print_hours", Measurement(3, 2)),
+            (MetricKind.TOP_MODELS, "completed", Measurement(2, 1)),
+            (MetricKind.REPRINT_RATE, "reprint_rate", Rate(1, 1, 1)),
+            (MetricKind.PRINTED_REVISIONS, "revisions", Measurement(1, 2)),
+            (MetricKind.COLLECTION_TOTALS, "total_cost", Measurement(4, 2)),
+            (MetricKind.LIBRARY_GROWTH, "artifacts", Measurement(1, 1)),
+            (MetricKind.LIBRARY_GROWTH, "bytes", Measurement(100, 1)),
+            (MetricKind.MATERIAL_CONSUMPTION, "filament_kg", Measurement(0.2, 2)),
+            (MetricKind.EFFECTIVE_COST_PER_KG, "cost_per_kg", Rate(4, 0.2, 1)),
+            (MetricKind.SPOOL_CONSUMPTION, "filament_kg", Measurement(0.2, 2)),
+            (MetricKind.THERMAL_STABILITY, "stddev_c", Measurement(10, 2)),
+            (MetricKind.THERMAL_DEVIATION, "mean_deviation_c", Measurement(4, 1)),
+            (MetricKind.HEATUP_TIME, "mean_seconds", Measurement(30, 1)),
+        ],
+        ids=lambda parameter: str(parameter) if isinstance(parameter, str) else None,
     )
-    viewer = make_user(superuser=False)
-    grant_role(viewer, visible)
-    reader = _RecordingReader([MetricRow({}, 1, {"success_rate": Rate(1, 1, 1)})])
+    def test_metric_measures_its_observed_population(
+        self, query, kind, value, expected
+    ):
+        rows = query(kind, MetricFilters(end_at=_AS_OF))
+        # Nozzle has readings. Other sensors in summary rows have no observation.
+        [observed] = [row.values[value] for row in rows if row.values[value].n]
+        if isinstance(expected, Rate):
+            assert observed == expected
+            assert observed.value == pytest.approx(
+                expected.numerator / expected.denominator
+            )
+        else:
+            assert observed.n == expected.n
+            assert observed.value == pytest.approx(expected.value)
 
-    read_metric(reader, db_session, viewer, MetricKind.SUCCESS_RATE)
-
-    assert reader.calls == [
-        (
-            MetricRequest(MetricKind.SUCCESS_RATE, MetricFilters(), None),
-            VisiblePrints(
-                (VisibleModel(model.id, visible.id),),
-                (VisiblePrint(job.id, model.id, artifact.id, None),),
+    @pytest.mark.parametrize(
+        ("calendar", "expected"),
+        [
+            (
+                Calendar(CalendarGrain.DAY, "Europe/Madrid"),
+                [
+                    (date(2026, 3, 28), 0, 1, 0),
+                    (date(2026, 3, 29), 2, 0, 0),
+                    (date(2026, 3, 30), 0, 1, 1),
+                ],
             ),
+            (
+                Calendar(CalendarGrain.WEEK, "Europe/Madrid", WeekStart.SUNDAY),
+                [
+                    (date(2026, 3, 22), 0, 1, 0),
+                    (date(2026, 3, 29), 2, 1, 1),
+                ],
+            ),
+            (
+                Calendar(CalendarGrain.MONTH, "Asia/Kathmandu"),
+                [(date(2026, 3, 1), 2, 2, 1)],
+            ),
+        ],
+    )
+    def test_outcome_buckets_follow_the_local_calendar(self, query, calendar, expected):
+        assert [
+            (
+                r.keys["bucket"],
+                *(r.values[key].value for key in ("completed", "failed", "cancelled")),
+            )
+            for r in query(MetricKind.PRINT_OUTCOMES, calendar=calendar)
+        ] == expected
+
+    def test_combines_all_print_filters(self, query, catalog_vault):
+        _, _, _, _, printer, model, *_ = catalog_vault
+        filters = MetricFilters(
+            start_at=_MAR_29 + timedelta(minutes=30),
+            end_at=_MAR_29 + timedelta(hours=21, minutes=59),
+            printer_id=printer.id,
+            collection_id=model.collection_id,
+            material_type="PLA",
+            model_id=model.id,
         )
-    ]
+        [result] = query(MetricKind.PRINT_COST, filters)
+        assert result.values["total_cost"] == Measurement(0, 1)
 
+    def test_unknown_cost_preserves_an_empty_sample(self, query):
+        [row] = query(MetricKind.PRINT_COST, MetricFilters(material_type="ABS"))
+        assert row.values["total_cost"] == Measurement(None, 0)
 
-def test_catalog_rejects_an_adapter_result_without_rate_components(
-    db_session, make_user
-):
-    operator = make_user(superuser=True)
-    reader = _RecordingReader([MetricRow({}, 1, {"success_rate": Measurement(1, 1)})])
+    def test_empty_rate_has_no_value(self, query):
+        [row] = query(MetricKind.SUCCESS_RATE, MetricFilters(material_type="ABS"))
+        rate = row.values["success_rate"]
+        assert rate == Rate(0, 0, 0)
+        assert rate.value is None
 
-    with pytest.raises(ValueError, match="wrong value shape for success_rate"):
-        read_metric(reader, db_session, operator, MetricKind.SUCCESS_RATE)
+    def test_refuses_a_filter_without_a_source_dimension(self, query):
+        with pytest.raises(ValueError, match="does not support printer_id"):
+            query(MetricKind.LIBRARY_GROWTH, MetricFilters(printer_id=1))
 
+    def test_refuses_calendar_on_a_scalar(self, query):
+        with pytest.raises(ValueError, match="has no calendar"):
+            query(MetricKind.PRINT_COST, calendar=Calendar(CalendarGrain.DAY))
 
-def test_monthly_measurements_round_half_even(
-    db_session,
-    make_model,
-    make_file,
-    make_print_job,
-    make_user,
-    metric_store,
-):
-    make_print_job(
-        make_file(make_model()),
-        state=PrintJobState.COMPLETED,
-        finished_at=_MAR_29,
-        cost=0.03125,
-        filament_g_effective=10.125,
-    )
-    actor = make_user(superuser=True)
-    metric_store.publish(db_session)
+    def test_refuses_maintenance_without_an_as_of(self, query):
+        with pytest.raises(ValueError, match="explicit period end"):
+            query(MetricKind.SINCE_MAINTENANCE)
 
-    [row] = read_metric(
-        metric_store.reader, db_session, actor, MetricKind.MONTHLY_PRINTER_TOTALS
-    )
+    def test_refuses_fleet_metric_for_non_admin(self, query, catalog_vault):
+        with pytest.raises(PermissionError, match="superuser"):
+            query(MetricKind.QUEUE_WAIT, user=catalog_vault[2])
 
-    assert (row.values["filament_g"], row.values["total_cost"]) == (
-        Measurement(10.12, 1),
-        Measurement(0.0312, 1),
-    )
+    def test_excludes_revoked_collections_before_projection_refresh(
+        self, query, catalog_vault, db_session
+    ):
+        _, _, viewer, grant, *_ = catalog_vault
+        assert query(MetricKind.SUCCESS_RATE, user=viewer)[0].n == 5
+        db_session.delete(grant)
+        db_session.commit()
+
+        assert query(MetricKind.SUCCESS_RATE, user=viewer)[0].n == 0
+
+    def test_uses_current_collection_to_group_prints(
+        self, query, catalog_vault, db_session, make_collection, grant_role
+    ):
+        _, _, viewer, _, _, model, *_ = catalog_vault
+        destination = make_collection("Destination")
+        grant_role(viewer, destination)
+        model.collection_id = destination.id
+        db_session.commit()
+
+        [row] = query(MetricKind.COLLECTION_TOTALS, user=viewer)
+        assert row.keys == {"collection_id": destination.id}
+
+    def test_excludes_trashed_artifacts_before_projection_refresh(
+        self, query, catalog_vault, db_session
+    ):
+        _, _, viewer, _, _, _, _, artifact, _ = catalog_vault
+        assert query(MetricKind.LIBRARY_GROWTH, user=viewer)[0].n == 1
+        artifact.deleted_at = _AS_OF.replace(tzinfo=None)
+        db_session.commit()
+
+        assert query(MetricKind.LIBRARY_GROWTH, user=viewer) == []
+
+    def test_thermal_samples_require_printer_access(
+        self, query, catalog_vault, grant_printer_role
+    ):
+        _, _, viewer, _, printer, *_ = catalog_vault
+        assert query(MetricKind.THERMAL_STABILITY, user=viewer) == []
+        grant_printer_role(viewer, printer)
+
+        [row] = query(MetricKind.THERMAL_STABILITY, user=viewer)
+        assert row.values["stddev_c"] == Measurement(10, 2)
+
+    def test_lists_only_unprinted_models(self, query, catalog_vault):
+        unprinted = catalog_vault[6]
+        [row] = query(MetricKind.UNPRINTED_MODELS)
+        assert row.keys == {"model_id": unprinted.id}
+
+    def test_excludes_trashed_jobs_before_projection_refresh(
+        self, query, catalog_vault, db_session
+    ):
+        _, _, viewer, _, _, _, _, _, job = catalog_vault
+        job.deleted_at = _AS_OF.replace(tzinfo=None)
+        db_session.commit()
+
+        [row] = query(MetricKind.SUCCESS_RATE, user=viewer)
+        assert row.values["success_rate"] == Rate(1, 3, 3)
+
+    def test_local_month_rolls_over_at_fractional_offset(
+        self,
+        db_session,
+        make_model,
+        make_file,
+        make_print_job,
+        make_user,
+        metric_store,
+    ):
+        artifact = make_file(make_model())
+        for minute in (14, 15):
+            make_print_job(
+                artifact,
+                state=PrintJobState.COMPLETED,
+                finished_at=datetime(2026, 3, 31, 18, minute),
+            )
+        actor = make_user(superuser=True)
+        metric_store.publish(db_session)
+
+        rows = read_metric(
+            metric_store.reader,
+            db_session,
+            actor,
+            MetricKind.PRINT_OUTCOMES,
+            calendar=Calendar(CalendarGrain.MONTH, "Asia/Kathmandu"),
+        )
+        assert [
+            (row.keys["bucket"], row.values["completed"].value) for row in rows
+        ] == [
+            (date(2026, 3, 1), 1),
+            (date(2026, 4, 1), 1),
+        ]
+
+    def test_thermal_stability_is_empty_before_any_samples(
+        self,
+        db_session,
+        make_user,
+        metric_store,
+    ):
+        actor = make_user(superuser=True)
+        metric_store.publish(db_session)
+
+        assert (
+            read_metric(
+                metric_store.reader, db_session, actor, MetricKind.THERMAL_STABILITY
+            )
+            == []
+        )
+
+    def test_local_day_keeps_both_occurrences_of_the_repeated_hour(
+        self,
+        db_session,
+        make_model,
+        make_file,
+        make_print_job,
+        make_user,
+        metric_store,
+    ):
+        artifact = make_file(make_model())
+        for hour in (0, 1, 23):
+            make_print_job(
+                artifact,
+                state=PrintJobState.COMPLETED,
+                finished_at=datetime(2026, 10, 25, hour, 15),
+            )
+        actor = make_user(superuser=True)
+        metric_store.publish(db_session)
+
+        rows = read_metric(
+            metric_store.reader,
+            db_session,
+            actor,
+            MetricKind.PRINT_OUTCOMES,
+            calendar=Calendar(CalendarGrain.DAY, "Europe/Madrid"),
+        )
+        assert [
+            (row.keys["bucket"], row.values["completed"].value) for row in rows
+        ] == [
+            (date(2026, 10, 25), 2),
+            (date(2026, 10, 26), 1),
+        ]
+
+    def test_catalog_resolves_authorization_before_calling_the_port(
+        self,
+        db_session,
+        make_collection,
+        make_model,
+        make_file,
+        make_print_job,
+        make_user,
+        grant_role,
+    ):
+        visible = make_collection("Visible")
+        model = make_model(collection=visible)
+        artifact = make_file(model)
+        job = make_print_job(artifact, state=PrintJobState.COMPLETED)
+        hidden = make_collection("Private")
+        make_print_job(
+            make_file(make_model(collection=hidden)), state=PrintJobState.COMPLETED
+        )
+        viewer = make_user(superuser=False)
+        grant_role(viewer, visible)
+        reader = _RecordingReader([MetricRow({}, 1, {"success_rate": Rate(1, 1, 1)})])
+
+        read_metric(reader, db_session, viewer, MetricKind.SUCCESS_RATE)
+
+        assert reader.calls == [
+            (
+                MetricRequest(MetricKind.SUCCESS_RATE, MetricFilters(), None),
+                VisiblePrints(
+                    (VisibleModel(model.id, visible.id),),
+                    (VisiblePrint(job.id, model.id, artifact.id, None),),
+                ),
+            )
+        ]
+
+    def test_catalog_rejects_an_adapter_result_without_rate_components(
+        self, db_session, make_user
+    ):
+        operator = make_user(superuser=True)
+        reader = _RecordingReader(
+            [MetricRow({}, 1, {"success_rate": Measurement(1, 1)})]
+        )
+
+        with pytest.raises(ValueError, match="wrong value shape for success_rate"):
+            read_metric(reader, db_session, operator, MetricKind.SUCCESS_RATE)
+
+    def test_monthly_measurements_round_half_even(
+        self,
+        db_session,
+        make_model,
+        make_file,
+        make_print_job,
+        make_user,
+        metric_store,
+    ):
+        make_print_job(
+            make_file(make_model()),
+            state=PrintJobState.COMPLETED,
+            finished_at=_MAR_29,
+            cost=0.03125,
+            filament_g_effective=10.125,
+        )
+        actor = make_user(superuser=True)
+        metric_store.publish(db_session)
+
+        [row] = read_metric(
+            metric_store.reader, db_session, actor, MetricKind.MONTHLY_PRINTER_TOTALS
+        )
+
+        assert (row.values["filament_g"], row.values["total_cost"]) == (
+            Measurement(10.12, 1),
+            Measurement(0.0312, 1),
+        )
