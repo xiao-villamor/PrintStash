@@ -139,6 +139,12 @@ def _print_fact_source():
             col(Metadata.slicer_version),
             col(Metadata.material_brand),
             col(PrintJob.printer_name).label("recorded_printer_name"),
+            cast(
+                col(PrintJob.production_rates)["material_per_kg"].as_float(), Float
+            ).label("production_material_per_kg"),
+            col(PrintJob.production_rates)["currency"]
+            .as_string()
+            .label("production_rate_currency"),
         )
         .outerjoin(Metadata, col(Metadata.file_id) == col(PrintJob.file_id))
         .outerjoin(

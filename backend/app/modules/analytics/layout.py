@@ -102,6 +102,8 @@ PRINT_FACT = (
     string("slicer_version"),
     string("material_brand"),
     string("recorded_printer_name"),
+    measure("production_material_per_kg"),
+    string("production_rate_currency"),
 )
 
 TELEMETRY_LEDGER = (

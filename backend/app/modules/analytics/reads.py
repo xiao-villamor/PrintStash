@@ -14,6 +14,7 @@ from app.db.models import (
     AnalyticsFactKind,
     AnalyticsProjectionState,
     LibraryRevision,
+    User,
 )
 from app.db.session import get_session_factory
 from app.modules.analytics.configuration import (
@@ -22,7 +23,18 @@ from app.modules.analytics.configuration import (
     analytics_configuration,
     configured_analytics,
 )
+from app.modules.analytics.generation import needs_rebuild
 from app.modules.analytics.health import projection_health
+from app.modules.analytics.metric_catalog import MetricKind
+from app.modules.analytics.metric_reads import (
+    Calendar,
+    MetricFilters,
+    MetricProjectionObservation,
+    MetricReport,
+    MetricStoreUnavailable,
+    read_metric,
+)
+from app.modules.analytics.outbox import pending_query
 from app.modules.analytics.print_facts import MonthlyPrinterTotals
 
 
@@ -111,6 +123,45 @@ def monthly_report(
             "rows": rows,
         }
     )
+
+
+def catalog_metric(
+    session: Session,
+    user: User,
+    kind: MetricKind,
+    filters: MetricFilters = MetricFilters(),
+    *,
+    calendar: Calendar | None = None,
+) -> MetricReport | MonthlyAnalyticsUnavailable:
+    """Read the configured, compatible projection without waiting for outbox work."""
+    config = analytics_configuration()
+    if isinstance(config, AnalyticsUnavailableReason):
+        return MonthlyAnalyticsUnavailable(reason=config)
+    # The legacy monthly report can use older layouts. Catalog entries need
+    # their full fact and dimension layouts, including the frozen rate fields.
+    if needs_rebuild(session, config):
+        return MonthlyAnalyticsUnavailable(reason=AnalyticsUnavailableReason.REBUILDING)
+    state = session.get_one(AnalyticsProjectionState, 1)
+    observed = MetricProjectionObservation(
+        generation=state.applied_generation,
+        pending_fact_changes=session.exec(pending_query().limit(1)).first() is not None,
+    )
+    from app.modules.analytics.duckdb_metrics import DuckDBMetricReader
+
+    try:
+        rows = read_metric(
+            DuckDBMetricReader(config.path),
+            session,
+            user,
+            kind,
+            filters,
+            calendar=calendar,
+        )
+    except MetricStoreUnavailable:
+        return MonthlyAnalyticsUnavailable(
+            reason=AnalyticsUnavailableReason.ENGINE_UNAVAILABLE
+        )
+    return MetricReport(observed, rows)
 
 
 @lru_cache(maxsize=128)
