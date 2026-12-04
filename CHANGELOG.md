@@ -13,6 +13,8 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Fixed
 
+- Exclude prints from Statistics while their printer, Model, Artifact, or collection is in Trash. Restoring those records restores their contribution to the totals.
+
 - Fix browser-extension uploads returning a server error on filesystems that use unsigned 64-bit inode numbers.
 - Keep MakerWorld packages selectable when a print profile name contains a greater-than sign.
 

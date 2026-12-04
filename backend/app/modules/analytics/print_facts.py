@@ -1,7 +1,8 @@
 """Source contract for terminal print jobs and the first monthly report."""
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
+from typing import NamedTuple
 
 from sqlalchemy import func, select
 from sqlmodel import col
@@ -28,6 +29,28 @@ class MonthlyPrinterTotals:
     total_cost: float | None
     known_filament: int
     known_cost: int
+
+
+class DashboardPrint(NamedTuple):
+    """The terminal job data shared by both Statistics readers."""
+
+    state: PrintJobState
+    cost: float | None
+    filament_g: float | None
+    filament_used_g: float | None
+    actual_duration_s: int | None
+    occurred_at: datetime
+    collection_id: int | None
+    model_id: int
+    model_name: str | None
+    collection_name: str | None
+    collection_path: str | None
+    printer_id: int | None
+    registered_printer_name: str | None
+    printer_name: str | None
+    material_type: str | None
+    material_brand: str | None
+    estimated_time_s: int | None
 
 
 def live_terminal_prints():

@@ -426,23 +426,127 @@ class TestStatisticsProjection:
         e2e_db.commit()
         assert observed_cost() == (Measurement(None, 0), False)
 
-    def test_model_trash_exposes_the_current_statistics_scope_difference(
+    @pytest.mark.parametrize("period", ("7d", "30d", "90d", "1y", "all"))
+    def test_dashboard_response_matches_the_transactional_source(
+        self, report, e2e_db, work_engine, make_statistics_vault, monkeypatch, period
+    ):
+        vault = make_statistics_vault()
+        vault.manual.cost = 2.25
+        vault.manual.filament_used_g = 35
+        vault.manual.filament_g_effective = 35
+        vault.manual.actual_duration_s = 210
+        e2e_db.commit()
+        monkeypatch.setattr(statistics, "utcnow", lambda: STATISTICS_NOW)
+        expected = statistics.print_statistics(e2e_db, period)
+        _project(work_engine)
+
+        def unavailable(*_args):
+            pytest.fail("A current projection should serve the dashboard")
+
+        monkeypatch.setattr(statistics, "_transactional_print_rows", unavailable)
+
+        assert statistics.print_statistics(e2e_db, period) == expected
+
+    @pytest.mark.parametrize(
+        ("subject", "remaining"),
+        (
+            ("model", 1),
+            ("artifact", 1),
+            ("visible", 1),
+            ("printer", 0),
+        ),
+    )
+    def test_dashboard_applies_trash_scope_while_projection_is_pending(
+        self,
+        report,
+        e2e_db,
+        work_engine,
+        make_statistics_vault,
+        monkeypatch,
+        subject,
+        remaining,
+    ):
+        vault = make_statistics_vault()
+        parent = getattr(vault, subject)
+        monkeypatch.setattr(statistics, "utcnow", lambda: STATISTICS_NOW)
+        _project(work_engine)
+        baseline = statistics.print_statistics(e2e_db, "all")
+        parent.deleted_at = STATISTICS_NOW
+        e2e_db.commit()
+
+        during_replay = statistics.print_statistics(e2e_db, "all")
+
+        assert during_replay.total_prints == remaining
+        assert during_replay.top_models == []
+        assert during_replay.outcomes.failed == during_replay.outcomes.cancelled == 0
+        _project(work_engine)
+        assert statistics.print_statistics(e2e_db, "all") == during_replay
+        parent.deleted_at = None
+        e2e_db.commit()
+        assert statistics.print_statistics(e2e_db, "all") == baseline
+        _project(work_engine)
+        assert statistics.print_statistics(e2e_db, "all") == baseline
+
+    @pytest.mark.asyncio
+    async def test_dashboard_endpoint_uses_the_current_projection(
+        self,
+        api,
+        report,
+        e2e_db,
+        work_engine,
+        superuser_headers,
+        make_statistics_vault,
+        monkeypatch,
+    ):
+        make_statistics_vault()
+        monkeypatch.setattr(statistics, "utcnow", lambda: STATISTICS_NOW)
+        expected = statistics.print_statistics(e2e_db, "all").model_dump(mode="json")
+        _project(work_engine)
+
+        def unavailable(*_args):
+            pytest.fail("The dashboard endpoint should serve the current projection")
+
+        monkeypatch.setattr(statistics, "_transactional_print_rows", unavailable)
+        response = await api.get(
+            "/api/v1/models/stats/prints?period=all", headers=superuser_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json() == expected
+
+    def test_dashboard_falls_back_when_the_projection_cannot_be_read(
+        self, report, e2e_db, work_engine, make_statistics_vault, monkeypatch
+    ):
+        make_statistics_vault()
+        monkeypatch.setattr(statistics, "utcnow", lambda: STATISTICS_NOW)
+        expected = statistics.print_statistics(e2e_db, "all")
+        _project(work_engine)
+        with duckdb_projection.connect(report.path) as engine:
+            engine.execute("DROP TABLE analytics_model")
+
+        assert statistics.print_statistics(e2e_db, "all") == expected
+
+    def test_dashboard_falls_back_when_replay_finishes_during_the_read(
         self, report, e2e_db, work_engine, make_statistics_vault, monkeypatch
     ):
         vault = make_statistics_vault()
-        operator = build_user(e2e_db, superuser=True)
-        monkeypatch.setattr(statistics, "utcnow", lambda: STATISTICS_NOW)
         _project(work_engine)
+        read = duckdb_projection.dashboard_print_rows
 
-        vault.model.deleted_at = STATISTICS_NOW
-        e2e_db.commit()
-        _project(work_engine)
+        def read_during_replay(path, start_at):
+            rows = read(path, start_at)
+            vault.manual.deleted_at = STATISTICS_NOW
+            e2e_db.commit()
+            _project(work_engine)
+            return rows
 
-        legacy = statistics.print_statistics(e2e_db, "all")
-        projected = catalog_metric(e2e_db, operator, MetricKind.PRINT_OUTCOMES)
-        assert isinstance(projected, MetricReport)
-        assert legacy.total_prints == 2
-        assert sum(row.values["completed"].value for row in projected.rows) == 1
+        monkeypatch.setattr(
+            duckdb_projection, "dashboard_print_rows", read_during_replay
+        )
+        result = statistics.print_statistics(e2e_db, "all")
+
+        assert result.total_prints == 1
+        assert result.total_cost is None
 
     def test_tombstones_dependent_library_rows(
         self, report, e2e_db, work_engine, make_statistics_vault
