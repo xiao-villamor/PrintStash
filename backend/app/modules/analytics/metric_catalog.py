@@ -15,6 +15,7 @@ class MetricKind(StrEnum):
     MONTHLY_PRINTER_TOTALS = "monthly_printer_totals"
     PRINT_OUTCOMES = "print_outcomes"
     SUCCESS_RATE = "success_rate"
+    FAILURES_BY_CATEGORY = "failures_by_category"
     PRINT_HOURS = "print_hours"
     PRINT_FILAMENT_KG = "print_filament_kg"
     PRINT_COST = "print_cost"
@@ -148,6 +149,7 @@ METRICS: Mapping[MetricKind, MetricDefinition] = MappingProxyType(
             calendar=CalendarGrain.MONTH,
         ),
         MetricKind.PRINT_OUTCOMES: _metric(*_OUTCOMES, calendar=CalendarGrain.DAY),
+        MetricKind.FAILURES_BY_CATEGORY: _metric("failed", keys=("failure_category",)),
         MetricKind.SUCCESS_RATE: _metric(rate="success_rate"),
         MetricKind.PRINT_HOURS: _metric("print_hours"),
         MetricKind.PRINT_FILAMENT_KG: _metric("filament_kg"),

@@ -36,6 +36,12 @@ Use **View jobs** on a revision to see the individual records. Use **Status**
 in the job list to inspect a particular outcome. This report is available to
 superusers and covers live records.
 
+When recording a failed print, use **Failure category** to assign a cause.
+To correct it later, select the category beside **Failed** in printer history or
+in the Model's **Activity** tab. PrintStash recognizes specific Bambu filament
+runout codes and Klipper heater errors. Other failures start as **Unknown**
+unless you choose a category. The record keeps its original error or note.
+
 ### Monthly export from a source checkout
 
 With direct database access, run from `backend/`:

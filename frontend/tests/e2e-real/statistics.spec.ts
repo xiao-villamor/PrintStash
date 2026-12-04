@@ -4,7 +4,7 @@
  * starting print history.
  */
 import { test, expect } from "./helpers";
-import { collapseNavigationSidebar, openModelPage, uploadModel } from "./util";
+import { collapseNavigationSidebar, modelCard, openModelPage, uploadModel } from "./util";
 
 test.describe("Statistics", () => {
   test("keeps the reporting period when switching to Rankings", async ({ page }) => {
@@ -51,7 +51,7 @@ test.describe("Statistics", () => {
       expect((await page.request.delete(modelPath)).ok()).toBe(true);
     }
   });
-  test("opens the jobs behind a printer revision", async ({ page }) => {
+  test("corrects a failure category in the jobs behind a printer revision", async ({ page }) => {
     const name = `Statistics bracket ${Date.now()}`;
     const printerName = `Statistics bench ${Date.now()}`;
     const created = await page.request.post("/api/v1/printers", {
@@ -66,19 +66,28 @@ test.describe("Statistics", () => {
     let modelPath: string | undefined;
     try {
       await uploadModel(page, name, { gcode: true });
-      await openModelPage(page, name);
-      modelPath = `/api/v1${new URL(page.url()).pathname}`;
+      const href = await modelCard(page, name).getAttribute("href");
+      expect(href).toMatch(/^\/models\/\d+/);
+      modelPath = `/api/v1${href!.split("?")[0]}`;
       const model = await page.request.get(modelPath);
       expect(model.ok()).toBe(true);
       const { files } = await model.json();
       const file = files.find((item: { file_type: string }) => item.file_type === "gcode");
       expect(file).toBeDefined();
-      for (const state of ["completed", "failed"]) {
-        const job = await page.request.post(`${modelPath}/print-jobs`, {
-          data: { file_id: file.id, printer_id: printerId, state },
-        });
-        expect(job.ok()).toBe(true);
-      }
+      const completed = await page.request.post(`${modelPath}/print-jobs`, {
+        data: { file_id: file.id, printer_id: printerId, state: "completed" },
+      });
+      expect(completed.ok()).toBe(true);
+      const failed = await page.request.post(`${modelPath}/print-jobs`, {
+        data: {
+          file_id: file.id,
+          printer_id: printerId,
+          state: "failed",
+          failure_category: "adhesion",
+        },
+      });
+      expect(failed.ok()).toBe(true);
+      const { id: failedId } = await failed.json();
 
       await page.goto("/statistics");
       await collapseNavigationSidebar(page);
@@ -95,7 +104,33 @@ test.describe("Statistics", () => {
       await page.getByRole("combobox", { name: "Status" }).selectOption("failed");
       const jobs = page.getByRole("table", { name: "Print jobs" });
       await expect(jobs.getByRole("row")).toHaveCount(2);
-      await expect(jobs.getByRole("cell", { name: "Failed", exact: true })).toBeVisible();
+      await expect(jobs.getByText("Failed", { exact: true })).toBeVisible();
+      await jobs.getByRole("button", { name: "Edit failure category: Adhesion" }).click();
+      const editor = page.getByRole("dialog", { name: "Edit failure category", exact: true });
+      await expect(editor.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+      await editor.getByRole("button", { name: "Failure category", exact: true }).click();
+      await page.getByRole("option", { name: "Nozzle clog", exact: true }).click();
+      await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+      await jobs.getByRole("button", { name: "Edit failure category: Adhesion" }).click();
+      await editor.getByRole("button", { name: "Failure category", exact: true }).click();
+      await page.getByRole("option", { name: "Nozzle clog", exact: true }).click();
+      const correction = page.waitForResponse(
+        (response) =>
+          response.request().method() === "PATCH" &&
+          response.url().endsWith(`/print-jobs/${failedId}/failure-category`),
+      );
+      await editor.getByRole("button", { name: "Save", exact: true }).click();
+      expect((await correction).ok()).toBe(true);
+      await expect(
+        jobs.getByRole("button", { name: "Edit failure category: Nozzle clog" }),
+      ).toBeVisible();
+      const history = await page.request.get(`${modelPath}/print-jobs`);
+      expect(history.ok()).toBe(true);
+      expect(await history.json()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: failedId, failure_category: "clog" }),
+        ]),
+      );
     } finally {
       if (modelPath) expect((await page.request.delete(modelPath)).ok()).toBe(true);
       expect((await page.request.delete(`/api/v1/printers/${printerId}`)).ok()).toBe(true);

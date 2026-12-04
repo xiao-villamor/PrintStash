@@ -20,6 +20,7 @@ import {
   ListModelPageParams,
   ListModelsParams,
   ManualPrintJobCreate,
+  FailureCategory,
   ModelBatchResult,
   ModelEditBatchResult,
   ModelListItem,
@@ -216,6 +217,14 @@ export function createManualPrintJob(
   payload: ManualPrintJobCreate,
 ): Promise<ModelPrintJobRead> {
   return sendJson<ModelPrintJobRead>(`/api/v1/models/${modelId}/print-jobs`, "POST", payload);
+}
+
+export function updatePrintFailureCategory(jobId: number, category: FailureCategory) {
+  return sendJson<{ failure_category: FailureCategory }>(
+    `/api/v1/models/print-jobs/${jobId}/failure-category`,
+    "PATCH",
+    { failure_category: category },
+  );
 }
 
 export function importPrintJobsFromPrinter(

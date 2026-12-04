@@ -44,6 +44,7 @@ from app.db.models import (
 from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE, ACTIVE_PRINT_STATES
 from app.db.scopes import live
 from app.modules.media.sliced_gcode import selected_plate
+from app.modules.printing.failure_categories import clear_failure_category
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_provider import capabilities_for_provider
@@ -1040,6 +1041,8 @@ def retry_queue_job(session: Session, job_id: int, current_user: User) -> PrintJ
     job.updated_by = current_user.id
     job.updated_at = utcnow()
     session.add(job)
+    session.flush()
+    clear_failure_category(session, job_id)
     session.commit()
     session.refresh(job)
     return job

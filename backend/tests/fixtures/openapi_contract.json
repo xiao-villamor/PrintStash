@@ -7019,6 +7019,21 @@
         "title": "FacetValueRead",
         "type": "object"
       },
+      "FailureCategory": {
+        "enum": [
+          "adhesion",
+          "spaghetti",
+          "clog",
+          "layer_shift",
+          "filament_runout",
+          "power_loss",
+          "firmware_error",
+          "user_cancelled",
+          "unknown"
+        ],
+        "title": "FailureCategory",
+        "type": "string"
+      },
       "FailureDomainDeclarationInput": {
         "additionalProperties": false,
         "properties": {
@@ -11300,6 +11315,16 @@
             ],
             "title": "Error"
           },
+          "failure_category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailureCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "file_id": {
             "title": "File Id",
             "type": "integer"
@@ -13562,6 +13587,16 @@
               }
             ],
             "title": "External Display Name"
+          },
+          "failure_category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailureCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "filament_cost": {
             "anyOf": [
@@ -17598,6 +17633,19 @@
         "title": "PrintDataCoverageRead",
         "type": "object"
       },
+      "PrintFailureCategoryEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "failure_category": {
+            "$ref": "#/components/schemas/FailureCategory"
+          }
+        },
+        "required": [
+          "failure_category"
+        ],
+        "title": "PrintFailureCategoryEdit",
+        "type": "object"
+      },
       "PrintHistoryJobRead": {
         "properties": {
           "cost": {
@@ -17610,6 +17658,16 @@
               }
             ],
             "title": "Cost"
+          },
+          "failure_category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailureCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "filename": {
             "title": "Filename",
@@ -17650,7 +17708,8 @@
           "revision",
           "state",
           "occurred_at",
-          "cost"
+          "cost",
+          "failure_category"
         ],
         "title": "PrintHistoryJobRead",
         "type": "object"
@@ -42363,6 +42422,63 @@
           }
         ],
         "summary": "List a globally sorted cursor page of Models",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/print-jobs/{job_id}/failure-category": {
+      "patch": {
+        "operationId": "edit_print_failure_category_api_v1_models_print_jobs__job_id__failure_category_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrintFailureCategoryEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintFailureCategoryEdit"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Correct the classification of a failed print job",
         "tags": [
           "models"
         ]

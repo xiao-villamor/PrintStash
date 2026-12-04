@@ -8,7 +8,13 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.time import ensure_utc
-from app.db.models import CollectionRole, FileRevisionStatus, FileType, PrintJobState
+from app.db.models import (
+    CollectionRole,
+    FailureCategory,
+    FileRevisionStatus,
+    FileType,
+    PrintJobState,
+)
 from app.modules.media.sliced_archive import SlicedGeometry
 from app.schemas.editing import EditingBase
 from app.schemas.mesh_measurements import VolumeMeasurementRead
@@ -234,6 +240,7 @@ class ModelPrintJobRead(BaseModel):
     state: PrintJobState
     material_type: Optional[str] = None
     error: Optional[str] = None
+    failure_category: FailureCategory | None = None
     # Measured outcome captured from the printer (null when unknown).
     filament_used_g: Optional[float] = None
     actual_duration_s: Optional[int] = None
@@ -681,6 +688,13 @@ class ManualPrintJobCreate(BaseModel):
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
     error: Optional[str] = Field(default=None, max_length=1024)
+    failure_category: FailureCategory | None = None
+
+    @model_validator(mode="after")
+    def require_failed_job_for_category(self) -> "ManualPrintJobCreate":
+        if self.failure_category is not None and self.state != PrintJobState.FAILED:
+            raise ValueError("failure_category_requires_failed_print")
+        return self
 
     @field_validator("printer_name")
     @classmethod
@@ -689,6 +703,12 @@ class ManualPrintJobCreate(BaseModel):
             return None
         v = v.strip()
         return v or None
+
+
+class PrintFailureCategoryEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    failure_category: FailureCategory
 
 
 class ImportedPrintJobRead(BaseModel):

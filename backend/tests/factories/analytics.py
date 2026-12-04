@@ -20,6 +20,7 @@ from app.db.models import (
     PrintTelemetrySummary,
     User,
 )
+from app.schemas.production_costing import JobProductionCost
 from tests.factories._support import save
 from tests.factories.identity import build_user, grant_collection_role
 from tests.factories.library import build_collection, build_file, build_model
@@ -68,7 +69,9 @@ def build_statistics_vault(session: Session) -> StatisticsVault:
         created_at=STATISTICS_NOW - timedelta(days=1),
         cost=0,
         filament_g_effective=0,
-        production_cost={"total": 0.0, "currency": "USD", "estimated": False},
+        production_cost=JobProductionCost(
+            currency="USD", material=None, machine=None, total=0.0, estimated=False
+        ).model_dump(),
         requested_by=viewer.id,
         spool_id=7,
         spool_name="Sample roll",

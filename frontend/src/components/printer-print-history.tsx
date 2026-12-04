@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import { PrintFailureCategoryControl } from "@/components/print-failure-category";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorState } from "@/components/ui/error-state";
@@ -220,7 +221,18 @@ function HistoryJobs({
                         </td>
                         <td className={`${cell} wrap-anywhere`}>{revisionLabel(job.revision)}</td>
                         <td className={cell}>{date.format(new Date(job.occurred_at))}</td>
-                        <td className={cell}>{stateLabel(job.state)}</td>
+                        <td className={cell}>
+                          <div className="flex flex-col gap-1">
+                            <span>{stateLabel(job.state)}</span>
+                            {job.failure_category && (
+                              <PrintFailureCategoryControl
+                                jobId={job.id}
+                                category={job.failure_category}
+                                onSaved={() => void result.refetch()}
+                              />
+                            )}
+                          </div>
+                        </td>
                         <td className={cell}>
                           {job.state === "completed" ? costLabel(job.cost, currency) : "—"}
                         </td>

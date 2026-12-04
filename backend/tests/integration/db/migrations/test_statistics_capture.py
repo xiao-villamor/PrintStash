@@ -31,7 +31,9 @@ class TestStatisticsCaptureMigration:
                     ).revision
                     == 1
                 )
-                projection = tmp_path / "report.duckdb"
+            command.upgrade(config, "head")
+            projection = tmp_path / "report.duckdb"
+            with Session(engine) as session:
                 rebuild_print_projection(session, projection)
 
             with connect(projection) as analytics:

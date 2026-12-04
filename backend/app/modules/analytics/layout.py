@@ -104,6 +104,7 @@ PRINT_FACT = (
     string("recorded_printer_name"),
     measure("production_material_per_kg"),
     string("production_rate_currency"),
+    string("failure_category"),
 )
 
 TELEMETRY_LEDGER = (

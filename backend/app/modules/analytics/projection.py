@@ -17,6 +17,7 @@ from app.db.models import (
     File,
     FileType,
     Metadata,
+    PrintFailure,
     PrintJob,
     PrintTelemetrySummary,
 )
@@ -26,7 +27,10 @@ from app.modules.analytics.outbox import (
     acknowledge_print_jobs,
     pending_print_job_query,
 )
-from app.modules.analytics.print_facts import live_terminal_prints
+from app.modules.analytics.print_facts import (
+    live_terminal_prints,
+    projected_failure_category,
+)
 
 
 def project_pending_print_jobs(
@@ -145,7 +149,9 @@ def _print_fact_source():
             col(PrintJob.production_rates)["currency"]
             .as_string()
             .label("production_rate_currency"),
+            projected_failure_category(),
         )
+        .outerjoin(PrintFailure, col(PrintFailure.job_id) == col(PrintJob.id))
         .outerjoin(Metadata, col(Metadata.file_id) == col(PrintJob.file_id))
         .outerjoin(
             PrintTelemetrySummary,

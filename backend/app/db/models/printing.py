@@ -22,11 +22,13 @@ from sqlmodel import Field, select
 
 from app.core.time import utcnow
 from app.db.encrypted import EncryptedText
+from app.db.enum_columns import EnumText, enum_check
 
 from .base import SQLModel
 from .library import LibraryRevision
 from .types import (
     CompatibilityPolicy,
+    FailureCategory,
     JobPriority,
     MaterialSlotState,
     MaterialSource,
@@ -530,6 +532,20 @@ class PrintJob(SQLModel, table=True):
     finished_at: Optional[NaiveDatetime] = None
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class PrintFailure(SQLModel, table=True):
+    """One explicit failure classification for a print job."""
+
+    __tablename__ = "print_failures"
+    __table_args__ = (enum_check("category", FailureCategory),)
+
+    job_id: int = Field(
+        primary_key=True, foreign_key="print_jobs.id", ondelete="CASCADE"
+    )
+    category: FailureCategory = Field(
+        sa_column=Column(EnumText(FailureCategory), nullable=False)
+    )
 
 
 class PrinterMaintenanceWindow(SQLModel, table=True):

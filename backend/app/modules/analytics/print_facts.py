@@ -4,10 +4,19 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import NamedTuple
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlmodel import col
 
-from app.db.models import Collection, File, Model, Printer, PrintJob, PrintJobState
+from app.db.models import (
+    Collection,
+    FailureCategory,
+    File,
+    Model,
+    Printer,
+    PrintFailure,
+    PrintJob,
+    PrintJobState,
+)
 from app.db.scopes import live
 
 _TERMINAL_STATES = (
@@ -51,6 +60,15 @@ class DashboardPrint(NamedTuple):
     material_type: str | None
     material_brand: str | None
     estimated_time_s: int | None
+
+
+def projected_failure_category():
+    return case(
+        (
+            col(PrintJob.state) == PrintJobState.FAILED,
+            func.coalesce(col(PrintFailure.category), FailureCategory.UNKNOWN.value),
+        ),
+    ).label("failure_category")
 
 
 def live_terminal_prints():

@@ -11,7 +11,7 @@ from app.modules.analytics.configuration import DuckDBConfig
 from app.modules.analytics.layout import PRINT_FACT
 from app.modules.analytics.statistics_facts import STATISTICS_TABLES
 
-_PRINT_LAYOUT = 5
+_PRINT_LAYOUT = 6
 _LAYOUT_FINGERPRINT = sha256(
     repr(
         (
@@ -25,7 +25,7 @@ _LAYOUT_FINGERPRINT = sha256(
 ).hexdigest()
 INSUFFICIENT_PROJECTION_SPACE = "analytics_insufficient_projection_space"
 # The monthly report reads a stable subset of columns shared by compatible layouts.
-_READABLE_LAYOUTS = {1, 2, 3, 4, _PRINT_LAYOUT}
+_READABLE_LAYOUTS = {1, 2, 3, 4, 5, _PRINT_LAYOUT}
 _VERIFICATION_INTERVAL = timedelta(days=1)
 
 

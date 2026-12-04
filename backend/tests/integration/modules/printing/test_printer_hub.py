@@ -13,6 +13,7 @@ from sqlmodel import Session, select
 
 from app.core.config import _overlay, settings
 from app.db.models import (
+    FailureCategory,
     MaterialSlotState,
     MaterialSource,
     Printer,
@@ -20,6 +21,7 @@ from app.db.models import (
     PrinterProvider,
     PrinterStatus,
     PrinterTool,
+    PrintFailure,
     PrintJob,
     PrintJobState,
 )
@@ -1282,6 +1284,14 @@ class TestPrinterHubSyncActiveJob:
         db_session.refresh(job)
         assert job.state == PrintJobState.FAILED
         assert job.error == "thermal runaway"
+        assert (
+            db_session.get_one(PrintFailure, job.id).category
+            is FailureCategory.FIRMWARE_ERROR
+        )
+        db_session.get_one(PrintFailure, job.id).category = FailureCategory.CLOG
+        db_session.commit()
+        asyncio.run(_sync())
+        assert db_session.get_one(PrintFailure, job.id).category is FailureCategory.CLOG
 
     def test_material_state_sync_reconciles_the_slot_rows(
         self, printer: Printer, hub: PrinterHub, db_session

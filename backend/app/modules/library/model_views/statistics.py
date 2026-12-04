@@ -22,13 +22,18 @@ from app.db.models import (
     Metadata,
     Model,
     Printer,
+    PrintFailure,
     PrintJob,
     PrintJobState,
     Tag,
     User,
 )
 from app.db.scopes import live
-from app.modules.analytics.print_facts import DashboardPrint, live_terminal_prints
+from app.modules.analytics.print_facts import (
+    DashboardPrint,
+    live_terminal_prints,
+    projected_failure_category,
+)
 from app.modules.analytics.reads import projected_dashboard_prints
 from app.schemas.models import (
     CollectionStatRead,
@@ -515,6 +520,7 @@ def _printer_history_rows(printer_id: int, period: StatsPeriod, end_at: datetime
                 PrintJob.external_display_name, PrintJob.remote_filename
             ).label("filename"),
             PrintJob.state,
+            projected_failure_category(),
             anchor.label("occurred_at"),
             case((PrintJob.state == PrintJobState.COMPLETED, PrintJob.cost)).label(
                 "cost"
@@ -527,6 +533,7 @@ def _printer_history_rows(printer_id: int, period: StatsPeriod, end_at: datetime
         )
         .select_from(PrintJob)
         .join(Printer, Printer.id == PrintJob.printer_id)
+        .outerjoin(PrintFailure, col(PrintFailure.job_id) == col(PrintJob.id))
         .join(File, File.id == PrintJob.file_id)
         .join(Model, and_(Model.id == PrintJob.model_id, Model.id == File.model_id))
         .outerjoin(Collection, Collection.id == Model.collection_id)

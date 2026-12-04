@@ -48,8 +48,8 @@ from app.modules.administration.runtime_config import auto_mark_known_good_enabl
 from app.modules.analytics.jobs import nudge_projection
 from app.modules.ingestion import ingestion
 from app.modules.notifications import notifications
+from app.modules.printing import failure_categories, print_results, production_costing
 from app.modules.printing import filament as filament_svc
-from app.modules.printing import print_results, production_costing
 from app.modules.printing.printer_provider import (
     PrinterProviderClient,
     ProviderError,
@@ -1246,6 +1246,13 @@ class PrinterHub:
                 assert job.id is not None
                 capture = (job.id, capture_path)
             if new_state != job.state:
+                if new_state == PrintJobState.FAILED:
+                    category = failure_categories.from_provider(
+                        printer.provider if printer is not None else None, print_stats
+                    )
+                    failure_categories.set_failure_category(session, job.id, category)
+                elif job.state == PrintJobState.FAILED:
+                    failure_categories.clear_failure_category(session, job.id)
                 job.state = new_state
                 changed = True
             if (
@@ -1297,7 +1304,7 @@ class PrinterHub:
             if changed:
                 job.updated_at = utcnow()
                 if new_state == PrintJobState.FAILED:
-                    job.error = print_stats.get("message")
+                    job.error = _reported_text(print_stats.get("message"))
                 session.add(job)
                 # Enqueue the terminal-state notification in the *same*
                 # transaction as the job writeback (transactional outbox).

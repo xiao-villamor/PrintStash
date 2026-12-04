@@ -255,6 +255,9 @@ from .printing import (
     PrinterTool as PrinterTool,
 )
 from .printing import (
+    PrintFailure as PrintFailure,
+)
+from .printing import (
     PrintJob as PrintJob,
 )
 from .provenance import (
@@ -367,6 +370,9 @@ from .types import (
 )
 from .types import (
     ExternalLibraryWatchMode as ExternalLibraryWatchMode,
+)
+from .types import (
+    FailureCategory as FailureCategory,
 )
 from .types import (
     FileRevisionStatus as FileRevisionStatus,
