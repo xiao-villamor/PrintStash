@@ -1,0 +1,138 @@
+# Statistics metrics and coverage
+
+**Statistics** shows print outcomes, saved filament costs, and activity by
+printer, Model, collection, and material. In **Printer history**, choose a
+printer and open **View jobs** on a revision to see the records behind the
+totals. The dashboard and monthly export are administrator reports. This guide
+also describes the internal metrics catalog. Some catalog entries do not yet
+have a chart or a public endpoint.
+
+## Which records count
+
+Print metrics use completed, failed, and cancelled jobs, including jobs started
+outside PrintStash. The job date is its finish time, or its creation time when
+the finish time is missing. Reprints count as separate jobs. Statistics excludes
+jobs in Trash and jobs whose printer, Model, Artifact, or collection is in
+Trash. Restoring those records restores their contribution to the totals. A
+print without an identified G-code revision can still contribute to totals
+and appears under **Unknown revision** in Printer history.
+
+The dashboard uses DuckDB when the projection is current. It reads the
+transactional vault while that projection is disabled, pending, or
+unavailable. The catalog is projection-only and can report pending fact
+changes alongside the last observed generation.
+
+The dashboard offers **7d**, **30d**, **90d**, **1y** (365 days), and **All**.
+Its cost series uses UTC day buckets for periods up to 90 days and UTC month
+buckets for 1y and All. The [monthly export](README.md#monthly-export-from-a-source-checkout)
+also groups by UTC month. The catalog accepts time bounds with an explicit
+offset. The start is included and the end is excluded. Its calendar series
+default to UTC and support local days, weeks, and months in an IANA time zone.
+A date labels the start of its local bucket. A local day can contain 23 or
+25 hours at a daylight-saving transition.
+
+The dashboard's **average filament per print** divides total effective grams
+by the number of completed jobs with known effective grams. Its cost and
+filament series count completed jobs and sum known values in each bucket.
+The collection, Model, and filament rankings use completed job counts.
+The printer ranking uses print time, and the printer filament breakdown ranks
+by total known grams. The printer failure list ranks printers by failed job
+count and includes their completed count for context.
+
+## Reading counts, costs, and missing values
+
+- A result group's `n` counts observations in its population. Each measure
+  also has an `n` for the observations that supplied its inputs. Depending on
+  the metric, an observation is a job, Model, Artifact, interval, or sensor
+  reading. For example, 20 completed jobs and cost coverage of 14 means 14
+  contributed to the cost total.
+- Recorded zero is a known value. Unknown values are excluded from sums and
+  means and reduce coverage. A sum or mean with no known inputs is null.
+  Counts can be zero. A grouped result can omit a group with no eligible
+  observations. Ratios expose their numerator and denominator and have a
+  null value when the denominator is zero.
+- Frozen filament cost is the saved `cost` of the print. A later adjustment to a
+  profile or rate does not change it. Effective filament grams can come from
+  recorded usage or a slicer estimate. The dashboard distinguishes recorded
+  and slicer-derived coverage. Total printed time uses recorded duration
+  where available and the slicer estimate otherwise.
+- Cancellation is its own outcome and is excluded from success rate and
+  failed waste. Failed waste reports observed and estimated quantities
+  separately. A job without an applicable observation or estimate contributes
+  no measurement. The estimate uses saved evidence from the job.
+- Money totals use saved cost amounts. The failed-waste breakdown keeps the
+  receipt or rate currency where available. Treat buckets with unknown
+  currency as unlabeled and compare amounts within the same currency.
+
+## Catalog filters and permissions
+
+**Print** filters are period, printer, collection, material type, and Model.
+**Library** filters are period, collection, and Model. **Fleet** filters
+are period and printer. The table names the filter set for each metric.
+
+For scoped catalog reads, the caller needs current view access to the
+collection before jobs and Artifacts can contribute. Moving a Model or
+revoking a grant changes that scope independently of the projection. Thermal
+metrics also require view access to the printer. Queue wait, dispatch
+retries, between failures, and since maintenance require a superuser.
+
+## Metric reference
+
+### Production and estimation
+
+| Metric | Source and grain | Filters | Calculation, unit, and coverage |
+| --- | --- | --- | --- |
+| `monthly_printer_totals` | Terminal jobs, per printer and calendar month by default | Print | Counts jobs by outcome. Sums effective grams and frozen cost for completed jobs, with separate known-grams and known-cost counts. An unassigned printer can form a group. |
+| `print_outcomes` | Terminal jobs, per calendar day by default | Print | Counts completed, failed, and cancelled jobs separately. |
+| `success_rate` | Terminal jobs, one result per selection | Print | Completed ÷ (completed + failed). The denominator counts jobs with a success or failure outcome. |
+| `print_hours` | Completed jobs, one result per selection | Print | Sum recorded duration, or estimated duration when missing, divided by 3,600. Coverage counts jobs with either input. |
+| `print_filament_kg` | Completed jobs, one result per selection | Print | Sum known effective grams divided by 1,000. |
+| `print_cost` | Completed jobs, one result per selection | Print | Sum known frozen filament costs. Costs are rounded to four decimal places. |
+| `cost_per_completed_print` | Completed jobs, one result per selection | Print | Sum frozen filament cost ÷ count of completed jobs with known cost. Units are saved cost per job. |
+| `failed_waste` | Failed jobs, per currency group | Print | Sum measured grams separately from estimated grams. The estimate is slicer grams × recorded progress (fraction greater than 0 and at most 1), where measured grams are missing. Cost uses recorded filament cost, then the saved production material amount, then eligible grams × the saved material rate. Recorded and estimated cost have separate coverage. |
+| `duration_accuracy` | Completed jobs, per printer, Spoolman filament identity, and slicer | Print | Median and 90th percentile of recorded seconds ÷ estimated seconds, using nonnegative recorded values and positive estimates. Coverage counts paired jobs. |
+| `filament_accuracy` | Completed jobs, one result per selection | Print | Sum measured grams ÷ sum slicer grams over the same jobs. Both inputs must be known, measured grams nonnegative, and slicer grams positive. |
+
+### Fleet
+
+| Metric | Source and grain | Filters | Calculation, unit, and coverage |
+| --- | --- | --- | --- |
+| `queue_wait` | Terminal jobs with a valid start, per printer | Print | Median and 95th percentile of start minus creation time, in seconds. Starts before creation and missing starts do not contribute. |
+| `dispatch_retries` | Terminal jobs with dispatch attempts, per printer | Print | Sum additional attempts after the first. A job with one attempt contributes zero retries. |
+| `between_failures` | Consecutive failures within the selected jobs, per printer | Print | Mean count of completed jobs and mean actual print hours between failures. An interval with a missing completed-job duration contributes to the count but has unknown hours. |
+| `since_maintenance` | Latest eligible maintenance event and subsequent completed jobs, per printer and maintenance category | Fleet | Hours from the latest event in the period to the explicit period end. Print hours sum actual durations for completed jobs since the event in the selection. With no such jobs, print hours are zero. With jobs but no known durations, print hours are unknown. |
+
+### Library and material
+
+| Metric | Source and grain | Filters | Calculation, unit, and coverage |
+| --- | --- | --- | --- |
+| `top_models` | Live Models and completed jobs, per Model | Print | Count completed jobs, highest first. Includes Models with at least one match. |
+| `reprint_rate` | Live Models and completed jobs, one result per selection | Print | Count Models with multiple completed jobs ÷ count Models with at least one completed job in the selection. |
+| `unprinted_models` | Live Models and completed jobs, per Model | Library | Lists Models with zero completed jobs in the selected period. |
+| `printed_revisions` | Completed jobs with known G-code Revisions, per Model | Print | Counts distinct revision IDs. Coverage counts jobs with a known revision. |
+| `collection_totals` | Terminal jobs, per collection | Print | Counts each outcome. Completed jobs contribute known printed hours, effective filament kilograms, and frozen filament cost. |
+| `library_growth` | Live Artifacts, per upload month by default | Library | Counts Artifacts and sums their stored sizes in bytes. Shows the upload dates of Artifacts still present in the library. |
+| `material_consumption` | Completed jobs, per recorded material type and brand | Print | Sum known effective filament grams divided by 1,000. Unknown labels can form a group. |
+| `effective_cost_per_kg` | Completed jobs, per material type and brand | Print | Sum frozen filament cost ÷ sum effective kilograms over the same jobs. Requires positive effective grams and known cost. |
+| `spool_consumption` | Completed jobs with a recorded spool, per spool | Print | Sum measured grams divided by 1,000. Slicer estimates do not contribute to spool usage. |
+
+### Thermal
+
+| Metric | Source and grain | Filters | Calculation, unit, and coverage |
+| --- | --- | --- | --- |
+| `thermal_stability` | Online job-linked temperature readings, per printer, material type and sensor | Print | Population standard deviation in °C of known nozzle, bed or chamber readings. Period filters use sample time. |
+| `thermal_deviation` | Per-print thermal summaries, per printer, material type and sensor | Print | Mean of per-print mean absolute deviations from the G-code temperature target, in °C. Only nozzle and bed summaries with a known target and measurement contribute. |
+| `heatup_time` | Per-print thermal summaries, per printer, material type and sensor | Print | Mean seconds from print start to the first recorded nozzle or bed reading at or above its target. Prints that lack evidence of reaching the target do not contribute. |
+
+Telemetry is sampled only while analytics is active and only includes
+readings the printer provider reports. Gaps can reflect downtime, a lack of
+job association, missing sensors, or expired samples. Missing readings do
+not represent zero degrees. Raw readings are kept according to
+[telemetry retention](deployment.md#api-settings-reference), which defaults to 90 days.
+Room temperature and humidity are not captured by these metrics. Chamber
+temperature is an internal printer measurement and is not a measurement of
+the room. Differences in failure rates by temperature can guide diagnosis,
+but these figures alone cannot identify the cause of a failed print.
+
+Failure-category metrics and utilization based on printer state intervals
+are outside this catalog.
