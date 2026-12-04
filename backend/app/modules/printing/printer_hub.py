@@ -45,6 +45,7 @@ from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
 from app.modules.administration import runtime_config
 from app.modules.administration.runtime_config import auto_mark_known_good_enabled
+from app.modules.analytics.jobs import nudge_projection
 from app.modules.ingestion import ingestion
 from app.modules.notifications import notifications
 from app.modules.printing import filament as filament_svc
@@ -1313,6 +1314,8 @@ class PrinterHub:
                             job=job,
                         )
                 session.commit()
+                if just_finished:
+                    nudge_projection()
 
             # Auto-mark the printed revision known_good after a successful print.
             if (

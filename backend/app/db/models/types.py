@@ -201,6 +201,9 @@ class JobKind(StrEnum):
     """
 
     ADMINISTRATION_AUDIT = "administration.audit"
+    ANALYTICS_PROJECT = "analytics.project"
+    ANALYTICS_TELEMETRY = "analytics.telemetry"
+    ANALYTICS_TELEMETRY_SUMMARY = "analytics.telemetry_summary"
     BACKUPS_AUTOMATIC = "backups.automatic"
     BACKUPS_CREATE = "backups.create"
     BACKUPS_RETRY_DESTINATION = "backups.retry_destination"

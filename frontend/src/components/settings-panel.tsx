@@ -156,6 +156,7 @@ import { OidcSettingsCard } from "@/components/oidc-settings-card";
 import { AiSearchSettings } from "@/components/ai-search-settings";
 import { PricingTemplatePicker } from "@/components/pricing-templates";
 import { MaintenancePanel } from "@/components/maintenance-panel";
+import { TelemetryRetentionSettingsCard } from "@/components/telemetry-retention-settings";
 import { addSampleCollection } from "@/lib/api/config";
 import { BackgroundWorkPanel } from "@/components/background-work-panel";
 import {
@@ -5529,7 +5530,12 @@ export function SettingsPanel() {
               </SettingsCard>
             )}
 
-            {activeSection === "maintenance" && user?.is_superuser && <MaintenancePanel />}
+            {activeSection === "maintenance" && user?.is_superuser && (
+              <div className="settings-grouped">
+                <MaintenancePanel />
+                <TelemetryRetentionSettingsCard />
+              </div>
+            )}
 
             {activeSection === "work" && user?.is_superuser && <BackgroundWorkPanel />}
 

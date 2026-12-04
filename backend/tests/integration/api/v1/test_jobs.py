@@ -36,6 +36,8 @@ from app.db.models import (
     Job,
     JobKind,
     JobState,
+    PrinterPermission,
+    PrinterRole,
     StagingLease,
     User,
 )
@@ -866,6 +868,30 @@ class TestChannelAuthorization:
     ) -> None:
         assert _may_subscribe(db_session, owner, "work:admin") is False
         assert _may_subscribe(db_session, admin, "work:admin") is True
+
+    def test_only_administrators_can_follow_global_analytics(
+        self, db_session: Session, owner: User, admin: User
+    ) -> None:
+        assert _may_subscribe(db_session, owner, "analytics:changed") is False
+        assert _may_subscribe(db_session, admin, "analytics:changed") is True
+
+    def test_printer_telemetry_requires_view_access(
+        self, db_session: Session, owner: User, admin: User, make_printer
+    ) -> None:
+        printer = make_printer()
+        channel = f"telemetry:printer:{printer.id}"
+        assert _may_subscribe(db_session, admin, channel) is True
+        assert _may_subscribe(db_session, owner, channel) is False
+        db_session.add(
+            PrinterPermission(
+                user_id=owner.id, printer_id=printer.id, role=PrinterRole.VIEW
+            )
+        )
+        db_session.commit()
+        assert _may_subscribe(db_session, owner, channel) is True
+        printer.deleted_at = utcnow()
+        db_session.commit()
+        assert _may_subscribe(db_session, admin, channel) is False
 
     def test_a_user_may_not_follow_a_model_they_cannot_view(
         self, db_session: Session, owner: User, make_model

@@ -65,6 +65,7 @@ _RESOURCE_DIRS = {"postgres": "postgres"}
 # and their absence is an error rather than a skip — see `tests/containers.py`.
 _RESOURCES = {
     "bgcode": "official libbgcode build",
+    "clickhouse": "ClickHouse Server",
     "postgres": containers.POSTGRES_RESOURCE,
     "remote_storage": "Nextcloud WebDAV and OpenSSH/SFTP",
     "s3": containers.S3_RESOURCE,
@@ -273,7 +274,10 @@ def _truncate_all(engine: Engine = _test_engine) -> None:
             for name in managed_names(conn):
                 if re.fullmatch(r"(?:vec|code)_gen_[1-9][0-9]*", name):
                     conn.exec_driver_sql(f"DROP TABLE {name}")
-            for table in _all_table_names():
+            # Deleting PrintJobs fires the same capture trigger as a real purge.
+            for table in sorted(
+                _all_table_names(), key=lambda name: name == "analytics_changes"
+            ):
                 conn.exec_driver_sql(f"DELETE FROM {table}")
         finally:
             conn.exec_driver_sql("PRAGMA foreign_keys=ON")

@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, Response
 from printstash_core.files import slugify
 from printstash_core.library import RevisionError
 from printstash_core.search.passages import SubjectType
-from pydantic import ValidationError
+from pydantic import AwareDatetime, ValidationError
 from sqlalchemy import func
 from sqlmodel import Session, col, select
 from starlette.background import BackgroundTask
@@ -65,6 +65,7 @@ from app.core.security import (
     require_superuser,
     require_user,
 )
+from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
     FilamentProfile,
@@ -84,6 +85,8 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session
+from app.modules.analytics.jobs import nudge_projection
+from app.modules.analytics.reads import revision_receipt
 from app.modules.identity import rbac
 from app.modules.ingestion import library_transfer, staging_leases
 from app.modules.ingestion.ingestion import add_gcode_revision_to_model
@@ -170,6 +173,12 @@ from app.schemas.models import (
     TrashedModelRead,
     TrashPurgeRead,
     VaultStatsRead,
+)
+from app.schemas.print_history_statistics import (
+    FinishedPrintState,
+    PrinterPrintHistoryRead,
+    PrintHistoryJobsRead,
+    StatsPeriod,
 )
 from app.schemas.provenance import (
     ModelProvenancePatch,
@@ -848,6 +857,44 @@ def print_stats(
 
 
 @router.get(
+    "/stats/prints/printers/{printer_id}",
+    dependencies=[Depends(require_superuser)],
+    summary="Print outcomes and frozen completed costs by G-code revision",
+)
+def printer_print_history(
+    printer_id: int,
+    period: StatsPeriod = "30d",
+    end_at: AwareDatetime | None = None,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    session: Session = Depends(get_session),
+) -> PrinterPrintHistoryRead:
+    return models_statistics.printer_print_history(
+        session, printer_id, period, end_at or utcnow(), limit, offset
+    )
+
+
+@router.get(
+    "/stats/prints/printers/{printer_id}/jobs",
+    dependencies=[Depends(require_superuser)],
+    summary="List jobs behind printer statistics",
+)
+def printer_print_history_jobs(
+    printer_id: int,
+    end_at: AwareDatetime,
+    period: StatsPeriod = "30d",
+    state: FinishedPrintState | None = None,
+    revision: Annotated[int, Query(gt=0)] | Literal["unknown"] | None = None,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    session: Session = Depends(get_session),
+) -> PrintHistoryJobsRead:
+    return models_statistics.printer_print_history_jobs(
+        session, printer_id, period, end_at, limit, offset, state, revision
+    )
+
+
+@router.get(
     "/trash",
     response_model=List[TrashedModelRead],
     dependencies=[Depends(require_auth)],
@@ -1467,6 +1514,7 @@ def get_artifact_outcomes(
 def create_manual_print_job(
     model_id: int,
     payload: ManualPrintJobCreate,
+    response: Response,
     current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> ModelPrintJobRead:
@@ -1515,7 +1563,13 @@ def create_manual_print_job(
             session, job
         )
     session.add(job)
+    session.flush()
+    assert job.id is not None
+    receipt = revision_receipt(session, job.id)
     session.commit()
+    if receipt is not None:
+        response.headers["X-PrintStash-Analytics-Revision"] = receipt
+    nudge_projection()
     session.refresh(job)
 
     revision_numbers = _gcode_revision_numbers(session, model_id)

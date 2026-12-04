@@ -194,6 +194,7 @@ class TestHealthDetails:
         body = client.get("/api/v1/health/details", headers=auth_headers).json()
 
         assert set(body["components"]) == {
+            "analytics",
             "database",
             "storage",
             "capacity",

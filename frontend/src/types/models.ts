@@ -508,6 +508,9 @@ export interface JobAccepted {
  */
 export type JobKind =
   | "administration.audit"
+  | "analytics.project"
+  | "analytics.telemetry"
+  | "analytics.telemetry_summary"
   | "backups.automatic"
   | "backups.create"
   | "backups.retry_destination"

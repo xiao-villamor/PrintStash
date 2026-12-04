@@ -1,0 +1,226 @@
+"""Projected analytics follows the existing statistics authorization boundary."""
+
+import pytest
+from pydantic import SecretStr
+
+from app.core.config import _overlay
+from app.db.models import FileType, JobKind
+from app.modules.analytics import reads
+from app.modules.work import nudge
+
+_PATH = "/api/v1/analytics/prints/monthly"
+
+
+class TestMonthlyAnalytics:
+    def test_requires_an_administrator(self, client, user_headers):
+        assert (
+            client.get(_PATH, headers=user_headers("analytics-member")).status_code
+            == 403
+        )
+
+    def test_reports_disabled_without_reading_transactional_statistics(
+        self, client, auth_headers
+    ):
+        response = client.get(_PATH, headers=auth_headers)
+
+        assert response.json() == {"status": "unavailable", "reason": "disabled"}
+
+    def test_reports_rebuilding_before_the_first_projection(
+        self, client, auth_headers, monkeypatch, tmp_path
+    ):
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+
+        response = client.get(_PATH, headers=auth_headers)
+
+        assert response.json() == {"status": "unavailable", "reason": "rebuilding"}
+
+    def test_reports_a_missing_projection_table_as_unavailable(
+        self, client, auth_headers, monkeypatch, tmp_path, work_engine
+    ):
+        from app.modules.analytics.duckdb_projection import connect
+
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+        with connect(tmp_path / "analytics.duckdb") as engine:
+            engine.execute("DROP TABLE print_job_monthly")
+            engine.execute("DROP TABLE print_job")
+
+        response = client.get(_PATH, headers=auth_headers)
+
+        assert response.json() == {
+            "status": "unavailable",
+            "reason": "engine_unavailable",
+        }
+
+    def test_reads_the_projected_revision(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        make_model,
+        make_file,
+        make_printer,
+        monkeypatch,
+        tmp_path,
+        work_engine,
+    ):
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics/prints.duckdb")
+        )
+        model = make_model()
+        file = make_file(model, file_type=FileType.GCODE)
+        printer = make_printer()
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+
+        read = reads._monthly_rows
+        queries = []
+
+        def observe(*args):
+            queries.append(args)
+            return read(*args)
+
+        monkeypatch.setattr(reads, "_monthly_rows", observe)
+        client.get(_PATH, headers=auth_headers).raise_for_status()
+        client.get(_PATH, headers=auth_headers).raise_for_status()
+
+        creation = client.post(
+            f"/api/v1/models/{model.id}/print-jobs",
+            headers=auth_headers,
+            json={"file_id": file.id, "printer_id": printer.id, "state": "completed"},
+        )
+        assert creation.status_code == 200, creation.text
+        token = creation.headers["X-PrintStash-Analytics-Revision"]
+        stale = client.get(_PATH, params={"fresh": token}, headers=auth_headers)
+        work_engine.drain()
+        fresh = client.get(_PATH, params={"fresh": token}, headers=auth_headers)
+
+        assert len(queries) == 2
+        assert stale.json()["stale"] is True
+        assert stale.json()["rows"] == []
+        assert fresh.json()["stale"] is False
+        assert fresh.json()["pending_changes"] == 0
+        [row] = fresh.json()["rows"]
+        assert row["completed"] == 1
+        assert row["printer_id"] == printer.id
+
+
+class TestPrinterTemperatureSeries:
+    @pytest.mark.parametrize("end_at", ["2026-01-01T00:00:00Z", "2025-12-31T23:59:59Z"])
+    def test_rejects_an_empty_or_reversed_range(
+        self, client, auth_headers, make_printer, end_at
+    ):
+        printer = make_printer()
+
+        response = client.get(
+            f"/api/v1/analytics/printers/{printer.id}/temperatures",
+            params={"start_at": "2026-01-01T00:00:00Z", "end_at": end_at},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422
+        assert response.json()["detail"] == "invalid_telemetry_range"
+
+    def test_reports_when_temperature_analytics_is_disabled(
+        self, client, auth_headers, make_printer
+    ):
+        printer = make_printer()
+
+        response = client.get(
+            f"/api/v1/analytics/printers/{printer.id}/temperatures",
+            params={
+                "start_at": "2026-01-01T00:00:00Z",
+                "end_at": "2026-01-01T00:15:00Z",
+            },
+            headers=auth_headers,
+        )
+
+        assert response.json() == {"status": "unavailable", "reason": "disabled"}
+
+    def test_requires_printer_access(self, client, user_headers, make_printer):
+        printer = make_printer()
+
+        response = client.get(
+            f"/api/v1/analytics/printers/{printer.id}/temperatures",
+            params={
+                "start_at": "2026-01-01T00:00:00Z",
+                "end_at": "2026-01-01T00:15:00Z",
+            },
+            headers=user_headers("unassigned-member"),
+        )
+
+        assert response.status_code == 403
+
+
+class TestTelemetryRetention:
+    path = "/api/v1/analytics/telemetry/retention"
+
+    def test_denies_nonadministrators(self, client, user_headers):
+        assert client.get(self.path, headers=user_headers("member")).status_code == 403
+
+    def test_requires_confirmation_to_shorten_retention(self, client, auth_headers):
+        current = client.get(self.path, headers=auth_headers).json()
+
+        response = client.put(
+            self.path,
+            headers=auth_headers,
+            json={"selection": {"mode": "days", "days": 30}, "expected": current},
+        )
+
+        assert response.status_code == 422
+        assert response.json()["detail"] == "telemetry_retention_confirmation_required"
+
+    def test_restores_the_environment_setting_after_clearing_override(
+        self, client, auth_headers, monkeypatch
+    ):
+        monkeypatch.setitem(_overlay, "analytics_telemetry_retention", "120d")
+        current = client.get(self.path, headers=auth_headers).json()
+        changed = client.put(
+            self.path,
+            headers=auth_headers,
+            json={"selection": {"mode": "forever"}, "expected": current},
+        ).json()
+
+        result = client.put(
+            self.path,
+            headers=auth_headers,
+            json={
+                "selection": {"mode": "inherit"},
+                "expected": changed,
+                "confirm_reduction": True,
+            },
+        ).json()
+
+        assert result["source"] == "environment"
+        assert result["effective"] == {"mode": "days", "days": 120}
+
+    def test_rejects_an_edit_of_an_outdated_policy(self, client, auth_headers):
+        prior = client.get(self.path, headers=auth_headers).json()
+        assert (
+            client.put(
+                self.path,
+                headers=auth_headers,
+                json={"selection": {"mode": "forever"}, "expected": prior},
+            ).status_code
+            == 200
+        )
+
+        result = client.put(
+            self.path,
+            headers=auth_headers,
+            json={
+                "selection": {"mode": "days", "days": 45},
+                "expected": prior,
+                "confirm_reduction": True,
+            },
+        )
+
+        assert result.status_code == 409

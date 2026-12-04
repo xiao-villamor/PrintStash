@@ -7,6 +7,7 @@
  * tier can exercise. Heading quick rename must reach the same persistent editor and
  * keep cancelled name drafts out of the saved Model.
  */
+import type { DerivativeRead, ModelRead } from "../../src/types";
 import { test, expect } from "./helpers";
 import {
   clickModelAction,
@@ -55,14 +56,29 @@ test.describe("model detail", () => {
   test("reads a Model's detail once when opening it", async ({ page }) => {
     const name = `e2e-single-read-${Date.now()}`;
     await uploadGcodeModel(page, name);
-    // Derivatives of a fresh upload refresh the Model on their own; measure a settled one.
+    const href = await modelCard(page, name).getAttribute("href");
+    const id = href?.match(/\/models\/(\d+)/)?.[1];
+    if (!id) throw new Error("Missing Model card destination");
+    const detailApi = `/api/v1/models/${id}`;
+    const modelResponse = await page.request.get(detailApi);
+    expect(modelResponse.ok()).toBe(true);
+    const { files }: ModelRead = await modelResponse.json();
+    expect(files).toHaveLength(1);
+    // Derivatives can refresh the detail independently of the subscription. Wait
+    // for this Artifact's recipes to settle, including background jobs without an owner.
     await expect
       .poll(async () => {
-        const jobs: { state: string }[] = await (await page.request.get("/api/v1/jobs")).json();
-        return jobs.filter((job) => !["completed", "failed", "cancelled"].includes(job.state))
-          .length;
+        const response = await page.request.get(`/api/v1/files/${files[0].id}/derivatives`);
+        expect(response.ok()).toBe(true);
+        const derivatives: DerivativeRead[] = await response.json();
+        return derivatives.map(({ kind, state }) => ({ kind, state }));
       })
-      .toBe(0);
+      .toEqual(
+        expect.arrayContaining([
+          { kind: "metadata", state: "ready" },
+          { kind: "thumbnail", state: expect.stringMatching(/^(ready|skipped)$/) },
+        ]),
+      );
     const acknowledged: string[] = [];
     page.on("websocket", (socket) =>
       socket.on("framereceived", (frame) => {
@@ -81,8 +97,6 @@ test.describe("model detail", () => {
     const card = modelCard(page, name);
     await expect(card).toBeVisible();
     await page.waitForLoadState("networkidle");
-    const id = (await card.getAttribute("href"))?.match(/\/models\/(\d+)/)?.[1];
-    if (!id) throw new Error("Missing Model card destination");
     await card.click();
     await expect(
       page.locator("#model-drawer").getByRole("heading", { name, exact: true }),
@@ -91,8 +105,8 @@ test.describe("model detail", () => {
     await expect.poll(() => acknowledged).toContain(`model:${id}`);
     await page.waitForLoadState("networkidle");
 
-    expect(reads.filter((path) => path === `/api/v1/models/${id}`)).toHaveLength(1);
-    expect((await page.request.delete(`/api/v1/models/${id}`)).status()).toBe(204);
+    expect(reads.filter((path) => path === detailApi)).toHaveLength(1);
+    expect((await page.request.delete(detailApi)).status()).toBe(204);
   });
 
   test("warms a Model's detail while the pointer rests on its card", async ({ page }) => {

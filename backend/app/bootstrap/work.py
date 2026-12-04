@@ -39,6 +39,8 @@ def definitions() -> list[JobDefinition]:
         similarity_available,
     )
     from app.modules.administration import audit_jobs
+    from app.modules.analytics import jobs as analytics_jobs
+    from app.modules.analytics import telemetry_jobs, thermal_jobs
     from app.modules.backups import gc_jobs
     from app.modules.backups import jobs as backup_jobs
     from app.modules.derivatives import jobs as derivative_jobs
@@ -78,6 +80,9 @@ def definitions() -> list[JobDefinition]:
         *backup_jobs.definitions(),
         *gc_jobs.definitions(),
         *audit_jobs.definitions(),
+        analytics_jobs.definition(),
+        telemetry_jobs.definition(),
+        thermal_jobs.definition(),
         *storage_jobs.definitions(),
         *notifications.definitions(),
         *printing_jobs.definitions(),
@@ -113,6 +118,10 @@ def validate_topology() -> None:
     thumbnails.
     """
     from sqlalchemy.engine import make_url
+
+    from app.modules.analytics.configuration import configured_analytics
+
+    configured_analytics()
 
     role = settings.process_role
     split = listen_lanes() == [] or role is ProcessRole.WORKER

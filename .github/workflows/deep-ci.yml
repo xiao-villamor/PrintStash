@@ -225,7 +225,7 @@ jobs:
             paths: tests/integration/bootstrap tests/integration/core tests/integration/db/test_*.py tests/integration/db/models tests/integration/db/derived_objects tests/integration/main tests/integration/postgres tests/integration/runtime tests/integration/scripts
           - suite: integration-domains-a
             lane: full-ordinary
-            paths: tests/integration/modules/administration tests/integration/modules/backups tests/integration/modules/derivatives tests/integration/modules/identity tests/integration/modules/inference tests/integration/modules/ingestion tests/integration/modules/library tests/integration/modules/media
+            paths: tests/integration/modules/administration tests/integration/modules/analytics tests/integration/modules/backups tests/integration/modules/derivatives tests/integration/modules/identity tests/integration/modules/inference tests/integration/modules/ingestion tests/integration/modules/library tests/integration/modules/media
           - suite: integration-domains-b
             lane: full-ordinary
             paths: tests/integration/modules/notifications tests/integration/modules/printing tests/integration/modules/search tests/integration/modules/similarity tests/integration/modules/sources tests/integration/modules/storage tests/integration/modules/work
@@ -272,6 +272,10 @@ jobs:
             lane: full-resources
             paths: tests
             markers: native_host and not postgres and not s3 and not remote_storage and not bgcode
+          - suite: services-clickhouse
+            lane: full-resources
+            paths: tests
+            markers: clickhouse and not postgres and not s3 and not remote_storage and not bgcode and not native_host
     defaults:
       run:
         working-directory: backend
@@ -408,6 +412,71 @@ jobs:
           ./scripts/test.sh scale tests/repo/test_read_scale_budgets.py
           -vv -s --durations=0 -o faulthandler_timeout=120
           -k "${{ matrix.test }} and ${{ matrix.reader }}"
+
+  backend-analytics-scale:
+    name: Analytics at supported scale (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v8.1.0
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14.10"
+      - name: Install backend dependencies
+        run: uv sync --extra dev --extra full --frozen
+      - name: Time analytics at 100,000 prints and one year of telemetry
+        run: ./scripts/test.sh analytics-scale -vv -s --durations=0
+
+  analytics-runtime-images:
+    name: Analytics image (${{ matrix.arch }}, ${{ matrix.variant }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, variant: full, runner: ubuntu-latest }
+          - { arch: amd64, variant: lite, runner: ubuntu-latest }
+          - { arch: arm64, variant: full, runner: ubuntu-24.04-arm }
+          - { arch: arm64, variant: lite, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v8.1.0
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14.10"
+      - name: Install image test clients
+        working-directory: backend
+        run: uv sync --extra dev --frozen
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the native runtime image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          load: true
+          tags: printstash:analytics-smoke
+          build-args: PRINTSTASH_VARIANT=${{ matrix.variant }}
+          cache-from: type=gha,scope=analytics-${{ matrix.variant }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=analytics-${{ matrix.variant }}-${{ matrix.arch }}
+      - name: Verify the embedded projection starts
+        working-directory: backend
+        run: ./scripts/test.sh image --image printstash:analytics-smoke --variant ${{ matrix.variant }} --analytics-only
 
   frontend-coverage:
     name: Frontend branch coverage

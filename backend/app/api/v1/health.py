@@ -413,6 +413,7 @@ def _spoolman_probe() -> dict:
 )
 def health_details() -> dict:
     from app.modules.administration.vault_audit_policy import health as audit_health
+    from app.modules.analytics.health import projection_health
     from app.modules.storage.migration_progress import health as migration_health
 
     try:
@@ -425,6 +426,11 @@ def health_details() -> dict:
             migrations = migration_health(session)
     except Exception:
         migrations = {"ok": False, "error": "migration_health_unavailable"}
+    try:
+        with get_session_factory().scoped_session() as session:
+            analytics = projection_health(session)
+    except Exception:
+        analytics = {"ok": False, "available": False, "reason": "probe_failed"}
     out = {
         "status": "ok",
         "name": settings.app_name,
@@ -439,6 +445,7 @@ def health_details() -> dict:
     components = {
         "vault_audits": audits,
         "vault_migration": migrations,
+        "analytics": analytics,
         "database": _database_probe(),
         "storage": _storage_probe(),
         "capacity": _capacity_probe(),

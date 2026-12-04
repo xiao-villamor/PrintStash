@@ -454,6 +454,7 @@ class TestDeepSuite:
             "services-remote-storage",
             "services-bgcode",
             "services-native",
+            "services-clickhouse",
         }
         assert all(
             row["paths"] == "tests" for row in resources if row["markers"] != "postgres"
@@ -652,13 +653,13 @@ class TestDeepSuite:
             pytest.param(
                 "full-ordinary",
                 ["-n", "auto", "--dist", "worksteal"],
-                "not coverage_gate and not scale and not postgres and not s3 and not remote_storage and not bgcode and not native_host",
+                "not coverage_gate and not scale and not postgres and not s3 and not remote_storage and not bgcode and not native_host and not clickhouse",
                 id="ordinary",
             ),
             pytest.param(
                 "full-resources",
                 [],
-                "(postgres or s3 or remote_storage or bgcode or native_host) and not coverage_gate and not scale",
+                "(postgres or s3 or remote_storage or bgcode or native_host or clickhouse) and not coverage_gate and not scale",
                 id="resources",
             ),
         ],
@@ -910,8 +911,32 @@ class TestDeepSuite:
             if "\npytestmark = pytest.mark.scale\n" in path.read_text()
         }
 
-        assert marked_files == {scale_file}
+        assert marked_files == {
+            scale_file,
+            "tests/repo/test_analytics_scale_budgets.py",
+        }
         assert f"./scripts/test.sh scale {scale_file}" in _commands(job)
+
+    def test_measures_analytics_at_scale_on_both_native_architectures(self):
+        job = _workflow("deep-ci.yml")["jobs"]["backend-analytics-scale"]
+        rows = job["strategy"]["matrix"]["include"]
+
+        assert {row["arch"] for row in rows} == {"amd64", "arm64"}
+        assert "./scripts/test.sh analytics-scale " in _commands(job)
+        assert job["timeout-minutes"] <= 30
+
+    def test_smokes_each_analytics_image_on_both_native_architectures(self):
+        job = _workflow("deep-ci.yml")["jobs"]["analytics-runtime-images"]
+        rows = job["strategy"]["matrix"]["include"]
+
+        assert {(row["arch"], row["variant"]) for row in rows} == {
+            ("amd64", "full"),
+            ("amd64", "lite"),
+            ("arm64", "full"),
+            ("arm64", "lite"),
+        }
+        assert "--analytics-only" in _commands(job)
+        assert not any(step.get("with", {}).get("push") for step in job["steps"])
 
     def test_scale_job_reports_the_case_in_progress(self) -> None:
         job = _workflow("deep-ci.yml")["jobs"]["backend-scale"]

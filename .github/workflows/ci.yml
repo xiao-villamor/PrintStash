@@ -58,7 +58,7 @@ jobs:
           - suite: integration-library-media
             paths: tests/integration/modules/library tests/integration/modules/media
           - suite: integration-administration
-            paths: tests/integration/modules/administration tests/integration/modules/backups tests/integration/modules/identity tests/integration/modules/inference
+            paths: tests/integration/modules/administration tests/integration/modules/analytics tests/integration/modules/backups tests/integration/modules/identity tests/integration/modules/inference
           - suite: integration-domains-b
             paths: tests/integration/modules/notifications tests/integration/modules/printing tests/integration/modules/search tests/integration/modules/similarity tests/integration/modules/sources tests/integration/modules/storage tests/integration/modules/work
           - suite: repository

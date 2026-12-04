@@ -51,4 +51,54 @@ test.describe("Statistics", () => {
       expect((await page.request.delete(modelPath)).ok()).toBe(true);
     }
   });
+  test("opens the jobs behind a printer revision", async ({ page }) => {
+    const name = `Statistics bracket ${Date.now()}`;
+    const printerName = `Statistics bench ${Date.now()}`;
+    const created = await page.request.post("/api/v1/printers", {
+      data: {
+        name: printerName,
+        provider: "moonraker",
+        moonraker_url: `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? 7530}`,
+      },
+    });
+    expect(created.ok()).toBe(true);
+    const { id: printerId } = await created.json();
+    let modelPath: string | undefined;
+    try {
+      await uploadModel(page, name, { gcode: true });
+      await openModelPage(page, name);
+      modelPath = `/api/v1${new URL(page.url()).pathname}`;
+      const model = await page.request.get(modelPath);
+      expect(model.ok()).toBe(true);
+      const { files } = await model.json();
+      const file = files.find((item: { file_type: string }) => item.file_type === "gcode");
+      expect(file).toBeDefined();
+      for (const state of ["completed", "failed"]) {
+        const job = await page.request.post(`${modelPath}/print-jobs`, {
+          data: { file_id: file.id, printer_id: printerId, state },
+        });
+        expect(job.ok()).toBe(true);
+      }
+
+      await page.goto("/statistics");
+      await collapseNavigationSidebar(page);
+      await page.getByRole("tab", { name: "Printer history" }).click();
+      await page.getByRole("combobox", { name: "Period" }).selectOption("7d");
+      await page.getByRole("button", { name: "Printer", exact: true }).click();
+      await page.getByRole("option", { name: printerName }).click();
+      const row = page
+        .getByRole("table", { name: "G-code revisions" })
+        .getByRole("row")
+        .filter({ hasText: name });
+      await expect(row).toContainText("50% (1 of 2)");
+      await row.getByRole("button", { name: "View jobs" }).click();
+      await page.getByRole("combobox", { name: "Status" }).selectOption("failed");
+      const jobs = page.getByRole("table", { name: "Print jobs" });
+      await expect(jobs.getByRole("row")).toHaveCount(2);
+      await expect(jobs.getByRole("cell", { name: "Failed", exact: true })).toBeVisible();
+    } finally {
+      if (modelPath) expect((await page.request.delete(modelPath)).ok()).toBe(true);
+      expect((await page.request.delete(`/api/v1/printers/${printerId}`)).ok()).toBe(true);
+    }
+  });
 });

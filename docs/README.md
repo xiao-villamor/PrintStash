@@ -21,4 +21,35 @@ the main user guide.
 | Compatibility | [Printer and storage support](provider-support.md) · [Known limitations](known-limitations.md) · [Roadmap](roadmap.md) |
 | Older installations | [0.13 migration](0.13.0-release-guide.md) · [MinIO migration](minio-migration.md) |
 
+## Printer statistics
+
+In **Statistics → Printer history**, select a registered printer and a period.
+The success rate divides completed jobs by completed plus failed jobs.
+Cancellations have their own count. Jobs use the finish time when available
+and the recorded creation time otherwise. Each reprint counts as its own job.
+Jobs with no known G-code revision appear under **Unknown revision**.
+
+**Frozen filament cost** sums the saved filament costs of completed jobs.
+The coverage count shows how many completed jobs contributed a known amount.
+Use **View jobs** on a revision to see the individual records. Use **Status**
+in the job list to inspect a particular outcome. This report is available to
+superusers and covers live records.
+
+### Monthly export from a source checkout
+
+With direct database access, run from `backend/`:
+
+```sh
+uv sync --extra analytics
+uv run --extra analytics python -m scripts.monthly_print_statistics
+```
+
+The command reads the configured vault and writes JSON to standard output.
+It groups terminal jobs by UTC calendar month and registered printer, with a
+separate unassigned group. It includes external jobs and uses the creation
+time when the finish time is missing. Filament and cost sum the saved effective
+grams and saved costs of completed jobs. Coverage counts distinguish known
+values, including zero, from missing ones. The export only includes live records.
+It uses an in-memory DuckDB snapshot and requires operator-level database access.
+
 For development, see [CONTRIBUTING.md](../CONTRIBUTING.md).
