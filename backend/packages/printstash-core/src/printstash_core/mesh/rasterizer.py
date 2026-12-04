@@ -757,6 +757,63 @@ def _front_rotation_for_thin_axis(
 # ---------------------------------------------------------------------------
 
 
+def _triangle_keys(rows: FloatArray) -> NDArray[np.uint64]:
+    """Mix the raw words of each float32 or float64 row into a sortable key."""
+    import numpy as np
+
+    if rows.dtype.itemsize == 4:
+        # Pack eight float32 coordinates into four words without copying. The
+        # ninth coordinate is folded in separately.
+        words = rows[:, :8].view(np.uint64)
+    else:
+        words = rows.view(np.uint64)
+    key = words[:, 0].copy()
+    multiplier = np.uint64(0x9E3779B185EBCA87)
+    for word in words.T[1:]:
+        key *= multiplier
+        key ^= word
+    if rows.dtype.itemsize == 4:
+        key *= multiplier
+        key ^= rows[:, 8].view(np.uint32)
+    return key
+
+
+def _first_triangle_indices(tri: FloatArray) -> NDArray[np.intp] | None:
+    """Return original indices of exact byte rows, or None if all are distinct."""
+    import numpy as np
+
+    rows = np.ascontiguousarray(tri).reshape(len(tri), 9)
+    records = rows.view(np.dtype((np.void, rows.dtype.itemsize * 9))).ravel()
+    if rows.dtype.itemsize not in (4, 8):
+        _, first = np.unique(records, return_index=True)
+        return np.sort(first) if len(first) != len(tri) else None
+
+    key = _triangle_keys(rows)
+    order = np.argsort(key, kind="stable")
+    sorted_key = key[order]
+    repeated = np.flatnonzero(sorted_key[1:] == sorted_key[:-1])
+    if not repeated.size:
+        return None
+
+    keep = np.ones(len(tri), dtype=bool)
+    later = order[repeated + 1]
+    if np.all(records[order[repeated]] == records[later]):
+        # A stable sort puts the earliest occurrence at the head of each run.
+        keep[later] = False
+    else:
+        # A run can interleave distinct rows with the same key. Resolve all
+        # repeated-key rows by their full bytes, still in input order per key.
+        grouped = np.zeros(len(tri), dtype=bool)
+        grouped[repeated] = grouped[repeated + 1] = True
+        collided = order[grouped]
+        _, first = np.unique(records[collided], return_index=True)
+        if len(first) == len(collided):
+            return None
+        keep[collided] = False
+        keep[collided[first]] = True
+    return np.flatnonzero(keep)
+
+
 def _rasterise_triangles(
     img: UInt8Array,
     zbuf: FloatArray,
@@ -793,9 +850,8 @@ def _rasterise_triangles(
         # that input order while avoiding repeated candidate expansion. This is
         # local to the caller's face chunk; budgeted fallback retains its existing
         # candidate accounting and coverage policy.
-        _, first = np.unique(tri.reshape(len(tri), -1), axis=0, return_index=True)
-        if len(first) != len(tri):
-            first.sort()
+        first = _first_triangle_indices(tri)
+        if first is not None:
             tri, vert_nrm = tri[first], vert_nrm[first]
 
     xs = tri[:, :, 0]
