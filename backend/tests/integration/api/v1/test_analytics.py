@@ -331,6 +331,11 @@ class TestPrinterSeries:
                 "cursor must include a timezone",
                 id="naive-cursor",
             ),
+            pytest.param(
+                {"since": "0001-01-01T00:00:00+05:00"},
+                "cursor is outside the supported calendar",
+                id="cursor-utc-underflow",
+            ),
         ],
     )
     def test_rejects_invalid_series_queries(

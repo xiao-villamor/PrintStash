@@ -150,9 +150,13 @@ def read_series(
     else:
         if since.utcoffset() is None:
             raise SeriesWindowError("Series cursor must include a timezone")
-        buckets = tuple(
-            bucket for bucket in window.buckets if bucket.at > since.astimezone(UTC)
-        )
+        try:
+            cursor = since.astimezone(UTC)
+        except OverflowError:
+            raise SeriesWindowError(
+                "Series cursor is outside the supported calendar"
+            ) from None
+        buckets = tuple(bucket for bucket in window.buckets if bucket.at > cursor)
     config = analytics_configuration()
     if isinstance(config, AnalyticsUnavailableReason):
         return MonthlyAnalyticsUnavailable(reason=config)

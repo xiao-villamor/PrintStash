@@ -138,6 +138,13 @@ class TestSeriesWindow:
         [
             pytest.param(_START, _START, "UTC", "precede", id="empty"),
             pytest.param(
+                datetime.fromisoformat("0001-01-01T00:00:00+05:00"),
+                _START,
+                "UTC",
+                "outside the supported calendar",
+                id="utc-underflow",
+            ),
+            pytest.param(
                 _START, _START - timedelta(seconds=1), "UTC", "precede", id="reversed"
             ),
             pytest.param(

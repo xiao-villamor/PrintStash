@@ -71,7 +71,12 @@ class SeriesWindow:
     ) -> "SeriesWindow":
         if start.utcoffset() is None or end.utcoffset() is None:
             raise SeriesWindowError("Series bounds must include a timezone")
-        start, end = start.astimezone(UTC), end.astimezone(UTC)
+        try:
+            start, end = start.astimezone(UTC), end.astimezone(UTC)
+        except OverflowError:
+            raise SeriesWindowError(
+                "Series bounds are outside the supported calendar"
+            ) from None
         if start >= end:
             raise SeriesWindowError("Series start must precede its end")
         try:
