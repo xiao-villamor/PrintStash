@@ -31,9 +31,9 @@ const PRESETS = [
 ] as const;
 const SERIES = ["nozzle", "bed", "chamber", "fan"] as const;
 const SENSOR_STYLE = [
-  { key: "nozzle", label: "Hotend", stroke: "var(--chart-1)", dash: undefined },
-  { key: "bed", label: "Bed", stroke: "var(--chart-2)", dash: "5 2" },
-  { key: "chamber", label: "Chamber", stroke: "var(--chart-3)", dash: "2 2" },
+  { key: "nozzle", labelKey: "Hotend", stroke: "var(--chart-1)", dash: undefined },
+  { key: "bed", labelKey: "Bed", stroke: "var(--chart-2)", dash: "5 2" },
+  { key: "chamber", labelKey: "Chamber", stroke: "var(--chart-3)", dash: "2 2" },
 ] as const;
 const GAP_LABEL = {
   offline: "Offline",
@@ -59,6 +59,8 @@ function TelemetryGraphs({
   zoom: (from: number, to: number) => void;
 }) {
   const syncId = useId();
+  const tableId = useId();
+  const [tableOpen, setTableOpen] = useState(false);
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const from = Date.parse(data.from);
   const to = Date.parse(data.to);
@@ -158,12 +160,12 @@ function TelemetryGraphs({
               />
             ))}
             {temperature ? (
-              SENSOR_STYLE.flatMap(({ key, label, stroke, dash }) => [
+              SENSOR_STYLE.flatMap(({ key, labelKey, stroke, dash }) => [
                 <Area
                   key={`${key}-band`}
                   type="linear"
                   dataKey={`${key}Band`}
-                  name={knownUiText(label)}
+                  name={uiText(labelKey)}
                   fill={stroke}
                   fillOpacity={0.12}
                   stroke="none"
@@ -174,7 +176,7 @@ function TelemetryGraphs({
                   key={key}
                   type="linear"
                   dataKey={key}
-                  name={knownUiText(label)}
+                  name={uiText(labelKey)}
                   stroke={stroke}
                   strokeDasharray={dash}
                   strokeWidth={2}
@@ -257,7 +259,7 @@ function TelemetryGraphs({
       </figure>
       <figure aria-label={uiText("Temperatures")}>
         <figcaption className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-          {SENSOR_STYLE.map(({ key, label, stroke, dash }) => (
+          {SENSOR_STYLE.map(({ key, labelKey, stroke, dash }) => (
             <span key={key} className="inline-flex items-center gap-1">
               <svg width="16" height="8" aria-hidden="true">
                 <line
@@ -270,7 +272,7 @@ function TelemetryGraphs({
                   strokeDasharray={dash}
                 />
               </svg>
-              {knownUiText(label)}
+              {uiText(labelKey)}
             </span>
           ))}
         </figcaption>
@@ -287,11 +289,17 @@ function TelemetryGraphs({
             .join(" · ")}
         </p>
       )}
-      <details className="rounded border border-border p-3">
-        <summary className="cursor-pointer text-sm font-medium">
+      <div className="rounded border border-border p-3">
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-expanded={tableOpen}
+          aria-controls={tableId}
+          onClick={() => setTableOpen((open) => !open)}
+        >
           {uiText("View data table")}
-        </summary>
-        <div className="max-h-80 overflow-auto">
+        </Button>
+        <div id={tableId} hidden={!tableOpen} className="max-h-80 overflow-auto">
           <table
             className="w-full text-start text-xs tabular-nums"
             aria-label={uiText("Telemetry data")}
@@ -301,9 +309,9 @@ function TelemetryGraphs({
                 <th scope="col" className="p-2 text-start">
                   {uiText("Time")}
                 </th>
-                {SENSOR_STYLE.map(({ key, label }) => (
+                {SENSOR_STYLE.map(({ key, labelKey }) => (
                   <th key={key} scope="col" className="p-2 text-start">
-                    {knownUiText(label)} (°C)
+                    {uiText("telemetry.temperatureColumn", { sensor: uiText(labelKey) })}
                   </th>
                 ))}
                 <th scope="col" className="p-2 text-start">
@@ -332,7 +340,7 @@ function TelemetryGraphs({
             </tbody>
           </table>
         </div>
-      </details>
+      </div>
     </div>
   );
 }

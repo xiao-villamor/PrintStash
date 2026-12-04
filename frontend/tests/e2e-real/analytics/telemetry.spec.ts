@@ -45,7 +45,10 @@ test.describe("Printer telemetry history", () => {
       await expect(page).toHaveURL(/range=1h/);
       await page.reload();
       await expect(range).toHaveValue("1h");
-      await telemetry.getByText("View data table", { exact: true }).click();
+      const disclosure = telemetry.getByRole("button", { name: "View data table", exact: true });
+      await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+      await disclosure.press("Enter");
+      await expect(disclosure).toHaveAttribute("aria-expanded", "true");
       const table = telemetry.getByRole("table", { name: "Telemetry data" });
       await expect(table.getByRole("cell", { name: "25", exact: true }).first()).toBeVisible();
       await expect(telemetry.getByRole("figure", { name: "Printer state" })).toBeVisible();

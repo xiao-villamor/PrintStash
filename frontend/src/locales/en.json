@@ -1,4 +1,5 @@
 {
+  "telemetry.temperatureColumn": "{sensor} (°C)",
   "Telemetry": "Telemetry",
   "Range": "Range",
   "Step": "Step",
