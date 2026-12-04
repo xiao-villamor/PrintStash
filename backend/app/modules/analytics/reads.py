@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum
 from functools import lru_cache
 from time import monotonic, sleep
 from typing import Literal
@@ -10,7 +9,6 @@ from typing import Literal
 from pydantic import BaseModel
 from sqlmodel import Session
 
-from app.core.config import settings
 from app.db.models import (
     AnalyticsChange,
     AnalyticsFactKind,
@@ -19,19 +17,13 @@ from app.db.models import (
 )
 from app.db.session import get_session_factory
 from app.modules.analytics.configuration import (
-    AnalyticsConfig,
+    AnalyticsUnavailableReason,
     DuckDBConfig,
+    analytics_configuration,
     configured_analytics,
 )
 from app.modules.analytics.health import projection_health
 from app.modules.analytics.print_facts import MonthlyPrinterTotals
-
-
-class AnalyticsUnavailableReason(StrEnum):
-    DISABLED = "disabled"
-    REBUILDING = "rebuilding"
-    DEPENDENCY_UNAVAILABLE = "dependency_unavailable"
-    ENGINE_UNAVAILABLE = "engine_unavailable"
 
 
 class MonthlyAnalyticsUnavailable(BaseModel):
@@ -60,7 +52,7 @@ class PrintRevision:
 
 
 def revision_receipt(session: Session, job_id: int) -> str | None:
-    if not settings.analytics_url.get_secret_value():
+    if configured_analytics() is None:
         return None
     epoch = session.get_one(LibraryRevision, 1).epoch
     change = session.get_one(AnalyticsChange, (AnalyticsFactKind.PRINT_JOB, job_id))
@@ -70,14 +62,9 @@ def revision_receipt(session: Session, job_id: int) -> str | None:
 def monthly_report(
     limit: int, offset: int, fresh: PrintRevision | None
 ) -> MonthlyAnalyticsReport | MonthlyAnalyticsUnavailable:
-    config = configured_analytics()
-    if config is None:
-        reason = (
-            AnalyticsUnavailableReason.DEPENDENCY_UNAVAILABLE
-            if settings.analytics_url.get_secret_value()
-            else AnalyticsUnavailableReason.DISABLED
-        )
-        return MonthlyAnalyticsUnavailable(reason=reason)
+    config = analytics_configuration()
+    if isinstance(config, AnalyticsUnavailableReason):
+        return MonthlyAnalyticsUnavailable(reason=config)
     deadline = monotonic() + 2
     while True:
         with get_session_factory().scoped_session() as session:
@@ -105,10 +92,7 @@ def monthly_report(
         if ready or fresh is None or monotonic() >= deadline:
             break
         sleep(0.05)
-    if isinstance(config, DuckDBConfig):
-        from duckdb import Error as EngineError
-    else:
-        from clickhouse_connect.driver.exceptions import ClickHouseError as EngineError
+    from duckdb import Error as EngineError
 
     try:
         if stamp is None or status.get("reason"):
@@ -131,24 +115,14 @@ def monthly_report(
 
 @lru_cache(maxsize=128)
 def _cached_monthly_rows(
-    config: AnalyticsConfig, limit: int, offset: int, _epoch: str, _generation: int
+    config: DuckDBConfig, limit: int, offset: int, _epoch: str, _generation: int
 ) -> tuple[MonthlyPrinterTotals, ...]:
     return _monthly_rows(config, limit, offset)
 
 
 def _monthly_rows(
-    config: AnalyticsConfig, limit: int, offset: int
+    config: DuckDBConfig, limit: int, offset: int
 ) -> tuple[MonthlyPrinterTotals, ...]:
-    if isinstance(config, DuckDBConfig):
-        from app.modules.analytics.duckdb_projection import projected_monthly_totals
+    from app.modules.analytics.duckdb_projection import projected_monthly_totals
 
-        return tuple(projected_monthly_totals(config.path, limit=limit, offset=offset))
-    else:
-        from app.modules.analytics.clickhouse_projection import (
-            QueryClass,
-            connect,
-            projected_monthly_totals,
-        )
-
-        with connect(config, read=QueryClass.INTERACTIVE) as client:
-            return tuple(projected_monthly_totals(client, limit=limit, offset=offset))
+    return tuple(projected_monthly_totals(config.path, limit=limit, offset=offset))

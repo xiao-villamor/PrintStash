@@ -456,6 +456,7 @@ class TestRuntimeImageAnalytics(unittest.TestCase):
                     "-c",
                     "from importlib.util import find_spec; "
                     "assert find_spec('duckdb') and find_spec('ibis'); "
+                    "assert not find_spec('clickhouse_connect'); "
                     "assert not find_spec('chdb') and not find_spec('pyarrow')",
                 ]
             )

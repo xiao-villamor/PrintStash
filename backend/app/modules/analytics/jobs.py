@@ -5,7 +5,6 @@ from datetime import datetime, timedelta
 
 from sqlmodel import Session
 
-from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import (
@@ -16,7 +15,7 @@ from app.db.models import (
     WorkPriority,
 )
 from app.db.session import get_session_factory
-from app.modules.analytics.configuration import DuckDBConfig, configured_analytics
+from app.modules.analytics.configuration import configured_analytics
 from app.modules.analytics.generation import (
     expected_generation,
     needs_rebuild,
@@ -59,7 +58,7 @@ class PrintProjectionSource:
 def _project(ctx: JobContext) -> None:
     config = configured_analytics()
     if config is None:
-        raise RuntimeError("Analytics was disabled before the projection started")
+        return
     with get_session_factory().scoped_session() as session:
         generation = expected_generation(session, config)
         active = session.get(AnalyticsProjectionState, 1)
@@ -81,38 +80,16 @@ def _project(ctx: JobContext) -> None:
             logger.warning("Print analytics projection differs from its source")
             return True
 
-        if isinstance(config, DuckDBConfig):
-            from app.modules.analytics import duckdb_projection
+        from app.modules.analytics import duckdb_projection
 
-            config.path.parent.mkdir(parents=True, exist_ok=True)
-            rebuild = verify_or_rebuild(
-                lambda: duckdb_projection.projection_matches(session, config.path)
-            )
-            if rebuild:
-                duckdb_projection.rebuild_print_projection(session, config.path)
-            count = duckdb_projection.project_print_jobs(session, config.path)
-            statistics_count = duckdb_projection.project_statistics(
-                session, config.path
-            )
-        else:
-            from app.modules.analytics import clickhouse_projection
-
-            with clickhouse_projection.connect(config) as client:
-                rebuild = (
-                    rebuild
-                    or not clickhouse_projection.projection_exists(client)
-                    or verify_or_rebuild(
-                        lambda: clickhouse_projection.projection_matches(
-                            session, client
-                        )
-                    )
-                )
-                if rebuild:
-                    clickhouse_projection.rebuild_print_projection(session, client)
-                count = clickhouse_projection.project_print_jobs(session, client)
-                statistics_count = clickhouse_projection.project_statistics(
-                    session, client
-                )
+        config.path.parent.mkdir(parents=True, exist_ok=True)
+        rebuild = verify_or_rebuild(
+            lambda: duckdb_projection.projection_matches(session, config.path)
+        )
+        if rebuild:
+            duckdb_projection.rebuild_print_projection(session, config.path)
+        count = duckdb_projection.project_print_jobs(session, config.path)
+        statistics_count = duckdb_projection.project_statistics(session, config.path)
         changed = rebuild or count > 0 or statistics_count > 0
         if changed or verify:
             generation.verified_at = (
@@ -138,7 +115,7 @@ def _park_failed_projection(session: Session, _subject: str, _error: str) -> Non
 
 
 def nudge_projection() -> None:
-    if settings.analytics_url.get_secret_value():
+    if configured_analytics() is not None:
         nudge(JobKind.ANALYTICS_PROJECT)
 
 

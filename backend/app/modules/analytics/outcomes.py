@@ -26,14 +26,6 @@ _DUCK_COUNTS = ", ".join(
     for state in ("completed", "failed", "cancelled")
 )
 
-CLICKHOUSE_COMBO_CUBE = f"""
-    SELECT {_COMBO_KEYS},
-           sumIf(sign, state = 'completed') AS completed,
-           sumIf(sign, state = 'failed') AS failed,
-           sumIf(sign, state = 'cancelled') AS cancelled
-"""
-CLICKHOUSE_COMBO_GROUPS = f"GROUP BY {_COMBO_KEYS}"
-
 
 def duck_build_outcomes(engine) -> None:
     engine.execute("DROP TABLE IF EXISTS combo_outcomes")
@@ -84,23 +76,3 @@ def duck_combination_outcomes(engine, combo: PrintCombination) -> CombinationOut
         [combo.model_id, combo.printer_id, combo.material_type],
     ).fetchone()
     return CombinationOutcomes(*result) if result else CombinationOutcomes(0, 0, 0)
-
-
-def clickhouse_combination_outcomes(
-    client, combo: PrintCombination
-) -> CombinationOutcomes:
-    result = client.query(
-        f"""
-        {CLICKHOUSE_COMBO_CUBE} FROM analytics_print_job
-        WHERE model_id = %(model)s AND printer_id = %(printer)s AND material_type = %(material)s
-        {CLICKHOUSE_COMBO_GROUPS}
-        """,
-        parameters={
-            "model": combo.model_id,
-            "printer": combo.printer_id,
-            "material": combo.material_type,
-        },
-    ).result_rows
-    return (
-        CombinationOutcomes(*result[0][3:]) if result else CombinationOutcomes(0, 0, 0)
-    )

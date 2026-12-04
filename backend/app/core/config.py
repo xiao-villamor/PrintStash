@@ -224,7 +224,6 @@ class Settings(BaseSettings):
     process_role: ProcessRole = ProcessRole.ALL
     api_runs_jobs: bool = True
     analytics_url: SecretStr = SecretStr("")
-    analytics_read_url: SecretStr = SecretStr("")
     analytics_telemetry_enabled: bool = False
     analytics_telemetry_retention: RetentionText | None = None
     analytics_telemetry_retention_days: int = Field(default=90, ge=1, le=MAX_DAYS)

@@ -7,7 +7,7 @@ from sqlmodel import Session
 
 from app.core.time import ensure_utc
 from app.db.models import AnalyticsProjectionState, LibraryRevision
-from app.modules.analytics.configuration import AnalyticsConfig
+from app.modules.analytics.configuration import DuckDBConfig
 from app.modules.analytics.layout import PRINT_FACT
 from app.modules.analytics.statistics_facts import STATISTICS_TABLES
 
@@ -24,13 +24,13 @@ _LAYOUT_FINGERPRINT = sha256(
     ).encode()
 ).hexdigest()
 INSUFFICIENT_PROJECTION_SPACE = "analytics_insufficient_projection_space"
-# The monthly report reads a stable subset of columns shared by both layouts.
+# The monthly report reads a stable subset of columns shared by compatible layouts.
 _READABLE_LAYOUTS = {1, 2, 3, 4, _PRINT_LAYOUT}
 _VERIFICATION_INTERVAL = timedelta(days=1)
 
 
 def expected_generation(
-    session: Session, config: AnalyticsConfig
+    session: Session, config: DuckDBConfig
 ) -> AnalyticsProjectionState:
     source = session.get_one(LibraryRevision, 1)
     return AnalyticsProjectionState(
@@ -41,7 +41,7 @@ def expected_generation(
     )
 
 
-def needs_rebuild(session: Session, config: AnalyticsConfig) -> bool:
+def needs_rebuild(session: Session, config: DuckDBConfig) -> bool:
     current = session.get(AnalyticsProjectionState, 1)
     desired = expected_generation(session, config)
     return (
@@ -54,7 +54,7 @@ def needs_rebuild(session: Session, config: AnalyticsConfig) -> bool:
     )
 
 
-def readable_generation(session: Session, config: AnalyticsConfig) -> bool:
+def readable_generation(session: Session, config: DuckDBConfig) -> bool:
     current = session.get(AnalyticsProjectionState, 1)
     if current is None or config.may_need_rebuild():
         return False

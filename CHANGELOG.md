@@ -2,9 +2,12 @@
 
 ## Unreleased
 
+**Development builds with ClickHouse analytics require a telemetry backup before
+upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse-to-duckdb).
+
 ### Added
 
-- Add monthly print aggregates, bounded printer temperature series, editable telemetry retention, and projection health in DuckDB or ClickHouse.
+- Add monthly print aggregates, bounded printer temperature series, editable telemetry retention, and projection health in embedded DuckDB.
 - Statistics now lets administrators inspect outcomes by printer and G-code revision, see frozen filament costs and their coverage, and open the jobs behind the totals.
 - An optional DuckDB command exports monthly print outcomes, filament usage, and recorded cost by printer.
 

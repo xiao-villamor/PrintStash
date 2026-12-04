@@ -6,8 +6,6 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from math import isfinite
 from pathlib import Path
-from re import search
-from typing import TYPE_CHECKING
 
 from printstash_core.printers.models import PrinterSnapshot
 
@@ -17,15 +15,7 @@ from app.modules.analytics.duckdb_telemetry import (
     insert_duckdb_records,
     prune_duckdb_records,
 )
-from app.modules.analytics.layout import TELEMETRY_LEDGER, Dialect, physical_columns
-from app.modules.analytics.rollups import (
-    clickhouse_projection_ddl,
-    ensure_clickhouse_rollups,
-    refresh_duck_rollups,
-)
-
-if TYPE_CHECKING:
-    from clickhouse_connect.driver.client import Client
+from app.modules.analytics.rollups import refresh_duck_rollups
 
 
 class TelemetryPrinterState(StrEnum):
@@ -49,7 +39,6 @@ class TelemetrySample:
     speed: float | None
 
 
-_COLUMNS = tuple(column.name for column in TELEMETRY_LEDGER)
 
 
 def _finite(value: float | None) -> float | None:
@@ -173,63 +162,3 @@ def append_duckdb(
         except BaseException:
             analytics.rollback()
             raise
-
-
-def ensure_clickhouse_ledger(
-    client: Client, retention_days: int | None, *, table: str = "printer_telemetry"
-) -> None:
-    ttl = _clickhouse_ttl(retention_days) if retention_days is not None else ""
-    client.command(f"""
-        CREATE TABLE IF NOT EXISTS {table} (
-            {physical_columns(TELEMETRY_LEDGER, Dialect.CLICKHOUSE)},
-            {clickhouse_projection_ddl()}
-        )
-        ENGINE = MergeTree
-        ORDER BY (printer_id, sampled_at)
-        PARTITION BY toYYYYMMDD(sampled_at)
-        {f"TTL {ttl}" if ttl else ""}
-        SETTINGS deduplicate_merge_projection_mode = 'rebuild', ttl_only_drop_parts = 1, allow_nullable_key = 1
-    """)
-
-
-def _clickhouse_ttl(days: int) -> str:
-    return f"toDateTime(sampled_at) + toIntervalDay({days}) DELETE"
-
-
-def apply_clickhouse_retention(client: Client, retention_days: int | None) -> None:
-    ddl = client.query("SHOW CREATE TABLE printer_telemetry").result_rows[0][0]
-    match = search(r"TTL toDateTime\(sampled_at\) \+ toIntervalDay\((\d+)\)", ddl)
-    if match is not None and retention_days is None:
-        client.command("ALTER TABLE printer_telemetry REMOVE TTL")
-    elif retention_days is not None and (
-        match is None or int(match[1]) != retention_days
-    ):
-        client.command(
-            f"ALTER TABLE printer_telemetry MODIFY TTL {_clickhouse_ttl(retention_days)} "
-            "SETTINGS materialize_ttl_after_modify = 0"
-        )
-
-
-def append_clickhouse(
-    client: Client, samples: Sequence[TelemetrySample], retention_days: int | None
-) -> None:
-    ensure_clickhouse_ledger(client, retention_days)
-    ensure_clickhouse_rollups(client)
-    apply_clickhouse_retention(client, retention_days)
-    if not samples:
-        return
-    sampled_at = ensure_utc(samples[0].sampled_at)
-    prior = client.query(
-        """
-        SELECT printer_id FROM printer_telemetry
-        WHERE printer_id IN %(ids)s AND sampled_at = toDateTime64(%(sampled_at)s, 6, 'UTC')
-        """,
-        parameters={
-            "ids": tuple(sample.printer_id for sample in samples),
-            "sampled_at": sampled_at.replace(tzinfo=None).isoformat(sep=" "),
-        },
-    ).result_rows
-    captured = {row[0] for row in prior}
-    rows = [astuple(sample) for sample in samples if sample.printer_id not in captured]
-    if rows:
-        client.insert("printer_telemetry", rows, column_names=_COLUMNS)

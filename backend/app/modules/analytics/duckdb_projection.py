@@ -19,7 +19,6 @@ from app.modules.analytics.generation import INSUFFICIENT_PROJECTION_SPACE
 from app.modules.analytics.layout import (
     PRINT_FACT,
     ColumnLayout,
-    Dialect,
     physical_columns,
 )
 from app.modules.analytics.metrics import monthly_print_query
@@ -149,9 +148,7 @@ def _affected_months(analytics, ids: list[int]) -> set:
 
 def _build_monthly(analytics) -> None:
     analytics.execute("DROP TABLE IF EXISTS print_job_monthly")
-    analytics.execute(
-        "CREATE TABLE print_job_monthly AS " + monthly_print_query(Dialect.DUCKDB)
-    )
+    analytics.execute("CREATE TABLE print_job_monthly AS " + monthly_print_query())
 
 
 def _refresh_months(analytics, months: set) -> None:
@@ -165,7 +162,7 @@ def _refresh_months(analytics, months: set) -> None:
     analytics.execute(
         "INSERT INTO print_job_monthly WITH print_job AS (SELECT * FROM main.print_job "
         "WHERE date_trunc('month', occurred_at)::DATE IN (SELECT unnest(?::DATE[]))) "
-        + monthly_print_query(Dialect.DUCKDB),
+        + monthly_print_query(),
         selected,
     )
 
@@ -173,7 +170,7 @@ def _refresh_months(analytics, months: set) -> None:
 def _ensure_table(analytics, table: str) -> None:
     analytics.execute(f"""
         CREATE TABLE IF NOT EXISTS {table} (
-            {physical_columns(PRINT_FACT, Dialect.DUCKDB)},
+            {physical_columns(PRINT_FACT)},
             PRIMARY KEY (id),
             CHECK (state IN ('completed', 'failed', 'cancelled')),
             CHECK ((state IS NULL) = (occurred_at IS NULL))
@@ -290,7 +287,7 @@ def projected_monthly_totals(
 def _ensure_statistics_table(analytics, name: str, table: FactTable) -> None:
     analytics.execute(f"""
         CREATE TABLE IF NOT EXISTS {name} (
-            {physical_columns(table.columns, Dialect.DUCKDB)},
+            {physical_columns(table.columns)},
             PRIMARY KEY (id),
             {table.live_check}
         )

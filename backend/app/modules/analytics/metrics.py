@@ -1,35 +1,29 @@
-"""Portable analytical expressions compiled for the native connections."""
+"""Compile monthly print metrics for DuckDB."""
 
 from functools import lru_cache
 from typing import Any
 
-from app.modules.analytics.layout import PRINT_FACT, Dialect, logical_schema
+from app.modules.analytics.layout import PRINT_FACT, logical_schema
 
 
-@lru_cache(maxsize=2)
-def monthly_print_query(dialect: Dialect) -> str:
+@lru_cache(maxsize=1)
+def monthly_print_query() -> str:
     import ibis
 
     @ibis.udf.agg.builtin(name="fsum")
     def compensated_sum(value: float) -> float: ...
 
-    @ibis.udf.scalar.builtin(
-        name="round_even" if dialect is Dialect.DUCKDB else "roundBankers"
-    )
+    @ibis.udf.scalar.builtin(name="round_even")
     def round_half_even(value: float, digits: int) -> float: ...
 
-    table_name = "print_job" if dialect is Dialect.DUCKDB else "live_print_job"
-    source = ibis.table(logical_schema(PRINT_FACT), name=table_name)
+    source = ibis.table(logical_schema(PRINT_FACT), name="print_job")
     # Ibis exposes column types dynamically for tables built from a runtime schema.
     facts: Any = source.filter(source.state.notnull())
     completed = facts.state == "completed"
 
     def total(column, digits):
         has_value = completed & column.notnull()
-        if dialect is Dialect.DUCKDB:
-            summed = compensated_sum(completed.ifelse(column, None))
-        else:
-            summed = column.sum(where=completed)
+        summed = compensated_sum(completed.ifelse(column, None))
         return (facts.count(where=has_value) > 0).ifelse(
             round_half_even(summed, digits), None
         )
@@ -49,5 +43,5 @@ def monthly_print_query(dialect: Dialect) -> str:
     )
     return ibis.to_sql(
         query.order_by(query.month, query.printer_id.asc(nulls_first=False)),
-        dialect=dialect,
+        dialect="duckdb",
     )

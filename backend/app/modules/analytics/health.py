@@ -5,10 +5,12 @@ import json
 from sqlalchemy import func, select
 from sqlmodel import Session, col
 
-from app.core.config import settings
 from app.core.time import ensure_utc
 from app.db.models import AnalyticsChange, AnalyticsFactKind, Job, JobKind, JobState
-from app.modules.analytics.configuration import configured_analytics
+from app.modules.analytics.configuration import (
+    AnalyticsUnavailableReason,
+    analytics_configuration,
+)
 from app.modules.analytics.generation import (
     INSUFFICIENT_PROJECTION_SPACE,
     needs_rebuild,
@@ -17,14 +19,9 @@ from app.modules.analytics.generation import (
 
 
 def projection_health(session: Session) -> dict[str, object]:
-    config = configured_analytics()
-    if config is None:
-        reason = (
-            "dependency_unavailable"
-            if settings.analytics_url.get_secret_value()
-            else "disabled"
-        )
-        return {"ok": True, "available": False, "reason": reason}
+    config = analytics_configuration()
+    if isinstance(config, AnalyticsUnavailableReason):
+        return {"ok": True, "available": False, "reason": config.value}
     pending = session.execute(
         select(func.count())
         .select_from(AnalyticsChange)

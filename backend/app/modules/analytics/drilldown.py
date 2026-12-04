@@ -57,29 +57,3 @@ def duck_printer_job_page(
             [*values, limit],
         ).fetchall()
     )
-
-
-def clickhouse_printer_job_page(
-    client, printer_id: int, limit: int, after: PrintCursor | None = None
-) -> list[ProjectedPrint]:
-    parameters: dict[str, int | str] = {"printer": printer_id, "limit": limit}
-    seek = ""
-    if after is not None:
-        seek = "AND (occurred_at, id) < (toDateTime64(%(before)s, 6, 'UTC'), %(job)s)"
-        parameters.update(
-            before=ensure_utc(after.occurred_at)
-            .replace(tzinfo=None)
-            .isoformat(sep=" "),
-            job=after.job_id,
-        )
-    return _records(
-        client.query(
-            f"""
-        SELECT {_COLUMNS} FROM analytics_print_job FINAL
-        WHERE printer_id = %(printer)s AND sign = 1 AND state IS NOT NULL {seek}
-        ORDER BY occurred_at DESC, id DESC LIMIT %(limit)s
-        """,
-            parameters=parameters,
-            settings={"use_skip_indexes_if_final": 1},
-        ).result_rows
-    )

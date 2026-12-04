@@ -4,7 +4,7 @@ from app.modules.analytics.layout import TELEMETRY_LEDGER
 
 
 class TestTelemetryLedgerLayout:
-    def test_preserves_v1_columns_in_both_engines(self):
+    def test_preserves_v1_columns(self):
         names = (
             "printer_id",
             "sampled_at",
@@ -18,18 +18,10 @@ class TestTelemetryLedgerLayout:
             "speed",
         )
         duckdb = ("BIGINT", "TIMESTAMP", "VARCHAR", "BIGINT", *("DOUBLE",) * 6)
-        clickhouse = (
-            "Int64",
-            "DateTime64(6, 'UTC')",
-            "Enum8('printing' = 1, 'idle' = 2, 'paused' = 3, 'offline' = 4)",
-            "Int64",
-            *("Float64",) * 6,
-        )
         baseline = tuple(
             zip(
                 names,
                 duckdb,
-                clickhouse,
                 (False, False, False, *(True,) * 7),
                 strict=True,
             )
@@ -37,7 +29,7 @@ class TestTelemetryLedgerLayout:
 
         assert (
             tuple(
-                (column.name, column.duckdb, column.clickhouse, column.nullable)
+                (column.name, column.duckdb, column.nullable)
                 for column in TELEMETRY_LEDGER[: len(baseline)]
             )
             == baseline

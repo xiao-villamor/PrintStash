@@ -10,26 +10,19 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.config import _overlay
-from app.modules.analytics import clickhouse_projection, duckdb_projection
-from app.modules.analytics.configuration import ClickHouseConfig, configured_analytics
-from app.modules.analytics.drilldown import (
-    clickhouse_printer_job_page,
-    duck_printer_job_page,
-)
+from app.modules.analytics import duckdb_projection
+from app.modules.analytics.drilldown import duck_printer_job_page
 from app.modules.analytics.duckdb_telemetry import ensure_duckdb_ledger
 from app.modules.analytics.outcomes import (
     PrintCombination,
-    clickhouse_combination_outcomes,
     duck_build_outcomes,
     duck_combination_outcomes,
 )
 from app.modules.analytics.rollups import rebuild_duck_rollups
-from app.modules.analytics.telemetry import ensure_clickhouse_ledger
 from app.modules.analytics.telemetry_series import (
     TemperatureSeries,
     read_temperature_series,
 )
-from tests.containers import clickhouse_connection
 
 pytestmark = pytest.mark.scale
 
@@ -165,85 +158,5 @@ class TestDuckDBAnalyticsAtScale:
         elapsed = _p95(_assert_series)
         print(
             f"DuckDB series p95 ({_SAMPLES_PER_PRINTER * _PRINTERS} readings): {elapsed:.3f}s"
-        )
-        assert elapsed < _BUDGET
-
-
-@pytest.mark.clickhouse
-class TestClickHouseAnalyticsAtScale:
-    @pytest.fixture
-    def analytics(self, monkeypatch):
-        monkeypatch.setitem(
-            _overlay, "analytics_url", SecretStr(clickhouse_connection())
-        )
-        config = configured_analytics()
-        assert isinstance(config, ClickHouseConfig)
-        with clickhouse_projection.connect(config) as client:
-            for table in ("analytics_print_job", "printer_telemetry"):
-                client.command(f"DROP TABLE IF EXISTS {table} SYNC")
-            yield client
-
-    @pytest.fixture
-    def prints(self, analytics):
-        analytics.command(clickhouse_projection.print_table_ddl("analytics_print_job"))
-        analytics.command(
-            """
-            INSERT INTO analytics_print_job (id, revision, printer_id, printer_name, occurred_at, state, filament_g, cost, sign, model_id, material_type)
-            SELECT number + 1, 1, modulo(number, 10) + 1, 'printer', toDateTime64('2026-01-01', 6, 'UTC') + toIntervalDay(modulo(number, 365)),
-                   'completed', 25, 2.5, 1, modulo(number, 997) + 1, 'PLA'
-            FROM numbers(%(prints)s)
-            """,
-            parameters={"prints": _PRINTS},
-        )
-
-        return analytics
-
-    def test_reads_monthly_totals_within_budget(self, prints):
-        def read():
-            groups = clickhouse_projection.projected_monthly_totals(prints)
-            assert sum(item.completed for item in groups) == _PRINTS
-
-        elapsed = _p95(read)
-        print(f"ClickHouse monthly p95 ({_PRINTS} jobs): {elapsed:.3f}s")
-        assert elapsed < _BUDGET
-
-    def test_reads_compound_outcomes_within_budget(self, prints):
-        combo = PrintCombination(1, 1, "PLA")
-
-        def read():
-            assert clickhouse_combination_outcomes(prints, combo).completed == 11
-
-        elapsed = _p95(read)
-        print(f"ClickHouse lookup p95 ({_PRINTS} jobs): {elapsed:.3f}s")
-        assert elapsed < 0.05
-
-    def test_reads_printer_drilldown_within_budget(self, prints):
-        def read():
-            page = clickhouse_printer_job_page(prints, 1, 30)
-            assert len(page) == 30
-            next_page = clickhouse_printer_job_page(prints, 1, 30, page[-1].cursor)
-            assert not {item.id for item in page} & {item.id for item in next_page}
-
-        elapsed = _p95(read)
-        print(f"ClickHouse drilldown p95 ({_PRINTS} jobs): {elapsed:.3f}s")
-        assert elapsed < 0.2
-
-    def test_reads_temperature_series_within_budget(self, analytics):
-        ensure_clickhouse_ledger(analytics, None)
-        for printer in range(1, _PRINTERS + 1):
-            analytics.command(
-                """
-                INSERT INTO printer_telemetry (printer_id, sampled_at, state, nozzle_c, bed_c, fan)
-                SELECT %(printer)s, toDateTime64('2026-01-01', 6, 'UTC') + toIntervalSecond(number * 5),
-                       'idle', 200.0 + 20 * (modulo(intDiv(number, 12), 2)), 50.0, 0.0
-                FROM numbers(%(samples)s)
-                SETTINGS max_partitions_per_insert_block = 400, max_threads = 2
-                """,
-                parameters={"printer": printer, "samples": _SAMPLES_PER_PRINTER},
-            )
-
-        elapsed = _p95(_assert_series)
-        print(
-            f"ClickHouse series p95 ({_SAMPLES_PER_PRINTER * _PRINTERS} readings): {elapsed:.3f}s"
         )
         assert elapsed < _BUDGET

@@ -1,6 +1,6 @@
 """The reconciler discovers and drains committed analytics work."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import SecretStr
@@ -15,6 +15,7 @@ from app.db.models import (
 )
 from app.modules.analytics.duckdb_projection import connect, projected_monthly_totals
 from app.modules.analytics.outbox import pending_print_jobs
+from app.modules.analytics.telemetry import append_duckdb, from_snapshot
 from app.modules.work import events, nudge
 
 
@@ -97,6 +98,27 @@ class TestAnalyticsProjectJob:
 
         [row] = projected_monthly_totals(analytics_path)
         assert row.total_cost == 2.5
+
+    def test_keeps_the_telemetry_ledger_through_a_generation_rebuild(
+        self, db_session, analytics_path, work_engine
+    ):
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+        state = db_session.get_one(AnalyticsProjectionState, 1)
+        state.layout_fingerprint = "0" * 64
+        db_session.commit()
+        sampled = datetime(2026, 1, 1, tzinfo=UTC)
+        append_duckdb(analytics_path, [from_snapshot(1, sampled, None, None)], None)
+
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+
+        db_session.refresh(state)
+        assert state.layout_fingerprint != "0" * 64
+        with connect(analytics_path) as analytics:
+            assert analytics.sql(
+                "SELECT sampled_at, state FROM printer_telemetry"
+            ).fetchall() == [(sampled.replace(tzinfo=None), "offline")]
 
     def test_scheduled_verification_repairs_a_projection_with_no_pending_jobs(
         self,
