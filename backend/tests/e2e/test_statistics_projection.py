@@ -7,7 +7,7 @@ from pydantic import SecretStr
 from sqlmodel import select
 
 from app.core.config import _overlay
-from app.db.models import JobKind, Metadata
+from app.db.models import JobKind, Metadata, PrinterProvider
 from app.modules.analytics import clickhouse_projection, duckdb_projection
 from app.modules.analytics.configuration import configured_analytics
 from app.modules.analytics.monthly_prints import monthly_printer_totals
@@ -110,6 +110,50 @@ class TestStatisticsProjection:
             _project(work_engine)
             assert report.monthly() == monthly_printer_totals(e2e_db)
         assert len(report.monthly()) == 4
+
+    def test_reconciles_printer_dimension(
+        self, report, e2e_db, work_engine, make_statistics_vault
+    ):
+        vault = make_statistics_vault()
+        _project(work_engine)
+        assert report.rows("printer", "id, name, provider") == [
+            (vault.printer.id, "Workshop", PrinterProvider.MOONRAKER.value)
+        ]
+        vault.printer.name = "Workshop East"
+        vault.printer.provider = PrinterProvider.OCTOPRINT
+        e2e_db.commit()
+        _project(work_engine)
+        expected = [
+            (vault.printer.id, "Workshop East", PrinterProvider.OCTOPRINT.value)
+        ]
+        assert report.rows("printer", "id, name, provider") == expected
+        vault.printer.deleted_at = STATISTICS_NOW
+        e2e_db.commit()
+        _project(work_engine)
+        assert report.rows("printer", "id") == []
+        vault.printer.deleted_at = None
+        e2e_db.commit()
+        _project(work_engine)
+        assert report.rows("printer", "id, name, provider") == expected
+
+    def test_reconciles_collection_path(
+        self, report, e2e_db, work_engine, make_statistics_vault
+    ):
+        vault = make_statistics_vault()
+        _project(work_engine)
+        assert (vault.visible.id, vault.visible.path) in report.rows(
+            "collection", "id, path"
+        )
+        vault.visible.parent_id = vault.restricted.id
+        vault.visible.path = f"{vault.restricted.path}/{vault.visible.slug}"
+        e2e_db.commit()
+        _project(work_engine)
+        assert (vault.visible.id, vault.visible.path) in report.rows(
+            "collection", "id, path"
+        )
+        assert report.rows("model", "id, collection_id") == [
+            (vault.model.id, vault.visible.id)
+        ]
 
     def test_preserves_frozen_costs(
         self, report, e2e_db, work_engine, make_statistics_vault
