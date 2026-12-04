@@ -1721,35 +1721,39 @@ test.describe("settings", () => {
   });
 });
 
-test("confirms a shorter telemetry retention period before persisting it", async ({ page }) => {
-  const endpoint = "/api/v1/analytics/telemetry/retention";
-  const original = await (await page.request.get(endpoint)).json();
-  try {
-    await page.goto("/settings?section=maintenance");
-    await collapseNavigationSidebar(page);
+test.describe("Printer telemetry retention", () => {
+  test("confirms a shorter telemetry retention period before persisting it", async ({ page }) => {
+    const endpoint = "/api/v1/analytics/telemetry/retention";
+    const original = await (await page.request.get(endpoint)).json();
+    try {
+      await page.goto("/settings?section=maintenance");
+      await collapseNavigationSidebar(page);
 
-    const card = page.getByRole("group", { name: "Printer telemetry retention" });
-    const selection = card.getByRole("combobox", { name: /Keep readings for/ });
-    await selection.selectOption("days");
-    await card.getByRole("spinbutton", { name: "days" }).fill("30");
-    await card.getByRole("button", { name: "Save", exact: true }).click();
+      const card = page.getByRole("group", { name: "Printer telemetry retention" });
+      const selection = card.getByRole("combobox", { name: /Keep readings for/ });
+      await selection.selectOption("days");
+      await card.getByRole("spinbutton", { name: "days" }).fill("30");
+      await card.getByRole("button", { name: "Save", exact: true }).click();
 
-    const dialog = page.getByRole("dialog", { name: "Shorten telemetry retention?" });
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-    expect((await (await page.request.get(endpoint)).json()).selection).toEqual(original.selection);
+      const dialog = page.getByRole("dialog", { name: "Shorten telemetry retention?" });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      expect((await (await page.request.get(endpoint)).json()).selection).toEqual(
+        original.selection,
+      );
 
-    await card.getByRole("button", { name: "Save", exact: true }).click();
-    await dialog.getByRole("button", { name: "Shorten retention", exact: true }).click();
-    await expect(card.getByRole("status")).toContainText("30 days");
-    await page.reload();
-    await expect(card.getByRole("status")).toContainText("30 days");
-    await expect(selection).toHaveValue("days");
-  } finally {
-    const current = await (await page.request.get(endpoint)).json();
-    const restored = await page.request.put(endpoint, {
-      data: { selection: original.selection, expected: current, confirm_reduction: true },
-    });
-    expect(restored.ok()).toBe(true);
-  }
+      await card.getByRole("button", { name: "Save", exact: true }).click();
+      await dialog.getByRole("button", { name: "Shorten retention", exact: true }).click();
+      await expect(card.getByRole("status")).toContainText("30 days");
+      await page.reload();
+      await expect(card.getByRole("status")).toContainText("30 days");
+      await expect(selection).toHaveValue("days");
+    } finally {
+      const current = await (await page.request.get(endpoint)).json();
+      const restored = await page.request.put(endpoint, {
+        data: { selection: original.selection, expected: current, confirm_reduction: true },
+      });
+      expect(restored.ok()).toBe(true);
+    }
+  });
 });
