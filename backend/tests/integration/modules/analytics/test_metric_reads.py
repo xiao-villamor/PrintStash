@@ -180,15 +180,16 @@ class TestPrinterUtilization:
             db_session,
             [
                 TelemetrySample(
-                    printer.id,
-                    _MAR_29,
-                    TelemetryPrinterState.PRINTING,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
+                    printer_id=printer.id,
+                    sampled_at=_MAR_29,
+                    state=TelemetryPrinterState.PRINTING,
+                    print_job_id=None,
+                    nozzle_c=None,
+                    bed_c=None,
+                    chamber_c=None,
+                    progress=None,
+                    fan=None,
+                    speed=None,
                 )
             ],
         )
