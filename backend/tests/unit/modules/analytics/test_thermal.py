@@ -8,7 +8,7 @@ _START = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 class TestPrintThermalSummary:
-    def test_summarizes_measurements_and_missing_intervals(self):
+    def test_summarizes_a_partially_observed_print(self):
         end = _START + timedelta(seconds=10)
         result = summarize(
             7,

@@ -125,7 +125,7 @@ class TestDatabaseTransfer:
         assert source_proof == portable_proof
         snapshot.dispose()
 
-    def test_postgres_capture_rolls_back_and_coalesces_commits(self, databases):
+    def test_postgres_captures_only_committed_revisions(self, databases):
         from app.modules.analytics.outbox import pending_print_jobs
 
         source, target, _blob, _model_id, file_id = databases

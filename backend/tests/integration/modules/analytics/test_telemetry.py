@@ -35,7 +35,7 @@ class TestDuckDBTelemetry:
 
 
 class TestTemperatureSeries:
-    def test_preserves_peaks_and_missing_buckets(self, monkeypatch, tmp_path):
+    def test_preserves_temperature_series_fidelity(self, monkeypatch, tmp_path):
         from printstash_core.printers.models import PrinterSnapshot, TemperatureSnapshot
         from pydantic import SecretStr
 

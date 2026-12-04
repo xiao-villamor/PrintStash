@@ -17,7 +17,7 @@ from app.modules.analytics.outbox import pending_print_jobs
 
 
 class TestProjectPrintJobs:
-    def test_locks_external_access_and_extension_settings(self, tmp_path):
+    def test_locks_external_access_configuration(self, tmp_path):
         with connect(tmp_path / "analytics.duckdb") as stored:
             assert stored.execute(
                 "SELECT current_setting('enable_external_access'), "
