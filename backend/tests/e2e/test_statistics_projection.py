@@ -1,6 +1,6 @@
 """Committed Statistics facts through the shipped worker and embedded DuckDB."""
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
 import pytest
@@ -12,7 +12,12 @@ from app.db.models import AnalyticsProjectionState, JobKind, Metadata, PrinterPr
 from app.modules.analytics import duckdb_projection
 from app.modules.analytics.configuration import AnalyticsUnavailableReason
 from app.modules.analytics.metric_catalog import MetricKind
-from app.modules.analytics.metric_reads import MetricReport, Rate
+from app.modules.analytics.metric_reads import (
+    Measurement,
+    MetricFilters,
+    MetricReport,
+    Rate,
+)
 from app.modules.analytics.monthly_prints import monthly_printer_totals
 from app.modules.analytics.reads import MonthlyAnalyticsUnavailable, catalog_metric
 from app.modules.library.model_views import statistics
@@ -328,6 +333,116 @@ class TestStatisticsProjection:
             assert legacy.outcomes.cancelled == sum(
                 row[1] == "cancelled" for row in window
             )
+
+    @pytest.mark.parametrize(
+        ("period", "days"),
+        (("7d", 7), ("30d", 30), ("90d", 90), ("1y", 365), ("all", None)),
+    )
+    def test_catalog_matches_transactional_headline(
+        self,
+        report,
+        e2e_db,
+        work_engine,
+        make_statistics_vault,
+        monkeypatch,
+        period,
+        days,
+    ):
+        make_statistics_vault()
+        operator = build_user(e2e_db, superuser=True)
+        now = STATISTICS_NOW.replace(tzinfo=UTC)
+        monkeypatch.setattr(statistics, "utcnow", lambda: now)
+        _project(work_engine)
+        filters = MetricFilters(
+            start_at=now - timedelta(days=days) if days is not None else None
+        )
+        expected = statistics.print_statistics(e2e_db, period)
+
+        outcomes = catalog_metric(e2e_db, operator, MetricKind.PRINT_OUTCOMES, filters)
+        assert isinstance(outcomes, MetricReport)
+        assert {
+            name: sum(row.values[name].value for row in outcomes.rows)
+            for name in ("completed", "failed", "cancelled")
+        } == {
+            "completed": expected.total_prints,
+            "failed": expected.outcomes.failed,
+            "cancelled": expected.outcomes.cancelled,
+        }
+
+        for kind, field, target, factor, digits in (
+            (MetricKind.PRINT_COST, "total_cost", expected.total_cost, 1, 4),
+            (
+                MetricKind.PRINT_FILAMENT_KG,
+                "filament_kg",
+                expected.total_filament_g,
+                1000,
+                2,
+            ),
+            (
+                MetricKind.PRINT_HOURS,
+                "print_hours",
+                expected.total_print_time_s,
+                3600,
+                0,
+            ),
+        ):
+            result = catalog_metric(e2e_db, operator, kind, filters)
+            assert isinstance(result, MetricReport)
+            [row] = result.rows
+            measure = row.values[field]
+            assert isinstance(measure, Measurement)
+            actual = (
+                round(measure.value * factor, digits)
+                if measure.value is not None
+                else None
+            )
+            assert actual == target
+            if kind is MetricKind.PRINT_COST:
+                assert measure.n == expected.data_coverage.known_cost
+
+    def test_catalog_uses_current_collection_scope_while_projection_is_pending(
+        self, report, e2e_db, work_engine, make_statistics_vault
+    ):
+        vault = make_statistics_vault()
+        _project(work_engine)
+
+        def observed_cost():
+            result = catalog_metric(e2e_db, vault.viewer, MetricKind.PRINT_COST)
+            assert isinstance(result, MetricReport)
+            [row] = result.rows
+            return row.values["total_cost"], result.projection.pending_fact_changes
+
+        assert observed_cost() == (Measurement(0, 1), False)
+        vault.model.collection_id = vault.restricted.id
+        e2e_db.commit()
+        assert observed_cost() == (Measurement(None, 0), True)
+
+        vault.model.collection_id = vault.visible.id
+        e2e_db.commit()
+        assert observed_cost() == (Measurement(0, 1), True)
+
+        _project(work_engine)
+        e2e_db.delete(vault.grant)
+        e2e_db.commit()
+        assert observed_cost() == (Measurement(None, 0), False)
+
+    def test_model_trash_exposes_the_current_statistics_scope_difference(
+        self, report, e2e_db, work_engine, make_statistics_vault, monkeypatch
+    ):
+        vault = make_statistics_vault()
+        operator = build_user(e2e_db, superuser=True)
+        monkeypatch.setattr(statistics, "utcnow", lambda: STATISTICS_NOW)
+        _project(work_engine)
+
+        vault.model.deleted_at = STATISTICS_NOW
+        e2e_db.commit()
+        _project(work_engine)
+
+        legacy = statistics.print_statistics(e2e_db, "all")
+        projected = catalog_metric(e2e_db, operator, MetricKind.PRINT_OUTCOMES)
+        assert isinstance(projected, MetricReport)
+        assert legacy.total_prints == 2
+        assert sum(row.values["completed"].value for row in projected.rows) == 1
 
     def test_tombstones_dependent_library_rows(
         self, report, e2e_db, work_engine, make_statistics_vault
