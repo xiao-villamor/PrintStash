@@ -22,6 +22,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 - Reduce the work needed to generate CPU thumbnails by reusing WebP setup across workers and finding duplicate triangles faster.
 - Let large binary STL covers rendered by streaming share the worker memory budget with other thumbnails.
+- Reduce temporary geometry copies when computing normals for CPU thumbnails.
 - Reduce database work when listing Documents and profile usage, exporting assemblies and provenance, and preparing search index batches. Printer inventory sync now matches files in batches and commits a complete refresh together.
 
 ## 0.16.0

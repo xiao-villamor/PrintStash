@@ -363,13 +363,25 @@ def _prepare_normals(
         # Wide intermediates avoid overflow when normalizing cross products
         # from finite float32 positions with a large coordinate range.
         points = verts[faces].astype(np.float64)
-        edges = points[:, [1, 2, 0]] - points
+        # Write the rotated edges directly into their output buffer.
+        edges = np.empty_like(points)
+        np.subtract(points[:, 1], points[:, 0], out=edges[:, 0])
+        np.subtract(points[:, 2], points[:, 1], out=edges[:, 1])
+        np.subtract(points[:, 0], points[:, 2], out=edges[:, 2])
         normals = np.cross(edges[:, 0], -edges[:, 2])
         lengths = np.linalg.norm(normals, axis=1, keepdims=True)
         face_normals[start:end] = normals / np.where(lengths == 0, 1, lengths)
         edge_lengths = np.linalg.norm(edges, axis=2, keepdims=True)
         edges /= np.where(edge_lengths == 0, 1, edge_lengths)
-        cosines = -np.sum(edges * edges[:, [2, 0, 1]], axis=2)
+        cosines = np.empty((len(edges), 3), dtype=edges.dtype)
+        for corner, previous in enumerate((2, 0, 1)):
+            edge, adjacent = edges[:, corner], edges[:, previous]
+            # Keep the component sum in the same order as the reduction.
+            cosines[:, corner] = -(
+                edge[:, 0] * adjacent[:, 0]
+                + edge[:, 1] * adjacent[:, 1]
+                + edge[:, 2] * adjacent[:, 2]
+            )
         corner_angles[start:end] = np.arccos(np.clip(cosines, -1, 1))
         corner_positions[start:end] = pos_id[faces]
         start = end
