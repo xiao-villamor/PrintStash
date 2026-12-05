@@ -1,0 +1,16 @@
+[package]
+name = "printstash-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+python = ["dep:pyo3"]
+
+[dependencies]
+pyo3 = { version = "=0.30.1", features = ["extension-module"], optional = true }
+tempfile = "=3.27.0"
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
