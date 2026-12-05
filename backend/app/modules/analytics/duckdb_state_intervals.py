@@ -5,6 +5,10 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from app.core.time import ensure_utc
+from app.modules.analytics.duckdb_state_rollups import (
+    STATE_ROLLUP_TABLE,
+    has_state_rollups,
+)
 from app.modules.analytics.telemetry import SAMPLE_SECONDS, TelemetryPrinterState
 
 if TYPE_CHECKING:
@@ -52,27 +56,35 @@ class PrinterUtilization:
     unknown_us: int
 
 
-# Restrict the ledger scan to the requested printers and time before sorting.
-# Include one cadence before the lower bound to clip a preceding observation.
-_READINGS = """
-    SELECT t.printer_id, t.sampled_at, t.state FROM printer_telemetry t
+# Existing vaults keep serving the same intervals until their next telemetry
+# write builds the derived table. Include a possible preceding observation.
+_RAW_SPANS = """
+    SELECT t.printer_id, t.sampled_at AS starts_at,
+           least(t.sampled_at + $cadence::INTERVAL, lead(t.sampled_at) OVER w) AS ends_at,
+           t.state
+    FROM printer_telemetry t
     JOIN requested p USING (printer_id)
     WHERE sampled_at > $start_at::TIMESTAMP - $cadence::INTERVAL
       AND sampled_at < $end_at::TIMESTAMP
+    WINDOW w AS (PARTITION BY t.printer_id ORDER BY sampled_at)
 """
-_EMPTY_READINGS = """
-    SELECT printer_id, NULL::TIMESTAMP AS sampled_at, NULL::VARCHAR AS state
+_ROLLED_SPANS = f"""
+    SELECT printer_id, starts_at, ends_at, state
+    FROM {STATE_ROLLUP_TABLE} JOIN requested USING (printer_id)
+    WHERE bucket >= date_trunc('hour', $start_at::TIMESTAMP) AND bucket < $end_at::TIMESTAMP
+      AND starts_at < $end_at::TIMESTAMP AND ends_at > $start_at::TIMESTAMP
+"""
+_EMPTY_SPANS = """
+    SELECT printer_id, NULL::TIMESTAMP AS starts_at, NULL::TIMESTAMP AS ends_at, NULL::VARCHAR AS state
     FROM requested WHERE FALSE
 """
 _INTERVALS = """
     WITH requested AS (
         SELECT unnest($printer_ids::BIGINT[]) AS printer_id
-    ), readings AS ({readings}), clipped AS (
-        SELECT printer_id, greatest(sampled_at, $start_at::TIMESTAMP) AS starts_at,
-               least(sampled_at + $cadence::INTERVAL, $end_at::TIMESTAMP,
-                     lead(sampled_at) OVER w) AS ends_at, state
-        FROM readings
-        WINDOW w AS (PARTITION BY printer_id ORDER BY sampled_at)
+    ), observed AS ({observed}), clipped AS (
+        SELECT printer_id, greatest(starts_at, $start_at::TIMESTAMP) AS starts_at,
+               least(ends_at, $end_at::TIMESTAMP) AS ends_at, state
+        FROM observed
     ), samples AS (
         SELECT * FROM clipped WHERE ends_at > starts_at
     ), spans AS (
@@ -198,20 +210,24 @@ def _read_intervals(
 ) -> list[tuple]:
     if not printer_ids:
         return []
-    has_ledger = engine.execute(
+    bindings = {
+        "printer_ids": printer_ids,
+        "start_at": period.start_at.astimezone(UTC).replace(tzinfo=None),
+        "end_at": period.end_at.astimezone(UTC).replace(tzinfo=None),
+        **(bucket_bounds if bucket_bounds is not None else {}),
+    }
+    if has_state_rollups(engine):
+        observed = _ROLLED_SPANS
+    elif engine.execute(
         "SELECT 1 FROM information_schema.tables "
         "WHERE table_schema = 'main' AND table_name = 'printer_telemetry'"
-    ).fetchone()
+    ).fetchone():
+        observed = _RAW_SPANS
+        bindings["cadence"] = timedelta(seconds=SAMPLE_SECONDS)
+    else:
+        observed = _EMPTY_SPANS
     return engine.execute(
-        _INTERVALS.format(readings=_READINGS if has_ledger else _EMPTY_READINGS)
-        + select,
-        {
-            "printer_ids": printer_ids,
-            "start_at": period.start_at.astimezone(UTC).replace(tzinfo=None),
-            "end_at": period.end_at.astimezone(UTC).replace(tzinfo=None),
-            "cadence": timedelta(seconds=SAMPLE_SECONDS),
-            **(bucket_bounds if bucket_bounds is not None else {}),
-        },
+        _INTERVALS.format(observed=observed) + select, bindings
     ).fetchall()
 
 

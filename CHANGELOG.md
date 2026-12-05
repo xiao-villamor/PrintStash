@@ -25,6 +25,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Performance
 
+- Speed up long printer telemetry ranges and fleet state history by reusing derived state intervals and complete measurement rollups.
 - Reduce the work needed to generate CPU thumbnails by reusing WebP setup across workers and finding duplicate triangles faster.
 - Let large binary STL covers rendered by streaming share the worker memory budget with other thumbnails.
 - Reduce temporary geometry copies when computing normals for CPU thumbnails.

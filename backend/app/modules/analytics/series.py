@@ -281,22 +281,30 @@ def _read_buckets(
     names: tuple[SeriesName, ...],
 ) -> dict[int, tuple]:
     # Only complete persisted buckets can join a requested bucket. Read raw
-    # samples at the clipped edges so out-of-range values cannot leak in.
+    # samples only where even a complete minute cannot fit.
     raw: list[tuple[int, datetime, datetime]] = []
-    rolled: list[tuple[int, datetime, datetime]] = []
+    rolled: dict[Resolution, list[tuple[int, datetime, datetime]]] = {
+        level: [] for level in reversed(Resolution)
+    }
     for index, bucket in enumerate(buckets):
-        start, end = bucket.starts_at, bucket.ends_at
+        remaining = [(bucket.starts_at, bucket.ends_at)]
         if tier is not None:
-            first, last = tier.floor(start), tier.floor(end)
-            if first < start:
-                first += timedelta(seconds=tier)
-            if first < last:
-                rolled.append((index, first, last))
-                if start < first:
-                    raw.append((index, start, first))
-                start = last
-        if start < end:
-            raw.append((index, start, end))
+            for level, windows in rolled.items():
+                edges = []
+                for start, end in remaining:
+                    first, last = level.floor(start), level.floor(end)
+                    if first < start:
+                        first += timedelta(seconds=level)
+                    if first >= last:
+                        edges.append((start, end))
+                        continue
+                    windows.append((index, first, last))
+                    if start < first:
+                        edges.append((start, first))
+                    if last < end:
+                        edges.append((last, end))
+                remaining = edges
+        raw.extend((index, start, end) for start, end in remaining)
 
     columns = [name.column for name in names]
     queries = []
@@ -313,15 +321,13 @@ def _read_buckets(
             f"{column}::DOUBLE, ({column} IS NOT NULL)::BIGINT, {column}, {column}, {column}"
             for column in raw_columns
         )
-        queries.append(
-            _source(
-                "printer_telemetry", "sampled_at", "1", fields, "AND state != 'offline'"
-            )
-        )
+        queries.append(_source(None, fields))
         bindings.extend(_bindings(raw, printer_id))
-    if rolled and tier is not None:
+    for level, windows in rolled.items():
+        if not windows:
+            continue
         has_targets = not needs_targets or has_telemetry_target(
-            engine, tier.name_sql, "nozzle_target_c_last"
+            engine, level.name_sql, "nozzle_target_c_last"
         )
         fields = ", ".join(
             ("0::BIGINT" if field == "count" else "NULL::DOUBLE")
@@ -330,8 +336,8 @@ def _read_buckets(
             for column in columns
             for field in ("sum", "count", "min", "max", "last")
         )
-        queries.append(_source(tier.name_sql, "bucket", "samples", fields, ""))
-        bindings.extend(_bindings(rolled, printer_id))
+        queries.append(_source(level, fields))
+        bindings.extend(_bindings(windows, printer_id))
 
     aliases = ", ".join(
         f"{column}_{field}"
@@ -356,14 +362,27 @@ def _read_buckets(
     }
 
 
-def _source(table: str, at: str, count: str, fields: str, extra: str) -> str:
+def _source(level: Resolution | None, fields: str) -> str:
+    windows = """
+        SELECT unnest(?::INTEGER[]) AS b, unnest(?::TIMESTAMP[]) AS lo,
+               unnest(?::TIMESTAMP[]) AS hi
+    """
+    if level is None:
+        return f"""
+            SELECT windows.b, source.sampled_at, 1, {fields}
+            FROM printer_telemetry AS source JOIN ({windows}) AS windows
+              ON source.sampled_at >= windows.lo AND source.sampled_at < windows.hi
+            WHERE printer_id = ? AND source.sampled_at >= ? AND source.sampled_at < ? AND state != 'offline'
+        """
+    # Expand only the requested rollup keys so the join uses equality even for
+    # disjoint minute windows around civil time boundaries.
     return f"""
-        SELECT windows.b, source.{at}, {count}, {fields}
-        FROM {table} AS source
-        JOIN (SELECT unnest(?::INTEGER[]) AS b, unnest(?::TIMESTAMP[]) AS lo,
-                     unnest(?::TIMESTAMP[]) AS hi) AS windows
-          ON source.{at} >= windows.lo AND source.{at} < windows.hi
-        WHERE printer_id = ? AND source.{at} >= ? AND source.{at} < ? {extra}
+        SELECT windows.b, source.bucket, samples, {fields}
+        FROM {level.name_sql} AS source JOIN (
+            SELECT b, unnest(range(lo, hi, INTERVAL {int(level)} SECOND)) AS bucket
+            FROM ({windows})
+        ) AS windows ON source.bucket = windows.bucket
+        WHERE printer_id = ? AND source.bucket >= ? AND source.bucket < ?
     """
 
 

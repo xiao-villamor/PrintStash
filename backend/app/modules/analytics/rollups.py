@@ -4,6 +4,10 @@ from collections.abc import Sequence
 from datetime import datetime
 from enum import IntEnum
 
+from app.modules.analytics.duckdb_state_rollups import (
+    rebuild_state_rollups,
+    refresh_state_rollups,
+)
 from app.modules.analytics.duckdb_telemetry import has_telemetry_target
 from app.modules.analytics.layout import TELEMETRY_TARGET_COLUMNS
 
@@ -64,6 +68,7 @@ def rebuild_duck_rollups(engine) -> None:
         engine.execute(
             f"ALTER TABLE {level.name_sql} ADD PRIMARY KEY (printer_id, bucket)"
         )
+    rebuild_state_rollups(engine)
 
 
 def refresh_duck_rollups(
@@ -107,3 +112,4 @@ def refresh_duck_rollups(
             """,
             bindings,
         )
+    refresh_state_rollups(engine, sampled, cutoff)

@@ -49,6 +49,12 @@ class TestBackupRestore:
         from pydantic import SecretStr
 
         from app.modules.analytics.duckdb_projection import connect
+        from app.modules.analytics.duckdb_state_intervals import (
+            PrinterStateInterval,
+            StateIntervalRange,
+            read_fleet_state_intervals,
+        )
+        from app.modules.analytics.telemetry import TelemetryPrinterState as State
         from app.modules.analytics.telemetry import append_duckdb, from_snapshot
 
         headers = await _setup_and_login(api, tmp_path)
@@ -73,6 +79,15 @@ class TestBackupRestore:
             assert analytics.sql(
                 "SELECT printer_id FROM printer_telemetry"
             ).fetchall() == [(1,)]
+            next_slot = at + timedelta(seconds=5)
+            end = next_slot + timedelta(seconds=5)
+            assert read_fleet_state_intervals(
+                analytics, (1, 2), StateIntervalRange(at, end)
+            ) == [
+                PrinterStateInterval(1, at, next_slot, State.OFFLINE),
+                PrinterStateInterval(1, next_slot, end, None),
+                PrinterStateInterval(2, at, end, None),
+            ]
 
     @pytest.mark.asyncio
     async def test_manual_backup_exposes_worker_phases_through_the_jobs_api(

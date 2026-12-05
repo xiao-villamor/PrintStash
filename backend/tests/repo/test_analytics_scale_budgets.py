@@ -1,4 +1,4 @@
-"""Measure the production monthly and temperature readers at the analytics scale."""
+"""Measure production analytics readers at the supported load."""
 
 import os
 from collections.abc import Callable
@@ -20,6 +20,12 @@ from app.modules.analytics.outcomes import (
     duck_combination_outcomes,
 )
 from app.modules.analytics.rollups import rebuild_duck_rollups
+from app.modules.analytics.series import (
+    GaugeSeries,
+    SeriesName,
+    TelemetrySeries,
+    read_series,
+)
 from app.modules.analytics.telemetry_series import (
     TemperatureSeries,
     read_temperature_series,
@@ -59,6 +65,23 @@ def _assert_series() -> TemperatureSeries:
         == 220
     )
     return result
+
+
+def _assert_columnar_series(timezone: str) -> None:
+    end = _START + timedelta(days=_DAYS)
+    result = read_series(
+        1, (SeriesName.NOZZLE, SeriesName.FAN), _START, end, timezone, None
+    )
+    assert isinstance(result, TelemetrySeries)
+    assert len(result.t) <= 720
+    assert sum(point.received for point in result.coverage) == _SAMPLES_PER_PRINTER
+    nozzle = result.series[SeriesName.NOZZLE]
+    assert isinstance(nozzle, GaugeSeries)
+    assert max(value for value in nozzle.max if value is not None) == 220
+    assert len(result.state) == _DAYS * 24
+    assert result.state[0].starts_at == _START
+    assert result.state[-1].ends_at == end
+    assert not result.gaps
 
 
 class TestDuckDBAnalyticsAtScale:
@@ -120,8 +143,10 @@ class TestDuckDBAnalyticsAtScale:
         print(f"DuckDB drilldown p95 ({_PRINTS} jobs): {elapsed:.3f}s")
         assert elapsed < 0.2
 
-    def test_reads_temperature_series_within_budget(self, analytics):
-        with duckdb_projection.connect(analytics) as engine:
+    @pytest.fixture(scope="class")
+    def telemetry_at_scale(self, tmp_path_factory):
+        path = tmp_path_factory.mktemp("analytics-scale") / "analytics.duckdb"
+        with duckdb_projection.connect(path) as engine:
             ensure_duckdb_ledger(engine)
             # Seed by month in the production sort order. The generator bypasses
             # dedupe bookkeeping to measure the reader independently of ingestion.
@@ -142,7 +167,9 @@ class TestDuckDBAnalyticsAtScale:
                 engine.execute(
                     f"""
                     CREATE TABLE {table} AS
-                    SELECT p AS printer_id, sample AS sampled_at, 'idle' AS state, NULL::BIGINT AS print_job_id,
+                    SELECT p AS printer_id, sample AS sampled_at,
+                           CASE WHEN date_part('hour', sample) % 2 = 0 THEN 'printing' ELSE 'idle' END AS state,
+                           NULL::BIGINT AS print_job_id,
                            200.0 + 20 * (date_part('minute', sample) % 2) AS nozzle_c,
                            50.0 AS bed_c, NULL::DOUBLE AS chamber_c, NULL::DOUBLE AS progress,
                            0.0 AS fan, NULL::DOUBLE AS speed, {targets}
@@ -158,9 +185,26 @@ class TestDuckDBAnalyticsAtScale:
                 + " UNION ALL ".join(clauses)
             )
             rebuild_duck_rollups(engine)
+        return path
 
+    @pytest.fixture
+    def telemetry(self, telemetry_at_scale, monkeypatch):
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        monkeypatch.setitem(_overlay, "data_root", telemetry_at_scale.parent)
+
+    def test_reads_temperature_series_within_budget(self, telemetry):
         elapsed = _p95(_assert_series)
         print(
             f"DuckDB series p95 ({_SAMPLES_PER_PRINTER * _PRINTERS} readings): {elapsed:.3f}s"
+        )
+        assert elapsed < _BUDGET
+
+    @pytest.mark.parametrize("timezone", ["UTC", "Asia/Kathmandu"])
+    def test_reads_columnar_series_within_budget(self, telemetry, timezone):
+        elapsed = _p95(lambda: _assert_columnar_series(timezone))
+        print(
+            f"DuckDB columnar series p95 ({_SAMPLES_PER_PRINTER * _PRINTERS} readings, {timezone}): {elapsed:.3f}s"
         )
         assert elapsed < _BUDGET

@@ -115,9 +115,12 @@ The nullable state is `printing`, `idle`, `paused`, or `offline`. A null state
 represents coverage missing from the ledger.
 
 A sample covers at most its five-second capture slot. A newer sample can
-end the slot early. The reader clips intervals to the requested range and
-returns a gap for uncovered time, including before the earliest retained
-sample and after the last covered slot.
+end the slot early. DuckDB keeps rebuildable hourly fragments from the
+ledger and joins adjacent fragments of the same state when reading. The
+reader clips intervals to the requested range and returns a gap for uncovered
+time, including before the earliest retained sample and after the last slot.
+After an upgrade, historical intervals are available immediately. The next
+telemetry collection or backup restore builds the hourly fragments.
 
 Idle and paused time count as available. Overlapping maintenance windows
 are merged before measuring their intersection with observed online time.
@@ -198,9 +201,10 @@ returns HTTP 422. Counts include clipped buckets at both ends.
 Steps through one hour align in UTC. The six-hour and daily steps align to
 civil time in `tz`, which defaults to `UTC`. A six-hour bucket can be five
 or seven hours long at a daylight-saving transition. Boundaries in zones
-such as Asia/Kolkata and Asia/Kathmandu use minute rollups. A response
-reports the selected input `tier`; clipped portions that cut through
-persisted rollups use raw samples.
+such as Asia/Kolkata and Asia/Kathmandu need minute rollups at their edges.
+A response reports the selected input `tier` for the bucket boundaries.
+The reader combines complete hourly and minute rollups where they fit and
+uses raw samples for portions smaller than a minute.
 
 The UTC start of each bucket appears in `t`. Samples are counted within
 the half-open request range. Coverage gives the received online samples and
