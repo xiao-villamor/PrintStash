@@ -4573,6 +4573,146 @@
         "title": "CapturedSettingsRead",
         "type": "object"
       },
+      "CatalogInsight": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InsightAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cohort": {
+            "$ref": "#/components/schemas/InsightRate"
+          },
+          "helpful": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Helpful"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/InsightKind"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "maintenance_window_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maintenance Window Id"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/MetricKind"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "observed_from": {
+            "format": "date-time",
+            "title": "Observed From",
+            "type": "string"
+          },
+          "observed_through": {
+            "format": "date-time",
+            "title": "Observed Through",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "printer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Name"
+          },
+          "q_value": {
+            "title": "Q Value",
+            "type": "number"
+          },
+          "reference": {
+            "$ref": "#/components/schemas/InsightRate"
+          }
+        },
+        "required": [
+          "id",
+          "printer_id",
+          "printer_name",
+          "model_id",
+          "model_name",
+          "opened_at",
+          "observed_through",
+          "helpful",
+          "kind",
+          "label",
+          "maintenance_window_id",
+          "observed_from",
+          "cohort",
+          "reference",
+          "q_value",
+          "metric",
+          "action"
+        ],
+        "title": "CatalogInsight",
+        "type": "object"
+      },
       "ChannelCreate": {
         "additionalProperties": false,
         "properties": {
@@ -5832,6 +5972,60 @@
         "title": "ConfirmBedMeasurement",
         "type": "object"
       },
+      "ConfirmDurationCorrection": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "observed_through": {
+            "format": "date-time",
+            "title": "Observed Through",
+            "type": "string"
+          }
+        },
+        "required": [
+          "observed_through",
+          "confirmed"
+        ],
+        "title": "ConfirmDurationCorrection",
+        "type": "object"
+      },
+      "ConfirmMaintenance": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "observed_through": {
+            "format": "date-time",
+            "title": "Observed Through",
+            "type": "string"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "observed_through",
+          "confirmed",
+          "starts_at",
+          "ends_at"
+        ],
+        "title": "ConfirmMaintenance",
+        "type": "object"
+      },
       "ConsoleCommand": {
         "additionalProperties": false,
         "properties": {
@@ -6317,6 +6511,27 @@
         "title": "DeviceInfo",
         "type": "object"
       },
+      "DismissInsight": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "dismiss",
+            "title": "Action",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "opened_at",
+          "action"
+        ],
+        "title": "DismissInsight",
+        "type": "object"
+      },
       "DocumentCreate": {
         "additionalProperties": false,
         "description": "Create a markdown document. Binary docs come in via the upload endpoint.",
@@ -6668,6 +6883,144 @@
           "job_id"
         ],
         "title": "DownloadRead",
+        "type": "object"
+      },
+      "DurationCorrectionReceipt": {
+        "properties": {
+          "factor": {
+            "title": "Factor",
+            "type": "number"
+          },
+          "finding_id": {
+            "title": "Finding Id",
+            "type": "integer"
+          },
+          "observed_through": {
+            "format": "date-time",
+            "title": "Observed Through",
+            "type": "string"
+          }
+        },
+        "required": [
+          "finding_id",
+          "observed_through",
+          "factor"
+        ],
+        "title": "DurationCorrectionReceipt",
+        "type": "object"
+      },
+      "DurationInsight": {
+        "properties": {
+          "applied_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied Factor"
+          },
+          "cohort": {
+            "$ref": "#/components/schemas/InsightRate"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/InsightDirection"
+          },
+          "duration_factor": {
+            "title": "Duration Factor",
+            "type": "number"
+          },
+          "filament_profile_id": {
+            "title": "Filament Profile Id",
+            "type": "integer"
+          },
+          "filament_profile_name": {
+            "title": "Filament Profile Name",
+            "type": "string"
+          },
+          "helpful": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Helpful"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "observed_from": {
+            "format": "date-time",
+            "title": "Observed From",
+            "type": "string"
+          },
+          "observed_through": {
+            "format": "date-time",
+            "title": "Observed Through",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "printer_id": {
+            "title": "Printer Id",
+            "type": "integer"
+          },
+          "printer_name": {
+            "title": "Printer Name",
+            "type": "string"
+          },
+          "q_value": {
+            "title": "Q Value",
+            "type": "number"
+          },
+          "reference": {
+            "$ref": "#/components/schemas/InsightRate"
+          },
+          "slicer_name": {
+            "title": "Slicer Name",
+            "type": "string"
+          },
+          "spool_filament_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Filament Id"
+          }
+        },
+        "required": [
+          "id",
+          "printer_id",
+          "filament_profile_id",
+          "slicer_name",
+          "direction",
+          "observed_from",
+          "observed_through",
+          "duration_factor",
+          "q_value",
+          "cohort",
+          "reference",
+          "printer_name",
+          "filament_profile_name",
+          "spool_filament_id",
+          "opened_at",
+          "helpful",
+          "applied_factor"
+        ],
+        "title": "DurationInsight",
         "type": "object"
       },
       "EditingBase": {
@@ -9011,6 +9364,32 @@
         "title": "HomeAxes",
         "type": "object"
       },
+      "IdlePrinterEvidence": {
+        "properties": {
+          "kind": {
+            "const": "fleet_imbalance",
+            "default": "fleet_imbalance",
+            "title": "Kind",
+            "type": "string"
+          },
+          "observed_idle_seconds": {
+            "minimum": 30.0,
+            "title": "Observed Idle Seconds",
+            "type": "integer"
+          },
+          "queued": {
+            "exclusiveMinimum": 0.0,
+            "title": "Queued",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued",
+          "observed_idle_seconds"
+        ],
+        "title": "IdlePrinterEvidence",
+        "type": "object"
+      },
       "ImageCover": {
         "additionalProperties": false,
         "properties": {
@@ -9771,6 +10150,182 @@
         "title": "Inherit",
         "type": "object"
       },
+      "InsightAction": {
+        "enum": [
+          "open_printer",
+          "open_model",
+          "create_maintenance",
+          "apply_duration",
+          "open_routing",
+          "open_spool",
+          "open_history"
+        ],
+        "title": "InsightAction",
+        "type": "string"
+      },
+      "InsightDirection": {
+        "enum": [
+          "slower",
+          "faster"
+        ],
+        "title": "InsightDirection",
+        "type": "string"
+      },
+      "InsightKind": {
+        "enum": [
+          "duration_drift",
+          "segment_failure",
+          "temperature_failure",
+          "thermal_instability",
+          "filament_drift",
+          "maintenance_drift",
+          "printer_degradation",
+          "model_failure",
+          "filament_waste",
+          "cost_drift",
+          "fleet_imbalance",
+          "spool_shortage",
+          "queue_risk"
+        ],
+        "title": "InsightKind",
+        "type": "string"
+      },
+      "InsightOptIn": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "InsightOptIn",
+        "type": "object"
+      },
+      "InsightRate": {
+        "properties": {
+          "ci95": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Ci95",
+            "type": "array"
+          },
+          "denominator": {
+            "title": "Denominator",
+            "type": "integer"
+          },
+          "numerator": {
+            "title": "Numerator",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "numerator",
+          "denominator",
+          "value",
+          "ci95"
+        ],
+        "title": "InsightRate",
+        "type": "object"
+      },
+      "InsightSeriesReport": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "coverage": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Coverage",
+            "type": "array"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "insight_id": {
+            "title": "Insight Id",
+            "type": "integer"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/MetricKind"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/MetricRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "step": {
+            "$ref": "#/components/schemas/CalendarGrain"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          },
+          "tz": {
+            "title": "Tz",
+            "type": "string"
+          },
+          "week_start": {
+            "$ref": "#/components/schemas/WeekStart"
+          }
+        },
+        "required": [
+          "metric",
+          "step",
+          "tz",
+          "week_start",
+          "from",
+          "to",
+          "as_of",
+          "coverage",
+          "rows",
+          "insight_id"
+        ],
+        "title": "InsightSeriesReport",
+        "type": "object"
+      },
       "InventoryBucket": {
         "properties": {
           "category": {
@@ -9950,6 +10505,7 @@
           "analytics.project",
           "analytics.telemetry",
           "analytics.telemetry_summary",
+          "analytics.insights",
           "backups.automatic",
           "backups.create",
           "backups.retry_destination",
@@ -12693,9 +13249,9 @@
           "from",
           "to",
           "as_of",
-          "projection",
           "coverage",
-          "rows"
+          "rows",
+          "projection"
         ],
         "title": "MetricSeriesReport",
         "type": "object"
@@ -16170,6 +16726,116 @@
           "reason"
         ],
         "title": "OperationResult",
+        "type": "object"
+      },
+      "OperationalEvidence": {
+        "discriminator": {
+          "mapping": {
+            "fleet_imbalance": "#/components/schemas/IdlePrinterEvidence",
+            "spool_shortage": "#/components/schemas/SpoolShortageEvidence"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/IdlePrinterEvidence"
+          },
+          {
+            "$ref": "#/components/schemas/SpoolShortageEvidence"
+          }
+        ]
+      },
+      "OperationalInsight": {
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/InsightAction"
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/OperationalEvidence"
+          },
+          "helpful": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Helpful"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "observed_through": {
+            "format": "date-time",
+            "title": "Observed Through",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "printer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Name"
+          }
+        },
+        "required": [
+          "id",
+          "printer_id",
+          "printer_name",
+          "model_id",
+          "model_name",
+          "opened_at",
+          "observed_through",
+          "helpful",
+          "evidence",
+          "action"
+        ],
+        "title": "OperationalInsight",
         "type": "object"
       },
       "OperatorDecision": {
@@ -22156,6 +22822,59 @@
         "title": "PublishedPreviewRead",
         "type": "object"
       },
+      "QueueAdvice": {
+        "properties": {
+          "estimate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueueEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "risk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueueRisk"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "risk",
+          "estimate"
+        ],
+        "title": "QueueAdvice",
+        "type": "object"
+      },
+      "QueueEstimate": {
+        "properties": {
+          "corrected_seconds": {
+            "title": "Corrected Seconds",
+            "type": "integer"
+          },
+          "factor": {
+            "title": "Factor",
+            "type": "number"
+          },
+          "slicer_seconds": {
+            "title": "Slicer Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slicer_seconds",
+          "corrected_seconds",
+          "factor"
+        ],
+        "title": "QueueEstimate",
+        "type": "object"
+      },
       "QueueJobCreate": {
         "additionalProperties": false,
         "properties": {
@@ -22338,6 +23057,24 @@
         "title": "QueueJobUpdate",
         "type": "object"
       },
+      "QueueRisk": {
+        "properties": {
+          "completed": {
+            "title": "Completed",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "failed",
+          "completed"
+        ],
+        "title": "QueueRisk",
+        "type": "object"
+      },
       "Rate": {
         "description": "Return components in domain units, with no quotient for zero denominator.",
         "properties": {
@@ -22374,6 +23111,32 @@
           "n"
         ],
         "title": "Rate",
+        "type": "object"
+      },
+      "RateInsight": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "rate",
+            "title": "Action",
+            "type": "string"
+          },
+          "helpful": {
+            "title": "Helpful",
+            "type": "boolean"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "opened_at",
+          "action",
+          "helpful"
+        ],
+        "title": "RateInsight",
         "type": "object"
       },
       "Reason": {
@@ -24983,6 +25746,34 @@
         "title": "SlicerProfileRead",
         "type": "object"
       },
+      "SnoozeInsight": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "snooze",
+            "title": "Action",
+            "type": "string"
+          },
+          "days": {
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Days",
+            "type": "integer"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "opened_at",
+          "action",
+          "days"
+        ],
+        "title": "SnoozeInsight",
+        "type": "object"
+      },
       "SourceImageRead": {
         "properties": {
           "id": {
@@ -25148,6 +25939,44 @@
           "id"
         ],
         "title": "SpoolRead",
+        "type": "object"
+      },
+      "SpoolShortageEvidence": {
+        "properties": {
+          "kind": {
+            "const": "spool_shortage",
+            "default": "spool_shortage",
+            "title": "Kind",
+            "type": "string"
+          },
+          "queued": {
+            "exclusiveMinimum": 0.0,
+            "title": "Queued",
+            "type": "integer"
+          },
+          "remaining_grams": {
+            "minimum": 0.0,
+            "title": "Remaining Grams",
+            "type": "number"
+          },
+          "required_grams": {
+            "exclusiveMinimum": 0.0,
+            "title": "Required Grams",
+            "type": "number"
+          },
+          "spool_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Spool Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "spool_id",
+          "queued",
+          "required_grams",
+          "remaining_grams"
+        ],
+        "title": "SpoolShortageEvidence",
         "type": "object"
       },
       "SpoolmanStatus": {
@@ -29898,6 +30727,481 @@
         ]
       }
     },
+    "/api/v1/analytics/insight-subscriptions/{channel_id}": {
+      "get": {
+        "operationId": "insight_subscriptions_api_v1_analytics_insight_subscriptions__channel_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InsightKind"
+                  },
+                  "title": "Response Insight Subscriptions Api V1 Analytics Insight Subscriptions  Channel Id  Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Insight Subscriptions",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/insight-subscriptions/{channel_id}/{kind}": {
+      "put": {
+        "operationId": "update_insight_subscription_api_v1_analytics_insight_subscriptions__channel_id___kind__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/InsightKind"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InsightOptIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Update Insight Subscription",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/insights": {
+      "get": {
+        "operationId": "catalog_insights_api_v1_analytics_insights_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CatalogInsight"
+                      },
+                      {
+                        "$ref": "#/components/schemas/OperationalInsight"
+                      }
+                    ]
+                  },
+                  "title": "Response Catalog Insights Api V1 Analytics Insights Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read active statistical insights visible to the caller",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/insights/duration": {
+      "get": {
+        "operationId": "duration_insights_api_v1_analytics_insights_duration_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filament_profile_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Filament Profile Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DurationInsight"
+                  },
+                  "title": "Response Duration Insights Api V1 Analytics Insights Duration Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read active printer duration insights",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/insights/duration/{finding_id}/correction": {
+      "put": {
+        "operationId": "apply_duration_correction_api_v1_analytics_insights_duration__finding_id__correction_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "title": "Finding Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmDurationCorrection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DurationCorrectionReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Apply Duration Correction",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/insights/{finding_id}/feedback": {
+      "put": {
+        "operationId": "set_insight_feedback_api_v1_analytics_insights__finding_id__feedback_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "title": "Finding Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "dismiss": "#/components/schemas/DismissInsight",
+                    "rate": "#/components/schemas/RateInsight",
+                    "snooze": "#/components/schemas/SnoozeInsight"
+                  },
+                  "propertyName": "action"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DismissInsight"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SnoozeInsight"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RateInsight"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Set Insight Feedback",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/insights/{finding_id}/maintenance": {
+      "put": {
+        "operationId": "schedule_insight_maintenance_api_v1_analytics_insights__finding_id__maintenance_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "title": "Finding Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmMaintenance"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceWindowRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Schedule Insight Maintenance",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
     "/api/v1/analytics/metrics/{metric}/series": {
       "get": {
         "operationId": "metric_series_api_v1_analytics_metrics__metric__series_get",
@@ -30036,6 +31340,75 @@
               ],
               "title": "Model Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "spool_filament_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spool Filament Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "slicer_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Slicer Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "insight_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Insight Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "observed_through",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Observed Through"
+            }
           }
         ],
         "responses": {
@@ -30046,6 +31419,9 @@
                   "anyOf": [
                     {
                       "$ref": "#/components/schemas/MetricSeriesReport"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InsightSeriesReport"
                     },
                     {
                       "$ref": "#/components/schemas/MonthlyAnalyticsUnavailable"
@@ -37723,6 +39099,98 @@
           }
         ],
         "summary": "Create Queue Job",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/queue-advice": {
+      "get": {
+        "operationId": "queue_advice_api_v1_fleet_queue_advice_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "File Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "plate_index",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Plate Index"
+            }
+          },
+          {
+            "in": "query",
+            "name": "spool_filament_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spool Filament Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueAdvice"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read history and confirmed duration advice for a queue choice",
         "tags": [
           "fleet"
         ]

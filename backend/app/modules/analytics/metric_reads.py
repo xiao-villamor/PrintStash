@@ -62,6 +62,8 @@ class MetricFilters:
     collection_id: int | None = None
     material_type: str | None = None
     model_id: int | None = None
+    spool_filament_id: int | None = None
+    slicer_name: str | None = None
 
     def __post_init__(self):
         for bound in (self.start_at, self.end_at):

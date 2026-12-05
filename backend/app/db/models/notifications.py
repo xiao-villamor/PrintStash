@@ -14,6 +14,7 @@ from sqlmodel import Field, select
 
 from app.core.time import utcnow
 from app.db.encrypted import EncryptedText
+from app.db.enum_columns import EnumText, enum_check
 
 from .base import SQLModel
 from .library import LibraryRevision
@@ -86,10 +87,13 @@ class NotificationDelivery(SQLModel, table=True):
     """
 
     __tablename__ = "notification_deliveries"
+    __table_args__ = (enum_check("event_type", NotificationEventType),)
 
     id: Optional[int] = Field(default=None, primary_key=True)
     channel_id: int = Field(foreign_key="notification_channels.id", index=True)
-    event_type: NotificationEventType = Field(index=True)
+    event_type: NotificationEventType = Field(
+        sa_column=Column(EnumText(NotificationEventType), nullable=False, index=True)
+    )
     printer_id: Optional[int] = Field(
         default=None, foreign_key="printers.id", index=True
     )

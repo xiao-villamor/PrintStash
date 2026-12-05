@@ -21,6 +21,7 @@ import {
 } from "recharts";
 import { BarChart3, Settings2 } from "lucide-react";
 
+import { PrintInsights } from "@/components/print-insights";
 import { StatisticsSeries } from "@/components/statistics-series";
 import { useSearchParams, useRouter, usePathname } from "@/lib/navigation";
 import { PrinterPrintHistory } from "@/components/printer-print-history";
@@ -855,10 +856,12 @@ export default function StatisticsPage() {
   const [legacySection, setLegacySection] = useState<"overview" | "rankings" | "printer-history">(
     "overview",
   );
-  const section = params.get("tab") === "series" ? "series" : legacySection;
+  const urlTab = params.get("tab");
+  const section = urlTab === "series" || (urlTab === "insights" && user) ? urlTab : legacySection;
+  const showReports = section === "overview" || section === "rankings";
   function setSection(next: typeof section) {
     const target = new URLSearchParams(params);
-    if (next === "series") target.set("tab", "series");
+    if (next === "series" || next === "insights") target.set("tab", next);
     else {
       target.delete("tab");
       setLegacySection(next);
@@ -895,8 +898,8 @@ export default function StatisticsPage() {
         )}
         actions={
           <div className="flex flex-wrap items-center gap-3">
-            <PeriodSelector period={period} onChange={setPeriod} />
-            {section !== "printer-history" && (
+            {section !== "insights" && <PeriodSelector period={period} onChange={setPeriod} />}
+            {section !== "printer-history" && section !== "insights" && (
               <DropdownMenu
                 portal
                 open={customizeOpen}
@@ -947,6 +950,7 @@ export default function StatisticsPage() {
           { key: "overview", label: t("Overview") },
           { key: "rankings", label: t("Rankings") },
           { key: "series", label: t("stats.series") },
+          ...(user ? [{ key: "insights" as const, label: uiText("Insights") }] : []),
           ...(user?.is_superuser
             ? [{ key: "printer-history" as const, label: uiText("Printer history") }]
             : []),
@@ -966,12 +970,13 @@ export default function StatisticsPage() {
         <PrinterPrintHistory period={period} currency={currency} />
       )}
       {section === "series" && <StatisticsSeries stats={data} />}
-      {section !== "series" && section !== "printer-history" && isLoading && (
+      {section === "insights" && <PrintInsights standalone />}
+      {showReports && isLoading && (
         <div className="animate-panel-in py-16 text-center text-sm text-muted-foreground">
           {translateUiText(locale, "Loading statistics…")}
         </div>
       )}
-      {section !== "series" && section !== "printer-history" && isError && (
+      {showReports && isError && (
         <Card className="animate-panel-in">
           <ErrorState
             layout="block"
@@ -981,7 +986,7 @@ export default function StatisticsPage() {
           />
         </Card>
       )}
-      {section !== "series" && data && !denied && (
+      {section !== "series" && section !== "insights" && data && !denied && (
         <div hidden={section === "printer-history"}>
           <StatsContent
             stats={data}

@@ -39,8 +39,8 @@ def definitions() -> list[JobDefinition]:
         similarity_available,
     )
     from app.modules.administration import audit_jobs
+    from app.modules.analytics import insight_jobs, telemetry_jobs, thermal_jobs
     from app.modules.analytics import jobs as analytics_jobs
-    from app.modules.analytics import telemetry_jobs, thermal_jobs
     from app.modules.backups import gc_jobs
     from app.modules.backups import jobs as backup_jobs
     from app.modules.derivatives import jobs as derivative_jobs
@@ -81,6 +81,7 @@ def definitions() -> list[JobDefinition]:
         *gc_jobs.definitions(),
         *audit_jobs.definitions(),
         analytics_jobs.definition(),
+        insight_jobs.definition(),
         telemetry_jobs.definition(),
         thermal_jobs.definition(),
         *storage_jobs.definitions(),

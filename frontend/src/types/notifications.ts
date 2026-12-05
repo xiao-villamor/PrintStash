@@ -3,6 +3,7 @@ import type { EditingBase } from "./editing";
 export type NotificationTarget = "webhook" | "discord" | "telegram" | "ntfy";
 
 export type NotificationEvent =
+  | "analytics_insight"
   | "print_completed"
   | "print_failed"
   | "print_cancelled"

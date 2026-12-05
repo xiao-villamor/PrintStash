@@ -22,7 +22,7 @@ from app.modules.analytics.metric_reads import (
 from app.modules.analytics.reads import MonthlyAnalyticsUnavailable, catalog_metric
 
 
-class MetricSeriesReport(BaseModel):
+class CalendarSeriesReport(BaseModel):
     metric: MetricKind
     step: CalendarGrain
     tz: str
@@ -30,9 +30,12 @@ class MetricSeriesReport(BaseModel):
     starts_at: datetime | None = Field(serialization_alias="from")
     ends_at: datetime | None = Field(serialization_alias="to")
     as_of: datetime | None
-    projection: MetricProjectionObservation
     coverage: list[int]
     rows: list[MetricRow]
+
+
+class MetricSeriesReport(CalendarSeriesReport):
+    projection: MetricProjectionObservation
 
 
 def read_metric_series(

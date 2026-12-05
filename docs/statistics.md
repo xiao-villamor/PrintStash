@@ -130,6 +130,61 @@ rate. The report's `n` counts observed state intervals, and each measure has
 its own count of contributing intervals. The metric reads maintenance from
 the current committed projection. The report indicates pending fact changes.
 
+#### Print insights
+
+Open **Statistics → Insights** to review active findings. The same findings
+appear with the relevant printer's jobs, the Model's print history, and, for
+duration drift, the connected filament preset. Fleet and printer findings
+require administrator access. Model findings available to collection members
+compare periods within the same Model, and the API checks current access
+before returning counts or reference data.
+
+The job waits for a current DuckDB projection and evaluates hourly. A new
+committed projection can also request a refresh. It updates the same subject
+in place, closes episodes when their evidence disappears, and preserves their
+history. Dismissal, seven-day snooze, and helpfulness are per user and per
+episode. Administrators can opt in by finding type and destination under
+**Insight notifications**. Delivery uses the existing notification channels.
+
+Statistical findings report the target and reference counts, 95% Wilson
+intervals, and observation windows. Comparisons use a one-sided Fisher exact
+test with Benjamini–Hochberg correction and require a minimum sample and a
+material effect. The daily chart shows the rate for the same cohort and
+condition used in the finding. Empty UTC days stay as gaps. Fleet and spool
+alerts chart the measurement recorded at evaluation time.
+
+The calendar-series endpoint accepts `insight_id` and `observed_through`
+from the finding. The metric must match the finding, and insight series use
+daily UTC buckets. The endpoint checks current access and returns the
+captured observations for that evaluation. Findings saved by an older
+preview gain a statistical series on their next evaluation.
+
+| Finding | Evidence or comparison |
+| --- | --- |
+| Segment failures | Failure rate on one printer compared with the same material, brand, filament or slicer-parameter segment on other printers |
+| Temperature and failures | Failure rates by chamber temperature or deviation from the nozzle or bed setpoint |
+| Thermal instability | Last two minutes of measured nozzle deviation compared with the same printer's completed prints using a robust median and MAD |
+| Duration or filament drift | Measured values at least 15% above or below the slicer estimate, compared with peers |
+| Maintenance | Recorded failure rates before and after 300 printing hours since a maintenance event in the same category |
+| Printer degradation | Failure rates in the last 30 days against the preceding 30 days |
+| Model or printer failures | Rates across printers for the same Model or across Models with multiple printers |
+| Waste and production cost | Recent material loss or actual cost overruns against the same Model's preceding 30 days |
+| Fleet imbalance | Measured idle interval with queued work waiting, excluding active maintenance and telemetry gaps |
+| Spool shortage | Known Spoolman balance compared with the total estimated grams of assigned queued prints |
+| Before printing | Three or more failures making up a majority of decided prints for the chosen Model, printer and material |
+
+**Apply estimate correction** requires confirmation and only affects the queue
+preview when the printer, Spoolman filament and slicer match the finding. Print
+history and the original slicer estimate remain intact. **Schedule maintenance**
+creates a window for the selected times after confirmation. The queue warning
+links to history and still lets the operator proceed.
+
+Read comparison and operational findings at `GET /api/v1/analytics/insights`
+and duration findings at `GET /api/v1/analytics/insights/duration`. Duration
+insights require at least 30 measured prints on each side and a rate gap of at
+least 15 percentage points. The calendar series accepts `spool_filament_id`
+and `slicer_name` when reading `duration_accuracy`.
+
 ### Library and material
 
 | Metric | Source and grain | Filters | Calculation, unit, and coverage |

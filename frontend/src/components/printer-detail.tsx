@@ -50,6 +50,7 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { ApiError, userMessage } from "@/lib/errors";
 import { isLoggedIn, onAuthChange } from "@/lib/auth-store";
 import { toast } from "@/lib/toast";
+import { PrintInsights } from "@/components/print-insights";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { formatDuration } from "@/lib/format";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -1194,7 +1195,10 @@ function PrinterDetailView({
           )}
 
           {activeTab === "jobs" && (
-            <PrinterJobHistory printer={printer} jobs={jobs} files={printerFiles} />
+            <div className="space-y-4">
+              <PrintInsights printerId={printerId} />
+              <PrinterJobHistory printer={printer} jobs={jobs} files={printerFiles} />
+            </div>
           )}
 
           {activeTab === "config" &&

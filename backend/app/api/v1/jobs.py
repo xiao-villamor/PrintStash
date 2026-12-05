@@ -165,6 +165,10 @@ def _may_subscribe(session: Session, user: User, channel: str) -> bool:
         return True
     if channel in {"work:admin", events.ANALYTICS_CHANNEL}:
         return user.is_superuser
+    if channel == events.ANALYTICS_INSIGHTS_CHANNEL:
+        # The notice carries no findings. The insight APIs apply their own
+        # printer and model permissions when the client refetches.
+        return True
     printer_id = channel.removeprefix("telemetry:printer:")
     if printer_id != channel and printer_id.isascii() and printer_id.isdecimal():
         if len(printer_id) > 18:

@@ -1,7 +1,9 @@
+import { useQueueAdvice } from "@/lib/queries/insights";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { QueueHistoryAdvice } from "@/components/queue-advice";
 import { Button } from "@/components/ui/button";
 import { OptionPicker } from "@/components/ui/option-picker";
 import { RadioOption } from "@/components/ui/radio-option";
@@ -449,6 +451,13 @@ function AddJobForm({
           policy={policy}
           plate={repeatedPlate}
         >
+          {file && target && effectiveStrategy === "manual" && (
+            <FleetQueueRisk
+              fileId={file.id}
+              printerId={target.id}
+              plateIndex={repeatedPlate ?? null}
+            />
+          )}
           {fixedPrinterId !== undefined && file && !target && (
             <p role="alert">{uiText("This Revision cannot be queued on this printer.")}</p>
           )}
@@ -461,4 +470,17 @@ function AddJobForm({
       </form>
     </Modal>
   );
+}
+
+function FleetQueueRisk({
+  fileId,
+  printerId,
+  plateIndex,
+}: {
+  fileId: number;
+  printerId: number;
+  plateIndex: number | null;
+}) {
+  const advice = useQueueAdvice({ fileId, printerId, plateIndex });
+  return <QueueHistoryAdvice risk={advice?.risk ?? null} printerId={printerId} />;
 }

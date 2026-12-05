@@ -591,6 +591,23 @@ class TestEventsSocket:
 
             assert ws.receive_json() == notice
 
+    def test_signed_in_readers_can_follow_insights(
+        self, client: TestClient, app, owner: User
+    ) -> None:
+        with client.websocket_connect(
+            f"/api/v1/events/ws?ticket={_ticket(client, owner)}"
+        ) as ws:
+            assert ws.receive_json() == {"type": "resync"}
+            ws.send_json({"subscribe": "analytics:insights"})
+            _wait_subscribed(app.state.event_bus, "analytics:insights")
+            assert ws.receive_json() == {
+                "type": "subscribed",
+                "channel": "analytics:insights",
+            }
+            notice = {"type": "analytics_insights_changed"}
+            ws.portal.call(app.state.event_bus.publish, "analytics:insights", notice)
+            assert ws.receive_json() == notice
+
     def test_follows_a_model_the_user_may_view(
         self, client: TestClient, app, db_session: Session, owner: User, make_model
     ) -> None:

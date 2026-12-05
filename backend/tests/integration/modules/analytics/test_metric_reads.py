@@ -529,7 +529,22 @@ class TestMetricReads:
 
     def test_refuses_calendar_on_an_unsupported_metric(self, query):
         with pytest.raises(ValueError, match="has no calendar"):
-            query(MetricKind.FILAMENT_ACCURACY, calendar=Calendar(CalendarGrain.DAY))
+            query(MetricKind.DISPATCH_RETRIES, calendar=Calendar(CalendarGrain.DAY))
+
+    @pytest.mark.parametrize(
+        ("spool_filament_id", "slicer_name", "samples"),
+        [(17, "OrcaSlicer", 2), (18, "OrcaSlicer", 0), (17, "PrusaSlicer", 0)],
+    )
+    def test_selects_duration_series_for_the_exact_cohort(
+        self, query, spool_filament_id, slicer_name, samples
+    ):
+        rows = query(
+            MetricKind.DURATION_ACCURACY,
+            MetricFilters(spool_filament_id=spool_filament_id, slicer_name=slicer_name),
+            calendar=Calendar(CalendarGrain.DAY),
+        )
+
+        assert sum(row.values["p50"].n for row in rows) == samples
 
     def test_refuses_maintenance_without_an_as_of(self, query):
         with pytest.raises(ValueError, match="explicit period end"):

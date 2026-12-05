@@ -65,6 +65,8 @@ class MetricFilter(StrEnum):
     COLLECTION = "collection_id"
     MATERIAL = "material_type"
     MODEL = "model_id"
+    SPOOL_FILAMENT = "spool_filament_id"
+    SLICER = "slicer_name"
 
 
 class QueryClass(StrEnum):
@@ -106,6 +108,10 @@ class MetricDefinition:
 CALENDAR_SCALARS = frozenset(
     (
         MetricKind.SUCCESS_RATE,
+        MetricKind.DURATION_ACCURACY,
+        MetricKind.FILAMENT_ACCURACY,
+        MetricKind.THERMAL_DEVIATION,
+        MetricKind.FAILED_WASTE,
         MetricKind.PRINT_HOURS,
         MetricKind.PRINT_FILAMENT_KG,
         MetricKind.PRINT_COST,
@@ -117,7 +123,10 @@ def supports_calendar(kind: MetricKind) -> bool:
     return METRICS[kind].default_grain is not None or kind in CALENDAR_SCALARS
 
 
-_PRINT_FILTERS = frozenset(MetricFilter)
+_PRINT_FILTERS = frozenset(MetricFilter) - {
+    MetricFilter.SPOOL_FILAMENT,
+    MetricFilter.SLICER,
+}
 _LIBRARY_FILTERS = frozenset(
     (MetricFilter.PERIOD, MetricFilter.COLLECTION, MetricFilter.MODEL)
 )
@@ -181,7 +190,10 @@ METRICS: Mapping[MetricKind, MetricDefinition] = MappingProxyType(
             keys=("waste_currency",),
         ),
         MetricKind.DURATION_ACCURACY: _metric(
-            "p50", "p90", keys=("printer_id", "spool_filament_id", "slicer_name")
+            "p50",
+            "p90",
+            keys=("printer_id", "spool_filament_id", "slicer_name"),
+            filters=_PRINT_FILTERS | {MetricFilter.SPOOL_FILAMENT, MetricFilter.SLICER},
         ),
         MetricKind.FILAMENT_ACCURACY: _metric(rate="actual_to_estimated"),
         MetricKind.QUEUE_WAIT: _metric(

@@ -300,6 +300,10 @@ const ERROR_MESSAGES = {
   network_unreachable: "Couldn't reach the server. Check that PrintStash is running and try again.",
   browser_error: "Something went wrong in this browser tab. Reload the page and try again.",
   unknown: "This request could not be completed. Try again.",
+  insight_changed: "This insight changed. Reload the evidence before confirming.",
+  insight_not_found: "This insight is no longer available.",
+  insight_maintenance_exists: "This insight already has a maintenance window.",
+  maintenance_window_invalid: "Choose a future start and an end after it.",
   server_error: "The server had a problem. Try again in a moment.",
 } satisfies Record<string, string>;
 
