@@ -12,5 +12,6 @@ python = ["dep:pyo3"]
 
 [dependencies]
 pyo3 = { version = "=0.30.1", features = ["extension-module"], optional = true }
+sha2 = "=0.10.9"
 tempfile = "=3.27.0"
 zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }

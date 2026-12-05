@@ -2,7 +2,7 @@
 use std::collections::{HashMap, hash_map::Entry};
 use std::slice;
 
-fn coordinate(value: f64) -> i64 {
+pub(crate) fn coordinate(value: f64) -> i64 {
     let value = (value * 1e8).round_ties_even();
     if value >= 9_223_372_036_854_775_808.0 || value < -9_223_372_036_854_775_808.0 {
         i64::MIN

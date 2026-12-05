@@ -11,6 +11,8 @@ This crate builds the experimental STL kernels and a PyO3 ZIP fixture reader. It
 | `stl_cover_visibility` | Fused spans and visibility before final shading |
 | `stl_depth_boxes` | Depth-only kernel for streaming STL covers |
 | `printstash_native.visit_zip_fixture` | PyO3 call that verifies a bounded DEFLATE fixture, optionally staging its output |
+| `printstash_native.verify_zip_selection` | PyO3 pilot for a validated DEFLATE selection with CRC, SHA-256 and cancellation |
+| `indexed_binary_stl` | Direct binary STL decoding to first-representative vertices and ordered corners |
 
 The STL C ABI takes validated, disjoint typed buffers from its caller. The ASCII reader also takes ownership of an already-open file descriptor. The ZIP entry point is for synthetic fixtures, assigns its own output names and expects a caller-owned empty scratch directory. The caller owns cleanup of that directory.
 
@@ -44,3 +46,17 @@ the exact first coordinate representative of each weld key, and the inverse
 mapping. Cover rendering still needs the original positions when distinct
 coordinates share a measurement weld key. Compare encoded WebP, decoded
 pixels, and metadata before drawing conclusions from time or memory.
+
+`verify_zip_selection` is a read-only PyO3 pilot for a selection already
+checked by Python's archive policy and local-header validation. It verifies
+DEFLATE member identities, CRCs, byte limits and SHA-256, with a Python
+cancellation checkpoint before each read. The server still owns scratch
+windows and Artifact publication.
+
+To compare direct indexed decoding with the existing weld on exact binary
+STL inputs, use `cargo run --locked --release --example compare_indexed_stl --
+<binary-stl> ...`. Each CSV row reports the input ordinal, elapsed nanoseconds
+for materializing then welding, elapsed nanoseconds for direct indexing,
+source corner count, unique position count and exact corner override count.
+The comparison checks the welded vertices, index order and reconstructed
+source positions bit for bit.
