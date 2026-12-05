@@ -1,8 +1,10 @@
 """Archive windows do not expand again until owned staging is released."""
 
+import hashlib
 import os
 from contextlib import closing
 from pathlib import Path
+from zipfile import BadZipFile
 
 import pytest
 
@@ -46,20 +48,61 @@ class TestArchiveReader:
         with closing(
             importer.iter_archive_entries(source, ["second.gcode", "first.gcode"])
         ) as entries:
-            _, (first_output, name) = next(entries)
-            assert name == "first.gcode"
+            _, first_entry = next(entries)
+            first_output = first_entry.path
+            assert first_entry.name == "first.gcode"
             assert first_output.read_bytes() == first
 
             # The next window reads the validated descriptor even if the
             # pathname subsequently refers to a different archive.
             source.rename(tmp_path / "original.zip")
             source.write_bytes(zip_bytes({"second.gcode": b"replacement"}))
-            _, (second_output, name) = next(entries)
-            assert name == "second.gcode"
+            _, second_entry = next(entries)
+            second_output = second_entry.path
+            assert second_entry.name == "second.gcode"
             assert second_output.read_bytes() == second
             assert not first_output.exists()
 
         assert not second_output.exists()
+
+
+class TestArchiveDigest:
+    def test_digest_matches_the_materialized_entry(self, tmp_path, local_storage):
+        source = tmp_path / "source.zip"
+        body = gcode(marker="hashed-during-staging")
+        source.write_bytes(zip_bytes({"model.gcode": body}))
+
+        with closing(importer.iter_archive_entries(source, ["model.gcode"])) as entries:
+            _, staged = next(entries)
+            assert staged.received_sha256() == hashlib.sha256(body).hexdigest()
+
+    @pytest.mark.parametrize("replace", [False, True], ids=["rewrite", "replace"])
+    def test_refuses_a_digest_for_changed_bytes(self, tmp_path, local_storage, replace):
+        source = tmp_path / "source.zip"
+        body = gcode(marker="original")
+        source.write_bytes(zip_bytes({"model.gcode": body}))
+
+        with closing(importer.iter_archive_entries(source, ["model.gcode"])) as entries:
+            _, staged = next(entries)
+            if replace:
+                staged.path.unlink()
+            staged.path.write_bytes(b"X" * len(body))
+            with pytest.raises(ValueError, match="batch_snapshot_mismatch"):
+                staged.received_sha256()
+            if replace:
+                staged.path.unlink()
+
+    def test_rejects_bad_crc_before_yielding_a_digest(self, tmp_path, local_storage):
+        source = tmp_path / "source.zip"
+        body = gcode(marker="crc-must-match")
+        archive = zip_bytes({"model.gcode": body}, compress=False)
+        source.write_bytes(archive.replace(body, b"X" * len(body), 1))
+
+        with (
+            closing(importer.iter_archive_entries(source, ["model.gcode"])) as entries,
+            pytest.raises(BadZipFile, match="Bad CRC"),
+        ):
+            next(entries)
 
 
 class TestWindowRelease:
@@ -81,8 +124,9 @@ class TestWindowRelease:
         iterator = importer.iter_archive_entries(
             source, ["first.gcode", "second.gcode"]
         )
-        entry, (output, name) = next(iterator)
-        assert entry.name == name == "first.gcode"
+        entry, staged = next(iterator)
+        output = staged.path
+        assert entry.name == staged.name == "first.gcode"
         assert output.read_bytes() == gcode(marker="first-window")
         probe.blocked = output
         monkeypatch.setattr(os, "unlink", probe.remove)
@@ -119,7 +163,8 @@ class TestWindowRelease:
         iterator = importer.iter_archive_entries(
             source, ["first.gcode", "second.gcode"]
         )
-        _, (output, _) = next(iterator)
+        _, staged = next(iterator)
+        output = staged.path
         probe.blocked = output
         monkeypatch.setattr(os, "unlink", probe.remove)
         cancelled = OperationCancelled("withdrawn while consuming window")
@@ -155,7 +200,8 @@ class TestWindowRelease:
         iterator = importer.iter_archive_entries(
             source, ["first.gcode", "second.gcode"]
         )
-        _, (output, _) = next(iterator)
+        _, staged = next(iterator)
+        output = staged.path
         owned = output.with_suffix(".owned")
         output.rename(owned)
         foreign = b"replacement owned by somebody else"

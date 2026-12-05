@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import stat
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 
 from app.db.models.types import IngestionEntryState
 from app.modules.work.contracts import JobExecution
@@ -38,6 +41,43 @@ class InboxBatch:
 
 
 BatchOwner = JobBatch | InboxBatch
+
+
+@dataclass(frozen=True)
+class ArchiveDigest:
+    sha256: str
+    device: int
+    inode: int
+    size: int
+    ctime_ns: int
+    mtime_ns: int
+
+    @classmethod
+    def seal(cls, sha256: str, info: os.stat_result) -> ArchiveDigest:
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("batch_snapshot_mismatch")
+        return cls(
+            sha256,
+            info.st_dev,
+            info.st_ino,
+            info.st_size,
+            info.st_ctime_ns,
+            info.st_mtime_ns,
+        )
+
+
+@dataclass(frozen=True)
+class StagedArchiveEntry:
+    path: Path
+    name: str
+    digest: ArchiveDigest | None
+
+    def received_sha256(self) -> str | None:
+        if self.digest is None:
+            return None
+        if self.digest != ArchiveDigest.seal(self.digest.sha256, self.path.lstat()):
+            raise ValueError("batch_snapshot_mismatch")
+        return self.digest.sha256
 
 
 class EntrySourceKind(StrEnum):

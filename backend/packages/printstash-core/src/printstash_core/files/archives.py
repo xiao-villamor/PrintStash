@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, cast
 
-from .storage import stream_to_path
+from .storage import _Digest, stream_to_path
 
 
 class ArchivePolicyError(ValueError):
@@ -182,18 +182,22 @@ def extract_selected(
     max_entry_bytes: int,
     importable_suffixes: Set[str],
     name_factory: Callable[[str], str] | None = None,
+    digest: _Digest | None = None,
+    on_linked: Callable[[os.stat_result], None] | None = None,
     on_chunk: Callable[[], None] | None = None,
     on_entry: Callable[[], None] | None = None,
 ) -> list[tuple[Path, str]]:
     """Extract selected entries into caller-exclusive private staging paths.
 
     Entry callbacks run before opening each selected supported entry; chunk
-    callbacks are forwarded to the bounded copy. On any unwind, remove only
+    callbacks and an optional single-entry digest go to the bounded copy. On any unwind, remove only
     completed regular files whose recorded device/inode still matches. Cleanup
     is best effort and preserves the primary failure. This is not an atomic
     conditional delete contract for paths under active replacement.
     """
     wanted = set(names)
+    if (digest is not None or on_linked is not None) and len(wanted) != 1:
+        raise ValueError("archive_digest_requires_single_entry")
     extracted: list[tuple[Path, str]] = []
     owned: list[tuple[Path, int, int]] = []
 
@@ -228,6 +232,8 @@ def extract_selected(
                         cast(BinaryIO, source),
                         staged,
                         max_bytes=max_entry_bytes,
+                        digest=digest,
+                        on_linked=on_linked,
                         on_chunk=on_chunk,
                     )
                 identity = staged.lstat()

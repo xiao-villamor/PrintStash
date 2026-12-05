@@ -16,6 +16,7 @@ count + per-entry + total uncompressed size caps).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import stat
@@ -69,6 +70,7 @@ from app.modules.work.contracts import JobContext, JobExecution
 from . import archive_formats, scratch_windows
 from .archive_formats import ArchiveFormat
 from .batch_contracts import (
+    ArchiveDigest,
     ArchiveSource,
     BatchCommitReference,
     EntryRecord,
@@ -77,6 +79,7 @@ from .batch_contracts import (
     JobBatch,
     LocalSource,
     RemoteSource,
+    StagedArchiveEntry,
 )
 from .batch_session import BatchSession, StagedInput, import_failure_code
 
@@ -469,7 +472,7 @@ def iter_archive_entries(
     auxiliary: bool = False,
     owner: scratch_windows.WindowOwner | None = None,
     session_factory: SessionFactory | None = None,
-) -> Generator[tuple[ArchiveEntry, tuple[Path, str]], None, None]:
+) -> Generator[tuple[ArchiveEntry, StagedArchiveEntry], None, None]:
     """Yield one expanded output with capacity retained until consumption/cleanup.
 
     Callers close the iterator on unwind. A durable source archive is never
@@ -502,22 +505,37 @@ def iter_archive_entries(
                     session_factory=session_factory,
                 ) as workspace:
                     try:
+                        digest = None if auxiliary else hashlib.sha256()
+                        linked: list[os.stat_result] = []
                         files = extract_selected_archive_entries(
                             archive,
                             [entry.name],
                             staging_dir=workspace.directory,
                             max_entry_bytes=entry.size_bytes,
                             importable_suffixes=allowed,
+                            digest=digest,
+                            on_linked=linked.append if digest is not None else None,
                             on_chunk=checkpoint,
                             on_entry=lambda: checkpoint(force=True),
                         )
                         if len(files) != 1:
                             raise ImportError_("archive_entry_missing")
-                        workspace.seal(files[0][0])
-                        metadata = files[0][0].lstat()
-                        output_identity = (metadata.st_dev, metadata.st_ino)
+                        staged, name = files[0]
+                        certificate = (
+                            ArchiveDigest.seal(digest.hexdigest(), linked[0])
+                            if digest is not None and linked
+                            else None
+                        )
+                        sealed = workspace.seal(staged)
+                        output_identity = (sealed.st_dev, sealed.st_ino)
+                        if (
+                            certificate is not None
+                            and certificate
+                            != ArchiveDigest.seal(certificate.sha256, sealed)
+                        ):
+                            raise ImportError_("batch_snapshot_mismatch")
                         checkpoint(force=True)
-                        yield entry, files[0]
+                        yield entry, StagedArchiveEntry(staged, name, certificate)
                     finally:
                         for staged, _ in files:
                             _discard_staged_file(
@@ -616,6 +634,7 @@ def _ingest_one_file(
     ingestion_key: str,
     provenance_context: ProvenanceContext | None = None,
     batch_commit: BatchCommitReference | None = None,
+    received: StagedArchiveEntry | None = None,
 ) -> Optional[dict]:
     """Commit one staged file as its own Artifact.
 
@@ -639,6 +658,7 @@ def _ingest_one_file(
     if file_type is None:
         staged.unlink(missing_ok=True)
         return None
+    received_sha256 = received.received_sha256() if received is not None else None
     try:
         outcome = commit_staged_artifact(
             StagedArtifact(
@@ -649,6 +669,7 @@ def _ingest_one_file(
                 collection=collection,
                 tags=tags,
                 source_url=source_url,
+                received_sha256=received_sha256,
             ),
             ingestion_key=ingestion_key,
             actor_user_id=actor_user_id,
@@ -719,7 +740,7 @@ def entry_spec(staged: StagedInput, *, source_id: str | None = None) -> EntrySpe
             result_key=staged.result_key,
         )
     else:
-        _, name = staged
+        name = staged.name if isinstance(staged, StagedArchiveEntry) else staged[1]
         name = name.replace("\\", "/")
         source = source_id if source_id is not None else "direct-staged-input"
         identity = json.dumps(["direct", source, name], separators=(",", ":"))
@@ -769,7 +790,11 @@ def begin_batch(
             )
             actual_url = staged.resolved.member_url or entry_source_url or source_url
         else:
-            path, name = staged
+            path, name = (
+                (staged.path, staged.name)
+                if isinstance(staged, StagedArchiveEntry)
+                else staged
+            )
             provenance = None
             actual_url = (
                 entry_source_url if entry_source_url is not None else source_url
@@ -801,6 +826,7 @@ def begin_batch(
             ingestion_key=record.ingestion_key,
             provenance_context=provenance,
             batch_commit=reference,
+            received=staged if isinstance(staged, StagedArchiveEntry) else None,
         )
 
     return BatchSession(

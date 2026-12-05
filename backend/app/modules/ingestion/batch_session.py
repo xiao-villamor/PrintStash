@@ -27,9 +27,10 @@ from .batch_contracts import (
     Failed,
     Imported,
     Skipped,
+    StagedArchiveEntry,
 )
 
-StagedInput: TypeAlias = tuple[Path, str] | StagedAsset
+StagedInput: TypeAlias = tuple[Path, str] | StagedAsset | StagedArchiveEntry
 CommitEntry: TypeAlias = Callable[
     [EntryRecord, StagedInput, str | None, str | None], dict[str, object] | None
 ]
