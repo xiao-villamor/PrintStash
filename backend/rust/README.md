@@ -21,3 +21,26 @@ cargo test --locked
 cargo build --locked --release --features python
 python3 tests/smoke_python.py target/release/libprintstash_native.so
 ```
+
+## ZIP selection measurements
+
+Use [the campaign template](psbench-zip.example.toml) with the private psbench
+checkout. Pin the corpus and the runtime images with `psbench lock`. Smoke
+each image on a separate fixture before running the corpus once per variant.
+The first comparison isolates the shared ZIP reader. The second compares that
+reader with the same reader plus SHA-256 during staging. Both campaigns use
+strict outcome validation. Retained baselines may be referenced by report path
+when their corpus and image match.
+
+Use the time from the Prepare click to the last ready thumbnail from
+`psbench analyze --debug-extras` on each accepted report run. Record incomplete
+or failed thumbnails, host load, and the locked image revision with the
+timing. Keep diagnostic timings and private corpus data in the benchmark data
+directory. Install and start the unified image for UI timing.
+
+Before comparing direct indexed STL loading, establish the reference with the
+same accumulated native kernels. Check the original facet order and winding,
+the exact first coordinate representative of each weld key, and the inverse
+mapping. Cover rendering still needs the original positions when distinct
+coordinates share a measurement weld key. Compare encoded WebP, decoded
+pixels, and metadata before drawing conclusions from time or memory.

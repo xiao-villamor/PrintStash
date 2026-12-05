@@ -76,21 +76,34 @@ class TestArchiveDigest:
             _, staged = next(entries)
             assert staged.received_sha256() == hashlib.sha256(body).hexdigest()
 
-    @pytest.mark.parametrize("replace", [False, True], ids=["rewrite", "replace"])
-    def test_refuses_a_digest_for_changed_bytes(self, tmp_path, local_storage, replace):
+    def test_refuses_a_digest_after_a_same_length_rewrite(
+        self, tmp_path, local_storage
+    ):
         source = tmp_path / "source.zip"
         body = gcode(marker="original")
         source.write_bytes(zip_bytes({"model.gcode": body}))
 
         with closing(importer.iter_archive_entries(source, ["model.gcode"])) as entries:
             _, staged = next(entries)
-            if replace:
-                staged.path.unlink()
             staged.path.write_bytes(b"X" * len(body))
             with pytest.raises(ValueError, match="batch_snapshot_mismatch"):
                 staged.received_sha256()
-            if replace:
-                staged.path.unlink()
+
+    def test_refuses_a_digest_after_replacing_the_staged_inode(
+        self, tmp_path, local_storage
+    ):
+        source = tmp_path / "source.zip"
+        body = gcode(marker="original")
+        source.write_bytes(zip_bytes({"model.gcode": body}))
+
+        with closing(importer.iter_archive_entries(source, ["model.gcode"])) as entries:
+            _, staged = next(entries)
+            replacement = tmp_path / "replacement.gcode"
+            replacement.write_bytes(body)
+            replacement.replace(staged.path)
+            with pytest.raises(ValueError, match="batch_snapshot_mismatch"):
+                staged.received_sha256()
+            staged.path.unlink()
 
     def test_rejects_bad_crc_before_yielding_a_digest(self, tmp_path, local_storage):
         source = tmp_path / "source.zip"
