@@ -2,6 +2,7 @@ import { useState } from "react";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { insightTitles } from "@/lib/queries/insights";
+import { InsightDisclosure } from "@/components/insight-controls";
 import { Checkbox } from "@/components/ui/checkbox";
 import { inputClasses } from "@/components/ui/input";
 import {
@@ -20,14 +21,10 @@ const kinds = Object.keys(insightTitles).filter((kind): kind is InsightKind =>
 );
 
 export function InsightNotificationSettings({ userId }: { userId: number }) {
-  const [open, setOpen] = useState(false);
   return (
-    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-action text-sm font-medium">
-        {uiText("Insight notifications")}
-      </summary>
-      {open && <SubscriptionEditor userId={userId} />}
-    </details>
+    <InsightDisclosure label={uiText("Insight notifications")}>
+      <SubscriptionEditor userId={userId} />
+    </InsightDisclosure>
   );
 }
 

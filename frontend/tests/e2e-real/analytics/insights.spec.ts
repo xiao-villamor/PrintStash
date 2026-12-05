@@ -90,10 +90,18 @@ test.describe("Print insights", () => {
         .filter({ hasText: name });
       await expect(card).toContainText("30/30");
       await expect(card).toContainText("0/30");
-      await card.getByText("Related time series").click();
-      await expect(
-        card.getByRole("figure", { name: "Success rate for the selected printer or model" }),
-      ).toBeVisible();
+      const evidence = card.getByRole("button", { name: "Related time series" });
+      const series = card.getByRole("figure", {
+        name: "Success rate for the selected printer or model",
+      });
+      await expect(evidence).toHaveAttribute("aria-expanded", "false");
+      await evidence.press("Enter");
+      await expect(evidence).toHaveAttribute("aria-expanded", "true");
+      await expect(series).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath("insight-series-expanded.png") });
+      await evidence.press("Space");
+      await expect(evidence).toHaveAttribute("aria-expanded", "false");
+      await expect(series).toBeHidden();
       const vote = card.getByRole("button", { name: "Helpful", exact: true });
       await vote.press("Enter");
       await expect(vote).toHaveAttribute("aria-pressed", "true");

@@ -3,7 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { AnalyticsSparkline } from "@/components/analytics-sparkline";
 import { dailyAnalyticsValues } from "@/lib/analytics-values";
-import { InsightFeedbackControls, RateEvidence } from "@/components/insight-controls";
+import {
+  InsightDisclosure,
+  InsightFeedbackControls,
+  RateEvidence,
+} from "@/components/insight-controls";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
@@ -22,15 +26,18 @@ import { uiText, type MessageKey } from "@/lib/locale";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 
 const seriesMeasures = {
-  success_rate: { name: "success_rate", label: "Success rate for the selected printer or model" },
+  success_rate: {
+    name: "success_rate",
+    labelKey: "Success rate for the selected printer or model",
+  },
   thermal_deviation: {
     name: "mean_deviation_c",
-    label: "Recorded nozzle temperature deviation",
+    labelKey: "Recorded nozzle temperature deviation",
   },
-  filament_accuracy: { name: "actual_to_estimated", label: "Actual to estimated filament" },
-  print_cost: { name: "total_cost", label: "Recorded completed print cost" },
-  failed_waste: { name: "measured_grams", label: "Measured filament wasted by failed prints" },
-} satisfies Record<ComparisonInsight["metric"], { name: string; label: MessageKey }>;
+  filament_accuracy: { name: "actual_to_estimated", labelKey: "Actual to estimated filament" },
+  print_cost: { name: "total_cost", labelKey: "Recorded completed print cost" },
+  failed_waste: { name: "measured_grams", labelKey: "Measured filament wasted by failed prints" },
+} satisfies Record<ComparisonInsight["metric"], { name: string; labelKey: MessageKey }>;
 
 function ComparisonSeries({ finding }: { finding: ComparisonInsight }) {
   const measure = seriesMeasures[finding.metric];
@@ -91,7 +98,7 @@ function ComparisonSeries({ finding }: { finding: ComparisonInsight }) {
     finding.observed_through,
     Array.from(daily, ([day, { amount, weight }]) => [day, weight ? amount / weight : null]),
   );
-  return <AnalyticsSparkline values={values} label={uiText(measure.label)} />;
+  return <AnalyticsSparkline values={values} label={uiText(measure.labelKey)} />;
 }
 
 function localInput(date: Date) {
@@ -187,7 +194,6 @@ export function CatalogInsightCard({
 }: {
   finding: ComparisonInsight | OperationalInsight;
 }) {
-  const [open, setOpen] = useState(false);
   const [scheduling, setScheduling] = useState(false);
   const kind = "kind" in finding ? finding.kind : finding.evidence.kind;
   const context = [
@@ -243,12 +249,9 @@ export function CatalogInsightCard({
                 rate={finding.reference}
               />
             </dl>
-            <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-              <summary className="cursor-action text-sm font-medium">
-                {uiText("Related time series")}
-              </summary>
-              {open && <ComparisonSeries finding={finding} />}
-            </details>
+            <InsightDisclosure label={uiText("Related time series")}>
+              <ComparisonSeries finding={finding} />
+            </InsightDisclosure>
           </>
         )}
         {link && (

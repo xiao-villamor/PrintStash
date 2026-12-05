@@ -154,7 +154,7 @@ def _evaluate(ctx: JobContext) -> None:
                 watermark.source_epoch, watermark.source_generation = expected
             notify_opened_insights(session, through)
             session.commit()
-            events.analytics_changed()
+            events.analytics_insights_changed()
             ctx.update(
                 result={
                     "active_duration_findings": len(findings),

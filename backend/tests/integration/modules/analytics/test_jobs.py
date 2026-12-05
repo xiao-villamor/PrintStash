@@ -39,9 +39,11 @@ class TestAnalyticsProjectJob:
         work_engine,
         monkeypatch,
     ):
-        notices: list[str] = []
+        notices: list[tuple[str, dict[str, object]]] = []
         monkeypatch.setattr(
-            events, "analytics_changed", lambda: notices.append("ready")
+            events,
+            "_publish",
+            lambda channel, payload: notices.append((channel, payload)),
         )
         make_print_job(make_file(make_model()), state=PrintJobState.COMPLETED, cost=2.5)
 
@@ -51,7 +53,14 @@ class TestAnalyticsProjectJob:
         assert pending_print_jobs(db_session) == []
         [row] = projected_monthly_totals(analytics_path)
         assert row.completed == 1
-        assert notices == ["ready"]
+        assert [
+            (channel, payload)
+            for channel, payload in notices
+            if channel.startswith("analytics:")
+        ] == [
+            ("analytics:changed", {"type": "analytics_changed"}),
+            ("analytics:insights", {"type": "analytics_insights_changed"}),
+        ]
         assert row.total_cost == 2.5
 
     def test_recovers_a_missing_materialization(

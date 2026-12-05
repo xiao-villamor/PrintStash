@@ -4,7 +4,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { CatalogInsightCard } from "@/components/catalog-insight-card";
 import { InsightNotificationSettings } from "@/components/insight-notification-settings";
-import { InsightFeedbackControls, RateEvidence } from "@/components/insight-controls";
+import {
+  InsightDisclosure,
+  InsightFeedbackControls,
+  RateEvidence,
+} from "@/components/insight-controls";
 import { AnalyticsSparkline } from "@/components/analytics-sparkline";
 import { dailyAnalyticsValues } from "@/lib/analytics-values";
 import { Button } from "@/components/ui/button";
@@ -19,7 +23,7 @@ import {
   type DurationInsight,
 } from "@/lib/api/insights";
 import { useAuth } from "@/lib/auth-context";
-import { followAnalytics } from "@/lib/events";
+import { followAnalyticsInsights } from "@/lib/events";
 import { userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { currentLocale, uiText } from "@/lib/locale";
@@ -83,7 +87,6 @@ function DurationCard({ finding }: { finding: DurationInsight }) {
     factor: string;
     authority: number;
   } | null>(null);
-  const [evidenceOpen, setEvidenceOpen] = useState(false);
   const client = useQueryClient();
   const mutation = useMutation({
     mutationFn: async ({
@@ -132,14 +135,9 @@ function DurationCard({ finding }: { finding: DurationInsight }) {
           <RateEvidence label={uiText("Comparable printers")} rate={finding.reference} />
         </dl>
         {finding.spool_filament_id !== null && (
-          <details onToggle={(event) => setEvidenceOpen(event.currentTarget.open)}>
-            <summary className="cursor-action text-sm font-medium">
-              {uiText("Duration evidence")}
-            </summary>
-            {evidenceOpen && (
-              <DurationEvidence finding={finding} spoolFilamentId={finding.spool_filament_id} />
-            )}
-          </details>
+          <InsightDisclosure label={uiText("Duration evidence")}>
+            <DurationEvidence finding={finding} spoolFilamentId={finding.spool_filament_id} />
+          </InsightDisclosure>
         )}
         <div className="flex flex-wrap gap-2">
           <Button
@@ -220,7 +218,7 @@ export function PrintInsights({
   const client = useQueryClient();
   useEffect(() => {
     if (!durationEnabled && !catalogEnabled) return;
-    return followAnalytics(() => void client.invalidateQueries({ queryKey: insightKeys }));
+    return followAnalyticsInsights(() => void client.invalidateQueries({ queryKey: insightKeys }));
   }, [client, durationEnabled, catalogEnabled]);
   const hasFindings = Boolean(duration.data?.length || catalog.data?.length);
   const pending = (durationEnabled && duration.isPending) || (catalogEnabled && catalog.isPending);

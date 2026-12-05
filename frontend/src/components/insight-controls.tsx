@@ -1,3 +1,4 @@
+import { useId, useState, type ReactNode } from "react";
 import { insightKeys } from "@/lib/queries/insights";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -6,6 +7,28 @@ import { setInsightFeedback, type InsightFeedback } from "@/lib/api/insights";
 import { userMessage } from "@/lib/errors";
 import { currentLocale, uiText } from "@/lib/locale";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
+
+export function InsightDisclosure({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  return (
+    <div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((expanded) => !expanded)}
+      >
+        {label}
+      </Button>
+      <div id={panelId} hidden={!open}>
+        {open && children}
+      </div>
+    </div>
+  );
+}
 
 export function RateEvidence({
   label,
