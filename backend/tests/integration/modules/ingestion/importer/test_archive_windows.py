@@ -85,7 +85,14 @@ class TestArchiveDigest:
 
         with closing(importer.iter_archive_entries(source, ["model.gcode"])) as entries:
             _, staged = next(entries)
+            original = staged.path.stat()
             staged.path.write_bytes(b"X" * len(body))
+            # Make the metadata change deterministic on filesystems where two
+            # writes within one clock tick can share timestamps.
+            os.utime(
+                staged.path,
+                ns=(original.st_atime_ns, original.st_mtime_ns + 1_000_000_000),
+            )
             with pytest.raises(ValueError, match="batch_snapshot_mismatch"):
                 staged.received_sha256()
 

@@ -45,6 +45,8 @@ BatchOwner = JobBatch | InboxBatch
 
 @dataclass(frozen=True)
 class ArchiveDigest:
+    """Identity evidence for a digest in an exclusively owned scratch window."""
+
     sha256: str
     device: int
     inode: int
