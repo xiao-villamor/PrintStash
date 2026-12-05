@@ -1,5 +1,6 @@
 "use client";
 
+import { FleetAnalytics } from "@/components/fleet-analytics";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-client";
 import { usePrinterSettingsCommand } from "@/features/printers/settings-edit";
@@ -157,8 +158,8 @@ export function PrintersPage() {
     }
   });
   const searchParams = useSearchParams();
-  const [requestedView, setActiveView] = useState<"fleet" | "queue" | "maintenance">(() =>
-    searchParams.get("tab") === "queue" ? "queue" : "fleet",
+  const [requestedView, setActiveView] = useState<"fleet" | "queue" | "maintenance" | "analytics">(
+    () => (searchParams.get("tab") === "queue" ? "queue" : "fleet"),
   );
   const [queueView, setQueueView] = useState<FleetQueueView>("queued");
   const [healthFilter, setHealthFilter] = useState<"ready" | "attention" | null>(null);
@@ -167,7 +168,7 @@ export function PrintersPage() {
   );
   const manageablePrinters = printers.filter((printer) => printer.access.can_admin);
   const canManagePrinters = Boolean(user?.is_superuser || manageablePrinters.length);
-  const activeView = requestedView;
+  const activeView = requestedView === "analytics" && !user?.is_superuser ? "fleet" : requestedView;
   const summaryQuery = useFleetSummary({
     refetchInterval: activeView === "fleet" ? FLEET_LIVE_REFRESH_MS : undefined,
   });
@@ -330,6 +331,9 @@ export function PrintersPage() {
               variant="framed"
               tabs={[
                 { key: "fleet", label: translateUiText(locale, "Fleet") },
+                ...(user?.is_superuser
+                  ? [{ key: "analytics" as const, label: uiText("fleet.analytics") }]
+                  : []),
                 ...(canSeeQueue
                   ? [{ key: "queue" as const, label: translateUiText(locale, "Queue") }]
                   : []),
@@ -498,6 +502,7 @@ export function PrintersPage() {
             </>
           )}
 
+          {activeView === "analytics" && <FleetAnalytics />}
           {activeView === "queue" && (
             <FleetQueuePanel
               initialView={queueView}

@@ -21,6 +21,8 @@ import {
 } from "recharts";
 import { BarChart3, Settings2 } from "lucide-react";
 
+import { StatisticsSeries } from "@/components/statistics-series";
+import { useSearchParams, useRouter, usePathname } from "@/lib/navigation";
 import { PrinterPrintHistory } from "@/components/printer-print-history";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageContainer } from "@/components/ui/page-container";
@@ -847,7 +849,22 @@ export default function StatisticsPage() {
   const { locale, t } = useI18n();
   const { user } = useAuth();
   const [period, setPeriod] = useState<StatsPeriod>("30d");
-  const [section, setSection] = useState<"overview" | "rankings" | "printer-history">("overview");
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const [legacySection, setLegacySection] = useState<"overview" | "rankings" | "printer-history">(
+    "overview",
+  );
+  const section = params.get("tab") === "series" ? "series" : legacySection;
+  function setSection(next: typeof section) {
+    const target = new URLSearchParams(params);
+    if (next === "series") target.set("tab", "series");
+    else {
+      target.delete("tab");
+      setLegacySection(next);
+    }
+    router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
+  }
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const focusFirstWidget = useCallback((button: HTMLButtonElement | null) => {
     button?.focus({ preventScroll: true });
@@ -929,6 +946,7 @@ export default function StatisticsPage() {
         tabs={[
           { key: "overview", label: t("Overview") },
           { key: "rankings", label: t("Rankings") },
+          { key: "series", label: t("stats.series") },
           ...(user?.is_superuser
             ? [{ key: "printer-history" as const, label: uiText("Printer history") }]
             : []),
@@ -947,12 +965,13 @@ export default function StatisticsPage() {
       {section === "printer-history" && user?.is_superuser && (
         <PrinterPrintHistory period={period} currency={currency} />
       )}
-      {section !== "printer-history" && isLoading && (
+      {section === "series" && <StatisticsSeries stats={data} />}
+      {section !== "series" && section !== "printer-history" && isLoading && (
         <div className="animate-panel-in py-16 text-center text-sm text-muted-foreground">
           {translateUiText(locale, "Loading statistics…")}
         </div>
       )}
-      {section !== "printer-history" && isError && (
+      {section !== "series" && section !== "printer-history" && isError && (
         <Card className="animate-panel-in">
           <ErrorState
             layout="block"
@@ -962,7 +981,7 @@ export default function StatisticsPage() {
           />
         </Card>
       )}
-      {data && !denied && (
+      {section !== "series" && data && !denied && (
         <div hidden={section === "printer-history"}>
           <StatsContent
             stats={data}

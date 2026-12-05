@@ -17,6 +17,8 @@ export default defineConfig({
             VAULT_ANALYTICS_TELEMETRY_ENABLED: "true",
           },
         }
-      : server,
+      : server.command.includes("start-mock-printer.sh")
+        ? { ...server, env: { ...server.env, PLAYWRIGHT_MOCK_PRINT_SECONDS: "30" } }
+        : server,
   ),
 });

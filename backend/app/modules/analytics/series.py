@@ -18,8 +18,11 @@ from app.modules.analytics.duckdb_state_intervals import (
     StateIntervalRange,
     read_printer_state_intervals,
 )
+from app.modules.analytics.duckdb_telemetry import has_telemetry_target
+from app.modules.analytics.layout import TELEMETRY_TARGET_COLUMNS
 from app.modules.analytics.reads import MonthlyAnalyticsUnavailable
 from app.modules.analytics.rollups import Resolution, duck_rollups_exist
+from app.modules.analytics.series_scope import PrintSeriesContext
 from app.modules.analytics.series_window import (
     SeriesBucket,
     SeriesStep,
@@ -36,6 +39,8 @@ class SeriesName(StrEnum):
     NOZZLE = "nozzle"
     BED = "bed"
     CHAMBER = "chamber"
+    NOZZLE_TARGET = "nozzle_target"
+    BED_TARGET = "bed_target"
     FAN = "fan"
     PROGRESS = "progress"
 
@@ -45,12 +50,16 @@ class SeriesName(StrEnum):
             self.NOZZLE: "nozzle_c",
             self.BED: "bed_c",
             self.CHAMBER: "chamber_c",
+            self.NOZZLE_TARGET: "nozzle_target_c",
+            self.BED_TARGET: "bed_target_c",
             self.FAN: "fan",
             self.PROGRESS: "progress",
         }[self]
 
     @property
     def kind(self) -> "SeriesKind":
+        if self in (self.NOZZLE_TARGET, self.BED_TARGET):
+            return SeriesKind.SETPOINT
         if self in (self.FAN, self.PROGRESS):
             return SeriesKind.LAST
         return SeriesKind.GAUGE
@@ -59,6 +68,7 @@ class SeriesName(StrEnum):
 class SeriesKind(StrEnum):
     GAUGE = "gauge"
     LAST = "last"
+    SETPOINT = "setpoint"
 
 
 class SeriesUnit(StrEnum):
@@ -94,6 +104,13 @@ class LastSeries(BaseModel):
     n: list[int]
 
 
+class SetpointSeries(BaseModel):
+    kind: Literal[SeriesKind.SETPOINT] = SeriesKind.SETPOINT
+    unit: Literal[SeriesUnit.CELSIUS] = SeriesUnit.CELSIUS
+    last: list[float | None]
+    n: list[int]
+
+
 @dataclass(frozen=True)
 class Coverage:
     received: int
@@ -115,13 +132,17 @@ class TelemetrySeries(BaseModel):
     t: list[datetime]
     coverage: list[Coverage]
     series: dict[
-        SeriesName, Annotated[GaugeSeries | LastSeries, Field(discriminator="kind")]
+        SeriesName,
+        Annotated[
+            GaugeSeries | LastSeries | SetpointSeries, Field(discriminator="kind")
+        ],
     ]
     partial_last: bool
     gaps: list[Gap]
     state: list[PrinterStateInterval]
     retention_from: datetime | None
     as_of: datetime
+    job: PrintSeriesContext | None
 
 
 def parse_series_names(value: str) -> tuple[SeriesName, ...]:
@@ -142,10 +163,12 @@ def read_series(
     timezone: str,
     step: SeriesStep | None,
     since: datetime | None = None,
+    since_step: SeriesStep | None = None,
+    job: PrintSeriesContext | None = None,
 ) -> TelemetrySeries | MonthlyAnalyticsUnavailable:
     as_of = datetime.now(UTC)
     window = SeriesWindow.plan(start, end, timezone, step)
-    if since is None:
+    if since is None or (since_step is not None and since_step is not window.step):
         buckets = window.buckets
     else:
         if since.utcoffset() is None:
@@ -220,6 +243,7 @@ def read_series(
         state=intervals,
         retention_from=retention_from,
         as_of=as_of,
+        job=job,
     )
 
 
@@ -277,10 +301,17 @@ def _read_buckets(
     columns = [name.column for name in names]
     queries = []
     bindings: list[object] = []
+    needs_targets = any(column in TELEMETRY_TARGET_COLUMNS for column in columns)
     if raw:
+        raw_columns = columns
+        if needs_targets and not has_telemetry_target(engine, "printer_telemetry"):
+            raw_columns = [
+                "NULL::DOUBLE" if column in TELEMETRY_TARGET_COLUMNS else column
+                for column in columns
+            ]
         fields = ", ".join(
             f"{column}::DOUBLE, ({column} IS NOT NULL)::BIGINT, {column}, {column}, {column}"
-            for column in columns
+            for column in raw_columns
         )
         queries.append(
             _source(
@@ -289,8 +320,13 @@ def _read_buckets(
         )
         bindings.extend(_bindings(raw, printer_id))
     if rolled and tier is not None:
+        has_targets = not needs_targets or has_telemetry_target(
+            engine, tier.name_sql, "nozzle_target_c_last"
+        )
         fields = ", ".join(
-            f"{column}_{field}"
+            ("0::BIGINT" if field == "count" else "NULL::DOUBLE")
+            if not has_targets and column in TELEMETRY_TARGET_COLUMNS
+            else f"{column}_{field}"
             for column in columns
             for field in ("sum", "count", "min", "max", "last")
         )
@@ -350,7 +386,9 @@ def _series_values(rows: dict[int, tuple], count: int, index: int) -> list[tuple
     ]
 
 
-def _columns(name: SeriesName, values: list[tuple]) -> GaugeSeries | LastSeries:
+def _columns(
+    name: SeriesName, values: list[tuple]
+) -> GaugeSeries | LastSeries | SetpointSeries:
     avg = [row[0] for row in values]
     lo = [row[1] for row in values]
     hi = [row[2] for row in values]
@@ -358,4 +396,6 @@ def _columns(name: SeriesName, values: list[tuple]) -> GaugeSeries | LastSeries:
     n = [row[4] for row in values]
     if name.kind is SeriesKind.GAUGE:
         return GaugeSeries(avg=avg, min=lo, max=hi, n=n)
+    if name.kind is SeriesKind.SETPOINT:
+        return SetpointSeries(last=last, n=n)
     return LastSeries(last=last, n=n)

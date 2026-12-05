@@ -1140,7 +1140,7 @@ function PrinterDetailView({
           )}
 
           {activeTab === "telemetry" && (
-            <PrinterTelemetryHistory key={printerId} printerId={printerId} />
+            <PrinterTelemetryHistory key={printerId} printerId={printerId} jobs={jobs} />
           )}
           {activeTab === "files" && (
             <PrinterFiles

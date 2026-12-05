@@ -7756,6 +7756,43 @@
         "title": "FileType",
         "type": "string"
       },
+      "FleetHistory": {
+        "properties": {
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/FleetPrinterHistory"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "t": {
+            "items": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "title": "T",
+            "type": "array"
+          }
+        },
+        "required": [
+          "starts_at",
+          "ends_at",
+          "t",
+          "rows"
+        ],
+        "title": "FleetHistory",
+        "type": "object"
+      },
       "FleetLoadedSlot": {
         "properties": {
           "color_hex": {
@@ -7821,6 +7858,14 @@
         ],
         "title": "FleetLoadedSlot",
         "type": "object"
+      },
+      "FleetPeriod": {
+        "enum": [
+          "24h",
+          "7d"
+        ],
+        "title": "FleetPeriod",
+        "type": "string"
       },
       "FleetPrinterBoardRead": {
         "properties": {
@@ -7990,6 +8035,40 @@
           "status"
         ],
         "title": "FleetPrinterBoardRead",
+        "type": "object"
+      },
+      "FleetPrinterHistory": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "printer_id": {
+            "title": "Printer Id",
+            "type": "integer"
+          },
+          "state": {
+            "items": {
+              "$ref": "#/components/schemas/PrinterStateInterval"
+            },
+            "title": "State",
+            "type": "array"
+          },
+          "utilization": {
+            "items": {
+              "$ref": "#/components/schemas/UtilizationCell"
+            },
+            "title": "Utilization",
+            "type": "array"
+          }
+        },
+        "required": [
+          "printer_id",
+          "name",
+          "utilization",
+          "state"
+        ],
+        "title": "FleetPrinterHistory",
         "type": "object"
       },
       "FleetPrinterTelemetry": {
@@ -19058,6 +19137,49 @@
         "title": "PrintOutcomesRead",
         "type": "object"
       },
+      "PrintSeriesContext": {
+        "properties": {
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThermalEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "started_at",
+          "finished_at",
+          "summary"
+        ],
+        "title": "PrintSeriesContext",
+        "type": "object"
+      },
       "PrintStatisticsRead": {
         "properties": {
           "avg_filament_g": {
@@ -23587,6 +23709,8 @@
           "nozzle",
           "bed",
           "chamber",
+          "nozzle_target",
+          "bed_target",
           "fan",
           "progress"
         ],
@@ -23640,6 +23764,49 @@
           "target"
         ],
         "title": "SetTemperature",
+        "type": "object"
+      },
+      "SetpointSeries": {
+        "properties": {
+          "kind": {
+            "const": "setpoint",
+            "default": "setpoint",
+            "title": "Kind",
+            "type": "string"
+          },
+          "last": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Last",
+            "type": "array"
+          },
+          "n": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "N",
+            "type": "array"
+          },
+          "unit": {
+            "const": "celsius",
+            "default": "celsius",
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "last",
+          "n"
+        ],
+        "title": "SetpointSeries",
         "type": "object"
       },
       "SetupCheckResponse": {
@@ -25944,6 +26111,16 @@
             "title": "Gaps",
             "type": "array"
           },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintSeriesContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "partial_last": {
             "title": "Partial Last",
             "type": "boolean"
@@ -25965,7 +26142,8 @@
               "discriminator": {
                 "mapping": {
                   "gauge": "#/components/schemas/GaugeSeries",
-                  "last": "#/components/schemas/LastSeries"
+                  "last": "#/components/schemas/LastSeries",
+                  "setpoint": "#/components/schemas/SetpointSeries"
                 },
                 "propertyName": "kind"
               },
@@ -25975,6 +26153,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/LastSeries"
+                },
+                {
+                  "$ref": "#/components/schemas/SetpointSeries"
                 }
               ]
             },
@@ -26028,7 +26209,8 @@
           "gaps",
           "state",
           "retention_from",
-          "as_of"
+          "as_of",
+          "job"
         ],
         "title": "TelemetrySeries",
         "type": "object"
@@ -26149,6 +26331,120 @@
           "points"
         ],
         "title": "TemperatureSeries",
+        "type": "object"
+      },
+      "ThermalEvidence": {
+        "properties": {
+          "bed_heatup_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bed Heatup Seconds"
+          },
+          "bed_mean_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bed Mean C"
+          },
+          "bed_peak_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bed Peak C"
+          },
+          "chamber_mean_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chamber Mean C"
+          },
+          "chamber_peak_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chamber Peak C"
+          },
+          "missed_samples": {
+            "title": "Missed Samples",
+            "type": "integer"
+          },
+          "nozzle_heatup_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nozzle Heatup Seconds"
+          },
+          "nozzle_mean_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nozzle Mean C"
+          },
+          "nozzle_peak_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nozzle Peak C"
+          },
+          "samples": {
+            "title": "Samples",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "samples",
+          "missed_samples",
+          "nozzle_peak_c",
+          "nozzle_mean_c",
+          "bed_peak_c",
+          "bed_mean_c",
+          "chamber_peak_c",
+          "chamber_mean_c",
+          "nozzle_heatup_seconds",
+          "bed_heatup_seconds"
+        ],
+        "title": "ThermalEvidence",
         "type": "object"
       },
       "TimeBucketRead": {
@@ -26800,6 +27096,36 @@
           }
         },
         "title": "UserUpdate",
+        "type": "object"
+      },
+      "UtilizationCell": {
+        "properties": {
+          "available_seconds": {
+            "title": "Available Seconds",
+            "type": "number"
+          },
+          "printing_seconds": {
+            "title": "Printing Seconds",
+            "type": "number"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate"
+          }
+        },
+        "required": [
+          "printing_seconds",
+          "available_seconds",
+          "rate"
+        ],
+        "title": "UtilizationCell",
         "type": "object"
       },
       "ValidationError": {
@@ -29506,6 +29832,72 @@
         ]
       }
     },
+    "/api/v1/analytics/fleet/history": {
+      "get": {
+        "operationId": "fleet_history_api_v1_analytics_fleet_history_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FleetPeriod",
+              "default": "24h"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "default": "UTC",
+              "maxLength": 100,
+              "title": "Tz",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FleetHistory"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MonthlyAnalyticsUnavailable"
+                    }
+                  ],
+                  "title": "Response Fleet History Api V1 Analytics Fleet History Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read administrative fleet utilization and state history",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
     "/api/v1/analytics/metrics/{metric}/series": {
       "get": {
         "operationId": "metric_series_api_v1_analytics_metrics__metric__series_get",
@@ -29973,6 +30365,22 @@
                 }
               ],
               "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since_step",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SeriesStep"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since Step"
             }
           }
         ],

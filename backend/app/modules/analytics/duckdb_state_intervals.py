@@ -104,7 +104,7 @@ _INTERVALS = """
 
 # The greatest preceding end keeps nested windows in the same overlap group.
 # Measure the union's intersection with observed online time.
-_UTILIZATION = """
+_MAINTENANCE = """
     , maintenance AS (
         SELECT m.printer_id, greatest(m.starts_at, $start_at::TIMESTAMP) AS starts_at,
                least(m.ends_at, $end_at::TIMESTAMP) AS ends_at
@@ -126,7 +126,13 @@ _UTILIZATION = """
     ), merged_maintenance AS (
         SELECT printer_id, min(starts_at) AS starts_at, max(ends_at) AS ends_at
         FROM maintenance_islands GROUP BY printer_id, span
-    ), interval_durations AS (
+    )
+"""
+
+_UTILIZATION = (
+    _MAINTENANCE
+    + """
+    , interval_durations AS (
         SELECT s.printer_id, s.state, s.starts_at,
                epoch_us(s.ends_at) - epoch_us(s.starts_at) AS duration,
                coalesce(sum(epoch_us(least(s.ends_at, m.ends_at))
@@ -151,6 +157,36 @@ _UTILIZATION = """
            coalesce(sum(duration) FILTER (WHERE state IS NULL), 0)
     FROM coverage GROUP BY printer_id ORDER BY printer_id
 """
+)
+
+
+_FLEET_UTILIZATION = (
+    _MAINTENANCE
+    + """
+    , buckets AS (
+        SELECT unnest($starts::TIMESTAMP[]) AS bucket, unnest($ends::TIMESTAMP[]) AS bucket_end
+    ), clipped_buckets AS (
+        SELECT s.printer_id, b.bucket, s.state,
+               greatest(s.starts_at, b.bucket) AS starts_at,
+               least(s.ends_at, b.bucket_end) AS ends_at
+        FROM printer_state_interval s
+        JOIN buckets b ON s.starts_at < b.bucket_end AND s.ends_at > b.bucket
+        WHERE s.state IN ('printing', 'idle', 'paused')
+    ), available AS (
+        SELECT s.printer_id, s.bucket, s.state, s.starts_at,
+               epoch_us(s.ends_at) - epoch_us(s.starts_at) -
+               coalesce(sum(epoch_us(least(s.ends_at, m.ends_at)) -
+                   epoch_us(greatest(s.starts_at, m.starts_at))) FILTER (WHERE m.starts_at IS NOT NULL), 0)
+                   AS duration
+        FROM clipped_buckets s LEFT JOIN merged_maintenance m
+            ON s.printer_id = m.printer_id AND m.starts_at < s.ends_at AND m.ends_at > s.starts_at
+        GROUP BY s.printer_id, s.bucket, s.state, s.starts_at, s.ends_at
+    )
+    SELECT printer_id, bucket, coalesce(sum(duration) FILTER (WHERE state = 'printing'), 0),
+           sum(duration)
+    FROM available GROUP BY printer_id, bucket ORDER BY printer_id, bucket
+"""
+)
 
 
 def _read_intervals(
@@ -158,6 +194,7 @@ def _read_intervals(
     printer_ids: tuple[int, ...],
     period: StateIntervalRange,
     select: str,
+    bucket_bounds: dict | None = None,
 ) -> list[tuple]:
     if not printer_ids:
         return []
@@ -173,6 +210,7 @@ def _read_intervals(
             "start_at": period.start_at.astimezone(UTC).replace(tzinfo=None),
             "end_at": period.end_at.astimezone(UTC).replace(tzinfo=None),
             "cadence": timedelta(seconds=SAMPLE_SECONDS),
+            **(bucket_bounds if bucket_bounds is not None else {}),
         },
     ).fetchall()
 
@@ -181,12 +219,20 @@ def read_printer_state_intervals(
     engine: "DuckDBPyConnection", printer_id: int, period: StateIntervalRange
 ) -> list[PrinterStateInterval]:
     """Read the whole bounded period for an already authorized printer."""
+    return read_fleet_state_intervals(engine, (printer_id,), period)
+
+
+def read_fleet_state_intervals(
+    engine: "DuckDBPyConnection",
+    printer_ids: tuple[int, ...],
+    period: StateIntervalRange,
+) -> list[PrinterStateInterval]:
     rows = _read_intervals(
         engine,
-        (printer_id,),
+        printer_ids,
         period,
         " SELECT printer_id, starts_at, ends_at, state "
-        "FROM printer_state_interval ORDER BY starts_at",
+        "FROM printer_state_interval ORDER BY printer_id, starts_at",
     )
     return [
         PrinterStateInterval(
@@ -208,3 +254,23 @@ def read_utilization(
         PrinterUtilization(*row)
         for row in _read_intervals(engine, printer_ids, period, _UTILIZATION)
     ]
+
+
+def read_bucketed_utilization(
+    engine: "DuckDBPyConnection",
+    printer_ids: tuple[int, ...],
+    buckets: tuple[tuple[datetime, datetime], ...],
+) -> dict[tuple[int, datetime], tuple[int, int]]:
+    return {
+        (printer_id, ensure_utc(bucket)): (printing, available)
+        for printer_id, bucket, printing, available in _read_intervals(
+            engine,
+            printer_ids,
+            StateIntervalRange(buckets[0][0], buckets[-1][1]),
+            _FLEET_UTILIZATION,
+            {
+                "starts": [start.replace(tzinfo=None) for start, _ in buckets],
+                "ends": [end.replace(tzinfo=None) for _, end in buckets],
+            },
+        )
+    }

@@ -24,6 +24,8 @@ import type { DerivativeState, JobState } from "@/types";
 export type EventNotice =
   | { type: "resync" }
   | { type: "derivative_policy" }
+  | { type: "telemetry"; printer_id: number }
+  | { type: "analytics_changed" }
   // `revision` is present on Model channels only: the Model's derivative
   // revision when the subscription took effect (`ModelRead.derivatives_revision`).
   | { type: "subscribed"; channel: string; revision?: string }
@@ -138,6 +140,8 @@ function parse(data: string): EventNotice | null {
     const notice: EventNotice = JSON.parse(data);
     return notice.type === "resync" ||
       notice.type === "derivative_policy" ||
+      notice.type === "telemetry" ||
+      notice.type === "analytics_changed" ||
       notice.type === "subscribed" ||
       notice.type === "job" ||
       notice.type === "derivative"
@@ -303,7 +307,29 @@ export function followModel(modelId: number, listener: EventListener): () => voi
     )
       listener(notice);
   };
-  const unsubscribe = subscribeEvents(filtered);
+  return followChannel(channel, filtered);
+}
+
+export function followPrinterTelemetry(printerId: number, listener: EventListener): () => void {
+  const channel = `telemetry:printer:${printerId}`;
+  return followChannel(channel, (notice) => {
+    if (
+      notice.type === "resync" ||
+      (notice.type === "subscribed" && notice.channel === channel) ||
+      (notice.type === "telemetry" && notice.printer_id === printerId)
+    )
+      listener(notice);
+  });
+}
+
+export function followAnalytics(listener: EventListener): () => void {
+  return followChannel("analytics:changed", (notice) => {
+    if (notice.type === "resync" || notice.type === "analytics_changed") listener(notice);
+  });
+}
+
+function followChannel(channel: string, listener: EventListener): () => void {
+  const unsubscribe = subscribeEvents(listener);
   const count = followed.get(channel) ?? 0;
   followed.set(channel, count + 1);
   if (count === 0) send({ subscribe: channel });

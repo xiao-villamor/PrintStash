@@ -107,6 +107,8 @@ PRINT_FACT = (
     string("failure_category"),
 )
 
+TELEMETRY_TARGET_COLUMNS = ("nozzle_target_c", "bed_target_c")
+
 TELEMETRY_LEDGER = (
     integer("printer_id", nullable=False),
     timestamp("sampled_at", nullable=False),
@@ -114,7 +116,15 @@ TELEMETRY_LEDGER = (
     integer("print_job_id"),
     *(
         measure(name)
-        for name in ("nozzle_c", "bed_c", "chamber_c", "progress", "fan", "speed")
+        for name in (
+            "nozzle_c",
+            "bed_c",
+            "chamber_c",
+            "progress",
+            "fan",
+            "speed",
+            *TELEMETRY_TARGET_COLUMNS,
+        )
     ),
 )
 

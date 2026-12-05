@@ -68,6 +68,8 @@ class SeriesWindow:
         end: datetime,
         timezone: str,
         step: SeriesStep | None = None,
+        *,
+        manual_limits: bool = True,
     ) -> "SeriesWindow":
         if start.utcoffset() is None or end.utcoffset() is None:
             raise SeriesWindowError("Series bounds must include a timezone")
@@ -92,7 +94,11 @@ class SeriesWindow:
                     islice(_buckets(start, end, zone, candidate), maximum + 1)
                 )
                 if len(buckets) <= maximum:
-                    if step is not None and len(buckets) < MANUAL_MIN_POINTS:
+                    if (
+                        manual_limits
+                        and step is not None
+                        and len(buckets) < MANUAL_MIN_POINTS
+                    ):
                         raise SeriesWindowError("Manual step must yield 30–2000 points")
                     return cls(candidate, _tier(candidate, buckets), buckets)
         except OverflowError:

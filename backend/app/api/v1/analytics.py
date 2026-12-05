@@ -1,6 +1,6 @@
 """Read-only analytics endpoints, scoped like the established print statistics."""
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -11,6 +11,11 @@ from app.core.time import ensure_utc
 from app.db.models import PrinterRole, User
 from app.db.session import get_session
 from app.modules.administration.runtime_config import get_config
+from app.modules.analytics.fleet_series import (
+    FleetHistory,
+    FleetPeriod,
+    read_fleet_history,
+)
 from app.modules.analytics.metric_catalog import CalendarGrain, MetricKind
 from app.modules.analytics.metric_reads import Calendar, MetricFilters, WeekStart
 from app.modules.analytics.metric_series import MetricSeriesReport, read_metric_series
@@ -90,6 +95,7 @@ def printer_series(
     step: SeriesStep | Literal["auto"] = "auto",
     tz: Annotated[str, Query(max_length=100)] = "UTC",
     since: datetime | None = None,
+    since_step: SeriesStep | None = None,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> TelemetrySeries | MonthlyAnalyticsUnavailable:
@@ -105,6 +111,8 @@ def printer_series(
             tz,
             None if step == "auto" else step,
             since,
+            since_step,
+            scope.job,
         )
     except SeriesWindowError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
@@ -141,6 +149,24 @@ def metric_series(
             session, current_user, metric, filters, Calendar(step, tz, week_start)
         )
     except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+
+
+@router.get(
+    "/fleet/history",
+    dependencies=[Depends(require_superuser)],
+    summary="Read administrative fleet utilization and state history",
+)
+def fleet_history(
+    period: FleetPeriod = FleetPeriod.DAY,
+    tz: Annotated[str, Query(max_length=100)] = "UTC",
+    session: Session = Depends(get_session),
+) -> FleetHistory | MonthlyAnalyticsUnavailable:
+    end = datetime.now(UTC)
+    start = end - timedelta(days=1 if period is FleetPeriod.DAY else 7)
+    try:
+        return read_fleet_history(session, start, end, tz, period)
+    except SeriesWindowError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
 
 

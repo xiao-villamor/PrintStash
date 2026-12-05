@@ -208,3 +208,26 @@ class TestDuckDBLedgerPartitions:
         assert len(series.points) <= 720
         assert series.points[0].at == start
         assert (series.points[0].samples, series.points[0].nozzle_max_c) == (2, 220)
+
+    def test_upgrades_partitioned_readings_with_nullable_setpoints(self, tmp_path):
+        from app.modules.analytics.duckdb_projection import connect
+        from app.modules.analytics.layout import TELEMETRY_LEDGER, physical_columns
+
+        path = tmp_path / "analytics.duckdb"
+        old_layout = physical_columns(TELEMETRY_LEDGER[:-2])
+        with connect(path) as stored:
+            stored.execute(f"CREATE TABLE printer_telemetry_schema ({old_layout})")
+            stored.execute(f"CREATE TABLE printer_telemetry_202601 ({old_layout})")
+            stored.execute(
+                "INSERT INTO printer_telemetry_202601 (printer_id, sampled_at, state, nozzle_c) VALUES (10, '2026-01-02', 'idle', 27)"
+            )
+            stored.execute(
+                "CREATE VIEW printer_telemetry AS SELECT * FROM printer_telemetry_202601"
+            )
+
+        append_duckdb(path, [], None)
+
+        with connect(path) as stored:
+            assert stored.execute(
+                "SELECT printer_id, nozzle_c, nozzle_target_c, bed_target_c FROM printer_telemetry"
+            ).fetchall() == [(10, 27, None, None)]

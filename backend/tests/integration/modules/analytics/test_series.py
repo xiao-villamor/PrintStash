@@ -145,3 +145,58 @@ class TestReadSeries:
         assert result.t == axis[cursor_index + 1 :]
         assert len(result.coverage) == len(result.t)
         assert [interval.starts_at for interval in result.state] == result.t[:1]
+
+    def test_selects_the_latest_setpoint_in_a_minute_rollup(self, ledger):
+        from app.modules.analytics.series import SetpointSeries
+
+        append_duckdb(
+            ledger,
+            [
+                TelemetrySample(
+                    1,
+                    _START + timedelta(seconds=seconds),
+                    State.PRINTING,
+                    None,
+                    200,
+                    60,
+                    None,
+                    None,
+                    None,
+                    None,
+                    nozzle_target_c=target,
+                )
+                for seconds, target in ((0, 210), (5, 0), (10, None))
+            ],
+            None,
+        )
+        result = read_series(
+            1,
+            (SeriesName.NOZZLE_TARGET,),
+            _START,
+            _START + timedelta(hours=24),
+            "UTC",
+            None,
+        )
+
+        assert isinstance(result, TelemetrySeries)
+        values = result.series[SeriesName.NOZZLE_TARGET]
+        assert isinstance(values, SetpointSeries)
+        assert values.last[0] == 0
+        assert values.n[0] == 2
+
+    def test_replaces_the_axis_when_the_automatic_step_changes(self, ledger):
+        append_duckdb(ledger, [], None)
+        result = read_series(
+            1,
+            (SeriesName.NOZZLE,),
+            _START,
+            _START + timedelta(hours=1, seconds=1),
+            "UTC",
+            None,
+            _START + timedelta(minutes=45),
+            SeriesStep.FIVE_SECONDS,
+        )
+
+        assert isinstance(result, TelemetrySeries)
+        assert result.step is SeriesStep.FIFTEEN_SECONDS
+        assert result.t[0] == _START

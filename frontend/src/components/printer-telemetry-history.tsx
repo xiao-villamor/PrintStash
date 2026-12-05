@@ -1,11 +1,12 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useId, useRef, useState } from "react";
 import {
   Area,
   CartesianGrid,
   ComposedChart,
   Line,
   ReferenceArea,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -17,6 +18,12 @@ import { ErrorState } from "@/components/ui/error-state";
 import { inputClasses } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getTelemetrySeries, TELEMETRY_STEPS, type TelemetrySeries } from "@/lib/api/analytics";
+import { mergeTelemetryDelta, STEP_MS, telemetryCursor } from "@/features/printers/telemetry-delta";
+import { supportsTelemetryStep } from "@/features/printers/telemetry-options";
+import { useTelemetryRefresh } from "@/features/printers/telemetry-refresh";
+import { parseApiInstant } from "@/lib/format";
+import { Link } from "@/lib/link";
+import type { PrintJobRead } from "@/types";
 import { currentLocale, knownUiText, uiText } from "@/lib/locale";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 
@@ -29,7 +36,7 @@ const PRESETS = [
   ["30d", 30 * 24 * 60 * 60_000],
   ["90d", 90 * 24 * 60 * 60_000],
 ] as const;
-const SERIES = ["nozzle", "bed", "chamber", "fan"] as const;
+const SERIES = ["nozzle", "bed", "chamber", "nozzle_target", "bed_target", "fan"] as const;
 const SENSOR_STYLE = [
   { key: "nozzle", labelKey: "Hotend", stroke: "var(--chart-1)", dash: undefined },
   { key: "bed", labelKey: "Bed", stroke: "var(--chart-2)", dash: "5 2" },
@@ -54,8 +61,10 @@ function band(min: number | null | undefined, max: number | null | undefined) {
 function TelemetryGraphs({
   data,
   zoom,
+  jobs,
 }: {
   data: TelemetrySeries;
+  jobs: readonly PrintJobRead[];
   zoom: (from: number, to: number) => void;
 }) {
   const syncId = useId();
@@ -82,6 +91,15 @@ function TelemetryGraphs({
     minute: "2-digit",
   };
   if (data.step.endsWith("s")) timeOptions.second = "2-digit";
+  const markers = data.job
+    ? []
+    : jobs.flatMap((job) => {
+        const start = parseApiInstant(job.started_at)?.getTime() ?? null;
+        const end = parseApiInstant(job.finished_at)?.getTime() ?? null;
+        const started = start !== null && start >= from && start < to ? start : null;
+        const finished = end !== null && end >= from && end < to ? end : null;
+        return started !== null || finished !== null ? [{ job, started, finished }] : [];
+      });
   const formatTime = new Intl.DateTimeFormat(currentLocale(), timeOptions);
   const points = data.t.map((time, index) => {
     const nozzle = data.series.nozzle;
@@ -99,6 +117,8 @@ function TelemetryGraphs({
       bedBand: band(bed?.min[index], bed?.max[index]),
       chamberBand: band(chamber?.min[index], chamber?.max[index]),
       fan: data.series.fan?.last[index],
+      nozzleTarget: data.series.nozzle_target?.last[index],
+      bedTarget: data.series.bed_target?.last[index],
     };
   });
 
@@ -196,6 +216,64 @@ function TelemetryGraphs({
                 connectNulls={false}
               />
             )}
+            {temperature && (
+              <>
+                <Line
+                  type="stepAfter"
+                  dataKey="nozzleTarget"
+                  name={uiText("Hotend target")}
+                  stroke="var(--chart-1)"
+                  strokeDasharray="2 4"
+                  dot={false}
+                  isAnimationActive={false}
+                  connectNulls={false}
+                />
+                <Line
+                  type="stepAfter"
+                  dataKey="bedTarget"
+                  name={uiText("Bed target")}
+                  stroke="var(--chart-2)"
+                  strokeDasharray="2 4"
+                  dot={false}
+                  isAnimationActive={false}
+                  connectNulls={false}
+                />
+              </>
+            )}
+            {temperature &&
+              markers.flatMap(({ job, started, finished }) => [
+                started === null ? null : (
+                  <ReferenceLine
+                    key={`${job.id}-start`}
+                    x={started}
+                    stroke="var(--muted-foreground)"
+                  />
+                ),
+                finished === null ? null : (
+                  <ReferenceLine
+                    key={`${job.id}-end`}
+                    x={finished}
+                    stroke="var(--muted-foreground)"
+                    strokeDasharray="3 3"
+                  />
+                ),
+              ])}
+            {data.job && (
+              <>
+                <ReferenceLine
+                  x={Date.parse(data.job.started_at)}
+                  label={uiText("Started")}
+                  stroke="var(--muted-foreground)"
+                />
+                {data.job.finished_at && (
+                  <ReferenceLine
+                    x={Date.parse(data.job.finished_at)}
+                    label={uiText("Finished")}
+                    stroke="var(--muted-foreground)"
+                  />
+                )}
+              </>
+            )}
             {data.partial_last && points.at(-1) && (
               <ReferenceArea
                 x1={points.at(-1)?.at}
@@ -222,6 +300,26 @@ function TelemetryGraphs({
 
   return (
     <div className="space-y-4">
+      {data.job?.summary && (
+        <dl className="grid gap-3 rounded border border-border p-3 sm:grid-cols-4">
+          <div>
+            <dt className="text-xs text-muted-foreground">{uiText("telemetry.samples")}</dt>
+            <dd>{data.job.summary.samples}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">{uiText("telemetry.missedSamples")}</dt>
+            <dd>{data.job.summary.missed_samples}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">{uiText("telemetry.nozzlePeak")}</dt>
+            <dd>{formatValue(data.job.summary.nozzle_peak_c)}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">{uiText("telemetry.bedPeak")}</dt>
+            <dd>{formatValue(data.job.summary.bed_peak_c)}</dd>
+          </div>
+        </dl>
+      )}
       <figure aria-label={uiText("Printer state")}>
         <figcaption className="mb-1 text-xs text-muted-foreground">
           {uiText("Printer state")}
@@ -275,9 +373,28 @@ function TelemetryGraphs({
               {uiText(labelKey)}
             </span>
           ))}
+          {data.series.nozzle_target?.n.some((count) => count > 0) && (
+            <span>{uiText("Hotend target")}</span>
+          )}
+          {data.series.bed_target?.n.some((count) => count > 0) && (
+            <span>{uiText("Bed target")}</span>
+          )}
         </figcaption>
         {chart(true)}
       </figure>
+      {markers.length > 0 && (
+        <ul className="flex flex-wrap gap-3 text-xs">
+          {markers.map(({ job, started, finished }) => (
+            <li key={job.id}>
+              <Link href={`/printers/${job.printer_id}?tab=telemetry&job=${job.id}`}>
+                {uiText("Run #{value1}", { value1: String(job.id) })}
+                {started !== null && ` · ${uiText("Started")} ${formatTime.format(started)}`}
+                {finished !== null && ` · ${uiText("Finished")} ${formatTime.format(finished)}`}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
       <figure aria-label={uiText("Fan")}>
         <figcaption className="text-xs text-muted-foreground">{uiText("Fan")} (%)</figcaption>
         {chart(false)}
@@ -315,6 +432,12 @@ function TelemetryGraphs({
                   </th>
                 ))}
                 <th scope="col" className="p-2 text-start">
+                  {uiText("telemetry.temperatureColumn", { sensor: uiText("Hotend target") })}
+                </th>
+                <th scope="col" className="p-2 text-start">
+                  {uiText("telemetry.temperatureColumn", { sensor: uiText("Bed target") })}
+                </th>
+                <th scope="col" className="p-2 text-start">
                   {uiText("Fan")} (%)
                 </th>
                 <th scope="col" className="p-2 text-start">
@@ -331,6 +454,8 @@ function TelemetryGraphs({
                   <td className="p-2">{formatValue(point.nozzle)}</td>
                   <td className="p-2">{formatValue(point.bed)}</td>
                   <td className="p-2">{formatValue(point.chamber)}</td>
+                  <td className="p-2">{formatValue(point.nozzleTarget)}</td>
+                  <td className="p-2">{formatValue(point.bedTarget)}</td>
                   <td className="p-2">{formatValue(point.fan)}</td>
                   <td className="p-2">
                     {point.coverage.received}/{point.coverage.expected}
@@ -345,7 +470,13 @@ function TelemetryGraphs({
   );
 }
 
-export function PrinterTelemetryHistory({ printerId }: { printerId: number }) {
+export function PrinterTelemetryHistory({
+  printerId,
+  jobs = [],
+}: {
+  printerId: number;
+  jobs?: readonly PrintJobRead[];
+}) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -354,43 +485,71 @@ export function PrinterTelemetryHistory({ printerId }: { printerId: number }) {
   const step = TELEMETRY_STEPS.find((value) => value === params.get("step")) ?? "auto";
   const candidateJob = Number(params.get("job"));
   const jobId = Number.isSafeInteger(candidateJob) && candidateJob > 0 ? candidateJob : null;
+  const activeJob = jobs.find(
+    (job) =>
+      job.started_at &&
+      (job.state === "started" || job.state === "printing" || job.state === "paused"),
+  );
+  const selectableJob = jobId ?? activeJob?.id;
   const explicitStart = params.get("from");
   const explicitEnd = params.get("to");
   const custom = Boolean(
     explicitStart && explicitEnd && Date.parse(explicitStart) < Date.parse(explicitEnd),
   );
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const queryClient = useQueryClient();
+  const reset = useRef(false);
+  const shortRange = preset[1] <= 3_600_000;
+  const queryKey = [
+    "printer-telemetry-series",
+    printerId,
+    jobId,
+    preset[0],
+    step,
+    explicitStart,
+    explicitEnd,
+    timezone,
+  ] as const;
   const query = useQuery({
-    queryKey: [
-      "printer-telemetry-series",
-      printerId,
-      jobId,
-      preset[0],
-      step,
-      explicitStart,
-      explicitEnd,
-      timezone,
-    ],
-    queryFn: ({ signal }) => {
-      if (jobId !== null && !custom) {
-        return getTelemetrySeries({ printerId, jobId }, SERIES, step, timezone, { signal });
-      }
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const cached =
+        queryClient.getQueryData<Awaited<ReturnType<typeof getTelemetrySeries>>>(queryKey);
+      const old = cached && "t" in cached ? cached : undefined;
+      const cursor =
+        !reset.current && !custom && shortRange && old ? telemetryCursor(old) : undefined;
+      reset.current = false;
       const now = Date.now();
-      return getTelemetrySeries(
-        {
-          printerId,
-          from: custom && explicitStart ? explicitStart : new Date(now - preset[1]).toISOString(),
-          to: custom && explicitEnd ? explicitEnd : new Date(now).toISOString(),
-        },
-        SERIES,
-        step,
-        timezone,
-        { signal },
-      );
+      // Advance the left edge in full UTC minutes. Each supported step in a
+      // short range divides one minute, so cached leading buckets remain exact.
+      const start = shortRange ? Math.floor(now / 60_000) * 60_000 - preset[1] : now - preset[1];
+      const range =
+        jobId !== null && !custom
+          ? { printerId, jobId }
+          : {
+              printerId,
+              from: custom && explicitStart ? explicitStart : new Date(start).toISOString(),
+              to: custom && explicitEnd ? explicitEnd : new Date(now).toISOString(),
+            };
+      const next = await getTelemetrySeries(range, SERIES, step, timezone, { signal, cursor });
+      return old && cursor && "t" in next ? mergeTelemetryDelta(old, next) : next;
     },
     placeholderData: keepPreviousData,
     staleTime: 30_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
   });
+  const currentStep = query.data && "t" in query.data ? query.data.step : undefined;
+  useTelemetryRefresh(
+    printerId,
+    !custom && !(query.data && "t" in query.data && query.data.job?.finished_at),
+    currentStep ? STEP_MS[currentStep] : 5_000,
+    () => void query.refetch({ cancelRefetch: false }),
+    () => {
+      reset.current = true;
+    },
+  );
 
   function updateParams(update: (next: URLSearchParams) => void) {
     const next = new URLSearchParams(params);
@@ -404,6 +563,13 @@ export function PrinterTelemetryHistory({ printerId }: { printerId: number }) {
   }
 
   const data = query.data;
+  const options = TELEMETRY_STEPS.filter(
+    (candidate) =>
+      candidate === step ||
+      (data &&
+        "t" in data &&
+        supportsTelemetryStep(candidate, Date.parse(data.from), Date.parse(data.to))),
+  );
   return (
     <section aria-label={uiText("Telemetry")} className="printer-desk-section space-y-4">
       <div className="flex flex-wrap items-end gap-3">
@@ -416,16 +582,19 @@ export function PrinterTelemetryHistory({ printerId }: { printerId: number }) {
             onChange={(event) =>
               updateParams((next) => {
                 const selected = event.currentTarget.value;
-                if (selected !== "job") {
+                if (selected === "job" && selectableJob !== undefined) {
+                  next.set("job", String(selectableJob));
+                } else {
                   next.set("range", selected);
                   next.delete("job");
                 }
+                next.delete("step");
                 resetZoom(next);
               })
             }
           >
             {custom && <option value="custom">{uiText("Custom")}</option>}
-            {jobId !== null && <option value="job">{uiText("This print")}</option>}
+            {selectableJob !== undefined && <option value="job">{uiText("This print")}</option>}
             {PRESETS.map(([value]) => (
               <option key={value} value={value}>
                 {value}
@@ -444,7 +613,7 @@ export function PrinterTelemetryHistory({ printerId }: { printerId: number }) {
             }
           >
             <option value="auto">{uiText("Auto")}</option>
-            {TELEMETRY_STEPS.map((value) => (
+            {options.map((value) => (
               <option key={value} value={value}>
                 {value}
               </option>
@@ -474,6 +643,7 @@ export function PrinterTelemetryHistory({ printerId }: { printerId: number }) {
         <div aria-busy={query.isFetching} className={query.isFetching ? "opacity-60" : undefined}>
           <TelemetryGraphs
             data={data}
+            jobs={jobs}
             zoom={(from, to) =>
               updateParams((next) => {
                 next.set("from", new Date(from).toISOString());

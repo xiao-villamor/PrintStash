@@ -58,6 +58,8 @@ class TestTelemetryArchive:
                     25.0,
                     0.0,
                     100.0,
+                    None,
+                    None,
                 )
             ]
         series = read_temperature_series(

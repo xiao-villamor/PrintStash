@@ -162,10 +162,20 @@ but these figures alone cannot identify the cause of a failed print.
 ## Printer telemetry history
 
 Open a printer's **Telemetry** tab to see recorded state, temperature and
-fan history. Select a range or drag across a chart to zoom. The range and
+fan history and recorded heater targets. Select a range or drag across a chart to zoom. The range and
 step are saved in the URL. Open **View data table** for time bounds,
 values and sample coverage. From a printer's **Jobs** tab, select a run
-and choose **View telemetry** to open its range.
+and choose **View telemetry** to open its range. Print markers link to
+the selected run. The print view shows its recorded thermal summary once
+processing finishes. For short live ranges, the browser requests new
+buckets after the last complete bucket. The final partial bucket is
+replaced as samples arrive.
+
+The **Time series** tab in Statistics offers outcome, success rate, cost
+and filament graphs. Use printer, material and collection filters, and
+choose a day, week or month step. In **Printers → Fleet analytics**,
+administrators can compare utilization across printers and see their
+state timelines for the last 24 hours or seven days.
 
 ## Printer telemetry series API
 
@@ -174,6 +184,8 @@ Use `GET /api/v1/analytics/series` with `printer_id`, a comma-separated
 view access to the printer. The series are `nozzle`, `bed`, `chamber`,
 `fan`, and `progress`. Temperatures include an average, minimum, maximum
 and count. Fan and progress include the last reported value and count.
+`nozzle_target` and `bed_target` return the last recorded setpoint in each
+bucket. Older samples have null setpoints.
 
 The `step` defaults to `auto`. The available steps in ascending order are
 `5s`, `15s`, `30s`, `1m`, `5m`, `15m`, `1h`, `6h`, and `1d`. Automatic
@@ -202,7 +214,8 @@ or still-open final bucket sets `partial_last`. The `state` intervals and
 reader began serving the snapshot.
 
 For incremental reads, keep the same step and timezone and send `since`
-with the last **complete** bucket's start time. The response includes only
+with the last **complete** bucket's start time. Send the previous step as
+`since_step` to get a full replacement if the automatic step changes. The response includes only
 bucket starts strictly after that time, so an earlier partial bucket can
 be refreshed when more samples arrive.
 

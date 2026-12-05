@@ -507,3 +507,16 @@ class TestMetricSeries:
 
         assert response.status_code == 422
         assert "Unknown IANA timezone" in response.json()["detail"]
+
+
+class TestFleetHistory:
+    def test_requires_authentication(self, client):
+        assert client.get("/api/v1/analytics/fleet/history").status_code == 401
+
+    def test_requires_an_administrator(self, client, user_headers):
+        reply = client.get(
+            "/api/v1/analytics/fleet/history",
+            headers=user_headers("fleet-history-viewer"),
+        )
+
+        assert reply.status_code == 403

@@ -11,14 +11,14 @@ from pydantic import TypeAdapter
 
 from app.core.time import ensure_utc
 from app.modules.analytics.configuration import configured_analytics
+from app.modules.analytics.duckdb_telemetry import ledger_projection
+from app.modules.analytics.layout import TELEMETRY_LEDGER
 from app.modules.analytics.rollups import rebuild_duck_rollups
 from app.modules.analytics.telemetry import TelemetrySample
 
 ARTIFACT = "printer-telemetry.jsonl"
 _BATCH = 4096
-_COLUMNS = "printer_id, sampled_at, state, print_job_id, nozzle_c, bed_c, chamber_c, progress, fan, speed"
-_COLUMN_NAMES = tuple(_COLUMNS.split(", "))
-_SELECT = f"SELECT {_COLUMNS} FROM printer_telemetry ORDER BY printer_id, sampled_at"
+_COLUMN_NAMES = tuple(column.name for column in TELEMETRY_LEDGER)
 _R_SQL = TypeAdapter(TelemetrySample)
 _Row: TypeAlias = Sequence
 
@@ -57,7 +57,10 @@ def export_ledger(path: Path) -> dict[str, int | str] | None:
             "SELECT 1 FROM information_schema.tables WHERE table_name = 'printer_telemetry'"
         ).fetchone():
             return None
-        cursor = engine.execute(_SELECT)
+        columns = ledger_projection(engine, "printer_telemetry")
+        cursor = engine.execute(
+            f"SELECT {columns} FROM printer_telemetry ORDER BY printer_id, sampled_at"
+        )
         return _write_rows(path, iter(lambda: cursor.fetchmany(_BATCH), []))
 
 

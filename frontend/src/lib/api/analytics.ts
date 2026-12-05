@@ -31,9 +31,10 @@ export function saveTelemetryRetention(
 export const TELEMETRY_STEPS = ["5s", "15s", "30s", "1m", "5m", "15m", "1h", "6h", "1d"] as const;
 export type TelemetryStep = (typeof TELEMETRY_STEPS)[number];
 export type TemperatureSensor = "nozzle" | "bed" | "chamber";
-type TelemetryName = TemperatureSensor | "fan" | "progress";
+type SetpointSensor = "nozzle_target" | "bed_target";
+type TelemetryName = TemperatureSensor | SetpointSensor | "fan" | "progress";
 
-interface GaugeSeries {
+export interface GaugeSeries {
   kind: "gauge";
   unit: "celsius";
   avg: (number | null)[];
@@ -42,9 +43,16 @@ interface GaugeSeries {
   n: number[];
 }
 
-interface LastSeries {
+export interface LastSeries {
   kind: "last";
   unit: "percent";
+  last: (number | null)[];
+  n: number[];
+}
+
+export interface SetpointSeries {
+  kind: "setpoint";
+  unit: "celsius";
   last: (number | null)[];
   n: number[];
 }
@@ -56,7 +64,11 @@ export interface TelemetrySeries {
   to: string;
   tz: string;
   t: string[];
-  series: Partial<Record<TemperatureSensor, GaugeSeries> & Record<"fan" | "progress", LastSeries>>;
+  series: Partial<
+    Record<TemperatureSensor, GaugeSeries> &
+      Record<SetpointSensor, SetpointSeries> &
+      Record<"fan" | "progress", LastSeries>
+  >;
   coverage: { received: number; expected: number }[];
   partial_last: boolean;
   gaps: { from: string; to: string; reason: "offline" | "no_data" | "retention" }[];
@@ -68,6 +80,23 @@ export interface TelemetrySeries {
   }[];
   retention_from: string | null;
   as_of: string;
+  job: {
+    id: number;
+    started_at: string;
+    finished_at: string | null;
+    summary: {
+      samples: number;
+      missed_samples: number;
+      nozzle_peak_c: number | null;
+      nozzle_mean_c: number | null;
+      bed_peak_c: number | null;
+      bed_mean_c: number | null;
+      chamber_peak_c: number | null;
+      chamber_mean_c: number | null;
+      nozzle_heatup_seconds: number | null;
+      bed_heatup_seconds: number | null;
+    } | null;
+  } | null;
 }
 
 interface TelemetryUnavailable {
@@ -90,7 +119,7 @@ export function getTelemetrySeries(
   series: readonly TelemetryName[],
   step: TelemetryStep | "auto",
   timezone: string,
-  options?: GetJsonOptions,
+  options?: GetJsonOptions & { cursor?: { at: string; step: TelemetryStep } },
 ) {
   const params = new URLSearchParams({
     printer_id: String(range.printerId),
@@ -104,8 +133,74 @@ export function getTelemetrySeries(
     params.set("from", range.from);
     params.set("to", range.to);
   }
+  if (options?.cursor) {
+    params.set("since", options.cursor.at);
+    params.set("since_step", options.cursor.step);
+  }
   return getJson<TelemetrySeries | TelemetryUnavailable>(
     `/api/v1/analytics/series?${params}`,
     options,
   );
+}
+
+export type BusinessMetric = "print_outcomes" | "success_rate" | "print_cost" | "print_filament_kg";
+export interface BusinessSeriesFilter {
+  step: "day" | "week" | "month";
+  timezone: string;
+  weekStart: number;
+  from?: string;
+  to?: string;
+  printer?: string;
+  collection?: string;
+  material?: string;
+}
+export interface BusinessMetricRow {
+  keys: { bucket: string };
+  n: number;
+  values: Record<
+    string,
+    { value: number | null; n: number } | { numerator: number; denominator: number; n: number }
+  >;
+}
+interface BusinessSeries {
+  rows: BusinessMetricRow[];
+}
+export function getBusinessSeries(
+  metric: BusinessMetric,
+  filters: BusinessSeriesFilter,
+  signal: AbortSignal,
+) {
+  const params = new URLSearchParams({
+    step: filters.step,
+    tz: filters.timezone,
+    week_start: String(filters.weekStart),
+  });
+  if (filters.from) params.set("from", filters.from);
+  if (filters.to) params.set("to", filters.to);
+  if (filters.printer) params.set("printer_id", filters.printer);
+  if (filters.collection) params.set("collection_id", filters.collection);
+  if (filters.material) params.set("material_type", filters.material);
+  return getJson<BusinessSeries | TelemetryUnavailable>(
+    `/api/v1/analytics/metrics/${metric}/series?${params}`,
+    { signal },
+  );
+}
+
+export type FleetPeriod = "24h" | "7d";
+export interface FleetHistory {
+  starts_at: string;
+  ends_at: string;
+  t: string[];
+  rows: {
+    printer_id: number;
+    name: string;
+    utilization: { printing_seconds: number; available_seconds: number; rate: number | null }[];
+    state: TelemetrySeries["state"];
+  }[];
+}
+export function getFleetHistory(period: FleetPeriod, timezone: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ period, tz: timezone });
+  return getJson<FleetHistory | TelemetryUnavailable>(`/api/v1/analytics/fleet/history?${params}`, {
+    signal,
+  });
 }
