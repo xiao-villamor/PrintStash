@@ -10,7 +10,7 @@ use pyo3::{
 use crate::{cover_normals, cover_spans, floor_grid, zip_fixture, zip_selection};
 
 /// Python adapters refuse a module whose kernel contract differs from theirs.
-const ABI: u32 = 1;
+const ABI: u32 = 2;
 
 #[pyfunction]
 #[pyo3(signature = (source, destination=None))]
@@ -378,11 +378,74 @@ fn cover_depth_shade(
     Ok(hits)
 }
 
+/// The bounded ASCII STL reader (`ascii::Reader`) over a descriptor it owns.
+#[pyclass(name = "AsciiStlReader")]
+struct AsciiStlReader {
+    inner: Option<crate::ascii::Reader>,
+}
+
+#[pymethods]
+impl AsciiStlReader {
+    /// Take ownership of `fd` and read it from its current offset.
+    #[new]
+    fn new(
+        fd: i32,
+        max_line: usize,
+        max_lines: usize,
+        max_bytes: usize,
+        max_faces: usize,
+        remaining_ns: u64,
+    ) -> PyResult<Self> {
+        use std::os::fd::FromRawFd;
+        if fd < 0 {
+            return Err(PyValueError::new_err("invalid descriptor"));
+        }
+        // SAFETY: the caller transfers an owned, open descriptor.
+        let file = unsafe { std::fs::File::from_raw_fd(fd) };
+        let reader = crate::ascii::Reader::open(
+            file,
+            max_line,
+            max_lines,
+            max_bytes,
+            max_faces,
+            std::time::Duration::from_nanos(remaining_ns),
+        )
+        .ok_or_else(|| PyValueError::new_err("unrepresentable deadline"))?;
+        Ok(Self {
+            inner: Some(reader),
+        })
+    }
+
+    /// Fill the writable `(n, 3, 3)` float64 buffer with the next facets:
+    /// the count written (0 at the end) or the negative failure code.
+    fn read_into(&mut self, py: Python<'_>, out: PyBuffer<f64>) -> PyResult<isize> {
+        let facets = out.item_count() / 9;
+        let address = contiguous(&out, facets * 9, true)?;
+        let reader = self
+            .inner
+            .as_mut()
+            .ok_or_else(|| PyValueError::new_err("closed reader"))?;
+        let written = py.detach(|| {
+            // SAFETY: a writable contiguous buffer of `facets` facets, held by `out`.
+            let slice = unsafe { std::slice::from_raw_parts_mut(address as *mut [f64; 9], facets) };
+            reader.read_into(slice)
+        });
+        drop(out);
+        Ok(written)
+    }
+
+    /// Release the reader and its descriptor now (also on drop).
+    fn close(&mut self) {
+        self.inner = None;
+    }
+}
+
 #[pymodule]
 fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(visit_zip_fixture, module)?)?;
     module.add_function(wrap_pyfunction!(floor_grid_candidates, module)?)?;
     module.add("ABI", ABI)?;
+    module.add_class::<AsciiStlReader>()?;
     module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_normals, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_shade, module)?)?;

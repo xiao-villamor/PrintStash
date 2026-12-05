@@ -209,6 +209,50 @@ impl Reader {
     }
 }
 
+impl Reader {
+    /// A reader over `file` with the Python reader's limits and a deadline
+    /// `remaining` from now; `None` when that deadline cannot be represented.
+    pub fn open(
+        file: File,
+        max_line: usize,
+        max_lines: usize,
+        max_bytes: usize,
+        max_faces: usize,
+        remaining: Duration,
+    ) -> Option<Reader> {
+        let deadline = Instant::now().checked_add(remaining)?;
+        Some(Reader {
+            input: BufReader::with_capacity(256 * 1024, file),
+            raw: Vec::new(),
+            state: State::Outside,
+            triangle: [0.0; 9],
+            max_line,
+            max_lines,
+            max_bytes,
+            max_faces,
+            deadline,
+            lines: 0,
+            bytes: 0,
+            faces: 0,
+            ended: false,
+            eof: false,
+        })
+    }
+
+    /// Fill `out` with the next facets: the count written (0 at the end), or
+    /// the negative failure code shared with the C ABI.
+    pub fn read_into(&mut self, out: &mut [[f64; 9]]) -> isize {
+        for (index, dst) in out.iter_mut().enumerate() {
+            match self.next_facet() {
+                Ok(Some(value)) => *dst = value,
+                Ok(None) => return index as isize,
+                Err(failure) => return failure as isize,
+            }
+        }
+        out.len() as isize
+    }
+}
+
 /// # Safety
 /// The `fd` is an owned, valid descriptor. The caller transfers ownership.
 #[unsafe(no_mangle)]
@@ -221,25 +265,17 @@ pub unsafe extern "C" fn stl_ascii_open(
     remaining_ns: u64,
 ) -> *mut Reader {
     let file = unsafe { File::from_raw_fd(fd) };
-    let Some(deadline) = Instant::now().checked_add(Duration::from_nanos(remaining_ns)) else {
-        return std::ptr::null_mut();
-    };
-    Box::into_raw(Box::new(Reader {
-        input: BufReader::with_capacity(256 * 1024, file),
-        raw: Vec::new(),
-        state: State::Outside,
-        triangle: [0.0; 9],
+    match Reader::open(
+        file,
         max_line,
         max_lines,
         max_bytes,
         max_faces,
-        deadline,
-        lines: 0,
-        bytes: 0,
-        faces: 0,
-        ended: false,
-        eof: false,
-    }))
+        Duration::from_nanos(remaining_ns),
+    ) {
+        Some(reader) => Box::into_raw(Box::new(reader)),
+        None => std::ptr::null_mut(),
+    }
 }
 
 /// # Safety
@@ -252,14 +288,7 @@ pub unsafe extern "C" fn stl_ascii_next(
 ) -> isize {
     let reader = unsafe { &mut *reader };
     let out = unsafe { slice::from_raw_parts_mut(out, capacity) };
-    for (index, dst) in out.iter_mut().enumerate() {
-        match reader.next_facet() {
-            Ok(Some(value)) => *dst = value,
-            Ok(None) => return index as isize,
-            Err(failure) => return failure as isize,
-        }
-    }
-    capacity as isize
+    reader.read_into(out)
 }
 
 /// # Safety

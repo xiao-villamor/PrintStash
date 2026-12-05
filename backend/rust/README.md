@@ -13,6 +13,7 @@ This crate builds the experimental STL kernels and a PyO3 ZIP fixture reader. It
 | `printstash_native.visit_zip_fixture` | PyO3 call that verifies a bounded DEFLATE fixture, optionally staging its output |
 | `printstash_native.verify_zip_selection` | PyO3 pilot for a validated DEFLATE selection with CRC, SHA-256 and cancellation |
 | `indexed_binary_stl` | Direct binary STL decoding to first-representative vertices and ordered corners |
+| `printstash_native.AsciiStlReader` | PyO3 ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
 | `printstash_native.floor_grid_candidates` | Per-pixel studio floor-grid pass; `hypot`/`pow` stay in NumPy on the compact candidates |
 | `printstash_native.cover_depth_normals` | One cover depth call, then hits ordered by pixel with interpolated unit normals |
 | `printstash_native.cover_depth_shade`, `preview_shade` | The same, shaded with the studio preview shader into the frame |

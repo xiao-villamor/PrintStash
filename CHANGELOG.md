@@ -29,6 +29,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - Reduce the work needed to generate CPU thumbnails by reusing WebP setup across workers and finding duplicate triangles faster.
 - Let large binary STL covers rendered by streaming share the worker memory budget with other thumbnails.
 - Reduce temporary geometry copies when computing normals for CPU thumbnails.
+- Read ASCII STL sources with the native reader when the image includes it, with the same facets, limits and errors as the Python reader, which remains the fallback.
 - Render CPU covers with native kernels for the floor grid, hit ordering, normals and studio shading when the image includes them. Covers stay byte-identical, and the renderer falls back to NumPy when the module is missing or incompatible.
 - Reduce database work when listing Documents and profile usage, exporting assemblies and provenance, and preparing search index batches. Printer inventory sync now matches files in batches and commits a complete refresh together.
 

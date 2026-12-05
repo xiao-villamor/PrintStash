@@ -46,8 +46,9 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 # The kernel contract this adapter implements; see ``backend/rust/src/python.rs``.
-ABI = 1
+ABI = 2
 _REQUIRED = (
+    "AsciiStlReader",
     "cover_spans",
     "cover_depth_normals",
     "cover_depth_shade",
@@ -85,6 +86,9 @@ class NativeStats:
     delegated_checks: int = 0
     delegated_check_ns: int = 0
     shader_cache_hits: int = 0
+    # ASCII STL sources read by the native reader or the Python reader.
+    ascii_native_reads: int = 0
+    ascii_reference_reads: int = 0
     # Hits on a verdict another process (the worker template) computed.
     inherited_shader_hits: int = 0
 
@@ -100,6 +104,14 @@ def stats() -> dict[str, Any]:
     snapshot = asdict(_stats)
     snapshot["pid"] = os.getpid()
     return snapshot
+
+
+def record_ascii(*, native: bool) -> None:
+    """Count one ASCII STL source read (``native_stl``)."""
+    if native:
+        _stats.ascii_native_reads += 1
+    else:
+        _stats.ascii_reference_reads += 1
 
 
 def counters() -> NativeStats:

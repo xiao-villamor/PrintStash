@@ -86,8 +86,11 @@ class TestFallback:
     @pytest.mark.parametrize(
         ("attributes", "reason"),
         [
-            ({"ABI": 2}, "abi=2"),
-            ({"ABI": 1, "cover_spans": len}, "missing=cover_depth_normals"),
+            ({"ABI": 1}, "abi=1"),
+            (
+                {"ABI": 2, "AsciiStlReader": len, "cover_spans": len},
+                "missing=cover_depth_normals",
+            ),
         ],
         ids=["other-abi", "missing-kernel"],
     )

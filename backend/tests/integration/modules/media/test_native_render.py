@@ -50,10 +50,15 @@ def backend(request: pytest.FixtureRequest) -> NativeRenderState:
 
 
 def _reference_cover(path: Path) -> bytes:
+    """The cover from the Python reader and the NumPy rasteriser."""
+    from app.modules.media import native_stl
     from app.modules.media.visual_loading import load_visual_mesh
 
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(native_stl, "ascii_blocks", lambda stream, limits, failure: None)
+        mesh = load_visual_mesh(path, ".stl")
     cover = mesh_render._core.render_mesh_thumbnail(
-        load_visual_mesh(path, ".stl"),
+        mesh,
         path.name,
         640,
         480,
@@ -178,3 +183,44 @@ class TestStagedCpuEntry:
         )
 
         assert hashlib.sha256(reply.stdout).hexdigest() == reference
+
+
+def _ascii_stl(path: Path) -> Path:
+    import trimesh
+
+    path.write_text(trimesh.creation.torus(4, 1, 48, 24).export(file_type="stl_ascii"))
+    return path
+
+
+class TestAsciiSource:
+    def test_the_engine_reads_ascii_through_the_selected_reader(
+        self, tmp_path: Path, backend: NativeRenderState
+    ) -> None:
+        from app.modules.media.thumbnail_engine import ThumbnailEngine
+
+        path = _ascii_stl(tmp_path / "torus.stl")
+
+        result = ThumbnailEngine().generate(
+            ThumbnailRequest(path, file_type="stl", output_format="WEBP")
+        )
+
+        snapshot = native_render.stats()
+        native = backend is NativeRenderState.NATIVE
+        assert (snapshot["ascii_native_reads"], snapshot["ascii_reference_reads"]) == (
+            (1, 0) if native else (0, 1)
+        )
+        assert result.image == _reference_cover(path)
+
+    def test_a_forked_job_publishes_the_reference_cover(
+        self, tmp_path: Path, backend: NativeRenderState
+    ) -> None:
+        path = _ascii_stl(tmp_path / "torus.stl")
+
+        result = mesh_isolation.generate(
+            ThumbnailRequest(
+                path, file_type="stl", include_fingerprint=False, output_format="WEBP"
+            )
+        )
+
+        assert result.image == _reference_cover(path)
+        assert result.geometry["triangle_count"] == 48 * 24 * 2
