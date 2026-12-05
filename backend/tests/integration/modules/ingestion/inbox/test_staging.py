@@ -39,6 +39,7 @@ from app.db.models import (
 )
 from app.db.session import SessionFactory, get_session_factory
 from app.modules.ingestion import inbox, scratch_windows
+from app.modules.ingestion.batch_contracts import StagedArchiveEntry
 from app.modules.storage.capacity import CapacityManager
 from tests.factories.ops import build_job_context
 
@@ -186,7 +187,11 @@ def batch_flow(db_session, make_user, make_inbox_item, make_job):
                     staged.blob_sha256,
                 )
             else:
-                path, name = staged
+                path, name = (
+                    (staged.path, staged.name)
+                    if isinstance(staged, StagedArchiveEntry)
+                    else staged
+                )
                 data = path.read_bytes()
                 snapshot = _Consumed(
                     path,

@@ -343,7 +343,7 @@ class ScratchWindow:
         row.execution_epoch = owner.execution_epoch
         session.add(row)
 
-    def seal(self, output: Path) -> None:
+    def seal(self, output: Path) -> os.stat_result:
         if output.parent != self.directory:
             raise ValueError("scratch_output_outside_window")
         receipt = _receipt(self.id, self._factory)
@@ -372,6 +372,7 @@ class ScratchWindow:
             row.phase = ScratchWindowPhase.SEALED
             session.add(row)
             session.commit()
+        return info
 
     def handoff(self, output: Path) -> None:
         """Keep a durable input lease's exact file; recovery only removes empties."""

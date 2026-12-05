@@ -18,7 +18,7 @@ _CHUNK_SIZE = 1024 * 1024
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 
-class _Digest(Protocol):
+class StreamDigest(Protocol):
     def update(self, data: bytes, /) -> object:
         """Add bytes to the digest state."""
 
@@ -76,7 +76,8 @@ def stream_to_path(
     dest: Path,
     *,
     max_bytes: int | None = None,
-    digest: _Digest | None = None,
+    digest: StreamDigest | None = None,
+    on_linked: Callable[[os.stat_result], None] | None = None,
     on_chunk: Callable[[], None] | None = None,
 ) -> int:
     """Stream ``src`` to a new private staging path and return bytes written.
@@ -87,6 +88,9 @@ def stream_to_path(
     until this function returns. A failed copy leaves an uncertain destination
     for operator review; it never unlinks a possible raced replacement.
     When supplied, ``digest`` observes the input stream exactly once.
+    ``on_linked`` receives the final identity of the written inode after a
+    successful same-inode publication, including the ctime after temp cleanup.
+    Copy publication leaves the caller without this identity proof.
     ``on_chunk`` runs before each source read and once before publication.
     Its exceptions propagate unchanged; the private temp is cleaned on unwind.
     """
@@ -94,6 +98,7 @@ def stream_to_path(
     bytes_written = 0
     fd, temp_name = tempfile.mkstemp(prefix=".printstash-stage-", dir=dest.parent)
     temp = Path(temp_name)
+    written_identity: os.stat_result | None = None
     try:
         with os.fdopen(fd, "wb") as out:
             while True:
@@ -110,10 +115,11 @@ def stream_to_path(
                     digest.update(chunk)
             out.flush()
             os.fsync(out.fileno())
+            if on_linked is not None:
+                written_identity = os.fstat(out.fileno())
         if on_chunk is not None:
             on_chunk()
-        publish_staged_file(temp, dest)
-        return bytes_written
+        publication = publish_staged_file(temp, dest)
     finally:
         try:
             temp.unlink(missing_ok=True)
@@ -121,6 +127,23 @@ def stream_to_path(
             # An uncertain private temp is safer than turning a successfully
             # published staging file into a reported failure.
             pass
+    if written_identity is not None and publication is PublicationStrategy.LINK:
+        published = dest.lstat()
+        if (
+            published.st_dev,
+            published.st_ino,
+            published.st_size,
+            published.st_mtime_ns,
+        ) != (
+            written_identity.st_dev,
+            written_identity.st_ino,
+            written_identity.st_size,
+            written_identity.st_mtime_ns,
+        ):
+            raise OSError(errno.EIO, "published staging file changed")
+        assert on_linked is not None
+        on_linked(published)
+    return bytes_written
 
 
 class PublicationStrategy(StrEnum):

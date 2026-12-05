@@ -149,8 +149,8 @@ def finalize(
                     found = next(entries, None)
                     if found is None:
                         raise OperationError("archive_document_missing")
-                    entry, (staged, _) = found
-                    with staged.open("rb") as stream:
+                    entry, staged = found
+                    with staged.path.open("rb") as stream:
                         document = document_uploads.publish(
                             session,
                             user,
@@ -262,14 +262,14 @@ def _finish_cover(
             found = next(entries, None)
             if found is None:
                 raise OperationError("archive_cover_missing")
-            entry, (staged, _) = found
+            entry, staged = found
             content_type = {
                 ".png": "image/png",
                 ".jpg": "image/jpeg",
                 ".jpeg": "image/jpeg",
                 ".webp": "image/webp",
             }.get(Path(entry.name).suffix.lower())
-            with staged.open("rb") as stream:
+            with staged.path.open("rb") as stream:
                 processed = process_source_cover_upload(
                     stream.read(MAX_SOURCE_COVER_BYTES + 1), content_type
                 )

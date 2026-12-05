@@ -70,7 +70,13 @@ from app.modules.ingestion import (
     staging_cleanup,
     staging_leases,
 )
-from app.modules.ingestion.batch_contracts import ArchiveSource, EntryRecord, EntrySpec
+from app.modules.ingestion.batch_contracts import (
+    ArchiveSource,
+    EntryRecord,
+    EntrySpec,
+    StagedArchiveEntry,
+)
+from app.modules.ingestion.batch_session import StagedInput
 from app.modules.library import source_covers, taxonomy
 from app.modules.media.source_cover_processing import process_source_cover_upload
 from app.modules.storage import storage
@@ -2476,15 +2482,17 @@ class _InboxBatchImport:
     def consume(
         self,
         spec: EntrySpec,
-        staged: tuple[Path, str],
+        staged: tuple[Path, str] | StagedArchiveEntry,
         resolved: ResolvedAsset | None = None,
         result_key: str = "self",
         container_entry: str | None = None,
         digest: str | None = None,
     ) -> None:
-        path, name = staged
+        path = staged.path if isinstance(staged, StagedArchiveEntry) else staged[0]
         try:
-            value: tuple[Path, str] | StagedAsset = staged
+            value: StagedInput = staged
+            if isinstance(staged, StagedArchiveEntry):
+                digest = staged.received_sha256()
             if resolved is not None:
                 value = StagedAsset(
                     resolved=resolved,

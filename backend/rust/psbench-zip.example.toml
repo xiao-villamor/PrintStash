@@ -1,0 +1,40 @@
+# Copy into the private benchmark data directory. Replace the corpus name and
+# image tags locally. Keep a separate campaign for each candidate comparison.
+[campaign]
+name = "zip-selection-640"
+corpus = "registered-private-corpus"
+rounds = 1
+max_attempts = 1
+profile = "report"
+strict_validation = true
+outcome_baseline = "baseline"
+first_load = false
+keep_data = true
+settle_seconds = 10
+idle_seconds = 60
+idle_window_seconds = 60
+drain_timeout_seconds = 900
+port = 4197
+
+[limits]
+cpus = 2
+memory = "4g"
+
+[env]
+VAULT_MAX_UPLOAD_MB = "1024"
+NGINX_CLIENT_MAX_BODY_SIZE = "1g"
+VAULT_JOBS_RETENTION_PER_USER = "100000"
+
+[[variant]]
+name = "baseline"
+image = "local-baseline-image"
+compute = "cpu"
+captures = "cover"
+env = { VAULT_MODEL_THUMBNAIL_WIDTH = "640", VAULT_MAX_RENDER_JOBS = "2" }
+
+[[variant]]
+name = "candidate"
+image = "local-candidate-image"
+compute = "cpu"
+captures = "cover"
+env = { VAULT_MODEL_THUMBNAIL_WIDTH = "640", VAULT_MAX_RENDER_JOBS = "2" }

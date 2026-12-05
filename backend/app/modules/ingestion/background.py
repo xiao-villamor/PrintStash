@@ -245,7 +245,7 @@ def _consume_archive(
                     legacy_keys[by_id[entry.entry_id].key]
                     if legacy_candidates is None
                     else _certified_legacy_keys(
-                        legacy_candidates, staged[0], entry.name
+                        legacy_candidates, staged.path, entry.name
                     )
                 ),
             )
