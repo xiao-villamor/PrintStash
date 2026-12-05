@@ -724,7 +724,9 @@ def direct_entry_spec(
     return EntrySpec(identity, filename.replace("\\", "/"), descriptor, size_bytes)
 
 
-def entry_spec(staged: StagedInput, *, source_id: str | None = None) -> EntrySpec:
+def entry_spec(
+    staged: tuple[Path, str] | StagedAsset, *, source_id: str | None = None
+) -> EntrySpec:
     """Identify a direct-call source independently of staging path or execution order."""
     if isinstance(staged, StagedAsset):
         resolved = staged.resolved
@@ -740,7 +742,7 @@ def entry_spec(staged: StagedInput, *, source_id: str | None = None) -> EntrySpe
             result_key=staged.result_key,
         )
     else:
-        name = staged.name if isinstance(staged, StagedArchiveEntry) else staged[1]
+        _, name = staged
         name = name.replace("\\", "/")
         source = source_id if source_id is not None else "direct-staged-input"
         identity = json.dumps(["direct", source, name], separators=(",", ":"))
@@ -842,7 +844,7 @@ def begin_batch(
 def import_assets(
     *,
     job_context: JobContext,
-    staged_files: Sequence[StagedInput],
+    staged_files: Sequence[tuple[Path, str] | StagedAsset],
     collection: Optional[str],
     tags: Optional[str],
     source_url: Optional[str],
