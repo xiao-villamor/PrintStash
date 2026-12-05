@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Literal, Optional
 
 from printstash_core.mesh import rasterizer as _core
+from printstash_core.mesh.preview_profile import ThumbnailSupersample
 from printstash_core.mesh.render_geometry import (
     FrozenRender,
     PreparedRender,
@@ -43,6 +44,11 @@ RGBBackground = _core.RGBBackground
 
 # Preserve the helper import surface used by the STL fallback and focused tests.
 _rasterise_triangles = _core._rasterise_triangles
+
+
+def studio_supersample() -> ThumbnailSupersample:
+    """The configured supersampling of generated studio images."""
+    return ThumbnailSupersample(settings.model_thumbnail_supersample)
 
 
 def _select_view_rotation(verts: Any, _np: Any, *, reference: bool = False) -> Any:
@@ -90,6 +96,7 @@ def render_mesh_thumbnail(
         logger=logger,
         rasterise_triangles=_rasterise_triangles,
         output_format=output_format,
+        supersample=studio_supersample(),
     )
 
 
@@ -188,6 +195,7 @@ def render_prepared_thumbnail(
         view_rotation=view_rotation,
         matte=matte,
         reference_thumbnail=reference_thumbnail,
+        supersample=None if matte or reference_thumbnail else studio_supersample(),
     )
 
 
@@ -225,6 +233,7 @@ def render_prepared_pixels(
         rasterise_triangles=_rasterise_triangles,
         view_rotation=view_rotation,
         matte=matte,
+        supersample=None if matte else studio_supersample(),
     )
 
 
@@ -256,6 +265,7 @@ def render_scene_thumbnail(
         logger=logger,
         rasterise_triangles=_rasterise_triangles,
         output_format=output_format,
+        supersample=studio_supersample(),
     )
 
 

@@ -11,7 +11,7 @@ import { getSessionVersion, requireSessionVersion } from "@/lib/session-transpor
 import { useVaultConfigCommand, vaultConfigOptions } from "./settings-config";
 import { settingsTrashKeys } from "./settings-trash";
 import type { EditingBase } from "@/types/editing";
-import type { PreviewMode } from "@/types/config";
+import type { PreviewMode, ThumbnailSupersample } from "@/types/config";
 import type { VaultConfigRead, VaultConfigUpdate } from "@/types";
 import type { PricingRates } from "@/types/production-costing";
 
@@ -32,7 +32,8 @@ export type PreferenceIntent =
   | { kind: "currency"; value: string }
   | { kind: "pricing"; value: PricingRates }
   | { kind: "backup-retention" | "trash-retention"; value: number; draft: string }
-  | { kind: "thumbnail-width"; value: NonNullable<VaultConfigUpdate["model_thumbnail_width"]> };
+  | { kind: "thumbnail-width"; value: NonNullable<VaultConfigUpdate["model_thumbnail_width"]> }
+  | { kind: "thumbnail-supersample"; value: ThumbnailSupersample };
 type PendingPreference = { intent: PreferenceIntent; base: EditingBase };
 type PreferenceReview =
   | { phase: "idle" }
@@ -65,6 +66,8 @@ function payload(intent: PreferenceIntent): VaultConfigUpdate {
       return { trash_retention_days: intent.value };
     case "thumbnail-width":
       return { model_thumbnail_width: intent.value };
+    case "thumbnail-supersample":
+      return { model_thumbnail_supersample: intent.value };
   }
 }
 export function savedPreference(snapshot: VaultConfigRead, intent: PreferenceIntent) {
@@ -91,6 +94,8 @@ export function savedPreference(snapshot: VaultConfigRead, intent: PreferenceInt
       return snapshot.trash_retention_days;
     case "thumbnail-width":
       return snapshot.model_thumbnail_width;
+    case "thumbnail-supersample":
+      return snapshot.model_thumbnail_supersample;
   }
 }
 export function useSettingsPreferenceCommand() {

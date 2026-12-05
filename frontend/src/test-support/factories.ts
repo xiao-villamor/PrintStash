@@ -890,6 +890,7 @@ export function aVaultConfig(
     currency: "USD",
     pricing_defaults: { margin_percent: 0, tax_percent: 0 },
     model_thumbnail_width: 640,
+    model_thumbnail_supersample: "2x",
     oidc_enabled: false,
     oidc_issuer_url: "",
     oidc_client_id: "",

@@ -158,6 +158,16 @@ Background work. Turning it off saves extra rendering work; ordinary cover
 images continue, existing views remain available, and an in-flight job may
 finish. Turning it on fills missing or outdated view sets in the background.
 
+**Supersampling** sets how many samples each generated image renders per output
+pixel before it is reduced to its final size: 1×, 1.5× or 2× (the default).
+Lower factors render faster with slightly harder edges; they apply to Compact
+and Standard images, while High (1280 × 960) always renders at 1×. The image
+size does not change. Like Model image quality, a new factor applies to images
+generated afterwards; use **Recreate all images** to update existing Models.
+The deployment default is `VAULT_MODEL_THUMBNAIL_SUPERSAMPLE` (`1x`, `1.5x` or
+`2x`). GPU-accelerated rendering reproduces only the 2× default, so other
+factors render on the CPU.
+
 The **Preparing previews** task shows total, done, remaining, skipped and failed
 counts for enabled image producers across the live library, including work not
 yet admitted to the queue. One preview task produces one cover image or one
