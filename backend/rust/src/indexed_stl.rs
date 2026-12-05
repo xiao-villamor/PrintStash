@@ -57,12 +57,10 @@ pub fn visit_binary_stl(
         }
         let bytes = RECORD_BYTES * (faces - offset).min(CHUNK_FACETS);
         stream.read_exact(&mut buffer[..bytes])?;
-        for facet in buffer[..bytes].chunks_exact(RECORD_BYTES) {
-            for vertex in facet[12..48].chunks_exact(12) {
-                let point = std::array::from_fn(|i| {
-                    let start = i * 4;
-                    f32::from_le_bytes(vertex[start..start + 4].try_into().unwrap()) as f64
-                });
+        for facet in buffer[..bytes].as_chunks::<RECORD_BYTES>().0 {
+            for vertex in facet[12..48].as_chunks::<12>().0 {
+                let coordinates = vertex.as_chunks::<4>().0;
+                let point = std::array::from_fn(|i| f32::from_le_bytes(coordinates[i]) as f64);
                 if !point.iter().all(|value| value.is_finite()) {
                     return Err(invalid("non-finite binary STL vertex"));
                 }

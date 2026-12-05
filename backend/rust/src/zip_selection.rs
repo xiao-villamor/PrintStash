@@ -53,7 +53,7 @@ pub fn verify_selection<E: From<Error>>(
         let mut entry = archive.by_index(expected.index).map_err(Error::from)?;
         if !entry.is_file()
             || entry.compression() != CompressionMethod::Deflated
-            || entry.name() != expected.name
+            || entry.name().map_err(Error::from)?.as_ref() != expected.name.as_str()
             || entry.size() != expected.size
             || entry.compressed_size() != expected.compressed_size
             || entry.crc32() != expected.crc32
