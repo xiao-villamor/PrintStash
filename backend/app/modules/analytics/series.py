@@ -1,5 +1,6 @@
 """Read columnar telemetry series from a single DuckDB snapshot."""
 
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -364,8 +365,8 @@ def _read_buckets(
 
 def _source(level: Resolution | None, fields: str) -> str:
     windows = """
-        SELECT unnest(?::INTEGER[]) AS b, unnest(?::TIMESTAMP[]) AS lo,
-               unnest(?::TIMESTAMP[]) AS hi
+        SELECT bounds.b, bounds.lo, bounds.hi
+        FROM unnest(from_json_strict(?, '[{"b":"INTEGER","lo":"TIMESTAMP","hi":"TIMESTAMP"}]')) AS windows(bounds)
     """
     if level is None:
         return f"""
@@ -389,10 +390,22 @@ def _source(level: Resolution | None, fields: str) -> str:
 def _bindings(
     windows: list[tuple[int, datetime, datetime]], printer_id: int
 ) -> list[object]:
-    indexes, starts, ends = zip(*windows, strict=True)
-    lo = [start.replace(tzinfo=None) for start in starts]
-    hi = [end.replace(tzinfo=None) for end in ends]
-    return [indexes, lo, hi, printer_id, lo[0], hi[-1]]
+    # Bind one typed payload per source so DuckDB can decode the windows in
+    # bulk. Binding three Python arrays dominates the work for small rollups.
+    bounds = [
+        {
+            "b": index,
+            "lo": start.replace(tzinfo=None).isoformat(),
+            "hi": end.replace(tzinfo=None).isoformat(),
+        }
+        for index, start, end in windows
+    ]
+    return [
+        json.dumps(bounds, separators=(",", ":")),
+        printer_id,
+        windows[0][1].replace(tzinfo=None),
+        windows[-1][2].replace(tzinfo=None),
+    ]
 
 
 def _series_values(rows: dict[int, tuple], count: int, index: int) -> list[tuple]:
