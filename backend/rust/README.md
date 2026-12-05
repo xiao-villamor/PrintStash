@@ -13,6 +13,15 @@ This crate builds the experimental STL kernels and a PyO3 ZIP fixture reader. It
 | `printstash_native.visit_zip_fixture` | PyO3 call that verifies a bounded DEFLATE fixture, optionally staging its output |
 | `printstash_native.verify_zip_selection` | PyO3 pilot for a validated DEFLATE selection with CRC, SHA-256 and cancellation |
 | `indexed_binary_stl` | Direct binary STL decoding to first-representative vertices and ordered corners |
+| `printstash_native.floor_grid_candidates` | Per-pixel studio floor-grid pass; `hypot`/`pow` stay in NumPy on the compact candidates |
+| `printstash_native.cover_depth_normals` | One cover depth call, then hits ordered by pixel with interpolated unit normals |
+| `printstash_native.cover_depth_shade`, `preview_shade` | The same, shaded with the studio preview shader into the frame |
+
+`python/printstash_render_native.py` adapts the render kernels to the
+`printstash_core` callbacks. Covers stay byte-identical: the floor grid
+evaluates its per-axis vectors with the reference NumPy expressions, and native
+shading is used only after a load-time comparison with NumPy on the running
+CPU (OpenBLAS `@` and `pow` vary by CPU); otherwise NumPy shades.
 
 The STL C ABI takes validated, disjoint typed buffers from its caller. The ASCII reader also takes ownership of an already-open file descriptor. The ZIP entry point is for synthetic fixtures, assigns its own output names and expects a caller-owned empty scratch directory. The caller owns cleanup of that directory.
 
@@ -22,6 +31,8 @@ From `backend/rust`:
 cargo test --locked
 cargo build --locked --release --features python
 python3 tests/smoke_python.py target/release/libprintstash_native.so
+# NumPy, Pillow, trimesh and printstash_core (the backend environment):
+python tests/render_parity.py target/release/libprintstash_native.so
 ```
 
 ## ZIP selection measurements

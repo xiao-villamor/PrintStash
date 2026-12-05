@@ -4,10 +4,10 @@ use std::slice;
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub struct Span {
-    face: u32,
-    y: u32,
-    left: u32,
-    count: u32,
+    pub face: u32,
+    pub y: u32,
+    pub left: u32,
+    pub count: u32,
 }
 
 /// # Safety
