@@ -18,7 +18,7 @@ _CHUNK_SIZE = 1024 * 1024
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 
-class _Digest(Protocol):
+class StreamDigest(Protocol):
     def update(self, data: bytes, /) -> object:
         """Add bytes to the digest state."""
 
@@ -76,7 +76,7 @@ def stream_to_path(
     dest: Path,
     *,
     max_bytes: int | None = None,
-    digest: _Digest | None = None,
+    digest: StreamDigest | None = None,
     on_linked: Callable[[os.stat_result], None] | None = None,
     on_chunk: Callable[[], None] | None = None,
 ) -> int:

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, cast
 
-from .storage import _Digest, stream_to_path
+from .storage import StreamDigest, stream_to_path
 
 
 class ArchivePolicyError(ValueError):
@@ -182,7 +182,7 @@ def extract_selected(
     max_entry_bytes: int,
     importable_suffixes: Set[str],
     name_factory: Callable[[str], str] | None = None,
-    digest: _Digest | None = None,
+    digest: StreamDigest | None = None,
     on_linked: Callable[[os.stat_result], None] | None = None,
     on_chunk: Callable[[], None] | None = None,
     on_entry: Callable[[], None] | None = None,
