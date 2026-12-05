@@ -524,6 +524,7 @@ export type JobKind =
   | "analytics.project"
   | "analytics.telemetry"
   | "analytics.telemetry_summary"
+  | "analytics.insights"
   | "backups.automatic"
   | "backups.create"
   | "backups.retry_destination"

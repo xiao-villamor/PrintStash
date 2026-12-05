@@ -3,7 +3,14 @@
 from enum import StrEnum
 
 from pydantic import NaiveDatetime
-from sqlalchemy import BigInteger, CheckConstraint, Column, Index, text
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Column,
+    Index,
+    UniqueConstraint,
+    text,
+)
 from sqlmodel import Field
 
 from app.db.enum_columns import EnumText, enum_check
@@ -101,3 +108,86 @@ class PrintTelemetrySummary(SQLModel, table=True):
     bed_mean_deviation_c: float | None
     nozzle_heatup_seconds: int | None
     bed_heatup_seconds: int | None
+
+
+class InsightKind(StrEnum):
+    DURATION_DRIFT = "duration_drift"
+
+
+class InsightDirection(StrEnum):
+    SLOWER = "slower"
+    FASTER = "faster"
+
+
+class InsightFinding(SQLModel, table=True):
+    """The latest evidence and lifecycle for one comparable printer cohort."""
+
+    __tablename__ = "insight_findings"  # pyright: ignore[reportAssignmentType]
+    __table_args__ = (
+        enum_check("kind", InsightKind),
+        enum_check("direction", InsightDirection),
+        UniqueConstraint("kind", "printer_id", "filament_profile_id", "slicer_name"),
+        CheckConstraint("n > 0 AND flagged BETWEEN 0 AND n", name="target_counts"),
+        CheckConstraint(
+            "reference_n > 0 AND reference_flagged BETWEEN 0 AND reference_n",
+            name="reference_counts",
+        ),
+        CheckConstraint(
+            "duration_factor >= 0 AND q_value BETWEEN 0 AND 1", name="evidence_range"
+        ),
+        CheckConstraint("opened_at <= observed_through", name="observation_order"),
+        CheckConstraint(
+            "resolved_at IS NULL OR resolved_at >= observed_through",
+            name="resolution_order",
+        ),
+        Index(
+            "ix_insight_findings_active",
+            "kind",
+            "resolved_at",
+            "observed_through",
+            "id",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    kind: InsightKind = Field(sa_column=Column(EnumText(InsightKind), nullable=False))
+    printer_id: int = Field(foreign_key="printers.id", ondelete="CASCADE")
+    filament_profile_id: int = Field(
+        foreign_key="filament_profiles.id", ondelete="CASCADE"
+    )
+    slicer_name: str
+    direction: InsightDirection = Field(
+        sa_column=Column(EnumText(InsightDirection), nullable=False)
+    )
+    n: int
+    flagged: int
+    reference_n: int
+    reference_flagged: int
+    duration_factor: float
+    q_value: float
+    opened_at: NaiveDatetime
+    observed_through: NaiveDatetime
+    resolved_at: NaiveDatetime | None = None
+
+
+class InsightResolution(SQLModel, table=True):
+    """A closed occurrence survives a later recurrence of the same finding."""
+
+    __tablename__ = "insight_resolutions"  # pyright: ignore[reportAssignmentType]
+    __table_args__ = (CheckConstraint("opened_at < resolved_at", name="episode_order"),)
+
+    finding_id: int = Field(
+        primary_key=True, foreign_key="insight_findings.id", ondelete="CASCADE"
+    )
+    opened_at: NaiveDatetime = Field(primary_key=True)
+    resolved_at: NaiveDatetime
+
+
+class InsightEvaluation(SQLModel, table=True):
+    """The last reconciled occurrence, including evaluations with no findings."""
+
+    __tablename__ = "insight_evaluations"  # pyright: ignore[reportAssignmentType]
+    __table_args__ = (enum_check("kind", InsightKind),)
+
+    kind: InsightKind = Field(sa_column=Column(EnumText(InsightKind), primary_key=True))
+    evaluated_through: NaiveDatetime

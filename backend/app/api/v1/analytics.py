@@ -16,6 +16,7 @@ from app.modules.analytics.fleet_series import (
     FleetPeriod,
     read_fleet_history,
 )
+from app.modules.analytics.insights import DurationInsight, active_duration_findings
 from app.modules.analytics.metric_catalog import CalendarGrain, MetricKind
 from app.modules.analytics.metric_reads import Calendar, MetricFilters, WeekStart
 from app.modules.analytics.metric_series import MetricSeriesReport, read_metric_series
@@ -168,6 +169,18 @@ def fleet_history(
         return read_fleet_history(session, start, end, tz, period)
     except SeriesWindowError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
+
+
+@router.get(
+    "/insights/duration",
+    dependencies=[Depends(require_superuser)],
+    summary="Read active printer duration insights",
+)
+def duration_insights(
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    session: Session = Depends(get_session),
+) -> list[DurationInsight]:
+    return active_duration_findings(session, limit)
 
 
 @router.get(

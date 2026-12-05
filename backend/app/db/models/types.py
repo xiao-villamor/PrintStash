@@ -216,6 +216,7 @@ class JobKind(StrEnum):
     ANALYTICS_PROJECT = "analytics.project"
     ANALYTICS_TELEMETRY = "analytics.telemetry"
     ANALYTICS_TELEMETRY_SUMMARY = "analytics.telemetry_summary"
+    ANALYTICS_INSIGHTS = "analytics.insights"
     BACKUPS_AUTOMATIC = "backups.automatic"
     BACKUPS_CREATE = "backups.create"
     BACKUPS_RETRY_DESTINATION = "backups.retry_destination"

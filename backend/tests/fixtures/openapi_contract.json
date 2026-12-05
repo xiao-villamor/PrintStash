@@ -6670,6 +6670,68 @@
         "title": "DownloadRead",
         "type": "object"
       },
+      "DurationInsight": {
+        "properties": {
+          "cohort": {
+            "$ref": "#/components/schemas/InsightRate"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/InsightDirection"
+          },
+          "duration_factor": {
+            "title": "Duration Factor",
+            "type": "number"
+          },
+          "filament_profile_id": {
+            "title": "Filament Profile Id",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "observed_from": {
+            "format": "date-time",
+            "title": "Observed From",
+            "type": "string"
+          },
+          "observed_through": {
+            "format": "date-time",
+            "title": "Observed Through",
+            "type": "string"
+          },
+          "printer_id": {
+            "title": "Printer Id",
+            "type": "integer"
+          },
+          "q_value": {
+            "title": "Q Value",
+            "type": "number"
+          },
+          "reference": {
+            "$ref": "#/components/schemas/InsightRate"
+          },
+          "slicer_name": {
+            "title": "Slicer Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "printer_id",
+          "filament_profile_id",
+          "slicer_name",
+          "direction",
+          "observed_from",
+          "observed_through",
+          "duration_factor",
+          "q_value",
+          "cohort",
+          "reference"
+        ],
+        "title": "DurationInsight",
+        "type": "object"
+      },
       "EditingBase": {
         "properties": {
           "edit_epoch": {
@@ -9771,6 +9833,52 @@
         "title": "Inherit",
         "type": "object"
       },
+      "InsightDirection": {
+        "enum": [
+          "slower",
+          "faster"
+        ],
+        "title": "InsightDirection",
+        "type": "string"
+      },
+      "InsightRate": {
+        "properties": {
+          "ci95": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Ci95",
+            "type": "array"
+          },
+          "denominator": {
+            "title": "Denominator",
+            "type": "integer"
+          },
+          "numerator": {
+            "title": "Numerator",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "numerator",
+          "denominator",
+          "value",
+          "ci95"
+        ],
+        "title": "InsightRate",
+        "type": "object"
+      },
       "InventoryBucket": {
         "properties": {
           "category": {
@@ -9950,6 +10058,7 @@
           "analytics.project",
           "analytics.telemetry",
           "analytics.telemetry_summary",
+          "analytics.insights",
           "backups.automatic",
           "backups.create",
           "backups.retry_destination",
@@ -29893,6 +30002,60 @@
           }
         ],
         "summary": "Read administrative fleet utilization and state history",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/insights/duration": {
+      "get": {
+        "operationId": "duration_insights_api_v1_analytics_insights_duration_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DurationInsight"
+                  },
+                  "title": "Response Duration Insights Api V1 Analytics Insights Duration Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read active printer duration insights",
         "tags": [
           "analytics"
         ]

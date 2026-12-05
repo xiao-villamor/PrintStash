@@ -130,6 +130,23 @@ rate. The report's `n` counts observed state intervals, and each measure has
 its own count of contributing intervals. The metric reads maintenance from
 the current committed projection. The report indicates pending fact changes.
 
+#### Duration insights
+
+Administrators can read active findings at `GET /api/v1/analytics/insights/duration`.
+The hourly analytics job compares completed prints over 30 days with other
+printers using the same filament profile and slicer. Each cohort needs at
+least 30 valid actual and estimated durations. The job waits for the current
+DuckDB projection before evaluating.
+
+A finding requires a median duration deviation of at least 15% in that
+direction and a rate of such deviations at least 15 percentage points above
+the reference. The job uses a one-sided Fisher exact test and a
+Benjamini–Hochberg adjusted threshold of 0.05 across the evaluation. The
+response includes each rate's counts and 95% Wilson interval, the observed
+median factor, the adjusted p-value and the observation dates. New
+evaluations refresh the same printer, profile and slicer finding and keep
+the dates of resolved occurrences.
+
 ### Library and material
 
 | Metric | Source and grain | Filters | Calculation, unit, and coverage |
