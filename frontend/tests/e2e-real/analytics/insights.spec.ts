@@ -40,13 +40,14 @@ async function recordPrints(
   printerId: number,
   states: readonly ("completed" | "failed")[],
 ) {
+  const finishedAt = new Date(Date.now() - 3_600_000).toISOString();
   for (const state of states) {
     const result = await page.request.post(`${model.path}/print-jobs`, {
       data: {
         printer_id: printerId,
         file_id: model.fileId,
         state,
-        finished_at: new Date(Date.now() - 3_600_000).toISOString(),
+        finished_at: finishedAt,
       },
     });
     expect(result.ok()).toBe(true);
@@ -98,6 +99,7 @@ test.describe("Print insights", () => {
       await evidence.press("Enter");
       await expect(evidence).toHaveAttribute("aria-expanded", "true");
       await expect(series).toBeVisible();
+      await expect(series.locator("circle")).toHaveCount(1);
       await page.screenshot({ path: testInfo.outputPath("insight-series-expanded.png") });
       await evidence.press("Space");
       await expect(evidence).toHaveAttribute("aria-expanded", "false");
