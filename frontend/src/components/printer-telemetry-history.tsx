@@ -18,9 +18,13 @@ import { ErrorState } from "@/components/ui/error-state";
 import { inputClasses } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getTelemetrySeries, TELEMETRY_STEPS, type TelemetrySeries } from "@/lib/api/analytics";
-import { mergeTelemetryDelta, STEP_MS, telemetryCursor } from "@/features/printers/telemetry-delta";
-import { supportsTelemetryStep } from "@/features/printers/telemetry-options";
-import { useTelemetryRefresh } from "@/features/printers/telemetry-refresh";
+import {
+  mergeTelemetryDelta,
+  STEP_MS,
+  supportsTelemetryStep,
+  telemetryCursor,
+  useTelemetryRefresh,
+} from "@/features/printers/telemetry";
 import { parseApiInstant } from "@/lib/format";
 import { Link } from "@/lib/link";
 import type { PrintJobRead } from "@/types";
