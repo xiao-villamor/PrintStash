@@ -123,8 +123,25 @@ class TestReadSeries:
                     (start, 100, 25),
                     (midnight + timedelta(minutes=1), 200, 30),
                     (midnight + timedelta(hours=1), 300, 50),
-                    (midnight + timedelta(hours=23, minutes=59), 400, 75),
                     (midnight + timedelta(days=1), 500, 100),
+                )
+            ],
+            None,
+        )
+        append_duckdb(
+            ledger,
+            [
+                TelemetrySample(
+                    1,
+                    midnight + timedelta(hours=23, minutes=59),
+                    State.IDLE,
+                    None,
+                    400,
+                    None,
+                    None,
+                    None,
+                    75,
+                    None,
                 )
             ],
             None,
@@ -151,6 +168,36 @@ class TestReadSeries:
             400,
             75,
         )
+
+    def test_preserves_series_across_quarter_hour_rollup_backfill(self, ledger):
+        midnight = datetime(2026, 3, 29, 18, 15, tzinfo=UTC)
+        append_duckdb(
+            ledger,
+            [
+                TelemetrySample(
+                    1, midnight, State.IDLE, None, 200, None, None, None, None, None
+                )
+            ],
+            None,
+        )
+        with connect(ledger) as engine:
+            engine.execute(f"DROP TABLE {Resolution.QUARTER_HOUR.name_sql}")
+
+        bounds = (midnight, midnight + timedelta(days=30))
+        before = read_series(
+            1, (SeriesName.NOZZLE,), *bounds, "Asia/Kathmandu", SeriesStep.DAY
+        )
+        append_duckdb(ledger, [], None)
+        after = read_series(
+            1, (SeriesName.NOZZLE,), *bounds, "Asia/Kathmandu", SeriesStep.DAY
+        )
+
+        assert isinstance(before, TelemetrySeries)
+        assert isinstance(after, TelemetrySeries)
+        assert before.tier is after.tier is SeriesTier.MINUTE
+        assert before.coverage == after.coverage
+        assert after.coverage[0].received == 1
+        assert before.series == after.series
 
     def test_reports_the_committed_retention_cutoff(self, ledger):
         append_duckdb(ledger, [], 90, at=_START + timedelta(days=90))

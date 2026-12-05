@@ -144,7 +144,8 @@ class TestDuckDBAnalyticsAtScale:
         assert elapsed < 0.2
 
     @pytest.fixture(scope="class")
-    def telemetry_at_scale(self, tmp_path_factory):
+    @classmethod
+    def telemetry_at_scale(cls, tmp_path_factory):
         path = tmp_path_factory.mktemp("analytics-scale") / "analytics.duckdb"
         with duckdb_projection.connect(path) as engine:
             ensure_duckdb_ledger(engine)

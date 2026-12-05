@@ -22,7 +22,11 @@ from app.modules.analytics.duckdb_state_intervals import (
 from app.modules.analytics.duckdb_telemetry import has_telemetry_target
 from app.modules.analytics.layout import TELEMETRY_TARGET_COLUMNS
 from app.modules.analytics.reads import MonthlyAnalyticsUnavailable
-from app.modules.analytics.rollups import Resolution, duck_rollups_exist
+from app.modules.analytics.rollups import (
+    PUBLIC_RESOLUTIONS,
+    Resolution,
+    duck_rollup_levels,
+)
 from app.modules.analytics.series_scope import PrintSeriesContext
 from app.modules.analytics.series_window import (
     SeriesBucket,
@@ -198,9 +202,16 @@ def read_series(
                 "AND table_name IN ('printer_telemetry', 'printer_telemetry_retention')"
             ).fetchall()
         }
-        tier = window.tier if window.tier and duck_rollups_exist(engine) else None
+        levels = duck_rollup_levels(engine)
+        tier = (
+            window.tier
+            if all(level in levels for level in PUBLIC_RESOLUTIONS)
+            else None
+        )
         rows = (
-            _read_buckets(engine, printer_id, buckets, tier, names)
+            _read_buckets(
+                engine, printer_id, buckets, levels if tier is not None else (), names
+            )
             if buckets and "printer_telemetry" in tables
             else {}
         )
@@ -278,33 +289,32 @@ def _read_buckets(
     engine: "DuckDBPyConnection",
     printer_id: int,
     buckets: tuple[SeriesBucket, ...],
-    tier: Resolution | None,
+    levels: tuple[Resolution, ...],
     names: tuple[SeriesName, ...],
 ) -> dict[int, tuple]:
     # Only complete persisted buckets can join a requested bucket. Read raw
     # samples only where even a complete minute cannot fit.
     raw: list[tuple[int, datetime, datetime]] = []
     rolled: dict[Resolution, list[tuple[int, datetime, datetime]]] = {
-        level: [] for level in reversed(Resolution)
+        level: [] for level in levels
     }
     for index, bucket in enumerate(buckets):
         remaining = [(bucket.starts_at, bucket.ends_at)]
-        if tier is not None:
-            for level, windows in rolled.items():
-                edges = []
-                for start, end in remaining:
-                    first, last = level.floor(start), level.floor(end)
-                    if first < start:
-                        first += timedelta(seconds=level)
-                    if first >= last:
-                        edges.append((start, end))
-                        continue
-                    windows.append((index, first, last))
-                    if start < first:
-                        edges.append((start, first))
-                    if last < end:
-                        edges.append((last, end))
-                remaining = edges
+        for level, windows in rolled.items():
+            edges = []
+            for start, end in remaining:
+                first, last = level.floor(start), level.floor(end)
+                if first < start:
+                    first += timedelta(seconds=level)
+                if first >= last:
+                    edges.append((start, end))
+                    continue
+                windows.append((index, first, last))
+                if start < first:
+                    edges.append((start, first))
+                if last < end:
+                    edges.append((last, end))
+            remaining = edges
         raw.extend((index, start, end) for start, end in remaining)
 
     columns = [name.column for name in names]

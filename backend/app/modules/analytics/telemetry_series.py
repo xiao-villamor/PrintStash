@@ -11,6 +11,7 @@ from app.modules.analytics.configuration import (
 )
 from app.modules.analytics.reads import MonthlyAnalyticsUnavailable
 from app.modules.analytics.rollups import (
+    PUBLIC_RESOLUTIONS,
     Resolution,
     duck_rollups_exist,
 )
@@ -61,7 +62,7 @@ class SeriesWindow:
     def for_range(cls, start: datetime, end: datetime) -> "SeriesWindow":
         minimum = ceil((end - start).total_seconds() / _MAX_POINTS)
         resolution = next(
-            (level for level in reversed(Resolution) if minimum >= level), None
+            (level for level in PUBLIC_RESOLUTIONS if minimum >= level), None
         )
         anchor = resolution.floor(start) if resolution else start
         quantum = int(resolution) if resolution else SAMPLE_SECONDS

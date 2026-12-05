@@ -7,7 +7,7 @@ from enum import StrEnum
 from itertools import islice, pairwise
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.modules.analytics.rollups import Resolution
+from app.modules.analytics.rollups import PUBLIC_RESOLUTIONS, Resolution
 from app.modules.analytics.telemetry import SAMPLE_SECONDS
 
 AUTO_MAX_POINTS = 720
@@ -149,7 +149,7 @@ def _buckets(
 
 
 def _tier(step: SeriesStep, buckets: tuple[SeriesBucket, ...]) -> Resolution | None:
-    for tier in reversed(Resolution):
+    for tier in PUBLIC_RESOLUTIONS:
         if step.width >= timedelta(seconds=tier) and all(
             tier.floor(point.at) == point.at
             and tier.floor(point.boundary) == point.boundary

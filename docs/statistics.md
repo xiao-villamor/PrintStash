@@ -201,10 +201,10 @@ returns HTTP 422. Counts include clipped buckets at both ends.
 Steps through one hour align in UTC. The six-hour and daily steps align to
 civil time in `tz`, which defaults to `UTC`. A six-hour bucket can be five
 or seven hours long at a daylight-saving transition. Boundaries in zones
-such as Asia/Kolkata and Asia/Kathmandu need minute rollups at their edges.
-A response reports the selected input `tier` for the bucket boundaries.
-The reader combines complete hourly and minute rollups where they fit and
-uses raw samples for portions smaller than a minute.
+such as Asia/Kolkata and Asia/Kathmandu report a minute `tier` because
+their bucket boundaries do not align with UTC hours. The reader combines
+complete hour, quarter-hour, and minute rollups where they fit and uses raw
+samples for portions smaller than a minute.
 
 The UTC start of each bucket appears in `t`. Samples are counted within
 the half-open request range. Coverage gives the received online samples and
