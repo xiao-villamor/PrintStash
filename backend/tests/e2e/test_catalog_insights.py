@@ -100,7 +100,7 @@ class TestCatalogInsights:
 
 class TestInsightNotifications:
     @pytest.mark.asyncio
-    async def test_matches_admin_channel_and_kind_opt_in(
+    async def test_respects_channel_opt_in_for_each_kind(
         self, api, superuser_headers, e2e_db
     ):
         set_notifications_enabled(e2e_db, True)
