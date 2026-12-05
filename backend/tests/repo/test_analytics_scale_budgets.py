@@ -13,6 +13,7 @@ from app.core.config import _overlay
 from app.modules.analytics import duckdb_projection
 from app.modules.analytics.drilldown import duck_printer_job_page
 from app.modules.analytics.duckdb_telemetry import ensure_duckdb_ledger
+from app.modules.analytics.layout import TELEMETRY_TARGET_COLUMNS
 from app.modules.analytics.outcomes import (
     PrintCombination,
     duck_build_outcomes,
@@ -133,6 +134,9 @@ class TestDuckDBAnalyticsAtScale:
                 [_DAYS, _DAYS],
             ).fetchall()
             clauses = []
+            targets = ", ".join(
+                f"NULL::DOUBLE AS {column}" for column in TELEMETRY_TARGET_COLUMNS
+            )
             for start, end in months:
                 table = f"printer_telemetry_{start.year:04d}{start.month:02d}"
                 engine.execute(
@@ -141,7 +145,7 @@ class TestDuckDBAnalyticsAtScale:
                     SELECT p AS printer_id, sample AS sampled_at, 'idle' AS state, NULL::BIGINT AS print_job_id,
                            200.0 + 20 * (date_part('minute', sample) % 2) AS nozzle_c,
                            50.0 AS bed_c, NULL::DOUBLE AS chamber_c, NULL::DOUBLE AS progress,
-                           0.0 AS fan, NULL::DOUBLE AS speed
+                           0.0 AS fan, NULL::DOUBLE AS speed, {targets}
                     FROM range(1, ?) AS printers(p)
                     CROSS JOIN range(?::TIMESTAMP, ?::TIMESTAMP, INTERVAL 5 SECOND) AS samples(sample)
                     ORDER BY printer_id, sampled_at
