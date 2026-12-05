@@ -7,8 +7,8 @@ from app.modules.analytics.insight_statistics import (
     DurationCohort,
     DurationCounts,
     PrinterCohort,
-    _fisher_tail,
     detect_duration_drift,
+    fisher_tail,
     wilson_interval,
 )
 
@@ -80,7 +80,7 @@ class TestDurationDrift:
         peer = DurationCohort(
             PrinterCohort(2, 1, "OrcaSlicer"), DurationCounts(40, 10, 0), 1.0
         )
-        assert _fisher_tail(20, 40, 10, 40) < 0.05
+        assert fisher_tail(20, 40, 10, 40) < 0.05
 
         assert detect_duration_drift([target, peer]) == []
 
@@ -90,9 +90,27 @@ class TestEvidence:
         assert wilson_interval(0, 30) == pytest.approx((0, 0.11351339317396876))
 
     def test_fisher_matches_the_exact_right_tail(self):
-        assert _fisher_tail(2, 2, 0, 2) == pytest.approx(1 / 6)
+        assert fisher_tail(2, 2, 0, 2) == pytest.approx(1 / 6)
 
     def test_fisher_handles_large_equal_proportions(self):
-        assert _fisher_tail(5000, 10000, 5000, 10000) == pytest.approx(
+        assert fisher_tail(5000, 10000, 5000, 10000) == pytest.approx(
             0.5056416843, rel=1e-8
         )
+
+    def test_seeded_null_discoveries_stay_below_five_percent(self):
+        from random import Random
+
+        rng = Random(50)
+        false_discoveries = 0
+        for _ in range(500):
+            cohorts = [
+                DurationCohort(
+                    PrinterCohort(printer, 1, "OrcaSlicer"),
+                    DurationCounts(40, rng.binomialvariate(40, 0.6), 0),
+                    1.16,
+                )
+                for printer in range(1, 5)
+            ]
+            false_discoveries += bool(detect_duration_drift(cohorts))
+
+        assert false_discoveries <= 25

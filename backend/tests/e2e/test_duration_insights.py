@@ -32,7 +32,10 @@ class TestDurationInsights:
         )
         target = build_printer(e2e_db, name="Target printer")
         reference = build_printer(e2e_db, name="Reference printer")
-        profile = build_filament_profile(e2e_db)
+        external_filament_id = 1001
+        profile = build_filament_profile(
+            e2e_db, spoolman_filament_id=external_filament_id
+        )
         artifact = build_file(
             e2e_db,
             build_model(e2e_db),
@@ -46,7 +49,7 @@ class TestDurationInsights:
                     e2e_db,
                     artifact,
                     printer=printer,
-                    spool_filament_id=profile.id,
+                    spool_filament_id=external_filament_id,
                     state=PrintJobState.COMPLETED,
                     finished_at=observed_at,
                     actual_duration_s=duration,

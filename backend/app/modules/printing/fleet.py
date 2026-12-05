@@ -1099,6 +1099,18 @@ def create_maintenance_window(
     payload: MaintenanceWindowCreate,
     current_user: User,
 ) -> PrinterMaintenanceWindow:
+    row = add_maintenance_window(session, printer_id, payload, current_user)
+    session.commit()
+    session.refresh(row)
+    return row
+
+
+def add_maintenance_window(
+    session: Session,
+    printer_id: int,
+    payload: MaintenanceWindowCreate,
+    current_user: User,
+) -> PrinterMaintenanceWindow:
     _printer_or_error(session, printer_id)
     row = PrinterMaintenanceWindow(
         printer_id=printer_id,
@@ -1109,8 +1121,6 @@ def create_maintenance_window(
         updated_by=current_user.id,
     )
     session.add(row)
-    session.commit()
-    session.refresh(row)
     return row
 
 

@@ -134,3 +134,27 @@ export function deleteMaintenanceLog(id: number, logId: number): Promise<void> {
     method: "DELETE",
   });
 }
+
+export interface QueueAdvice {
+  risk: { failed: number; completed: number } | null;
+  estimate: { slicer_seconds: number; corrected_seconds: number; factor: number } | null;
+}
+
+export function getQueueAdvice(
+  choice: {
+    fileId: number;
+    printerId: number;
+    plateIndex: number | null;
+    spoolFilamentId?: number;
+  },
+  signal: AbortSignal,
+) {
+  const query = new URLSearchParams({
+    file_id: String(choice.fileId),
+    printer_id: String(choice.printerId),
+  });
+  if (choice.plateIndex !== null) query.set("plate_index", String(choice.plateIndex));
+  if (choice.spoolFilamentId !== undefined)
+    query.set("spool_filament_id", String(choice.spoolFilamentId));
+  return getJson<QueueAdvice>(`/api/v1/fleet/queue-advice?${query}`, { signal });
+}

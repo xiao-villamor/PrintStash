@@ -37,6 +37,7 @@ _EVENT_LABELS: dict[NotificationEventType, str] = {
     NotificationEventType.STORAGE_AUDIT_OVERDUE: "Scheduled Vault audit overdue",
     NotificationEventType.STORAGE_REPAIR_FAILED: "Vault audit repair failed",
     NotificationEventType.VAULT_MIGRATION: "Vault migration",
+    NotificationEventType.ANALYTICS_INSIGHT: "New print insight",
 }
 _EVENT_COLORS: dict[NotificationEventType, int] = {
     NotificationEventType.PRINT_COMPLETED: 0x2ECC71,
@@ -114,6 +115,10 @@ def summary_lines(context: NotificationContext) -> list[str]:
         return [
             f"Phase: {phase}",
             f"Verified objects: {context.get('verified_objects', 0)}",
+        ]
+    if context.get("event") == NotificationEventType.ANALYTICS_INSIGHT.value:
+        return [
+            f"Statistics: {context.get('insight_path', '/statistics?tab=insights')}"
         ]
     printer = context.get("printer_name") or context.get("printer_id")
     if printer:

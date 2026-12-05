@@ -1,5 +1,6 @@
 "use client";
 
+import { PrintInsights } from "@/components/print-insights";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import { formatNumber } from "@/lib/format";
@@ -1614,6 +1615,10 @@ export function FilamentProfilesCard() {
                             />
                           )}
                           <ProfileSettingsDetails kind="filament" profile={profile} />
+                          {profile.id === selectedFilament?.id &&
+                            profile.spoolman_filament_id !== null && (
+                              <PrintInsights profileId={profile.id} />
+                            )}
                         </ProfileRow>
                       );
                     })}

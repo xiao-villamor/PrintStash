@@ -42,6 +42,8 @@ from app.core.url_safety import (
     resolve_public_target,
 )
 from app.db.models import (
+    InsightKind,
+    InsightSubscription,
     JobKind,
     Model,
     NotificationChannel,
@@ -51,7 +53,9 @@ from app.db.models import (
     NotificationTarget,
     Printer,
     PrintJob,
+    User,
 )
+from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.administration.runtime_config import notifications_enabled
 from app.modules.notifications import notification_renderers as renderers
@@ -162,24 +166,42 @@ def _channel_subscribes(
     channel: NotificationChannel,
     event_type: NotificationEventType,
     printer_id: Optional[int],
+    *,
+    explicitly_subscribed: bool = False,
 ) -> bool:
     """Whether ``channel`` wants this event for this printer."""
     try:
         events = json.loads(channel.events_json or "[]")
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         events = []
-    if event_type.value not in events:
+    if not explicitly_subscribed and event_type.value not in events:
         return False
     if channel.printer_ids_json:
         try:
             scoped = json.loads(channel.printer_ids_json)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             scoped = None
         # A non-empty scope restricts to listed printers (printer_id may be None
         # for printer-less events, which scoped channels then never match).
         if scoped:
             return printer_id in scoped
     return True
+
+
+def subscribed_insight_channels(session: Session, kind: InsightKind) -> set[int]:
+    return set(
+        session.exec(
+            select(InsightSubscription.channel_id)
+            .join(User, col(User.id) == col(InsightSubscription.user_id))
+            .where(
+                InsightSubscription.kind == kind,
+                col(User.is_superuser).is_(True),
+                col(User.is_active).is_(True),
+                live(User),
+            )
+            .distinct()
+        )
+    )
 
 
 def enqueue_for_event(
@@ -189,6 +211,7 @@ def enqueue_for_event(
     printer_id: Optional[int] = None,
     job: Optional[PrintJob] = None,
     event_context: dict[str, object] | None = None,
+    insight_kind: InsightKind | None = None,
 ) -> int:
     """Add a delivery row per matching channel to ``session`` (no commit).
 
@@ -202,13 +225,30 @@ def enqueue_for_event(
     channels = session.exec(
         select(NotificationChannel).where(NotificationChannel.enabled == True)  # noqa: E712
     ).all()
-    matching = [c for c in channels if _channel_subscribes(c, event_type, printer_id)]
+    if event_type is NotificationEventType.ANALYTICS_INSIGHT:
+        if insight_kind is None:
+            raise ValueError("An insight event requires a kind")
+        opted_in = subscribed_insight_channels(session, insight_kind)
+        matching = [
+            c
+            for c in channels
+            if c.id in opted_in
+            and _channel_subscribes(
+                c, event_type, printer_id, explicitly_subscribed=True
+            )
+        ]
+    else:
+        matching = [
+            c for c in channels if _channel_subscribes(c, event_type, printer_id)
+        ]
     if not matching:
         return 0
 
     context = build_context(session, event_type, printer_id=printer_id, job=job)
     if event_context:
         context.update(event_context)
+    if insight_kind is not None:
+        context["insight_kind"] = insight_kind.value
     context_json = json.dumps(context)
     now = utcnow()
     for channel in matching:
@@ -327,7 +367,7 @@ def _parse_retry_after(value: Optional[str]) -> Optional[int]:
         return int(value)
     try:
         when = parsedate_to_datetime(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     if when is None:
         return None
@@ -437,18 +477,41 @@ def _claim_delivery(delivery_id: int) -> Dict[str, Any] | None:
             NotificationDeliveryStatus.SENDING,
         }:
             return None
+        try:
+            config = json.loads(channel.config_json or "{}")
+        except TypeError, ValueError:
+            config = {}
+        try:
+            context = json.loads(delivery.context_json or "{}")
+        except TypeError, ValueError:
+            context = {}
+        if delivery.event_type is NotificationEventType.ANALYTICS_INSIGHT:
+            try:
+                kind = InsightKind(context.get("insight_kind"))
+            except ValueError:
+                kind = None
+            if (
+                kind is None
+                or channel.id not in subscribed_insight_channels(session, kind)
+                or not channel.enabled
+                or not notifications_enabled(session)
+                or not _channel_subscribes(
+                    channel,
+                    delivery.event_type,
+                    delivery.printer_id,
+                    explicitly_subscribed=True,
+                )
+            ):
+                delivery.status = NotificationDeliveryStatus.FAILED
+                delivery.last_error = "insight_subscription_withdrawn"
+                delivery.updated_at = now
+                session.add(delivery)
+                session.commit()
+                return None
         delivery.status = NotificationDeliveryStatus.SENDING
         delivery.updated_at = now
         session.add(delivery)
         session.commit()
-        try:
-            config = json.loads(channel.config_json or "{}")
-        except (TypeError, ValueError):
-            config = {}
-        try:
-            context = json.loads(delivery.context_json or "{}")
-        except (TypeError, ValueError):
-            context = {}
         return {
             "delivery_id": delivery.id,
             "channel_id": channel.id,
@@ -607,17 +670,17 @@ def serialize_channel(
     """
     try:
         config = json.loads(channel.config_json or "{}")
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         config = {}
     try:
         events = json.loads(channel.events_json or "[]")
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         events = []
     printer_ids = None
     if channel.printer_ids_json:
         try:
             printer_ids = json.loads(channel.printer_ids_json)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             printer_ids = None
 
     secrets = _secret_keys(channel.target)
@@ -754,12 +817,12 @@ def update_channel(
     else:
         try:
             final_events = json.loads(channel.events_json or "[]")
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             final_events = []
     if config is not None:
         try:
             existing = json.loads(channel.config_json or "{}")
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             existing = {}
         secrets = _secret_keys(channel.target)
         merged = dict(existing)
@@ -771,7 +834,7 @@ def update_channel(
     else:
         try:
             merged = json.loads(channel.config_json or "{}")
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             merged = {}
     validate_channel(channel.target, merged, final_events)
 
@@ -869,7 +932,7 @@ async def send_test(channel_id: int) -> Dict[str, Any]:
                 return None
             try:
                 config = json.loads(channel.config_json or "{}")
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 config = {}
             return {"target": channel.target, "config": config}
 

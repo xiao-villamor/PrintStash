@@ -280,6 +280,8 @@ _FILTER_FIELDS = {
     MetricFilter.COLLECTION: "collection_id",
     MetricFilter.MATERIAL: "material_type",
     MetricFilter.MODEL: "model_id",
+    MetricFilter.SPOOL_FILAMENT: "spool_filament_id",
+    MetricFilter.SLICER: "slicer_name",
 }
 
 

@@ -15,7 +15,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - The analytics API returns bounded printer and print telemetry with explicit coverage gaps, alongside local calendar series for print outcomes, success rates, cost and filament.
 - The analytics catalog measures printer utilization from recorded states and maintenance windows, with separate totals for known offline time and gaps in coverage.
 - An optional DuckDB command exports monthly print outcomes, filament usage, and recorded cost by printer.
-- The analytics API reports systematic print-duration deviations for administrators, with comparable printer evidence and confidence intervals.
+- Statistics surfaces print insights with sample counts, confidence intervals, trend charts and personal feedback. Administrators can confirm duration corrections and maintenance windows, subscribe to insights and see matching failure history before queueing.
 
 ### Fixed
 

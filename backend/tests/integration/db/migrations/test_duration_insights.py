@@ -44,3 +44,70 @@ class TestDurationInsightsMigration:
             assert not inspect(engine).has_table("insight_findings")
         finally:
             engine.dispose()
+
+    def test_catalogue_downgrade_preserves_duration_evidence(self, tmp_path):
+        from datetime import UTC, datetime
+
+        from sqlalchemy import text
+
+        from app.db.models import InsightDirection, InsightKind
+        from app.modules.analytics.catalog_findings import reconcile_catalog
+        from app.modules.analytics.insight_catalog import (
+            ComparisonFinding,
+            InsightComparison,
+        )
+        from app.modules.analytics.insight_statistics import (
+            DurationFinding,
+            PrinterCohort,
+        )
+        from app.modules.analytics.insights import reconcile_duration
+        from app.modules.analytics.operational_insights import OperationalEvaluation
+        from tests.factories import build_filament_profile, build_printer
+
+        url = f"sqlite:///{tmp_path / 'vault.db'}"
+        run_migrations(url)
+        engine = create_engine(url)
+        try:
+            with Session(engine) as session:
+                printer = build_printer(session)
+                profile = build_filament_profile(session)
+                through = datetime(2026, 6, 1, tzinfo=UTC)
+                reconcile_duration(
+                    session,
+                    through,
+                    [
+                        DurationFinding(
+                            PrinterCohort(printer.id, profile.id, "OrcaSlicer"),
+                            InsightDirection.SLOWER,
+                            40,
+                            35,
+                            40,
+                            5,
+                            1.2,
+                            0.001,
+                        )
+                    ],
+                )
+                comparison = InsightComparison(
+                    InsightKind.PRINTER_DEGRADATION, printer.id, None, "", 40, 35, 40, 2
+                )
+                reconcile_catalog(
+                    session,
+                    through,
+                    [ComparisonFinding(comparison, 0.001)],
+                    OperationalEvaluation(frozenset(), []),
+                )
+                session.commit()
+            config = _alembic_config(url)
+            command.downgrade(config, "2401b43ad003")
+            with engine.connect() as connection:
+                assert connection.execute(
+                    text("SELECT kind, n, duration_factor FROM insight_findings")
+                ).all() == [("duration_drift", 40, 1.2)]
+            run_migrations(url)
+            with engine.connect() as connection:
+                assert connection.execute(
+                    text("SELECT kind, n, duration_factor FROM insight_findings")
+                ).all() == [("duration_drift", 40, 1.2)]
+        finally:
+            engine.dispose()

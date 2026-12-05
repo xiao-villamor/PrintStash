@@ -80,7 +80,7 @@ def _log_choose(n: int, k: int) -> float:
     return lgamma(n + 1) - lgamma(k + 1) - lgamma(n - k + 1)
 
 
-def _fisher_tail(
+def fisher_tail(
     flagged: int, n: int, reference_flagged: int, reference_n: int
 ) -> float:
     # Conditional on the margins, evaluate the hypergeometric right tail.
@@ -125,7 +125,7 @@ def detect_duration_drift(cohorts: Iterable[DurationCohort]) -> list[DurationFin
             if min(counts.n, reference.n) < _MIN_OBSERVATIONS:
                 continue
             for direction in InsightDirection:
-                p = _fisher_tail(
+                p = fisher_tail(
                     counts.count(direction),
                     counts.n,
                     reference.count(direction),

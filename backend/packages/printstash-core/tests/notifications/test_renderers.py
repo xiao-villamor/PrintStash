@@ -104,7 +104,13 @@ class TestNotificationEventType:
             "storage_audit_overdue",
             "storage_repair_failed",
             "vault_migration",
+            "analytics_insight",
         }
+
+    def test_insight_summary_points_to_the_statistics_panel(self) -> None:
+        context = {"event": "analytics_insight", "printer_name": "Private label"}
+        assert event_label(context) == "New print insight"
+        assert summary_lines(context) == ["Statistics: /statistics?tab=insights"]
 
     def test_migration_summary_uses_only_public_progress(self) -> None:
         context = {

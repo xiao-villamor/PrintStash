@@ -4,19 +4,22 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from sqlalchemy import and_, or_
 from sqlmodel import Session, col, select
 
-from app.core.time import ensure_utc
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
+    DurationCorrection,
+    FilamentProfile,
     InsightDirection,
     InsightEvaluation,
+    InsightFeedback,
     InsightFinding,
     InsightKind,
     InsightResolution,
     Printer,
 )
 from app.db.scopes import live
-from app.modules.analytics.duckdb_projection import connect
 from app.modules.analytics.insight_statistics import (
     DurationCohort,
     DurationCounts,
@@ -50,24 +53,37 @@ class DurationInsight:
     q_value: float
     cohort: InsightRate
     reference: InsightRate
+    printer_name: str
+    filament_profile_name: str
+    spool_filament_id: int | None
+    opened_at: datetime
+    helpful: bool | None
+    applied_factor: float | None
 
 
 def evaluate_duration(path: Path, through: datetime) -> list[DurationFinding]:
+    from app.modules.analytics.duckdb_projection import connect
+
     end = ensure_utc(through).replace(tzinfo=None)
     with connect(path) as engine:
         rows = engine.execute(
             """
-            SELECT p.printer_id, p.spool_filament_id, p.slicer_name,
+            SELECT p.printer_id, profile.id, p.slicer_name,
                    count(*), count_if(p.actual_duration_s / p.estimated_time_s >= 1.15),
                    count_if(p.actual_duration_s / p.estimated_time_s <= 0.85),
                    median(p.actual_duration_s / p.estimated_time_s)
             FROM print_job p
             JOIN analytics_printer printer ON printer.id = p.printer_id AND printer.present
-            JOIN analytics_filament_profile profile ON profile.id = p.spool_filament_id AND profile.present
+            JOIN (
+                SELECT spoolman_filament_id, min(id) AS id
+                FROM analytics_filament_profile
+                WHERE present AND spoolman_filament_id IS NOT NULL
+                GROUP BY spoolman_filament_id HAVING count(*) = 1
+            ) profile ON profile.spoolman_filament_id = p.spool_filament_id
             WHERE p.state = 'completed' AND p.actual_duration_s >= 0 AND p.estimated_time_s > 0
               AND p.slicer_name IS NOT NULL AND p.slicer_name != ''
               AND p.occurred_at >= ? AND p.occurred_at < ?
-            GROUP BY p.printer_id, p.spool_filament_id, p.slicer_name
+            GROUP BY p.printer_id, profile.id, p.slicer_name
             """,
             [end - _OBSERVATION_WINDOW, end],
         ).fetchall()
@@ -95,12 +111,16 @@ def reconcile_duration(
     if evaluation is not None and evaluation.evaluated_through >= through:
         return False
 
-    existing = {
-        PrinterCohort(row.printer_id, row.filament_profile_id, row.slicer_name): row
-        for row in session.exec(
-            select(InsightFinding).where(InsightFinding.kind == kind)
+    existing = {}
+    for row in session.exec(select(InsightFinding).where(InsightFinding.kind == kind)):
+        assert (
+            row.printer_id is not None
+            and row.filament_profile_id is not None
+            and row.slicer_name is not None
         )
-    }
+        existing[
+            PrinterCohort(row.printer_id, row.filament_profile_id, row.slicer_name)
+        ] = row
     for evidence in findings:
         subject = evidence.subject
         values = dict(
@@ -126,7 +146,7 @@ def reconcile_duration(
             session.add(row)
         else:
             if row.resolved_at is None and row.direction is not evidence.direction:
-                _resolve(session, row, through)
+                close_episode(session, row, through)
             if row.resolved_at is not None:
                 row.opened_at = through
                 row.resolved_at = None
@@ -134,7 +154,7 @@ def reconcile_duration(
 
     for row in existing.values():
         if row.resolved_at is None:
-            _resolve(session, row, through)
+            close_episode(session, row, through)
 
     if evaluation is None:
         session.add(InsightEvaluation(kind=kind, evaluated_through=through))
@@ -143,7 +163,7 @@ def reconcile_duration(
     return True
 
 
-def _resolve(session: Session, row: InsightFinding, through: datetime) -> None:
+def close_episode(session: Session, row: InsightFinding, through: datetime) -> None:
     assert row.id is not None
     row.resolved_at = through
     session.add(
@@ -153,25 +173,89 @@ def _resolve(session: Session, row: InsightFinding, through: datetime) -> None:
     )
 
 
-def _rate(flagged: int, n: int) -> InsightRate:
+def insight_rate(flagged: int, n: int) -> InsightRate:
     return InsightRate(flagged, n, flagged / n, wilson_interval(flagged, n))
 
 
-def active_duration_findings(session: Session, limit: int) -> list[DurationInsight]:
-    rows = session.exec(
-        select(InsightFinding)
+def active_duration_findings(
+    session: Session,
+    limit: int,
+    *,
+    user_id: int | None = None,
+    printer_id: int | None = None,
+    filament_profile_id: int | None = None,
+) -> list[DurationInsight]:
+    query = (
+        select(
+            InsightFinding,
+            Printer.name,
+            FilamentProfile.name,
+            FilamentProfile.spoolman_filament_id,
+            InsightFeedback.helpful,
+            DurationCorrection.factor,
+        )
         .join(Printer, col(Printer.id) == col(InsightFinding.printer_id))
+        .join(
+            FilamentProfile,
+            col(FilamentProfile.id) == col(InsightFinding.filament_profile_id),
+        )
+        .outerjoin(
+            InsightFeedback,
+            and_(
+                InsightFeedback.finding_id == InsightFinding.id,
+                InsightFeedback.opened_at == InsightFinding.opened_at,
+                InsightFeedback.user_id == user_id,
+            ),
+        )
+        .outerjoin(
+            DurationCorrection,
+            col(DurationCorrection.finding_id) == col(InsightFinding.id),
+        )
         .where(
             InsightFinding.kind == InsightKind.DURATION_DRIFT,
             col(InsightFinding.resolved_at).is_(None),
+            col(InsightFeedback.dismissed_at).is_(None),
+            or_(
+                col(InsightFeedback.snoozed_until).is_(None),
+                col(InsightFeedback.snoozed_until) <= utcnow(),
+            ),
             live(Printer),
         )
-        .order_by(col(InsightFinding.observed_through).desc(), col(InsightFinding.id))
-        .limit(limit)
+    )
+    if printer_id is not None:
+        query = query.where(InsightFinding.printer_id == printer_id)
+    if filament_profile_id is not None:
+        query = query.where(InsightFinding.filament_profile_id == filament_profile_id)
+    rows = session.exec(
+        query.order_by(
+            col(InsightFinding.observed_through).desc(), col(InsightFinding.id)
+        ).limit(limit)
     )
     result = []
-    for row in rows:
-        assert row.id is not None
+    for (
+        row,
+        printer_name,
+        profile_name,
+        spool_filament_id,
+        helpful,
+        applied_factor,
+    ) in rows:
+        assert (
+            row.id is not None
+            and row.printer_id is not None
+            and row.filament_profile_id is not None
+        )
+        assert (
+            row.slicer_name is not None
+            and row.direction is not None
+            and row.duration_factor is not None
+        )
+        assert row.flagged is not None and row.n is not None
+        assert (
+            row.reference_flagged is not None
+            and row.reference_n is not None
+            and row.q_value is not None
+        )
         end = ensure_utc(row.observed_through)
         result.append(
             DurationInsight(
@@ -184,8 +268,14 @@ def active_duration_findings(session: Session, limit: int) -> list[DurationInsig
                 end,
                 row.duration_factor,
                 row.q_value,
-                _rate(row.flagged, row.n),
-                _rate(row.reference_flagged, row.reference_n),
+                insight_rate(row.flagged, row.n),
+                insight_rate(row.reference_flagged, row.reference_n),
+                printer_name,
+                profile_name,
+                spool_filament_id,
+                ensure_utc(row.opened_at),
+                helpful,
+                applied_factor,
             )
         )
     return result

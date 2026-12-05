@@ -55,11 +55,15 @@ from .analytics import AnalyticsChange as AnalyticsChange
 from .analytics import AnalyticsFactKind as AnalyticsFactKind
 from .analytics import AnalyticsProjectionState as AnalyticsProjectionState
 from .analytics import AnalyticsTelemetryStart as AnalyticsTelemetryStart
+from .analytics import DurationCorrection as DurationCorrection
 from .analytics import InsightDirection as InsightDirection
 from .analytics import InsightEvaluation as InsightEvaluation
+from .analytics import InsightFeedback as InsightFeedback
 from .analytics import InsightFinding as InsightFinding
 from .analytics import InsightKind as InsightKind
+from .analytics import InsightMaintenance as InsightMaintenance
 from .analytics import InsightResolution as InsightResolution
+from .analytics import InsightSubscription as InsightSubscription
 from .analytics import PrintTelemetrySummary as PrintTelemetrySummary
 from .artifact_uploads import ArtifactUploadPart as ArtifactUploadPart
 from .artifact_uploads import ArtifactUploadSession as ArtifactUploadSession
