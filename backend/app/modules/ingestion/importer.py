@@ -22,6 +22,7 @@ import stat
 import sys
 import tempfile
 import uuid
+import zipfile
 from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -345,7 +346,7 @@ def inspect_archive_as_zip(
         return inspect_archive(view)
 
 
-def inspect_archive(path: Path) -> list[ArchiveEntry]:
+def inspect_archive(path: Path | zipfile.ZipFile) -> list[ArchiveEntry]:
     """List review entries, including explicitly classified auxiliaries and omissions."""
     try:
         return inspect_archive_entries(
@@ -423,7 +424,7 @@ def extract_selected(path: Path, names: list[str]) -> list[tuple[Path, str]]:
 
 
 def selected_archive_entries(
-    path: Path, names: Sequence[str], *, auxiliary: bool = False
+    path: Path | zipfile.ZipFile, names: Sequence[str], *, auxiliary: bool = False
 ) -> tuple[ArchiveEntry, ...]:
     """Validate the complete directory before selecting disposable outputs."""
     checkpoint(force=True)
@@ -475,54 +476,60 @@ def iter_archive_entries(
     transferred to disposable cleanup. Sequential one-entry windows satisfy
     both configured bounds without staging the rest of the selection.
     """
-    entries = selected_archive_entries(path, names, auxiliary=auxiliary)
-    allowed = (
-        _IMAGE_SUFFIXES | {".pdf", ".md", ".markdown", ".txt"}
-        if auxiliary
-        else _IMPORTABLE_SUFFIXES
-    )
-    for entry in entries:
-        checkpoint(force=True)
-        if skip_entry is not None and skip_entry(entry):
-            continue
-        files: list[tuple[Path, str]] = []
-        output_identity: tuple[int, int] | None = None
-        try:
-            with scratch_windows.open_window(
-                kind=scratch_windows.WindowKind.ARCHIVE_ENTRY,
-                max_bytes=max(entry.size_bytes, 1),
-                owner=owner,
-                session_factory=session_factory,
-            ) as workspace:
-                try:
-                    files = extract_selected_archive_entries(
-                        path,
-                        [entry.name],
-                        staging_dir=workspace.directory,
-                        max_entry_bytes=entry.size_bytes,
-                        importable_suffixes=allowed,
-                        on_chunk=checkpoint,
-                        on_entry=lambda: checkpoint(force=True),
-                    )
-                    if len(files) != 1:
-                        raise ImportError_("archive_entry_missing")
-                    workspace.seal(files[0][0])
-                    metadata = files[0][0].lstat()
-                    output_identity = (metadata.st_dev, metadata.st_ino)
-                    checkpoint(force=True)
-                    yield entry, files[0]
-                finally:
-                    for staged, _ in files:
-                        _discard_staged_file(
-                            staged,
-                            strict=True,
-                            expected_identity=output_identity,
-                            session_factory=session_factory,
+    checkpoint(force=True)
+    try:
+        archive = zipfile.ZipFile(path)
+    except zipfile.BadZipFile as exc:
+        raise ImportError_("archive_invalid") from exc
+    with archive:
+        entries = selected_archive_entries(archive, names, auxiliary=auxiliary)
+        allowed = (
+            _IMAGE_SUFFIXES | {".pdf", ".md", ".markdown", ".txt"}
+            if auxiliary
+            else _IMPORTABLE_SUFFIXES
+        )
+        for entry in entries:
+            checkpoint(force=True)
+            if skip_entry is not None and skip_entry(entry):
+                continue
+            files: list[tuple[Path, str]] = []
+            output_identity: tuple[int, int] | None = None
+            try:
+                with scratch_windows.open_window(
+                    kind=scratch_windows.WindowKind.ARCHIVE_ENTRY,
+                    max_bytes=max(entry.size_bytes, 1),
+                    owner=owner,
+                    session_factory=session_factory,
+                ) as workspace:
+                    try:
+                        files = extract_selected_archive_entries(
+                            archive,
+                            [entry.name],
+                            staging_dir=workspace.directory,
+                            max_entry_bytes=entry.size_bytes,
+                            importable_suffixes=allowed,
+                            on_chunk=checkpoint,
+                            on_entry=lambda: checkpoint(force=True),
                         )
-        except scratch_windows.WindowCleanupError as exc:
-            raise WindowReleaseError() from exc
-        except ArchivePolicyError as exc:
-            raise ImportError_(exc.code) from exc
+                        if len(files) != 1:
+                            raise ImportError_("archive_entry_missing")
+                        workspace.seal(files[0][0])
+                        metadata = files[0][0].lstat()
+                        output_identity = (metadata.st_dev, metadata.st_ino)
+                        checkpoint(force=True)
+                        yield entry, files[0]
+                    finally:
+                        for staged, _ in files:
+                            _discard_staged_file(
+                                staged,
+                                strict=True,
+                                expected_identity=output_identity,
+                                session_factory=session_factory,
+                            )
+            except scratch_windows.WindowCleanupError as exc:
+                raise WindowReleaseError() from exc
+            except ArchivePolicyError as exc:
+                raise ImportError_(exc.code) from exc
 
 
 def _discard_staged_file(

@@ -1,6 +1,7 @@
 """Archive windows do not expand again until owned staging is released."""
 
 import os
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,32 @@ class _WindowProbe:
         if path == self.blocked:
             raise OSError("owned window cannot be released")
         return self.unlink(path, *args, **kwargs)
+
+
+class TestArchiveReader:
+    def test_selection_keeps_the_open_source(self, tmp_path, local_storage):
+        source = tmp_path / "source.zip"
+        first = gcode(marker="first")
+        second = gcode(marker="second")
+        source.write_bytes(zip_bytes({"first.gcode": first, "second.gcode": second}))
+
+        with closing(
+            importer.iter_archive_entries(source, ["second.gcode", "first.gcode"])
+        ) as entries:
+            _, (first_output, name) = next(entries)
+            assert name == "first.gcode"
+            assert first_output.read_bytes() == first
+
+            # The next window reads the validated descriptor even if the
+            # pathname subsequently refers to a different archive.
+            source.rename(tmp_path / "original.zip")
+            source.write_bytes(zip_bytes({"second.gcode": b"replacement"}))
+            _, (second_output, name) = next(entries)
+            assert name == "second.gcode"
+            assert second_output.read_bytes() == second
+            assert not first_output.exists()
+
+        assert not second_output.exists()
 
 
 class TestWindowRelease:

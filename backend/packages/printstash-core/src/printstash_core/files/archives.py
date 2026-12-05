@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import stat
 import unicodedata
 import uuid
 import zipfile
 from collections.abc import Callable, Mapping, Set
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, cast
@@ -65,7 +67,7 @@ def safe_subdir(relative_name: str) -> str:
 
 
 def inspect_archive(
-    path: Path,
+    path: Path | zipfile.ZipFile,
     *,
     limits: ArchiveLimits,
     file_types: Mapping[str, str],
@@ -76,11 +78,17 @@ def inspect_archive(
     """List supported entries while enforcing ZIP bomb and path policies."""
     entries: list[ArchiveEntry] = []
     try:
-        with zipfile.ZipFile(path) as archive:
+        with (
+            zipfile.ZipFile(path) if isinstance(path, Path) else nullcontext(path)
+        ) as archive:
             infos = archive.infolist()
             if len(infos) > limits.max_entries:
                 raise ArchivePolicyError("archive_too_many_entries")
-            central_size = max(path.stat().st_size - int(archive.start_dir), 0)
+            source = archive.fp
+            assert source is not None
+            central_size = max(
+                os.fstat(source.fileno()).st_size - int(archive.start_dir), 0
+            )
             if central_size > limits.max_central_directory_bytes:
                 raise ArchivePolicyError("archive_too_large")
 
@@ -167,7 +175,7 @@ def verify_archive_contents(
 
 
 def extract_selected(
-    path: Path,
+    path: Path | zipfile.ZipFile,
     names: list[str],
     *,
     staging_dir: Path,
@@ -194,8 +202,15 @@ def extract_selected(
 
     make_name: Callable[[str], str] = name_factory or default_name
     try:
-        with zipfile.ZipFile(path) as archive:
-            for info in archive.infolist():
+        with (
+            zipfile.ZipFile(path) if isinstance(path, Path) else nullcontext(path)
+        ) as archive:
+            if isinstance(path, zipfile.ZipFile) and len(wanted) == 1:
+                name = next(iter(wanted))
+                infos = (archive.getinfo(name),) if name in archive.NameToInfo else ()
+            else:
+                infos = archive.infolist()
+            for info in infos:
                 if info.filename not in wanted or info.is_dir():
                     continue
                 if not safe_entry_name(info.filename):
