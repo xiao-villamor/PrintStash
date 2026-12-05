@@ -262,7 +262,7 @@ describe("subscribeEvents", () => {
 });
 
 describe("followAnalyticsInsights", () => {
-  it("subscribes to insights and refreshes on acknowledgement, change and resync", async () => {
+  it("delivers the notices that refresh insights", async () => {
     const heard = vi.fn<(notice: EventNotice) => void>();
     stops.push(events.followAnalyticsInsights(heard));
     const socket = await connected();
