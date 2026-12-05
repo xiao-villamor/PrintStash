@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Literal, Optional
 
 from printstash_core.mesh import rasterizer as _core
+from printstash_core.mesh.floor_grid import floor_grid_painter
 from printstash_core.mesh.preview_profile import ThumbnailSupersample
 from printstash_core.mesh.render_geometry import (
     FrozenRender,
@@ -51,6 +54,21 @@ def studio_supersample() -> ThumbnailSupersample:
     return ThumbnailSupersample(settings.model_thumbnail_supersample)
 
 
+@contextmanager
+def _cpu_kernels(*, studio: bool) -> Iterator[_core.Rasteriser]:
+    """The CPU rasteriser, with the native kernels for studio images when present.
+
+    Matte and reference renders keep the NumPy reference unchanged.
+    """
+    from . import native_render
+
+    if not studio or native_render.kernels() is None:
+        yield _rasterise_triangles
+        return
+    with floor_grid_painter(native_render.paint_floor_grid):
+        yield native_render.rasterise
+
+
 def _select_view_rotation(verts: Any, _np: Any, *, reference: bool = False) -> Any:
     return _core._select_view_rotation(verts, reference=reference)
 
@@ -87,17 +105,18 @@ def render_mesh_thumbnail(
             return render_prepared_thumbnail(
                 prepared, name, width, height, output_format=output_format
             )
-    return _core.render_mesh_thumbnail(
-        mesh,
-        name,
-        width=width,
-        height=height,
-        face_chunk_size=settings.mesh_render_face_chunk_size,
-        logger=logger,
-        rasterise_triangles=_rasterise_triangles,
-        output_format=output_format,
-        supersample=studio_supersample(),
-    )
+    with _cpu_kernels(studio=True) as rasterise:
+        return _core.render_mesh_thumbnail(
+            mesh,
+            name,
+            width=width,
+            height=height,
+            face_chunk_size=settings.mesh_render_face_chunk_size,
+            logger=logger,
+            rasterise_triangles=rasterise,
+            output_format=output_format,
+            supersample=studio_supersample(),
+        )
 
 
 def _prepare_geometry(
@@ -179,24 +198,28 @@ def render_prepared_thumbnail(
     )
     if accelerated is not None:
         return _core.encode_rendered_pixels(accelerated[0], output_format=output_format)
-    return _core.render_prepared_thumbnail(
-        prepared
-        if isinstance(prepared, FrozenRender)
-        else canonical(
-            prepared, cache=True, face_chunk_size=settings.mesh_render_face_chunk_size
-        ),
-        name,
-        width=width,
-        height=height,
-        face_chunk_size=settings.mesh_render_face_chunk_size,
-        logger=logger,
-        rasterise_triangles=_rasterise_triangles,
-        output_format=output_format,
-        view_rotation=view_rotation,
-        matte=matte,
-        reference_thumbnail=reference_thumbnail,
-        supersample=None if matte or reference_thumbnail else studio_supersample(),
-    )
+    studio = not (matte or reference_thumbnail)
+    with _cpu_kernels(studio=studio) as rasterise:
+        return _core.render_prepared_thumbnail(
+            prepared
+            if isinstance(prepared, FrozenRender)
+            else canonical(
+                prepared,
+                cache=True,
+                face_chunk_size=settings.mesh_render_face_chunk_size,
+            ),
+            name,
+            width=width,
+            height=height,
+            face_chunk_size=settings.mesh_render_face_chunk_size,
+            logger=logger,
+            rasterise_triangles=rasterise,
+            output_format=output_format,
+            view_rotation=view_rotation,
+            matte=matte,
+            reference_thumbnail=reference_thumbnail,
+            supersample=studio_supersample() if studio else None,
+        )
 
 
 def render_prepared_pixels(
@@ -219,22 +242,25 @@ def render_prepared_pixels(
     )
     if accelerated is not None:
         return accelerated[0]
-    return _core.render_prepared_pixels(
-        prepared
-        if isinstance(prepared, FrozenRender)
-        else canonical(
-            prepared, cache=True, face_chunk_size=settings.mesh_render_face_chunk_size
-        ),
-        name,
-        width=width,
-        height=height,
-        face_chunk_size=settings.mesh_render_face_chunk_size,
-        logger=logger,
-        rasterise_triangles=_rasterise_triangles,
-        view_rotation=view_rotation,
-        matte=matte,
-        supersample=None if matte else studio_supersample(),
-    )
+    with _cpu_kernels(studio=not matte) as rasterise:
+        return _core.render_prepared_pixels(
+            prepared
+            if isinstance(prepared, FrozenRender)
+            else canonical(
+                prepared,
+                cache=True,
+                face_chunk_size=settings.mesh_render_face_chunk_size,
+            ),
+            name,
+            width=width,
+            height=height,
+            face_chunk_size=settings.mesh_render_face_chunk_size,
+            logger=logger,
+            rasterise_triangles=rasterise,
+            view_rotation=view_rotation,
+            matte=matte,
+            supersample=None if matte else studio_supersample(),
+        )
 
 
 def render_scene_thumbnail(
@@ -256,17 +282,18 @@ def render_scene_thumbnail(
             height,
             output_format=output_format,
         )
-    return _core.render_scene_thumbnail(
-        scene,
-        name,
-        width=width,
-        height=height,
-        face_chunk_size=settings.mesh_render_face_chunk_size,
-        logger=logger,
-        rasterise_triangles=_rasterise_triangles,
-        output_format=output_format,
-        supersample=studio_supersample(),
-    )
+    with _cpu_kernels(studio=True) as rasterise:
+        return _core.render_scene_thumbnail(
+            scene,
+            name,
+            width=width,
+            height=height,
+            face_chunk_size=settings.mesh_render_face_chunk_size,
+            logger=logger,
+            rasterise_triangles=rasterise,
+            output_format=output_format,
+            supersample=studio_supersample(),
+        )
 
 
 __all__ = [

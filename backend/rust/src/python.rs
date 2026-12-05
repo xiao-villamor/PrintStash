@@ -9,6 +9,9 @@ use pyo3::{
 
 use crate::{cover_normals, cover_spans, floor_grid, zip_fixture, zip_selection};
 
+/// Python adapters refuse a module whose kernel contract differs from theirs.
+const ABI: u32 = 1;
+
 #[pyfunction]
 #[pyo3(signature = (source, destination=None))]
 fn visit_zip_fixture(
@@ -139,6 +142,39 @@ fn contiguous<T: pyo3::buffer::Element>(
         ));
     }
     Ok(buffer.buf_ptr() as usize)
+}
+
+/// Candidate spans of a face block, as `stl_cover_spans` (one row per face row).
+///
+/// `bounds` holds `[x0, x1, y0, y1]` (int32) per face; `spans` is the
+/// writable `(rows, 4)` uint32 output. Returns the number of rows written.
+#[pyfunction]
+#[pyo3(name = "cover_spans")]
+fn cover_block_spans(
+    py: Python<'_>,
+    triangles: PyBuffer<f32>,
+    bounds: PyBuffer<i32>,
+    spans: PyBuffer<u32>,
+) -> PyResult<usize> {
+    let faces = bounds.item_count() / 4;
+    let rows = spans.item_count() / 4;
+    let tri = contiguous(&triangles, faces * 9, false)?;
+    let bnd = contiguous(&bounds, faces * 4, false)?;
+    let out = contiguous(&spans, rows * 4, true)?;
+    let written = py.detach(move || {
+        // SAFETY: contiguity and lengths were checked; `spans` is writable.
+        unsafe {
+            cover_spans::stl_cover_spans(
+                tri as *const _,
+                bnd as *const [i32; 4],
+                faces,
+                out as *mut cover_spans::Span,
+                rows,
+            )
+        }
+    });
+    drop((triangles, bounds, spans));
+    Ok(written)
 }
 
 /// One bounded depth call of the STL cover callback, followed by the sorted
@@ -346,6 +382,8 @@ fn cover_depth_shade(
 fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(visit_zip_fixture, module)?)?;
     module.add_function(wrap_pyfunction!(floor_grid_candidates, module)?)?;
+    module.add("ABI", ABI)?;
+    module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_normals, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_shade, module)?)?;
     module.add_function(wrap_pyfunction!(preview_shade, module)?)?;

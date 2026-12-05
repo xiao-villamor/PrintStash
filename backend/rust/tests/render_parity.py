@@ -1,8 +1,10 @@
 """Byte parity of the PyO3 render kernels against the NumPy references.
 
-Usage: python tests/render_parity.py <printstash_native shared library>
+Usage, from ``backend``:
+    python rust/tests/render_parity.py <printstash_native shared library>
 
-Needs NumPy, Pillow, trimesh and printstash_core (the backend environment).
+Checks ``app.modules.media.native_render`` (the application's adapter) with
+the given build. Needs the backend environment (NumPy, Pillow, trimesh).
 """
 
 import sys
@@ -145,27 +147,29 @@ def cover_cases(adapter, core):
         )
         # A failed self-check keeps NumPy shading and the same bytes.
         saved = dict(adapter._verified)
-        adapter._verified.update(dict.fromkeys(saved, False))
+        adapter._verified.update(
+            {key: (False, owner) for key, (_, owner) in saved.items()}
+        )
         try:
             assert render(mesh, adapter.rasterise) == studio
         finally:
             adapter._verified.clear()
             adapter._verified.update(saved)
-    assert adapter._verified and all(adapter._verified.values()), (
+    assert adapter._verified and all(ok for ok, _ in adapter._verified.values()), (
         "self-check did not pass"
     )
 
 
 def main():
     load("printstash_native", Path(sys.argv[1]).resolve())
-    adapter = load(
-        "printstash_render_native",
-        Path(__file__).parents[1] / "python" / "printstash_render_native.py",
-    )
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from printstash_core.mesh import rasterizer as core
-    from printstash_core.mesh.floor_grid import paint_floor_grid
+    from printstash_core.mesh.floor_grid import paint_reference
 
-    floor_grid_cases(adapter, paint_floor_grid, core._select_view_rotation)
+    from app.modules.media import native_render as adapter
+
+    assert adapter.kernels() is not None, adapter.stats()
+    floor_grid_cases(adapter, paint_reference, core._select_view_rotation)
     cover_cases(adapter, core)
     print("render parity: ok")
 

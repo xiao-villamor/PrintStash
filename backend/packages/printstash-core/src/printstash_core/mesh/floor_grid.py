@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     import numpy as np
@@ -15,6 +18,38 @@ GRID_RGB = (138, 147, 166)
 GRID_ALPHA = 0.8
 
 
+class FloorGridPainter(Protocol):
+    """A byte-identical implementation of :func:`paint_reference`."""
+
+    def __call__(
+        self,
+        rgba: NDArray[np.uint8],
+        rotation: FloatArray,
+        bounds_min: FloatArray,
+        bounds_max: FloatArray,
+        view_center: tuple[float, float] | FloatArray,
+        scale: float,
+        *,
+        scale_y: float | None = None,
+        samples: float = 1,
+    ) -> None: ...
+
+
+_painter: ContextVar[FloorGridPainter | None] = ContextVar(
+    "floor_grid_painter", default=None
+)
+
+
+@contextmanager
+def floor_grid_painter(painter: FloorGridPainter | None) -> Iterator[None]:
+    """Paint grids in this context with ``painter`` (``None``: the reference)."""
+    token = _painter.set(painter)
+    try:
+        yield
+    finally:
+        _painter.reset(token)
+
+
 def paint_floor_grid(
     rgba: NDArray[np.uint8],
     rotation: FloatArray,
@@ -24,7 +59,33 @@ def paint_floor_grid(
     scale: float,
     *,
     scale_y: float | None = None,
-    samples: int = 1,
+    samples: float = 1,
+) -> None:
+    """Rasterize the plane with the context's painter, or the reference."""
+    painter = _painter.get()
+    paint = paint_reference if painter is None else painter
+    paint(
+        rgba,
+        rotation,
+        bounds_min,
+        bounds_max,
+        view_center,
+        scale,
+        scale_y=scale_y,
+        samples=samples,
+    )
+
+
+def paint_reference(
+    rgba: NDArray[np.uint8],
+    rotation: FloatArray,
+    bounds_min: FloatArray,
+    bounds_max: FloatArray,
+    view_center: tuple[float, float] | FloatArray,
+    scale: float,
+    *,
+    scale_y: float | None = None,
+    samples: float = 1,
 ) -> None:
     """Rasterize the plane into uncovered samples of the existing framebuffer."""
     import numpy as np

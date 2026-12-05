@@ -1,0 +1,245 @@
+"""The optional native render kernels: fallback, compatibility and byte parity.
+
+``TestNativeKernels`` builds ``printstash_native`` from ``backend/rust``
+(see ``tests/fixtures/native_extension.py``); the others run without it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import sys
+from types import ModuleType
+
+import numpy as np
+import pytest
+from printstash_core.mesh import rasterizer as core
+from printstash_core.mesh.floor_grid import paint_reference
+from printstash_core.mesh.preview_profile import ThumbnailSupersample
+
+from app.core.config import _overlay
+from app.modules.media import mesh_render, native_render
+from app.modules.media.mesh_telemetry import NativeRenderState
+from tests.fixtures.native_extension import (
+    native_extension_dir as native_extension_dir,
+)
+from tests.fixtures.native_extension import (
+    with_native_extension as with_native_extension,
+)
+
+
+@pytest.fixture(autouse=True)
+def fresh_process_state(monkeypatch):
+    """Each test sees a process that has not consulted the kernels yet."""
+    monkeypatch.setattr(native_render, "_stats", native_render.NativeStats())
+    monkeypatch.setattr(native_render, "_module", None)
+    monkeypatch.setattr(native_render, "_verified", {})
+
+
+def _torus(around: int = 48, section: int = 24, layers: int = 1):
+    import trimesh
+
+    torus = trimesh.creation.torus(4, 1, around, section)
+    return trimesh.util.concatenate(
+        [torus.copy().apply_translation([0, 0, 0.12 * k]) for k in range(layers)]
+    )
+
+
+def _cover(mesh) -> str:
+    image = mesh_render.render_mesh_thumbnail(
+        mesh, "fixture", 640, 480, output_format="WEBP"
+    )
+    assert image is not None
+    return hashlib.sha256(image).hexdigest()
+
+
+def _reference_cover(mesh) -> str:
+    image = core.render_mesh_thumbnail(
+        mesh,
+        "fixture",
+        640,
+        480,
+        rasterise_triangles=core._rasterise_triangles,
+        output_format="WEBP",
+        supersample=mesh_render.studio_supersample(),
+    )
+    assert image is not None
+    return hashlib.sha256(image).hexdigest()
+
+
+def _fake_extension(**attributes: object) -> ModuleType:
+    module = ModuleType("printstash_native")
+    for name, value in attributes.items():
+        setattr(module, name, value)
+    return module
+
+
+class TestFallback:
+    def test_a_missing_module_renders_the_reference(self, monkeypatch) -> None:
+        monkeypatch.setitem(sys.modules, "printstash_native", None)
+        mesh = _torus()
+
+        assert _cover(mesh) == _reference_cover(mesh)
+        snapshot = native_render.stats()
+        assert snapshot["state"] is NativeRenderState.MISSING
+        assert snapshot["raster_native"] == snapshot["grid_native"] == 0
+
+    @pytest.mark.parametrize(
+        ("attributes", "reason"),
+        [
+            ({"ABI": 2}, "abi=2"),
+            ({"ABI": 1, "cover_spans": len}, "missing=cover_depth_normals"),
+        ],
+        ids=["other-abi", "missing-kernel"],
+    )
+    def test_an_incompatible_module_renders_the_reference(
+        self, monkeypatch, attributes, reason
+    ) -> None:
+        monkeypatch.setitem(
+            sys.modules, "printstash_native", _fake_extension(**attributes)
+        )
+        mesh = _torus()
+
+        assert _cover(mesh) == _reference_cover(mesh)
+        assert native_render.kernels() is None
+        snapshot = native_render.stats()
+        assert snapshot["state"] is NativeRenderState.INCOMPATIBLE
+        assert snapshot["reason"].startswith(reason)
+
+    def test_reports_no_renderer_until_consulted(self) -> None:
+        assert native_render.renderer_since(native_render.counters()) is None
+
+    def test_reports_the_fallback_state_for_a_render(self, monkeypatch) -> None:
+        monkeypatch.setitem(sys.modules, "printstash_native", None)
+        before = native_render.counters()
+        _cover(_torus())
+
+        renderer = native_render.renderer_since(before)
+        assert renderer is not None
+        assert renderer.state is NativeRenderState.MISSING
+        assert renderer.raster_native == renderer.shader_checks == 0
+
+    def test_require_fails_without_the_module(self, monkeypatch, capsys) -> None:
+        monkeypatch.setitem(sys.modules, "printstash_native", None)
+
+        assert native_render.main(["--require"]) == 1
+
+
+@pytest.mark.usefixtures("with_native_extension")
+class TestNativeKernels:
+    @pytest.mark.parametrize("supersample", list(ThumbnailSupersample))
+    def test_covers_match_the_reference_bytes(self, monkeypatch, supersample) -> None:
+        monkeypatch.setitem(_overlay, "model_thumbnail_supersample", supersample)
+        mesh = _torus(180, 90, layers=3)
+
+        native = _cover(mesh)
+        snapshot = native_render.stats()
+
+        assert native == _reference_cover(mesh)
+        assert snapshot["state"] is NativeRenderState.NATIVE
+        assert snapshot["raster_native"] > 0 and snapshot["raster_reference"] == 0
+        assert snapshot["grid_native"] == 1
+        assert snapshot["shade_native_blocks"] > 0
+
+    def test_verifies_each_shader_once_per_process(self) -> None:
+        mesh = _torus()
+        before = native_render.counters()
+        _cover(mesh)
+        first = native_render.renderer_since(before)
+        middle = native_render.counters()
+        _cover(mesh)
+        second = native_render.renderer_since(middle)
+
+        assert first is not None and second is not None
+        assert first.shader_checks == 1 and first.shader_check_ns > 0
+        assert second.shader_checks == 0 and second.shader_cache_hits > 0
+        assert second.prior_shader_check_ns == first.shader_check_ns
+
+    def test_counts_a_verdict_from_another_process_as_inherited(
+        self, monkeypatch
+    ) -> None:
+        native_render.warm()
+        params, (verdict, _owner) = next(iter(native_render._verified.items()))
+        native_render._verified[params] = (verdict, -1)
+        before = native_render.counters()
+
+        _cover(_torus())
+
+        renderer = native_render.renderer_since(before)
+        assert renderer is not None
+        assert renderer.shader_checks == 0
+        assert renderer.inherited_shader_hits > 0
+
+    def test_a_failed_self_check_keeps_numpy_shading(self, monkeypatch) -> None:
+        monkeypatch.setattr(native_render, "_self_check", lambda *args: False)
+        mesh = _torus()
+
+        assert _cover(mesh) == _reference_cover(mesh)
+        snapshot = native_render.stats()
+        assert snapshot["shade_native_blocks"] == 0
+        assert snapshot["shade_numpy_blocks"] > 0
+        assert snapshot["self_check_failures"] == 1
+
+    def test_budgeted_fallback_rendering_keeps_the_reference(self) -> None:
+        native_render.kernels()
+        frame = np.zeros((40, 40, 3), np.uint8)
+        depth = np.full((40, 40), np.inf)
+        triangle = np.array([[[2, 2, 0], [30, 4, 0], [8, 30, 0]]], np.float32)
+        normals = np.tile(np.array([0, 0, 1.0]), (1, 3, 1))
+        shade = core.make_preview_shade(
+            (0.5, 0.5, 0.5), core.STUDIO_LOOKS["sky"].lighting
+        )
+
+        native_render.rasterise(
+            frame,
+            depth,
+            triangle,
+            normals,
+            shade,
+            np.full(3, 255, np.float32),
+            40,
+            40,
+            budget=core.RasterBudget(),
+        )
+
+        assert native_render.stats()["raster_reference"] == 1
+
+    def test_floor_grid_matches_the_reference(self) -> None:
+        rng = np.random.default_rng(7)
+        native_render.kernels()
+        for case in range(40):
+            q, r = np.linalg.qr(rng.normal(size=(3, 3)))
+            rotation = q * np.sign(np.diag(r))
+            if rotation[2, 2] >= -1e-6:
+                rotation = rotation * np.array([1, -1, -1])[:, None]
+            low = rng.normal(size=3).astype(np.float32) * 10
+            high = (low + np.abs(rng.normal(size=3)) * 10).astype(np.float32)
+            if case % 2:
+                low, high = low.astype(np.float64), high.astype(np.float64)
+            frame = np.zeros((96, 128, 4), np.uint8)
+            frame[rng.random((96, 128)) < 0.3, 3] = 255
+            expected, actual = frame.copy(), frame.copy()
+            args = (rotation, low, high, (0.0, 0.0), 6.0)
+            paint_reference(expected, *args, samples=1.5)
+            native_render.paint_floor_grid(actual, *args, samples=1.5)
+            np.testing.assert_array_equal(expected, actual)
+        assert native_render.stats()["grid_native"] > 0
+
+    def test_require_succeeds_with_the_module(self, capsys) -> None:
+        assert native_render.main(["--require"]) == 0
+
+
+class TestGpuRoute:
+    def test_a_gpu_render_never_consults_the_native_kernels(self, monkeypatch) -> None:
+        from app.modules.media import compute_render
+
+        frame = core.RenderedPixels(640, 480, bytes(640 * 480 * 4))
+        monkeypatch.setattr(compute_render, "render", lambda *args, **kwargs: (frame,))
+        prepared = mesh_render.prepare_mesh_render(_torus())
+        assert prepared is not None
+
+        image = mesh_render.render_prepared_thumbnail(
+            prepared, "fixture", 640, 480, output_format="WEBP"
+        )
+
+        assert image == core.encode_rendered_pixels(frame, output_format="WEBP")
+        assert native_render.stats()["state"] is None

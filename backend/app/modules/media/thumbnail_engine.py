@@ -36,6 +36,7 @@ from app.modules.media import (
     mesh_previews,
     mesh_render,
     mesh_resources,
+    native_render,
     stl_fallback,
 )
 from app.modules.media.fingerprints import (
@@ -740,6 +741,7 @@ class _Generation:
         """Produce the thumbnail, or the packet a renderer will finish, and publish it."""
         if self.request.include_thumbnail:
             self.phases.start(MeshPhase.RENDER)
+            native_before = native_render.counters()
             self.report("rendering_thumbnail")
             renderable = (
                 self.mesh is not None
@@ -885,6 +887,7 @@ class _Generation:
                 outcome=PhaseOutcome.COMPLETED
                 if self.image is not None or self.packet is not None
                 else PhaseOutcome.FAILED,
+                renderer=native_render.renderer_since(native_before),
             )
 
             if (

@@ -383,7 +383,7 @@ class TestUpdateConfig:
         assert response.json()["model_thumbnail_supersample"] == "2x"
 
     @pytest.mark.parametrize("supersample", ["1x", "1.5x", "2x"])
-    def test_persists_and_applies_the_supersample(
+    def test_saves_the_supersample_for_new_covers(
         self, client: TestClient, auth_headers: dict[str, str], supersample: str
     ) -> None:
         from printstash_core.mesh.preview_profile import ThumbnailSupersample

@@ -17,8 +17,9 @@ This crate builds the experimental STL kernels and a PyO3 ZIP fixture reader. It
 | `printstash_native.cover_depth_normals` | One cover depth call, then hits ordered by pixel with interpolated unit normals |
 | `printstash_native.cover_depth_shade`, `preview_shade` | The same, shaded with the studio preview shader into the frame |
 
-`python/printstash_render_native.py` adapts the render kernels to the
-`printstash_core` callbacks. Covers stay byte-identical: the floor grid
+`app/modules/media/native_render.py` adapts the render kernels to the
+`printstash_core` callbacks; the image installs this module as
+`printstash_native.abi3.so` (CPython 3.11+). Covers stay byte-identical: the floor grid
 evaluates its per-axis vectors with the reference NumPy expressions, and native
 shading is used only after a load-time comparison with NumPy on the running
 CPU (OpenBLAS `@` and `pow` vary by CPU); otherwise NumPy shades.
@@ -32,7 +33,7 @@ cargo test --locked
 cargo build --locked --release --features python
 python3 tests/smoke_python.py target/release/libprintstash_native.so
 # NumPy, Pillow, trimesh and printstash_core (the backend environment):
-python tests/render_parity.py target/release/libprintstash_native.so
+(cd .. && python rust/tests/render_parity.py rust/target/release/libprintstash_native.so)
 ```
 
 ## ZIP selection measurements

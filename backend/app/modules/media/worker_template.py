@@ -71,6 +71,7 @@ PRELOAD = (
     "app.modules.media.visual_loading",
     "app.modules.media.mesh_loading",
     "app.modules.media.mesh_render",
+    "app.modules.media.native_render",
     "app.modules.media.stl_reader",
     "app.modules.media.three_mf_scene",
     "app.modules.media.three_mf_native",
@@ -204,6 +205,9 @@ def serve(control_descriptor: int) -> int:
     os.close(null)
     for name in PRELOAD:
         importlib.import_module(name)
+    # Load the optional native render kernels and verify the default studio
+    # shader once, so each forked job inherits the verdict (single-threaded).
+    importlib.import_module("app.modules.media.native_render").warm()
     # Every worker collects garbage after its mesh; freezing the preloaded
     # modules keeps those collections to the job's own objects and leaves the
     # shared pages unwritten.

@@ -1812,7 +1812,7 @@ class TestSupersample:
     @pytest.mark.parametrize(
         "supersample", [ThumbnailSupersample.X1, ThumbnailSupersample.X1_5]
     )
-    def test_lower_factors_keep_the_output_size_and_change_the_edges(
+    def test_lower_factors_resample_edges_at_the_same_output_size(
         self, supersample: ThumbnailSupersample
     ) -> None:
         webp = self.render(supersample=supersample)
