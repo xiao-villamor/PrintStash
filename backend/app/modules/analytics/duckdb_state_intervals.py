@@ -9,7 +9,8 @@ from app.modules.analytics.duckdb_state_rollups import (
     STATE_ROLLUP_TABLE,
     has_state_rollups,
 )
-from app.modules.analytics.telemetry import SAMPLE_SECONDS, TelemetryPrinterState
+from app.modules.analytics.layout import SAMPLE_SECONDS
+from app.modules.analytics.telemetry import TelemetryPrinterState
 
 if TYPE_CHECKING:
     from duckdb import DuckDBPyConnection

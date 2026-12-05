@@ -9,13 +9,13 @@ from app.modules.analytics.configuration import (
     AnalyticsUnavailableReason,
     analytics_configuration,
 )
+from app.modules.analytics.layout import SAMPLE_SECONDS
 from app.modules.analytics.reads import MonthlyAnalyticsUnavailable
 from app.modules.analytics.rollups import (
     PUBLIC_RESOLUTIONS,
     Resolution,
     duck_rollups_exist,
 )
-from app.modules.analytics.telemetry import SAMPLE_SECONDS
 
 _MAX_POINTS = 720
 _TEMPERATURES = ("nozzle_c", "bed_c", "chamber_c")

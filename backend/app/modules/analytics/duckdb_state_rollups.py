@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from app.modules.analytics.duckdb_telemetry import duckdb_ledger_months
-from app.modules.analytics.telemetry import SAMPLE_SECONDS
+from app.modules.analytics.layout import SAMPLE_SECONDS
 
 if TYPE_CHECKING:
     from duckdb import DuckDBPyConnection

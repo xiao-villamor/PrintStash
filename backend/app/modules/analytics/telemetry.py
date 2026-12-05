@@ -15,8 +15,7 @@ from app.modules.analytics.duckdb_telemetry import (
     insert_duckdb_records,
     prune_duckdb_records,
 )
-
-SAMPLE_SECONDS = 5
+from app.modules.analytics.rollups import refresh_duck_rollups
 
 
 class TelemetryPrinterState(StrEnum):
@@ -117,7 +116,6 @@ def append_duckdb(
     at: datetime | None = None,
 ) -> None:
     from app.modules.analytics.duckdb_projection import connect
-    from app.modules.analytics.rollups import refresh_duck_rollups
 
     with connect(path) as analytics:
         analytics.begin()
