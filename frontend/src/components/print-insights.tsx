@@ -9,13 +9,11 @@ import {
   InsightFeedbackControls,
   RateEvidence,
 } from "@/components/insight-controls";
-import { AnalyticsSparkline } from "@/components/analytics-sparkline";
-import { dailyAnalyticsValues } from "@/lib/analytics-values";
+import { InsightEvidenceSeries } from "@/components/insight-evidence-series";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { ErrorState } from "@/components/ui/error-state";
-import { getBusinessSeries } from "@/lib/api/analytics";
 import {
   confirmDurationCorrection,
   getDurationInsights,
@@ -28,58 +26,6 @@ import { userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { currentLocale, uiText } from "@/lib/locale";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
-
-function DurationEvidence({
-  finding,
-  spoolFilamentId,
-}: {
-  finding: DurationInsight;
-  spoolFilamentId: number;
-}) {
-  const query = useQuery({
-    queryKey: [
-      "insight-series",
-      finding.printer_id,
-      spoolFilamentId,
-      finding.slicer_name,
-      finding.observed_from,
-      finding.observed_through,
-    ],
-    queryFn: ({ signal }) =>
-      getBusinessSeries(
-        "duration_accuracy",
-        {
-          step: "day",
-          timezone: "UTC",
-          weekStart: 0,
-          from: finding.observed_from,
-          to: finding.observed_through,
-          printer: String(finding.printer_id),
-          spoolFilamentId,
-          slicer: finding.slicer_name,
-        },
-        signal,
-      ),
-    staleTime: 30_000,
-  });
-  const rows = query.data && "rows" in query.data ? query.data.rows : null;
-  if (!rows || rows.length === 0) {
-    return (
-      <p className="text-xs text-muted-foreground">
-        {uiText(query.isPending ? "Loading evidence…" : "No series is available.")}
-      </p>
-    );
-  }
-  const values = dailyAnalyticsValues(
-    finding.observed_from,
-    finding.observed_through,
-    rows.map(({ keys, values }) => {
-      const median = values.p50;
-      return [keys.bucket, median && "value" in median ? median.value : null];
-    }),
-  );
-  return <AnalyticsSparkline values={values} label={uiText("Median duration factor by day")} />;
-}
 
 function DurationCard({ finding }: { finding: DurationInsight }) {
   const [confirmation, setConfirmation] = useState<{
@@ -134,11 +80,14 @@ function DurationCard({ finding }: { finding: DurationInsight }) {
           <RateEvidence label={uiText("This printer")} rate={finding.cohort} />
           <RateEvidence label={uiText("Comparable printers")} rate={finding.reference} />
         </dl>
-        {finding.spool_filament_id !== null && (
-          <InsightDisclosure label={uiText("Duration evidence")}>
-            <DurationEvidence finding={finding} spoolFilamentId={finding.spool_filament_id} />
-          </InsightDisclosure>
-        )}
+        <InsightDisclosure label={uiText("Related time series")}>
+          <InsightEvidenceSeries
+            id={finding.id}
+            observedThrough={finding.observed_through}
+            metric="duration_accuracy"
+            label={uiText("Share of matching prints by day (UTC)")}
+          />
+        </InsightDisclosure>
         <div className="flex flex-wrap gap-2">
           <Button
             size="xs"

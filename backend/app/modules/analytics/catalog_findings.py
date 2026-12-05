@@ -19,6 +19,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.modules.analytics.insight_buckets import encode_daily_evidence
 from app.modules.analytics.insight_catalog import (
     DIRECT_INSIGHT_DEFINITIONS,
     INSIGHT_DEFINITIONS,
@@ -93,6 +94,7 @@ def reconcile_catalog(
             reference_n=row.reference_n,
             reference_flagged=row.reference_flagged,
             q_value=finding.q_value,
+            daily_evidence=encode_daily_evidence(row.daily_evidence),
         )
     for finding in operations.findings:
         results[finding.evidence.kind][finding.subject] = dict(

@@ -6544,5 +6544,9 @@
   "This insight changed. Reload the evidence before confirming.": "This insight changed. Reload the evidence before confirming.",
   "This insight is no longer available.": "This insight is no longer available.",
   "This insight already has a maintenance window.": "This insight already has a maintenance window.",
-  "Choose a future start and an end after it.": "Choose a future start and an end after it."
+  "Choose a future start and an end after it.": "Choose a future start and an end after it.",
+  "Share of matching prints by day (UTC)": "Share of matching prints by day (UTC)",
+  "Observed at evaluation": "Observed at evaluation",
+  "Observed idle time (seconds)": "Observed idle time (seconds)",
+  "Required filament (g)": "Required filament (g)"
 }

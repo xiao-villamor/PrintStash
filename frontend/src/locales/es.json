@@ -6544,5 +6544,9 @@
   "This insight changed. Reload the evidence before confirming.": "Este hallazgo cambió. Vuelve a cargar la evidencia antes de confirmar.",
   "This insight is no longer available.": "Este hallazgo ya no está disponible.",
   "This insight already has a maintenance window.": "Este hallazgo ya tiene una ventana de mantenimiento.",
-  "Choose a future start and an end after it.": "Elige un inicio futuro y una fecha de fin posterior."
+  "Choose a future start and an end after it.": "Elige un inicio futuro y una fecha de fin posterior.",
+  "Share of matching prints by day (UTC)": "Proporción de impresiones que cumplen la condición por día (UTC)",
+  "Observed at evaluation": "Observado durante la evaluación",
+  "Observed idle time (seconds)": "Tiempo inactivo observado (segundos)",
+  "Required filament (g)": "Filamento necesario (g)"
 }

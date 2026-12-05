@@ -201,6 +201,7 @@ class InsightFinding(SQLModel, table=True):
     duration_factor: float | None = None
     q_value: float | None = None
     operational_payload: str | None = None
+    daily_evidence: str | None = None
     opened_at: NaiveDatetime
     observed_through: NaiveDatetime
     resolved_at: NaiveDatetime | None = None

@@ -1,6 +1,6 @@
 """Read comparable DuckDB cohorts and reconcile durable duration findings."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -20,6 +20,8 @@ from app.db.models import (
     Printer,
 )
 from app.db.scopes import live
+from app.modules.analytics.insight_buckets import daily_counts, encode_daily_evidence
+from app.modules.analytics.insight_catalog import INSIGHT_DEFINITIONS
 from app.modules.analytics.insight_statistics import (
     DurationCohort,
     DurationCounts,
@@ -29,7 +31,9 @@ from app.modules.analytics.insight_statistics import (
     wilson_interval,
 )
 
-_OBSERVATION_WINDOW = timedelta(days=30)
+_OBSERVATION_WINDOW = timedelta(
+    days=INSIGHT_DEFINITIONS[InsightKind.DURATION_DRIFT].window_days
+)
 
 
 @dataclass(frozen=True)
@@ -68,33 +72,57 @@ def evaluate_duration(path: Path, through: datetime) -> list[DurationFinding]:
     with connect(path) as engine:
         rows = engine.execute(
             """
-            SELECT p.printer_id, profile.id, p.slicer_name,
-                   count(*), count_if(p.actual_duration_s / p.estimated_time_s >= 1.15),
-                   count_if(p.actual_duration_s / p.estimated_time_s <= 0.85),
-                   median(p.actual_duration_s / p.estimated_time_s)
-            FROM print_job p
-            JOIN analytics_printer printer ON printer.id = p.printer_id AND printer.present
-            JOIN (
-                SELECT spoolman_filament_id, min(id) AS id
-                FROM analytics_filament_profile
-                WHERE present AND spoolman_filament_id IS NOT NULL
-                GROUP BY spoolman_filament_id HAVING count(*) = 1
-            ) profile ON profile.spoolman_filament_id = p.spool_filament_id
-            WHERE p.state = 'completed' AND p.actual_duration_s >= 0 AND p.estimated_time_s > 0
-              AND p.slicer_name IS NOT NULL AND p.slicer_name != ''
-              AND p.occurred_at >= ? AND p.occurred_at < ?
-            GROUP BY p.printer_id, profile.id, p.slicer_name
+            WITH measured AS (
+                SELECT p.printer_id, profile.id AS profile_id, p.slicer_name,
+                       p.occurred_at::DATE AS day, p.actual_duration_s / p.estimated_time_s AS factor
+                FROM print_job p
+                JOIN analytics_printer printer ON printer.id = p.printer_id AND printer.present
+                JOIN (
+                    SELECT spoolman_filament_id, min(id) AS id
+                    FROM analytics_filament_profile
+                    WHERE present AND spoolman_filament_id IS NOT NULL
+                    GROUP BY spoolman_filament_id HAVING count(*) = 1
+                ) profile ON profile.spoolman_filament_id = p.spool_filament_id
+                WHERE p.state = 'completed' AND p.actual_duration_s >= 0 AND p.estimated_time_s > 0
+                  AND p.slicer_name IS NOT NULL AND p.slicer_name != ''
+                  AND p.occurred_at >= ? AND p.occurred_at < ?
+            )
+            SELECT printer_id, profile_id, slicer_name,
+                   count(*), count_if(factor >= 1.15), count_if(factor <= 0.85), median(factor),
+                   histogram(day), histogram(day) FILTER (WHERE factor >= 1.15),
+                   histogram(day) FILTER (WHERE factor <= 0.85)
+            FROM measured GROUP BY printer_id, profile_id, slicer_name
             """,
             [end - _OBSERVATION_WINDOW, end],
         ).fetchall()
-    return detect_duration_drift(
-        DurationCohort(
-            PrinterCohort(printer, profile, slicer),
-            DurationCounts(n, slower, faster),
-            factor,
+    cohorts = []
+    histograms = {}
+    for (
+        printer,
+        profile,
+        slicer,
+        n,
+        slower,
+        faster,
+        factor,
+        days,
+        slow_days,
+        fast_days,
+    ) in rows:
+        cohort = PrinterCohort(printer, profile, slicer)
+        cohorts.append(
+            DurationCohort(cohort, DurationCounts(n, slower, faster), factor)
         )
-        for printer, profile, slicer, n, slower, faster, factor in rows
-    )
+        histograms[cohort] = (days, slow_days, fast_days)
+    findings = []
+    for finding in detect_duration_drift(cohorts):
+        days, slow_days, fast_days = histograms[finding.subject]
+        evidence = daily_counts(
+            days,
+            slow_days if finding.direction is InsightDirection.SLOWER else fast_days,
+        )
+        findings.append(replace(finding, daily_evidence=evidence))
+    return findings
 
 
 def reconcile_duration(
@@ -131,6 +159,7 @@ def reconcile_duration(
             reference_flagged=evidence.reference_flagged,
             duration_factor=evidence.duration_factor,
             q_value=evidence.q_value,
+            daily_evidence=encode_daily_evidence(evidence.daily_evidence),
             observed_through=through,
         )
         row = existing.pop(subject, None)

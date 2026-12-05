@@ -201,6 +201,25 @@ export function getBusinessSeries(
   );
 }
 
+export type InsightSeriesMetric = BusinessMetric | "printer_utilization" | "spool_consumption";
+
+export function getInsightSeries(
+  metric: InsightSeriesMetric,
+  id: number,
+  observedThrough: string,
+  signal: AbortSignal,
+) {
+  const params = new URLSearchParams({
+    insight_id: String(id),
+    observed_through: observedThrough,
+  });
+  return getJson<{
+    from: string;
+    to: string;
+    rows: (BusinessMetricRow & { values: { observation: BusinessMetricRow["values"][string] } })[];
+  }>(`/api/v1/analytics/metrics/${metric}/series?${params}`, { signal });
+}
+
 export type FleetPeriod = "24h" | "7d";
 export interface FleetHistory {
   starts_at: string;

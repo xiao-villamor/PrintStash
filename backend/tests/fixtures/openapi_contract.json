@@ -10241,6 +10241,91 @@
         "title": "InsightRate",
         "type": "object"
       },
+      "InsightSeriesReport": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "coverage": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Coverage",
+            "type": "array"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "insight_id": {
+            "title": "Insight Id",
+            "type": "integer"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/MetricKind"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/MetricRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "step": {
+            "$ref": "#/components/schemas/CalendarGrain"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          },
+          "tz": {
+            "title": "Tz",
+            "type": "string"
+          },
+          "week_start": {
+            "$ref": "#/components/schemas/WeekStart"
+          }
+        },
+        "required": [
+          "metric",
+          "step",
+          "tz",
+          "week_start",
+          "from",
+          "to",
+          "as_of",
+          "coverage",
+          "rows",
+          "insight_id"
+        ],
+        "title": "InsightSeriesReport",
+        "type": "object"
+      },
       "InventoryBucket": {
         "properties": {
           "category": {
@@ -13164,9 +13249,9 @@
           "from",
           "to",
           "as_of",
-          "projection",
           "coverage",
-          "rows"
+          "rows",
+          "projection"
         ],
         "title": "MetricSeriesReport",
         "type": "object"
@@ -31290,6 +31375,40 @@
               ],
               "title": "Slicer Name"
             }
+          },
+          {
+            "in": "query",
+            "name": "insight_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Insight Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "observed_through",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Observed Through"
+            }
           }
         ],
         "responses": {
@@ -31300,6 +31419,9 @@
                   "anyOf": [
                     {
                       "$ref": "#/components/schemas/MetricSeriesReport"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InsightSeriesReport"
                     },
                     {
                       "$ref": "#/components/schemas/MonthlyAnalyticsUnavailable"

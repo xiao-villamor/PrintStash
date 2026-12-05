@@ -1,8 +1,7 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 
-import { AnalyticsSparkline } from "@/components/analytics-sparkline";
-import { dailyAnalyticsValues } from "@/lib/analytics-values";
+import { InsightEvidenceSeries } from "@/components/insight-evidence-series";
 import {
   InsightDisclosure,
   InsightFeedbackControls,
@@ -12,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Input } from "@/components/ui/input";
-import { getBusinessSeries } from "@/lib/api/analytics";
 import {
   confirmMaintenanceWindow,
   type ComparisonInsight,
@@ -24,82 +22,6 @@ import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
 import { uiText, type MessageKey } from "@/lib/locale";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
-
-const seriesMeasures = {
-  success_rate: {
-    name: "success_rate",
-    labelKey: "Success rate for the selected printer or model",
-  },
-  thermal_deviation: {
-    name: "mean_deviation_c",
-    labelKey: "Recorded nozzle temperature deviation",
-  },
-  filament_accuracy: { name: "actual_to_estimated", labelKey: "Actual to estimated filament" },
-  print_cost: { name: "total_cost", labelKey: "Recorded completed print cost" },
-  failed_waste: { name: "measured_grams", labelKey: "Measured filament wasted by failed prints" },
-} satisfies Record<ComparisonInsight["metric"], { name: string; labelKey: MessageKey }>;
-
-function ComparisonSeries({ finding }: { finding: ComparisonInsight }) {
-  const measure = seriesMeasures[finding.metric];
-  const query = useQuery({
-    queryKey: ["insight-series", finding.id, finding.observed_through],
-    queryFn: ({ signal }) =>
-      getBusinessSeries(
-        finding.metric,
-        {
-          step: "day",
-          timezone: "UTC",
-          weekStart: 0,
-          from: finding.observed_from,
-          to: finding.observed_through,
-          printer: finding.printer_id === null ? undefined : String(finding.printer_id),
-          model: finding.model_id === null ? undefined : String(finding.model_id),
-          material:
-            finding.kind === "filament_waste" &&
-            finding.model_id === null &&
-            finding.printer_id === null
-              ? finding.label
-              : undefined,
-        },
-        signal,
-      ),
-    retry: false,
-  });
-  const rows = query.data && "rows" in query.data ? query.data.rows : [];
-  if (!rows.length)
-    return (
-      <p className="text-xs text-muted-foreground">
-        {uiText(query.isPending ? "Loading evidence…" : "No series is available.")}
-      </p>
-    );
-  const daily = new Map<string, { amount: number; weight: number }>();
-  for (const row of rows) {
-    if (finding.metric === "thermal_deviation" && row.keys.sensor !== "nozzle") continue;
-    const value = row.values[measure.name];
-    if (!value) continue;
-    const total = daily.get(row.keys.bucket) ?? { amount: 0, weight: 0 };
-    if ("value" in value) {
-      if (value.value === null) continue;
-      if (finding.metric === "thermal_deviation") {
-        total.amount += value.value * value.n;
-        total.weight += value.n;
-      } else {
-        total.amount += value.value;
-        total.weight = 1;
-      }
-    } else {
-      total.amount += value.numerator;
-      total.weight += value.denominator;
-    }
-    daily.set(row.keys.bucket, total);
-  }
-  const values = dailyAnalyticsValues(
-    finding.observed_from,
-    finding.observed_through,
-    Array.from(daily, ([day, { amount, weight }]) => [day, weight ? amount / weight : null]),
-  );
-  return <AnalyticsSparkline values={values} label={uiText(measure.labelKey)} />;
-}
 
 function localInput(date: Date) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -249,10 +171,34 @@ export function CatalogInsightCard({
                 rate={finding.reference}
               />
             </dl>
-            <InsightDisclosure label={uiText("Related time series")}>
-              <ComparisonSeries finding={finding} />
-            </InsightDisclosure>
           </>
+        )}
+        {"evidence" in finding ? (
+          <InsightDisclosure label={uiText("Observed at evaluation")}>
+            <InsightEvidenceSeries
+              id={finding.id}
+              observedThrough={finding.observed_through}
+              metric={
+                finding.evidence.kind === "fleet_imbalance"
+                  ? "printer_utilization"
+                  : "spool_consumption"
+              }
+              label={uiText(
+                finding.evidence.kind === "fleet_imbalance"
+                  ? "Observed idle time (seconds)"
+                  : "Required filament (g)",
+              )}
+            />
+          </InsightDisclosure>
+        ) : (
+          <InsightDisclosure label={uiText("Related time series")}>
+            <InsightEvidenceSeries
+              id={finding.id}
+              observedThrough={finding.observed_through}
+              metric={finding.metric}
+              label={uiText("Share of matching prints by day (UTC)")}
+            />
+          </InsightDisclosure>
         )}
         {link && (
           <Link className="text-sm underline" href={link.href}>

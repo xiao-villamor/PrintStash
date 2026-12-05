@@ -14,14 +14,14 @@ async function createPrinter(page: Page, name: string) {
   return created.id;
 }
 
-async function modelFixture(page: Page, name: string) {
+async function modelFixture(page: Page, name: string, material = "PLA") {
   const imported = await page.request.post("/api/v1/ingest/orca", {
     multipart: {
       model_name: name,
       file: {
         name: `${name}.gcode`,
         mimeType: "text/plain",
-        buffer: Buffer.from(`${gcodeFor(name)}\n; filament_type = PLA\n`),
+        buffer: Buffer.from(`${gcodeFor(name)}\n; filament_type = ${material}\n`),
       },
     },
   });
@@ -39,8 +39,9 @@ async function recordPrints(
   model: Awaited<ReturnType<typeof modelFixture>>,
   printerId: number,
   states: readonly ("completed" | "failed")[],
+  hoursAgo = 1,
 ) {
-  const finishedAt = new Date(Date.now() - 3_600_000).toISOString();
+  const finishedAt = new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
   for (const state of states) {
     const result = await page.request.post(`${model.path}/print-jobs`, {
       data: {
@@ -64,7 +65,9 @@ test.describe("Print insights", () => {
     const target = await createPrinter(page, `${name}-target`);
     const reference = await createPrinter(page, `${name}-reference`);
     const model = await modelFixture(page, name);
+    const unrelated = await modelFixture(page, `${name}-petg`, "PETG");
     try {
+      await recordPrints(page, unrelated, target, ["completed"], 72);
       await recordPrints(
         page,
         model,
@@ -93,7 +96,7 @@ test.describe("Print insights", () => {
       await expect(card).toContainText("0/30");
       const evidence = card.getByRole("button", { name: "Related time series" });
       const series = card.getByRole("figure", {
-        name: "Success rate for the selected printer or model",
+        name: "Share of matching prints by day (UTC)",
       });
       await expect(evidence).toHaveAttribute("aria-expanded", "false");
       await evidence.press("Enter");
@@ -104,6 +107,16 @@ test.describe("Print insights", () => {
       await evidence.press("Space");
       await expect(evidence).toHaveAttribute("aria-expanded", "false");
       await expect(series).toBeHidden();
+      const segment = page
+        .getByRole("heading", { name: "Elevated failure rate in a segment" })
+        .locator("../..")
+        .filter({ hasText: "Material · PLA" });
+      await segment.getByRole("button", { name: "Related time series" }).click();
+      await expect(
+        segment
+          .getByRole("figure", { name: "Share of matching prints by day (UTC)" })
+          .locator("circle"),
+      ).toHaveCount(1);
       const vote = card.getByRole("button", { name: "Helpful", exact: true });
       await vote.press("Enter");
       await expect(vote).toHaveAttribute("aria-pressed", "true");
@@ -112,6 +125,7 @@ test.describe("Print insights", () => {
       await page.screenshot({ path: testInfo.outputPath("insight-saved-vote.png") });
     } finally {
       await page.request.delete(model.path);
+      await page.request.delete(unrelated.path);
       await page.request.delete(`/api/v1/printers/${target}`);
       await page.request.delete(`/api/v1/printers/${reference}`);
     }

@@ -18,6 +18,69 @@ class TestDurationInsightsMigration:
     @pytest.mark.parametrize(
         "dialect", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgres)]
     )
+    def test_round_trip_preserves_the_finding_without_derived_buckets(
+        self, dialect, tmp_path
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from sqlmodel import select
+
+        from app.db.models import InsightFinding, InsightKind
+        from app.modules.analytics.catalog_findings import reconcile_catalog
+        from app.modules.analytics.insight_buckets import InsightDay
+        from app.modules.analytics.insight_catalog import (
+            ComparisonFinding,
+            InsightComparison,
+        )
+        from app.modules.analytics.operational_insights import OperationalEvaluation
+        from tests.factories import build_printer
+
+        url = (
+            f"sqlite:///{tmp_path / 'evidence.db'}"
+            if dialect == "sqlite"
+            else fresh_postgres_database("insight_evidence")
+        )
+        run_migrations(url)
+        engine = create_engine(normalize_database_url(url))
+        try:
+            through = datetime(2026, 6, 1, tzinfo=UTC)
+            with Session(engine) as session:
+                printer = build_printer(session)
+                comparison = InsightComparison(
+                    InsightKind.PRINTER_DEGRADATION,
+                    printer.id,
+                    None,
+                    "",
+                    40,
+                    35,
+                    40,
+                    2,
+                    (InsightDay(through.date() - timedelta(days=1), 40, 35),),
+                )
+                reconcile_catalog(
+                    session,
+                    through,
+                    [ComparisonFinding(comparison, 0.001)],
+                    OperationalEvaluation(frozenset(), []),
+                )
+                session.commit()
+                before = session.exec(select(InsightFinding)).one()
+                identity = before.id
+                assert before.daily_evidence
+
+            command.downgrade(_alembic_config(url), "447f311f7ae8")
+            run_migrations(url)
+
+            with Session(engine) as session:
+                after = session.exec(select(InsightFinding)).one()
+                assert (after.id, after.n, after.flagged) == (identity, 40, 35)
+                assert after.daily_evidence is None
+        finally:
+            engine.dispose()
+
+    @pytest.mark.parametrize(
+        "dialect", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgres)]
+    )
     def test_round_trip_preserves_existing_jobs(self, dialect, tmp_path):
         url = (
             f"sqlite:///{tmp_path / 'vault.db'}"

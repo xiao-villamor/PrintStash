@@ -9,6 +9,7 @@ from pathlib import Path
 
 from app.core.time import ensure_utc
 from app.db.models import InsightKind
+from app.modules.analytics.insight_buckets import InsightDay, daily_counts
 from app.modules.analytics.insight_statistics import fisher_tail
 from app.modules.analytics.metric_catalog import MetricKind, QueryClass
 
@@ -169,6 +170,7 @@ class InsightComparison:
     flagged: int
     reference_n: int
     reference_flagged: int
+    daily_evidence: tuple[InsightDay, ...] = ()
 
     @property
     def subject(self) -> str:
@@ -218,11 +220,12 @@ def significant_comparisons(
 # Candidate and reference partitions share neither print jobs nor time ranges.
 _SEGMENTS = """
 SELECT printer_id, NULL, label, n, flagged,
-       sum(n) OVER w - n, sum(flagged) OVER w - flagged
+       sum(n) OVER w - n, sum(flagged) OVER w - flagged, days, flagged_days
 FROM (
-    SELECT printer_id, label, count(*) AS n, count_if(failed) AS flagged
+    SELECT printer_id, label, count(*) AS n, count_if(failed) AS flagged,
+           histogram(day) AS days, histogram(day) FILTER (WHERE failed) AS flagged_days
     FROM (
-        SELECT printer_id, failed, unnest([
+        SELECT printer_id, day, failed, unnest([
           'Material · ' || material_type,
           'Brand · ' || material_brand,
           'Filament profile · ' || CAST(spool_filament_id AS VARCHAR),
@@ -237,9 +240,10 @@ FROM (
 
 _TEMPERATURE = """
 SELECT printer_id, NULL, label, count_if(exposed), count_if(exposed AND failed),
-       count_if(NOT exposed), count_if(NOT exposed AND failed)
+       count_if(NOT exposed), count_if(NOT exposed AND failed),
+       histogram(day) FILTER (WHERE exposed), histogram(day) FILTER (WHERE exposed AND failed)
 FROM (
-    SELECT printer_id, failed, unnest([
+    SELECT printer_id, day, failed, unnest([
         material_type || ' · chamber <30 °C',
         material_type || ' · bed deviation ≥5 °C',
         material_type || ' · nozzle deviation ≥5 °C'
@@ -252,31 +256,36 @@ FROM (
 
 _THERMAL = """
 , last_samples AS (
-    SELECT f.id, f.printer_id, f.failed, stddev_pop(t.nozzle_c - t.nozzle_target_c) AS deviation
+    SELECT f.id, f.printer_id, f.day, f.failed, stddev_pop(t.nozzle_c - t.nozzle_target_c) AS deviation
     FROM facts f JOIN printer_telemetry t ON t.print_job_id = f.id AND t.printer_id = f.printer_id
     WHERE f.finished_at IS NOT NULL AND t.sampled_at >= f.finished_at - INTERVAL 2 MINUTE
       AND t.sampled_at < f.finished_at AND t.nozzle_target_c > 0 AND t.nozzle_c IS NOT NULL
-    GROUP BY f.id, f.printer_id, f.failed HAVING count(*) >= 12
+    GROUP BY f.id, f.printer_id, f.day, f.failed HAVING count(*) >= 12
 ), reference AS (
     SELECT *, median(deviation) FILTER (WHERE NOT failed) OVER w AS median_deviation
     FROM last_samples WINDOW w AS (PARTITION BY printer_id)
 ), compared AS (
     SELECT *, median(abs(deviation - median_deviation)) FILTER (WHERE NOT failed) OVER w AS mad
     FROM reference WINDOW w AS (PARTITION BY printer_id)
+), thermal_flags AS (
+    SELECT *, deviation > median_deviation + greatest(1, 3 * 1.4826 * mad) AS unstable
+    FROM compared WHERE mad IS NOT NULL
 )
 SELECT printer_id, NULL, '',
-       count_if(failed), count_if(failed AND deviation > median_deviation + greatest(1, 3 * 1.4826 * mad)),
-       count_if(NOT failed), count_if(NOT failed AND deviation > median_deviation + greatest(1, 3 * 1.4826 * mad))
-FROM compared WHERE mad IS NOT NULL GROUP BY printer_id
+       count_if(failed), count_if(failed AND unstable),
+       count_if(NOT failed), count_if(NOT failed AND unstable),
+       histogram(day) FILTER (WHERE failed), histogram(day) FILTER (WHERE failed AND unstable)
+FROM thermal_flags GROUP BY printer_id
 """
 
 _FILAMENT = """
-SELECT printer_id, NULL, label, n, flagged, sum(n) OVER w - n, sum(flagged) OVER w - flagged
+SELECT printer_id, NULL, label, n, flagged, sum(n) OVER w - n, sum(flagged) OVER w - flagged, days, flagged_days
 FROM (
     SELECT printer_id, material_type || ' · ' || direction AS label,
-           count(*) AS n, count_if(drift) AS flagged
+           count(*) AS n, count_if(drift) AS flagged,
+           histogram(day) AS days, histogram(day) FILTER (WHERE drift) AS flagged_days
     FROM (
-        SELECT printer_id, material_type,
+        SELECT printer_id, day, material_type,
                unnest(['above', 'below']) AS direction,
                unnest([filament_used_g >= 1.15 * filament_weight_g,
                        filament_used_g <= .85 * filament_weight_g]) AS drift
@@ -302,26 +311,32 @@ _MAINTENANCE = """
     FROM latest_service
 )
 SELECT printer_id, NULL, category, count_if(late), count_if(late AND failed),
-       count_if(NOT late), count_if(NOT late AND failed)
+       count_if(NOT late), count_if(NOT late AND failed),
+       histogram(day) FILTER (WHERE late), histogram(day) FILTER (WHERE late AND failed)
 FROM runs GROUP BY printer_id, category
 """
 
 _DEGRADATION = """
 SELECT printer_id, NULL, '', count_if(recent), count_if(recent AND failed),
-       count_if(NOT recent), count_if(NOT recent AND failed)
+       count_if(NOT recent), count_if(NOT recent AND failed),
+       histogram(day) FILTER (WHERE recent), histogram(day) FILTER (WHERE recent AND failed)
 FROM facts WHERE printer_id IS NOT NULL GROUP BY printer_id
 """
 
 _MODEL_FAILURE = """
-SELECT printer_id, model_id, 'printer', n, flagged, sum(n) OVER w - n, sum(flagged) OVER w - flagged
+SELECT printer_id, model_id, 'printer', n, flagged,
+       sum(n) OVER w - n, sum(flagged) OVER w - flagged, days, flagged_days
 FROM (
-    SELECT printer_id, model_id, count(*) AS n, count_if(failed) AS flagged
+    SELECT printer_id, model_id, count(*) AS n, count_if(failed) AS flagged,
+           histogram(day) AS days, histogram(day) FILTER (WHERE failed) AS flagged_days
     FROM facts WHERE model_id IS NOT NULL AND printer_id IS NOT NULL GROUP BY model_id, printer_id
 ) WINDOW w AS (PARTITION BY model_id)
 UNION ALL
-SELECT NULL, model_id, 'model', n, flagged, sum(n) OVER () - n, sum(flagged) OVER () - flagged
+SELECT NULL, model_id, 'model', n, flagged,
+       sum(n) OVER () - n, sum(flagged) OVER () - flagged, days, flagged_days
 FROM (
     SELECT model_id, count(*) AS n, count_if(failed) AS flagged,
+           histogram(day) AS days, histogram(day) FILTER (WHERE failed) AS flagged_days,
            count(DISTINCT printer_id) FILTER (WHERE failed) AS failing_printers
     FROM facts WHERE model_id IS NOT NULL AND printer_id IS NOT NULL
     GROUP BY model_id HAVING count(DISTINCT printer_id) >= 2
@@ -334,15 +349,18 @@ _WASTE = """
     FROM facts WHERE filament_used_g > 0 AND filament_weight_g > 0
 )
 SELECT NULL, model_id, '', count_if(recent), count_if(recent AND waste),
-       count_if(NOT recent), count_if(NOT recent AND waste)
+       count_if(NOT recent), count_if(NOT recent AND waste),
+       histogram(day) FILTER (WHERE recent), histogram(day) FILTER (WHERE recent AND waste)
 FROM measured WHERE model_id IS NOT NULL GROUP BY model_id
 UNION ALL
 SELECT printer_id, NULL, '', count_if(recent), count_if(recent AND waste),
-       count_if(NOT recent), count_if(NOT recent AND waste)
+       count_if(NOT recent), count_if(NOT recent AND waste),
+       histogram(day) FILTER (WHERE recent), histogram(day) FILTER (WHERE recent AND waste)
 FROM measured WHERE printer_id IS NOT NULL GROUP BY printer_id
 UNION ALL
 SELECT NULL, NULL, material_type, count_if(recent), count_if(recent AND waste),
-       count_if(NOT recent), count_if(NOT recent AND waste)
+       count_if(NOT recent), count_if(NOT recent AND waste),
+       histogram(day) FILTER (WHERE recent), histogram(day) FILTER (WHERE recent AND waste)
 FROM measured WHERE material_type IS NOT NULL GROUP BY material_type
 """
 
@@ -353,13 +371,14 @@ _COST = """
     FROM facts WHERE NOT failed AND model_id IS NOT NULL AND NOT production_cost_estimated
       AND actual_duration_s > 0 AND estimated_time_s > 0 AND filament_weight_g > 0
 ), paired AS (
-    SELECT model_id, recent,
+    SELECT model_id, day, recent,
            unnest([production_currency || ' · higher', production_currency || ' · lower']) AS label,
            unnest([production_total_cost >= 1.15 * estimate, production_total_cost <= .85 * estimate]) AS drift
     FROM measured WHERE estimate > 0 AND production_total_cost >= 0 AND production_currency = production_rate_currency
 )
 SELECT NULL, model_id, label, count_if(recent), count_if(recent AND drift),
-       count_if(NOT recent), count_if(NOT recent AND drift)
+       count_if(NOT recent), count_if(NOT recent AND drift),
+       histogram(day) FILTER (WHERE recent), histogram(day) FILTER (WHERE recent AND drift)
 FROM paired GROUP BY model_id, label
 """
 
@@ -398,7 +417,7 @@ def evaluate_comparisons(path: Path, through: datetime) -> list[ComparisonFindin
                     continue
                 groups = engine.execute(
                     """WITH bounds AS (SELECT ?::TIMESTAMP AS ends, ?::INTEGER AS days), facts AS (
-                        SELECT p.*, p.state = 'failed' AS failed,
+                        SELECT p.*, p.occurred_at::DATE AS day, p.state = 'failed' AS failed,
                                p.occurred_at >= b.ends - INTERVAL 30 DAY AS recent
                         FROM print_job p CROSS JOIN bounds b
                         WHERE p.occurred_at >= b.ends - b.days * INTERVAL 1 DAY AND p.occurred_at < b.ends
@@ -407,7 +426,30 @@ def evaluate_comparisons(path: Path, through: datetime) -> list[ComparisonFindin
                     + comparison,
                     [end, INSIGHT_DEFINITIONS[kind].window_days],
                 ).fetchall()
-                rows.extend(InsightComparison(kind, *row) for row in groups)
+                for (
+                    printer,
+                    model,
+                    label,
+                    n,
+                    flagged,
+                    ref_n,
+                    ref_flagged,
+                    days,
+                    flagged_days,
+                ) in groups:
+                    rows.append(
+                        InsightComparison(
+                            kind,
+                            printer,
+                            model,
+                            label,
+                            n,
+                            flagged,
+                            ref_n,
+                            ref_flagged,
+                            daily_counts(days, flagged_days),
+                        )
+                    )
         finally:
             engine.rollback()
     return significant_comparisons(rows)

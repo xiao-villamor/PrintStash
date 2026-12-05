@@ -7,7 +7,7 @@ from pydantic import SecretStr
 
 from app.core.config import _overlay
 from app.core.time import utcnow
-from app.db.models import JobKind, PrintJobState
+from app.db.models import FilamentProfile, JobKind, PrintJobState
 from app.modules.work import nudge
 from tests.factories import (
     build_filament_profile,
@@ -19,6 +19,7 @@ from tests.factories import (
 from tests.factories.identity import bearer, build_user
 
 _PATH = "/api/v1/analytics/insights/duration"
+_SERIES = "/api/v1/analytics/metrics/duration_accuracy/series"
 
 
 class TestDurationInsights:
@@ -75,6 +76,26 @@ class TestDurationInsights:
             finding["reference"]["numerator"],
             finding["reference"]["denominator"],
         ) == (0, 30)
+
+        # A profile edit after evaluation must not change its captured cohort.
+        current_profile = e2e_db.get_one(FilamentProfile, profile.id)
+        current_profile.spoolman_filament_id = None
+        e2e_db.commit()
+        series = await api.get(
+            _SERIES,
+            headers=superuser_headers,
+            params={
+                "insight_id": finding["id"],
+                "observed_through": finding["observed_through"],
+            },
+        )
+        assert series.status_code == 200, series.text
+        [day] = series.json()["rows"]
+        assert day["values"]["observation"] == {
+            "numerator": 30,
+            "denominator": 30,
+            "n": 30,
+        }
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(("authorized", "status"), [(False, 401), (True, 403)])

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from math import exp, fsum, lgamma, log, sqrt
 
 from app.db.models.analytics import InsightDirection
+from app.modules.analytics.insight_buckets import InsightDay
 
 _MIN_OBSERVATIONS = 30
 _MIN_EFFECT = 0.15
@@ -56,6 +57,7 @@ class DurationFinding:
     reference_flagged: int
     duration_factor: float
     q_value: float
+    daily_evidence: tuple[InsightDay, ...] = ()
 
 
 @dataclass(frozen=True)
