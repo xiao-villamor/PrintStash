@@ -66,6 +66,7 @@ PRELOAD = (
     "app.modules.media.mesh_worker",
     "numpy",
     "PIL.Image",
+    "PIL.WebPImagePlugin",
     "trimesh",
     "app.modules.media.visual_loading",
     "app.modules.media.mesh_loading",

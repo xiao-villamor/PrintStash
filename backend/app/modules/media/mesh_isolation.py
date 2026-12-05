@@ -742,6 +742,7 @@ def _run_worker(
     on_chunk: Callable[[bytes], None] | None = None,
     deadline: float | None = None,
     amount: Resources | None = None,
+    stl_cover: bool = False,
 ) -> SupervisedReply:
     """Plan a weighted native allowance, then run one supervised worker.
 
@@ -768,7 +769,7 @@ def _run_worker(
         if existing is not None
         else NativeBudget.full(amount)
         if amount is not None
-        else plan_sources(capacity, sources, work=work)
+        else plan_sources(capacity, sources, work=work, stl_cover=stl_cover)
     )
     with (
         admission(
@@ -1136,6 +1137,12 @@ def _generate_once(
             work=work,
             on_chunk=receive,
             amount=amount,
+            stl_cover=(
+                request.include_thumbnail
+                and request.views is None
+                and not request.include_fingerprint
+                and handoff is None
+            ),
             **run_options,
         )
         try:

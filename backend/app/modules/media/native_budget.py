@@ -509,9 +509,22 @@ def plan_sources(
     sources: tuple[MeshSource, ...],
     *,
     work: WorkProfile,
+    stl_cover: bool = False,
 ) -> NativeBudget:
     """Plan both resident credits and the existing capped worker ceiling."""
-    return _estimate(pool, sources, work, split=True)
+    return _estimate(pool, sources, work, split=True, stl_cover=stl_cover)
+
+
+def _qualifies_streaming_cover(source: MeshSource, work: RasterWork) -> bool:
+    from app.core.native_settings import settings
+    from app.modules.media.stl_reader import binary_stl_info
+
+    # An exact binary shape beyond the static ceiling cannot materialize the
+    # whole mesh. Keep source validation and output choice inside the worker.
+    if work.width > 640 or work.height > 480:
+        return False
+    info = binary_stl_info(source.path)
+    return info is not None and info[0] > settings.mesh_max_render_triangles
 
 
 def _estimate(
@@ -520,6 +533,7 @@ def _estimate(
     work: WorkProfile,
     *,
     split: bool,
+    stl_cover: bool = False,
 ) -> NativeBudget:
     from app.modules.media.mesh_observability import record_estimate
     from app.modules.media.mesh_telemetry import EstimateBasis, EstimateStats
@@ -559,6 +573,19 @@ def _estimate(
         resident_bytes = min(
             hard_bytes, (2 * (estimate - incremental) + 2) // 3 + incremental
         )
+    if (
+        split
+        and stl_cover
+        and file_types == ("stl",)
+        and isinstance(work, RasterWork)
+        and work.codec is RasterCodec.WEBP
+        and work.frames == 1
+        and resident_bytes > MIN_WEBP_MEMORY
+        and _qualifies_streaming_cover(sources[0], work)
+    ):
+        # The streaming cover processes fixed-size facet and raster batches.
+        # Reserve the WebP startup floor while keeping the legacy hard ceiling.
+        resident_bytes = MIN_WEBP_MEMORY
     budget = NativeBudget(Resources(1, resident_bytes), hard_bytes)
     record_estimate(
         EstimateStats(

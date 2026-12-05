@@ -731,6 +731,46 @@ class TestFrontRotationForThinAxis:
         assert (rotation @ np.array([0.0, 0.0, 1.0]))[1] > 0.8
 
 
+class TestFirstTriangleIndices:
+    def test_keeps_first_indices_after_key_collisions(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tri = np.arange(27, dtype=np.float32).reshape(3, 3, 3)[[2, 0, 2, 1, 0, 1, 2]]
+        monkeypatch.setattr(
+            rasterizer,
+            "_triangle_keys",
+            lambda rows: np.zeros(len(rows), dtype=np.uint64),
+        )
+
+        first = rasterizer._first_triangle_indices(tri)
+
+        np.testing.assert_array_equal(first, [0, 1, 3])
+
+    @pytest.mark.parametrize(
+        ("word_dtype", "float_dtype", "nan_bits"),
+        [
+            pytest.param(np.uint32, np.float32, 0x7FC00001, id="float32"),
+            pytest.param(np.uint64, np.float64, 0x7FF8000000000001, id="float64"),
+        ],
+    )
+    def test_deduplicates_nan_rows_by_payload(
+        self, word_dtype: Any, float_dtype: Any, nan_bits: int
+    ) -> None:
+        words = np.zeros((4, 3, 3), dtype=word_dtype)
+        words[:, 0, 2] = [nan_bits, nan_bits + 1, nan_bits, nan_bits + 1]
+
+        first = rasterizer._first_triangle_indices(words.view(float_dtype))
+
+        np.testing.assert_array_equal(first, [0, 1])
+
+    def test_keeps_first_indices_for_other_float_widths(self) -> None:
+        tri = np.arange(18, dtype=np.float16).reshape(2, 3, 3)[[1, 0, 1, 0]]
+
+        first = rasterizer._first_triangle_indices(tri)
+
+        np.testing.assert_array_equal(first, [0, 1])
+
+
 class TestRasteriseTriangles:
     def paint(
         self,
@@ -770,6 +810,16 @@ class TestRasteriseTriangles:
 
         assert actual_work == expected_work
         np.testing.assert_array_equal(actual, expected)
+
+    def test_keeps_triangles_with_different_zero_sign_bits(self) -> None:
+        tri = np.array([[[2.0, 2.0, 0.0], [12.0, 2.0, 0.0], [2.0, 12.0, 0.0]]])
+        single_work, _ = self.paint(tri)
+        signed = tri.copy()
+        signed[0, 0, 2] = -0.0
+
+        actual_work, _ = self.paint(np.concatenate([tri, signed, tri, signed]))
+
+        assert actual_work == single_work * 2
 
     def test_preserves_duplicate_work_under_a_raster_budget(self) -> None:
         tri = np.array([[[2.0, 2.0, 0.0], [12.0, 2.0, 0.0], [2.0, 12.0, 0.0]]])
