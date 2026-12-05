@@ -17,8 +17,6 @@ from app.modules.analytics.duckdb_telemetry import (
 )
 from app.modules.analytics.rollups import refresh_duck_rollups
 
-SAMPLE_SECONDS = 5
-
 
 class TelemetryPrinterState(StrEnum):
     PRINTING = "printing"

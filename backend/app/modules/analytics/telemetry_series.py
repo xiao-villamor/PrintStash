@@ -9,12 +9,13 @@ from app.modules.analytics.configuration import (
     AnalyticsUnavailableReason,
     analytics_configuration,
 )
+from app.modules.analytics.layout import SAMPLE_SECONDS
 from app.modules.analytics.reads import MonthlyAnalyticsUnavailable
 from app.modules.analytics.rollups import (
+    PUBLIC_RESOLUTIONS,
     Resolution,
     duck_rollups_exist,
 )
-from app.modules.analytics.telemetry import SAMPLE_SECONDS
 
 _MAX_POINTS = 720
 _TEMPERATURES = ("nozzle_c", "bed_c", "chamber_c")
@@ -61,7 +62,7 @@ class SeriesWindow:
     def for_range(cls, start: datetime, end: datetime) -> "SeriesWindow":
         minimum = ceil((end - start).total_seconds() / _MAX_POINTS)
         resolution = next(
-            (level for level in reversed(Resolution) if minimum >= level), None
+            (level for level in PUBLIC_RESOLUTIONS if minimum >= level), None
         )
         anchor = resolution.floor(start) if resolution else start
         quantum = int(resolution) if resolution else SAMPLE_SECONDS

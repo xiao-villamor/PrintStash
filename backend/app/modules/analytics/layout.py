@@ -107,6 +107,7 @@ PRINT_FACT = (
     string("failure_category"),
 )
 
+SAMPLE_SECONDS = 5
 TELEMETRY_TARGET_COLUMNS = ("nozzle_target_c", "bed_target_c")
 
 TELEMETRY_LEDGER = (
