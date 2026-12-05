@@ -23,6 +23,7 @@ from app.modules.analytics.metric_catalog import (
     MetricPermission,
     MetricSource,
     MetricValueKind,
+    supports_calendar,
 )
 from app.modules.analytics.print_facts import live_terminal_prints
 from app.modules.analytics.statistics_facts import STATISTICS_TABLES
@@ -265,7 +266,7 @@ def read_metric(
 ) -> list[MetricRow]:
     """Validate one catalog request and resolve current permissions before reading."""
     definition = METRICS[kind]
-    if calendar is not None and definition.default_grain is None:
+    if calendar is not None and not supports_calendar(kind):
         raise ValueError("This metric has no calendar series")
     if calendar is None and definition.default_grain is not None:
         calendar = Calendar(definition.default_grain)

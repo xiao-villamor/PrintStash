@@ -21,6 +21,7 @@ export default defineConfig({
     "review/**/*.spec.ts",
     "farm-lab/**/*.spec.ts",
     "ai-search/**/*.spec.ts",
+    "analytics/**/*.spec.ts",
     "storage/**/*.spec.ts",
     "storage-presets/**/*.spec.ts",
     "critical/**/*.spec.ts",

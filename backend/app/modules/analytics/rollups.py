@@ -4,7 +4,18 @@ from collections.abc import Sequence
 from datetime import datetime
 from enum import IntEnum
 
-_COLUMNS = ("nozzle_c", "bed_c", "chamber_c", "progress", "fan", "speed")
+from app.modules.analytics.duckdb_telemetry import has_telemetry_target
+from app.modules.analytics.layout import TELEMETRY_TARGET_COLUMNS
+
+_COLUMNS = (
+    "nozzle_c",
+    "bed_c",
+    "chamber_c",
+    "progress",
+    "fan",
+    "speed",
+    *TELEMETRY_TARGET_COLUMNS,
+)
 
 
 class Resolution(IntEnum):
@@ -58,7 +69,9 @@ def rebuild_duck_rollups(engine) -> None:
 def refresh_duck_rollups(
     engine, sampled: Sequence[tuple[int, datetime]], cutoff: datetime | None = None
 ) -> None:
-    if not duck_rollups_exist(engine):
+    if not duck_rollups_exist(engine) or not has_telemetry_target(
+        engine, Resolution.MINUTE.name_sql, "nozzle_target_c_last"
+    ):
         rebuild_duck_rollups(engine)
         return
     for level in Resolution:

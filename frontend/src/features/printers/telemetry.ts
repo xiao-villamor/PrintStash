@@ -81,3 +81,7 @@ export function heaterSegments(samples: readonly HeaterObservation[]): HeaterSam
   }
   return segments;
 }
+
+export { mergeTelemetryDelta, STEP_MS, telemetryCursor } from "./telemetry-delta";
+export { supportsTelemetryStep } from "./telemetry-options";
+export { useTelemetryRefresh } from "./telemetry-refresh";

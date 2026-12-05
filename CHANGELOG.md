@@ -10,6 +10,9 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - Add monthly print aggregates, bounded printer temperature series, editable telemetry retention, and projection health in embedded DuckDB.
 - Statistics now lets administrators inspect outcomes by printer and G-code revision, see frozen filament costs and their coverage, and open the jobs behind the totals.
 - Administrators can classify a failed print when recording it and correct the category from the Model or printer history. PrintStash recognizes supported Bambu filament runout codes and Klipper heater errors.
+- Printer Telemetry reads live and historical temperatures, heater targets, fan readings and state coverage. Share a selected range or open telemetry and its thermal summary from a print run.
+- Statistics includes local business time series, and Fleet analytics shows utilization and state history across printers.
+- The analytics API returns bounded printer and print telemetry with explicit coverage gaps, alongside local calendar series for print outcomes, success rates, cost and filament.
 - The analytics catalog measures printer utilization from recorded states and maintenance windows, with separate totals for known offline time and gaps in coverage.
 - An optional DuckDB command exports monthly print outcomes, filament usage, and recorded cost by printer.
 

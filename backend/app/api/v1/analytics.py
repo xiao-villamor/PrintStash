@@ -1,7 +1,7 @@
 """Read-only analytics endpoints, scoped like the established print statistics."""
 
-from datetime import datetime
-from typing import Annotated
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session
@@ -11,6 +11,14 @@ from app.core.time import ensure_utc
 from app.db.models import PrinterRole, User
 from app.db.session import get_session
 from app.modules.administration.runtime_config import get_config
+from app.modules.analytics.fleet_series import (
+    FleetHistory,
+    FleetPeriod,
+    read_fleet_history,
+)
+from app.modules.analytics.metric_catalog import CalendarGrain, MetricKind
+from app.modules.analytics.metric_reads import Calendar, MetricFilters, WeekStart
+from app.modules.analytics.metric_series import MetricSeriesReport, read_metric_series
 from app.modules.analytics.reads import (
     MonthlyAnalyticsReport,
     MonthlyAnalyticsUnavailable,
@@ -25,6 +33,13 @@ from app.modules.analytics.retention import (
     read_retention,
     update_retention,
 )
+from app.modules.analytics.series import (
+    TelemetrySeries,
+    parse_series_names,
+    read_series,
+)
+from app.modules.analytics.series_scope import resolve_series_scope
+from app.modules.analytics.series_window import SeriesStep, SeriesWindowError
 from app.modules.analytics.telemetry_series import (
     TemperatureSeries,
     read_temperature_series,
@@ -65,6 +80,94 @@ def printer_temperature_series(
     if ensure_utc(start_at) >= ensure_utc(end_at):
         raise HTTPException(status_code=422, detail="invalid_telemetry_range")
     return read_temperature_series(printer_id, start_at, end_at)
+
+
+@router.get(
+    "/series",
+    summary="Read bounded telemetry series for a printer or print",
+)
+def printer_series(
+    series: Annotated[str, Query(max_length=100)],
+    printer_id: int | None = None,
+    start_at: Annotated[datetime | None, Query(alias="from")] = None,
+    end_at: Annotated[datetime | None, Query(alias="to")] = None,
+    job_id: int | None = None,
+    step: SeriesStep | Literal["auto"] = "auto",
+    tz: Annotated[str, Query(max_length=100)] = "UTC",
+    since: datetime | None = None,
+    since_step: SeriesStep | None = None,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> TelemetrySeries | MonthlyAnalyticsUnavailable:
+    try:
+        scope = resolve_series_scope(
+            session, current_user, printer_id, start_at, end_at, job_id
+        )
+        return read_series(
+            scope.printer_id,
+            parse_series_names(series),
+            scope.start,
+            scope.end,
+            tz,
+            None if step == "auto" else step,
+            since,
+            since_step,
+            scope.job,
+        )
+    except SeriesWindowError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+
+
+@router.get(
+    "/metrics/{metric}/series",
+    summary="Read a calendar series from the statistics metric catalog",
+)
+def metric_series(
+    metric: MetricKind,
+    step: CalendarGrain = CalendarGrain.DAY,
+    tz: Annotated[str, Query(max_length=100)] = "UTC",
+    week_start: WeekStart = WeekStart.MONDAY,
+    start_at: Annotated[datetime | None, Query(alias="from")] = None,
+    end_at: Annotated[datetime | None, Query(alias="to")] = None,
+    printer_id: int | None = None,
+    collection_id: int | None = None,
+    material_type: str | None = None,
+    model_id: int | None = None,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> MetricSeriesReport | MonthlyAnalyticsUnavailable:
+    try:
+        filters = MetricFilters(
+            start_at=start_at,
+            end_at=end_at,
+            printer_id=printer_id,
+            collection_id=collection_id,
+            material_type=material_type,
+            model_id=model_id,
+        )
+        return read_metric_series(
+            session, current_user, metric, filters, Calendar(step, tz, week_start)
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+
+
+@router.get(
+    "/fleet/history",
+    dependencies=[Depends(require_superuser)],
+    summary="Read administrative fleet utilization and state history",
+)
+def fleet_history(
+    period: FleetPeriod = FleetPeriod.DAY,
+    tz: Annotated[str, Query(max_length=100)] = "UTC",
+    session: Session = Depends(get_session),
+) -> FleetHistory | MonthlyAnalyticsUnavailable:
+    end = datetime.now(UTC)
+    start = end - timedelta(days=1 if period is FleetPeriod.DAY else 7)
+    try:
+        return read_fleet_history(session, start, end, tz, period)
+    except SeriesWindowError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
 
 
 @router.get(

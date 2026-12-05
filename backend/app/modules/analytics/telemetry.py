@@ -39,6 +39,8 @@ class TelemetrySample:
     progress: float | None
     fan: float | None
     speed: float | None
+    nozzle_target_c: float | None = None
+    bed_target_c: float | None = None
 
 
 def _finite(value: float | None) -> float | None:
@@ -85,6 +87,8 @@ def from_snapshot(
         _finite(snapshot.progress),
         _finite(snapshot.fan_speed),
         _finite(snapshot.gcode_move.speed_factor),
+        _finite(nozzle.target) if nozzle is not None else None,
+        _finite(bed.target) if bed is not None else None,
     )
 
 

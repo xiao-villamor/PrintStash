@@ -1,11 +1,14 @@
 """Projected analytics follows the existing statistics authorization boundary."""
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from pydantic import SecretStr
 
 from app.core.config import ProcessRole, _overlay
-from app.db.models import FileType, JobKind
+from app.db.models import FileType, JobKind, PrintJobState
 from app.modules.analytics import reads
+from app.modules.analytics.telemetry import append_duckdb
 from app.modules.work import nudge
 
 _PATH = "/api/v1/analytics/prints/monthly"
@@ -268,3 +271,252 @@ class TestTelemetryRetention:
         )
 
         assert result.status_code == 409
+
+
+class TestPrinterSeries:
+    path = "/api/v1/analytics/series"
+    params = {
+        "from": "2026-03-01T00:00:00Z",
+        "to": "2026-03-01T00:01:00Z",
+        "series": "nozzle",
+    }
+
+    def test_requires_authentication(self, client, make_printer):
+        printer = make_printer()
+
+        response = client.get(
+            self.path, params={**self.params, "printer_id": printer.id}
+        )
+
+        assert response.status_code == 401
+
+    def test_reports_disabled_analytics(self, client, auth_headers, make_printer):
+        printer = make_printer()
+
+        response = client.get(
+            self.path,
+            params={**self.params, "printer_id": printer.id},
+            headers=auth_headers,
+        )
+
+        assert response.json() == {"status": "unavailable", "reason": "disabled"}
+
+    def test_requires_printer_access(self, client, user_headers, make_printer):
+        printer = make_printer()
+
+        response = client.get(
+            self.path,
+            params={**self.params, "printer_id": printer.id},
+            headers=user_headers("unassigned-series-member"),
+        )
+
+        assert response.status_code == 403
+
+    @pytest.mark.parametrize(
+        ("params", "detail"),
+        [
+            pytest.param({"step": "5s"}, "30–2000 points", id="manual-limit"),
+            pytest.param(
+                {"series": "nozzle,unknown"},
+                "Unknown telemetry series",
+                id="unknown-series",
+            ),
+            pytest.param(
+                {"series": "nozzle,nozzle"},
+                "Duplicate telemetry series",
+                id="duplicate-series",
+            ),
+            pytest.param(
+                {"tz": "Unknown/Zone"}, "Unknown IANA timezone", id="timezone"
+            ),
+            pytest.param(
+                {"since": "2026-03-01T00:00:00"},
+                "cursor must include a timezone",
+                id="naive-cursor",
+            ),
+            pytest.param(
+                {"since": "0001-01-01T00:00:00+05:00"},
+                "cursor is outside the supported calendar",
+                id="cursor-utc-underflow",
+            ),
+        ],
+    )
+    def test_rejects_invalid_series_queries(
+        self, client, auth_headers, make_printer, params, detail
+    ):
+        printer = make_printer()
+
+        response = client.get(
+            self.path,
+            params={**self.params, "printer_id": printer.id, **params},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422, response.text
+        assert detail in response.json()["detail"]
+
+
+class TestPrintJobSeries:
+    path = "/api/v1/analytics/series"
+
+    @pytest.fixture
+    def completed_print(self, make_model, make_file, make_printer, make_print_job):
+        printer = make_printer()
+        job = make_print_job(
+            make_file(make_model()),
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            started_at=datetime(2026, 3, 1, 12, 0),
+            finished_at=datetime(2026, 3, 1, 12, 10),
+        )
+        return job
+
+    def test_includes_the_warmup_before_a_completed_print(
+        self, client, auth_headers, completed_print, monkeypatch, tmp_path
+    ):
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        append_duckdb(tmp_path / "analytics.duckdb", [], None)
+
+        response = client.get(
+            self.path,
+            params={"job_id": completed_print.id, "series": "nozzle"},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert (result["from"], result["to"]) == (
+            "2026-03-01T11:55:00Z",
+            "2026-03-01T12:10:00Z",
+        )
+
+    def test_resolves_an_active_print_through_the_present(
+        self,
+        client,
+        auth_headers,
+        make_model,
+        make_file,
+        make_printer,
+        make_print_job,
+        monkeypatch,
+        tmp_path,
+    ):
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        append_duckdb(tmp_path / "analytics.duckdb", [], None)
+        requested_at = datetime.now(UTC)
+        job = make_print_job(
+            make_file(make_model()),
+            printer=make_printer(),
+            state=PrintJobState.PRINTING,
+            started_at=(requested_at - timedelta(seconds=15)).replace(tzinfo=None),
+        )
+
+        response = client.get(
+            self.path,
+            params={"job_id": job.id, "series": "nozzle"},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert (
+            requested_at
+            <= datetime.fromisoformat(response.json()["to"])
+            <= datetime.now(UTC)
+        )
+
+    def test_rejects_prints_outside_the_printer_scope(
+        self, client, user_headers, completed_print
+    ):
+        response = client.get(
+            self.path,
+            params={"job_id": completed_print.id, "series": "nozzle"},
+            headers=user_headers("unassigned-print-series-member"),
+        )
+
+        assert response.status_code == 403
+
+    def test_rejects_a_mismatched_printer(
+        self, client, auth_headers, completed_print, make_printer
+    ):
+        response = client.get(
+            self.path,
+            params={
+                "job_id": completed_print.id,
+                "printer_id": make_printer().id,
+                "series": "nozzle",
+            },
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 404
+
+    def test_rejects_explicit_bounds_combined_with_a_job(
+        self, client, auth_headers, completed_print
+    ):
+        response = client.get(
+            self.path,
+            params={
+                "job_id": completed_print.id,
+                "from": "2026-03-01T12:00:00Z",
+                "series": "nozzle",
+            },
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422
+        assert response.json()["detail"] == "Use job_id or explicit time bounds"
+
+    def test_rejects_a_print_that_has_not_started(
+        self, client, auth_headers, make_model, make_file, make_printer, make_print_job
+    ):
+        job = make_print_job(make_file(make_model()), printer=make_printer())
+
+        response = client.get(
+            self.path,
+            params={"job_id": job.id, "series": "nozzle"},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422, response.text
+
+
+class TestMetricSeries:
+    path = "/api/v1/analytics/metrics/print_outcomes/series"
+
+    def test_requires_authentication(self, client):
+        assert client.get(self.path).status_code == 401
+
+    def test_refuses_a_metric_without_calendar_support(self, client, auth_headers):
+        response = client.get(
+            "/api/v1/analytics/metrics/queue_wait/series", headers=auth_headers
+        )
+
+        assert response.status_code == 422
+        assert response.json()["detail"] == "This metric has no calendar series"
+
+    def test_refuses_an_invalid_calendar_timezone(self, client, auth_headers):
+        response = client.get(
+            self.path, params={"tz": "Unknown/Zone"}, headers=auth_headers
+        )
+
+        assert response.status_code == 422
+        assert "Unknown IANA timezone" in response.json()["detail"]
+
+
+class TestFleetHistory:
+    def test_requires_authentication(self, client):
+        assert client.get("/api/v1/analytics/fleet/history").status_code == 401
+
+    def test_requires_an_administrator(self, client, user_headers):
+        reply = client.get(
+            "/api/v1/analytics/fleet/history",
+            headers=user_headers("fleet-history-viewer"),
+        )
+
+        assert reply.status_code == 403

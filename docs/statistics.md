@@ -158,3 +158,85 @@ Room temperature and humidity are not captured by these metrics. Chamber
 temperature is an internal printer measurement and is not a measurement of
 the room. Differences in failure rates by temperature can guide diagnosis,
 but these figures alone cannot identify the cause of a failed print.
+
+## Printer telemetry history
+
+Open a printer's **Telemetry** tab to see recorded state, temperature and
+fan history and recorded heater targets. Select a range or drag across a chart to zoom. The range and
+step are saved in the URL. Open **View data table** for time bounds,
+values and sample coverage. From a printer's **Jobs** tab, select a run
+and choose **View telemetry** to open its range. Print markers link to
+the selected run. The print view shows its recorded thermal summary once
+processing finishes. For short live ranges, the browser requests new
+buckets after the last complete bucket. The final partial bucket is
+replaced as samples arrive.
+
+The **Time series** tab in Statistics offers outcome, success rate, cost
+and filament graphs. Use printer, material and collection filters, and
+choose a day, week or month step. In **Printers → Fleet analytics**,
+administrators can compare utilization across printers and see their
+state timelines for the last 24 hours or seven days.
+
+## Printer telemetry series API
+
+Use `GET /api/v1/analytics/series` with `printer_id`, a comma-separated
+`series` list, and offset-aware `from` and `to` instants. The caller needs
+view access to the printer. The series are `nozzle`, `bed`, `chamber`,
+`fan`, and `progress`. Temperatures include an average, minimum, maximum
+and count. Fan and progress include the last reported value and count.
+`nozzle_target` and `bed_target` return the last recorded setpoint in each
+bucket. Older samples have null setpoints.
+
+The `step` defaults to `auto`. The available steps in ascending order are
+`5s`, `15s`, `30s`, `1m`, `5m`, `15m`, `1h`, `6h`, and `1d`. Automatic
+selection uses the finest step with at most 720 intersecting buckets.
+For example, an hour aligned to the five-second grid has 720 points at
+`5s`. The same hour shifted by one second touches 721 buckets at `5s`
+and uses `15s`. A manual step must produce 30–2,000 points or the server
+returns HTTP 422. Counts include clipped buckets at both ends.
+
+Steps through one hour align in UTC. The six-hour and daily steps align to
+civil time in `tz`, which defaults to `UTC`. A six-hour bucket can be five
+or seven hours long at a daylight-saving transition. Boundaries in zones
+such as Asia/Kolkata and Asia/Kathmandu use minute rollups. A response
+reports the selected input `tier`; clipped portions that cut through
+persisted rollups use raw samples.
+
+The UTC start of each bucket appears in `t`. Samples are counted within
+the half-open request range. Coverage gives the received online samples and
+the expected count based on the five-second cadence within the requested
+part of each bucket. Individual series also report the number of known
+values. A bucket with no known values has null measurements. A clipped
+or still-open final bucket sets `partial_last`. The `state` intervals and
+`gaps` cover the returned portion of the request. Gaps distinguish recorded
+`offline` time, `no_data`, and missing time before the committed
+`retention_from` cutoff, when known. `as_of` is the UTC time at which the
+reader began serving the snapshot.
+
+For incremental reads, keep the same step and timezone and send `since`
+with the last **complete** bucket's start time. Send the previous step as
+`since_step` to get a full replacement if the automatic step changes. The response includes only
+bucket starts strictly after that time, so an earlier partial bucket can
+be refreshed when more samples arrive.
+
+To query a print, send `job_id` instead of `from` and `to`. The range
+begins five minutes before its recorded start and ends at the recorded
+finish or the present for an active print. The caller needs current
+view access to the printer. Supplying `printer_id` with `job_id` checks
+that the print belongs to that printer.
+
+## Business calendar series API
+
+Use `GET /api/v1/analytics/metrics/{metric}/series` for calendar metrics.
+Print outcomes, success rate, print hours, filament and cost support
+`step=day`, `week`, or `month`. The `tz` parameter selects the IANA time
+zone. Set `week_start` to a number from 0 (Monday) to 6 (Sunday) to match
+the user's calendar. Optional time bounds are half-open. The endpoint
+applies the metric's existing printer, collection, material and Model
+filters and permissions.
+
+Each row labels its local bucket and reports the population and per-measure
+coverage. Buckets without eligible data are absent. Rates report their
+numerator and denominator. `as_of` identifies the latest completed
+projection and `projection.pending_fact_changes` shows whether source changes
+are waiting to be projected.

@@ -4,13 +4,39 @@ from collections import defaultdict
 from collections.abc import Sequence
 from datetime import datetime
 
-from app.modules.analytics.layout import TELEMETRY_LEDGER, physical_columns
+from app.modules.analytics.layout import (
+    TELEMETRY_LEDGER,
+    TELEMETRY_TARGET_COLUMNS,
+    physical_columns,
+)
 
 _RAW = "printer_telemetry"
 _TEMPLATE = "printer_telemetry_schema"
 _LEGACY = "printer_telemetry_unpartitioned"
 _COLUMNS = ", ".join(column.name for column in TELEMETRY_LEDGER)
 _PLACEHOLDERS = ", ".join("?" for _ in TELEMETRY_LEDGER)
+
+
+def has_telemetry_target(engine, table: str, column: str = "nozzle_target_c") -> bool:
+    return (
+        engine.execute(
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = 'main' AND table_name = ? AND column_name = ?",
+            [table, column],
+        ).fetchone()
+        is not None
+    )
+
+
+def ledger_projection(engine, table: str) -> str:
+    if has_telemetry_target(engine, table):
+        return _COLUMNS
+    return ", ".join(
+        f"NULL::DOUBLE AS {column.name}"
+        if column.name in TELEMETRY_TARGET_COLUMNS
+        else column.name
+        for column in TELEMETRY_LEDGER
+    )
 
 
 def _month_table(at: datetime) -> str:
@@ -55,11 +81,18 @@ def ensure_duckdb_ledger(engine) -> None:
         [_RAW],
     ).fetchone()
     if kind is not None and kind[0] == "VIEW":
+        if not has_telemetry_target(engine, _TEMPLATE):
+            partitions = _partitions(engine)
+            for table in sorted(partitions | {_TEMPLATE}):
+                for column in TELEMETRY_TARGET_COLUMNS:
+                    engine.execute(f"ALTER TABLE {table} ADD COLUMN {column} DOUBLE")
+            _replace_view(engine, partitions)
         return
     _create_partition(engine, _TEMPLATE)
     partitions = _partitions(engine)
     if kind is not None:
         engine.execute(f"ALTER TABLE {_RAW} RENAME TO {_LEGACY}")
+        projection = ledger_projection(engine, _LEGACY)
         months = engine.execute(
             f"SELECT DISTINCT date_trunc('month', sampled_at) FROM {_LEGACY} ORDER BY 1"
         ).fetchall()
@@ -67,7 +100,7 @@ def ensure_duckdb_ledger(engine) -> None:
             table = _month_table(start)
             _create_partition(engine, table)
             engine.execute(
-                f"INSERT INTO {table} ({_COLUMNS}) SELECT {_COLUMNS} FROM {_LEGACY} "
+                f"INSERT INTO {table} ({_COLUMNS}) SELECT {projection} FROM {_LEGACY} "
                 "WHERE sampled_at >= ? AND sampled_at < ?::TIMESTAMP + INTERVAL 1 MONTH "
                 "ORDER BY printer_id, sampled_at ON CONFLICT DO NOTHING",
                 [start, start],
