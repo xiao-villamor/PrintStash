@@ -311,3 +311,65 @@ class TestUpsertDetectedProfiles:
             ).first()
             is not None
         )
+
+
+class TestConcurrentDetection:
+    """Two workers that parse the same printer at once (#633).
+
+    Both find no profile and both insert one; the name is unique, so on
+    PostgreSQL the loser's derivative Job failed. The loser now adopts the
+    winner's profile and keeps its own transaction.
+    """
+
+    @staticmethod
+    def _lose_the_race(monkeypatch, module_attr: str, winner) -> None:
+        from app.db.session import get_session_factory
+        from app.modules.printing import profile_detection
+
+        real = getattr(profile_detection, module_attr)
+        calls: list[int] = []
+
+        def find(session, **criteria):  # type: ignore[no-untyped-def]
+            calls.append(1)
+            if len(calls) == 1:
+                with get_session_factory().session() as other:
+                    other.add(winner())
+                    other.commit()
+                return None
+            return real(session, **criteria)
+
+        monkeypatch.setattr(profile_detection, module_attr, find)
+
+    def test_adopts_a_printer_profile_another_writer_created(
+        self, db_session: Session, monkeypatch
+    ) -> None:
+        self._lose_the_race(
+            monkeypatch,
+            "_find_printer_profile",
+            lambda: PrinterProfile(name="Ender-3", printer_model="Ender-3"),
+        )
+
+        profile = upsert_detected_printer_profile(
+            db_session, {"printer_model": "Ender-3"}
+        )
+
+        assert [row.id for row in db_session.exec(select(PrinterProfile))] == [
+            profile.id if profile else None
+        ]
+
+    def test_keeps_the_callers_transaction_after_losing_the_race(
+        self, db_session: Session, monkeypatch
+    ) -> None:
+        self._lose_the_race(
+            monkeypatch,
+            "_find_filament_profile",
+            lambda: FilamentProfile(name="PLA", material_type="PLA"),
+        )
+        db_session.add(PrinterProfile(name="Staged by the caller"))
+
+        upsert_detected_filament_profile(db_session, {"material_type": "PLA"})
+        db_session.commit()
+
+        assert db_session.exec(select(PrinterProfile.name)).all() == [
+            "Staged by the caller"
+        ]

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.core.time import utcnow
@@ -31,6 +33,33 @@ def _detected(value: object, attribute: Any) -> str | None:
     if cleaned is None or not fits(attribute, cleaned):
         return None
     return cleaned
+
+
+_Profile = TypeVar("_Profile", FilamentProfile, PrinterProfile)
+
+
+def _create_or_adopt(
+    session: Session, profile: _Profile, find: Callable[[], _Profile | None]
+) -> tuple[_Profile, bool]:
+    """Insert a detected profile, or adopt the one another writer just made.
+
+    Workers derive G-code concurrently, and two that parse the same printer
+    both find no profile and both insert it: the name is unique, so on
+    PostgreSQL the second insert failed its whole derivative Job (#633). The
+    insert runs in a savepoint, so losing that race keeps the caller's
+    transaction and returns the winner's row. Returns ``(profile, created)``.
+    """
+    try:
+        with session.begin_nested():
+            session.add(profile)
+    except IntegrityError:
+        existing = find()
+        if existing is None:
+            raise
+        return existing, False
+    session.commit()
+    session.refresh(profile)
+    return profile, True
 
 
 def _to_float(value: object) -> float | None:
@@ -100,21 +129,28 @@ def upsert_detected_filament_profile(
     )
 
     if profile is None:
-        profile = FilamentProfile(
-            name=name,
-            material_type=material_type,
-            material_brand=material_brand,
-            cost_per_kg=inferred_cost_per_kg,
-            notes=(
-                "Cost/kg inferred from slicer total filament cost."
-                if inferred_cost_per_kg is not None
-                else None
+        profile, created = _create_or_adopt(
+            session,
+            FilamentProfile(
+                name=name,
+                material_type=material_type,
+                material_brand=material_brand,
+                cost_per_kg=inferred_cost_per_kg,
+                notes=(
+                    "Cost/kg inferred from slicer total filament cost."
+                    if inferred_cost_per_kg is not None
+                    else None
+                ),
+            ),
+            lambda: _find_filament_profile(
+                session,
+                name=name,
+                material_type=material_type,
+                material_brand=material_brand,
             ),
         )
-        session.add(profile)
-        session.commit()
-        session.refresh(profile)
-        return profile
+        if created:
+            return profile
 
     changed = False
     if profile.material_type is None and material_type is not None:
@@ -179,16 +215,20 @@ def upsert_detected_printer_profile(
     )
 
     if profile is None:
-        profile = PrinterProfile(
-            name=preset_name,
-            printer_model=printer_model,
-            slicer_name=slicer_name,
-            nozzle_diameter_mm=nozzle_diameter_mm,
+        profile, created = _create_or_adopt(
+            session,
+            PrinterProfile(
+                name=preset_name,
+                printer_model=printer_model,
+                slicer_name=slicer_name,
+                nozzle_diameter_mm=nozzle_diameter_mm,
+            ),
+            lambda: _find_printer_profile(
+                session, name=preset_name, printer_model=printer_model
+            ),
         )
-        session.add(profile)
-        session.commit()
-        session.refresh(profile)
-        return profile
+        if created:
+            return profile
 
     changed = False
     if preset_name != printer_model and profile.name.lower() == printer_model.lower():
