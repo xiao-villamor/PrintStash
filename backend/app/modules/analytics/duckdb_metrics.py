@@ -1,11 +1,12 @@
 """DuckDB adapter for the Statistics metric reader."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import duckdb
+import numpy as np
 
 from app.modules.analytics.duckdb_projection import connect
 from app.modules.analytics.duckdb_state_intervals import (
@@ -30,6 +31,7 @@ from app.modules.analytics.metric_reads import (
     MetricScope,
     MetricStoreUnavailable,
     Rate,
+    SettledCollections,
     VisibleArtifacts,
     VisiblePrinters,
     VisiblePrints,
@@ -305,34 +307,89 @@ def _where(clauses: list[str]) -> str:
     return " AND ".join(clauses) if clauses else "TRUE"
 
 
+def _ids(values) -> np.ndarray:
+    return np.fromiter(values, dtype=np.int64)
+
+
 def _bind_scope(
-    scope: AllFacts | VisibleArtifacts | VisiblePrints, bindings: dict
+    engine: "DuckDBPyConnection",
+    scope: AllFacts | VisibleArtifacts | VisiblePrints | SettledCollections,
+    *,
+    artifacts: bool,
 ) -> tuple[str, str]:
+    """Register the caller's visible rows on this read's own cursor.
+
+    A Python list parameter is converted element by element, which took about
+    ten seconds per 100,000 ids; NumPy columns are scanned in place. The
+    registration lives and dies with the cursor, so concurrent reads never
+    share a scope.
+    """
     if isinstance(scope, AllFacts):
         return "", "TRUE"
-    bindings["models"] = [row.id for row in scope.models]
-    bindings["collections"] = [row.collection_id for row in scope.models]
+    if isinstance(scope, SettledCollections):
+        engine.register("scope_collections", {"id": _ids(scope.collection_ids)})
+        model_scope = """
+            JOIN (SELECT id AS collection_id FROM scope_collections) scope
+                ON scope.collection_id = m.collection_id
+        """
+        if artifacts:
+            # Artifacts join the scoped models directly.
+            return model_scope, "TRUE"
+        # Print facts only left-join their Model, so restrict them explicitly.
+        visible = "p.model_id IN (SELECT id FROM models)"
+        if scope.printer_ids is None:
+            return model_scope, visible
+        engine.register("scope_printers", {"id": _ids(scope.printer_ids)})
+        return (
+            model_scope,
+            f"{visible} AND p.printer_id IN (SELECT id FROM scope_printers)",
+        )
+    engine.register(
+        "scope_models",
+        {
+            "id": _ids(row.id for row in scope.models),
+            # NumPy integers have no null; the mask below restores it.
+            "collection_id": _ids(
+                0 if row.collection_id is None else row.collection_id
+                for row in scope.models
+            ),
+            "has_collection": np.fromiter(
+                (row.collection_id is not None for row in scope.models), dtype=bool
+            ),
+        },
+    )
     model_scope = """
         JOIN (
-            SELECT unnest($models::BIGINT[]) AS id,
-                   unnest($collections::BIGINT[]) AS collection_id
+            SELECT id, CASE WHEN has_collection THEN collection_id END AS collection_id
+            FROM scope_models
         ) scope ON scope.id = m.id
     """
     if isinstance(scope, VisibleArtifacts):
-        bindings["ids"] = list(scope.ids)
-        return model_scope, "a.id IN (SELECT unnest($ids::BIGINT[]))"
-    bindings["jobs"] = [asdict(row) for row in scope.jobs]
+        engine.register("scope_artifacts", {"id": _ids(scope.ids)})
+        return model_scope, "a.id IN (SELECT id FROM scope_artifacts)"
+    engine.register(
+        "scope_jobs",
+        {
+            "id": _ids(row.id for row in scope.jobs),
+            "model_id": _ids(row.model_id for row in scope.jobs),
+            "file_id": _ids(row.file_id for row in scope.jobs),
+            "printer_id": _ids(
+                0 if row.printer_id is None else row.printer_id for row in scope.jobs
+            ),
+            "has_printer": np.fromiter(
+                (row.printer_id is not None for row in scope.jobs), dtype=bool
+            ),
+        },
+    )
     return (
         model_scope,
         """
         EXISTS (
-            SELECT 1
-            FROM (SELECT unnest($jobs::STRUCT(
-                id BIGINT, model_id BIGINT, file_id BIGINT, printer_id BIGINT
-            )[], recursive := true)) visible
+            SELECT 1 FROM scope_jobs visible
             WHERE visible.id = p.id AND visible.model_id = p.model_id
                 AND visible.file_id = p.file_id
-                AND visible.printer_id IS NOT DISTINCT FROM p.printer_id
+                AND CASE WHEN visible.has_printer THEN visible.printer_id END
+                    IS NOT DISTINCT FROM p.printer_id
         )
     """,
     )
@@ -463,7 +520,8 @@ def _source(
             """)
         case MetricSource.THERMAL_SUMMARY:
             return _Source("""
-                SELECT p.printer_id, p.material_type, sensor, deviation_c, heatup_seconds
+                SELECT p.printer_id, p.material_type, p.occurred_at, sensor,
+                    deviation_c, heatup_seconds
                 FROM analytics_print_telemetry_summary s JOIN jobs p ON p.id = s.id
                 CROSS JOIN LATERAL (VALUES
                     ('nozzle', s.nozzle_mean_deviation_c, s.nozzle_heatup_seconds),
@@ -482,6 +540,55 @@ def _bucket(calendar: Calendar, time_column: str, bindings: dict) -> str:
         shift = f"INTERVAL '{int(calendar.week_start)} days'"
         return f"(date_trunc('week', {local} - {shift}) + {shift})::DATE"
     return f"date_trunc('{calendar.grain.value}', {local})::DATE"
+
+
+def _calendar_facts(
+    calendar: Calendar, time_column: str, source_sql: str, bindings: dict
+) -> list[str]:
+    """Label each fact with its local calendar bucket.
+
+    Converting every fact to local time dominated a year of daily series, so
+    outside UTC only the bucket boundaries are converted, one per bucket, and
+    each fact takes the last boundary at or before its UTC time.
+    """
+    if calendar.timezone == "UTC":
+        bucket = _bucket(calendar, time_column, bindings)
+        return [f"facts AS (SELECT *, {bucket} AS bucket FROM ({source_sql}))"]
+    first = _bucket(calendar, "span.first_at", bindings)
+    last = _bucket(calendar, "span.last_at", bindings)
+    unit = "WEEK" if calendar.grain is CalendarGrain.WEEK else calendar.grain.name
+    step = f"INTERVAL 1 {unit}"
+    return [
+        f"source_rows AS ({source_sql})",
+        f"""span AS (
+            SELECT min({time_column}) AS first_at, max({time_column}) AS last_at
+            FROM source_rows
+        )""",
+        # A repeated local midnight converts to its later occurrence, so keep
+        # the earliest nearby instant whose local time already reaches it.
+        f"""calendar_candidates AS (
+            SELECT local,
+                timezone('UTC', timezone($timezone, local))::TIMESTAMP - shift
+                    AS starts_at
+            FROM span,
+                range({first}::TIMESTAMP, {last}::TIMESTAMP + {step}, {step})
+                    AS steps(local),
+                (VALUES (INTERVAL 0 MINUTE), (INTERVAL 30 MINUTE),
+                    (INTERVAL 1 HOUR), (INTERVAL 2 HOUR)) AS shifts(shift)
+            WHERE span.first_at IS NOT NULL
+        )""",
+        """calendar_buckets AS (
+            SELECT local::DATE AS bucket, min(starts_at) AS starts_at
+            FROM calendar_candidates
+            WHERE timezone($timezone, timezone('UTC', starts_at))::TIMESTAMP >= local
+            GROUP BY local
+        )""",
+        f"""facts AS (
+            SELECT source_rows.*, calendar_buckets.bucket
+            FROM source_rows ASOF LEFT JOIN calendar_buckets
+                ON source_rows.{time_column} >= calendar_buckets.starts_at
+        )""",
+    ]
 
 
 def _outputs(sql: _MetricSQL) -> list[str]:
@@ -573,7 +680,9 @@ def _read(
             if definition.source is MetricSource.ARTIFACT and key is MetricFilter.MODEL:
                 qualifier, column = "m", "id"
             predicates[key] = f"{qualifier}.{column} = ${key.value}"
-    model_join, fact_scope = _bind_scope(scope, bindings)
+    model_join, fact_scope = _bind_scope(
+        engine, scope, artifacts=definition.source is MetricSource.ARTIFACT
+    )
     if (
         definition.source is MetricSource.THERMAL_SAMPLES
         and engine.execute(
@@ -598,9 +707,7 @@ def _read(
     source = _source(definition, filters, bindings, predicates, fact_scope)
     keys = list(definition.keys)
     if calendar is not None:
-        ctes.append(
-            f"facts AS (SELECT *, {_bucket(calendar, source.time, bindings)} AS bucket FROM ({source.sql}))"
-        )
+        ctes.extend(_calendar_facts(calendar, source.time, source.sql, bindings))
         keys.insert(0, "bucket")
     else:
         ctes.append(f"facts AS ({source.sql})")
