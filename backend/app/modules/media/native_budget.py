@@ -71,6 +71,15 @@ STEP_FACE_BYTES = 1500
 # corpus peaked under 620 MiB, so a derivative first claims 1 GiB and runs
 # once more under the whole pool if that is not enough.
 STEP_OPTIMISTIC_MEMORY = 1024**3
+# OCCT reads a STEP file's whole entity graph before tessellating it, so a large
+# file can exhaust the optimistic allowance however few faces it yields. A
+# failed first attempt costs its full read time on one slot, then the whole
+# pool waits for it to run again. Over 117 mixed parts, every file up to
+# 10.1 MiB peaked at or below 757 MiB VmPeak, while 22.5 and 28.7 MiB files
+# peaked at 1018 and 1180 MiB (about 430 MiB plus 26 bytes per source byte)
+# and failed their 1 GiB first attempt after ~21 s each. Above 16 MiB that
+# line passes 850 MiB, so the file claims the whole pool at once.
+STEP_OPTIMISTIC_MAX_SOURCE_BYTES = 16 * 1024**2
 # Text preflight runs in the supervisor. Exhausting a bound keeps the
 # unknown-complexity claim; only the guarded child validates geometry.
 TEXT_PREFLIGHT_BYTES = 8 * 1024**2
@@ -462,13 +471,18 @@ def _three_mf_claim(source: MeshSource, work: GeometryWork | RasterWork) -> int 
     return claim + incremental
 
 
-def optimistic_step_claim(pool: Resources, work: WorkProfile) -> Resources | None:
+def optimistic_step_claim(
+    pool: Resources, work: WorkProfile, *, source_bytes: int | None
+) -> Resources | None:
     """A STEP derivative's first claim, or ``None`` when it cannot be smaller.
 
     Only a caller that runs the work again with the whole pool on a memory
-    refusal may ask for it.
+    refusal may ask for it. A source whose size is unknown, or too large for
+    the optimistic allowance to be likely enough, claims the whole pool at once.
     """
     if not isinstance(work, (GeometryWork, RasterWork)):
+        return None
+    if source_bytes is None or source_bytes > STEP_OPTIMISTIC_MAX_SOURCE_BYTES:
         return None
     minimum, incremental, _face_bytes = _work_memory(work)
     amount = max(minimum, STEP_OPTIMISTIC_MEMORY) + incremental

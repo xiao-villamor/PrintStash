@@ -757,6 +757,41 @@ class TestStepEscalation:
         assert result.geometry["triangle_count"] > 0
         assert requested == [STEP_OPTIMISTIC_MEMORY]
 
+    def test_admits_a_large_step_source_under_the_whole_pool_at_once(
+        self, pool, caplog, monkeypatch
+    ):
+        from app.modules.media import native_budget
+        from tests.paths import FIXTURES_DIR
+
+        caplog.set_level(logging.INFO, logger="app.modules.media.mesh_observability")
+        size = (FIXTURES_DIR / STEP_FIXTURE).stat().st_size
+        monkeypatch.setattr(native_budget, "STEP_OPTIMISTIC_MAX_SOURCE_BYTES", size - 1)
+
+        result = mesh_isolation.generate(_step_request())
+
+        messages = [record.getMessage() for record in caplog.records]
+        requested = [
+            json.loads(message.removeprefix("mesh_admission "))["requested_bytes"]
+            for message in messages
+            if message.startswith("mesh_admission ")
+        ]
+        assert result.geometry["triangle_count"] > 0
+        assert requested == [4 * GIB]
+        assert not any(message.startswith("mesh_escalation ") for message in messages)
+
+    def test_admits_a_step_source_of_unknown_size_under_the_whole_pool(
+        self, pool, attempts, step_result, monkeypatch
+    ):
+        calls, script = attempts
+        script.append(([], step_result))
+        monkeypatch.setattr(mesh_isolation, "_source_size", lambda _path: None)
+
+        result = mesh_isolation.generate(_step_request())
+
+        # No optimistic amount: the attempt plans the whole pool for STEP.
+        assert calls == [None]
+        assert result is step_result
+
     def test_publishes_an_optimistic_attempts_outputs_once(self, pool):
         published = []
 

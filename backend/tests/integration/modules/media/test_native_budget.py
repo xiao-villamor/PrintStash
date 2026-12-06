@@ -48,21 +48,28 @@ class TestFaceCapacity:
         assert native_budget.face_capacity(3000 * 1000, ".stl", lib3mf=True) == 1000
 
 
+SMALL_STEP = 1024**2
+
+
 class TestOptimisticStepClaim:
     def test_claims_the_optimistic_allowance_for_a_thumbnail(self):
         assert native_budget.optimistic_step_claim(
-            Resources(2, 4 * 1024**3), THUMBNAIL_WORK
+            Resources(2, 4 * 1024**3), THUMBNAIL_WORK, source_bytes=SMALL_STEP
         ) == Resources(1, native_budget.STEP_OPTIMISTIC_MEMORY)
 
     def test_claims_the_optimistic_allowance_for_geometry(self):
         assert native_budget.optimistic_step_claim(
-            Resources(2, 4 * 1024**3), native_budget.GeometryWork()
+            Resources(2, 4 * 1024**3),
+            native_budget.GeometryWork(),
+            source_bytes=SMALL_STEP,
         ) == Resources(1, native_budget.STEP_OPTIMISTIC_MEMORY)
 
     def test_adds_the_workspace_of_a_larger_raster(self):
         raster = native_budget.RasterWork(1280, 960, 1, native_budget.RasterCodec.WEBP)
 
-        claim = native_budget.optimistic_step_claim(Resources(2, 4 * 1024**3), raster)
+        claim = native_budget.optimistic_step_claim(
+            Resources(2, 4 * 1024**3), raster, source_bytes=SMALL_STEP
+        )
 
         assert claim == Resources(
             1,
@@ -74,7 +81,9 @@ class TestOptimisticStepClaim:
     def test_keeps_fingerprint_analysis_out_of_the_optimistic_claim(self):
         assert (
             native_budget.optimistic_step_claim(
-                Resources(2, 4 * 1024**3), native_budget.AnalysisWork(THUMBNAIL_WORK)
+                Resources(2, 4 * 1024**3),
+                native_budget.AnalysisWork(THUMBNAIL_WORK),
+                source_bytes=SMALL_STEP,
             )
             is None
         )
@@ -85,7 +94,32 @@ class TestOptimisticStepClaim:
     def test_declines_a_pool_no_larger_than_the_optimistic_claim(self, pool_bytes):
         assert (
             native_budget.optimistic_step_claim(
-                Resources(2, pool_bytes), THUMBNAIL_WORK
+                Resources(2, pool_bytes), THUMBNAIL_WORK, source_bytes=SMALL_STEP
+            )
+            is None
+        )
+
+    def test_claims_the_allowance_for_a_source_at_the_size_bound(self):
+        assert native_budget.optimistic_step_claim(
+            Resources(2, 4 * 1024**3),
+            THUMBNAIL_WORK,
+            source_bytes=native_budget.STEP_OPTIMISTIC_MAX_SOURCE_BYTES,
+        ) == Resources(1, native_budget.STEP_OPTIMISTIC_MEMORY)
+
+    def test_declines_a_source_beyond_the_size_bound(self):
+        assert (
+            native_budget.optimistic_step_claim(
+                Resources(2, 4 * 1024**3),
+                THUMBNAIL_WORK,
+                source_bytes=native_budget.STEP_OPTIMISTIC_MAX_SOURCE_BYTES + 1,
+            )
+            is None
+        )
+
+    def test_declines_a_source_of_unknown_size(self):
+        assert (
+            native_budget.optimistic_step_claim(
+                Resources(2, 4 * 1024**3), THUMBNAIL_WORK, source_bytes=None
             )
             is None
         )
