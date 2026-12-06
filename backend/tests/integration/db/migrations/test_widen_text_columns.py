@@ -128,3 +128,62 @@ class TestOfflineRendering:
         command.upgrade(config, f"{PREVIOUS}:{REVISION}", sql=True)
 
         assert "pg_get_triggerdef" in output.getvalue()
+
+
+class TestStoredLongSlugs:
+    """SQLite stored collection slugs longer than their column; PostgreSQL never did.
+
+    A path lookup now slugs a folder name to its bounded form, so the upgrade
+    rewrites each over-long slug, and every path below it, to that form. The
+    next scan of a remote library then finds the folder instead of creating
+    a duplicate beside it.
+    """
+
+    NAME = "Dragon Hunters of the Shattered Isles Complete Release " * 3
+
+    @pytest.fixture
+    def legacy(self, tmp_path: Path) -> Iterator[Engine]:
+        from app.modules.storage.storage import slugify
+
+        url = f"sqlite:///{tmp_path / 'legacy-slugs.sqlite'}"
+        command.upgrade(_alembic_config(url), PREVIOUS)
+        engine = create_engine(normalize_database_url(url))
+        slug = slugify(self.NAME)
+        with engine.begin() as connection:
+            # Raw driver SQL: this is the state only SQLite could hold.
+            connection.exec_driver_sql(
+                "INSERT INTO collections (id, name, slug, path, created_at) "
+                "VALUES (1, ?, ?, ?, '2026-01-01'), (2, 'Kid', 'kid', ?, '2026-01-01')",
+                (self.NAME, slug, slug, f"{slug}/kid"),
+            )
+            connection.exec_driver_sql(
+                "UPDATE collections SET parent_id = 1 WHERE id = 2"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO collections (id, name, slug, path, created_at) "
+                "VALUES (3, 'Short', 'short', 'short', '2026-01-01')"
+            )
+        try:
+            yield engine
+        finally:
+            engine.dispose()
+
+    def test_lookups_find_the_upgraded_folder(self, legacy: Engine) -> None:
+        from app.modules.library.taxonomy import collection_path_for
+
+        command.upgrade(_alembic_config(str(legacy.url)), REVISION)
+
+        with legacy.connect() as connection:
+            path = connection.execute(
+                text("SELECT path FROM collections WHERE id = 2")
+            ).scalar_one()
+        assert path == collection_path_for(f"{self.NAME}/Kid")
+
+    def test_leaves_folders_with_fitting_slugs_alone(self, legacy: Engine) -> None:
+        command.upgrade(_alembic_config(str(legacy.url)), REVISION)
+
+        with legacy.connect() as connection:
+            row = connection.execute(
+                text("SELECT slug, path FROM collections WHERE id = 3")
+            ).one()
+        assert tuple(row) == ("short", "short")

@@ -29,6 +29,7 @@ Create Date: 2026-12-06 07:10:38.084311
 
 """
 
+import hashlib
 from contextlib import contextmanager
 from typing import Sequence, Union
 
@@ -132,9 +133,74 @@ def _preserve_triggers():
 
 
 def upgrade() -> None:
-    """Widen the columns."""
+    """Widen the columns, then fit stored collection slugs to their column."""
     with _preserve_triggers():
         _upgrade()
+    _bound_collection_slugs()
+
+
+# Pinned copy of printstash_core.files.bounded_slug as of this revision.
+_SLUG_LIMIT = 128
+_DIGEST = 8
+
+
+def _bounded(slug: str) -> str:
+    if len(slug) <= _SLUG_LIMIT:
+        return slug
+    digest = hashlib.sha256(slug.encode("ascii")).hexdigest()[:_DIGEST]
+    return f"{slug[: _SLUG_LIMIT - _DIGEST - 1].rstrip('-')}-{digest}"
+
+
+def _bound_collection_slugs() -> None:
+    """Give stored over-long slugs the bounded form lookups now compute.
+
+    SQLite stored slugs longer than ``collections.slug``; PostgreSQL could
+    not. A path lookup now slugs a folder name to the bounded form, so an
+    old row would no longer be found and the next scan of a remote library
+    would create a duplicate beside it. Each such slug, and every path below
+    it, is rewritten once. Offline rendering has no rows to read, and a
+    PostgreSQL vault cannot hold such a row.
+    """
+    if op.get_context().as_sql:
+        return
+    bind = op.get_bind()
+    rows = bind.execute(
+        sa.text("SELECT id, parent_id, slug, path FROM collections")
+    ).all()
+    if not any(len(slug) > _SLUG_LIMIT for _id, _parent, slug, _path in rows):
+        return
+    by_id = {row_id: (parent, slug, path) for row_id, parent, slug, path in rows}
+    affected: dict[int, bool] = {}
+    resolved: dict[int, str] = {}
+
+    def is_affected(row_id: int) -> bool:
+        # A row whose own slug, or an ancestor's, is cut; the rest keep
+        # whatever path they have.
+        if row_id not in affected:
+            parent, slug, _path = by_id[row_id]
+            affected[row_id] = len(slug) > _SLUG_LIMIT or (
+                parent in by_id and is_affected(parent)
+            )
+        return affected[row_id]
+
+    def new_path(row_id: int) -> str:
+        if row_id not in resolved:
+            parent, slug, path = by_id[row_id]
+            if not is_affected(row_id):
+                resolved[row_id] = path
+            else:
+                prefix = f"{new_path(parent)}/" if parent in by_id else ""
+                resolved[row_id] = prefix + _bounded(slug)
+        return resolved[row_id]
+
+    for row_id, (_parent, slug, _path) in by_id.items():
+        if is_affected(row_id):
+            bind.execute(
+                sa.text(
+                    "UPDATE collections SET slug = :slug, path = :path WHERE id = :id"
+                ),
+                {"slug": _bounded(slug), "path": new_path(row_id), "id": row_id},
+            )
 
 
 def downgrade() -> None:

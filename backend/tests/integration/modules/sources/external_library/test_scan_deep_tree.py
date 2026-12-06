@@ -354,3 +354,35 @@ class TestFolderResolution:
 
         db_session.expire_all()
         assert db_session.exec(select(Collection)).one().deleted_at is None
+
+
+class TestIndexedRow:
+    """A newly indexed NAS file is written whole in one commit."""
+
+    def test_records_the_path_relative_to_the_library_root(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        use_local_storage(tmp_path)
+        enable_feature(db_session)
+        nas = tmp_path / "nas"
+        drop_gcode(nas / "Pack" / "Hero", "body.gcode", marker="ir")
+        library = build_external_library(db_session, nas, name="nas")
+
+        external_library.scan_library(library.id)
+
+        (row,) = external_files(db_session)
+        assert row.source_key == "Pack/Hero/body.gcode"
+
+    def test_records_when_the_bytes_were_read(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        use_local_storage(tmp_path)
+        enable_feature(db_session)
+        nas = tmp_path / "nas"
+        drop_gcode(nas, "body.gcode", marker="iv")
+        library = build_external_library(db_session, nas, name="nas")
+
+        external_library.scan_library(library.id)
+
+        (row,) = external_files(db_session)
+        assert row.source_verified_at is not None
