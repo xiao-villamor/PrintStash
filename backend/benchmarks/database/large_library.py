@@ -93,11 +93,14 @@ def generate(root: Path, files: int, stl_share: float) -> dict[str, int]:
     folders = set()
     index = 0
     while written < files:
-        pack = PACKS[index % len(PACKS)].format(
-            year=2020 + index % 5,
-            month=index % 12 + 1,
-            month_name=MONTHS[index % 12],
-            wave=index,
+        pack = (
+            PACKS[index % len(PACKS)].format(
+                year=2020 + index % 5,
+                month=index % 12 + 1,
+                month_name=MONTHS[index % 12],
+                wave=index,
+            )
+            + f" - Pack {index:03d}"
         )
         for release in range(4):
             for miniature in range(5):
@@ -122,7 +125,10 @@ def generate(root: Path, files: int, stl_share: float) -> dict[str, int]:
                         (leaf / f"{stem}.gcode").write_bytes(_gcode(marker))
                     written += 1
         index += 1
-    return {"files": written, "leaf_folders": len(folders)}
+    on_disk = sum(1 for path in root.rglob("*") if path.is_file())
+    if on_disk != files:
+        raise SystemExit(f"wrote {files} files but {on_disk} are on disk")
+    return {"files": on_disk, "leaf_folders": len(folders)}
 
 
 def _environment(db_url: str, data_root: Path) -> dict[str, str]:
