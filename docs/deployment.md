@@ -318,8 +318,9 @@ Also good to know:
 
 To index an existing library folder, add a mount such as
 `/path/to/library:/library:ro` to the service's existing volume list, then add
-`/library` as a Library source in the app. Remove `:ro` only if you want the app
-to write into that folder.
+`/library` as a Library source in the app. A new source is read-only and writes
+nothing into the folder, so `:ro` is enough. Remove `:ro` only for a source whose
+write-back you switch on, so new revisions are created inside that folder.
 
 ## Upload limits
 

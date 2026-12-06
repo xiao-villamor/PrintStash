@@ -96,8 +96,15 @@ for published builds. Anything marked beta here remains beta.
   AsyncSSH to preserve pinned-host-key and exclusive-create guarantees.
   Automated contracts run against SeaweedFS, Nextcloud and OpenSSH, but
   that is protocol evidence rather than certification of every Unraid,
-  Synology, TrueNAS, OpenMediaVault, QNAP, CasaOS or Proxmox release. Remote
-  sources are read-only; only mounted sources may use create-only write-back.
+  Synology, TrueNAS, OpenMediaVault, QNAP, CasaOS or Proxmox release. Every
+  source is read-only by default and new files of its Models go to the vault;
+  only a mounted source can switch on create-only write-back, which writes a root
+  marker into its folder.
+- A scan that finds every indexed file missing, or more than
+  `min(25, max(5, indexed ÷ 100))`, removes nothing until an administrator
+  approves that exact number. Moves are recognised only when the same bytes
+  (size and SHA-256) appear at a new path in the same scan; a file edited and
+  moved at once is removed and indexed again.
 - Remote backup profiles can replicate every locally committed archive to S3,
   WebDAV, SFTP or Google Drive. Restore revalidates the durable provider identity
   and archive hash. Google Drive is beta and cannot prove an immutable delete,
