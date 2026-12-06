@@ -87,7 +87,10 @@ def _placeholder(column) -> object:
         return datetime(2026, 1, 1)
     if isinstance(column.type, (Float, Numeric)):
         return 0.0
-    return column.name
+    # Within the column's length, as PostgreSQL requires: "file_type" does not
+    # fit the VARCHAR(8) this revision had.
+    length = getattr(column.type, "length", None)
+    return column.name[:length] if length else column.name
 
 
 @pytest.fixture

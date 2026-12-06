@@ -93,7 +93,7 @@ class ExternalLibrary(SQLModel, table=True):
     # ``scan_requested_path`` narrows the request to one folder; two requests
     # for different folders widen it to a full scan.
     scan_requested_at: Optional[NaiveDatetime] = Field(default=None, index=True)
-    scan_requested_path: Optional[str] = Field(default=None, max_length=2048)
+    scan_requested_path: Optional[str] = Field(default=None, max_length=4096)
 
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
@@ -113,7 +113,7 @@ class ExternalLibraryTombstone(SQLModel, table=True):
     library_id: int = Field(
         foreign_key="external_libraries.id", index=True, ondelete="CASCADE"
     )
-    source_key: str = Field(max_length=2048)
+    source_key: str = Field(max_length=4096)
     sha256: Optional[str] = Field(default=None, max_length=64)
     reason: str = Field(default="removed", max_length=32)
     created_at: NaiveDatetime = Field(default_factory=utcnow, index=True)

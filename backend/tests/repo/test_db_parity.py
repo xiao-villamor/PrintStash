@@ -90,3 +90,93 @@ class TestTestDatabase:
         with pytest.raises(IntegrityError):
             db_session.commit()
         db_session.rollback()
+
+
+class TestColumnLengths:
+    """SQLite stores any string in a VARCHAR(n); PostgreSQL refuses (#633).
+
+    `tests/_column_lengths.py` makes every SQLite engine in the run refuse the
+    write PostgreSQL would, whichever way the statement was built.
+    """
+
+    @staticmethod
+    def _insert_core(session: Session, name: str) -> None:
+        from sqlalchemy import insert
+
+        from app.db.models import Collection
+
+        session.execute(insert(Collection).values(name=name, slug="s", path="p"))
+
+    @staticmethod
+    def _insert_orm(session: Session, name: str) -> None:
+        from app.db.models import Collection
+
+        session.add(Collection(name=name, slug="s", path="p"))
+        session.flush()
+
+    @staticmethod
+    def _insert_many(session: Session, name: str) -> None:
+        from sqlalchemy import insert
+
+        from app.db.models import Collection
+
+        session.execute(
+            insert(Collection),
+            [
+                {"name": "ok", "slug": "a", "path": "a"},
+                {"name": name, "slug": "b", "path": "b"},
+            ],
+        )
+
+    @staticmethod
+    def _update(session: Session, name: str) -> None:
+        from sqlalchemy import update
+
+        from app.db.models import Collection
+
+        session.add(Collection(name="ok", slug="u", path="u"))
+        session.flush()
+        session.execute(
+            update(Collection).where(Collection.path == "u").values(name=name)
+        )
+
+    @pytest.mark.parametrize(
+        "write",
+        ["_insert_core", "_insert_orm", "_insert_many", "_update"],
+        ids=["core-insert", "orm-flush", "executemany", "update"],
+    )
+    def test_refuses_a_value_longer_than_its_column(
+        self, db_session: Session, write: str
+    ) -> None:
+        from tests._column_lengths import ColumnLengthExceeded
+
+        with pytest.raises(ColumnLengthExceeded, match="collections.name"):
+            getattr(self, write)(db_session, "x" * 256)
+
+    def test_accepts_a_value_at_the_column_length(self, db_session: Session) -> None:
+        from app.db.models import Collection
+
+        db_session.add(Collection(name="x" * 255, slug="s", path="p"))
+        db_session.flush()
+
+    def test_accepts_excess_that_is_only_trailing_spaces(
+        self, db_session: Session
+    ) -> None:
+        # PostgreSQL truncates trailing spaces instead of raising.
+        from app.db.models import Collection
+
+        db_session.add(Collection(name="x" * 255 + "   ", slug="s", path="p"))
+        db_session.flush()
+
+    def test_lets_a_where_clause_compare_a_longer_literal(
+        self, db_session: Session
+    ) -> None:
+        from sqlmodel import select
+
+        from app.db.models import Collection
+
+        found = db_session.exec(
+            select(Collection).where(Collection.path == "y" * 5000)
+        ).all()
+
+        assert found == []

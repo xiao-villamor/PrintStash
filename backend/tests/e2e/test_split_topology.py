@@ -11,7 +11,9 @@ process here is a real child on real DBOS:
   it, because workers publish over NOTIFY and the API delivers locally;
 - the reconciler tick every worker schedules runs once per occurrence across
   the deployment, not once per process;
-- a worker stops cleanly on SIGTERM and takes itself off the executor list.
+- a worker stops cleanly on SIGTERM and takes itself off the executor list;
+- workers started before the API's first-run setup wait for it, then run the
+  work against the storage and identity setup created (#633).
 """
 
 from __future__ import annotations
@@ -128,6 +130,32 @@ def converged(split_vault: dict[str, str], start_worker) -> dict:
             api.kill()
             api.wait(timeout=30)
     return {**outcome, **accepted, "workers": workers, "env": split_vault}
+
+
+@pytest.fixture
+def converged_before_setup(split_vault: dict[str, str], start_worker) -> dict:
+    """Compose starts workers beside a fresh API, before anyone sets it up."""
+    workers = [start_worker(), start_worker()]
+    api = _start_api(split_vault)
+    try:
+        accepted = _line(api)
+        outcome = _line(api)
+        api.wait(timeout=_TIMEOUT_S)
+    finally:
+        if api.poll() is None:
+            api.kill()
+            api.wait(timeout=30)
+    return {**outcome, **accepted, "workers": workers, "env": split_vault}
+
+
+class TestWorkersStartedBeforeSetup:
+    def test_run_what_the_api_accepted_after_setup(
+        self, converged_before_setup: dict
+    ) -> None:
+        assert converged_before_setup["states"] == {
+            "metadata": "ready",
+            "thumbnail": "ready",
+        }
 
 
 class TestSplitTopology:

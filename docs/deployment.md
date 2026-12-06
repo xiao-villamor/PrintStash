@@ -607,6 +607,9 @@ embedding while indexing and for a download wherever its Job runs. A worker
 refuses to start on SQLite or without `VAULT_SHARED_STORAGE=true`, saying why.
 Keep exactly one API container per vault.
 
+A worker waits until the API has finished first-run setup before it binds the
+vault, so workers can be started together with a fresh API.
+
 The engine keeps its own state beside the vault database (SQLite) or in the
 `dbos` schema (PostgreSQL). It is disposable, not part of a backup, and rebuilt
 after a restore. Tuning settings are listed in
