@@ -388,7 +388,7 @@ class _RecordingReader:
 class TestGrantedScope:
     """A non-administrator's visible rows reach DuckDB as registered columns."""
 
-    def test_matches_missing_printers_and_collections_exactly(
+    def test_matches_nullable_scope_columns_exactly(
         self, db_session, make_model, make_file, make_printer, make_print_job, tmp_path
     ):
         model = make_model()
