@@ -23,6 +23,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 - Fix browser-extension uploads returning a server error on filesystems that use unsigned 64-bit inode numbers.
 - Keep MakerWorld packages selectable when a print profile name contains a greater-than sign.
+- Fix the thermal deviation calendar series in the analytics API, which returned a server error.
 - **Scan large NAS libraries on PostgreSQL.** Folder names up to 255 characters, deep folder trees, long file paths and long slicer header values no longer fail with `value too long for type character varying`. A file that does fail no longer stops the rest of the scan. Very long folder names get a shortened, unique collection slug.
 - Workers started together with a fresh API wait for first-run setup instead of running Jobs with the settings they found before it, which made library scans fail with `root_marker_mismatch` until the workers restarted.
 - Workers deriving G-code at the same time no longer fail when they detect the same printer or filament profile.
@@ -31,6 +32,8 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 ### Performance
 
 - Speed up long printer telemetry ranges and fleet state history by reusing derived state intervals and complete measurement rollups.
+- Statistics time series for users with shared collections answer in about a quarter of a second at 100,000 prints and 25,000 collections, instead of more than a minute.
+- Daily, weekly and monthly Statistics series in a local time zone are about twice as fast, because only bucket boundaries are converted to local time.
 - Reduce the work needed to generate CPU thumbnails by reusing WebP setup across workers and finding duplicate triangles faster.
 - Let large binary STL covers rendered by streaming share the worker memory budget with other thumbnails.
 - Reduce temporary geometry copies when computing normals for CPU thumbnails.

@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlmodel import Session, col
 
-from app.db.models import AnalyticsFactKind, File, Model, User
+from app.db.models import AnalyticsFactKind, CollectionRole, File, Model, User
 from app.modules.analytics.metric_catalog import (
     METRICS,
     CalendarGrain,
@@ -28,6 +28,7 @@ from app.modules.analytics.metric_catalog import (
 from app.modules.analytics.print_facts import live_terminal_prints
 from app.modules.analytics.statistics_facts import STATISTICS_TABLES
 from app.modules.identity.printer_rbac import accessible_printer_ids
+from app.modules.identity.rbac import accessible_collection_ids_stmt
 from app.modules.library.model_views.access import accessible_live_model_ids_stmt
 
 
@@ -168,7 +169,22 @@ class VisiblePrinters:
     ids: tuple[int, ...]
 
 
-type MetricScope = AllFacts | VisiblePrints | VisibleArtifacts | VisiblePrinters
+@dataclass(frozen=True)
+class SettledCollections:
+    """Current grants over a projection with no pending source changes.
+
+    A settled projection already tombstones trashed rows and records each
+    Model's current collection, so the caller's live collections, and its
+    printers where the metric needs them, select exactly the visible facts.
+    """
+
+    collection_ids: tuple[int, ...]
+    printer_ids: tuple[int, ...] | None
+
+
+type MetricScope = (
+    AllFacts | VisiblePrints | VisibleArtifacts | VisiblePrinters | SettledCollections
+)
 
 
 class MetricReader(Protocol):
@@ -197,6 +213,7 @@ def _scope(
     user: User,
     definition: MetricDefinition,
     filters: MetricFilters,
+    settled: bool,
 ) -> MetricScope:
     if definition.permission is MetricPermission.PRINTER_VIEW:
         ids = accessible_printer_ids(session, user)
@@ -207,6 +224,20 @@ def _scope(
         return AllFacts()
     if definition.permission is MetricPermission.SUPERUSER:
         raise PermissionError("This metric requires a superuser")
+    if settled:
+        printers = (
+            tuple(sorted(accessible_printer_ids(session, user)))
+            if definition.permission is MetricPermission.COLLECTION_AND_PRINTER_VIEW
+            else None
+        )
+        return SettledCollections(
+            tuple(
+                session.exec(
+                    accessible_collection_ids_stmt(session, user, CollectionRole.VIEW)
+                ).all()
+            ),
+            printers,
+        )
 
     # Use current Collection membership. An old generation can still contain
     # a Model's previous collection or a job/Artifact that was just trashed.
@@ -265,8 +296,13 @@ def read_metric(
     filters: MetricFilters = MetricFilters(),
     *,
     calendar: Calendar | None = None,
+    settled: bool = False,
 ) -> list[MetricRow]:
-    """Validate one catalog request and resolve current permissions before reading."""
+    """Validate one catalog request and resolve current permissions before reading.
+
+    Pass *settled* only when the projection had no pending source changes; the
+    caller must read again unsettled if that stops being true during the read.
+    """
     definition = METRICS[kind]
     if calendar is not None and not supports_calendar(kind):
         raise ValueError("This metric has no calendar series")
@@ -287,7 +323,7 @@ def read_metric(
             and kind_filter not in definition.filters
         ):
             raise ValueError(f"This metric does not support {kind_filter.value}")
-    scope = _scope(session, user, definition, filters)
+    scope = _scope(session, user, definition, filters, settled)
     rows = reader.read(MetricRequest(kind, filters, calendar), scope)
     keys = set(definition.keys)
     if calendar is not None:

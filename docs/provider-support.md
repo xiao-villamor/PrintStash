@@ -57,6 +57,21 @@ format, material compatibility, routing holds and printer permissions apply.
 For an eligible completed Vault print, **Queue again** in Jobs preselects the
 same Revision, plate and printer for review before submission.
 
+### Recorded telemetry
+
+When analytics is enabled, PrintStash records a sample every five seconds for
+each printer whose integration reports live status: Moonraker, Bambu LAN,
+PrusaLink, OctoPrint and the Elegoo integrations. A sample keeps the printer
+state, the active print, nozzle, bed and chamber temperatures with their
+targets, progress, fan output and speed factor, as far as that integration
+reports them. A value the printer does not report is stored empty and charts
+show it as no data. Chamber readings exist only on printers with a chamber
+sensor. A failed or timed-out status query is recorded as offline with no
+readings. The samples feed the **Telemetry** tab, per-print thermal summaries
+and utilization. They follow the
+[telemetry retention](deployment.md#api-settings-reference) setting and are
+included in backups. See [Statistics](statistics.md#printer-telemetry-history).
+
 In **Files**, browse the printer’s folders or search by filename, path or
 matched Model name. Select a file to inspect its details and available actions.
 Use **Upload from library** to transfer a saved Revision to this printer. For a
