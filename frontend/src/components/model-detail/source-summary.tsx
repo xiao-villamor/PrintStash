@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { safeHttpUrl } from "./source-url";
 import { sourceProviderName } from "./presentation";
 import { useUiLocale } from "@/lib/i18n";
-import type { InboxManifest, ModelProvenanceRead } from "@/types";
+import type { InboxManifest } from "@/types";
 
 export function CaptureSourceSummary({ manifest }: { manifest: InboxManifest }) {
   useUiLocale();
@@ -36,32 +36,6 @@ export function CaptureSourceSummary({ manifest }: { manifest: InboxManifest }) 
         {license?.origin === "inferred" && ` · ${uiText("Inferred")}`}
       </dd>
     </dl>
-  );
-}
-
-export function SourceLicenseFacts({
-  fields,
-}: {
-  fields: ModelProvenanceRead["sources"][number]["fields"];
-}) {
-  useUiLocale();
-  const license =
-    fields.find((field) => field.field_name === "license_text") ??
-    fields.find((field) => field.field_name === "license_code");
-  return (
-    <>
-      <dt className="text-sm text-muted-foreground">{uiText("Captured license")}</dt>
-      <dd className="whitespace-pre-wrap wrap-anywhere font-medium">
-        {license?.captured_value ?? uiText("Not captured")}
-        {license?.captured_origin === "inferred" && ` · ${uiText("Inferred")}`}
-      </dd>
-      {license?.user_override_set && (
-        <>
-          <dt className="text-sm text-muted-foreground">{uiText("Your correction")}</dt>
-          <dd className="whitespace-pre-wrap wrap-anywhere font-medium">{license.user_value}</dd>
-        </>
-      )}
-    </>
   );
 }
 

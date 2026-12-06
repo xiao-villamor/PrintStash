@@ -1,13 +1,6 @@
 import type { EditingBase } from "@/types/editing";
 import { editHeaders, requireEditingReceipt } from "./editing";
-import {
-  type GetJsonOptions,
-  getJson,
-  requestApi,
-  jsonHeaders,
-  expectOk,
-  sendJson,
-} from "@/lib/api/request";
+import { type GetJsonOptions, getJson, requestApi, jsonHeaders, expectOk } from "@/lib/api/request";
 import {
   ExternalLibrary,
   ExternalLibraryCreate,
@@ -99,10 +92,6 @@ export function approveExternalLibraryRemovals(
     body: JSON.stringify({ expected }),
     signal: options.signal,
   });
-}
-
-export function scanExternalLibraryPath(id: number, path: string): Promise<JobAccepted> {
-  return sendJson<JobAccepted>(`/api/v1/libraries/${id}/scan-path`, "POST", { path });
 }
 
 export function discoverLibraryLocations(options?: GetJsonOptions): Promise<string[]> {

@@ -26,7 +26,6 @@
     "test:e2e:live": "PRINTSTASH_LIVE_PROVIDER_E2E=1 wdio run wdio.conf.ts"
   },
   "devDependencies": {
-    "@types/ws": "^8.18.1",
     "@wdio/cli": "^9.24.0",
     "@wdio/local-runner": "^9.24.0",
     "@wdio/mocha-framework": "^9.24.0",
@@ -37,7 +36,6 @@
     "oxlint": "1.79.0",
     "typescript": "^7.0.2",
     "vitest": "^4.1.11",
-    "ws": "^8.21.3",
     "wxt": "^0.21.4"
   }
 }

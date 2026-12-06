@@ -59,15 +59,6 @@ export function searchStatusOptions(userId: number | undefined, enabled = true) 
     refetchInterval: (query) => (query.state.status === "error" ? false : 15000),
   });
 }
-export function searchSuggestionsOptions(userId: number | undefined, q: string, enabled: boolean) {
-  return queryOptions({
-    queryKey: ["search-suggestions", userId, q],
-    queryFn: ({ signal }) => searchLibrary({ q, mode: "lexical", instant: true, limit: 5 }, signal),
-    enabled: userId !== undefined && enabled,
-    gcTime: 0,
-    retry: false,
-  });
-}
 export function searchSettingsOptions() {
   return queryOptions({
     queryKey: searchKeys.settings,
