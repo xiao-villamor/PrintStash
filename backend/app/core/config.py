@@ -571,6 +571,13 @@ class Settings(BaseSettings):
             return value
         return default_native_jobs(info.data["mesh_memory_budget_fraction"])
 
+    @field_validator("db_pool_size", mode="before")
+    @classmethod
+    def derived_pool_size_when_empty(cls, value: object) -> object:
+        # ``VAULT_DB_POOL_SIZE=``, as an unset Compose variable renders, means
+        # "size the pool from the lanes", the documented default.
+        return None if value == "" else value
+
     @field_validator(*DATA_ROOT_LAYOUT, "db_url", mode="before")
     @classmethod
     def default_under_data_root(cls, value: object, info: ValidationInfo) -> object:

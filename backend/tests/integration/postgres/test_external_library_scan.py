@@ -34,13 +34,11 @@ from tests._env import use_local_storage
 from tests.containers import fresh_postgres_database
 from tests.factories import build_external_library
 from tests.integration.modules.sources.external_library._helpers import (
-    enable_feature,
-    external_files,
-)
-from tests.integration.modules.sources.external_library.test_scan_deep_tree import (
     LONG_FOLDERS,
     LONG_STEM,
-    _deep_tree,
+    deep_tree,
+    enable_feature,
+    external_files,
 )
 
 
@@ -67,7 +65,7 @@ class TestDeepTreeScanOnPostgres:
         use_local_storage(tmp_path)
         enable_feature(pg)
         nas = tmp_path / "nas"
-        _deep_tree(nas)
+        deep_tree(nas)
         library = build_external_library(
             pg, nas, name="loot", collection_mode=ExternalLibraryCollectionMode.MIRROR
         )
@@ -75,7 +73,9 @@ class TestDeepTreeScanOnPostgres:
         external_library.scan_library(library.id)
 
         pg.expire_all()
-        names = {row.name for row in pg.exec(select(Collection).where(live(Collection)))}
+        names = {
+            row.name for row in pg.exec(select(Collection).where(live(Collection)))
+        }
         assert names == set(LONG_FOLDERS)
 
     def test_files_models_under_their_own_folder(
@@ -84,7 +84,7 @@ class TestDeepTreeScanOnPostgres:
         use_local_storage(tmp_path)
         enable_feature(pg)
         nas = tmp_path / "nas"
-        _deep_tree(nas)
+        deep_tree(nas)
         library = build_external_library(
             pg, nas, name="loot", collection_mode=ExternalLibraryCollectionMode.MIRROR
         )
@@ -94,9 +94,7 @@ class TestDeepTreeScanOnPostgres:
         pg.expire_all()
         homes = {
             model.name: pg.get(Collection, model.collection_id).name
-            for model in (
-                pg.get(Model, row.model_id) for row in external_files(pg)
-            )
+            for model in (pg.get(Model, row.model_id) for row in external_files(pg))
         }
         assert homes == {
             LONG_STEM: LONG_FOLDERS[-1],
@@ -108,7 +106,7 @@ class TestDeepTreeScanOnPostgres:
         use_local_storage(tmp_path)
         enable_feature(pg)
         nas = tmp_path / "nas"
-        _deep_tree(nas)
+        deep_tree(nas)
         library = build_external_library(
             pg, nas, name="loot", collection_mode=ExternalLibraryCollectionMode.MIRROR
         )

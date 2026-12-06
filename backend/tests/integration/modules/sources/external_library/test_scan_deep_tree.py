@@ -32,38 +32,18 @@ from app.modules.sources import external_library
 from tests._env import use_local_storage
 from tests.factories import build_external_library
 from tests.integration.modules.sources.external_library._helpers import (
+    LONG_FOLDERS,
+    LONG_STEM,
+    deep_tree,
     drop_gcode,
     enable_feature,
     external_files,
 )
 
-LONG_FOLDERS = (
-    "Loot Studios - 2023 - 03 March - Dragon Hunters of the Shattered Isles "
-    "(Complete Release, Supported and Unsupported, Bases Included) [Remastered]",
-    "Heroes and Champions of the Drowned Kingdom - Wave Two - Sculpted at "
-    "32mm and 75mm Heroic Scale with Optional Weapon Swaps and Magnetised Arms",
-    "Seraphine the Tidecaller on Coral Throne - Hero Bust Variant with "
-    "Alternate Head, Two Hand Options, Separated Cloak and Detailed Base Insert",
-    "Presupported for Resin Printers - Lychee and Chitubox Profiles - Tested "
-    "on Saturn 3 Ultra, Mars 4 and Photon Mono M7 Pro at 0.05mm Layers v1.2",
-    "Final Export - Cloak Fragments, Weapon Hilts, Coral Throne Pieces and "
-    "Decorative Shell Ornaments Split for Printing Without Support Collisions",
-)
-# The longest stem a 255-byte file name leaves room for beside ".gcode".
-LONG_STEM = "Seraphine Tidecaller Cloak " + "Fragment " * 23 + "Left Upper"
-
-
-def _deep_tree(nas: Path) -> Path:
-    leaf = nas.joinpath(*LONG_FOLDERS)
-    drop_gcode(leaf, f"{LONG_STEM}.gcode", marker="deep-a")
-    drop_gcode(leaf, "cloak.gcode", marker="deep-b")
-    drop_gcode(nas / LONG_FOLDERS[0], "cover.gcode", marker="deep-c")
-    return leaf
-
 
 class TestDeepTreeScan:
     def test_the_tree_exceeds_the_old_column_limits(self, tmp_path: Path) -> None:
-        leaf = _deep_tree(tmp_path / "nas")
+        leaf = deep_tree(tmp_path / "nas")
 
         assert max(len(name) for name in LONG_FOLDERS) > 128
         assert sum(len(name) + 1 for name in LONG_FOLDERS) > 512
@@ -76,7 +56,7 @@ class TestDeepTreeScan:
         use_local_storage(tmp_path)
         enable_feature(db_session)
         nas = tmp_path / "nas"
-        _deep_tree(nas)
+        deep_tree(nas)
         library = build_external_library(
             db_session,
             nas,
@@ -93,13 +73,13 @@ class TestDeepTreeScan:
         }
         assert names == set(LONG_FOLDERS)
 
-    def test_indexes_every_file_of_the_deep_tree(
+    def test_indexes_every_file_of_thedeep_tree(
         self, tmp_path: Path, db_session: Session
     ) -> None:
         use_local_storage(tmp_path)
         enable_feature(db_session)
         nas = tmp_path / "nas"
-        leaf = _deep_tree(nas)
+        leaf = deep_tree(nas)
         library = build_external_library(
             db_session,
             nas,
@@ -123,7 +103,7 @@ class TestDeepTreeScan:
         use_local_storage(tmp_path)
         enable_feature(db_session)
         nas = tmp_path / "nas"
-        _deep_tree(nas)
+        deep_tree(nas)
         library = build_external_library(
             db_session,
             nas,
@@ -151,7 +131,7 @@ class TestDeepTreeScan:
         use_local_storage(tmp_path)
         enable_feature(db_session)
         nas = tmp_path / "nas"
-        _deep_tree(nas)
+        deep_tree(nas)
         library = build_external_library(
             db_session,
             nas,
@@ -170,7 +150,7 @@ class TestDeepTreeScan:
         use_local_storage(tmp_path)
         enable_feature(db_session)
         nas = tmp_path / "nas"
-        _deep_tree(nas)
+        deep_tree(nas)
         library = build_external_library(
             db_session,
             nas,
@@ -202,9 +182,8 @@ class TestScanFailureBoundary:
 
         def index(session, library, source_path, size, mtime, **options):  # type: ignore[no-untyped-def]
             if source_path.name == "bad.gcode":
-                # Two rows on one unique path: the flush itself fails.
-                session.add(Collection(name="a", slug="dup", path="dup"))
-                session.add(Collection(name="b", slug="dup", path="dup"))
+                # A NOT NULL column emptied: the flush itself fails.
+                library.name = None
                 session.flush()
             return real_index(session, library, source_path, size, mtime, **options)
 
@@ -241,7 +220,7 @@ class TestScanFailureBoundary:
         db_session.refresh(library)
         assert library.last_scan_status == ExternalLibraryScanStatus.PARTIAL
 
-    def test_keeps_nothing_the_failed_file_wrote(
+    def test_discards_what_the_failed_file_wrote(
         self, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         use_local_storage(tmp_path)
@@ -253,11 +232,8 @@ class TestScanFailureBoundary:
 
         external_library.scan_library(library.id)
 
-        db_session.expire_all()
-        assert (
-            db_session.exec(select(Collection).where(Collection.path == "dup")).all()
-            == []
-        )
+        db_session.refresh(library)
+        assert library.name == "nas"
 
 
 class TestLongSlicerHeaders:

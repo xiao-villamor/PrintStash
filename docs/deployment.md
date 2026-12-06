@@ -416,6 +416,9 @@ within the user's role and collection permissions. See
 | `VAULT_MEDIA_WORKER_TIMEOUT_SECONDS` | `180` | Media worker timeout. |
 | `VAULT_SQLITE_SYNCHRONOUS` | `NORMAL` | SQLite durability mode. |
 | `VAULT_SQLITE_POOL_SIZE` | `24` | SQLite connections kept open. Each holds a parsed schema and page cache (a few MiB); one reopened under load costs a schema parse per use. |
+| `VAULT_DB_POOL_SIZE` | one per Job the process runs at once, plus 16 + `VAULT_API_COMMAND_CONCURRENCY` in a process that serves HTTP, plus 4 | PostgreSQL only: application connections each process keeps. See [PostgreSQL connections](#postgresql-connections). |
+| `VAULT_DB_MAX_OVERFLOW` | `8` | PostgreSQL only: further connections a process may open under a burst; each closes when returned. |
+| `VAULT_DB_POOL_TIMEOUT_SECONDS` | `30` | PostgreSQL only: how long a request or Job waits for a free connection before it fails. |
 | `VAULT_LOG_LEVEL` | `INFO` | API logging level. |
 | `VAULT_SLOW_REQUEST_MS` | `1000` | Log a warning for requests at or above this duration in milliseconds. Response `Server-Timing` reports total and SQL time plus SQL statement count; pair it with `X-Request-ID` when diagnosing latency. |
 | `VAULT_BACKUP_RETENTION_DAYS` | `30` | Local backup retention in days. |
@@ -606,6 +609,29 @@ staged, and local AI Search models (`/data/ai-models`) are there for workers
 embedding while indexing and for a download wherever its Job runs. A worker
 refuses to start on SQLite or without `VAULT_SHARED_STORAGE=true`, saying why.
 Keep exactly one API container per vault.
+
+A worker waits until the API has finished first-run setup before it binds the
+vault, so workers can be started together with a fresh API.
+
+### PostgreSQL connections
+
+Every process keeps two connection pools on PostgreSQL: one for application
+sessions and one for the job engine. Both are sized from the lanes the process
+runs, so a worker with the default lanes runs its 25 or more Jobs at once
+without waiting for a connection:
+
+| Pool | Default size per process |
+| --- | --- |
+| Application | One per concurrent Job (`VAULT_JOBS_*` lanes, render slots included), plus 16 + `VAULT_API_COMMAND_CONCURRENCY` when the process serves HTTP, plus 4, and up to `VAULT_DB_MAX_OVERFLOW` more under a burst |
+| Job engine (`dbos` schema) | One per concurrent Job, plus 4 |
+
+Connections open on demand, so an idle process holds far fewer. A busy
+deployment can approach the sum over every process, and that sum must stay
+under the server's `max_connections` (PostgreSQL defaults to 100). On a 4-CPU
+host an API that runs Jobs and two workers can reach over 200 at full load. Raise
+`max_connections` on a dedicated server, or lower `VAULT_DB_POOL_SIZE` and the
+`VAULT_JOBS_*` concurrency on each process. A request or Job that finds no free
+connection waits `VAULT_DB_POOL_TIMEOUT_SECONDS` and then fails.
 
 The engine keeps its own state beside the vault database (SQLite) or in the
 `dbos` schema (PostgreSQL). It is disposable, not part of a backup, and rebuilt

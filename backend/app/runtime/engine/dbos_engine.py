@@ -275,6 +275,10 @@ class DbosJobEngine(JobEngine):
         if self.schema is not None:
             config["dbos_system_schema"] = self.schema
             config["sys_db_pool_size"] = self.system_pool_size()
+            logger.info(
+                "job engine pool: up to %d system-database connections",
+                config["sys_db_pool_size"],
+            )
         else:
             config["db_engine_kwargs"] = {
                 "creator": _sqlite_system_connection(self.url),
