@@ -476,6 +476,75 @@ class TestEarlyDocumentThumbnail:
         ) == ([ThumbnailOutput, GeometryOutput], ThumbnailStrategy.EMBEDDED)
 
 
+class TestPublicationAfterRelease:
+    """The output that leaves a worker nothing more to do waits for its permit."""
+
+    @staticmethod
+    def _publications(tmp_path):
+        from app.runtime.native_runtime import current_permit
+        from tests.factories.geometry import tetrahedron
+
+        path = tmp_path / "part.stl"
+        path.write_bytes(tetrahedron().export(file_type="stl"))
+        seen: list[tuple[str, bool]] = []
+
+        def publish(output):
+            seen.append((type(output).__name__, current_permit() is not None))
+
+        return path, seen, publish
+
+    def test_a_cover_is_published_after_the_native_permit_is_released(
+        self, tmp_path, monkeypatch
+    ):
+        path, seen, publish = self._publications(tmp_path)
+
+        mesh_isolation.generate(
+            _request(path, include_fingerprint=False), on_output=publish
+        )
+
+        # Geometry lands while the worker still renders; the cover, its last
+        # output, only once the next worker could already be admitted.
+        assert seen == [("GeometryOutput", True), ("ThumbnailOutput", False)]
+
+    def test_outputs_before_fingerprint_analysis_are_published_on_arrival(
+        self, tmp_path, monkeypatch
+    ):
+        path, seen, publish = self._publications(tmp_path)
+
+        mesh_isolation.generate(_request(path), on_output=publish)
+
+        assert seen == [("GeometryOutput", True), ("ThumbnailOutput", True)]
+
+    def test_a_held_cover_is_still_published_when_the_worker_then_fails(
+        self, tmp_path, monkeypatch
+    ):
+        path, seen, publish = self._publications(tmp_path)
+        run = mesh_isolation._run_worker
+
+        def fails_after_its_outputs(*args, **kwargs):
+            run(*args, **kwargs)
+            raise mesh_isolation.MeshWorkerError(ThumbnailFailureReason.WORKER_FAILED)
+
+        monkeypatch.setattr(mesh_isolation, "_run_worker", fails_after_its_outputs)
+
+        with pytest.raises(mesh_isolation.MeshWorkerError):
+            mesh_isolation.generate(
+                _request(path, include_fingerprint=False), on_output=publish
+            )
+
+        assert seen == [("GeometryOutput", True), ("ThumbnailOutput", False)]
+
+    def test_a_supervision_tick_needs_the_output_watchdog(self):
+        # Only staged output starts the monitor a blocking tick relies on.
+        with pytest.raises(ValueError, match="supervision tick"):
+            mesh_isolation.supervise_result(
+                ["true"],
+                memory_budget=64 * 1024**2,
+                timeout_seconds=1.0,
+                on_tick=lambda: None,
+            )
+
+
 class TestWarmLaunch:
     @staticmethod
     def _launched(monkeypatch) -> list[type]:
