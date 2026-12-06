@@ -31,6 +31,7 @@ from app.modules.analytics.metric_reads import (
     MetricScope,
     MetricStoreUnavailable,
     Rate,
+    SettledCollections,
     VisibleArtifacts,
     VisiblePrinters,
     VisiblePrints,
@@ -311,7 +312,10 @@ def _ids(values) -> np.ndarray:
 
 
 def _bind_scope(
-    engine: "DuckDBPyConnection", scope: AllFacts | VisibleArtifacts | VisiblePrints
+    engine: "DuckDBPyConnection",
+    scope: AllFacts | VisibleArtifacts | VisiblePrints | SettledCollections,
+    *,
+    artifacts: bool,
 ) -> tuple[str, str]:
     """Register the caller's visible rows on this read's own cursor.
 
@@ -322,6 +326,24 @@ def _bind_scope(
     """
     if isinstance(scope, AllFacts):
         return "", "TRUE"
+    if isinstance(scope, SettledCollections):
+        engine.register("scope_collections", {"id": _ids(scope.collection_ids)})
+        model_scope = """
+            JOIN (SELECT id AS collection_id FROM scope_collections) scope
+                ON scope.collection_id = m.collection_id
+        """
+        if artifacts:
+            # Artifacts join the scoped models directly.
+            return model_scope, "TRUE"
+        # Print facts only left-join their Model, so restrict them explicitly.
+        visible = "p.model_id IN (SELECT id FROM models)"
+        if scope.printer_ids is None:
+            return model_scope, visible
+        engine.register("scope_printers", {"id": _ids(scope.printer_ids)})
+        return (
+            model_scope,
+            f"{visible} AND p.printer_id IN (SELECT id FROM scope_printers)",
+        )
     engine.register(
         "scope_models",
         {
@@ -609,7 +631,9 @@ def _read(
             if definition.source is MetricSource.ARTIFACT and key is MetricFilter.MODEL:
                 qualifier, column = "m", "id"
             predicates[key] = f"{qualifier}.{column} = ${key.value}"
-    model_join, fact_scope = _bind_scope(engine, scope)
+    model_join, fact_scope = _bind_scope(
+        engine, scope, artifacts=definition.source is MetricSource.ARTIFACT
+    )
     if (
         definition.source is MetricSource.THERMAL_SAMPLES
         and engine.execute(

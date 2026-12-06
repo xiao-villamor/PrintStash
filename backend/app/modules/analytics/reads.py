@@ -31,6 +31,7 @@ from app.modules.analytics.metric_reads import (
     MetricFilters,
     MetricProjectionObservation,
     MetricReport,
+    MetricRow,
     MetricStoreUnavailable,
     read_metric,
 )
@@ -141,22 +142,33 @@ def catalog_metric(
     # their full fact and dimension layouts, including the frozen rate fields.
     if needs_rebuild(session, config):
         return MonthlyAnalyticsUnavailable(reason=AnalyticsUnavailableReason.REBUILDING)
-    state = session.get_one(AnalyticsProjectionState, 1)
+    stamp = select(col(AnalyticsProjectionState.applied_generation)).where(
+        col(AnalyticsProjectionState.id) == 1
+    )
+    generation = session.exec(stamp).one()
+    pending = session.exec(pending_query().limit(1)).first() is not None
     observed = MetricProjectionObservation(
-        generation=state.applied_generation,
-        pending_fact_changes=session.exec(pending_query().limit(1)).first() is not None,
+        generation=generation, pending_fact_changes=pending
     )
     from app.modules.analytics.duckdb_metrics import DuckDBMetricReader
 
-    try:
-        rows = read_metric(
-            DuckDBMetricReader(config.path),
-            session,
-            user,
-            kind,
-            filters,
-            calendar=calendar,
+    reader = DuckDBMetricReader(config.path)
+
+    def read(settled: bool) -> list[MetricRow]:
+        return read_metric(
+            reader, session, user, kind, filters, calendar=calendar, settled=settled
         )
+
+    try:
+        # A settled projection lets current grants scope it by collection
+        # instead of shipping every visible print. If a change was pending,
+        # or lands or is applied during the read, scope print by print.
+        rows = read(settled=not pending)
+        if not pending and (
+            session.exec(pending_query().limit(1)).first() is not None
+            or session.exec(stamp).one() != generation
+        ):
+            rows = read(settled=False)
     except MetricStoreUnavailable:
         return MonthlyAnalyticsUnavailable(
             reason=AnalyticsUnavailableReason.ENGINE_UNAVAILABLE

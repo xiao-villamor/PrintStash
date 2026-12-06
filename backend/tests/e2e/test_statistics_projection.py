@@ -18,12 +18,15 @@ from app.db.models import (
 )
 from app.modules.analytics import duckdb_projection
 from app.modules.analytics.configuration import AnalyticsUnavailableReason
+from app.modules.analytics.duckdb_metrics import DuckDBMetricReader
 from app.modules.analytics.metric_catalog import MetricKind
 from app.modules.analytics.metric_reads import (
     Measurement,
     MetricFilters,
     MetricReport,
     Rate,
+    SettledCollections,
+    VisiblePrints,
 )
 from app.modules.analytics.monthly_prints import monthly_printer_totals
 from app.modules.analytics.outbox import pending_query
@@ -476,6 +479,32 @@ class TestStatisticsProjection:
         e2e_db.delete(vault.grant)
         e2e_db.commit()
         assert observed_cost() == (Measurement(None, 0), False)
+
+    def test_catalog_rereads_print_by_print_when_a_change_lands_during_the_read(
+        self, report, e2e_db, work_engine, make_statistics_vault, monkeypatch
+    ):
+        vault = make_statistics_vault()
+        _project(work_engine)
+        scopes = []
+        original = DuckDBMetricReader.read
+
+        def read(reader, request, scope):
+            scopes.append(type(scope))
+            rows = original(reader, request, scope)
+            if len(scopes) == 1:
+                # Trash the Model after DuckDB answered from the settled projection.
+                vault.model.deleted_at = STATISTICS_NOW
+                e2e_db.commit()
+            return rows
+
+        monkeypatch.setattr(DuckDBMetricReader, "read", read)
+
+        result = catalog_metric(e2e_db, vault.viewer, MetricKind.PRINT_COST)
+
+        assert isinstance(result, MetricReport)
+        assert scopes == [SettledCollections, VisiblePrints]
+        [row] = result.rows
+        assert row.values["total_cost"] == Measurement(None, 0)
 
     @pytest.mark.parametrize("period", ("7d", "30d", "90d", "1y", "all"))
     def test_dashboard_response_matches_the_transactional_source(

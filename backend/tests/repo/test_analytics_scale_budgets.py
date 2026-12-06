@@ -3,13 +3,15 @@
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from statistics import quantiles
+from statistics import median, quantiles
 from time import perf_counter
 
 import pytest
 from pydantic import SecretStr
+from sqlmodel import col, select
 
 from app.core.config import _overlay
+from app.db.models import JobKind, Model
 from app.modules.analytics import duckdb_projection
 from app.modules.analytics.drilldown import duck_printer_job_page
 from app.modules.analytics.duckdb_metrics import DuckDBMetricReader
@@ -51,6 +53,10 @@ from app.modules.analytics.telemetry_series import (
     TemperatureSeries,
     read_temperature_series,
 )
+from app.modules.work import nudge
+from tests.factories import build_printer
+from tests.factories.library_scale import build_library_at_scale
+from tests.factories.print_history_scale import build_print_history_at_scale
 
 pytestmark = pytest.mark.scale
 
@@ -466,3 +472,73 @@ class TestDuckDBCatalogAtScale:
         elapsed = _p95(read)
         print(f"DuckDB catalog {kind} daily p95 ({_PRINTS} jobs): {elapsed:.3f}s")
         assert elapsed < _BUDGET
+
+
+# The Statistics time series tab draws these four series for any signed-in user.
+_STATISTICS_SERIES = (
+    MetricKind.PRINT_OUTCOMES,
+    MetricKind.SUCCESS_RATE,
+    MetricKind.PRINT_COST,
+    MetricKind.PRINT_FILAMENT_KG,
+)
+# Like the library reads, an HTTP budget carries the request and the
+# transactional permission scope on top of the DuckDB query.
+_SERIES_BUDGET = 0.5
+
+
+class TestStatisticsSeriesThroughTheApi:
+    """A reader sees 100,000 prints across a supported-size shared library."""
+
+    @pytest.fixture
+    def shared_history(
+        self, db_session, reader, work_engine, monkeypatch, tmp_path
+    ) -> dict[str, str]:
+        headers, root = reader
+        build_library_at_scale(
+            db_session, under=root, collections=25_000, models=_MODELS
+        )
+        model_ids = db_session.exec(
+            select(Model.id).where(col(Model.collection_id).is_not(None))
+        ).all()
+        printers = [build_printer(db_session) for _ in range(_PRINTERS)]
+        build_print_history_at_scale(
+            db_session,
+            model_ids=model_ids,
+            printer_ids=[printer.id for printer in printers],
+            prints=_PRINTS,
+            start=_START,
+            spacing=timedelta(seconds=315),
+        )
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+        return headers
+
+    def test_reads_each_daily_year_within_budget(self, client, shared_history):
+        params = {
+            "step": "day",
+            "tz": "Europe/Madrid",
+            "from": _START.isoformat(),
+            "to": _CATALOG_END.isoformat(),
+        }
+        medians = {}
+        for kind in _STATISTICS_SERIES:
+            path = f"/api/v1/analytics/metrics/{kind}/series"
+
+            def read(path=path):
+                response = client.get(path, params=params, headers=shared_history)
+                assert response.status_code == 200, response.text
+                assert len(response.json()["rows"]) >= 365
+
+            read()
+            samples = []
+            for _ in range(5):
+                before = perf_counter()
+                read()
+                samples.append(perf_counter() - before)
+            medians[kind] = median(samples)
+            print(f"Statistics {kind} daily series median: {medians[kind]:.3f}s")
+        assert max(medians.values()) < _SERIES_BUDGET, medians

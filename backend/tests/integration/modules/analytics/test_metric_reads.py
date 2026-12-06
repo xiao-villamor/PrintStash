@@ -11,6 +11,7 @@ from app.modules.analytics.metric_catalog import (
     METRICS,
     CalendarGrain,
     MetricKind,
+    MetricPermission,
     supports_calendar,
 )
 from app.modules.analytics.metric_reads import (
@@ -420,6 +421,62 @@ class TestGrantedScope:
 
         assert row.keys == {"collection_id": None}
         assert row.values["completed"] == Measurement(2, 2)
+
+
+_VIEWER_METRICS = [
+    kind
+    for kind, definition in METRICS.items()
+    if definition.permission
+    in (MetricPermission.COLLECTION_VIEW, MetricPermission.COLLECTION_AND_PRINTER_VIEW)
+]
+
+
+class TestSettledScope:
+    """With nothing pending, current grants select the same facts by collection."""
+
+    @pytest.mark.parametrize("kind", _VIEWER_METRICS, ids=str)
+    def test_matches_the_print_by_print_scope(
+        self,
+        db_session,
+        catalog_vault,
+        make_collection,
+        make_model,
+        make_file,
+        make_print_job,
+        metric_store,
+        kind,
+    ):
+        reader, _, viewer, _, printer, *_ = catalog_vault
+        hidden = make_file(make_model(collection=make_collection("Hidden")))
+        make_print_job(
+            hidden,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            finished_at=_MAR_29 + timedelta(hours=1),
+            cost=7,
+        )
+        metric_store.publish(db_session)
+        filters = MetricFilters(end_at=_AS_OF)
+
+        def read(settled):
+            return read_metric(
+                reader, db_session, viewer, kind, filters, settled=settled
+            )
+
+        assert read(settled=True) == read(settled=False)
+
+    def test_revoking_a_grant_hides_its_collection_at_once(
+        self, db_session, catalog_vault
+    ):
+        reader, _, viewer, grant, *_ = catalog_vault
+        db_session.delete(grant)
+        db_session.commit()
+
+        [row] = read_metric(
+            reader, db_session, viewer, MetricKind.PRINT_COST, settled=True
+        )
+
+        assert row.values["total_cost"] == Measurement(None, 0)
 
 
 class TestMetricReads:
