@@ -10,9 +10,10 @@ A library source can be:
 - a Google Drive folder (beta)
 
 The source remains authoritative. PrintStash stores catalog rows, metadata and
-thumbnails, but never deletes source bytes. S3, WebDAV, SFTP and Google Drive
-sources are read-only. A mounted source can optionally accept create-only
-write-back.
+thumbnails, but never deletes source bytes. Every source is read-only by
+default: adding and scanning one writes nothing into it, so a mounted folder can
+be bound `:ro`. A mounted source can optionally switch on create-only
+write-back; S3, WebDAV, SFTP and Google Drive sources are always read-only.
 
 This is separate from the **Storage provider** setting. A Storage provider holds
 bytes PrintStash owns. A Library source indexes bytes you own elsewhere. The
@@ -24,7 +25,7 @@ also stores PrintStash-owned backup archives under its reserved backup folder.
 
 | Method | Best fit | Discovery | Writes from PrintStash | Safety boundary |
 | --- | --- | --- | --- | --- |
-| Mounted folder | PrintStash runs on the NAS or a stable SMB/NFS mount is already available to Docker | Scheduled scan; local filesystems may also use events | Optional, create-only | Root identity marker and descriptor-pinned reads |
+| Mounted folder | PrintStash runs on the NAS or a stable SMB/NFS mount is already available to Docker | Scheduled scan; local filesystems may also use events | Off by default; optional create-only write-back | Descriptor-pinned reads; a root identity marker only with write-back |
 | S3 | Object storage and NAS services with an S3-compatible API | OpenDAL continuation-token pages | Disabled | Stable object metadata around each read |
 | WebDAV | Nextcloud or another standards-compliant WebDAV server | Bounded one-directory pages with a durable traversal cursor | Disabled | Read-only adapter and before/after object checks |
 | SFTP | NAS or server with SSH File Transfer Protocol | Bounded one-directory pages with a durable traversal cursor | Disabled | Required pinned host key and read-only adapter |
@@ -33,6 +34,55 @@ also stores PrintStash-owned backup archives under its reserved backup folder.
 Use a mounted folder when PrintStash and the files share a host or when the NAS
 mount is already monitored by the operator. Use a direct remote profile when a
 host mount is undesirable or unavailable.
+
+## Read-Only Sources And Write-Back
+
+A new mounted source is read-only. PrintStash only reads the folder: it creates
+no marker, cache or temporary file there, so the bind can be `:ro`. New G-code
+revisions and files added to a Model indexed from a read-only source, mounted or
+remote, are saved in the vault, and the revision dialog says so ("The vault,
+because "NAS" is read-only"). The upload dialog's **Store in** list offers only
+mounted sources whose write-back is on.
+
+Switch **Write-back** on for a mounted source in **Settings > Library sources**
+when new files should be created inside its folder. PrintStash asks you to
+confirm the exact path, then writes the root identity marker
+`.printstash-external-root.json` into it, so the mount must be writable at that
+moment and stay writable for later uploads. With write-back on:
+
+- new revisions and files of its Models are created inside the folder; existing
+  files are never overwritten
+- every scan, upload and watcher start checks the marker, so a different share
+  mounted at the same path is refused instead of indexed
+
+Switching write-back off makes the source read-only again. It leaves the marker
+in place and writes nothing. Changing a source's folder switches write-back off.
+
+Upgrading from an earlier release keeps behaviour: a mounted source that was
+already enrolled keeps write-back on, and one that was never enrolled becomes a
+read-only source that scans without enrollment.
+
+## Missing Files And Removal Approval
+
+All source kinds share one safety model for files that stop appearing:
+
+- A scan removes a catalog row only after a complete listing of the source, or
+  of the folder an event pointed at. A missing or unreadable root, a failed
+  listing, or a root replaced during the scan stops the scan without removals.
+- A file that disappears from one path and appears at another with the same size
+  and SHA-256 in the same scan is treated as moved: its Model, history and
+  derivatives follow it instead of being removed and added again. Remote sources
+  apply the same rule to objects first seen in the current discovery pass.
+- If every indexed file is missing, or more are missing than
+  `min(25, max(5, indexed files ÷ 100))`, the scan removes nothing and records
+  the proposal as `mass_removal_blocked`. Settings shows how many indexed files
+  are missing, with up to 20 of their paths.
+- **Review removals** approves that exact number. PrintStash then runs a full
+  scan that applies at most that many removals and stops again if more files are
+  missing by then. Models left without files move to the trash; nothing in the
+  source is touched. If the mount is wrong instead, fix it and scan again.
+- A folder scan triggered by a filesystem event that exceeds the limit changes
+  nothing and requests a full scan, which applies the same rules.
 
 ## Create A Remote Connection
 
@@ -124,7 +174,8 @@ Remote discovery is intentionally conservative:
 - cursors and observed keys are durable, so a restart resumes the epoch
 - absence is applied only after a complete epoch
 - an empty source or a removal set larger than the safety threshold is reported
-  as `remote_mass_removal_blocked` and changes no catalog rows
+  as `mass_removal_blocked`, changes no catalog rows and waits for the removal
+  approval described above
 - a changed size, modification time, ETag or version triggers revalidation on
   the next scan, including equal-size replacements
 - sources without a usable modification time, ETag or non-null version are
@@ -155,21 +206,21 @@ the `printstash` service (`api` in `docker-compose.advanced.yml`):
 services:
   printstash:
     volumes:
-      - /mnt/printstash-library:/mnt/library:rw
+      - /mnt/printstash-library:/mnt/library:ro
 ```
 
-Enter `/mnt/library` in PrintStash. The mount must be writable while the source
-is added so PrintStash can create its root-identity marker. After enrollment,
-you may remount it `:ro` unless write-back is required. Before adding it, verify
-the mapping and write permission from inside the running API:
+Enter `/mnt/library` in PrintStash. A read-only bind is enough: the source is
+added and scanned without writing into it. Use `:rw` only for a source whose
+write-back you will switch on. Before adding it, verify the mapping from inside
+the running API:
 
 ```bash
-docker compose exec printstash sh -c 'test -r /mnt/library && test -w /mnt/library && find /mnt/library -maxdepth 1 -type f | head'
+docker compose exec printstash sh -c 'test -r /mnt/library && find /mnt/library -maxdepth 1 -type f | head'
 ```
 
-If an earlier attempt left an unbound Library source in Settings, use its
-**Enroll root** action after making the mount writable instead of adding the
-same folder again.
+If a source with write-back on reports **Write-back needs enrollment** or **Root
+proof unavailable**, make the mount writable and use **Review and enroll**, or
+switch write-back off to keep indexing it read-only.
 
 Do not map a library source over `/data/files`, `/data/thumbs`, `/data/backups`,
 the database, staging, or another source. PrintStash rejects known overlaps.
@@ -185,11 +236,10 @@ Create or choose a dedicated user share, then add a container volume mapping:
 ```text
 Host path:      /mnt/user/3d-library
 Container path: /mnt/library
-Access:         Read/Write for enrollment
+Access:         Read Only (Read/Write only for write-back)
 ```
 
-Use `/mnt/library` in PrintStash. Once the source reports that its root is
-verified, it may be changed to Read-only unless write-back is required. Confirm
+Use `/mnt/library` in PrintStash. Confirm
 the mapping again after stopping and starting the array. User shares are
 FUSE-backed, so rely on scheduled scans and the runtime-probed storage tier
 rather than assuming local filesystem behavior.
@@ -197,7 +247,7 @@ rather than assuming local filesystem behavior.
 ### Synology DSM
 
 In Container Manager, add the DSM shared folder as a volume and map it to
-`/mnt/library`. Allow writes for enrollment, then prefer read-only permission.
+`/mnt/library` with read-only permission; allow writes only for write-back.
 If PrintStash runs on another host, enable SMB or NFS in DSM, mount the share on
 that host, then use the mounted source template above. Verify the selected DSM
 account can read all subfolders.
@@ -207,31 +257,30 @@ account can read all subfolders.
 Create a dedicated dataset. In the PrintStash custom app, add a **Host Path**
 storage item, select that dataset, set the container mount path to
 `/mnt/library`, enable the ACL entries required by the container user and select
-read/write access for enrollment. Once verified, select **Read Only** unless
-write-back is needed. Snapshot and back up the dataset outside PrintStash.
+**Read Only** unless write-back is needed. Snapshot and back up the dataset
+outside PrintStash.
 
 ### OpenMediaVault
 
 Create a Shared Folder in the OMV UI and resolve its absolute filesystem path.
 It normally resembles `/srv/dev-disk-by-uuid-.../3d-library`. Add that path as a
 bind mount in the Compose definition and use `/mnt/library` inside PrintStash.
-Do not move the Shared Folder to another device without reviewing the bind and
-re-enrolling the source root.
+Do not move the Shared Folder to another device without reviewing the bind; a
+source with write-back on must be enrolled again afterwards.
 
 ### QNAP QTS And QuTS Hero
 
 In Container Station, add a host volume for a dedicated shared folder, normally
-under `/share/<SHARE_NAME>`, map it to `/mnt/library`, and allow writes for
-enrollment. Once verified, select read-only access unless write-back is needed.
+under `/share/<SHARE_NAME>`, map it to `/mnt/library`, and select read-only
+access unless write-back is needed.
 The actual host path and Container Station availability vary by model; verify
 both in the QNAP UI instead of copying a path from another NAS.
 
 ### CasaOS And ZimaOS
 
 Edit/import the PrintStash Docker Compose definition with an explicit bind,
-for example `/DATA/3D:/mnt/library:rw` during enrollment. For a remote SMB/NFS
-share, mount it on the host first and bind the resulting path. Once verified,
-the bind may be changed to `:ro` unless write-back is needed. After CasaOS
+for example `/DATA/3D:/mnt/library:ro` (`:rw` only for write-back). For a remote
+SMB/NFS share, mount it on the host first and bind the resulting path. After CasaOS
 recreates or updates the app, inspect the effective Compose and re-run the
 in-container visibility check. Do not assume that a named Docker volume carrying
 CIFS options will be preserved by every CasaOS release.
@@ -256,11 +305,13 @@ files:
    verification age in a test environment or wait for the seven-day sweep.
 4. Interrupt the network during a multi-page scan. Confirm no unseen catalog
    rows are moved to trash and that the cursor resumes later.
-5. Present an empty or wrong mount. Confirm the scan fails without catalog
-   removals.
-6. Trash a linked Artifact while leaving source bytes in place. Confirm the
+5. Present an empty or wrong mount. Confirm the scan stops without catalog
+   removals and reports the missing files for approval.
+6. Move a file to another subfolder and scan. Confirm its Model keeps its
+   history instead of being trashed and re-added.
+7. Trash a linked Artifact while leaving source bytes in place. Confirm the
    next scan does not re-import it; restore and confirm discovery resumes.
-7. Confirm the source bytes and their external backup are unchanged after Trash
+8. Confirm the source bytes and their external backup are unchanged after Trash
    and GC operations.
 
 Record the appliance model, OS/firmware, filesystem, protocol, auth mode and

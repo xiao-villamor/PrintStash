@@ -19,6 +19,7 @@ from botocore.config import Config as BotoConfig
 from sqlmodel import select
 
 from app.db.models import File, LibrarySourceKind
+from app.db.scopes import live
 from app.modules.storage.storage_connections import parse_connection_config
 from app.modules.storage.storage_opendal import OpenDALStorageBackend
 from app.modules.storage.storage_providers import (
@@ -470,3 +471,147 @@ class TestRefusedRemoteMesh:
             hashlib.sha256(downloaded.content).digest()
             == hashlib.sha256(original).digest()
         )
+
+
+@pytest.fixture(
+    params=[
+        pytest.param(
+            _nextcloud_provider, id="nextcloud", marks=pytest.mark.remote_storage
+        ),
+        pytest.param(_sftp_provider, id="sftp", marks=pytest.mark.remote_storage),
+        pytest.param(_s3_provider, id="s3", marks=pytest.mark.s3),
+    ]
+)
+def reconciled_source(request) -> _RemoteProvider:
+    """One real provider per transport, for the reconcile rules of a rescan."""
+    return request.param()
+
+
+async def _scanned_remote_library(
+    api, headers, provider: _RemoteProvider, names: list[str]
+) -> int:
+    payload = (FIXTURES_DIR / "sample.gcode").read_bytes()
+    for name in names:
+        await asyncio.to_thread(
+            provider.backend.create_bytes,
+            payload + f"\n; {name}\n".encode(),
+            provider.backend.source_key(f"models/{name}"),
+        )
+    enabled = await api.put(
+        "/api/v1/config", headers=headers, json={"external_libraries_enabled": True}
+    )
+    assert enabled.status_code == 200, enabled.text
+    connection = await api.post(
+        "/api/v1/storage-connections",
+        headers=headers,
+        json={
+            "name": f"reconcile-{provider.kind}-{uuid4().hex}",
+            "kind": provider.kind,
+            "configuration": provider.configuration,
+            "secrets": provider.secrets,
+        },
+    )
+    assert connection.status_code == 201, connection.text
+    library = await api.post(
+        "/api/v1/libraries",
+        headers=headers,
+        json={
+            "name": f"reconcile {provider.kind}",
+            "source_kind": provider.kind,
+            "connection_id": connection.json()["id"],
+            "source_prefix": "models",
+            "scan_schedule": "",
+        },
+    )
+    assert library.status_code == 201, library.text
+    library_id = library.json()["id"]
+    job = await _rescan(api, headers, library_id)
+    assert job["result"]["added"] == len(names)
+    return library_id
+
+
+async def _rescan(api, headers, library_id: int) -> dict:
+    scan = await api.post(f"/api/v1/libraries/{library_id}/scan", headers=headers)
+    return await completed_job(api, scan, headers)
+
+
+def _user_deletes(backend: OpenDALStorageBackend, key: str) -> None:
+    """Delete a source object as its owner would, outside PrintStash.
+
+    ``delete`` is disabled on purpose: PrintStash never deletes source bytes.
+    """
+    backend._operator.delete(backend._relative(key))
+
+
+class TestRemoteRescanReconcile:
+    @pytest.mark.asyncio
+    async def test_moved_key_keeps_its_indexed_file(
+        self, api, superuser_headers, e2e_db, reconciled_source: _RemoteProvider
+    ) -> None:
+        backend = reconciled_source.backend
+        library_id = await _scanned_remote_library(
+            api, superuser_headers, reconciled_source, ["old/part.gcode"]
+        )
+        e2e_db.expire_all()
+        before = e2e_db.exec(
+            select(File).where(File.source_key == "models/old/part.gcode")
+        ).one()
+        old_key = backend.source_key("models/old/part.gcode")
+        data = await asyncio.to_thread(backend.read_bytes, old_key)
+        await asyncio.to_thread(
+            backend.create_bytes, data, backend.source_key("models/new/part.gcode")
+        )
+        await asyncio.to_thread(_user_deletes, backend, old_key)
+
+        job = await _rescan(api, superuser_headers, library_id)
+
+        e2e_db.expire_all()
+        after = e2e_db.get(File, before.id)
+        assert after is not None
+        assert after.deleted_at is None
+        assert after.source_key == "models/new/part.gcode"
+        assert (job["result"]["moved"], job["result"]["removed"]) == (1, 0)
+
+    @pytest.mark.asyncio
+    async def test_mass_removal_waits_for_its_exact_approval(
+        self, api, superuser_headers, e2e_db, reconciled_source: _RemoteProvider
+    ) -> None:
+        backend = reconciled_source.backend
+        names = [f"set/part-{index:02d}.gcode" for index in range(12)]
+        library_id = await _scanned_remote_library(
+            api, superuser_headers, reconciled_source, names
+        )
+        for name in names[:6]:
+            await asyncio.to_thread(
+                _user_deletes, backend, backend.source_key(f"models/{name}")
+            )
+
+        blocked = await _rescan(api, superuser_headers, library_id)
+        e2e_db.expire_all()
+        live_after_block = e2e_db.exec(
+            select(File).where(File.external_library_id == library_id, live(File))
+        ).all()
+        stale = await api.post(
+            f"/api/v1/libraries/{library_id}/removals/approve",
+            headers=superuser_headers,
+            json={"expected": 5},
+        )
+        approval = await api.post(
+            f"/api/v1/libraries/{library_id}/removals/approve",
+            headers=superuser_headers,
+            json={"expected": 6},
+        )
+        applied = await completed_job(api, approval, superuser_headers)
+
+        assert blocked["result"]["error"] == "mass_removal_blocked"
+        assert blocked["result"]["pending_removals"] == 6
+        assert len(live_after_block) == 12
+        assert stale.status_code == 409, stale.text
+        assert applied["result"]["removed"] == 6
+        e2e_db.expire_all()
+        remaining = e2e_db.exec(
+            select(File.source_key).where(
+                File.external_library_id == library_id, live(File)
+            )
+        ).all()
+        assert sorted(remaining) == [f"models/{name}" for name in names[6:]]

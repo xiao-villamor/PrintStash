@@ -158,6 +158,36 @@ def external_files(session: Session, *, live_only: bool = True) -> list[File]:
     return list(session.exec(stmt).all())
 
 
+def tree_snapshot(root: Path) -> dict[str, tuple[int, int, int]]:
+    """Every entry under *root* (and *root* itself) by name, inode, size and mtime.
+
+    Two equal snapshots prove that nothing in the tree was created, removed,
+    replaced or modified, which holds whether or not the process could have
+    written (a test running as root ignores a 0555 mode).
+    """
+    entries = {".": root.lstat()}
+    for path in root.rglob("*"):
+        entries[path.relative_to(root).as_posix()] = path.lstat()
+    return {
+        name: (info.st_ino, info.st_size, info.st_mtime_ns)
+        for name, info in entries.items()
+    }
+
+
+def make_read_only(root: Path) -> None:
+    """Drop every write bit under *root*, the way a ``:ro`` share presents."""
+    for path in sorted(root.rglob("*"), reverse=True):
+        path.chmod(0o555 if path.is_dir() else 0o444)
+    root.chmod(0o555)
+
+
+def make_writable(root: Path) -> None:
+    """Undo :func:`make_read_only` so the test's tmp tree can be cleaned."""
+    root.chmod(0o755)
+    for path in root.rglob("*"):
+        path.chmod(0o755 if path.is_dir() else 0o644)
+
+
 LONG_FOLDERS = (
     "Loot Studios - 2023 - 03 March - Dragon Hunters of the Shattered Isles "
     "(Complete Release, Supported and Unsupported, Bases Included) [Remastered]",

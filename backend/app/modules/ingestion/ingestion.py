@@ -43,6 +43,7 @@ from app.db.models import (
     File,
     FileRevisionStatus,
     FileType,
+    LibrarySourceKind,
     Metadata,
     Model,
     ModelTagLink,
@@ -547,8 +548,9 @@ def _bound_library(
     """The external library a destination writes into, proven still bound.
 
     External roots are independently owned from the active vault backend.
-    Revalidate the durable marker before reserving a version or publishing
-    bytes so a remount/replacement cannot receive a write.
+    A write-back revalidates the durable marker before reserving a version or
+    publishing bytes so a remount/replacement cannot receive a write. Indexing
+    in place writes nothing into the source: its scan pins the root itself.
     """
     if isinstance(destination, VaultDestination):
         return None
@@ -560,13 +562,15 @@ def _bound_library(
     library = session.get(ExternalLibrary, destination.library_id)
     if library is None:
         raise ExternalRootBindingError("unbound", "external_library_missing")
-    if library.source_kind.value == "mounted":
+    if isinstance(destination, ExternalWriteback):
+        if library.source_kind != LibrarySourceKind.MOUNTED:
+            # Remote sources are intentionally read-only. A future writeback
+            # capability must prove atomic create/replace per protocol before
+            # it can cross this boundary.
+            raise ExternalRootBindingError("read_only", "remote_writeback_disabled")
         assert_root_binding(library)
-    elif isinstance(destination, ExternalWriteback) or library.writeback_enabled:
-        # Remote sources are intentionally read-only. A future writeback
-        # capability must prove atomic create/replace per protocol before
-        # it can cross this boundary.
-        raise ExternalRootBindingError("read_only", "remote_writeback_disabled")
+    elif library.writeback_enabled:
+        assert_root_binding(library)
     return library
 
 
@@ -963,19 +967,6 @@ def _collision_safe_path(directory: Path, filename: str) -> Path:
         n += 1
 
 
-def _has_live_vault_artifact(session: Session, model: Model) -> bool:
-    return (
-        session.exec(
-            select(File.id).where(
-                File.model_id == model.id,
-                File.is_external == False,  # noqa: E712
-                live(File),
-            )
-        ).first()
-        is not None
-    )
-
-
 def resolve_write_target(
     session: Session,
     *,
@@ -986,12 +977,13 @@ def resolve_write_target(
 ) -> WriteTarget:
     """Decide whether a new blob is written back into a NAS library or vault.
 
-    Rules: a model that already has external (NAS-linked) files keeps new
-    files/revisions in that same library (write-back follows the model), except
-    that a remote source is read-only, so a model the vault also holds keeps
-    them in the vault and a model only a remote source holds is refused; a
-    brand-new model uses the upload's chosen ``target_library_id``; otherwise the
-    blob goes to vault storage. When the feature is disabled everything is vault.
+    Rules: a model that already has external (source-linked) files keeps new
+    files/revisions in that same library when write-back is on for it
+    (write-back follows the model); when that source is read-only (every
+    remote source, and a mounted one without write-back) they go to the
+    vault. A brand-new model uses the upload's chosen ``target_library_id``,
+    which must be a source with write-back on; otherwise the blob goes to
+    vault storage. When the feature is disabled everything is vault.
     """
     from app.modules.administration.runtime_config import external_libraries_enabled
     from app.modules.sources.root_binding import (
@@ -1026,12 +1018,14 @@ def resolve_write_target(
     if library is None:
         raise ExternalRootBindingError("missing", "external_library_missing")
 
-    if library.source_kind.value != "mounted":
-        # A remote source only references a model the vault also holds (it
-        # indexed bytes that were uploaded here), so the vault stays its home.
-        if existing_ext is not None and _has_live_vault_artifact(session, model):
+    if not library.writeback_enabled:
+        if existing_ext is not None:
+            # A read-only source keeps the files it indexed; what is added to
+            # its Models lives in the vault.
             return vault
-        raise ExternalRootBindingError("read_only", "remote_writeback_disabled")
+        # An explicit destination that cannot be written is refused rather
+        # than silently stored somewhere the caller did not choose.
+        raise ExternalRootBindingError("read_only", "library_source_read_only")
 
     # An explicitly selected library, or a model already linked to one, must
     # fail closed. Falling back to vault storage would make the UI appear to

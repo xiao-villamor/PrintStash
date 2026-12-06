@@ -173,8 +173,8 @@ export function UploadModal({
   const tagScope = useRef(0);
   const [submitting, setSubmitting] = useState(false);
   // Mounted-source write-back: when library sources are enabled, new uploads can target a
-  // writable mounted source.
-  // instead of vault storage. Empty string = vault.
+  // mounted source whose write-back is switched on instead of vault storage. Read-only
+  // sources are never offered. Empty string = vault.
   const config = useQuery({
     ...vaultConfigOptions(),
     enabled: open && !!user?.is_superuser,
@@ -195,6 +195,7 @@ export function UploadModal({
       ? sources.data.items.filter(
           (library) =>
             library.enabled &&
+            library.writeback_enabled &&
             library.binding_state === "bound" &&
             (library.source_kind ?? "mounted") === "mounted",
         )
@@ -1036,7 +1037,7 @@ export function UploadModal({
             {!onboarding && sourceMode && (libraries.length > 0 || sourceSelected) && (
               <p className="mt-2 text-xs text-muted-foreground">
                 {uiText(
-                  "Eligible mounted sources use create-only write-back. Revisions to a linked model follow that source automatically.",
+                  "Only mounted sources with write-back on are listed; files are created, never overwritten. Revisions of a model in a read-only source are saved to the vault.",
                 )}
               </p>
             )}

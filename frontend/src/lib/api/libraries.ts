@@ -84,6 +84,23 @@ export function scanExternalLibrary(
   });
 }
 
+/**
+ * Approve exactly the removals a blocked full scan proposed; the server queues
+ * the full scan that applies them. A count that no longer matches is refused.
+ */
+export function approveExternalLibraryRemovals(
+  id: number,
+  expected: number,
+  options: Pick<GetJsonOptions, "signal"> = {},
+): Promise<JobAccepted> {
+  return requestApi<JobAccepted>(`/api/v1/libraries/${id}/removals/approve`, {
+    method: "POST",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ expected }),
+    signal: options.signal,
+  });
+}
+
 export function scanExternalLibraryPath(id: number, path: string): Promise<JobAccepted> {
   return sendJson<JobAccepted>(`/api/v1/libraries/${id}/scan-path`, "POST", { path });
 }

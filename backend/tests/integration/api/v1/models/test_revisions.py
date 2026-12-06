@@ -142,74 +142,37 @@ class TestAddGcodeRevision:
         assert response.status_code == 200, response.text
         assert len(_gcode_files(response.json())) == 1
 
-    def test_refuses_a_revision_for_a_model_in_a_remote_source(
-        self,
-        client: TestClient,
-        auth_headers,
-        model: Model,
-        local_storage,
-        db_session: Session,
-    ) -> None:
-        # Nothing is written back to a remote source, so the bytes have nowhere
-        # to go; that is a conflict the caller can read, not a server fault.
-        config = client.put(
-            "/api/v1/config",
-            headers=auth_headers,
-            json={"external_libraries_enabled": True},
-        )
-        assert config.status_code == 200, config.text
-        library = build_external_library(
-            db_session, "source://1", source_kind=LibrarySourceKind.S3
-        )
-        build_file(
-            db_session,
-            model,
-            filename="part.stl",
-            external=True,
-            external_library_id=library.id,
-        )
-
-        response = client.post(
-            f"/api/v1/models/{model.id}/gcode-revisions",
-            headers=auth_headers,
-            files={"file": ("tighter-fit.gcode", GCODE, "text/plain")},
-        )
-
-        assert (response.status_code, response.json()) == (
-            409,
-            {"detail": "remote_writeback_disabled"},
-        )
-
     @pytest.mark.parametrize(
-        ("vault_file", "status"),
-        [("live", 200), ("trashed", 409)],
-        ids=["vault-artifact-keeps-it-in-the-vault", "trashed-vault-artifact-does-not"],
+        "source",
+        ["remote", "read-only-mounted"],
+        ids=["remote-source", "read-only-mounted-source"],
     )
-    def test_a_vault_model_a_remote_source_also_indexes_takes_revisions_in_the_vault(
+    def test_a_revision_for_a_model_in_a_read_only_source_goes_to_the_vault(
         self,
         client: TestClient,
         auth_headers,
         model: Model,
         local_storage,
         db_session: Session,
-        vault_file: str,
-        status: int,
+        tmp_path,
+        source: str,
     ) -> None:
-        # The model was uploaded here; a remote source later indexed the same
-        # mesh. The source only references the model, so the revision belongs
-        # in the vault the model already lives in, not in the read-only source.
+        # A read-only source keeps the files it indexed; what is added to its
+        # Model is stored in the vault, whether or not the vault holds any of
+        # the Model's other files.
         config = client.put(
             "/api/v1/config",
             headers=auth_headers,
             json={"external_libraries_enabled": True},
         )
         assert config.status_code == 200, config.text
-        build_file(
-            db_session, model, filename="part.stl", trashed=vault_file == "trashed"
-        )
-        library = build_external_library(
-            db_session, "source://1", source_kind=LibrarySourceKind.S3
-        )
+        if source == "remote":
+            library = build_external_library(
+                db_session, "source://1", source_kind=LibrarySourceKind.S3
+            )
+        else:
+            (tmp_path / "share").mkdir()
+            library = build_external_library(db_session, tmp_path / "share")
         build_file(
             db_session,
             model,
@@ -224,10 +187,43 @@ class TestAddGcodeRevision:
             files={"file": ("tighter-fit.gcode", GCODE, "text/plain")},
         )
 
-        assert response.status_code == status, response.text
-        if status == 200:
-            (revision,) = _gcode_files(response.json())
-            assert revision["is_external"] is False
+        assert response.status_code == 200, response.text
+        (revision,) = _gcode_files(response.json())
+        assert revision["is_external"] is False
+
+    def test_a_read_only_mounted_source_receives_no_revision_bytes(
+        self,
+        client: TestClient,
+        auth_headers,
+        model: Model,
+        local_storage,
+        db_session: Session,
+        tmp_path,
+    ) -> None:
+        config = client.put(
+            "/api/v1/config",
+            headers=auth_headers,
+            json={"external_libraries_enabled": True},
+        )
+        assert config.status_code == 200, config.text
+        share = tmp_path / "share"
+        share.mkdir()
+        library = build_external_library(db_session, share)
+        build_file(
+            db_session,
+            model,
+            filename="part.stl",
+            external=True,
+            external_library_id=library.id,
+        )
+
+        client.post(
+            f"/api/v1/models/{model.id}/gcode-revisions",
+            headers=auth_headers,
+            files={"file": ("tighter-fit.gcode", GCODE, "text/plain")},
+        )
+
+        assert list(share.iterdir()) == []
 
     def test_numbers_revisions_in_upload_order(
         self,

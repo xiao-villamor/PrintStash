@@ -23,9 +23,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from itertools import batched
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from time import monotonic
-from typing import Optional
+from typing import Callable, Optional
 
 from croniter import croniter
 from printstash_core.files import slugify
@@ -78,9 +78,11 @@ from app.modules.storage.root_markers import (
 from app.modules.work.contracts import JobContext, JobOutcome
 from app.modules.work.jobs import failure_of
 
+from .absence_guard import AbsenceEvidence, AbsenceVerdict, judge_absences
 from .root_binding import (
     ExternalRootBindingError,
     assert_root_binding,
+    assert_source_root,
     expected_root_marker,
 )
 
@@ -104,6 +106,8 @@ _REMOTE_PAGE_LIMIT = 1000
 _REMOTE_SLICE_MAX_BYTES = 2 * 1024 * 1024 * 1024
 _REMOTE_SLICE_MAX_SECONDS = 15 * 60
 _SOURCE_HASH_MAX_AGE = timedelta(days=7)
+# Source keys a blocked scan keeps so an administrator can see what is missing.
+_MISSING_SAMPLE = 20
 
 
 @dataclass
@@ -165,9 +169,14 @@ class ScanSummary:
     updated: int = 0
     removed: int = 0
     skipped: int = 0
+    moved: int = 0
     errors: list[str] = field(default_factory=list)
     error: Optional[str] = None
     aborted: bool = False
+    # Set when the absence guard blocked: how many removals the scan proposes
+    # and a sample of their source keys for the administrator to review.
+    pending_removals: Optional[int] = None
+    missing_sample: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -175,10 +184,31 @@ class ScanSummary:
             "updated": self.updated,
             "removed": self.removed,
             "skipped": self.skipped,
+            "moved": self.moved,
             "errors": self.errors,
             "error": self.error,
             "aborted": self.aborted,
+            "pending_removals": self.pending_removals,
+            "missing_sample": self.missing_sample,
         }
+
+    def block_removals(self, missing_keys: list[str]) -> None:
+        """Record a removal proposal the absence guard refused to apply."""
+        self.error = "mass_removal_blocked"
+        self.aborted = True
+        self.pending_removals = len(missing_keys)
+        self.missing_sample = sorted(missing_keys)[:_MISSING_SAMPLE]
+
+
+@dataclass(frozen=True)
+class _RemovalJudgement:
+    """A full scan's absence verdict, stored on the library when it finishes.
+
+    ``pending`` is the number of removals awaiting approval (``None`` when
+    the scan applied them). Judging consumes any approval either way.
+    """
+
+    pending: int | None
 
 
 def _content_changed(session: Session, file_row: File) -> None:
@@ -199,41 +229,16 @@ def _content_changed(session: Session, file_row: File) -> None:
     nudge_for(session, file_row)
 
 
-def _walk(root: Path) -> dict[str, tuple[int, float]]:
-    """Map supported regular files, aborting on any incomplete traversal.
-
-    A skipped stat/listing error would make a previously indexed path look
-    absent and trigger reconciliation. Symlinks are ignored so an external
-    root cannot escape its declared boundary.
-    """
-    disk: dict[str, tuple[int, float]] = {}
-
-    def raise_walk_error(exc: OSError) -> None:
-        raise exc
-
-    for directory, dirnames, filenames in os.walk(
-        root, topdown=True, followlinks=False, onerror=raise_walk_error
-    ):
-        base = Path(directory)
-        # Never traverse a directory symlink, including implementations that
-        # include it in dirnames even with followlinks disabled.
-        dirnames[:] = [name for name in dirnames if not (base / name).is_symlink()]
-        for filename in filenames:
-            path = base / filename
-            if path.is_symlink() or path.suffix.lower() not in SUFFIX_TO_FILE_TYPE:
-                continue
-            st = path.stat(follow_symlinks=False)
-            if not stat.S_ISREG(st.st_mode):
-                continue
-            disk[str(path)] = (st.st_size, st.st_mtime)
-    return disk
+_DIRECTORY_FLAGS = (
+    os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+)
 
 
 @dataclass(frozen=True)
 class _PinnedFile:
     path: str
     name: str
-    parent_fd: int
+    parent: tuple[str, ...]
     size: int
     mtime: float
     device: int
@@ -242,31 +247,100 @@ class _PinnedFile:
 
 @dataclass
 class _PinnedSnapshot:
-    files: dict[str, _PinnedFile]
-    directory_fds: list[int]
+    """One traversal of a mounted root, anchored to the root's descriptor.
+
+    Only the root descriptor stays open for the scan. A file is reopened
+    component by component from it with ``O_NOFOLLOW``, and every directory
+    on the way must still be the one the traversal saw (device and inode),
+    so a directory swapped for a symlink or another directory after the walk
+    is refused instead of followed. Holding one descriptor per directory
+    would exhaust ``RLIMIT_NOFILE`` on a large tree.
+    """
+
+    root_fd: int
+    root_device: int
+    root_inode: int
+    files: dict[str, _PinnedFile] = field(default_factory=dict)
+    directories: dict[tuple[str, ...], tuple[int, int]] = field(default_factory=dict)
+    _parent: tuple[tuple[str, ...], int] | None = None
+
+    def parent_fd(self, parent: tuple[str, ...]) -> int:
+        """A descriptor for the walked directory ``parent`` (cached: one)."""
+        if not parent:
+            return self.root_fd
+        if self._parent is not None and self._parent[0] == parent:
+            return self._parent[1]
+        self._release_parent()
+        fd = self.root_fd
+        try:
+            for depth in range(1, len(parent) + 1):
+                child = os.open(parent[depth - 1], _DIRECTORY_FLAGS, dir_fd=fd)
+                if fd != self.root_fd:
+                    os.close(fd)
+                fd = child
+                info = os.fstat(fd)
+                if self.directories.get(parent[:depth]) != (info.st_dev, info.st_ino):
+                    raise ExternalRootBindingError("mismatch", "external_file_changed")
+        except BaseException:
+            if fd != self.root_fd:
+                os.close(fd)
+            raise
+        self._parent = (parent, fd)
+        return fd
+
+    def _release_parent(self) -> None:
+        if self._parent is not None:
+            os.close(self._parent[1])
+            self._parent = None
+
+    def assert_root_unchanged(self, root: Path) -> None:
+        """Refuse a root path that no longer names the directory walked.
+
+        A share that drops and remounts, or another directory renamed into
+        the root's path, gets a different device or inode. The scan then
+        stops before its listing becomes catalog truth.
+        """
+        try:
+            info = os.stat(root, follow_symlinks=False)
+        except OSError as exc:
+            raise ExternalRootBindingError(
+                "mismatch", "root_changed_during_scan"
+            ) from exc
+        if (info.st_dev, info.st_ino) != (self.root_device, self.root_inode):
+            raise ExternalRootBindingError("mismatch", "root_changed_during_scan")
 
     def close(self) -> None:
-        while self.directory_fds:
-            os.close(self.directory_fds.pop())
+        self._release_parent()
+        if self.root_fd >= 0:
+            os.close(self.root_fd)
+            self.root_fd = -1
 
 
-def _walk_pinned(root: Path, expected: dict[str, object]) -> _PinnedSnapshot:
-    """Traverse one physical root through directory descriptors.
+def _walk_pinned(
+    root: Path,
+    scope: tuple[str, ...] = (),
+    *,
+    expected_marker: dict[str, object] | None = None,
+) -> _PinnedSnapshot:
+    """List the supported regular files under ``root/scope`` in one traversal.
 
-    The returned paths retain their configured spelling, while all discovery
-    and subsequent reads are anchored to the opened directory descriptors.
+    Symlinks are never followed, so a source cannot escape its root. Any
+    listing or stat error aborts the traversal: a skipped directory would
+    make every file in it look deleted. ``expected_marker`` (write-back
+    sources) must match the marker read through the same root descriptor.
+    The returned paths keep the configured spelling.
     """
-    root_fd = os.open(
-        root,
-        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
-    )
-    snapshot = _PinnedSnapshot({}, [root_fd])
+    root_fd = os.open(root, _DIRECTORY_FLAGS)
+    info = os.fstat(root_fd)
+    snapshot = _PinnedSnapshot(root_fd, info.st_dev, info.st_ino)
+    snapshot.directories[()] = (info.st_dev, info.st_ino)
+    opened: list[int] = []
     try:
-        actual = read_root_marker_fd(root_fd)
-        if actual != expected:
-            raise ExternalRootBindingError("mismatch", "root_marker_mismatch")
+        if expected_marker is not None:
+            if read_root_marker_fd(root_fd) != expected_marker:
+                raise ExternalRootBindingError("mismatch", "root_marker_mismatch")
 
-        def visit(directory_fd: int, directory: Path) -> None:
+        def visit(directory_fd: int, directory: Path, parts: tuple[str, ...]) -> None:
             with os.scandir(directory_fd) as entries:
                 for entry in entries:
                     name = entry.name
@@ -274,15 +348,17 @@ def _walk_pinned(root: Path, expected: dict[str, object]) -> _PinnedSnapshot:
                         continue
                     path = directory / name
                     if entry.is_dir(follow_symlinks=False):
-                        child_fd = os.open(
-                            name,
-                            os.O_RDONLY
-                            | getattr(os, "O_DIRECTORY", 0)
-                            | getattr(os, "O_NOFOLLOW", 0),
-                            dir_fd=directory_fd,
-                        )
-                        snapshot.directory_fds.append(child_fd)
-                        visit(child_fd, path)
+                        child_fd = os.open(name, _DIRECTORY_FLAGS, dir_fd=directory_fd)
+                        try:
+                            child = os.fstat(child_fd)
+                            child_parts = (*parts, name)
+                            snapshot.directories[child_parts] = (
+                                child.st_dev,
+                                child.st_ino,
+                            )
+                            visit(child_fd, path, child_parts)
+                        finally:
+                            os.close(child_fd)
                         continue
                     if path.suffix.lower() not in SUFFIX_TO_FILE_TYPE:
                         continue
@@ -292,18 +368,27 @@ def _walk_pinned(root: Path, expected: dict[str, object]) -> _PinnedSnapshot:
                     snapshot.files[str(path)] = _PinnedFile(
                         path=str(path),
                         name=name,
-                        parent_fd=directory_fd,
+                        parent=parts,
                         size=stat_result.st_size,
                         mtime=stat_result.st_mtime,
                         device=stat_result.st_dev,
                         inode=stat_result.st_ino,
                     )
 
-        visit(root_fd, root)
+        directory_fd = root_fd
+        for depth, part in enumerate(scope, start=1):
+            directory_fd = os.open(part, _DIRECTORY_FLAGS, dir_fd=directory_fd)
+            opened.append(directory_fd)
+            scoped = os.fstat(directory_fd)
+            snapshot.directories[scope[:depth]] = (scoped.st_dev, scoped.st_ino)
+        visit(directory_fd, root.joinpath(*scope), scope)
         return snapshot
-    except Exception:
+    except BaseException:
         snapshot.close()
         raise
+    finally:
+        for fd in opened:
+            os.close(fd)
 
 
 def _descriptor_path(fd: int) -> Path:
@@ -317,11 +402,11 @@ def _descriptor_path(fd: int) -> Path:
 
 
 @contextmanager
-def _open_pinned_file(entry: _PinnedFile):
+def _open_pinned_file(snapshot: _PinnedSnapshot, entry: _PinnedFile):
     fd = os.open(
         entry.name,
         os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
-        dir_fd=entry.parent_fd,
+        dir_fd=snapshot.parent_fd(entry.parent),
     )
     try:
         stat_result = os.fstat(fd)
@@ -484,9 +569,14 @@ def _index_external_file(
     size: int,
     mtime: float,
     *,
+    blob_hash: str | None = None,
     homes: _ScanHomes | None = None,
 ) -> None:
-    """Index a not-yet-known on-disk file as an external (in-place) artifact."""
+    """Index a not-yet-known on-disk file as an external (in-place) artifact.
+
+    ``blob_hash`` is the digest the scan already computed for these pinned
+    bytes while looking for a move, so they are read once.
+    """
     file_type = SUFFIX_TO_FILE_TYPE[source_path.suffix.lower()]
     try:
         source_key = source_path.relative_to(
@@ -494,8 +584,8 @@ def _index_external_file(
         ).as_posix()
     except ValueError as exc:
         raise ExternalRootBindingError("mismatch", "path_outside_library_root") from exc
-    read_path = _read_path(source_path)
-    blob_hash = sha256_file(read_path)
+    if blob_hash is None:
+        blob_hash = sha256_file(_read_path(source_path))
 
     def home() -> Collection | None:
         coll_path = _collection_path_for(session, library, source_path)
@@ -576,6 +666,82 @@ def _reindex_changed(
     return True
 
 
+def _move_external_file(
+    session: Session,
+    file_row: File,
+    *,
+    path: str,
+    source_key: str,
+    source_mtime: float | None,
+) -> None:
+    """Point an indexed Artifact at the new location of its unchanged bytes.
+
+    A file moved or renamed inside its source keeps its File: its id, its
+    derivatives (a function of the bytes, which are the same) and every link
+    to it. Only the location changes.
+    """
+    file_row.path = path
+    file_row.source_key = source_key
+    file_row.original_filename = PurePosixPath(source_key).name
+    file_row.source_mtime = source_mtime
+    file_row.source_verified_at = utcnow()
+    session.add(file_row)
+    content_changed(session, "model", [file_row.model_id])
+    session.commit()
+
+
+def _follow_moved_models(
+    session: Session,
+    library: ExternalLibrary,
+    model_ids: set[int],
+    collection_for: Callable[[str], Collection | None],
+) -> None:
+    """File a moved Model under the mirrored folder that now holds it.
+
+    Only when every live file of the Model in this source shares one folder:
+    a Model split across folders keeps the collection it has, and so does one
+    whose folder maps to no collection. ``collection_for`` maps one of the
+    files' source keys to its mirrored collection.
+    """
+    if library.collection_mode != ExternalLibraryCollectionMode.MIRROR:
+        return
+    for model_id in sorted(model_ids):
+        keys = session.exec(
+            select(File.source_key).where(
+                File.model_id == model_id,
+                File.external_library_id == library.id,
+                live(File),
+            )
+        ).all()
+        present = [key for key in keys if key]
+        if len({PurePosixPath(key).parent for key in present}) != 1:
+            continue
+        model = session.get(Model, model_id)
+        collection = collection_for(present[0])
+        if model is None or collection is None or model.collection_id == collection.id:
+            continue
+        model.collection_id = collection.id
+        session.add(model)
+        content_changed(session, "model", [model_id])
+        session.commit()
+
+
+def _mounted_collection(session: Session, source_key: str) -> Collection | None:
+    """The mirrored collection for a mounted source key's folder."""
+    folder = PurePosixPath(source_key).parent.as_posix()
+    if folder in {"", "."}:
+        return None
+    return taxonomy.resolve_or_create_mirrored_collection(session, folder)
+
+
+def _remote_collection(
+    session: Session, library: ExternalLibrary, source_key: str
+) -> Collection | None:
+    """The mirrored collection for a remote source key's folder."""
+    path = _remote_collection_path(library, source_key)
+    return taxonomy.resolve_or_create_collection(session, path) if path else None
+
+
 def _remove_external_file(session: Session, file_row: File) -> None:
     """Soft-delete a file whose on-disk source is gone; trash the model if it
     becomes empty. NAS bytes are never touched (the file is already gone)."""
@@ -605,6 +771,7 @@ def _finish(
     summary: ScanSummary,
     *,
     claim_token: str,
+    judgement: _RemovalJudgement | None = None,
 ) -> None:
     session.refresh(library)
     if library.scan_claim_token != claim_token:
@@ -613,6 +780,9 @@ def _finish(
             library.id,
         )
         return
+    if judgement is not None:
+        library.pending_removal_count = judgement.pending
+        library.approved_removal_count = None
     library.last_scanned_at = utcnow()
     library.last_scan_status = status
     library.last_scan_summary = json.dumps(summary.as_dict())
@@ -644,13 +814,41 @@ def _index_remote_file(
     library: ExternalLibrary,
     source: LibrarySource,
     entry: SourceEntry,
-) -> File:
+    *,
+    moved_from: Callable[[str], File | None],
+) -> tuple[File, bool]:
+    """Index a new remote key, or recognise it as an indexed file that moved.
+
+    ``moved_from(digest)`` returns the indexed row these bytes used to be at,
+    if any; that row then follows the key instead of a new File being made.
+    Returns the row and whether it moved.
+    """
     source_name = Path(entry.key)
     file_type = SUFFIX_TO_FILE_TYPE[source_name.suffix.lower()]
     with source.materialize(entry.key, expected=entry) as content:
         read_path = content.path
         blob_hash = sha256_file(read_path)
         collection_path = _remote_collection_path(library, entry.key)
+        previous = moved_from(blob_hash)
+        if previous is not None:
+            _move_external_file(
+                session,
+                previous,
+                path=_remote_uri(library, entry.key),
+                source_key=entry.key,
+                source_mtime=source_timestamp(content.entry.modified_at),
+            )
+            previous.source_etag = content.entry.etag
+            previous.source_version_id = content.entry.version_id
+            session.add(previous)
+            session.commit()
+            _follow_moved_models(
+                session,
+                library,
+                {previous.model_id},
+                lambda key: _remote_collection(session, library, key),
+            )
+            return previous, True
 
         def home() -> Collection | None:
             if not collection_path:
@@ -690,7 +888,49 @@ def _index_remote_file(
                 ),
             ),
         )
-        return row
+        return row, False
+
+
+def _remote_move_origin(
+    session: Session,
+    library_id: int,
+    checkpoint_id: int,
+    entry: SourceEntry,
+    listed_keys: set[str],
+) -> Callable[[str], File | None]:
+    """Find the indexed row a new remote key's bytes used to live at.
+
+    A remote listing arrives page by page, so absence is only certain at the
+    end of an epoch. A row qualifies as the origin of a move when it holds
+    the same bytes, is not listed on this page and has not been observed in
+    this epoch. If its old key turns up later after all, that key is indexed
+    as a copy: identities may swap between identical files, but nothing is
+    lost or removed.
+    """
+
+    def origin(digest: str) -> File | None:
+        observed = exists().where(
+            ExternalLibraryObservation.checkpoint_id == checkpoint_id,
+            ExternalLibraryObservation.file_id == File.id,
+        )
+        candidates = session.exec(
+            select(File)
+            .where(
+                File.external_library_id == library_id,
+                live(File),
+                File.size_bytes == entry.size,
+                File.sha256 == digest,
+                File.source_key != None,  # noqa: E711
+                File.source_key != entry.key,
+                ~observed,
+            )
+            .order_by(col(File.id))
+        ).all()
+        return next(
+            (row for row in candidates if row.source_key not in listed_keys), None
+        )
+
+    return origin
 
 
 def _reindex_remote_file(
@@ -869,6 +1109,7 @@ def scan_remote_library(
                     )
                 )
                 page_keys = [entry.key for entry in selected]
+                listed_keys = {entry.key for entry in page.entries}
                 tombstones = set(
                     session.exec(
                         select(ExternalLibraryTombstone.source_key).where(
@@ -899,8 +1140,23 @@ def scan_remote_library(
                     if entry.key in tombstones:
                         summary.skipped += 1
                     elif existing is None:
-                        existing = _index_remote_file(session, library, source, entry)
-                        summary.added += 1
+                        existing, moved = _index_remote_file(
+                            session,
+                            library,
+                            source,
+                            entry,
+                            moved_from=_remote_move_origin(
+                                session,
+                                library_id,
+                                checkpoint.id,
+                                entry,
+                                listed_keys,
+                            ),
+                        )
+                        if moved:
+                            summary.moved += 1
+                        else:
+                            summary.added += 1
                     elif _remote_markers_unchanged(
                         existing, entry
                     ) and not _source_hash_due(existing, observation_time):
@@ -937,16 +1193,6 @@ def scan_remote_library(
                 no_files_found = False
                 if page.complete:
                     session.flush()
-                    total = session.exec(
-                        select(func.count())
-                        .select_from(File)
-                        .where(
-                            File.external_library_id == library_id,
-                            live(File),
-                            File.source_key != None,  # noqa: E711
-                        )
-                    ).one()
-                    removal_limit = min(25, max(1, total // 100))
                     seen = exists().where(
                         ExternalLibraryObservation.checkpoint_id == checkpoint.id,
                         ExternalLibraryObservation.file_id == File.id,
@@ -956,17 +1202,18 @@ def scan_remote_library(
                         ExternalLibraryTombstone.source_key == File.source_key,
                         ExternalLibraryTombstone.cleared_at == None,  # noqa: E711
                     )
-                    missing = session.exec(
-                        select(File)
+                    indexed_rows = (
+                        select(func.count())
+                        .select_from(File)
                         .where(
                             File.external_library_id == library_id,
                             live(File),
                             File.source_key != None,  # noqa: E711
-                            ~seen,
-                            ~suppressed,  # noqa: E711
+                            ~suppressed,
                         )
-                        .limit(removal_limit + 1)
-                    ).all()
+                    )
+                    total = session.exec(indexed_rows).one()
+                    missing_count = session.exec(indexed_rows.where(~seen)).one()
                     observed_count = session.exec(
                         select(func.count())
                         .select_from(ExternalLibraryObservation)
@@ -975,10 +1222,35 @@ def scan_remote_library(
                         )
                     ).one()
                     no_files_found = observed_count == 0 and summary.skipped == 0
-                    if (not observed_count and total) or len(missing) > removal_limit:
-                        summary.error = "remote_mass_removal_blocked"
-                        summary.aborted = True
+                    verdict = judge_absences(
+                        AbsenceEvidence(indexed=total, absent=missing_count),
+                        approved=library.approved_removal_count,
+                    )
+                    missing = session.exec(
+                        select(File)
+                        .where(
+                            File.external_library_id == library_id,
+                            live(File),
+                            File.source_key != None,  # noqa: E711
+                            ~seen,
+                            ~suppressed,
+                        )
+                        .order_by(col(File.source_key))
+                        .limit(
+                            _MISSING_SAMPLE
+                            if verdict is AbsenceVerdict.BLOCK
+                            else missing_count
+                        )
+                    ).all()
+                    library.approved_removal_count = None
+                    if verdict is AbsenceVerdict.BLOCK:
+                        summary.block_removals(
+                            [row.source_key for row in missing if row.source_key]
+                        )
+                        summary.pending_removals = missing_count
+                        library.pending_removal_count = missing_count
                     else:
+                        library.pending_removal_count = None
                         for row in missing:
                             _remove_external_file(session, row)
                             summary.removed += 1
@@ -1077,6 +1349,89 @@ def scan_remote_library(
         _REMOTE_SCAN_LOCK.release()
 
 
+def _source_root_error(library: ExternalLibrary, exc: ExternalRootBindingError) -> str:
+    """The scan error recorded for a mounted root that cannot be scanned."""
+    if not library.writeback_enabled and exc.state in {"missing", "unreadable"}:
+        return "root_path_missing_or_unreadable"
+    return failure_of(exc)
+
+
+def _abort_scan(
+    session: Session,
+    library: ExternalLibrary,
+    summary: ScanSummary,
+    error: str | None,
+    *,
+    claim_token: str,
+    job_context: JobContext | None,
+    judgement: _RemovalJudgement | None = None,
+) -> dict:
+    """Finish a claimed scan as an error that changed nothing further.
+
+    A scan the absence guard blocked did its job: it found the source and
+    proposes removals for approval. Its Job completes with that proposal as
+    its result (a failed Job would replace the library's summary with the
+    bare error); the library still shows the error until it is resolved.
+    """
+    if error is not None:
+        summary.error = error
+    summary.aborted = True
+    _finish(
+        session,
+        library,
+        ExternalLibraryScanStatus.ERROR,
+        summary,
+        claim_token=claim_token,
+        judgement=judgement,
+    )
+    if job_context is not None:
+        if summary.pending_removals is not None:
+            job_context.finish(JobOutcome.COMPLETED, result=summary.as_dict())
+        else:
+            job_context.finish(JobOutcome.FAILED, error=summary.error)
+    return summary.as_dict()
+
+
+@dataclass
+class _Moves:
+    """New paths whose bytes are an absent indexed file's: the file moved."""
+
+    files: dict[str, File] = field(default_factory=dict)
+    hashes: dict[str, str] = field(default_factory=dict)
+
+
+def _find_moves(
+    snapshot: _PinnedSnapshot, new_paths: list[str], absent: list[File]
+) -> _Moves:
+    """Match new files to absent rows by size, then by content digest.
+
+    Only a new file whose size equals an absent row's is read here, and its
+    digest is kept for indexing, so detecting a move never reads more bytes
+    than indexing the new file would. A file that cannot be read is left to
+    the indexing pass, which records the error.
+    """
+    moves = _Moves()
+    by_size: dict[int, list[File]] = {}
+    for row in absent:
+        by_size.setdefault(row.size_bytes, []).append(row)
+    for path in new_paths:
+        entry = snapshot.files[path]
+        candidates = by_size.get(entry.size)
+        if not candidates:
+            continue
+        try:
+            with _open_pinned_file(snapshot, entry):
+                digest = sha256_file(_read_path(Path(path)))
+        except OSError, ExternalRootBindingError:
+            continue
+        moves.hashes[path] = digest
+        match = next((row for row in candidates if row.sha256 == digest), None)
+        if match is not None:
+            candidates.remove(match)
+            moves.files[path] = match
+    return moves
+
+
 def scan_library(
     library_id: int,
     *,
@@ -1084,7 +1439,13 @@ def scan_library(
     job_context: JobContext | None = None,
     session_factory: SessionFactory | None = None,
 ) -> dict:
-    """Reconcile a library's index with its on-disk folder. Returns the summary."""
+    """Reconcile a library's index with its on-disk folder. Returns the summary.
+
+    A read-only source is never written to. Its root is pinned by device and
+    inode for the whole scan; absence is judged by the shared absence guard
+    before any catalog row changes, after matching moved files to the rows
+    they used to be.
+    """
     job_id = job_context.job_id if job_context is not None else None
     if session_factory is None:
         session_factory = get_session_factory()
@@ -1103,14 +1464,14 @@ def scan_library(
     with session_factory.scoped_session() as session:
         # A request can arrive while a root is unmounted or replaced.  Refuse
         # before claiming/RUNNING so callers never queue work against an
-        # untrusted namespace.
+        # unusable namespace.
         preflight = session.get(ExternalLibrary, library_id)
         if preflight is None:
             raise ValueError(f"external library {library_id} not found")
         try:
-            assert_root_binding(preflight)
+            assert_source_root(preflight)
         except ExternalRootBindingError as exc:
-            summary.error = failure_of(exc)
+            summary.error = _source_root_error(preflight, exc)
             summary.aborted = True
             preflight.last_scanned_at = utcnow()
             preflight.last_scan_status = ExternalLibraryScanStatus.ERROR
@@ -1154,60 +1515,45 @@ def scan_library(
         if library is None:
             raise ValueError(f"external library {library_id} not found")
 
-        try:
-            assert_root_binding(library)
-        except ExternalRootBindingError as exc:
-            summary.error = failure_of(exc)
-            summary.aborted = True
-            _finish(
-                session,
-                library,
-                ExternalLibraryScanStatus.ERROR,
-                summary,
-                claim_token=claim_token,
-            )
-            if job_context is not None:
-                job_context.finish(JobOutcome.FAILED, error=summary.error)
-            return summary.as_dict()
-
         library.last_scan_status = ExternalLibraryScanStatus.RUNNING
         session.add(library)
         session.commit()
-        pinned_snapshot: _PinnedSnapshot | None = None
+        snapshot: _PinnedSnapshot | None = None
+
+        def abort(error: str | None, **kwargs) -> dict:  # type: ignore[no-untyped-def]
+            nonlocal snapshot
+            if snapshot is not None:
+                snapshot.close()
+                snapshot = None
+            return _abort_scan(
+                session,
+                library,
+                summary,
+                error,
+                claim_token=claim_token,
+                job_context=job_context,
+                **kwargs,
+            )
 
         # Everything past the RUNNING commit runs under a blanket guard: only the
-        # per-file loop below has its own boundary, so a failure in _walk (a NAS
-        # mount dropping mid-scan), the deletion loop, or _finish would otherwise
-        # escape with the row stranded RUNNING. libraries_due_for_scan skips
-        # RUNNING libraries, so that strands all future scheduled scans until a
-        # restart runs reset_orphaned_scans. Instead, always land in a terminal
-        # state (#24 follow-up).
+        # per-file loop below has its own boundary, so a failure in the walk (a
+        # NAS mount dropping mid-scan), the deletion loop, or _finish would
+        # otherwise escape with the row stranded RUNNING. libraries_due_for_scan
+        # skips RUNNING libraries, so that strands all future scheduled scans
+        # until a restart runs reset_orphaned_scans. Instead, always land in a
+        # terminal state (#24 follow-up).
         try:
             root = Path(library.root_path).expanduser().resolve(strict=False)
 
             # Revalidate after the transaction/claim boundary.  A mount may be
             # replaced between the first probe and the actual walk.
-            assert_root_binding(library)
-
-            # --- Safety guard: never mass-delete on an unmounted/unreadable root.
-            if not root.exists() or not root.is_dir() or not os.access(root, os.R_OK):
-                summary.error = "root_path_missing_or_unreadable"
-                summary.aborted = True
-                _finish(
-                    session,
-                    library,
-                    ExternalLibraryScanStatus.ERROR,
-                    summary,
-                    claim_token=claim_token,
-                )
+            try:
+                assert_source_root(library)
+            except ExternalRootBindingError as exc:
                 logger.warning(
-                    "scan[lib=%s] aborted: root %s missing/unreadable",
-                    library_id,
-                    root,
+                    "scan[lib=%s] aborted: root %s not usable", library_id, root
                 )
-                if job_context is not None:
-                    job_context.finish(JobOutcome.FAILED, error=summary.error)
-                return summary.as_dict()
+                return abort(_source_root_error(library, exc))
 
             # Refresh the detected filesystem class so the UI / watcher know
             # whether real-time watching can work for this root.
@@ -1215,31 +1561,32 @@ def scan_library(
             session.add(library)
             session.commit()
 
-            scan_root = root
+            scope: tuple[str, ...] = ()
             if relative_path:
                 candidate = (root / relative_path).resolve()
                 if candidate != root and root not in candidate.parents:
                     raise ValueError("path_outside_library_root")
                 if not candidate.is_dir() or not os.access(candidate, os.R_OK):
                     raise ValueError("path_missing_or_unreadable")
-                scan_root = candidate
+                scope = candidate.relative_to(root).parts
 
-            # Retain the legacy traversal as a complete-traversal error guard;
-            # all catalog truth below comes from the descriptor-pinned snapshot.
-            _walk(scan_root)
-            pinned_snapshot = _walk_pinned(root, expected_root_marker(library))
-            disk = {
-                path: (entry.size, entry.mtime)
-                for path, entry in pinned_snapshot.files.items()
-                if not relative_path
-                or path == str(scan_root)
-                or path.startswith(str(scan_root) + os.sep)
-            }
-            # The walk is a pathname snapshot.  Revalidate the marker and root
-            # identity before interpreting it as catalog truth; a replacement
-            # mount during traversal must not become a new index or deletion
-            # set.
-            assert_root_binding(library)
+            # One traversal, anchored to the root's descriptor. The root must
+            # still be that directory before the listing becomes catalog truth:
+            # a replacement mount must not become a new index or deletion set.
+            try:
+                snapshot = _walk_pinned(
+                    root,
+                    scope,
+                    expected_marker=expected_root_marker(library)
+                    if library.writeback_enabled
+                    else None,
+                )
+                snapshot.assert_root_unchanged(root)
+                if library.writeback_enabled:
+                    assert_root_binding(library)
+            except ExternalRootBindingError as exc:
+                return abort(failure_of(exc))
+            disk = snapshot.files
 
             live_files = session.exec(
                 select(File).where(
@@ -1247,13 +1594,9 @@ def scan_library(
                     live(File),
                 )
             ).all()
-            if relative_path:
-                prefix = str(scan_root) + os.sep
-                live_files = [
-                    row
-                    for row in live_files
-                    if row.path == str(scan_root) or row.path.startswith(prefix)
-                ]
+            if scope:
+                prefix = str(root.joinpath(*scope)) + os.sep
+                live_files = [row for row in live_files if row.path.startswith(prefix)]
             db_by_path = {f.path: f for f in live_files}
             tombstones = {
                 row.source_key
@@ -1265,28 +1608,60 @@ def scan_library(
                 ).all()
             }
 
-            if not disk and db_by_path:
-                summary.error = "root_empty_aborted"
-                summary.aborted = True
-                assert pinned_snapshot is not None
-                pinned_snapshot.close()
-                pinned_snapshot = None
-                _finish(
-                    session,
-                    library,
-                    ExternalLibraryScanStatus.ERROR,
-                    summary,
-                    claim_token=claim_token,
-                )
+            def key_of(path: str) -> str:
+                return Path(path).relative_to(root).as_posix()
+
+            new_paths = [
+                path
+                for path in disk
+                if path not in db_by_path and key_of(path) not in tombstones
+            ]
+            absent = [row for path, row in db_by_path.items() if path not in disk]
+            moves = _find_moves(snapshot, new_paths, absent)
+            moved_ids = {row.id for row in moves.files.values()}
+            missing = [row for row in absent if row.id not in moved_ids]
+            verdict = judge_absences(
+                AbsenceEvidence(indexed=len(db_by_path), absent=len(missing)),
+                approved=None if scope else library.approved_removal_count,
+            )
+            if verdict is AbsenceVerdict.BLOCK:
+                summary.block_removals([row.source_key or row.path for row in missing])
                 logger.warning(
-                    "scan[lib=%s] aborted: root %s empty but %d indexed files exist",
+                    "scan[lib=%s] blocked: %d of %d indexed files absent",
                     library_id,
-                    root,
+                    len(missing),
                     len(db_by_path),
                 )
-                if job_context is not None:
-                    job_context.finish(JobOutcome.FAILED, error=summary.error)
-                return summary.as_dict()
+                if scope:
+                    # A folder cannot judge its whole source: a full scan
+                    # decides, and asks for approval if it must.
+                    result = abort(None)
+                    request_scan(session, library_id)
+                    from app.modules.work import nudge
+
+                    nudge(JobKind.SOURCES_SCAN)
+                    return result
+                return abort(None, judgement=_RemovalJudgement(len(missing)))
+
+            moved_models: set[int] = set()
+            for path, row in moves.files.items():
+                del db_by_path[row.path]
+                _move_external_file(
+                    session,
+                    row,
+                    path=path,
+                    source_key=key_of(path),
+                    source_mtime=disk[path].mtime,
+                )
+                db_by_path[path] = row
+                moved_models.add(row.model_id)
+                summary.moved += 1
+            _follow_moved_models(
+                session,
+                library,
+                moved_models,
+                lambda key: _mounted_collection(session, key),
+            )
 
             if job_context is not None:
                 job_context.update(
@@ -1298,49 +1673,52 @@ def scan_library(
             observation_time = utcnow()
             homes = _ScanHomes()
 
-            for index, (path, (size, mtime)) in enumerate(disk.items(), start=1):
-                assert_root_binding(library)
+            for index, (path, entry) in enumerate(disk.items(), start=1):
                 if job_context is not None and progress_updates.should_flush(index):
                     job_context.update(
                         step=index,
                         total_steps=len(disk),
                         label="hashing",
                         stage="hashing",
-                        current_item=Path(path).name,
+                        current_item=entry.name,
                         processed=index,
                         progress=index / len(disk) * 100,
                     )
+                if path in moves.files:
+                    continue
                 existing = db_by_path.get(path)
+                size, mtime = entry.size, entry.mtime
                 try:
-                    source_key = Path(path).relative_to(root).as_posix()
-                    if source_key in tombstones and existing is None:
+                    if existing is None and key_of(path) in tombstones:
                         summary.skipped += 1
                         continue
-                    entry = pinned_snapshot.files.get(path)
-                    if entry is None:
-                        raise ExternalRootBindingError(
-                            "mismatch", "external_snapshot_changed"
-                        )
-                    with _open_pinned_file(entry):
+                    if (
+                        existing is not None
+                        and existing.size_bytes == size
+                        and existing.source_mtime is not None
+                        and abs(existing.source_mtime - mtime) <= _MTIME_TOLERANCE_S
+                        and not _source_hash_due(existing, observation_time)
+                    ):
+                        summary.skipped += 1
+                        continue
+                    with _open_pinned_file(snapshot, entry):
                         if existing is None:
                             _index_external_file(
-                                session, library, Path(path), size, mtime, homes=homes
+                                session,
+                                library,
+                                Path(path),
+                                size,
+                                mtime,
+                                blob_hash=moves.hashes.get(path),
+                                homes=homes,
                             )
                             summary.added += 1
-                        elif (
-                            existing.size_bytes == size
-                            and existing.source_mtime is not None
-                            and abs(existing.source_mtime - mtime) <= _MTIME_TOLERANCE_S
-                            and not _source_hash_due(existing, observation_time)
+                        elif _reindex_changed(
+                            session, existing, Path(path), size, mtime
                         ):
-                            summary.skipped += 1
+                            summary.updated += 1
                         else:
-                            if _reindex_changed(
-                                session, existing, Path(path), size, mtime
-                            ):
-                                summary.updated += 1
-                            else:
-                                summary.skipped += 1
+                            summary.skipped += 1
                 except Exception as exc:  # noqa: BLE001 — per-file boundary
                     # A failed flush leaves the transaction unusable; without a
                     # rollback every later file fails with PendingRollbackError
@@ -1350,15 +1728,19 @@ def scan_library(
                     logger.exception("scan[lib=%s] failed on %s", library_id, path)
                     summary.errors.append(f"{path}: {exc}")
 
-            assert_root_binding(library)
-            assert pinned_snapshot is not None
+            # The listing is applied as absence only while the root is still
+            # the directory that was walked.
+            try:
+                snapshot.assert_root_unchanged(root)
+                if library.writeback_enabled:
+                    assert_root_binding(library)
+            except ExternalRootBindingError as exc:
+                return abort(failure_of(exc))
             if library.collection_mode == ExternalLibraryCollectionMode.MIRROR:
                 _repair_mirrored_collection_names(session, root, set(disk), db_by_path)
-            for path, file_row in db_by_path.items():
-                assert_root_binding(library)
-                if path not in disk:
-                    _remove_external_file(session, file_row)
-                    summary.removed += 1
+            for file_row in missing:
+                _remove_external_file(session, file_row)
+                summary.removed += 1
 
             # A clean run is OK; a run that completed but had per-file failures is
             # PARTIAL so the green status never hides a persistent error.
@@ -1367,20 +1749,23 @@ def scan_library(
                 if summary.errors
                 else ExternalLibraryScanStatus.OK
             )
+            snapshot.close()
+            snapshot = None
             _finish(
                 session,
                 library,
                 final_status,
                 summary,
                 claim_token=claim_token,
+                judgement=None if scope else _RemovalJudgement(None),
             )
-            pinned_snapshot.close()
-            pinned_snapshot = None
             logger.info(
-                "scan[lib=%s] done added=%d updated=%d removed=%d skipped=%d errors=%d",
+                "scan[lib=%s] done added=%d updated=%d moved=%d removed=%d "
+                "skipped=%d errors=%d",
                 library_id,
                 summary.added,
                 summary.updated,
+                summary.moved,
                 summary.removed,
                 summary.skipped,
                 len(summary.errors),
@@ -1408,22 +1793,7 @@ def scan_library(
                 )
         except Exception as exc:  # noqa: BLE001 — never leave the row RUNNING
             logger.exception("scan[lib=%s] crashed", library_id)
-            if pinned_snapshot is not None:
-                pinned_snapshot.close()
-                pinned_snapshot = None
-            summary.error = f"scan_failed: {exc}"
-            summary.aborted = True
-            # _finish stamps last_scanned_at so the scheduler doesn't immediately
-            # re-fire the same failing scan; ERROR is terminal so it's due again.
-            _finish(
-                session,
-                library,
-                ExternalLibraryScanStatus.ERROR,
-                summary,
-                claim_token=claim_token,
-            )
-            if job_context is not None:
-                job_context.finish(JobOutcome.FAILED, error=summary.error)
+            return abort(f"scan_failed: {exc}")
 
     return summary.as_dict()
 

@@ -30,8 +30,9 @@ class ExternalLibrary(SQLModel, table=True):
     """A user-managed mounted or remote source indexed into the catalog.
 
     The source is authoritative. PrintStash stores generated thumbnails and
-    metadata, then reads originals through ArtifactContent. Mounted sources may
-    allow create-only write-back. S3, WebDAV, SFTP, and Google Drive sources are
+    metadata, then reads originals through ArtifactContent. Every source is
+    read-only unless a mounted one has write-back switched on, which allows
+    create-only writes. S3, WebDAV, SFTP, and Google Drive sources are always
     read-only.
     Trash and garbage collection never delete source bytes.
     """
@@ -53,12 +54,13 @@ class ExternalLibrary(SQLModel, table=True):
         default=None, foreign_key="storage_connections.id", index=True
     )
     source_prefix: str = Field(default="", max_length=1024)
-    # Remote sources are indexed read-only. An explicit future capability can
-    # opt in only after provider-specific atomic publication is proven.
+    # Create-only write-back into a mounted source. Off by default: a source
+    # is read-only and PrintStash writes nothing into it. Remote sources never
+    # enable it.
     writeback_enabled: bool = Field(default=False)
-    # Random, durable identity for the exact external root.  Legacy rows are
-    # intentionally NULL and remain read-only until an administrator explicitly
-    # enrolls the mounted directory.
+    # Random, durable identity for the exact external root, proven by the
+    # marker file write-back creates. Set whenever write-back is on; a
+    # read-only source never needs one.
     root_identity: Optional[str] = Field(default=None, max_length=64, index=True)
     enabled: bool = Field(default=True, index=True)
     # Legacy fixed-interval scheduling. Retained for back-compat / migration
@@ -94,6 +96,13 @@ class ExternalLibrary(SQLModel, table=True):
     # for different folders widen it to a full scan.
     scan_requested_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     scan_requested_path: Optional[str] = Field(default=None, max_length=4096)
+    # Removals the last complete scan proposed but did not apply, because
+    # they were more than the absence guard lets a scan conclude on its own.
+    # NULL when nothing awaits approval.
+    pending_removal_count: Optional[int] = Field(default=None)
+    # The proposal an administrator approved; the next full scan consumes it
+    # and applies at most this many removals.
+    approved_removal_count: Optional[int] = Field(default=None)
 
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)

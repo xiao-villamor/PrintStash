@@ -239,14 +239,20 @@ class TestModel:
         nas = tmp_path / "nas"
         a = _drop(nas, "a.gcode", payload)
         b = _drop(nas, "b.gcode", payload)
+        # An unrelated Model keeps the source from being emptied, which the
+        # absence guard would refuse without approval.
+        _drop(nas, "unrelated.gcode", payload + b"\n; distinct\nG1 X9 Y9\n")
         lib = build_external_library(db_session, nas, name="nas")
         external_library.scan_library(lib.id)
         db_session.expire_all()
         model_id = (
             db_session.exec(
-                select(File).where(File.is_external == True)  # noqa: E712
+                select(File).where(
+                    File.is_external == True,  # noqa: E712
+                    File.original_filename == "a.gcode",
+                )
             )
-            .first()
+            .one()
             .model_id
         )
 
@@ -259,8 +265,6 @@ class TestModel:
 
         # Remove the last one → the model itself is trashed.
         b.unlink()
-        # Keep the root non-empty so the safety guard doesn't abort the scan.
-        _drop(nas, "unrelated.gcode", payload + b"\n; distinct\nG1 X9 Y9\n")
         summary = external_library.scan_library(lib.id)
         db_session.expire_all()
         assert db_session.get(Model, model_id).deleted_at is not None
