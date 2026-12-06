@@ -23,10 +23,12 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 - Fix browser-extension uploads returning a server error on filesystems that use unsigned 64-bit inode numbers.
 - Keep MakerWorld packages selectable when a print profile name contains a greater-than sign.
+- Fix the thermal deviation calendar series in the analytics API, which returned a server error.
 
 ### Performance
 
 - Speed up long printer telemetry ranges and fleet state history by reusing derived state intervals and complete measurement rollups.
+- Analytics catalog reads for users with shared collections take about a tenth of a second at 100,000 prints instead of more than a minute.
 - Reduce the work needed to generate CPU thumbnails by reusing WebP setup across workers and finding duplicate triangles faster.
 - Let large binary STL covers rendered by streaming share the worker memory budget with other thumbnails.
 - Reduce temporary geometry copies when computing normals for CPU thumbnails.

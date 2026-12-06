@@ -7,7 +7,12 @@ import pytest
 from app.db.models import FileType, PrinterRole, PrintJobState
 from app.modules.analytics.duckdb_metrics import DuckDBMetricReader
 from app.modules.analytics.duckdb_projection import rebuild_print_projection
-from app.modules.analytics.metric_catalog import METRICS, CalendarGrain, MetricKind
+from app.modules.analytics.metric_catalog import (
+    METRICS,
+    CalendarGrain,
+    MetricKind,
+    supports_calendar,
+)
 from app.modules.analytics.metric_reads import (
     Calendar,
     Measurement,
@@ -380,6 +385,43 @@ class _RecordingReader:
         return self.rows
 
 
+class TestGrantedScope:
+    """A non-administrator's visible rows reach DuckDB as registered columns."""
+
+    def test_matches_missing_printers_and_collections_exactly(
+        self, db_session, make_model, make_file, make_printer, make_print_job, tmp_path
+    ):
+        model = make_model()
+        artifact = make_file(model)
+        printer, moved_to = make_printer(), make_printer()
+        manual, printed, moved = (
+            make_print_job(artifact, printer=job_printer, state=PrintJobState.COMPLETED)
+            for job_printer in (None, printer, printer)
+        )
+        store = _DuckDBContractStore(tmp_path)
+        store.publish(db_session)
+        # The scope says the last job now belongs to another printer, so its
+        # projected row is stale and stays hidden.
+        scope = VisiblePrints(
+            (VisibleModel(model.id, None),),
+            tuple(
+                VisiblePrint(job.id, model.id, artifact.id, job_printer)
+                for job, job_printer in (
+                    (manual, None),
+                    (printed, printer.id),
+                    (moved, moved_to.id),
+                )
+            ),
+        )
+
+        [row] = store.reader.read(
+            MetricRequest(MetricKind.COLLECTION_TOTALS, MetricFilters(), None), scope
+        )
+
+        assert row.keys == {"collection_id": None}
+        assert row.values["completed"] == Measurement(2, 2)
+
+
 class TestMetricReads:
     def test_catalog_declares_each_kind(self):
         assert set(METRICS) == set(MetricKind)
@@ -499,6 +541,34 @@ class TestMetricReads:
             )
             for r in query(MetricKind.PRINT_OUTCOMES, calendar=calendar)
         ] == expected
+
+    @pytest.mark.parametrize(
+        "kind", [kind for kind in MetricKind if supports_calendar(kind)], ids=str
+    )
+    def test_each_calendar_metric_reads_a_daily_series(self, query, kind):
+        rows = query(
+            kind,
+            MetricFilters(start_at=_MAR_29 - timedelta(days=2), end_at=_AS_OF),
+            calendar=Calendar(CalendarGrain.DAY, "Europe/Madrid"),
+        )
+
+        assert rows
+        assert all(isinstance(row.keys["bucket"], date) for row in rows)
+
+    def test_thermal_deviation_buckets_follow_the_local_calendar(self, query):
+        # The summarized print finished at 00:30 UTC on 29 March, which is
+        # still 28 March in Honolulu.
+        rows = query(
+            MetricKind.THERMAL_DEVIATION,
+            MetricFilters(end_at=_AS_OF),
+            calendar=Calendar(CalendarGrain.DAY, "Pacific/Honolulu"),
+        )
+
+        assert [
+            (row.keys["bucket"], row.values["mean_deviation_c"])
+            for row in rows
+            if row.keys["sensor"] == "nozzle"
+        ] == [(date(2026, 3, 28), Measurement(4, 1))]
 
     def test_combines_all_print_filters(self, query, catalog_vault):
         _, _, _, _, printer, model, *_ = catalog_vault

@@ -1,11 +1,12 @@
 """DuckDB adapter for the Statistics metric reader."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import duckdb
+import numpy as np
 
 from app.modules.analytics.duckdb_projection import connect
 from app.modules.analytics.duckdb_state_intervals import (
@@ -305,34 +306,68 @@ def _where(clauses: list[str]) -> str:
     return " AND ".join(clauses) if clauses else "TRUE"
 
 
+def _ids(values) -> np.ndarray:
+    return np.fromiter(values, dtype=np.int64)
+
+
 def _bind_scope(
-    scope: AllFacts | VisibleArtifacts | VisiblePrints, bindings: dict
+    engine: "DuckDBPyConnection", scope: AllFacts | VisibleArtifacts | VisiblePrints
 ) -> tuple[str, str]:
+    """Register the caller's visible rows on this read's own cursor.
+
+    A Python list parameter is converted element by element, which took about
+    ten seconds per 100,000 ids; NumPy columns are scanned in place. The
+    registration lives and dies with the cursor, so concurrent reads never
+    share a scope.
+    """
     if isinstance(scope, AllFacts):
         return "", "TRUE"
-    bindings["models"] = [row.id for row in scope.models]
-    bindings["collections"] = [row.collection_id for row in scope.models]
+    engine.register(
+        "scope_models",
+        {
+            "id": _ids(row.id for row in scope.models),
+            # NumPy integers have no null; the mask below restores it.
+            "collection_id": _ids(
+                0 if row.collection_id is None else row.collection_id
+                for row in scope.models
+            ),
+            "has_collection": np.fromiter(
+                (row.collection_id is not None for row in scope.models), dtype=bool
+            ),
+        },
+    )
     model_scope = """
         JOIN (
-            SELECT unnest($models::BIGINT[]) AS id,
-                   unnest($collections::BIGINT[]) AS collection_id
+            SELECT id, CASE WHEN has_collection THEN collection_id END AS collection_id
+            FROM scope_models
         ) scope ON scope.id = m.id
     """
     if isinstance(scope, VisibleArtifacts):
-        bindings["ids"] = list(scope.ids)
-        return model_scope, "a.id IN (SELECT unnest($ids::BIGINT[]))"
-    bindings["jobs"] = [asdict(row) for row in scope.jobs]
+        engine.register("scope_artifacts", {"id": _ids(scope.ids)})
+        return model_scope, "a.id IN (SELECT id FROM scope_artifacts)"
+    engine.register(
+        "scope_jobs",
+        {
+            "id": _ids(row.id for row in scope.jobs),
+            "model_id": _ids(row.model_id for row in scope.jobs),
+            "file_id": _ids(row.file_id for row in scope.jobs),
+            "printer_id": _ids(
+                0 if row.printer_id is None else row.printer_id for row in scope.jobs
+            ),
+            "has_printer": np.fromiter(
+                (row.printer_id is not None for row in scope.jobs), dtype=bool
+            ),
+        },
+    )
     return (
         model_scope,
         """
         EXISTS (
-            SELECT 1
-            FROM (SELECT unnest($jobs::STRUCT(
-                id BIGINT, model_id BIGINT, file_id BIGINT, printer_id BIGINT
-            )[], recursive := true)) visible
+            SELECT 1 FROM scope_jobs visible
             WHERE visible.id = p.id AND visible.model_id = p.model_id
                 AND visible.file_id = p.file_id
-                AND visible.printer_id IS NOT DISTINCT FROM p.printer_id
+                AND CASE WHEN visible.has_printer THEN visible.printer_id END
+                    IS NOT DISTINCT FROM p.printer_id
         )
     """,
     )
@@ -463,7 +498,8 @@ def _source(
             """)
         case MetricSource.THERMAL_SUMMARY:
             return _Source("""
-                SELECT p.printer_id, p.material_type, sensor, deviation_c, heatup_seconds
+                SELECT p.printer_id, p.material_type, p.occurred_at, sensor,
+                    deviation_c, heatup_seconds
                 FROM analytics_print_telemetry_summary s JOIN jobs p ON p.id = s.id
                 CROSS JOIN LATERAL (VALUES
                     ('nozzle', s.nozzle_mean_deviation_c, s.nozzle_heatup_seconds),
@@ -573,7 +609,7 @@ def _read(
             if definition.source is MetricSource.ARTIFACT and key is MetricFilter.MODEL:
                 qualifier, column = "m", "id"
             predicates[key] = f"{qualifier}.{column} = ${key.value}"
-    model_join, fact_scope = _bind_scope(scope, bindings)
+    model_join, fact_scope = _bind_scope(engine, scope)
     if (
         definition.source is MetricSource.THERMAL_SAMPLES
         and engine.execute(
