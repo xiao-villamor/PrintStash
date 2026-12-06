@@ -52,6 +52,11 @@ from tests.factories import (
     build_model,
     build_storage_connection,
 )
+from tests.integration.modules.sources.external_library._helpers import (
+    make_read_only,
+    make_writable,
+    tree_snapshot,
+)
 from tests.paths import FIXTURES_DIR
 
 FIXTURE_GCODE = FIXTURES_DIR / "sample.gcode"
@@ -245,32 +250,50 @@ class TestCreateLibrary:
         assert response.json()["detail"] == "root_marker_unwritable"
         assert db_session.exec(select(ExternalLibrary)).all() == []
 
-    def test_read_only_root_reports_enrollment_write_requirement(
+    def test_read_only_root_is_added_without_writing_to_it(
         self,
         tmp_path: Path,
         client: TestClient,
         db_session: Session,
         auth_headers: dict,
-        monkeypatch,
     ) -> None:
         _enable_feature(db_session)
         root = tmp_path / "read-only-nas"
+        _drop_gcode(root, "benchy.gcode")
+        make_read_only(root)
+        before = tree_snapshot(root)
+        try:
+            response = client.post(
+                "/api/v1/libraries",
+                headers=auth_headers,
+                json={"name": "read-only", "root_path": str(root)},
+            )
+            after = tree_snapshot(root)
+        finally:
+            make_writable(root)
+
+        assert response.status_code == 201, response.text
+        assert after == before
+
+    def test_a_new_mounted_source_is_read_only(
+        self,
+        tmp_path: Path,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict,
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
         root.mkdir()
 
-        import app.modules.sources.root_binding as root_binding
-
-        monkeypatch.setattr(
-            root_binding.os, "access", lambda _root, mode: mode == os.R_OK
-        )
         response = client.post(
             "/api/v1/libraries",
             headers=auth_headers,
-            json={"name": "read-only", "root_path": str(root)},
+            json={"name": "nas", "root_path": str(root)},
         )
 
-        assert response.status_code == 409
-        assert response.json()["detail"] == "root_marker_unwritable"
-        assert db_session.exec(select(ExternalLibrary)).all() == []
+        body = response.json()
+        assert (body["writeback_enabled"], body["binding_state"]) == (False, "bound")
 
     def test_create_library_rejects_unreadable_root(
         self,
