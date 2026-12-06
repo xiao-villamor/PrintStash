@@ -155,10 +155,10 @@ class TestScanLibrary:
 
         real_index = external_library._index_external_file
 
-        def flaky(session, library, source_path, size, mtime):  # type: ignore[no-untyped-def]
+        def flaky(session, library, source_path, size, mtime, **options):  # type: ignore[no-untyped-def]
             if source_path.name == "bad.gcode":
                 raise RuntimeError("simulated parse failure")
-            return real_index(session, library, source_path, size, mtime)
+            return real_index(session, library, source_path, size, mtime, **options)
 
         monkeypatch.setattr(external_library, "_index_external_file", flaky)
 

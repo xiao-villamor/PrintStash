@@ -200,13 +200,13 @@ class TestScanFailureBoundary:
     def _failing_flush(monkeypatch: pytest.MonkeyPatch) -> None:
         real_index = external_library._index_external_file
 
-        def index(session, library, source_path, size, mtime):  # type: ignore[no-untyped-def]
+        def index(session, library, source_path, size, mtime, **options):  # type: ignore[no-untyped-def]
             if source_path.name == "bad.gcode":
                 # Two rows on one unique path: the flush itself fails.
                 session.add(Collection(name="a", slug="dup", path="dup"))
                 session.add(Collection(name="b", slug="dup", path="dup"))
                 session.flush()
-            return real_index(session, library, source_path, size, mtime)
+            return real_index(session, library, source_path, size, mtime, **options)
 
         monkeypatch.setattr(external_library, "_index_external_file", index)
 

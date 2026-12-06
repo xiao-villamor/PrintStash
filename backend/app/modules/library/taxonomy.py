@@ -79,6 +79,8 @@ def resolve_or_create_collection(
     segments = [s.strip() for s in raw_path.split("/") if s.strip()]
     if not segments:
         return None
+    # Refuse a tree too deep before creating any of its ancestors.
+    collection_path_for(raw_path)
 
     parent: Optional[Collection] = None
     for name in segments:
@@ -177,6 +179,7 @@ def resolve_or_create_collection_in_transaction(
     segments = [s.strip() for s in raw_path.split("/") if s.strip()]
     if not segments:
         return None
+    collection_path_for(raw_path)
     parent: Optional[Collection] = None
     for name in segments:
         slug = collection_slug(name)

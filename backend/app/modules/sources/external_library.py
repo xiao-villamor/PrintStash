@@ -31,6 +31,7 @@ from croniter import croniter
 from printstash_core.files import slugify
 from sqlalchemy import exists, func, or_, update
 from sqlalchemy.orm import lazyload
+from sqlalchemy.orm.exc import ObjectDeletedError
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
@@ -445,12 +446,44 @@ def _repair_mirrored_collection_names(
             session.commit()
 
 
+class _ScanHomes:
+    """The Collection each folder of one scan files its Models under.
+
+    Thousands of files share a folder. Resolving the folder for every file
+    walked its whole chain, one statement per level; a remembered folder costs
+    one primary-key read, which also notices a Collection trashed meanwhile and
+    resolves it again (the resolver revives it, as it always has). A rollback
+    can discard a Collection this scan created, so the scan forgets them all.
+    """
+
+    def __init__(self) -> None:
+        self._by_path: dict[str, Collection] = {}
+
+    def mirrored(self, session: Session, path: str) -> Collection | None:
+        remembered = self._by_path.get(path)
+        if remembered is not None:
+            try:
+                if remembered.deleted_at is None:
+                    return remembered
+            except ObjectDeletedError:
+                pass
+        resolved = taxonomy.resolve_or_create_mirrored_collection(session, path)
+        if resolved is not None:
+            self._by_path[path] = resolved
+        return resolved
+
+    def forget(self) -> None:
+        self._by_path.clear()
+
+
 def _index_external_file(
     session: Session,
     library: ExternalLibrary,
     source_path: Path,
     size: int,
     mtime: float,
+    *,
+    homes: _ScanHomes | None = None,
 ) -> None:
     """Index a not-yet-known on-disk file as an external (in-place) artifact."""
     file_type = SUFFIX_TO_FILE_TYPE[source_path.suffix.lower()]
@@ -461,11 +494,11 @@ def _index_external_file(
         coll_path = _collection_path_for(session, library, source_path)
         if not coll_path:
             return None
-        return (
-            taxonomy.resolve_or_create_mirrored_collection(session, coll_path)
-            if library.collection_mode == ExternalLibraryCollectionMode.MIRROR
-            else session.get(Collection, library.target_collection_id)
-        )
+        if library.collection_mode != ExternalLibraryCollectionMode.MIRROR:
+            return session.get(Collection, library.target_collection_id)
+        if homes is None:
+            return taxonomy.resolve_or_create_mirrored_collection(session, coll_path)
+        return homes.mirrored(session, coll_path)
 
     model, created = resolve_or_create_model(
         session,
@@ -1261,6 +1294,7 @@ def scan_library(
                 )
             progress_updates = _ScanProgressCoalescer(total=len(disk))
             observation_time = utcnow()
+            homes = _ScanHomes()
 
             for index, (path, (size, mtime)) in enumerate(disk.items(), start=1):
                 assert_root_binding(library)
@@ -1288,7 +1322,7 @@ def scan_library(
                     with _open_pinned_file(entry):
                         if existing is None:
                             _index_external_file(
-                                session, library, Path(path), size, mtime
+                                session, library, Path(path), size, mtime, homes=homes
                             )
                             summary.added += 1
                         elif (
@@ -1310,6 +1344,7 @@ def scan_library(
                     # rollback every later file fails with PendingRollbackError
                     # and the whole scan ends in ERROR (#633).
                     session.rollback()
+                    homes.forget()
                     logger.exception("scan[lib=%s] failed on %s", library_id, path)
                     summary.errors.append(f"{path}: {exc}")
 
