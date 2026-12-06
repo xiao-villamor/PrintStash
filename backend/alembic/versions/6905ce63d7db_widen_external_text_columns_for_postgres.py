@@ -17,9 +17,10 @@ source can produce:
 
 Every change widens, so no stored row can violate the new definition and no
 repair is needed. PostgreSQL alters each column in place without rewriting the
-table (``varchar(n)`` to a larger ``n`` or to ``text`` is binary coercible).
-SQLite rebuilds each table, which drops its triggers; they are saved and
-reinstalled around the rebuilds, as ``a15ceb9423a1`` does. Downgrading narrows
+table (``varchar(n)`` to a larger ``n`` or to ``text`` is binary coercible),
+once the triggers that read those columns are out of the way. SQLite rebuilds
+each table, which drops its triggers. Both keep every trigger; see
+``_preserve_triggers``. Downgrading narrows
 the columns again and fails on PostgreSQL if a longer value was stored since.
 
 Revision ID: 6905ce63d7db
@@ -42,16 +43,37 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
-@contextmanager
-def _preserve_sqlite_triggers():
-    """Drop every trigger for the rebuilds and reinstall it afterwards.
+# Every table this revision alters.
+_TABLES = (
+    "artifact_material_requirements",
+    "audit_logs",
+    "collections",
+    "external_libraries",
+    "external_library_tombstones",
+    "files",
+    "metadata",
+    "print_jobs",
+    "printer_files",
+    "printer_material_slots",
+    "tags",
+)
 
-    A rebuild drops the table's own triggers, and SQLite validates the
-    triggers of other tables that name it while renaming the copy into place.
-    PostgreSQL alters the columns in place and keeps its triggers itself.
+
+@contextmanager
+def _preserve_triggers():
+    """Drop the triggers in the way of the column changes, then reinstall them.
+
+    SQLite: a rebuild drops the table's own triggers, and SQLite validates the
+    triggers of other tables that name it while renaming the copy into place,
+    so every trigger is saved and reinstalled, as ``a15ceb9423a1`` does.
+
+    PostgreSQL refuses to change the type of a column a trigger's ``WHEN``
+    clause reads (``ps_browse_v4`` reads ``files.source_key``). The triggers
+    on the altered tables are saved by ``pg_get_triggerdef`` into a temporary
+    table in the same statement that drops them, and recreated from it after
+    the change. Both run on the server, so ``--sql`` renders them too.
     """
     bind = op.get_bind()
-    triggers = []
     if bind.dialect.name == "sqlite":
         triggers = bind.execute(
             sa.text("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'")
@@ -59,22 +81,65 @@ def _preserve_sqlite_triggers():
         for name, _sql in triggers:
             quoted = name.replace('"', '""')
             bind.exec_driver_sql(f'DROP TRIGGER "{quoted}"')
-    try:
-        yield
-    finally:
-        for _name, sql in triggers:
-            bind.exec_driver_sql(sql)
+        try:
+            yield
+        finally:
+            for _name, sql in triggers:
+                bind.exec_driver_sql(sql)
+        return
+    tables = ", ".join(f"'{table}'" for table in _TABLES)
+    op.execute(
+        f"""
+        CREATE TEMPORARY TABLE _printstash_widen_triggers AS
+        SELECT c.relname AS table_name,
+               t.tgname AS trigger_name,
+               pg_get_triggerdef(t.oid) AS definition
+        FROM pg_trigger t
+        JOIN pg_class c ON c.oid = t.tgrelid
+        WHERE NOT t.tgisinternal
+          AND c.relnamespace = current_schema()::regnamespace
+          AND c.relname IN ({tables})
+        """
+    )
+    op.execute(
+        """
+        DO $$
+        DECLARE saved record;
+        BEGIN
+            FOR saved IN SELECT * FROM _printstash_widen_triggers LOOP
+                EXECUTE format(
+                    'DROP TRIGGER %I ON %I', saved.trigger_name, saved.table_name
+                );
+            END LOOP;
+        END
+        $$
+        """
+    )
+    yield
+    op.execute(
+        """
+        DO $$
+        DECLARE saved record;
+        BEGIN
+            FOR saved IN SELECT * FROM _printstash_widen_triggers LOOP
+                EXECUTE saved.definition;
+            END LOOP;
+        END
+        $$
+        """
+    )
+    op.execute("DROP TABLE _printstash_widen_triggers")
 
 
 def upgrade() -> None:
     """Widen the columns."""
-    with _preserve_sqlite_triggers():
+    with _preserve_triggers():
         _upgrade()
 
 
 def downgrade() -> None:
     """Narrow the columns to their previous lengths."""
-    with _preserve_sqlite_triggers():
+    with _preserve_triggers():
         _downgrade()
 
 
