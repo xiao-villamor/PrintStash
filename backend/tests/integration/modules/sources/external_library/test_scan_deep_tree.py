@@ -133,7 +133,10 @@ class TestDeepTreeScan:
         db_session.expire_all()
         homes = {
             model.name: db_session.get(Collection, model.collection_id).name
-            for model in db_session.exec(select(Model).where(live(Model)))
+            for model in (
+                db_session.get(Model, row.model_id)
+                for row in external_files(db_session)
+            )
         }
         assert homes == {
             LONG_STEM: LONG_FOLDERS[-1],

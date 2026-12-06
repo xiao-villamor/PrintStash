@@ -1012,7 +1012,9 @@ def create_composition_in_transaction(
     parts: list[MultipartPartWrite],
 ) -> MultipartModel:
     """Create a reference-only composition; the command caller owns the commit."""
-    from printstash_core.files import slugify
+    from printstash_core.files import bounded_slug, slugify
+
+    from app.db.text_bounds import column_length
 
     normalized = " ".join(name.split())
     if not normalized or len(normalized) > 255:
@@ -1024,7 +1026,7 @@ def create_composition_in_transaction(
         if collection is None:
             raise MultipartModelError("collection_not_found")
     rbac.require_collection_role(session, user, collection_id, CollectionRole.EDIT)
-    slug = slugify(normalized)
+    slug = bounded_slug(slugify(normalized), column_length(MultipartModel.slug))
     if (
         session.exec(
             select(MultipartModel.id).where(MultipartModel.slug == slug)

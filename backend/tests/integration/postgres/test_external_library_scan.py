@@ -35,6 +35,7 @@ from tests.containers import fresh_postgres_database
 from tests.factories import build_external_library
 from tests.integration.modules.sources.external_library._helpers import (
     enable_feature,
+    external_files,
 )
 from tests.integration.modules.sources.external_library.test_scan_deep_tree import (
     LONG_FOLDERS,
@@ -93,7 +94,9 @@ class TestDeepTreeScanOnPostgres:
         pg.expire_all()
         homes = {
             model.name: pg.get(Collection, model.collection_id).name
-            for model in pg.exec(select(Model).where(live(Model)))
+            for model in (
+                pg.get(Model, row.model_id) for row in external_files(pg)
+            )
         }
         assert homes == {
             LONG_STEM: LONG_FOLDERS[-1],

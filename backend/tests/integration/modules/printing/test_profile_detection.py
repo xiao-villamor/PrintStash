@@ -132,6 +132,25 @@ class TestUpsertDetectedPrinterProfile:
         assert upsert_detected_printer_profile(db_session, {}) is None
         assert db_session.exec(select(PrinterProfile)).all() == []
 
+    def test_creates_nothing_from_a_printer_model_longer_than_its_column(
+        self, db_session: Session
+    ) -> None:
+        # A free-form header comment can run to any length; PostgreSQL would
+        # refuse it in the 128-character column (#633).
+        upsert_detected_printer_profile(db_session, {"printer_model": "X" * 200})
+
+        assert db_session.exec(select(PrinterProfile)).all() == []
+
+    def test_names_the_preset_after_the_model_when_the_preset_is_too_long(
+        self, db_session: Session
+    ) -> None:
+        upsert_detected_printer_profile(
+            db_session,
+            {"printer_model": "Ender-3", "printer_preset_name": "P" * 200},
+        )
+
+        assert db_session.exec(select(PrinterProfile.name)).all() == ["Ender-3"]
+
 
 class TestUpsertDetectedFilamentProfile:
     def test_infers_the_cost_per_kilogram_from_a_print(
@@ -248,6 +267,21 @@ class TestUpsertDetectedFilamentProfile:
 
     def test_creates_nothing_without_a_material(self, db_session: Session) -> None:
         assert upsert_detected_filament_profile(db_session, {}) is None
+        assert db_session.exec(select(FilamentProfile)).all() == []
+
+    def test_ignores_a_brand_longer_than_its_column(self, db_session: Session) -> None:
+        upsert_detected_filament_profile(
+            db_session, {"material_type": "PLA", "material_brand": "B" * 200}
+        )
+
+        row = db_session.exec(select(FilamentProfile)).one()
+        assert (row.name, row.material_brand) == ("PLA", None)
+
+    def test_creates_nothing_from_a_type_longer_than_its_column(
+        self, db_session: Session
+    ) -> None:
+        upsert_detected_filament_profile(db_session, {"material_type": "T" * 200})
+
         assert db_session.exec(select(FilamentProfile)).all() == []
 
 

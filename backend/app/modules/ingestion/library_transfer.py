@@ -60,6 +60,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session_factory
+from app.db.text_bounds import column_length
 from app.modules.identity import rbac
 from app.modules.ingestion import ingestion
 from app.modules.library import (
@@ -1683,6 +1684,7 @@ def _restore_legacy_multipart_model(
                 ).first()
                 is not None
             ),
+            max_length=column_length(MultipartModel.slug),
         )
         if aggregate is None:
             aggregate = MultipartModel(
@@ -1948,18 +1950,10 @@ def import_archive(
                         if model_data.get("collection")
                         else None
                     )
-                    base_slug = storage.slugify(str(model_data["name"]))
-                    generated_slug = storage.ensure_unique_slug(
-                        base_slug,
-                        lambda value: (
-                            session.exec(
-                                select(Model.id).where(Model.slug == value)
-                            ).first()
-                            is not None
-                        ),
-                    )
+                    imported_name = ingestion.checked_model_name(str(model_data["name"]))
+                    generated_slug = ingestion.unique_model_slug(session, imported_name)
                     model = Model(
-                        name=model_data["name"],
+                        name=imported_name,
                         slug=generated_slug,
                         hash=model_data["hash"],
                         description=model_data.get("description"),
@@ -2212,6 +2206,7 @@ def import_archive(
                             ).first()
                             is not None
                         ),
+                        max_length=column_length(MultipartModel.slug),
                     )
                     existing = MultipartModel(
                         name=aggregate_data["name"],

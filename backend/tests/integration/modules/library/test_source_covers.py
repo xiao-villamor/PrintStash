@@ -735,7 +735,7 @@ class TestReconcilePending:
         )
         namespace = backend.namespace_for(cover.storage_key)
         current_ref = provider_ref_for_backend(backend, namespace=namespace)
-        for ref in (current_ref, "foreign-provider"):
+        for index, ref in enumerate((current_ref, "foreign-provider")):
             db_session.add(
                 OwnedStorageObject(
                     backend=backend.backend_name,
@@ -743,7 +743,7 @@ class TestReconcilePending:
                     key=cover.storage_key,
                     object_kind="model_source_cover",
                     state=StorageObjectState.COMMITTED,
-                    token=f"token-{ref}",
+                    token=f"token-{index}",
                     size_bytes=4,
                     provider_ref=ref,
                 )

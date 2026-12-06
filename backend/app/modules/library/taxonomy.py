@@ -2,14 +2,67 @@
 
 from __future__ import annotations
 
-from typing import Iterable, List, Mapping, Optional
+from typing import Callable, Iterable, List, Mapping, Optional
 
 from sqlmodel import Session, select
 
+from app.core.errors import OperationError
 from app.db.models import Collection, Tag
 from app.db.projections import content_changed
 from app.db.scopes import live, trashed
-from app.modules.storage.storage import slugify
+from app.db.text_bounds import column_length
+from app.modules.storage.storage import bounded_slug, ensure_unique_slug, slugify
+
+
+def collection_slug(name: str) -> str:
+    """The slug a folder or collection name gets, within the slug column.
+
+    A name whose slug is longer than the column keeps a prefix and a digest of
+    the whole slug (``bounded_slug``), so the same name always maps to the
+    same slug on every database.
+    """
+    return bounded_slug(slugify(name), column_length(Collection.slug))
+
+
+def collection_name(name: str) -> str:
+    """Return *name* when the collection name column holds it.
+
+    255 characters is the longest folder name a POSIX, SMB or NTFS share can
+    give us. Anything longer is refused rather than shortened: the name is
+    what the user sees, and two folders must not end up with one name.
+    """
+    if len(name) > column_length(Collection.name):
+        raise OperationError("collection_name_too_long")
+    return name
+
+
+def collection_child_path(parent_path: str | None, slug: str) -> str:
+    """The materialised path of a child, refused when the tree is too deep."""
+    path = f"{parent_path}/{slug}" if parent_path else slug
+    if len(path) > column_length(Collection.path):
+        raise OperationError("collection_path_too_long")
+    return path
+
+
+def tag_slug(name: str) -> str:
+    """The slug a tag name gets, within the slug column."""
+    return bounded_slug(slugify(name), column_length(Tag.slug))
+
+
+def tag_name(name: str) -> str:
+    """Return *name* when the tag name column holds it."""
+    if len(name) > column_length(Tag.name):
+        raise OperationError("tag_name_too_long")
+    return name
+
+
+def collection_path_for(raw_path: str) -> str:
+    """The materialised path ``resolve_or_create_collection`` gives *raw_path*."""
+    segments = [s.strip() for s in raw_path.split("/") if s.strip()]
+    path = ""
+    for segment in segments:
+        path = collection_child_path(path or None, collection_slug(segment))
+    return path
 
 
 def resolve_or_create_collection(
@@ -28,17 +81,15 @@ def resolve_or_create_collection(
         return None
 
     parent: Optional[Collection] = None
-    materialised_slug: List[str] = []
     for name in segments:
-        slug = slugify(name)
-        materialised_slug.append(slug)
-        path = "/".join(materialised_slug)
+        slug = collection_slug(name)
+        path = collection_child_path(parent.path if parent else None, slug)
         existing = session.exec(
             select(Collection).where(Collection.path == path)
         ).first()
         if existing is None:
             existing = Collection(
-                name=name,
+                name=collection_name(name),
                 slug=slug,
                 parent_id=parent.id if parent else None,
                 path=path,
@@ -57,6 +108,17 @@ def resolve_or_create_collection(
             session.refresh(existing)
         parent = existing
     return parent
+
+
+def _path_taken(session: Session, parent_path: str | None) -> Callable[[str], bool]:
+    def taken(slug: str) -> bool:
+        path = collection_child_path(parent_path, slug)
+        return (
+            session.exec(select(Collection.id).where(Collection.path == path)).first()
+            is not None
+        )
+
+    return taken
 
 
 def resolve_or_create_mirrored_collection(
@@ -81,21 +143,18 @@ def resolve_or_create_mirrored_collection(
             )
         ).first()
         if existing is None:
-            base = slugify(name) or "folder"
-            slug = base
-            suffix = 2
-            while (
-                session.exec(
-                    select(Collection.id).where(
-                        Collection.path == (f"{parent.path}/{slug}" if parent else slug)
-                    )
-                ).first()
-                is not None
-            ):
-                slug = f"{base}-{suffix}"
-                suffix += 1
-            path = f"{parent.path}/{slug}" if parent else slug
-            existing = Collection(name=name, slug=slug, parent_id=parent_id, path=path)
+            parent_path = parent.path if parent else None
+            slug = ensure_unique_slug(
+                slugify(name),
+                _path_taken(session, parent_path),
+                max_length=column_length(Collection.slug),
+            )
+            existing = Collection(
+                name=collection_name(name),
+                slug=slug,
+                parent_id=parent_id,
+                path=collection_child_path(parent_path, slug),
+            )
             session.add(existing)
             content_changed(session, "collection", (row.id for row in (existing,)))
             session.commit()
@@ -119,11 +178,9 @@ def resolve_or_create_collection_in_transaction(
     if not segments:
         return None
     parent: Optional[Collection] = None
-    materialised_slug: List[str] = []
     for name in segments:
-        slug = slugify(name)
-        materialised_slug.append(slug)
-        path = "/".join(materialised_slug)
+        slug = collection_slug(name)
+        path = collection_child_path(parent.path if parent else None, slug)
         existing = session.exec(
             select(Collection).where(Collection.path == path, live(Collection))
         ).first()
@@ -133,7 +190,7 @@ def resolve_or_create_collection_in_transaction(
             ).first()
         if existing is None:
             existing = Collection(
-                name=name,
+                name=collection_name(name),
                 slug=slug,
                 parent_id=parent.id if parent else None,
                 path=path,
@@ -193,13 +250,13 @@ def resolve_or_create_tags(session: Session, names: Iterable[str]) -> List[Tag]:
         name = raw.strip()
         if not name:
             continue
-        slug = slugify(name)
+        slug = tag_slug(name)
         if slug in seen:
             continue
         seen.add(slug)
         existing = session.exec(select(Tag).where(Tag.slug == slug)).first()
         if existing is None:
-            existing = Tag(name=name, slug=slug)
+            existing = Tag(name=tag_name(name), slug=slug)
             session.add(existing)
             session.commit()
             session.refresh(existing)
@@ -224,7 +281,7 @@ def resolve_or_create_tags_in_transaction(
     seen: set[str] = set()
     for raw in names:
         name = raw.strip()
-        slug = slugify(name)
+        slug = tag_slug(name)
         if not name or not slug or slug in seen:
             continue
         seen.add(slug)
@@ -234,7 +291,7 @@ def resolve_or_create_tags_in_transaction(
                 select(Tag).where(Tag.slug == slug, trashed(Tag))
             ).first()
         if existing is None:
-            existing = Tag(name=name, slug=slug)
+            existing = Tag(name=tag_name(name), slug=slug)
             session.add(existing)
             session.flush()
         elif existing.deleted_at is not None:

@@ -287,8 +287,13 @@ class PrinterMaterialSlot(SQLModel, table=True):
             SAEnum(MaterialSource), nullable=False, server_default="MANUAL"
         ),
     )
-    material_type: Optional[str] = Field(default=None, max_length=64)
-    material_brand: Optional[str] = Field(default=None, max_length=128)
+    # Reported by the printer or Spoolman as free text; display only.
+    material_type: Optional[str] = Field(
+        default=None, sa_column=Column(Text, nullable=True)
+    )
+    material_brand: Optional[str] = Field(
+        default=None, sa_column=Column(Text, nullable=True)
+    )
     color_hex: Optional[str] = Field(default=None, max_length=16)
     spool_id: Optional[int] = Field(default=None, index=True)
     spool_name: Optional[str] = Field(default=None, max_length=256)
@@ -401,7 +406,8 @@ class PrintJob(SQLModel, table=True):
     )
     copy_index: Optional[int] = None
 
-    remote_filename: str = Field(max_length=512)  # filename as uploaded to Moonraker
+    # As uploaded, or as a printer reported a job it started itself.
+    remote_filename: str = Field(max_length=4096)
     state: PrintJobState = Field(default=PrintJobState.QUEUED, index=True)
     progress: float = Field(default=0.0)  # 0.0–1.0
     error: Optional[str] = Field(default=None, max_length=1024)
@@ -590,7 +596,9 @@ class PrinterFile(SQLModel, table=True):
     file_id: Optional[int] = Field(default=None, foreign_key="files.id", index=True)
 
     plate_index: int | None = None
-    remote_filename: str = Field(max_length=512)
+    # A printer reports its own folder tree (Moonraker lists subdirectories),
+    # bounded only by the printer's PATH_MAX.
+    remote_filename: str = Field(max_length=4096)
     size_bytes: Optional[int] = None
     sha256: Optional[str] = Field(default=None, max_length=64, index=True)
     matched_by: str = Field(default="external", max_length=32, index=True)

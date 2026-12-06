@@ -10,6 +10,7 @@ from sqlmodel import Session, select
 
 from app.core.time import utcnow
 from app.db.models import FilamentProfile, PrinterProfile
+from app.db.text_bounds import fits
 
 
 def _clean(value: object) -> str | None:
@@ -19,12 +20,25 @@ def _clean(value: object) -> str | None:
     return stripped or None
 
 
+def _detected(value: object, attribute: Any) -> str | None:
+    """A header value the profile column holds, else nothing to detect.
+
+    Detection is a convenience over a free-form slicer comment. A value longer
+    than the profile column is not a name a user would pick, so no profile is
+    made from it rather than one with a cut name.
+    """
+    cleaned = _clean(value)
+    if cleaned is None or not fits(attribute, cleaned):
+        return None
+    return cleaned
+
+
 def _to_float(value: object) -> float | None:
     if value is None:
         return None
     try:
         parsed = float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     return parsed if math.isfinite(parsed) and parsed >= 0 else None
 
@@ -69,10 +83,12 @@ def upsert_detected_filament_profile(
     session: Session,
     meta: dict[str, Any],
 ) -> FilamentProfile | None:
-    material_type = _clean(meta.get("material_type"))
-    material_brand = _clean(meta.get("material_brand"))
+    material_type = _detected(meta.get("material_type"), FilamentProfile.material_type)
+    material_brand = _detected(
+        meta.get("material_brand"), FilamentProfile.material_brand
+    )
     name = material_brand or material_type
-    if name is None:
+    if name is None or not fits(FilamentProfile.name, name):
         return None
 
     inferred_cost_per_kg = _infer_cost_per_kg(meta)
@@ -143,14 +159,18 @@ def upsert_detected_printer_profile(
     session: Session,
     meta: dict[str, Any],
 ) -> PrinterProfile | None:
-    printer_model = _clean(meta.get("printer_model"))
+    printer_model = _detected(meta.get("printer_model"), PrinterProfile.printer_model)
     if printer_model is None:
         return None
 
     # The full slicer preset name ("Ender-3 V3 SE 0.4 nozzle") names the
     # profile; the bare machine model is kept in printer_model.
-    preset_name = _clean(meta.get("printer_preset_name")) or printer_model
-    slicer_name = _clean(meta.get("slicer_name"))
+    preset_name = (
+        _detected(meta.get("printer_preset_name"), PrinterProfile.name) or printer_model
+    )
+    if not fits(PrinterProfile.name, preset_name):
+        return None
+    slicer_name = _detected(meta.get("slicer_name"), PrinterProfile.slicer_name)
     nozzle_diameter_mm = _to_float(meta.get("nozzle_diameter_mm"))
     profile = _find_printer_profile(
         session,

@@ -1306,6 +1306,10 @@ def scan_library(
                             else:
                                 summary.skipped += 1
                 except Exception as exc:  # noqa: BLE001 — per-file boundary
+                    # A failed flush leaves the transaction unusable; without a
+                    # rollback every later file fails with PendingRollbackError
+                    # and the whole scan ends in ERROR (#633).
+                    session.rollback()
                     logger.exception("scan[lib=%s] failed on %s", library_id, path)
                     summary.errors.append(f"{path}: {exc}")
 
