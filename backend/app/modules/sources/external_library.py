@@ -31,7 +31,6 @@ from croniter import croniter
 from printstash_core.files import slugify
 from sqlalchemy import exists, func, or_, update
 from sqlalchemy.orm import lazyload
-from sqlalchemy.orm.exc import ObjectDeletedError
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
@@ -454,22 +453,24 @@ class _ScanHomes:
     one primary-key read, which also notices a Collection trashed meanwhile and
     resolves it again (the resolver revives it, as it always has). A rollback
     can discard a Collection this scan created, so the scan forgets them all.
+
+    Only ids are kept. Holding the rows themselves kept thousands of objects
+    in the session, and every commit expired all of them: on a 16,000-file
+    library that cost more than the reads it saved.
     """
 
     def __init__(self) -> None:
-        self._by_path: dict[str, Collection] = {}
+        self._by_path: dict[str, int] = {}
 
     def mirrored(self, session: Session, path: str) -> Collection | None:
-        remembered = self._by_path.get(path)
-        if remembered is not None:
-            try:
-                if remembered.deleted_at is None:
-                    return remembered
-            except ObjectDeletedError:
-                pass
+        remembered_id = self._by_path.get(path)
+        if remembered_id is not None:
+            remembered = session.get(Collection, remembered_id)
+            if remembered is not None and remembered.deleted_at is None:
+                return remembered
         resolved = taxonomy.resolve_or_create_mirrored_collection(session, path)
-        if resolved is not None:
-            self._by_path[path] = resolved
+        if resolved is not None and resolved.id is not None:
+            self._by_path[path] = resolved.id
         return resolved
 
     def forget(self) -> None:

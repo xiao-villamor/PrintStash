@@ -269,8 +269,12 @@ def scan_in_process(root: Path) -> None:
         library_id = library.id
     event.listen(get_engine(), "before_cursor_execute", count)
     started = time.perf_counter()
+    cpu_started = time.process_time()
     summary = external_library.scan_library(library_id)
     elapsed = time.perf_counter() - started
+    # This process's CPU time: steadier than wall time on a shared host, and
+    # on SQLite it holds the database work too.
+    cpu = time.process_time() - cpu_started
     event.remove(get_engine(), "before_cursor_execute", count)
     with get_session_factory().scoped_session() as session:
         rows = _counts(session)
@@ -282,6 +286,7 @@ def scan_in_process(root: Path) -> None:
             {
                 "dialect": get_engine().dialect.name,
                 "scan_seconds": round(elapsed, 2),
+                "cpu_seconds": round(cpu, 2),
                 "statements": statements,
                 "rescan_seconds": round(rescan_elapsed, 2),
                 "added": summary["added"],
