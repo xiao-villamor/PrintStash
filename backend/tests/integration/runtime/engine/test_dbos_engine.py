@@ -98,3 +98,38 @@ class TestSqliteSystemConnection:
         )
 
         assert "db_engine_kwargs" not in engine._config()
+
+
+class TestSystemPool:
+    """DBOS's own PostgreSQL pool holds every workflow the lanes run (#633).
+
+    DBOS keeps twenty system-database connections and never opens more; the
+    default lanes alone run twenty-five workflows at once.
+    """
+
+    @staticmethod
+    def _engine(lanes) -> DbosJobEngine:
+        return DbosJobEngine(
+            WorkCatalog(lanes=lanes),
+            system_database_url="postgresql+psycopg://vault:pw@db:5432/vault",
+            schema="dbos",
+            executor_id="test",
+        )
+
+    def test_holds_one_connection_per_concurrent_workflow(self) -> None:
+        lanes = default_lanes()
+
+        config = self._engine(lanes)._config()
+
+        assert config["sys_db_pool_size"] == (
+            sum(lane.concurrency for lane in lanes.values()) + 4
+        )
+
+    def test_grows_with_the_configured_lanes(self, monkeypatch) -> None:
+        from app.core.config import _overlay
+
+        small = self._engine(default_lanes())._config()["sys_db_pool_size"]
+        monkeypatch.setitem(_overlay, "jobs_derive_light_concurrency", 20)
+        large = self._engine(default_lanes())._config()["sys_db_pool_size"]
+
+        assert large - small == 20 - 4

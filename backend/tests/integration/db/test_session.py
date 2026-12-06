@@ -253,8 +253,49 @@ class TestPoolOptions:
             "max_overflow": 16,
         }
 
-    def test_postgres_keeps_the_library_pool(self):
-        assert db_session_mod._pool_options("postgresql+psycopg://u:p@db/v") == {}
+    def test_postgres_worker_pool_holds_every_job_its_lanes_run(self, monkeypatch):
+        from app.core.config import ProcessRole, job_concurrency
+
+        monkeypatch.setitem(_overlay, "process_role", ProcessRole.WORKER)
+
+        options = db_session_mod._pool_options("postgresql+psycopg://u:p@db/v")
+
+        assert options["pool_size"] == job_concurrency() + 4
+
+    def test_postgres_api_without_jobs_sizes_for_requests_only(self, monkeypatch):
+        from app.core.config import ProcessRole
+
+        monkeypatch.setitem(_overlay, "process_role", ProcessRole.API)
+        monkeypatch.setitem(_overlay, "api_runs_jobs", False)
+        monkeypatch.setitem(_overlay, "api_command_concurrency", 8)
+
+        options = db_session_mod._pool_options("postgresql+psycopg://u:p@db/v")
+
+        assert options["pool_size"] == 8 + 16 + 4
+
+    def test_postgres_pool_grows_with_the_render_slots(self, monkeypatch):
+        from app.core.config import ProcessRole
+
+        monkeypatch.setitem(_overlay, "process_role", ProcessRole.WORKER)
+        monkeypatch.setitem(_overlay, "max_render_jobs", 2)
+        small = db_session_mod._pool_options("postgresql+psycopg://u:p@db/v")
+        monkeypatch.setitem(_overlay, "max_render_jobs", 8)
+        large = db_session_mod._pool_options("postgresql+psycopg://u:p@db/v")
+
+        # derive.native and similarity each gain one slot per render slot.
+        assert large["pool_size"] - small["pool_size"] == 12
+
+    def test_an_explicit_postgres_pool_size_wins(self, monkeypatch):
+        monkeypatch.setitem(_overlay, "db_pool_size", 6)
+        monkeypatch.setitem(_overlay, "db_max_overflow", 2)
+        monkeypatch.setitem(_overlay, "db_pool_timeout_seconds", 5)
+
+        assert db_session_mod._pool_options("postgresql+psycopg://u:p@db/v") == {
+            "pool_size": 6,
+            "max_overflow": 2,
+            "pool_timeout": 5,
+            "pool_pre_ping": True,
+        }
 
     def test_a_burst_above_the_library_default_reuses_its_connections(self, tmp_path):
         engine = create_engine(
