@@ -66,16 +66,6 @@ DATA_ROOT_LAYOUT: dict[str, str] = {
     "secrets_key_file": "db/.printstash-secrets-key",
 }
 SQLITE_DATABASE_PATH = "db/printstash.sqlite"
-# Concurrent reconcile passes; the reconcile lane is not configurable.
-RECONCILE_CONCURRENCY = 4
-# Ceiling of the similarity lane, however many render slots a host has.
-MAX_SIMILARITY_CONCURRENCY = 16
-# Sessions an API holds beyond its command lane: request handlers that read
-# while commands write. Starlette runs up to 40 at once; most finish in
-# milliseconds and a short wait for a connection is harmless.
-API_REQUEST_SESSIONS = 16
-# The reconciler, executor heartbeat, event relay and fences.
-BACKGROUND_SESSIONS = 4
 
 
 class ProcessRole(StrEnum):
@@ -160,15 +150,6 @@ class Settings(BaseSettings):
     # Kept SQLite connections. Each costs a page cache and a parsed schema
     # (a few MiB); one discarded and reopened costs a schema parse per use.
     sqlite_pool_size: int = Field(default=24, ge=1, le=256)
-    # PostgreSQL connections one process keeps for application sessions.
-    # Unset sizes the pool to what the process can use at once: one per Job
-    # its lanes run together, plus the API's request threads and the
-    # reconciler. ``db_max_overflow`` more open under a burst and close when
-    # returned. Every process of a deployment, plus the job engine's own pool,
-    # counts against the server's ``max_connections``.
-    db_pool_size: int | None = Field(default=None, ge=1, le=512)
-    db_max_overflow: int = Field(default=8, ge=0, le=512)
-    db_pool_timeout_seconds: int = Field(default=30, ge=1, le=3600)
 
     jwt_secret: str = DEFAULT_JWT_SECRET
     # How a fresh installation gets its first owner (resolved and validated
@@ -571,13 +552,6 @@ class Settings(BaseSettings):
             return value
         return default_native_jobs(info.data["mesh_memory_budget_fraction"])
 
-    @field_validator("db_pool_size", mode="before")
-    @classmethod
-    def derived_pool_size_when_empty(cls, value: object) -> object:
-        # ``VAULT_DB_POOL_SIZE=``, as an unset Compose variable renders, means
-        # "size the pool from the lanes", the documented default.
-        return None if value == "" else value
-
     @field_validator(*DATA_ROOT_LAYOUT, "db_url", mode="before")
     @classmethod
     def default_under_data_root(cls, value: object, info: ValidationInfo) -> object:
@@ -702,60 +676,3 @@ def ensure_dirs(*, create_managed_roots: bool = False) -> None:
     db_path = _sqlite_db_path(settings.db_url)
     if db_path is not None:
         db_path.parent.mkdir(parents=True, exist_ok=True)
-
-
-def derive_native_concurrency() -> int:
-    """The derive.native lane: one Job per render slot unless set."""
-    if settings.jobs_derive_native_concurrency is not None:
-        return settings.jobs_derive_native_concurrency
-    return max(1, settings.max_render_jobs)
-
-
-def similarity_concurrency() -> int:
-    """One similarity slot per render slot: pair verifications are native too.
-
-    The lane's ceiling bounds a large host; a serial render budget (zero)
-    still leaves the one slot a run's analysis needs.
-    """
-    if settings.jobs_similarity_concurrency is not None:
-        return settings.jobs_similarity_concurrency
-    return min(MAX_SIMILARITY_CONCURRENCY, max(1, settings.max_render_jobs))
-
-
-def job_concurrency() -> int:
-    """Jobs one process runs at once across every lane, as configured."""
-    return (
-        settings.jobs_ingest_concurrency
-        + derive_native_concurrency()
-        + settings.jobs_derive_light_concurrency
-        + similarity_concurrency()
-        + settings.jobs_network_concurrency
-        + settings.jobs_notify_concurrency
-        + settings.jobs_printing_concurrency
-        + settings.jobs_maintenance_concurrency
-        + settings.jobs_search_concurrency
-        + settings.jobs_captions_concurrency
-        + settings.jobs_expansion_concurrency
-        + RECONCILE_CONCURRENCY
-    )
-
-
-def postgres_pool_size() -> int:
-    """Application connections this process keeps on PostgreSQL.
-
-    One per Job its lanes run together, the API's command lane and request
-    handlers, and the reconciler, heartbeat, event relay and fences.
-    """
-    if settings.db_pool_size is not None:
-        return settings.db_pool_size
-    runs_jobs = settings.process_role is not ProcessRole.API or settings.api_runs_jobs
-    serves_http = settings.process_role is not ProcessRole.WORKER
-    return (
-        (job_concurrency() if runs_jobs else 0)
-        + (
-            settings.api_command_concurrency + API_REQUEST_SESSIONS
-            if serves_http
-            else 0
-        )
-        + BACKGROUND_SESSIONS
-    )

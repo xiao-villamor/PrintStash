@@ -13,14 +13,7 @@ from datetime import datetime
 
 from sqlmodel import Session, col, select
 
-# Lane sizes live with the settings that also size the database pool.
-from app.core.config import MAX_SIMILARITY_CONCURRENCY as MAX_SIMILARITY_CONCURRENCY
-from app.core.config import RECONCILE_CONCURRENCY as RECONCILE_CONCURRENCY
-from app.core.config import (
-    derive_native_concurrency,
-    settings,
-    similarity_concurrency,
-)
+from app.core.config import settings
 from app.db.models import (
     Job,
     JobKind,
@@ -41,6 +34,29 @@ from .contracts import (
 )
 from .jobs import active_job_predicate, jobs
 
+# How many reconcile passes run at once, deployment-wide.
+RECONCILE_CONCURRENCY = 4
+# The upper bound ``jobs_similarity_concurrency`` accepts.
+MAX_SIMILARITY_CONCURRENCY = 16
+
+
+def _native_default() -> int:
+    """One native process per render slot unless configured on its own."""
+    if settings.jobs_derive_native_concurrency is not None:
+        return settings.jobs_derive_native_concurrency
+    return max(1, settings.max_render_jobs)
+
+
+def _similarity_default() -> int:
+    """One slot per render slot: pair verifications are native processes too.
+
+    The lane's ceiling bounds a large host; a serial render budget (zero) still
+    leaves the one slot a run's analysis needs.
+    """
+    if settings.jobs_similarity_concurrency is not None:
+        return settings.jobs_similarity_concurrency
+    return min(MAX_SIMILARITY_CONCURRENCY, max(1, settings.max_render_jobs))
+
 
 def default_lanes() -> dict[LaneName, Lane]:
     """Every lane with its configured (environment) concurrency."""
@@ -50,11 +66,7 @@ def default_lanes() -> dict[LaneName, Lane]:
             settings.jobs_ingest_concurrency,
             pace=LanePace.INTERACTIVE,
         ),
-        Lane(
-            LaneName.DERIVE_NATIVE,
-            derive_native_concurrency(),
-            queue_order=LaneOrder.FIFO,
-        ),
+        Lane(LaneName.DERIVE_NATIVE, _native_default(), queue_order=LaneOrder.FIFO),
         Lane(
             LaneName.DERIVE_LIGHT,
             settings.jobs_derive_light_concurrency,
@@ -62,7 +74,7 @@ def default_lanes() -> dict[LaneName, Lane]:
         ),
         Lane(
             LaneName.SIMILARITY,
-            similarity_concurrency(),
+            _similarity_default(),
             scope="global",
             pace=LanePace.RELAXED,
         ),

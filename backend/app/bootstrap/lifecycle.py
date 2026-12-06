@@ -21,7 +21,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from sqlalchemy.engine.url import make_url
 
-from app.core.config import ProcessRole, postgres_pool_size, settings
+from app.core.config import ProcessRole, settings
 from app.core.logging import get_logger
 from app.core.metrics import app_info as _app_info
 from app.core.topology import acquire_process_lock, release_process_lock
@@ -351,14 +351,6 @@ def prepare_process(*, owner: bool) -> PreparedProcess:
         settings.thumb_dir,
         _safe_db_url(settings.db_url),
     )
-    if make_url(settings.db_url).get_backend_name() == "postgresql":
-        # Every process's pools count against the server's max_connections;
-        # the job engine logs its own pool when it launches.
-        logger.info(
-            "postgresql application pool: up to %d kept, %d more under load",
-            postgres_pool_size(),
-            settings.db_max_overflow,
-        )
     install_audit_listeners()
     return PreparedProcess(
         backend=backend,

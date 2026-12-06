@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from app.core.config import postgres_pool_size, settings
+from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.admission import require as require_database_connection_admission
 from app.db.url import normalize_async_database_url, normalize_database_url
@@ -52,31 +52,19 @@ def _set_sqlite_pragmas(dbapi_conn, _record) -> None:
         load_sqlite_vector_extension(dbapi_conn)
 
 
-def _pool_options(url: str) -> dict[str, int | bool]:
-    """Size the pool to the sessions this process can hold at once.
+def _pool_options(url: str) -> dict[str, int]:
+    """Keep SQLite connections instead of rebuilding them under concurrency.
 
     A new SQLite connection re-reads and parses the whole schema before its
     first statement: about 5 ms of CPU here, against microseconds for a kept
     one. SQLAlchemy's default pool keeps five and discards every connection
     above that on return, so a burst of Job, reconciler and request threads
     (each often holding a nested session) paid that cost on most transactions.
-
-    PostgreSQL used that default too: at most fifteen connections, while one
-    worker runs twenty-five Jobs at once with the default lanes and more on a
-    large host. A Job beyond the fifteenth waited for a connection, and failed
-    if none came back within thirty seconds (#633). The pool follows
-    ``config.postgres_pool_size`` instead, and every checkout is pinged:
-    after a server restart or behind an idle-timeout proxy, a kept connection
-    is otherwise found dead by the Job that draws it.
+    PostgreSQL keeps the library default: its connections are a server limit.
     """
-    if url.startswith("sqlite"):
-        return {"pool_size": settings.sqlite_pool_size, "max_overflow": 16}
-    return {
-        "pool_size": postgres_pool_size(),
-        "max_overflow": settings.db_max_overflow,
-        "pool_timeout": settings.db_pool_timeout_seconds,
-        "pool_pre_ping": True,
-    }
+    if not url.startswith("sqlite"):
+        return {}
+    return {"pool_size": settings.sqlite_pool_size, "max_overflow": 16}
 
 
 _engine: Engine = create_engine(

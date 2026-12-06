@@ -101,8 +101,6 @@ _ENGINE_DATABASE_UNMIGRATABLE = (
 )
 
 
-# The queue poller, scheduler, notification listener and recovery thread.
-_ENGINE_THREADS = 4
 _client_pool: ThreadPoolExecutor | None = None
 _client_pool_lock = threading.Lock()
 
@@ -274,11 +272,6 @@ class DbosJobEngine(JobEngine):
         }
         if self.schema is not None:
             config["dbos_system_schema"] = self.schema
-            config["sys_db_pool_size"] = self.system_pool_size()
-            logger.info(
-                "job engine pool: up to %d system-database connections",
-                config["sys_db_pool_size"],
-            )
         else:
             config["db_engine_kwargs"] = {
                 "creator": _sqlite_system_connection(self.url),
@@ -288,19 +281,6 @@ class DbosJobEngine(JobEngine):
                 "pool_pre_ping": False,
             }
         return config
-
-    def system_pool_size(self) -> int:
-        """System-database connections for every workflow this process runs.
-
-        DBOS keeps twenty by default and never opens more, while the default
-        lanes run twenty-five workflows at once and a large host runs more.
-        Each records its steps there, beside the queue poller, the scheduler
-        and the notification listener.
-        """
-        return (
-            sum(lane.concurrency for lane in self.catalog.lanes.values())
-            + _ENGINE_THREADS
-        )
 
     def _register_workflows(self) -> None:
         runner = _DbosRunner()

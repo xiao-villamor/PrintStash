@@ -26,7 +26,6 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - **Scan large NAS libraries on PostgreSQL.** Folder names up to 255 characters, deep folder trees, long file paths and long slicer header values no longer fail with `value too long for type character varying`. A file that does fail no longer stops the rest of the scan. Very long folder names get a shortened, unique collection slug.
 - Workers started together with a fresh API wait for first-run setup instead of running Jobs with the settings they found before it, which made library scans fail with `root_marker_mismatch` until the workers restarted.
 - Workers deriving G-code at the same time no longer fail when they detect the same printer or filament profile.
-- PostgreSQL deployments size their connection pools to the Jobs each process runs, so Jobs no longer wait for, or time out on, a database connection under load. New settings `VAULT_DB_POOL_SIZE`, `VAULT_DB_MAX_OVERFLOW` and `VAULT_DB_POOL_TIMEOUT_SECONDS` override the sizing; see [PostgreSQL connections](docs/deployment.md#postgresql-connections).
 - Vault migrations on PostgreSQL can record entering recovery; the audit entry no longer exceeds its column.
 
 ### Performance
