@@ -453,7 +453,14 @@ class ExternalIndexed:
 
     path: str
     library_id: int
+    # Where the library knows the file: a path relative to its root, or a
+    # remote source's key. Written with the row, so indexing one file is one
+    # commit rather than an insert and a follow-up update.
+    source_key: str
+    verified_at: datetime
     source_mtime: float | None = None
+    source_etag: str | None = None
+    source_version_id: str | None = None
 
 
 Destination = VaultDestination | ExternalWriteback | ExternalIndexed
@@ -738,6 +745,11 @@ def _record(
         source_mtime=published.source_mtime,
         ingestion_key=command.ingestion_key,
     )
+    if isinstance(destination, ExternalIndexed):
+        file_row.source_key = destination.source_key
+        file_row.source_etag = destination.source_etag
+        file_row.source_version_id = destination.source_version_id
+        file_row.source_verified_at = destination.verified_at
     # flush() allocates the id provenance needs without ending the transaction.
     session.add(file_row)
     session.flush()

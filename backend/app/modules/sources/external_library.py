@@ -487,6 +487,12 @@ def _index_external_file(
 ) -> None:
     """Index a not-yet-known on-disk file as an external (in-place) artifact."""
     file_type = SUFFIX_TO_FILE_TYPE[source_path.suffix.lower()]
+    try:
+        source_key = source_path.relative_to(
+            Path(library.root_path).expanduser().resolve(strict=False)
+        ).as_posix()
+    except ValueError as exc:
+        raise ExternalRootBindingError("mismatch", "path_outside_library_root") from exc
     read_path = _read_path(source_path)
     blob_hash = sha256_file(read_path)
 
@@ -516,7 +522,7 @@ def _index_external_file(
             session.commit()
             session.refresh(model)
 
-    row = persist_artifact(
+    persist_artifact(
         session,
         ArtifactCommand(
             model=model,
@@ -524,18 +530,15 @@ def _index_external_file(
             original_filename=source_path.name,
             file_type=file_type,
             blob_hash=blob_hash,
-            destination=ExternalIndexed(str(source_path), library.id, mtime),
+            destination=ExternalIndexed(
+                str(source_path),
+                library.id,
+                source_key=source_key,
+                verified_at=utcnow(),
+                source_mtime=mtime,
+            ),
         ),
     )
-    try:
-        row.source_key = source_path.relative_to(
-            Path(library.root_path).expanduser().resolve(strict=False)
-        ).as_posix()
-    except ValueError as exc:
-        raise ExternalRootBindingError("mismatch", "path_outside_library_root") from exc
-    row.source_verified_at = utcnow()
-    session.add(row)
-    session.commit()
 
 
 def _reindex_changed(
@@ -678,16 +681,14 @@ def _index_remote_file(
                 destination=ExternalIndexed(
                     _remote_uri(library, entry.key),
                     library.id,
-                    source_timestamp(content.entry.modified_at),
+                    source_key=entry.key,
+                    verified_at=utcnow(),
+                    source_mtime=source_timestamp(content.entry.modified_at),
+                    source_etag=content.entry.etag,
+                    source_version_id=content.entry.version_id,
                 ),
             ),
         )
-        row.source_key = entry.key
-        row.source_etag = content.entry.etag
-        row.source_version_id = content.entry.version_id
-        row.source_verified_at = utcnow()
-        session.add(row)
-        session.commit()
         return row
 
 

@@ -67,10 +67,13 @@ STEMS = (
     "Base Topper",
     "Accessory",
 )
-STL = (
-    b"solid part\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\n"
-    b"vertex 0 1 0\nendloop\nendfacet\nendsolid part\n"
-)
+
+
+def _stl(marker: str) -> bytes:
+    """A valid ASCII cube whose solid name makes its bytes unique."""
+    from tests.integration.modules.sources.external_library._helpers import CUBE_STL
+
+    return CUBE_STL.replace(b"solid cube", f"solid cube_{marker}".encode(), 1)
 
 
 def _gcode(marker: str) -> bytes:
@@ -114,9 +117,7 @@ def generate(root: Path, files: int, stl_share: float) -> dict[str, int]:
                         break
                     marker = hashlib.sha256(f"{written}".encode()).hexdigest()
                     if (written % 100) < stl_share * 100:
-                        (leaf / f"{stem}.stl").write_bytes(
-                            STL + f"; {marker}\n".encode()
-                        )
+                        (leaf / f"{stem}.stl").write_bytes(_stl(marker))
                     else:
                         (leaf / f"{stem}.gcode").write_bytes(_gcode(marker))
                     written += 1
@@ -134,6 +135,8 @@ def _environment(db_url: str, data_root: Path) -> dict[str, str]:
         "VAULT_SECRETS_KEY": "large-library-benchmark-key",
         "VAULT_SECRETS_KEY_FILE": str(data_root / "secrets-key"),
         "VAULT_SHARED_STORAGE": "true",
+        # Discovery runs on reconcile passes; shorter passes settle sooner.
+        "VAULT_JOBS_RECONCILE_INTERVAL_SECONDS": "10",
     }
     for key in ("DATA_DIR", "THUMB_DIR", "STAGING_DIR", "BACKUP_DIR"):
         directory = data_root / key.lower()
@@ -290,9 +293,16 @@ def split_api(root: Path, timeout: float) -> None:
     """The API role: scan through HTTP, then wait for the workers to finish."""
     from fastapi.testclient import TestClient
     from sqlalchemy import func, select
+    from sqlmodel import col
 
     from app.core.config import ensure_dirs
-    from app.db.models import ArtifactDerivative, DerivativeState, Job, JobState
+    from app.db.models import (
+        ArtifactDerivative,
+        DerivativeState,
+        Job,
+        JobKind,
+        JobState,
+    )
     from app.db.session import get_session_factory
     from app.main import app
 
@@ -320,6 +330,10 @@ def split_api(root: Path, timeout: float) -> None:
             DerivativeState.FAILED,
             DerivativeState.SKIPPED,
         }
+        # Discovery records most derivative rows after the scan, on reconcile
+        # passes, so "settled" means nothing derivative-related was pending
+        # for longer than one reconcile interval.
+        quiet_since: float | None = None
         while True:
             with get_session_factory().scoped_session() as session:
                 states = dict(
@@ -334,10 +348,32 @@ def split_api(root: Path, timeout: float) -> None:
                         select(Job.state, func.count()).group_by(Job.state)
                     ).all()
                 )
+                active_derivative_jobs = session.scalar(
+                    select(func.count())
+                    .select_from(Job)
+                    .where(
+                        col(Job.kind).in_(
+                            [
+                                kind
+                                for kind in JobKind
+                                if kind.value.startswith("derivatives.")
+                            ]
+                        ),
+                        col(Job.state).in_(
+                            (JobState.QUEUED, JobState.RUNNING, JobState.INTERRUPTED)
+                        ),
+                    )
+                )
             pending = sum(
                 count for state, count in states.items() if state not in settled_states
             )
-            if not pending or time.monotonic() > deadline:
+            if pending or active_derivative_jobs:
+                quiet_since = None
+            elif quiet_since is None:
+                quiet_since = time.monotonic()
+            if (
+                quiet_since is not None and time.monotonic() - quiet_since > 25
+            ) or time.monotonic() > deadline:
                 break
             time.sleep(2)
         with get_session_factory().scoped_session() as session:
