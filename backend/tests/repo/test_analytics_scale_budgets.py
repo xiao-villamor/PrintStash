@@ -253,14 +253,12 @@ _INTERACTIVE = tuple(
     if definition.query_class is QueryClass.INTERACTIVE
     and kind not in _UNBOUNDED_MODEL_LISTS
 )
-# Every interactive measure that also answers the dashboard's daily graph.
-# Monthly printer totals default to months, one row per printer and month; the
-# interactive tests above measure them at that grain.
+# Every interactive measure that also answers a daily graph, including the
+# monthly printer totals, which then hold one row per printer and day.
 _DAILY = tuple(
     kind
     for kind in _INTERACTIVE
-    if kind in CALENDAR_SCALARS
-    or METRICS[kind].default_grain not in (None, CalendarGrain.MONTH)
+    if kind in CALENDAR_SCALARS or METRICS[kind].default_grain is not None
 )
 
 

@@ -542,6 +542,55 @@ def _bucket(calendar: Calendar, time_column: str, bindings: dict) -> str:
     return f"date_trunc('{calendar.grain.value}', {local})::DATE"
 
 
+def _calendar_facts(
+    calendar: Calendar, time_column: str, source_sql: str, bindings: dict
+) -> list[str]:
+    """Label each fact with its local calendar bucket.
+
+    Converting every fact to local time dominated a year of daily series, so
+    outside UTC only the bucket boundaries are converted, one per bucket, and
+    each fact takes the last boundary at or before its UTC time.
+    """
+    if calendar.timezone == "UTC":
+        bucket = _bucket(calendar, time_column, bindings)
+        return [f"facts AS (SELECT *, {bucket} AS bucket FROM ({source_sql}))"]
+    first = _bucket(calendar, "span.first_at", bindings)
+    last = _bucket(calendar, "span.last_at", bindings)
+    unit = "WEEK" if calendar.grain is CalendarGrain.WEEK else calendar.grain.name
+    step = f"INTERVAL 1 {unit}"
+    return [
+        f"source_rows AS ({source_sql})",
+        f"""span AS (
+            SELECT min({time_column}) AS first_at, max({time_column}) AS last_at
+            FROM source_rows
+        )""",
+        # A repeated local midnight converts to its later occurrence, so keep
+        # the earliest nearby instant whose local time already reaches it.
+        f"""calendar_candidates AS (
+            SELECT local,
+                timezone('UTC', timezone($timezone, local))::TIMESTAMP - shift
+                    AS starts_at
+            FROM span,
+                range({first}::TIMESTAMP, {last}::TIMESTAMP + {step}, {step})
+                    AS steps(local),
+                (VALUES (INTERVAL 0 MINUTE), (INTERVAL 30 MINUTE),
+                    (INTERVAL 1 HOUR), (INTERVAL 2 HOUR)) AS shifts(shift)
+            WHERE span.first_at IS NOT NULL
+        )""",
+        """calendar_buckets AS (
+            SELECT local::DATE AS bucket, min(starts_at) AS starts_at
+            FROM calendar_candidates
+            WHERE timezone($timezone, timezone('UTC', starts_at))::TIMESTAMP >= local
+            GROUP BY local
+        )""",
+        f"""facts AS (
+            SELECT source_rows.*, calendar_buckets.bucket
+            FROM source_rows ASOF LEFT JOIN calendar_buckets
+                ON source_rows.{time_column} >= calendar_buckets.starts_at
+        )""",
+    ]
+
+
 def _outputs(sql: _MetricSQL) -> list[str]:
     columns = ["count(*) AS n"]
     for output in sql.outputs:
@@ -658,9 +707,7 @@ def _read(
     source = _source(definition, filters, bindings, predicates, fact_scope)
     keys = list(definition.keys)
     if calendar is not None:
-        ctes.append(
-            f"facts AS (SELECT *, {_bucket(calendar, source.time, bindings)} AS bucket FROM ({source.sql}))"
-        )
+        ctes.extend(_calendar_facts(calendar, source.time, source.sql, bindings))
         keys.insert(0, "bucket")
     else:
         ctes.append(f"facts AS ({source.sql})")
