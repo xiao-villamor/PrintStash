@@ -31,6 +31,10 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - Workers deriving G-code at the same time no longer fail when they detect the same printer or filament profile.
 - Vault migrations on PostgreSQL can record entering recovery; the audit entry no longer exceeds its column.
 
+### Removed
+
+- Remove the `VAULT_PORTABLE_MANIFEST_MAX_MB` and `VAULT_MEDIA_WORKER_TIMEOUT_SECONDS` settings. No release ever read them, so setting them had no effect; existing values are ignored as before.
+
 ### Performance
 
 - Speed up long printer telemetry ranges and fleet state history by reusing derived state intervals and complete measurement rollups.

@@ -80,8 +80,6 @@ def _require_model_role(
     return model
 
 
-def _collection_path_for(raw_path: str) -> str:
-    return taxonomy.collection_path_for(raw_path)
 
 
 def star_model(
@@ -271,7 +269,7 @@ def batch_move_models(
 
         existing_dest: Optional[Collection] = None
         if not dest_is_root:
-            collection_path = _collection_path_for(payload.collection)
+            collection_path = taxonomy.collection_path_for(payload.collection)
             existing_dest = session.exec(
                 select(Collection).where(
                     Collection.path == collection_path, live(Collection)
@@ -512,7 +510,7 @@ def update_model(
                     )
                 m.collection_id = None
             else:
-                collection_path = _collection_path_for(payload.collection)
+                collection_path = taxonomy.collection_path_for(payload.collection)
                 cat = session.exec(
                     select(Collection).where(
                         Collection.path == collection_path, live(Collection)

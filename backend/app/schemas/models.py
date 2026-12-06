@@ -158,12 +158,6 @@ class PartGroupWrite(BaseModel):
     options: List[PartOptionWrite] = Field(min_length=1, max_length=100)
 
 
-class PartGroupsReplace(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    groups: List[PartGroupWrite] = Field(max_length=50)
-
-
 class ModelSimilarityRead(BaseModel):
     open_candidates: int = 0
     confirmed: int = 0

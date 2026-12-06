@@ -15,7 +15,7 @@ from sqlmodel import Session, delete, select, update
 
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import ApiKey, ApiKeyAccess, RefreshToken, User
 from app.db.session import get_session_factory
 
@@ -56,12 +56,6 @@ def _verify_password_and_update(plain: str, hashed: str) -> tuple[bool, str | No
 
 def _token_hash(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-
-
-def _as_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
 
 
 def create_access_token(
@@ -301,7 +295,7 @@ SCOPED_API_KEY_PREFIX = "psm_"
 
 def api_key_is_active(record: ApiKey) -> bool:
     return record.revoked_at is None and (
-        record.expires_at is None or _as_utc(record.expires_at) > utcnow()
+        record.expires_at is None or ensure_utc(record.expires_at) > utcnow()
     )
 
 
@@ -321,7 +315,7 @@ def create_api_key(
         key_hash=_token_hash(raw_key),
         prefix=raw_key[:12],
         access=access,
-        expires_at=_as_utc(expires_at).replace(tzinfo=None)
+        expires_at=ensure_utc(expires_at).replace(tzinfo=None)
         if expires_at is not None
         else None,
     )
@@ -402,7 +396,7 @@ def note_scoped_api_key_use(session: Session, record: ApiKey) -> None:
     now = utcnow().replace(tzinfo=None)
     cutoff = now - timedelta(minutes=5)
     previous = record.last_used_at
-    if previous is not None and _as_utc(previous).replace(tzinfo=None) >= cutoff:
+    if previous is not None and ensure_utc(previous).replace(tzinfo=None) >= cutoff:
         return
     session.exec(
         update(ApiKey)

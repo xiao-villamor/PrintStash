@@ -217,21 +217,6 @@ def _preflight_primary_keys(
             require_owned_key(session, backend, key)
 
 
-def _preflight_primary_files(
-    session: Session, files: Iterable[File], *, allow_unverified: bool = False
-) -> None:
-    """Verify current receipts or reconstruct proof for pre-0.12 Artifacts."""
-    backend = get_backend()
-    rows = [file_row for file_row in files if not file_row.is_external]
-    if not rows:
-        return
-    _verify_destructive_access(backend, list(dict.fromkeys(row.path for row in rows)))
-    for file_row in rows:
-        if allow_unverified:
-            continue
-        _prepare_primary_artifact(session, file_row, allow_unverified=allow_unverified)
-
-
 @dataclass(frozen=True)
 class _VerifiedPurgeDeletion:
     receipt: CreationReceipt

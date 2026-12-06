@@ -100,10 +100,6 @@ _R = TypeVar("_R")
 _ARTIFACT_LOCKS = tuple(threading.RLock() for _ in range(256))
 
 
-def _noop_progress(_label: str) -> None:
-    return None
-
-
 class ArtifactDurabilityError(RuntimeError):
     """A committed artifact cannot be used from a fresh session/storage view."""
 

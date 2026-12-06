@@ -17,7 +17,7 @@ from .contracts import StorageCollisionError
 logger = get_logger(__name__)
 
 
-def _fsync_directory(path: Path) -> None:
+def fsync_directory(path: Path) -> None:
     """Persist directory-entry changes after create/rename/unlink."""
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     fd = os.open(path, flags)
@@ -50,7 +50,7 @@ def _copy_stream_create_only(src: BinaryIO, dest: Path) -> Path:
             publish_staged_file(temp, dest)
         except FileExistsError as exc:
             raise StorageCollisionError(str(dest)) from exc
-        _fsync_directory(dest.parent)
+        fsync_directory(dest.parent)
         return dest
     finally:
         try:

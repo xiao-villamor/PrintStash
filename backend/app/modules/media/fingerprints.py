@@ -107,18 +107,6 @@ class FingerprintResult:
                 raise ValueError("invalid_fingerprint_sampling_records")
 
 
-class GeometryMetadata(dict[str, float | None]):
-    """Existing geometry mapping with a separate, non-metadata derivative."""
-
-    def __init__(
-        self,
-        values: dict[str, float | None],
-        fingerprint_result: FingerprintResult | None,
-    ) -> None:
-        super().__init__(values)
-        self.fingerprint_result = fingerprint_result
-
-
 def extract(prepared: PreparedMesh) -> FingerprintResult:
     """No source I/O or ORM calls; errors affect the derivative, never ingestion."""
     import numpy as np

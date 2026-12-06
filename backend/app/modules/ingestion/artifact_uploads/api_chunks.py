@@ -11,6 +11,7 @@ from pathlib import Path
 from printstash_core.files import PublicationStrategy, publish_staged_file
 
 from app.db.models import ArtifactUploadSession
+from app.modules.storage.storage_backend.io import fsync_directory
 
 from .contracts import ChunkReceipt, VerifiedStagedArtifact
 
@@ -87,7 +88,7 @@ class ApiChunkUploadAdapter:
                     or hashlib.sha256(existing).hexdigest() != digest
                 ):
                     raise ApiChunkError("artifact_upload_chunk_conflict") from None
-            self._fsync_directory(directory)
+            fsync_directory(directory)
         finally:
             temporary.unlink(missing_ok=True)
 
@@ -125,7 +126,7 @@ class ApiChunkUploadAdapter:
                 existing = self._verified_existing(destination, session)
                 temporary.unlink(missing_ok=True)
                 return existing
-            self._fsync_directory(directory)
+            fsync_directory(directory)
             # Removing the temporary hardlink changes the inode ctime. Do it
             # before capturing immutable identity for the surviving name.
             temporary.unlink(missing_ok=True)
@@ -185,10 +186,3 @@ class ApiChunkUploadAdapter:
             raise ApiChunkError("artifact_upload_assembly_conflict")
         return self._verified(path, session.filename, size, sha256)
 
-    @staticmethod
-    def _fsync_directory(directory: Path) -> None:
-        descriptor = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)

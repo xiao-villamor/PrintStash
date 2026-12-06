@@ -409,12 +409,10 @@ within the user's role and collection permissions. See
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `VAULT_MAX_UPLOAD_MB` | `512` | Per-file upload cap; also adjust `NGINX_CLIENT_MAX_BODY_SIZE` as above. |
-| `VAULT_PORTABLE_MANIFEST_MAX_MB` | `128` | Portable archive manifest cap. |
 | `VAULT_STAGING_MAX_PENDING` | `32` | Pending staging capacity. |
 | `VAULT_STAGING_MAX_ACTIVE_PER_USER` | `4` | Concurrent active staging operations per user. |
 | `VAULT_STAGING_MAX_GB` | `4` | Staging disk budget. |
 | `VAULT_STAGING_MIN_FREE_GB` | `1` | Minimum free disk space for staging. |
-| `VAULT_MEDIA_WORKER_TIMEOUT_SECONDS` | `180` | Media worker timeout. |
 | `VAULT_SQLITE_SYNCHRONOUS` | `NORMAL` | SQLite durability mode. |
 | `VAULT_SQLITE_POOL_SIZE` | `24` | SQLite connections kept open. Each holds a parsed schema and page cache (a few MiB); one reopened under load costs a schema parse per use. |
 | `VAULT_LOG_LEVEL` | `INFO` | API logging level. |

@@ -48,10 +48,3 @@ export async function recordAnimationStarts(page: Page): Promise<void> {
 export function animationStarts(page: Page): Promise<AnimationStart[]> {
   return page.evaluate(() => window.animationStarts);
 }
-
-/** Forget what has started so far, to watch only what an action starts next. */
-export function forgetAnimationStarts(page: Page): Promise<void> {
-  return page.evaluate(() => {
-    window.animationStarts = [];
-  });
-}
