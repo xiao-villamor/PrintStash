@@ -10,12 +10,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from sqlmodel import Session, select
 
 from app.db.models import File
 from app.db.scopes import live
 from tests.e2e._jobs import completed_job
 from tests.paths import FIXTURES_DIR
+
+pytestmark = pytest.mark.asyncio
 
 
 def _snapshot(root: Path) -> dict[str, tuple[int, int, int]]:
