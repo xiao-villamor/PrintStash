@@ -1845,6 +1845,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, printerProfiles);
     return;
   }
+  // Printer and Model pages ask for print insights; the mock vault has none.
+  if (
+    url.pathname === "/api/v1/analytics/insights" ||
+    url.pathname === "/api/v1/analytics/insights/duration"
+  ) {
+    sendJson(res, []);
+    return;
+  }
   if (url.pathname === "/api/v1/printers") {
     sendJson(res, [printer]);
     return;

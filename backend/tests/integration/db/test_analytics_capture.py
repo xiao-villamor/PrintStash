@@ -1,8 +1,12 @@
 """Transactional print-job capture covers direct SQL as well as ORM writes."""
 
-import pytest
-from sqlalchemy import delete, text, update
+from types import SimpleNamespace
 
+import pytest
+from sqlalchemy import create_engine, delete, text, update
+from sqlmodel import SQLModel
+
+from app.db import analytics_capture, analytics_statistics_capture_v2
 from app.db.models import PrintJob, PrintJobState
 
 _LOOKUP = text(
@@ -56,3 +60,70 @@ class TestPrintJobCapture:
         db_session.commit()
 
         assert db_session.execute(_LOOKUP, {"id": job.id}).one() == (1, 0)
+
+
+def _triggers(engine) -> set[str]:
+    with engine.connect() as connection:
+        return {
+            name
+            for (name,) in connection.execute(
+                text("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+            )
+        }
+
+
+def _create(tables):
+    """Create only *tables*, as a database from an older release would hold."""
+    engine = create_engine("sqlite://")
+    SQLModel.metadata.create_all(
+        engine, tables=[SQLModel.metadata.tables[name] for name in tables]
+    )
+    return engine
+
+
+class TestCaptureInstallation:
+    @pytest.mark.parametrize(
+        "operation", [analytics_capture.install, analytics_capture.uninstall]
+    )
+    def test_rejects_an_unsupported_dialect(self, operation):
+        connection = SimpleNamespace(dialect=SimpleNamespace(name="oracle"))
+
+        with pytest.raises(ValueError, match="Unsupported analytics capture dialect"):
+            operation(connection)  # type: ignore[arg-type]
+
+    def test_installs_print_job_capture_on_a_schema_before_statistics(self):
+        engine = _create(
+            (
+                "analytics_changes",
+                "print_jobs",
+                "files",
+                "models",
+                "collections",
+                "printers",
+                "metadata",
+            )
+        )
+
+        triggers = _triggers(engine)
+
+        assert {
+            "ps_analytics_print_job_v1_insert",
+            "ps_analytics_print_job_v1_update",
+            "ps_analytics_print_job_v1_delete",
+        } <= triggers
+        assert any(name.startswith("ps_analytics_metadata_v1") for name in triggers)
+
+    def test_installs_statistics_capture_without_failure_classification(self):
+        engine = _create(
+            (
+                "analytics_changes",
+                *sorted(analytics_statistics_capture_v2.SOURCE_TABLES),
+            )
+        )
+
+        triggers = _triggers(engine)
+
+        assert triggers
+        assert not any(
+            name.startswith("ps_analytics_print_failures_v1") for name in triggers
+        )
