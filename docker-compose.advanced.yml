@@ -182,12 +182,10 @@ services:
       # Per-file cap. Raising it? Also raise VAULT_MAX_REQUEST_MB (frontend) to
       # at least this value + 16.
       VAULT_MAX_UPLOAD_MB: ${VAULT_MAX_UPLOAD_MB:-512}
-      VAULT_PORTABLE_MANIFEST_MAX_MB: ${VAULT_PORTABLE_MANIFEST_MAX_MB:-128}
       VAULT_STAGING_MAX_PENDING: ${VAULT_STAGING_MAX_PENDING:-32}
       VAULT_STAGING_MAX_ACTIVE_PER_USER: ${VAULT_STAGING_MAX_ACTIVE_PER_USER:-4}
       VAULT_STAGING_MAX_GB: ${VAULT_STAGING_MAX_GB:-4}
       VAULT_STAGING_MIN_FREE_GB: ${VAULT_STAGING_MIN_FREE_GB:-1}
-      VAULT_MEDIA_WORKER_TIMEOUT_SECONDS: ${VAULT_MEDIA_WORKER_TIMEOUT_SECONDS:-180}
 
       # --- Background work ---
       # SQLite queue wake-ups; published images carry the required DBOS patch.
