@@ -299,3 +299,82 @@ class TestLongSlicerHeaders:
             == ("Voron 2.4 350mm Stealthburner Clockwork2 " * 5).strip(),
             len(metadata.material_brand or "") > 128,
         ) == (True, True, True)
+
+
+class TestFolderResolution:
+    """A folder of thousands of files is resolved once per scan, not per file.
+
+    Resolving a mirrored folder reads one row per level. Done for every file,
+    a six-level tree of 16,000 files cost about 100,000 reads; remembering the
+    folder leaves one primary-key read per file, which also notices a
+    Collection trashed while the scan runs.
+    """
+
+    @staticmethod
+    def _collection_reads(tmp_path: Path, db_session: Session, files: int) -> int:
+        from tests._statements import StatementLog
+
+        use_local_storage(tmp_path)
+        enable_feature(db_session)
+        nas = tmp_path / "nas"
+        leaf = nas.joinpath("Pack", "Release", "Miniature", "Supported")
+        for index in range(files):
+            drop_gcode(leaf, f"part-{index}.gcode", marker=f"r{files}-{index}")
+        library = build_external_library(
+            db_session,
+            nas,
+            name="nas",
+            collection_mode=ExternalLibraryCollectionMode.MIRROR,
+        )
+        with StatementLog().recording() as log:
+            external_library.scan_library(library.id)
+        return sum(
+            1
+            for statement in log.statements
+            if statement.sql.lstrip().startswith("SELECT")
+            and "FROM collections" in statement.sql
+        )
+
+    def test_reads_one_collection_row_per_further_file(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        few = self._collection_reads(tmp_path / "few", db_session, 2)
+        many = self._collection_reads(tmp_path / "many", db_session, 6)
+
+        assert many - few == 4
+
+    def test_revives_a_folder_trashed_while_the_scan_runs(
+        self, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from app.core.time import utcnow
+
+        use_local_storage(tmp_path)
+        enable_feature(db_session)
+        nas = tmp_path / "nas"
+        drop_gcode(nas / "Pack", "a.gcode", marker="ta")
+        drop_gcode(nas / "Pack", "b.gcode", marker="tb")
+        library = build_external_library(
+            db_session,
+            nas,
+            name="nas",
+            collection_mode=ExternalLibraryCollectionMode.MIRROR,
+        )
+        real_index = external_library._index_external_file
+        indexed: list[str] = []
+
+        def index(session, library, source_path, size, mtime, **options):  # type: ignore[no-untyped-def]
+            real_index(session, library, source_path, size, mtime, **options)
+            if not indexed:
+                # Someone trashes the folder after its first file indexed.
+                folder = session.exec(select(Collection)).one()
+                folder.deleted_at = utcnow()
+                session.add(folder)
+                session.commit()
+            indexed.append(source_path.name)
+
+        monkeypatch.setattr(external_library, "_index_external_file", index)
+
+        external_library.scan_library(library.id)
+
+        db_session.expire_all()
+        assert db_session.exec(select(Collection)).one().deleted_at is None
