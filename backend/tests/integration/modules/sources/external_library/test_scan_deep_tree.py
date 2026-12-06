@@ -319,6 +319,47 @@ class TestFolderResolution:
 
         assert many - few == 4
 
+    @staticmethod
+    def _largest_session(
+        tmp_path: Path,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+        folders: int,
+    ) -> int:
+        use_local_storage(tmp_path)
+        enable_feature(db_session)
+        nas = tmp_path / "nas"
+        for index in range(folders):
+            drop_gcode(
+                nas / f"Folder {index}", "part.gcode", marker=f"s{folders}-{index}"
+            )
+        library = build_external_library(
+            db_session,
+            nas,
+            name="nas",
+            collection_mode=ExternalLibraryCollectionMode.MIRROR,
+        )
+        real_index = external_library._index_external_file
+        sizes: list[int] = []
+
+        def index(session, library, source_path, size, mtime, **options):  # type: ignore[no-untyped-def]
+            real_index(session, library, source_path, size, mtime, **options)
+            sizes.append(len(session.identity_map))
+
+        monkeypatch.setattr(external_library, "_index_external_file", index)
+        external_library.scan_library(library.id)
+        return max(sizes)
+
+    def test_keeps_no_folder_row_in_the_scan_session(
+        self, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Every commit expires every row the session holds, so rows kept for
+        # each folder made a 16,000-file scan slower than no cache at all.
+        few = self._largest_session(tmp_path / "few", db_session, monkeypatch, 3)
+        many = self._largest_session(tmp_path / "many", db_session, monkeypatch, 15)
+
+        assert many == few
+
     def test_revives_a_folder_trashed_while_the_scan_runs(
         self, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:
