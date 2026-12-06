@@ -15,7 +15,7 @@ the root marker. Two changes:
   sources, and their first scan passes the absence guard like any other.
 
 Revision ID: 1ac19b35c10a
-Revises: a85d448c5c8d
+Revises: 6905ce63d7db
 Create Date: 2026-12-06 19:34:53.936672
 
 """
@@ -28,7 +28,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "1ac19b35c10a"
-down_revision: Union[str, Sequence[str], None] = "a85d448c5c8d"
+down_revision: Union[str, Sequence[str], None] = "6905ce63d7db"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

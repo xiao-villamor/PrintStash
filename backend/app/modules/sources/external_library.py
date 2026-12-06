@@ -530,6 +530,38 @@ def _repair_mirrored_collection_names(
             session.commit()
 
 
+class _ScanHomes:
+    """The Collection each folder of one scan files its Models under.
+
+    Thousands of files share a folder. Resolving the folder for every file
+    walked its whole chain, one statement per level; a remembered folder costs
+    one primary-key read, which also notices a Collection trashed meanwhile and
+    resolves it again (the resolver revives it, as it always has). A rollback
+    can discard a Collection this scan created, so the scan forgets them all.
+
+    Only ids are kept. Holding the rows themselves kept thousands of objects
+    in the session, and every commit expired all of them: on a 16,000-file
+    library that cost more than the reads it saved.
+    """
+
+    def __init__(self) -> None:
+        self._by_path: dict[str, int] = {}
+
+    def mirrored(self, session: Session, path: str) -> Collection | None:
+        remembered_id = self._by_path.get(path)
+        if remembered_id is not None:
+            remembered = session.get(Collection, remembered_id)
+            if remembered is not None and remembered.deleted_at is None:
+                return remembered
+        resolved = taxonomy.resolve_or_create_mirrored_collection(session, path)
+        if resolved is not None and resolved.id is not None:
+            self._by_path[path] = resolved.id
+        return resolved
+
+    def forget(self) -> None:
+        self._by_path.clear()
+
+
 def _index_external_file(
     session: Session,
     library: ExternalLibrary,
@@ -538,6 +570,7 @@ def _index_external_file(
     mtime: float,
     *,
     blob_hash: str | None = None,
+    homes: _ScanHomes | None = None,
 ) -> None:
     """Index a not-yet-known on-disk file as an external (in-place) artifact.
 
@@ -545,6 +578,12 @@ def _index_external_file(
     bytes while looking for a move, so they are read once.
     """
     file_type = SUFFIX_TO_FILE_TYPE[source_path.suffix.lower()]
+    try:
+        source_key = source_path.relative_to(
+            Path(library.root_path).expanduser().resolve(strict=False)
+        ).as_posix()
+    except ValueError as exc:
+        raise ExternalRootBindingError("mismatch", "path_outside_library_root") from exc
     if blob_hash is None:
         blob_hash = sha256_file(_read_path(source_path))
 
@@ -552,11 +591,11 @@ def _index_external_file(
         coll_path = _collection_path_for(session, library, source_path)
         if not coll_path:
             return None
-        return (
-            taxonomy.resolve_or_create_mirrored_collection(session, coll_path)
-            if library.collection_mode == ExternalLibraryCollectionMode.MIRROR
-            else session.get(Collection, library.target_collection_id)
-        )
+        if library.collection_mode != ExternalLibraryCollectionMode.MIRROR:
+            return session.get(Collection, library.target_collection_id)
+        if homes is None:
+            return taxonomy.resolve_or_create_mirrored_collection(session, coll_path)
+        return homes.mirrored(session, coll_path)
 
     model, created = resolve_or_create_model(
         session,
@@ -574,7 +613,7 @@ def _index_external_file(
             session.commit()
             session.refresh(model)
 
-    row = persist_artifact(
+    persist_artifact(
         session,
         ArtifactCommand(
             model=model,
@@ -582,18 +621,15 @@ def _index_external_file(
             original_filename=source_path.name,
             file_type=file_type,
             blob_hash=blob_hash,
-            destination=ExternalIndexed(str(source_path), library.id, mtime),
+            destination=ExternalIndexed(
+                str(source_path),
+                library.id,
+                source_key=source_key,
+                verified_at=utcnow(),
+                source_mtime=mtime,
+            ),
         ),
     )
-    try:
-        row.source_key = source_path.relative_to(
-            Path(library.root_path).expanduser().resolve(strict=False)
-        ).as_posix()
-    except ValueError as exc:
-        raise ExternalRootBindingError("mismatch", "path_outside_library_root") from exc
-    row.source_verified_at = utcnow()
-    session.add(row)
-    session.commit()
 
 
 def _reindex_changed(
@@ -844,16 +880,14 @@ def _index_remote_file(
                 destination=ExternalIndexed(
                     _remote_uri(library, entry.key),
                     library.id,
-                    source_timestamp(content.entry.modified_at),
+                    source_key=entry.key,
+                    verified_at=utcnow(),
+                    source_mtime=source_timestamp(content.entry.modified_at),
+                    source_etag=content.entry.etag,
+                    source_version_id=content.entry.version_id,
                 ),
             ),
         )
-        row.source_key = entry.key
-        row.source_etag = content.entry.etag
-        row.source_version_id = content.entry.version_id
-        row.source_verified_at = utcnow()
-        session.add(row)
-        session.commit()
         return row, False
 
 
@@ -1637,6 +1671,7 @@ def scan_library(
                 )
             progress_updates = _ScanProgressCoalescer(total=len(disk))
             observation_time = utcnow()
+            homes = _ScanHomes()
 
             for index, (path, entry) in enumerate(disk.items(), start=1):
                 if job_context is not None and progress_updates.should_flush(index):
@@ -1675,6 +1710,7 @@ def scan_library(
                                 size,
                                 mtime,
                                 blob_hash=moves.hashes.get(path),
+                                homes=homes,
                             )
                             summary.added += 1
                         elif _reindex_changed(
@@ -1684,6 +1720,11 @@ def scan_library(
                         else:
                             summary.skipped += 1
                 except Exception as exc:  # noqa: BLE001 — per-file boundary
+                    # A failed flush leaves the transaction unusable; without a
+                    # rollback every later file fails with PendingRollbackError
+                    # and the whole scan ends in ERROR (#633).
+                    session.rollback()
+                    homes.forget()
                     logger.exception("scan[lib=%s] failed on %s", library_id, path)
                     summary.errors.append(f"{path}: {exc}")
 

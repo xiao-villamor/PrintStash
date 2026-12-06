@@ -266,7 +266,7 @@ class TestSendToPrinter:
             db_session,
             name=f"M{suffix}",
             slug=f"m{suffix}",
-            hash=f"{suffix or '0'}" * 64,
+            hash=(f"{suffix or '0'}" * 64)[:64],
         )
         f = build_file(
             db_session,
@@ -276,7 +276,7 @@ class TestSendToPrinter:
             file_type="gcode",
             version=1,
             size_bytes=10,
-            sha256=f"{suffix or '1'}" * 64,
+            sha256=(f"{suffix or '1'}" * 64)[:64],
         )
         return m, f
 

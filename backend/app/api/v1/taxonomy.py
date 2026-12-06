@@ -23,7 +23,6 @@ from fastapi import (
 from fastapi import (
     File as FileParam,
 )
-from printstash_core.files import slugify
 from sqlalchemy import func
 from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, delete, select
@@ -315,15 +314,15 @@ def create_collection(
             model_count=_collection_model_count(session, collection.path, current_user),
         )
 
-    slug = slugify(name)
+    slug = taxonomy.collection_slug(name)
     parent_id = payload.parent_id
-    path = slug
+    path = taxonomy.collection_child_path(None, slug)
     if parent_id is not None:
         parent = get_or_404(session, Collection, payload.parent_id, "parent_not_found")
         rbac.require_collection_role(
             session, current_user, parent.id, CollectionRole.ADMIN
         )
-        path = f"{parent.path}/{slug}"
+        path = taxonomy.collection_child_path(parent.path, slug)
     elif not current_user.is_superuser:
         raise HTTPException(status_code=403, detail="root_collection_admin_required")
 
@@ -381,7 +380,7 @@ def move_collection(
     new_name = payload.name.strip() if payload.name is not None else col.name
     if not new_name:
         raise HTTPException(status_code=422, detail="collection_name_required")
-    new_slug = slugify(new_name)
+    new_slug = taxonomy.collection_slug(new_name)
     if new_parent_id is not None:
         parent = get_or_404(session, Collection, new_parent_id, "parent_not_found")
         if moving:
@@ -390,7 +389,7 @@ def move_collection(
             )
         if parent.path == col.path or parent.path.startswith(col.path + "/"):
             raise HTTPException(status_code=400, detail="circular_reference")
-        new_path = f"{parent.path}/{new_slug}"
+        new_path = taxonomy.collection_child_path(parent.path, new_slug)
     else:
         if moving and not current_user.is_superuser:
             raise HTTPException(
@@ -420,7 +419,9 @@ def move_collection(
         select(Collection).where(Collection.path.startswith(old_prefix + "/"))  # type: ignore[union-attr]
     ).all()
     for desc in descendants:
-        desc.path = new_path + desc.path[len(old_prefix) :]
+        desc.path = taxonomy.collection_child_path(
+            new_path, desc.path[len(old_prefix) + 1 :]
+        )
         session.add(desc)
 
     col.parent_id = new_parent_id
@@ -843,7 +844,7 @@ def create_tag(
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
 ) -> TagRead:
-    slug = slugify(payload.name)
+    slug = taxonomy.tag_slug(payload.name)
     if session.exec(select(Tag).where(Tag.slug == slug)).first():
         raise HTTPException(status_code=409, detail="tag_already_exists")
 

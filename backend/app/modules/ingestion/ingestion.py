@@ -26,11 +26,12 @@ from typing import (
     TypeVar,
 )
 
-from sqlalchemy import case, func, update
+from sqlalchemy import case, func, or_, update
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.cancellation import OperationCancelled, checkpoint
+from app.core.errors import OperationError
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import (
@@ -53,6 +54,7 @@ from app.db.models import (
 from app.db.projections import content_changed
 from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
+from app.db.text_bounds import column_length, fits
 from app.modules.identity import rbac
 from app.modules.library import taxonomy
 from app.modules.library.volume_metadata import apply_volume, incoming_volume
@@ -207,9 +209,44 @@ def verify_durable_artifact(
         raise ArtifactDurabilityError("artifact_blob_not_durable")
 
 
-def _model_exists_with_slug(session: Session, slug: str) -> bool:
-    stmt = select(Model).where(Model.slug == slug)
-    return session.exec(stmt).first() is not None
+def unique_model_slug(session: Session, name: str) -> str:
+    """The first free Model slug for *name*: its slug, then ``-2``, ``-3``…
+
+    A library full of ``base.stl`` and ``body.stl`` gives thousands of Models
+    the same base slug, so the taken variants are read in one statement instead
+    of one probe per candidate. A base long enough to be cut by the column
+    limit changes its prefix with each suffix and is probed one by one.
+    """
+    limit = column_length(Model.slug)
+    base = storage.slugify(name)
+    if len(base) + _SLUG_SUFFIX_ROOM <= limit:
+        taken = set(
+            session.exec(
+                select(Model.slug).where(
+                    or_(Model.slug == base, col(Model.slug).startswith(f"{base}-"))
+                )
+            ).all()
+        )
+        return storage.ensure_unique_slug(base, taken.__contains__, max_length=limit)
+    return storage.ensure_unique_slug(
+        base,
+        lambda slug: (
+            session.exec(select(Model.id).where(Model.slug == slug)).first()
+            is not None
+        ),
+        max_length=limit,
+    )
+
+
+def checked_model_name(name: str) -> str:
+    """Return *name* when the Model name column holds it."""
+    if not fits(Model.name, name):
+        raise OperationError("model_name_too_long")
+    return name
+
+
+# Room for a "-<n>" suffix below which no base is shortened by the limit.
+_SLUG_SUFFIX_ROOM = 8
 
 
 def _reserve_next_version(session: Session, model_id: int) -> int:
@@ -346,13 +383,11 @@ def resolve_or_create_model(
     """
     existing = session.exec(select(Model).where(Model.hash == dedup_hash)).first()
     if existing is None:
+        name = checked_model_name(model_name)
         home = collection() if collection is not None else None
-        base_slug = storage.slugify(model_name)
-        slug = storage.ensure_unique_slug(
-            base_slug, lambda s: _model_exists_with_slug(session, s)
-        )
+        slug = unique_model_slug(session, name)
         model = Model(
-            name=model_name,
+            name=name,
             slug=slug,
             hash=dedup_hash,
             source_url=source_url,
@@ -419,7 +454,14 @@ class ExternalIndexed:
 
     path: str
     library_id: int
+    # Where the library knows the file: a path relative to its root, or a
+    # remote source's key. Written with the row, so indexing one file is one
+    # commit rather than an insert and a follow-up update.
+    source_key: str
+    verified_at: datetime
     source_mtime: float | None = None
+    source_etag: str | None = None
+    source_version_id: str | None = None
 
 
 Destination = VaultDestination | ExternalWriteback | ExternalIndexed
@@ -707,6 +749,11 @@ def _record(
         source_mtime=published.source_mtime,
         ingestion_key=command.ingestion_key,
     )
+    if isinstance(destination, ExternalIndexed):
+        file_row.source_key = destination.source_key
+        file_row.source_etag = destination.source_etag
+        file_row.source_version_id = destination.source_version_id
+        file_row.source_verified_at = destination.verified_at
     # flush() allocates the id provenance needs without ending the transaction.
     session.add(file_row)
     session.flush()

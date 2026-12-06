@@ -209,7 +209,10 @@ def seed_schema_row(connection, table: str, **values: object) -> None:
         elif isinstance(column.type, (Float, Numeric)):
             row[column.name] = 0.0
         else:
-            row[column.name] = column.name
+            # A placeholder the column holds on PostgreSQL too: the column
+            # name ("authorization_mode") can be longer than a VARCHAR(16).
+            length = getattr(column.type, "length", None)
+            row[column.name] = column.name[:length] if length else column.name
     connection.execute(table_obj.insert().values(**row))
 
 

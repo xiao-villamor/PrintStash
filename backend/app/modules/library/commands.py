@@ -81,8 +81,7 @@ def _require_model_role(
 
 
 def _collection_path_for(raw_path: str) -> str:
-    segments = [taxonomy.slugify(s.strip()) for s in raw_path.split("/") if s.strip()]
-    return "/".join(segments)
+    return taxonomy.collection_path_for(raw_path)
 
 
 def star_model(
@@ -378,7 +377,7 @@ def batch_tag_models(
             name = raw.strip()
             if not name:
                 continue
-            slug = taxonomy.slugify(name)
+            slug = taxonomy.tag_slug(name)
             tag = session.exec(select(Tag).where(Tag.slug == slug, live(Tag))).first()
             if tag is not None and tag.id is not None:
                 remove_tag_ids.append(tag.id)

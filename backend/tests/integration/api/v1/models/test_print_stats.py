@@ -72,7 +72,7 @@ def _file_with_material(
         file_type=FileType.GCODE,
         version=1,
         size_bytes=123,
-        sha256=sha * 64,
+        sha256=(sha * 64)[:64],
     )
     db_session.add(
         Metadata(

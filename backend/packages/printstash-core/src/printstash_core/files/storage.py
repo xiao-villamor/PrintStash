@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import os
 import re
 import shutil
@@ -61,12 +62,45 @@ def slugify(name: str) -> str:
     return slug or "model"
 
 
-def ensure_unique_slug(base: str, exists: Callable[[str], bool]) -> str:
-    """Append ``-2``, ``-3``, and so on until a slug is available."""
-    candidate = base
+_SLUG_DIGEST_LENGTH = 8
+
+
+def bounded_slug(slug: str, max_length: int) -> str:
+    """Fit *slug* into *max_length* characters, keeping distinct slugs distinct.
+
+    A slug that fits is returned unchanged. A longer one keeps its leading
+    characters and ends in a digest of the whole slug, so two long names that
+    share a prefix still get different slugs, and the same name always gets
+    the same one.
+    """
+    if max_length <= _SLUG_DIGEST_LENGTH + 1:
+        raise ValueError("slug_limit_below_digest")
+    if len(slug) <= max_length:
+        return slug
+    digest = hashlib.sha256(slug.encode("ascii")).hexdigest()[:_SLUG_DIGEST_LENGTH]
+    head = slug[: max_length - _SLUG_DIGEST_LENGTH - 1].rstrip("-")
+    return f"{head}-{digest}"
+
+
+def ensure_unique_slug(
+    base: str, exists: Callable[[str], bool], *, max_length: int | None = None
+) -> str:
+    """Append ``-2``, ``-3``, and so on until a slug is available.
+
+    With *max_length*, every candidate fits: the base is shortened by
+    :func:`bounded_slug` to leave room for its suffix.
+    """
+
+    def fit(slug: str, reserve: int) -> str:
+        if max_length is None:
+            return slug
+        return bounded_slug(slug, max_length - reserve)
+
+    candidate = fit(base, 0)
     suffix = 2
     while exists(candidate):
-        candidate = f"{base}-{suffix}"
+        tail = f"-{suffix}"
+        candidate = f"{fit(base, len(tail))}{tail}"
         suffix += 1
     return candidate
 

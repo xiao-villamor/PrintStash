@@ -33,7 +33,6 @@ from fastapi import (
 from fastapi import (
     File as UploadFileParam,
 )
-from printstash_core.files import slugify
 from sqlmodel import Session, select
 
 from app.api.command_actor import CommandActor, command_session, require_command_writer
@@ -60,6 +59,7 @@ from app.modules.ingestion import (
     staging_leases,
 )
 from app.modules.ingestion import background as ingest_background
+from app.modules.library import taxonomy
 from app.modules.storage import storage
 from app.modules.work import service as work_service
 from app.schemas.ingest import (
@@ -76,8 +76,7 @@ router = APIRouter(prefix="/ingest", tags=["ingest"])
 
 
 def _collection_path_for(raw_path: str) -> str:
-    segments = [slugify(s.strip()) for s in raw_path.split("/") if s.strip()]
-    return "/".join(segments)
+    return taxonomy.collection_path_for(raw_path)
 
 
 @dataclass(frozen=True)

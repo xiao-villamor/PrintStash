@@ -17,7 +17,7 @@ from app.db.migrate import _alembic_config, run_migrations
 from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database
 
-PREVIOUS = "a85d448c5c8d"
+PREVIOUS = "6905ce63d7db"
 REVISION = "1ac19b35c10a"
 TOKEN = "a" * 64
 
