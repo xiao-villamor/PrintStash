@@ -318,7 +318,7 @@ test.describe("mounted library source root recovery", () => {
       await writeback.click();
       const confirmation = page.getByRole("dialog", { name: "Switch write-back on?" });
       await expect(confirmation).toBeVisible();
-      await expect(confirmation).toContainText(root);
+      await expect(confirmation).toContainText(name);
       const initialSourceReads = sourceReads;
       await confirmation.getByRole("button", { name: "Switch write-back on" }).click();
       await expect(writeback).toBeChecked();

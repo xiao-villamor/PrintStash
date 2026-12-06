@@ -6563,7 +6563,6 @@
   "and {value1} more": "y {value1} más",
   "Mounted sources are read-only: PrintStash never writes into the folder, so a read-only (:ro) mount works. Local folders can also be watched. Switch write-back on later to save new revisions into the folder.": "Las fuentes montadas son de solo lectura: PrintStash nunca escribe en la carpeta, así que un montaje de solo lectura (:ro) funciona. Las carpetas locales también se pueden supervisar. Activa la escritura más adelante para guardar nuevas revisiones en la carpeta.",
   "Switch write-back on?": "¿Activar la escritura?",
-  "PrintStash will write a small marker file (.printstash-external-root.json) into {value1} and save new revisions of this source's models into the folder. The folder must be writable. Verify that this exact path belongs to this PrintStash installation.": "PrintStash escribirá un pequeño archivo marcador (.printstash-external-root.json) en {value1} y guardará en la carpeta las nuevas revisiones de los modelos de esta fuente. La carpeta debe admitir escritura. Verifica que esta ruta exacta pertenece a esta instalación de PrintStash.",
   "Switch write-back on": "Activar escritura",
   "Remove {value1} missing files from the catalog?": "¿Eliminar del catálogo {value1} archivos ausentes?",
   "Only approve this if the files were deleted from \"{value1}\" on purpose. Models left without files move to the trash; nothing in the folder is touched. A full scan applies exactly these removals and stops again if more files are missing by then.": "Apruébalo solo si los archivos se borraron de «{value1}» a propósito. Los modelos que se queden sin archivos van a la papelera; no se toca nada de la carpeta. Un análisis completo aplica exactamente estas eliminaciones y se detiene de nuevo si para entonces faltan más archivos.",
@@ -6575,5 +6574,6 @@
   "mass_removal_blocked": "El análisis se detuvo: faltan más archivos indexados de los que un análisis elimina por sí solo. Revisa las eliminaciones en Ajustes → Fuentes de biblioteca.",
   "removal_approval_stale": "El número de archivos ausentes cambió desde que lo revisaste. Vuelve a revisar las eliminaciones.",
   "root_path_missing_or_unreadable": "La carpeta de la biblioteca no existe o no se puede leer. Comprueba su ruta, montaje y permisos.",
-  "root_changed_during_scan": "La carpeta de la biblioteca se sustituyó durante el análisis. No se cambió nada; vuelve a analizar cuando el montaje sea estable."
+  "root_changed_during_scan": "La carpeta de la biblioteca se sustituyó durante el análisis. No se cambió nada; vuelve a analizar cuando el montaje sea estable.",
+  "New revisions will be saved in the “{value1}” folder instead of the vault. PrintStash adds one small marker file there, so the folder must be writable.": "Las nuevas revisiones se guardarán en la carpeta «{value1}» en lugar de en la bóveda. PrintStash añade ahí un pequeño archivo marcador, así que la carpeta debe admitir escritura."
 }

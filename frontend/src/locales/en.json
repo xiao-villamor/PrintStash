@@ -6563,7 +6563,6 @@
   "and {value1} more": "and {value1} more",
   "Mounted sources are read-only: PrintStash never writes into the folder, so a read-only (:ro) mount works. Local folders can also be watched. Switch write-back on later to save new revisions into the folder.": "Mounted sources are read-only: PrintStash never writes into the folder, so a read-only (:ro) mount works. Local folders can also be watched. Switch write-back on later to save new revisions into the folder.",
   "Switch write-back on?": "Switch write-back on?",
-  "PrintStash will write a small marker file (.printstash-external-root.json) into {value1} and save new revisions of this source's models into the folder. The folder must be writable. Verify that this exact path belongs to this PrintStash installation.": "PrintStash will write a small marker file (.printstash-external-root.json) into {value1} and save new revisions of this source's models into the folder. The folder must be writable. Verify that this exact path belongs to this PrintStash installation.",
   "Switch write-back on": "Switch write-back on",
   "Remove {value1} missing files from the catalog?": "Remove {value1} missing files from the catalog?",
   "Only approve this if the files were deleted from \"{value1}\" on purpose. Models left without files move to the trash; nothing in the folder is touched. A full scan applies exactly these removals and stops again if more files are missing by then.": "Only approve this if the files were deleted from \"{value1}\" on purpose. Models left without files move to the trash; nothing in the folder is touched. A full scan applies exactly these removals and stops again if more files are missing by then.",
@@ -6575,5 +6574,6 @@
   "mass_removal_blocked": "The scan stopped: more indexed files are missing than a scan removes on its own. Review the removals in Settings → Library sources.",
   "removal_approval_stale": "The number of missing files changed since you reviewed it. Review the removals again.",
   "root_path_missing_or_unreadable": "The library folder is missing or unreadable. Check its path, mount, and permissions.",
-  "root_changed_during_scan": "The library folder was replaced during the scan. Nothing was changed; scan again once the mount is stable."
+  "root_changed_during_scan": "The library folder was replaced during the scan. Nothing was changed; scan again once the mount is stable.",
+  "New revisions will be saved in the “{value1}” folder instead of the vault. PrintStash adds one small marker file there, so the folder must be writable.": "New revisions will be saved in the “{value1}” folder instead of the vault. PrintStash adds one small marker file there, so the folder must be writable."
 }

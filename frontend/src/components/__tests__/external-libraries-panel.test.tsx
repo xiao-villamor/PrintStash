@@ -756,7 +756,9 @@ describe("ExternalLibrariesPanel", () => {
       await user.click(screen.getByRole("switch", { name: "Write-back" }));
 
       const dialog = await screen.findByRole("dialog", { name: "Switch write-back on?" });
-      expect(within(dialog).getByText(/marker file .* into \/mnt\/nas\/3d/)).toBeVisible();
+      expect(
+        within(dialog).getByText(/saved in the “NAS models” folder instead of the vault/),
+      ).toBeVisible();
       expect(api.enroll).not.toHaveBeenCalled();
       await user.click(within(dialog).getByRole("button", { name: "Switch write-back on" }));
 

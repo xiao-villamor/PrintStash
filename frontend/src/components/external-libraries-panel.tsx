@@ -1452,8 +1452,8 @@ function AdminLibrarySourcesPanel({
           description={
             (enrollTarget
               ? uiText(
-                  "PrintStash will write a small marker file (.printstash-external-root.json) into {value1} and save new revisions of this source's models into the folder. The folder must be writable. Verify that this exact path belongs to this PrintStash installation.",
-                  { value1: String(enrollTarget.source.root_path) },
+                  "New revisions will be saved in the “{value1}” folder instead of the vault. PrintStash adds one small marker file there, so the folder must be writable.",
+                  { value1: enrollTarget.source.name },
                 )
               : "") + (command.error ? `\n\n${userMessage(command.error)}` : "")
           }
