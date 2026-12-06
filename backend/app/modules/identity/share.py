@@ -17,10 +17,10 @@ from printstash_core.mesh.preview_profile import PreviewLook
 from sqlmodel import Session, select
 
 from app.core.errors import ErrorKind, OperationError
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import File, FileType, Metadata, Model, ShareLink
 from app.db.scopes import live
-from app.modules.identity.auth import _as_utc, _token_hash
+from app.modules.identity.auth import _token_hash
 from app.schemas.previews import ModelPreviewRead
 from app.schemas.share import PublicFileRead, PublicModelRead, ShareLinkRead
 
@@ -41,7 +41,7 @@ def _selected_file_ids(link: ShareLink) -> list[int] | None:
 
 def is_active(link: ShareLink) -> bool:
     # expires_at comes back naive from SQLite; normalise before comparing.
-    return link.revoked_at is None and _as_utc(link.expires_at) > utcnow()
+    return link.revoked_at is None and ensure_utc(link.expires_at) > utcnow()
 
 
 def to_read(link: ShareLink) -> ShareLinkRead:

@@ -16,6 +16,7 @@ from app.core.logging import get_logger
 from app.db.models import LibraryRevision, RestoreMarker
 from app.db.session import get_session_factory
 from app.modules.storage.storage_backend.contracts import CreationReceipt
+from app.modules.storage.storage_backend.io import fsync_directory
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import provider_ref_for_backend
 from app.runtime.maintenance import RestoreConflictError
@@ -57,15 +58,6 @@ def _restore_provider_ref(
     return provider_ref_for_backend(backend)
 
 
-def _fsync_directory(path: Path) -> None:
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    fd = os.open(path, flags)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
 def _append_restore_journal(path: Path, event: dict[str, object]) -> None:
     """Durably append one restore transition before proceeding."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -78,12 +70,12 @@ def _append_restore_journal(path: Path, event: dict[str, object]) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
-    _fsync_directory(path.parent)
+    fsync_directory(path.parent)
 
 
 def _remove_restore_journal(path: Path) -> None:
     path.unlink(missing_ok=True)
-    _fsync_directory(path.parent)
+    fsync_directory(path.parent)
 
 
 def _stage_restore_marker(

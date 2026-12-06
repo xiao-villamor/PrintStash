@@ -131,23 +131,13 @@ def create_async_session_factory(db_url: str) -> SQLAlchemyAsyncSessionFactory:
 
 
 _default_async_factory: SQLAlchemyAsyncSessionFactory | None = None
-_async_factory_ctx: ContextVar[AsyncSessionFactory | None] = ContextVar(
-    "async_session_factory", default=None
-)
 
 
 def get_async_session_factory() -> AsyncSessionFactory:
-    override = _async_factory_ctx.get()
-    if override is not None:
-        return override
     global _default_async_factory
     if _default_async_factory is None:
         _default_async_factory = create_async_session_factory(settings.db_url)
     return _default_async_factory
-
-
-def override_async_session_factory(factory: AsyncSessionFactory | None) -> None:
-    _async_factory_ctx.set(factory)
 
 
 # ---------------------------------------------------------------------------

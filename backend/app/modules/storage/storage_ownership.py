@@ -1187,6 +1187,8 @@ def record_creation(
     reservation, but still serialize against retirement and exact outbox
     revocation. Replacements get new generations instead of rebinding old handles.
     """
+    from app.modules.storage.storage_deletion import intent_receipt
+
     effective_ref = provider_ref if provider_ref is not None else receipt.provider_ref
     receipt = replace(receipt, provider_ref=effective_ref)
     lock_publication_locator(
@@ -1217,7 +1219,7 @@ def record_creation(
                 else StorageDeleteIntent.provider_ref == effective_ref,
             )
         ).all()
-        if any(same_creation(_intent_receipt(intent), receipt) for intent in intents):
+        if any(same_creation(intent_receipt(intent), receipt) for intent in intents):
             raise RuntimeError("storage_receipt_revoked")
         eligible = [
             row
@@ -1338,22 +1340,6 @@ def record_creation(
         session.add(row)
         session.flush()
         return row
-
-
-def _intent_receipt(row: StorageDeleteIntent) -> CreationReceipt:
-    return CreationReceipt(
-        key=row.key,
-        size=row.size_bytes,
-        token=row.token,
-        backend=row.backend,
-        namespace=row.namespace,
-        etag=row.etag,
-        version_id=row.version_id,
-        device=row.device,
-        inode=row.inode,
-        ctime_ns=row.ctime_ns,
-        provider_ref=row.provider_ref,
-    )
 
 
 def _receipt(row: OwnedStorageObject) -> CreationReceipt:

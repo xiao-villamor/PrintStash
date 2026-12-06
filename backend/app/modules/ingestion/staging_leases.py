@@ -42,6 +42,7 @@ from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
     StorageBackend,
 )
+from app.modules.storage.storage_backend.io import fsync_directory
 from app.modules.storage.storage_ownership import provider_ref_for_backend
 
 _JOB_INPUT_ACQUIRE_TIMEOUT_SECONDS = 10.0
@@ -478,7 +479,7 @@ def prepare_capture_slot_staging(session: Session, *, slot_id: str) -> Path:
         # durable device/inode receipt remains the portable fallback.
         pass
     else:
-        _fsync_directory(path.parent)
+        fsync_directory(path.parent)
     received = path.lstat()
     lease.device = received.st_dev
     lease.inode = received.st_ino
@@ -497,21 +498,11 @@ def prepare_capture_slot_staging(session: Session, *, slot_id: str) -> Path:
                 received.st_ino,
             ):
                 path.unlink()
-                _fsync_directory(path.parent)
+                fsync_directory(path.parent)
         except OSError:
             pass
         raise
     return path
-
-
-def _fsync_directory(path: Path) -> None:
-    """Persist a deterministic spool directory entry without walking it."""
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    fd = os.open(path, flags)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1266,11 +1257,6 @@ def _required_job_lease(session: Session, job_id: str) -> StagingLease:
     return leases[0]
 
 
-def required_job_path(session: Session, job_id: str) -> Path:
-    """Resolve exactly one Job-owned file only while its received identity matches."""
-    return Path(_required_job_lease(session, job_id).path)
-
-
 @dataclass(frozen=True)
 class _JobInputReceipt:
     path: Path
@@ -1451,27 +1437,3 @@ def dismiss_review_lease(session: Session, *, inbox_item_id: int) -> bool:
     except OSError:
         return False
     return False
-
-
-def dismiss_capture_slot_leases(session: Session, *, inbox_item_id: int) -> bool:
-    """Release pre-import slot leases by their canonical capture-slot owner id."""
-    slot_ids = session.exec(
-        select(CaptureUploadSlot.id).where(
-            CaptureUploadSlot.inbox_item_id == inbox_item_id
-        )
-    ).all()
-    if not slot_ids:
-        return False
-    leases = list(
-        session.exec(
-            select(StagingLease).where(
-                StagingLease.capture_upload_slot_id.in_(slot_ids)  # type: ignore[attr-defined]
-            )
-        )
-    )
-    if not leases:
-        raise StagingLeaseError("capture upload slot lease missing")
-    for lease in leases:
-        session.delete(lease)
-    session.flush()
-    return True

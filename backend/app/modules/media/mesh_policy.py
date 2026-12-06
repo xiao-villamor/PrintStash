@@ -361,10 +361,6 @@ def process_rss_bytes(pid: int) -> int | None:
     return native_process.process_rss_bytes(pid)
 
 
-def step_memory_budget_bytes() -> int | None:
-    return native_process.native_memory_budget_bytes()
-
-
 def process_tree_rss_bytes(pid: int) -> int | None:
     return native_process.process_tree_rss_bytes(pid)
 

@@ -102,7 +102,6 @@ from app.modules.library import (
     provenance,
     revisions,
     source_covers,
-    taxonomy,
 )
 from app.modules.library.edit_preconditions import (
     EditKind,
@@ -288,10 +287,6 @@ def _detail_or_404(session: Session, model_id: int, user: User) -> ModelRead:
     if view is None:
         raise HTTPException(status_code=404, detail="model_not_found")
     return view
-
-
-def _collection_path_for(raw_path: str) -> str:
-    return taxonomy.collection_path_for(raw_path)
 
 
 @router.get(

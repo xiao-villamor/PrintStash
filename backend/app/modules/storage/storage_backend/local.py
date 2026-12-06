@@ -38,7 +38,7 @@ from .contracts import (
     StorageConfigurationError,
     StorageObjectInfo,
 )
-from .io import _copy_stream_create_only, _fsync_directory
+from .io import _copy_stream_create_only, fsync_directory
 from .probes import probe_local_root
 
 logger = get_logger(__name__)
@@ -791,7 +791,7 @@ class LocalStorageBackend(StorageBackend):
                 # A directory fsync is best effort for Guarded fallback.  The
                 # capability probe advertises the weaker tier explicitly.
                 try:
-                    _fsync_directory(dest.parent)
+                    fsync_directory(dest.parent)
                 except OSError:
                     logger.warning(
                         "guarded local publication directory fsync failed",
@@ -807,7 +807,7 @@ class LocalStorageBackend(StorageBackend):
                 )
             # Dropping the temporary hard link changes ctime/link-count.
             temp.unlink()
-            _fsync_directory(dest.parent)
+            fsync_directory(dest.parent)
             stat = dest.stat(follow_symlinks=False)
             return CreationReceipt(
                 key=str(dest),
@@ -948,7 +948,7 @@ class LocalStorageBackend(StorageBackend):
             return None
         os.fsync(parent_fd)
         try:
-            _fsync_directory(src.parent)
+            fsync_directory(src.parent)
         except OSError:
             logger.warning(
                 "staging directory fsync failed after publication",
@@ -1535,7 +1535,7 @@ def enroll_legacy_local_root(
             os.fsync(handle.fileno())
         if temporary_marker is not None:
             os.replace(temporary_marker, marker)
-        _fsync_directory(root)
+        fsync_directory(root)
     except FileExistsError:
         if temporary_marker is not None:
             temporary_marker.unlink(missing_ok=True)

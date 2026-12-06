@@ -61,17 +61,6 @@ def require_collection_role(
     raise OperationError("collection_permission_denied", kind=ErrorKind.FORBIDDEN)
 
 
-def like_prefix(path: str) -> str:
-    """Build the descendant-matching LIKE pattern for *path*.
-
-    ``slugify`` cannot currently emit ``%`` or ``_``, so the escaping is belt
-    and braces — but this is an access-control boundary, and an unescaped ``_``
-    is a single-character wildcard that would widen a grant to sibling trees.
-    """
-    escaped = path.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return escaped + "/%"
-
-
 def accessible_collection_ids_stmt(
     session: Session,
     user: User,
