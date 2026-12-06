@@ -25,7 +25,7 @@ class TestRemovalLimit:
             pytest.param(100_000, 25, id="large-source-cap"),
         ],
     )
-    def test_limit_is_one_percent_between_five_and_twenty_five(
+    def test_limit_is_one_percent_clamped_from_five_to_twenty_five(
         self, indexed: int, limit: int
     ) -> None:
         assert removal_limit(indexed) == limit
