@@ -144,6 +144,33 @@ def _source_metadata(
     )
 
 
+def _tree_state(root: Path) -> dict[str, tuple[int, int, int]]:
+    """Inode, size and mtime of every entry, to prove nothing was written."""
+    entries = {".": root.lstat()}
+    for path in root.rglob("*"):
+        entries[path.relative_to(root).as_posix()] = path.lstat()
+    return {
+        name: (info.st_ino, info.st_size, info.st_mtime_ns)
+        for name, info in entries.items()
+    }
+
+
+def _settled_job(
+    case: unittest.TestCase, api: httpx.Client, accepted: httpx.Response
+) -> dict:
+    """Follow the Job an accepted request queued until it completes."""
+    case.assertEqual(accepted.status_code, 202, accepted.text)
+    deadline = time.monotonic() + 120
+    job: dict = {}
+    while time.monotonic() < deadline:
+        job = api.get(f"/api/v1/jobs/{accepted.json()['job_id']}").json()
+        if job.get("state") in {"completed", "failed", "cancelled"}:
+            break
+        time.sleep(0.2)
+    case.assertEqual(job.get("state"), "completed", job)
+    return job
+
+
 class TestRuntimeImageEntrypoint(unittest.TestCase):
     """External sources are untouched; managed storage still gets repaired."""
 
@@ -463,6 +490,78 @@ class TestRuntimeImageAnalytics(unittest.TestCase):
             self.assertEqual(modules.exit_code, 0, modules.output)
 
 
+class TestRuntimeImageLibrarySource(unittest.TestCase):
+    """A Library source bind-mounted read-only into the shipped image."""
+
+    def test_scans_a_read_only_bind_mount_without_writing(self) -> None:
+        account = {
+            "username": "library-contract",
+            "password": "test-image-only-password",
+        }
+        payload = (FIXTURES_DIR / "sample.gcode").read_bytes()
+        with tempfile.TemporaryDirectory(prefix="printstash-ro-library-") as scratch:
+            share = Path(scratch) / "share"
+            (share / "parts").mkdir(parents=True)
+            (share / "benchy.gcode").write_bytes(payload + b"\n; benchy\n")
+            (share / "parts" / "bracket.gcode").write_bytes(payload + b"\n; bracket\n")
+            for path in (share, share / "parts"):
+                path.chmod(0o755)
+            before = _tree_state(share)
+            container = (
+                DockerContainer(IMAGE)
+                .with_env("VAULT_SETUP_MODE", "environment")
+                .with_env("VAULT_SETUP_ADMIN_USERNAME", account["username"])
+                .with_env("VAULT_SETUP_ADMIN_PASSWORD", account["password"])
+                .with_volume_mapping(str(share), "/library", "ro")
+                .with_exposed_ports(8000)
+                .waiting_for(
+                    HttpWaitStrategy(8000, "/api/v1/health").with_startup_timeout(120)
+                )
+            )
+            with container:
+                base = f"http://{container.get_container_host_ip()}:{container.get_exposed_port(8000)}"
+                with httpx.Client(base_url=base, timeout=60) as api:
+                    login = (
+                        api.post("/api/v1/auth/login", json=account)
+                        .raise_for_status()
+                        .json()
+                    )
+                    api.headers["Authorization"] = "Bearer " + login["access_token"]
+                    api.put(
+                        "/api/v1/config", json={"external_libraries_enabled": True}
+                    ).raise_for_status()
+                    created = api.post(
+                        "/api/v1/libraries",
+                        json={
+                            "name": "NAS",
+                            "root_path": "/library",
+                            "scan_schedule": "",
+                        },
+                    )
+                    self.assertEqual(created.status_code, 201, created.text)
+                    library = created.json()
+                    scan = api.post(f"/api/v1/libraries/{library['id']}/scan")
+                    job = _settled_job(self, api, scan)
+                    writeback = api.post(
+                        f"/api/v1/libraries/{library['id']}/root/enroll",
+                        json={"confirm_root_path": "/library"},
+                    )
+                    listed = api.get("/api/v1/libraries").raise_for_status().json()
+            after = _tree_state(share)
+
+        self.assertEqual(
+            (library["writeback_enabled"], library["binding_state"]), (False, "bound")
+        )
+        self.assertEqual(job["result"]["added"], 2, job)
+        self.assertEqual(writeback.status_code, 409, writeback.text)
+        self.assertEqual(writeback.json()["detail"], "root_marker_unwritable")
+        self.assertEqual(
+            [row["writeback_enabled"] for row in listed if row["id"] == library["id"]],
+            [False],
+        )
+        self.assertEqual(after, before)
+
+
 class TestRuntimeImageBackup(unittest.TestCase):
     def test_restores_s3_backup_from_shipped_image(self) -> None:
         endpoint = s3_endpoint()
@@ -666,6 +765,7 @@ def main() -> int:
     classes = (
         TestRuntimeImageEntrypoint,
         TestRuntimeImageAnalytics,
+        TestRuntimeImageLibrarySource,
         *(
             (TestFullImageTransports, TestFullImageStepGeometry, TestRuntimeImageBackup)
             if VARIANT == "full"
