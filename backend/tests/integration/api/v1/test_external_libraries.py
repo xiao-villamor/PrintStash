@@ -730,6 +730,40 @@ class TestWriteback:
 
 
 class TestRemovalApproval:
+    def test_an_anonymous_caller_is_refused(
+        self, tmp_path: Path, client, db_session: Session
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        lib = build_external_library(db_session, root, pending_removal_count=40)
+
+        response = client.post(
+            f"/api/v1/libraries/{lib.id}/removals/approve", json={"expected": 40}
+        )
+
+        assert response.status_code == 401
+        db_session.expire_all()
+        assert db_session.get(ExternalLibrary, lib.id).approved_removal_count is None
+
+    def test_a_member_cannot_approve_removals(
+        self, tmp_path: Path, client, db_session: Session, user_headers
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        lib = build_external_library(db_session, root, pending_removal_count=40)
+
+        response = client.post(
+            f"/api/v1/libraries/{lib.id}/removals/approve",
+            headers=user_headers(),
+            json={"expected": 40},
+        )
+
+        assert response.status_code == 403
+        db_session.expire_all()
+        assert db_session.get(ExternalLibrary, lib.id).approved_removal_count is None
+
     def test_approving_a_stale_count_is_refused(
         self, tmp_path: Path, client, db_session: Session, auth_headers: dict
     ) -> None:
