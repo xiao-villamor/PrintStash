@@ -320,3 +320,161 @@ class TestDownloadReplayAdmission:
         ).read_bytes() == b"partial"
         monkeypatch.setattr(os, "unlink", unlink)
         assert scratch_windows.cleanup_window(old.id)
+
+
+def _claims() -> dict[str, int]:
+    import json
+
+    from sqlmodel import select
+
+    from app.db.models import CapacityReservation
+    from app.db.session import get_session_factory
+
+    with get_session_factory().scoped_session() as session:
+        return {
+            row.operation_id: sum(
+                item["required_bytes"] for item in json.loads(row.resources_json)
+            )
+            for row in session.exec(select(CapacityReservation))
+            if row.operation_id.startswith("ingestion-scratch:")
+        }
+
+
+def _windows() -> list:
+    from sqlmodel import select
+
+    from app.db.models.ingestion_scratch import IngestionScratchWindow
+    from app.db.session import get_session_factory
+
+    with get_session_factory().scoped_session() as session:
+        return list(session.exec(select(IngestionScratchWindow.id)))
+
+
+def _sized_members(sizes: dict[str, int]) -> dict[str, bytes]:
+    return {
+        name: gcode(marker=name) + b";" * (size - len(gcode(marker=name)))
+        for name, size in sizes.items()
+    }
+
+
+class TestSelectionWindow:
+    def test_one_window_holds_one_member_at_a_time(
+        self, tmp_path, local_storage, monkeypatch
+    ):
+        from app.modules.ingestion import scratch_windows
+
+        members = _sized_members({"a.gcode": 4_000, "b.gcode": 9_000, "c.gcode": 2_000})
+        source = tmp_path / "selection.zip"
+        source.write_bytes(zip_bytes(members, compress=False))
+        created = []
+        create = scratch_windows.create_window
+        monkeypatch.setattr(
+            scratch_windows,
+            "create_window",
+            lambda **kwargs: created.append(create(**kwargs)) or created[-1],
+        )
+        extract = importer.extract_selected_archive_entries
+        before_extraction = []
+
+        def observed(archive, names, *, staging_dir, **kwargs):
+            # The previous member is gone, file and receipt, before the next
+            # one is admitted into the same directory.
+            before_extraction.append((sorted(os.listdir(staging_dir)), dict(_claims())))
+            return extract(archive, names, staging_dir=staging_dir, **kwargs)
+
+        monkeypatch.setattr(importer, "extract_selected_archive_entries", observed)
+        seen = []
+        with closing(importer.iter_archive_entries(source, list(members))) as entries:
+            for entry, staged in entries:
+                assert staged.path.read_bytes() == members[entry.name]
+                assert (
+                    staged.received_sha256()
+                    == hashlib.sha256(members[entry.name]).hexdigest()
+                )
+                seen.append((entry.name, staged.path.parent, _claims()))
+
+        (window,) = created
+        assert [name for name, _, _ in seen] == list(members)
+        assert {directory for _, directory, _ in seen} == {window.directory}
+        assert [claims for _, _, claims in seen] == [
+            {window.operation_id: len(members[name])} for name in members
+        ]
+        assert [listing for listing, _ in before_extraction] == [
+            [".ownership.json"]
+        ] * 3
+        assert not window.directory.exists()
+        assert _windows() == [] and _claims() == {}
+
+    def test_skipped_members_open_no_window(self, tmp_path, local_storage):
+        source = tmp_path / "skipped.zip"
+        source.write_bytes(zip_bytes({"a.gcode": gcode(marker="a")}))
+
+        with closing(
+            importer.iter_archive_entries(
+                source, ["a.gcode"], skip_entry=lambda entry: True
+            )
+        ) as entries:
+            assert list(entries) == []
+
+        assert _windows() == [] and _claims() == {}
+
+    def test_concurrent_selections_charge_each_current_member_once(
+        self, tmp_path, local_storage
+    ):
+        left = _sized_members({"l1.gcode": 3_000, "l2.gcode": 12_000})
+        right = _sized_members({"r1.gcode": 20_000, "r2.gcode": 1_000})
+        (tmp_path / "left.zip").write_bytes(zip_bytes(left, compress=False))
+        (tmp_path / "right.zip").write_bytes(zip_bytes(right, compress=False))
+        first = importer.iter_archive_entries(tmp_path / "left.zip", list(left))
+        second = importer.iter_archive_entries(tmp_path / "right.zip", list(right))
+        observed = []
+        with closing(first), closing(second):
+            for entries in (first, second, first, second):
+                next(entries)
+                observed.append(sorted(_claims().values()))
+
+        assert observed == [
+            [3_000],
+            [3_000, 20_000],
+            [12_000, 20_000],
+            [1_000, 12_000],
+        ]
+        assert _windows() == [] and _claims() == {}
+
+    def test_a_refused_larger_member_releases_the_window(
+        self, tmp_path, local_storage, monkeypatch
+    ):
+        from app.core.config import _overlay
+        from app.core.errors import OperationError
+
+        members = _sized_members({"small.gcode": 2_000, "large.gcode": 50_000})
+        source = tmp_path / "refused.zip"
+        source.write_bytes(zip_bytes(members, compress=False))
+        entries = importer.iter_archive_entries(source, list(members))
+        _, staged = next(entries)
+        monkeypatch.setitem(_overlay, "storage_min_free_bytes", 10**18)
+
+        with pytest.raises(OperationError, match="storage_capacity_exceeded"):
+            next(entries)
+
+        assert not staged.path.exists()
+        assert not staged.path.parent.exists()
+        assert _windows() == [] and _claims() == {}
+        assert source.read_bytes() == zip_bytes(members, compress=False)
+
+    def test_cancellation_retires_the_selection_window(self, tmp_path, local_storage):
+        members = _sized_members({"a.gcode": 2_000, "b.gcode": 3_000, "c.gcode": 1_000})
+        source = tmp_path / "cancelled.zip"
+        source.write_bytes(zip_bytes(members, compress=False))
+        entries = importer.iter_archive_entries(source, list(members))
+        next(entries)
+        _, staged = next(entries)
+        cancelled = OperationCancelled("withdrawn during the second member")
+
+        with pytest.raises(OperationCancelled) as caught:
+            entries.throw(cancelled)
+
+        assert caught.value is cancelled
+        assert not getattr(cancelled, "__notes__", None)
+        assert not staged.path.parent.exists()
+        assert _windows() == [] and _claims() == {}
