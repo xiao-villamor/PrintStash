@@ -367,9 +367,15 @@ export interface ExternalLibraryScanSummary {
   updated: number;
   removed: number;
   skipped: number;
+  /** Indexed files found at a new path (same bytes) and followed, not re-added. */
+  moved?: number;
   errors: string[];
   error: string | null;
   aborted: boolean;
+  /** Removals the absence guard refused; set when error is "mass_removal_blocked". */
+  pending_removals?: number | null;
+  /** Up to 20 sorted keys of the files the blocked scan found missing. */
+  missing_sample?: string[];
   /** A finished remote scan that saw no model file at all (empty or wrong folder). */
   no_files_found?: boolean;
 }
@@ -381,7 +387,8 @@ export interface ExternalLibrary extends EditingBase {
   source_kind?: LibrarySourceKind;
   connection_id?: number | null;
   source_prefix?: string;
-  writeback_enabled?: boolean;
+  /** Read-only unless switched on: new revisions of its Models go to the vault. */
+  writeback_enabled: boolean;
   enabled: boolean;
   scan_interval_minutes: number;
   scan_schedule: string;
@@ -391,6 +398,10 @@ export interface ExternalLibrary extends EditingBase {
   binding_state: ExternalLibraryBindingState;
   binding_reason: string | null;
   root_enrollable: boolean;
+  /** Missing files a blocked full scan proposes to remove; null when nothing awaits approval. */
+  pending_removal_count: number | null;
+  /** Removals approved for the next full scan; null when none. */
+  approved_removal_count: number | null;
   collection_mode: ExternalLibraryCollectionMode;
   target_collection_id: number | null;
   last_scanned_at: string | null;
@@ -422,6 +433,7 @@ export interface ExternalLibraryUpdate {
   root_path?: string;
   source_prefix?: string;
   enabled?: boolean;
+  writeback_enabled?: boolean;
   scan_schedule?: string;
   watch_mode?: ExternalLibraryWatchMode;
   collection_mode?: ExternalLibraryCollectionMode;

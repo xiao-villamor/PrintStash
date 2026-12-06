@@ -136,6 +136,12 @@ export interface ModelSimilarityRead {
   confirmed: number;
 }
 
+/** writeback_enabled false: new revisions of the Model are saved to the vault. */
+export interface ModelLibrarySource {
+  name: string;
+  writeback_enabled: boolean;
+}
+
 export interface ModelRead {
   previews: ModelPreviews;
   has_custom_cover: boolean;
@@ -158,6 +164,8 @@ export interface ModelRead {
   updated_at: string;
   files: FileRead[];
   trashed_source_files?: TrashedSourceFileRead[];
+  /** Detail reads only: the Library source this Model's files are indexed from. */
+  library_source?: ModelLibrarySource | null;
   starred: boolean;
   /** Opaque; equal to a later `subscribed` acknowledgement's `revision` when no derivative changed. */
   derivatives_revision: string;

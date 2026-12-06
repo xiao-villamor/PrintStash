@@ -992,6 +992,7 @@ function ModelDetailPresentation({
               gcodeFiles.find((file) => file.is_recommended)?.gcode_revision_number ?? undefined
             }
             modelId={model.id}
+            librarySource={model.library_source}
             onClose={() => setAddRevisionOpen(false)}
             onUploaded={async (updated) => {
               if (!(await setModel(updated))) return;

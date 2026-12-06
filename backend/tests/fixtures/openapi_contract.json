@@ -11256,6 +11256,17 @@
       },
       "LibraryRead": {
         "properties": {
+          "approved_removal_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved Removal Count"
+          },
           "binding_reason": {
             "anyOf": [
               {
@@ -11352,6 +11363,17 @@
             "title": "Name",
             "type": "string"
           },
+          "pending_removal_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Removal Count"
+          },
           "root_enrollable": {
             "title": "Root Enrollable",
             "type": "boolean"
@@ -11417,6 +11439,8 @@
           "binding_state",
           "binding_reason",
           "root_enrollable",
+          "pending_removal_count",
+          "approved_removal_count",
           "collection_mode",
           "target_collection_id",
           "last_scanned_at",
@@ -11440,6 +11464,22 @@
           "source_key"
         ],
         "title": "LibraryRediscover",
+        "type": "object"
+      },
+      "LibraryRemovalApproval": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "description": "The pending removal count being approved, as last read.",
+            "exclusiveMinimum": 0.0,
+            "title": "Expected",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected"
+        ],
+        "title": "LibraryRemovalApproval",
         "type": "object"
       },
       "LibraryRootEnrollment": {
@@ -11564,6 +11604,18 @@
                 "type": "null"
               }
             ]
+          },
+          "writeback_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mounted sources only. True writes a marker into the folder and lets new files of its Models be written there (create-only); false makes the source read-only again and leaves the marker in place.",
+            "title": "Writeback Enabled"
           }
         },
         "title": "LibraryUpdate",
@@ -14282,6 +14334,25 @@
         "title": "ModelFilters",
         "type": "object"
       },
+      "ModelLibrarySourceRead": {
+        "description": "The Library source a Model's files are indexed from.\n\n``writeback_enabled`` false means new revisions and files of the Model are\nstored in the vault, because the source is read-only.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "writeback_enabled": {
+            "title": "Writeback Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "writeback_enabled"
+        ],
+        "title": "ModelLibrarySourceRead",
+        "type": "object"
+      },
       "ModelListItem": {
         "properties": {
           "bounding_box": {
@@ -15038,6 +15109,16 @@
           "id": {
             "title": "Id",
             "type": "integer"
+          },
+          "library_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelLibrarySourceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "title": "Name",
@@ -41968,8 +42049,67 @@
         ]
       }
     },
+    "/api/v1/libraries/{library_id}/removals/approve": {
+      "post": {
+        "description": "A scan that would remove more indexed files than the absence guard allows changes nothing and records ``pending_removal_count``. Approving that exact count lets the next full scan, queued here, remove at most that many; it blocks again if more are missing by then.",
+        "operationId": "approve_removals_api_v1_libraries__library_id__removals_approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "library_id",
+            "required": true,
+            "schema": {
+              "title": "Library Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryRemovalApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Approve the removals a blocked scan proposed",
+        "tags": [
+          "external-libraries"
+        ]
+      }
+    },
     "/api/v1/libraries/{library_id}/root/enroll": {
       "post": {
+        "description": "Writes the root marker (the folder must be writable) and turns ``writeback_enabled`` on. Equivalent to PATCH writeback_enabled=true with the root path confirmed.",
         "operationId": "enroll_root_api_v1_libraries__library_id__root_enroll_post",
         "parameters": [
           {
@@ -42019,7 +42159,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Explicitly enroll or re-enroll an external root",
+        "summary": "Switch write-back on for a mounted source, enrolling its exact root",
         "tags": [
           "external-libraries"
         ]

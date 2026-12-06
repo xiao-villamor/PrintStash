@@ -5,7 +5,8 @@
  * browser test process and the backend process. Each test creates a separate
  * child root under that test-owned directory, leaving the supplied parent
  * untouched. The contracts verify scanned-file preview/download, exact mounted
- * names through upload, and explicit enrollment before external write-back.
+ * names through upload, and that a mounted source stays read-only until
+ * write-back is switched on explicitly.
  * Without the environment path the suite reports them as skipped rather than
  * treating an arbitrary directory as safe.
  */
@@ -104,7 +105,13 @@ test.describe("mounted library source root recovery", () => {
         data: { name, root_path: root, scan_schedule: "", watch_mode: "off" },
       });
       expect(created.status()).toBe(201);
-      libraryId = Number((await created.json()).id);
+      const createdSource = await created.json();
+      libraryId = Number(createdSource.id);
+      // Uploading into the folder needs write-back; a new source is read-only.
+      const writeback = await page.request.post(`/api/v1/libraries/${libraryId}/root/enroll`, {
+        data: { confirm_root_path: createdSource.root_path },
+      });
+      expect(writeback.ok()).toBe(true);
       expect((await page.request.post(`/api/v1/libraries/${libraryId}/scan`)).status()).toBe(202);
 
       let collectionPath = "";
@@ -267,7 +274,7 @@ test.describe("mounted library source root recovery", () => {
     }
   });
 
-  test("reenrolls a root with a missing marker before external write-back", async ({ page }) => {
+  test("switches write-back on before an upload writes into the folder", async ({ page }) => {
     let sourceReads = 0;
     const enrollmentPosts: string[] = [];
     page.on("request", (request) => {
@@ -301,28 +308,23 @@ test.describe("mounted library source root recovery", () => {
       expect(create.status()).toBe(201);
       const created = await create.json();
       libraryId = Number(created.id);
-
-      await rm(marker, { force: true });
-      const missing = await page.request.get("/api/v1/libraries");
-      expect(missing.ok()).toBe(true);
-      const listed = await missing.json();
-      expect(listed.find((library: { id: number }) => library.id === libraryId)).toMatchObject({
-        binding_state: "missing",
-        root_enrollable: true,
-        watch_active: false,
-      });
+      // A new mounted source is read-only: adding it writes nothing.
+      expect(created).toMatchObject({ writeback_enabled: false, binding_state: "bound" });
+      await expect(access(marker)).rejects.toThrow();
 
       await page.goto("/settings?section=libraries");
-      await expect(page.getByText("Root proof unavailable")).toBeVisible();
-      await page.getByRole("button", { name: "Review and enroll" }).click();
-      const confirmation = page.getByRole("dialog", { name: "Enroll mounted source root?" });
+      const writeback = page.getByRole("switch", { name: "Write-back" });
+      await expect(writeback).not.toBeChecked();
+      await writeback.click();
+      const confirmation = page.getByRole("dialog", { name: "Switch write-back on?" });
       await expect(confirmation).toBeVisible();
       await expect(confirmation).toContainText(root);
       const initialSourceReads = sourceReads;
-      await confirmation.getByRole("button", { name: "Enroll root" }).click();
-      await expect(page.getByText("Source verified")).toBeVisible();
+      await confirmation.getByRole("button", { name: "Switch write-back on" }).click();
+      await expect(writeback).toBeChecked();
       expect(sourceReads).toBe(initialSourceReads);
       expect(enrollmentPosts).toEqual([`/api/v1/libraries/${libraryId}/root/enroll`]);
+      await access(marker);
 
       await page.goto("/");
       await page.getByRole("button", { name: "Upload", exact: true }).click();

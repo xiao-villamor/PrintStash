@@ -18,6 +18,7 @@ export type {
   FileRevisionStatus,
   CollectionRole,
   FileRevisionUpdate,
+  ModelLibrarySource,
   ModelRead,
   ModelPrinterFileRead,
   ModelPrinterPresenceRead,

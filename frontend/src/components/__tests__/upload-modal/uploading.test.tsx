@@ -109,6 +109,9 @@ function aLibrary(over: Partial<ExternalLibrary> = {}): ExternalLibrary {
     binding_state: "bound",
     binding_reason: null,
     root_enrollable: false,
+    writeback_enabled: true,
+    pending_removal_count: null,
+    approved_removal_count: null,
     collection_mode: "mirror",
     target_collection_id: null,
     last_scanned_at: null,
@@ -323,6 +326,22 @@ describe("UploadModal ingestion", () => {
       ).toBeInTheDocument();
       expect(screen.queryByRole("option", { name: "Paused NAS (library source)" })).toBeNull();
       expect(screen.queryByRole("option", { name: "Legacy NAS (library source)" })).toBeNull();
+    });
+
+    it("never offers a read-only source", async () => {
+      const writable = aLibrary({ id: 4, name: "Safe NAS" });
+      const readOnly = aLibrary({ id: 5, name: "Archive NAS", writeback_enabled: false });
+      renderUpload({
+        routes: {
+          "GET /api/v1/config": json(aVaultConfig({ external_libraries_enabled: true })),
+          "GET /api/v1/libraries": json([writable, readOnly]),
+        },
+      });
+
+      expect(
+        await screen.findByRole("option", { name: "Safe NAS (library source)" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("option", { name: "Archive NAS (library source)" })).toBeNull();
     });
 
     it("avoids administrative source reads for members", async () => {
