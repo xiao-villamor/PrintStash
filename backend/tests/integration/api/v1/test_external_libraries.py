@@ -764,6 +764,20 @@ class TestRemovalApproval:
         db_session.expire_all()
         assert db_session.get(ExternalLibrary, lib.id).approved_removal_count is None
 
+    def test_an_unknown_library_is_not_found(
+        self, client, db_session: Session, auth_headers: dict
+    ) -> None:
+        _enable_feature(db_session)
+
+        response = client.post(
+            "/api/v1/libraries/987654/removals/approve",
+            headers=auth_headers,
+            json={"expected": 1},
+        )
+
+        assert response.status_code == 404
+        assert response.json()["detail"] == "library_not_found"
+
     def test_approving_a_stale_count_is_refused(
         self, tmp_path: Path, client, db_session: Session, auth_headers: dict
     ) -> None:
