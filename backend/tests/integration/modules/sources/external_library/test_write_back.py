@@ -26,6 +26,7 @@ import shutil
 import uuid
 from pathlib import Path
 
+import pytest
 from sqlmodel import Session, select
 
 from app.core.config import _overlay
@@ -43,11 +44,13 @@ from app.modules.ingestion.ingestion import (
     StagedArtifact,
     add_gcode_revision_to_model,
     ingest_staged_file,
+    resolve_write_target,
 )
 from app.modules.sources import external_library
+from app.modules.sources.root_binding import ExternalRootBindingError
 from app.modules.work.jobs import jobs
 from tests._env import use_local_storage
-from tests.factories import build_external_library, build_job
+from tests.factories import build_external_library, build_job, build_model
 from tests.factories.ops import build_job_context
 from tests.integration.modules.sources.external_library._helpers import (
     FIXTURE_GCODE,
@@ -85,6 +88,11 @@ def _upload(
     return job.id
 
 
+def _writeback_library(session: Session, root: Path, **overrides: object):
+    """A mounted source with write-back on: its marker is in *root*."""
+    return build_external_library(session, root, writeback_enabled=True, **overrides)
+
+
 class TestIngestIntoExternalLibrary:
     def test_write_back_uses_existing_folder_spelling(
         self, tmp_path: Path, db_session: Session
@@ -93,7 +101,7 @@ class TestIngestIntoExternalLibrary:
         enable_feature(db_session)
         nas = tmp_path / "nas"
         drop_gcode(nas / "Testing" / "My Parts", "existing.gcode", marker="existing")
-        lib = build_external_library(
+        lib = _writeback_library(
             db_session,
             nas,
             name="nas",
@@ -128,7 +136,7 @@ class TestIngestIntoExternalLibrary:
         enable_feature(db_session)
         nas = tmp_path / "nas"
         nas.mkdir(parents=True)
-        lib = build_external_library(
+        lib = _writeback_library(
             db_session,
             nas,
             name="nas",
@@ -170,7 +178,7 @@ class TestIngestIntoExternalLibrary:
         enable_feature(db_session)
         nas = tmp_path / "nas"
         drop_gcode(nas, "bracket.gcode", marker="v1")
-        lib = build_external_library(
+        lib = _writeback_library(
             db_session,
             nas,
             name="nas",
@@ -208,7 +216,7 @@ class TestIngestIntoExternalLibrary:
         enable_feature(db_session)
         nas = tmp_path / "nas"
         drop_gcode(nas, "bracket.gcode", marker="ledger-v1")
-        lib = build_external_library(
+        lib = _writeback_library(
             db_session,
             nas,
             name="nas-ledger",
@@ -250,7 +258,7 @@ class TestIngestIntoExternalLibrary:
         nas.mkdir(parents=True)
         precious = nas / "part.gcode"
         precious.write_bytes(b"; HAND-PLACED USER FILE - do not touch\n")
-        lib = build_external_library(
+        lib = _writeback_library(
             db_session,
             nas,
             name="nas",
@@ -274,7 +282,7 @@ class TestIngestIntoExternalLibrary:
         # Feature OFF (default). Even with a target_library_id the blob stays in vault.
         nas = tmp_path / "nas"
         nas.mkdir(parents=True)
-        lib = build_external_library(db_session, nas, name="nas")
+        lib = _writeback_library(db_session, nas, name="nas")
 
         staged = (
             Path(_overlay["staging_dir"]) / "_incoming" / f"{uuid.uuid4().hex}.gcode"
@@ -291,6 +299,27 @@ class TestIngestIntoExternalLibrary:
         assert f.is_external is False
         assert f.path.startswith(str(_overlay["data_dir"]))
 
+    def test_an_upload_into_a_read_only_source_is_refused(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        """An explicit destination that cannot be written is an error, not a
+        silent fallback to the vault."""
+        use_local_storage(tmp_path)
+        enable_feature(db_session)
+        nas = tmp_path / "nas"
+        nas.mkdir()
+        lib = build_external_library(db_session, nas, name="nas")
+        model = build_model(db_session, name="new")
+
+        with pytest.raises(ExternalRootBindingError, match="library_source_read_only"):
+            resolve_write_target(
+                db_session,
+                model=model,
+                original_filename="part.gcode",
+                collection=None,
+                target_library_id=lib.id,
+            )
+
     def test_write_back_rejects_collection_symlink_escape(
         self, tmp_path: Path, db_session: Session
     ) -> None:
@@ -302,7 +331,7 @@ class TestIngestIntoExternalLibrary:
         nas.mkdir(parents=True)
         outside.mkdir()
         (nas / "escaped").symlink_to(outside, target_is_directory=True)
-        lib = build_external_library(
+        lib = _writeback_library(
             db_session,
             nas,
             name="nas",

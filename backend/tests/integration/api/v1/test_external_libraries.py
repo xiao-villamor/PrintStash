@@ -152,7 +152,8 @@ class TestCreateLibrary:
         assert created.json()["watch_mode"] == "off"
         assert created.json()["binding_state"] == "bound"
         assert created.json()["binding_reason"] is None
-        assert created.json()["root_enrollable"] is False
+        # Read-only by default: write-back can be switched on for this folder.
+        assert created.json()["root_enrollable"] is True
         # fs_kind is detected on create; watching is off so it's inactive.
         assert created.json()["fs_kind"] in {"local", "network", "unknown"}
         assert created.json()["watch_active"] is False
@@ -192,9 +193,10 @@ class TestCreateLibrary:
         assert response.json()["detail"] == "root_path_overlaps_managed_storage"
         assert db_session.exec(select(ExternalLibrary)).all() == []
 
-    def test_conflicting_root_marker_does_not_persist_a_library(
+    def test_a_foreign_marker_does_not_block_a_read_only_source(
         self, tmp_path: Path, client, db_session: Session, auth_headers: dict
     ) -> None:
+        """Another installation's write-back marker is just a file to a reader."""
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
@@ -214,41 +216,10 @@ class TestCreateLibrary:
         response = client.post(
             "/api/v1/libraries",
             headers=auth_headers,
-            json={"name": "conflict", "root_path": str(root)},
+            json={"name": "shared", "root_path": str(root)},
         )
 
-        assert response.status_code == 409
-        assert response.json()["detail"] == "root_marker_conflict"
-        assert db_session.exec(select(ExternalLibrary)).all() == []
-
-    def test_marker_write_failure_does_not_persist_a_library(
-        self,
-        tmp_path: Path,
-        client,
-        db_session: Session,
-        auth_headers: dict,
-        monkeypatch,
-    ) -> None:
-        _enable_feature(db_session)
-        root = tmp_path / "nas"
-        root.mkdir()
-
-        def reject_marker(*_args: object, **_kwargs: object) -> bool:
-            raise OSError(errno.EROFS, "read-only file system")
-
-        monkeypatch.setattr(
-            "app.modules.sources.root_binding._create_marker", reject_marker
-        )
-
-        response = client.post(
-            "/api/v1/libraries",
-            headers=auth_headers,
-            json={"name": "read-only", "root_path": str(root)},
-        )
-
-        assert response.status_code == 409
-        assert response.json()["detail"] == "root_marker_unwritable"
-        assert db_session.exec(select(ExternalLibrary)).all() == []
+        assert response.status_code == 201, response.text
 
     def test_read_only_root_is_added_without_writing_to_it(
         self,
@@ -353,7 +324,9 @@ class TestUpdateLibrary:
         first_root.mkdir()
         second_root = tmp_path / "second"
         second_root.mkdir()
-        lib = build_external_library(db_session, first_root, name="nas")
+        lib = build_external_library(
+            db_session, first_root, name="nas", writeback_enabled=True
+        )
         # A real collection. `target_collection_id` is a foreign key, so an id that
         # merely happens to be free is refused here exactly as it is on a fresh
         # install. The endpoint does not validate it itself, which is why the
@@ -381,7 +354,8 @@ class TestUpdateLibrary:
         assert body["watch_mode"] == "events"
         assert body["collection_mode"] == "single"
         assert body["target_collection_id"] == target.id
-        assert body["binding_state"] == "unbound"
+        # The new folder is not enrolled: write-back is off until switched on.
+        assert (body["writeback_enabled"], body["binding_state"]) == (False, "bound")
         assert body["root_enrollable"] is True
 
 
@@ -533,7 +507,9 @@ class TestRootEnrollment:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        lib = build_external_library(db_session, root, root_identity=None, name="nas")
+        lib = build_external_library(
+            db_session, root, root_identity=None, name="nas", writeback_enabled=True
+        )
         (root / root_markers.ROOT_MARKER_FILENAME).write_text(
             json.dumps(
                 {
@@ -568,6 +544,7 @@ class TestRootEnrollment:
         )
 
         assert response.status_code == 200, response.text
+        assert response.json()["writeback_enabled"] is True
         assert response.json()["binding_state"] == "bound"
         assert response.json()["root_enrollable"] is False
         assert (root / root_markers.ROOT_MARKER_FILENAME).exists()
@@ -618,6 +595,213 @@ class TestRootEnrollment:
         )
         assert resp.status_code == 404
         assert resp.json()["detail"] == "library_not_found"
+
+
+class TestWriteback:
+    def _patch(self, client, headers: dict, lib_id: int, enabled: bool):
+        return client.patch(
+            f"/api/v1/libraries/{lib_id}",
+            headers=headers,
+            json={"writeback_enabled": enabled},
+        )
+
+    def test_enabling_writeback_creates_the_marker(
+        self, tmp_path: Path, client, db_session: Session, auth_headers: dict
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        lib = build_external_library(db_session, root, name="nas")
+
+        response = self._patch(client, auth_headers, lib.id, True)
+
+        assert response.status_code == 200, response.text
+        assert response.json()["writeback_enabled"] is True
+        assert (root / root_markers.ROOT_MARKER_FILENAME).is_file()
+
+    def test_enabling_writeback_needs_a_writable_root(
+        self,
+        tmp_path: Path,
+        client,
+        db_session: Session,
+        auth_headers: dict,
+        monkeypatch,
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        lib = build_external_library(db_session, root, name="nas")
+        import app.modules.sources.root_binding as root_binding
+
+        monkeypatch.setattr(
+            root_binding.os, "access", lambda _root, mode: not mode & os.W_OK
+        )
+
+        response = self._patch(client, auth_headers, lib.id, True)
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == "root_marker_unwritable"
+
+    def test_a_refused_writeback_leaves_the_source_read_only(
+        self,
+        tmp_path: Path,
+        client,
+        db_session: Session,
+        auth_headers: dict,
+        monkeypatch,
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        lib = build_external_library(db_session, root, name="nas")
+
+        def reject_marker(*_args: object, **_kwargs: object) -> bool:
+            raise OSError(errno.EROFS, "read-only file system")
+
+        monkeypatch.setattr(
+            "app.modules.sources.root_binding._create_marker", reject_marker
+        )
+
+        self._patch(client, auth_headers, lib.id, True)
+
+        db_session.expire_all()
+        stored = db_session.get(ExternalLibrary, lib.id)
+        assert stored is not None
+        assert (stored.writeback_enabled, stored.root_identity) == (False, None)
+
+    def test_enabling_writeback_refuses_a_conflicting_marker(
+        self, tmp_path: Path, client, db_session: Session, auth_headers: dict
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        lib = build_external_library(db_session, root, name="nas")
+        foreign = {
+            "format": 1,
+            "installation": "f" * 64,
+            "role": "external-library",
+            "library_id": 999,
+            "root_identity": "e" * 64,
+        }
+        marker = root / root_markers.ROOT_MARKER_FILENAME
+        marker.write_text(json.dumps(foreign), encoding="utf-8")
+
+        response = self._patch(client, auth_headers, lib.id, True)
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == "root_marker_conflict"
+        assert json.loads(marker.read_text(encoding="utf-8")) == foreign
+
+    def test_disabling_writeback_keeps_the_marker(
+        self, tmp_path: Path, client, db_session: Session, auth_headers: dict
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        lib = build_external_library(db_session, root, writeback_enabled=True)
+        marker = root / root_markers.ROOT_MARKER_FILENAME
+        payload = marker.read_bytes()
+
+        response = self._patch(client, auth_headers, lib.id, False)
+
+        assert response.status_code == 200, response.text
+        assert response.json()["writeback_enabled"] is False
+        assert marker.read_bytes() == payload
+
+    def test_a_remote_source_cannot_enable_writeback(
+        self, client, db_session: Session, auth_headers: dict
+    ) -> None:
+        _enable_feature(db_session)
+        connection = build_storage_connection(
+            db_session, purpose=StorageConnectionPurpose.LIBRARY
+        )
+        lib = build_external_library(
+            db_session,
+            f"source://{connection.id}/models",
+            source_kind=LibrarySourceKind.S3,
+            connection_id=connection.id,
+            source_prefix="models",
+        )
+
+        response = self._patch(client, auth_headers, lib.id, True)
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == "remote_writeback_disabled"
+
+
+class TestRemovalApproval:
+    def test_approving_a_stale_count_is_refused(
+        self, tmp_path: Path, client, db_session: Session, auth_headers: dict
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        lib = build_external_library(db_session, root, pending_removal_count=40)
+
+        response = client.post(
+            f"/api/v1/libraries/{lib.id}/removals/approve",
+            headers=auth_headers,
+            json={"expected": 39},
+        )
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == "removal_approval_stale"
+
+    def test_nothing_pending_cannot_be_approved(
+        self, tmp_path: Path, client, db_session: Session, auth_headers: dict
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        lib = build_external_library(db_session, root)
+
+        response = client.post(
+            f"/api/v1/libraries/{lib.id}/removals/approve",
+            headers=auth_headers,
+            json={"expected": 3},
+        )
+
+        assert response.status_code == 409
+
+    def test_approval_records_the_count_for_the_next_scan(
+        self, tmp_path: Path, client, db_session: Session, auth_headers: dict
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        lib = build_external_library(db_session, root, pending_removal_count=40)
+
+        response = client.post(
+            f"/api/v1/libraries/{lib.id}/removals/approve",
+            headers=auth_headers,
+            json={"expected": 40},
+        )
+
+        assert response.status_code == 202, response.text
+        listed = client.get("/api/v1/libraries", headers=auth_headers).json()
+        assert listed[0]["approved_removal_count"] == 40
+
+    def test_approval_queues_a_full_scan(
+        self, tmp_path: Path, client, db_session: Session, auth_headers: dict
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        lib = build_external_library(db_session, root, pending_removal_count=40)
+
+        response = client.post(
+            f"/api/v1/libraries/{lib.id}/removals/approve",
+            headers=auth_headers,
+            json={"expected": 40},
+        )
+
+        job = jobs.get(response.json()["job_id"])
+        db_session.expire_all()
+        stored = db_session.get(ExternalLibrary, lib.id)
+        assert job is not None
+        assert stored is not None
+        assert (job.kind, stored.scan_requested_path) == (JobKind.SOURCES_SCAN, None)
+        assert stored.scan_requested_at is not None
 
 
 class TestTargetCollection:
@@ -1253,3 +1437,44 @@ class TestRediscoverSource:
         )
         assert response.status_code == 200, response.text
         assert response.json() == {"cleared": False}
+
+
+class TestReadOnlyBinding:
+    def test_a_read_only_source_with_a_missing_root_reports_it(
+        self, tmp_path: Path, client, db_session: Session, auth_headers: dict
+    ) -> None:
+        _enable_feature(db_session)
+        build_external_library(db_session, tmp_path / "unmounted")
+
+        listed = client.get("/api/v1/libraries", headers=auth_headers).json()
+
+        assert (listed[0]["binding_state"], listed[0]["binding_reason"]) == (
+            "missing",
+            "root_path_missing",
+        )
+
+    def test_a_read_only_source_ignores_a_damaged_marker(
+        self, tmp_path: Path, client, db_session: Session, auth_headers: dict
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        (root / root_markers.ROOT_MARKER_FILENAME).write_text("{", encoding="utf-8")
+        build_external_library(db_session, root)
+
+        listed = client.get("/api/v1/libraries", headers=auth_headers).json()
+
+        assert listed[0]["binding_state"] == "bound"
+
+    def test_scanning_a_read_only_source_with_a_missing_root_is_refused(
+        self, tmp_path: Path, client, db_session: Session, auth_headers: dict
+    ) -> None:
+        _enable_feature(db_session)
+        lib = build_external_library(db_session, tmp_path / "unmounted")
+
+        response = client.post(f"/api/v1/libraries/{lib.id}/scan", headers=auth_headers)
+
+        assert (response.status_code, response.json()["detail"]) == (
+            409,
+            "root_path_missing",
+        )

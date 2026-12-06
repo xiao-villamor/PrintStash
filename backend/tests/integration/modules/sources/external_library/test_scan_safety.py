@@ -155,10 +155,10 @@ class TestScanLibrary:
 
         real_index = external_library._index_external_file
 
-        def flaky(session, library, source_path, size, mtime):  # type: ignore[no-untyped-def]
+        def flaky(session, library, source_path, size, mtime, **kwargs):  # type: ignore[no-untyped-def]
             if source_path.name == "bad.gcode":
                 raise RuntimeError("simulated parse failure")
-            return real_index(session, library, source_path, size, mtime)
+            return real_index(session, library, source_path, size, mtime, **kwargs)
 
         monkeypatch.setattr(external_library, "_index_external_file", flaky)
 
@@ -184,10 +184,10 @@ class TestScanLibrary:
         drop_gcode(nas, "any.gcode", marker="x")
         lib = build_external_library(db_session, nas, name="nas")
 
-        def boom(_root):  # the walk itself fails, outside any per-file try/except
+        def boom(*_args, **_kwargs):  # the walk fails, outside any per-file boundary
             raise OSError("transport endpoint is not connected")
 
-        monkeypatch.setattr(external_library, "_walk", boom)
+        monkeypatch.setattr(external_library, "_walk_pinned", boom)
 
         summary = external_library.scan_library(lib.id)
 
@@ -213,11 +213,17 @@ class TestScanLibrary:
         external_library.scan_library(lib.id)
         second.unlink()
 
-        def partial_walk(_root, **_kwargs):  # type: ignore[no-untyped-def]
-            yield str(nas), [], [first.name]
-            raise OSError("nested listing failed")
+        listings = 0
+        scandir = external_library.os.scandir
 
-        monkeypatch.setattr(external_library.os, "walk", partial_walk)
+        def partial_listing(directory):  # type: ignore[no-untyped-def]
+            nonlocal listings
+            listings += 1
+            if listings > 1:
+                raise OSError("nested listing failed")
+            return scandir(directory)
+
+        monkeypatch.setattr(external_library.os, "scandir", partial_listing)
         summary = external_library.scan_library(lib.id)
 
         assert summary["aborted"] is True

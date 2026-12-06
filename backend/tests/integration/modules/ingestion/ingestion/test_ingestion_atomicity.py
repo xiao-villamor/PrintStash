@@ -114,7 +114,7 @@ class TestPersistArtifact:
     ) -> None:
         nas = tmp_path / "nas"
         nas.mkdir()
-        library = build_external_library(db_session, nas)
+        library = build_external_library(db_session, nas, writeback_enabled=True)
         staged = _staged(tmp_path)
         original = staged.read_bytes()
         destination = nas / "bracket.stl"
