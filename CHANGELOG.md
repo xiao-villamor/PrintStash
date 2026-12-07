@@ -50,7 +50,6 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - A vault audit reports a cover image it could not read as unreadable instead of missing.
 - Failed backup downloads and restores return a stable error code instead of the internal error text.
 - The audit log, Jobs, notification deliveries, vault audit runs, backups and storage history keep a stable order when several entries share a timestamp, so paging no longer repeats or skips entries.
-- Dismissing a browser capture whose review window ended reports the expiry instead of a cleanup failure.
 
 ### Removed
 
