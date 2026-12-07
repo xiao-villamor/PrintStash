@@ -613,7 +613,8 @@ describe("Printer history in Statistics", () => {
   it("shows a decided-job denominator beside frozen cost coverage", async () => {
     renderHistory();
     await selectPrinter(userEvent.setup());
-    const row = await screen.findByRole("row", { name: /Bracket/ });
+    const revisions = await screen.findByRole("table", { name: "G-code revisions" });
+    const row = within(revisions).getByRole("row", { name: /Bracket/ });
     expect(row).toHaveTextContent("66.7% (2 of 3)");
     expect(row).toHaveTextContent("1 of 2 completed with known cost");
     expect(row).toHaveTextContent("$2.00");

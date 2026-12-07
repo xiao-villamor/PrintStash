@@ -26,6 +26,9 @@
     "one": "{count} finding",
     "other": "{count} findings"
   },
+  "stats.causesUnavailable": "Failure causes need print analytics.",
+  "stats.ofFleet": "of {count} in the fleet",
+  "stats.worstFirst": "Lowest success rate first",
   "stats.weekOf": "Week of {date}",
   "stats.seriesOutcomes": "Print outcomes",
   "stats.seriesSuccess": "Success rate",

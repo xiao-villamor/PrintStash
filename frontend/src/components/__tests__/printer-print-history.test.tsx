@@ -1,0 +1,135 @@
+/** A printer's history opens on a printer, puts its weakest revisions first and names its failure causes. */
+import "@testing-library/jest-dom/vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import { PrinterPrintHistory } from "@/components/printer-print-history";
+import { aPrinter } from "@/test-support/factories";
+import { json, renderApp, type RouteTable } from "@/test-support/render";
+
+const HISTORY = "/api/v1/models/stats/prints/printers/4";
+const CAUSES = "GET /api/v1/analytics/metrics/failures_by_category";
+
+function revision(fileId: number, name: string) {
+  return { file_id: fileId, model_name: name, filename: `${name}.gcode`, version: 1, label: null };
+}
+
+function totals(completed: number, failed: number) {
+  return { completed, failed, cancelled: 0, known_cost: completed, total_cost: completed };
+}
+
+function cause(category: string, failed: number) {
+  return {
+    keys: { failure_category: category },
+    n: failed,
+    values: { failed: { value: failed, n: failed } },
+  };
+}
+
+function renderHistory(routes: RouteTable = {}) {
+  return renderApp(<PrinterPrintHistory period="30d" currency="EUR" />, {
+    routes: {
+      "GET /api/v1/printers": json([
+        aPrinter({ id: 4, name: "Ender" }),
+        aPrinter({ id: 5, name: "Voron" }),
+      ]),
+      [`GET ${HISTORY}`]: json({
+        totals: totals(10, 4),
+        end_at: "2026-01-31T00:00:00Z",
+        revisions: [
+          { ...totals(8, 0), revision: revision(1, "Cube") },
+          { ...totals(1, 3), revision: revision(2, "Clip") },
+          { ...totals(1, 1), revision: revision(3, "Hinge") },
+        ],
+        has_more: false,
+      }),
+      [`GET ${HISTORY}/jobs`]: json({
+        items: [
+          {
+            id: 9,
+            filename: "Clip.gcode",
+            state: "failed",
+            revision: revision(2, "Clip"),
+            failure_category: null,
+            occurred_at: "2026-01-30T10:00:00Z",
+            cost: null,
+          },
+        ],
+        has_more: false,
+      }),
+      [CAUSES]: (request: string) =>
+        json({
+          rows: new URL(request, window.location.origin).searchParams.has("printer_id")
+            ? [cause("clog", 3), cause("adhesion", 1)]
+            : [cause("clog", 3), cause("adhesion", 5)],
+        }),
+      ...routes,
+    },
+  });
+}
+
+describe("PrinterPrintHistory", () => {
+  it("opens on the first printer without asking", async () => {
+    renderHistory();
+
+    expect(await screen.findByRole("button", { name: "Printer" })).toHaveTextContent("Ender");
+    const summary = within(await screen.findByRole("region", { name: "Period summary" }));
+    expect(summary.getByText("71.4%")).toBeVisible();
+    expect(await screen.findByRole("table", { name: "Print jobs" })).toBeVisible();
+  });
+
+  it("lists the revision failing most often first", async () => {
+    renderHistory();
+
+    const table = await screen.findByRole("table", { name: "G-code revisions" });
+    expect(
+      within(table)
+        .getAllByRole("rowheader")
+        .map((row) => row.textContent),
+    ).toEqual(["Clip · v1Clip.gcode", "Hinge · v1Hinge.gcode", "Cube · v1Cube.gcode"]);
+  });
+
+  it("sets this printer's failure causes against the fleet", async () => {
+    renderHistory();
+
+    const causes = within(await screen.findByRole("region", { name: "Failure causes" }));
+    const items = await causes.findAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Nozzle clog3of 3 in the fleet",
+      "Adhesion1of 5 in the fleet",
+    ]);
+  });
+
+  it("says when failure causes need print analytics", async () => {
+    renderHistory({ [CAUSES]: json({ status: "unavailable", reason: "disabled" }) });
+
+    expect(await screen.findByText("Failure causes need print analytics.")).toBeVisible();
+  });
+
+  it("narrows the jobs to one revision until the filter is cleared", async () => {
+    const user = userEvent.setup();
+    const { requests } = renderHistory();
+    const jobRequests = () =>
+      requests()
+        .filter(({ url }) => url.startsWith(`${HISTORY}/jobs`))
+        .map(({ url }) => new URL(url, window.location.origin).searchParams.get("revision"));
+    const revisions = await screen.findByRole("table", { name: "G-code revisions" });
+
+    await user.click(
+      within(within(revisions).getByRole("row", { name: /Clip/ })).getByRole("button", {
+        name: "View jobs",
+      }),
+    );
+    await waitFor(() => expect(jobRequests().at(-1)).toBe("2"));
+    const viewClip = within(within(revisions).getByRole("row", { name: /Clip/ })).getByRole(
+      "button",
+      { name: "View jobs" },
+    );
+    expect(viewClip).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "Clear revision filter" }));
+
+    expect(viewClip).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("button", { name: "Clear revision filter" })).toBeNull();
+  });
+});

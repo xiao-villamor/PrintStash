@@ -26,6 +26,9 @@
     "one": "{count} hallazgo",
     "other": "{count} hallazgos"
   },
+  "stats.causesUnavailable": "Las causas de fallo necesitan las analíticas de impresión.",
+  "stats.ofFleet": "de {count} en la flota",
+  "stats.worstFirst": "Menor tasa de éxito primero",
   "stats.weekOf": "Semana del {date}",
   "stats.seriesOutcomes": "Resultados de impresión",
   "stats.seriesSuccess": "Tasa de éxito",
