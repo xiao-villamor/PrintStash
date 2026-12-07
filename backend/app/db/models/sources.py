@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from pydantic import NaiveDatetime
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Column,
     Index,
@@ -20,6 +21,7 @@ from app.db.enum_columns import EnumText, enum_check
 from .base import SQLModel
 from .library import LibraryRevision
 from .types import (
+    ArchiveSkipReason,
     ExternalLibraryArchiveMode,
     ExternalLibraryCollectionMode,
     ExternalLibraryScanStatus,
@@ -276,8 +278,76 @@ class SourceArchive(SQLModel, table=True):
     # The scan that last saw the archive: the mounted scan's claim or the
     # remote discovery epoch. A completed scan removes rows it did not see.
     observed_scan: str = Field(max_length=64)
+    # The size, mtime and ETag the models inside were last indexed at, by a
+    # source that indexes archives. An archive still at that signature is not
+    # read again; ``indexed_size`` is NULL until it has been read.
+    indexed_size: Optional[int] = Field(
+        default=None, sa_column=Column(BigInteger, nullable=True)
+    )
+    indexed_mtime: Optional[float] = None
+    indexed_etag: Optional[str] = Field(
+        default=None, sa_column=Column(Text, nullable=True)
+    )
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class ArchiveIndexSkip(SQLModel, table=True):
+    """Part of an indexed archive that was not read, and why.
+
+    Rewritten each time the archive is read, so it describes the archive's
+    current bytes. ``path`` is the entry's path inside the archive, inner
+    archives as folders (``parts/arm.rar/v2/arm.stl``); NULL is the archive
+    itself, none of whose models are then indexed.
+    """
+
+    __tablename__ = "archive_index_skips"
+    __table_args__ = (enum_check("reason", ArchiveSkipReason),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    archive_id: int = Field(
+        foreign_key="source_archives.id", ondelete="CASCADE", index=True
+    )
+    path: Optional[str] = Field(default=None, max_length=4096)
+    # Archive layer of the entry: 1 is the archive in the source.
+    layer: int = Field(ge=1)
+    reason: ArchiveSkipReason = Field(
+        sa_column=Column(EnumText(ArchiveSkipReason), nullable=False)
+    )
+
+
+class ArchiveMember(SQLModel, table=True):
+    """Where inside a source's archive an indexed Artifact's bytes are.
+
+    The Artifact (a linked ``File``) is indexed in place like a file of the
+    source: ``File.source_key`` is its path with each archive as a folder
+    (``kits/bundle.zip/parts/arm.rar/v2/arm.stl``), unique in the source, so
+    trash and discovery tombstones treat it as any linked file. This row
+    keeps what reading it needs: the archive in the source, the member's name
+    in each archive layer, and the archive's size and mtime when it was read.
+    """
+
+    __tablename__ = "archive_members"
+    __table_args__ = (
+        Index("ix_archive_member_library_archive", "library_id", "archive_key"),
+        Index("uq_archive_member_file", "file_id", unique=True),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    file_id: int = Field(foreign_key="files.id", ondelete="CASCADE")
+    library_id: int = Field(foreign_key="external_libraries.id", ondelete="CASCADE")
+    # The archive's source-relative path, as ``SourceArchive.source_key``.
+    archive_key: str = Field(max_length=4096)
+    # The member's name in each archive layer, outermost first, with ``/``
+    # between folders; the last names the Artifact's own file.
+    chain: list[str] = Field(sa_column=Column(JSON, nullable=False))
+    # The archive as it was read. A read of the member refuses an archive
+    # that no longer matches; a remote listing may lack an mtime or ETag.
+    archive_size: int = Field(sa_column=Column(BigInteger, nullable=False))
+    archive_mtime: Optional[float] = None
+    archive_etag: Optional[str] = Field(
+        default=None, sa_column=Column(Text, nullable=True)
+    )
 
 
 ExternalLibrary.database_epoch = column_property(
