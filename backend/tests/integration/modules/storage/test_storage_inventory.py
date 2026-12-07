@@ -285,6 +285,23 @@ class TestInventory:
 
         assert len(history(db_session, current.target_ref)) == 2
 
+    def test_history_lists_tied_samples_newest_id_first(
+        self, db_session, make_storage_inventory_sample
+    ):
+        tied = utcnow() - timedelta(days=1)
+        samples = [
+            make_storage_inventory_sample(
+                target_ref="tied-target", sampled_at=tied, owned_bytes=index
+            )
+            for index in range(3)
+        ]
+
+        rows = history(db_session, "tied-target")
+
+        assert [row["owned_bytes"] for row in rows] == [
+            sample.owned_bytes for sample in reversed(samples)
+        ]
+
     def test_history_separates_growth_categories(
         self, db_session, make_model, make_file, make_owned_storage_object
     ):
@@ -427,6 +444,28 @@ class TestInventory:
 
         assert payload["active_reservations"][0]["operation_kind"] == "artifact-upload"
         assert "private-session-id" not in str(payload)
+
+    def test_capacity_activity_breaks_tied_reservations_by_operation_id(
+        self, db_session, make_capacity_reservation
+    ):
+        tied = utcnow()
+        for index in range(3):
+            make_capacity_reservation(
+                operation_id=f"artifact-upload:tied-{index}",
+                resources_json=(
+                    f'[{{"domain_id":"quota:test","required_bytes":{index + 1},'
+                    '"available_bytes":100,"role":"test","path":null}]'
+                ),
+                created_at=tied,
+            )
+
+        payload = capacity_activity(db_session).model_dump()
+
+        assert [row["required_bytes"] for row in payload["active_reservations"]] == [
+            3,
+            2,
+            1,
+        ]
 
 
 class TestRetiredPublicationInventory:

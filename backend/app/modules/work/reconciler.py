@@ -258,9 +258,10 @@ def _repair(definition: JobDefinition, *, now: datetime, result: PassResult) -> 
             [
                 case((col(Job.state) != JobState.RUNNING, 0), else_=1),
                 col(Job.updated_at),
+                col(Job.id),
             ]
             if refused is not None
-            else [col(Job.updated_at)]
+            else [col(Job.updated_at), col(Job.id)]
         )
         rows = list(
             session.exec(

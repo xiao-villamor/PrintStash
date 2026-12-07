@@ -555,7 +555,9 @@ class DeliverySource:
                     & (NotificationDelivery.updated_at < stuck_cutoff),
                 )
             )
-            .order_by(NotificationDelivery.next_retry_at)  # type: ignore[arg-type]
+            .order_by(
+                col(NotificationDelivery.next_retry_at), col(NotificationDelivery.id)
+            )
             .limit(limit)
         ).all()
         return [
@@ -885,7 +887,10 @@ def list_recent_deliveries(
 ) -> List[Dict[str, Any]]:
     rows = session.exec(
         select(NotificationDelivery)
-        .order_by(NotificationDelivery.created_at.desc())  # type: ignore[attr-defined]
+        .order_by(
+            col(NotificationDelivery.created_at).desc(),
+            col(NotificationDelivery.id).desc(),
+        )
         .limit(limit)
     ).all()
     out: List[Dict[str, Any]] = []

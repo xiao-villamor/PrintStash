@@ -201,7 +201,7 @@ def _latest_audit_observation(session: Session) -> AuditObservation | None:
     run = session.exec(
         select(VaultAuditRun)
         .where(VaultAuditRun.state == VaultAuditRunState.COMPLETED)
-        .order_by(col(VaultAuditRun.finished_at).desc())
+        .order_by(col(VaultAuditRun.finished_at).desc(), col(VaultAuditRun.id).desc())
         .limit(1)
     ).first()
     if run is None or run.id is None or run.finished_at is None:
@@ -233,7 +233,10 @@ def capacity_activity(session: Session) -> CapacityActivity:
     active = []
     for row in session.exec(
         select(CapacityReservation)
-        .order_by(col(CapacityReservation.created_at).desc())
+        .order_by(
+            col(CapacityReservation.created_at).desc(),
+            col(CapacityReservation.operation_id).desc(),
+        )
         .limit(100)
     ):
         try:
@@ -267,7 +270,10 @@ def capacity_activity(session: Session) -> CapacityActivity:
         for row in session.exec(
             select(CapacityAdmissionEvent)
             .where(CapacityAdmissionEvent.decision == "deny")
-            .order_by(col(CapacityAdmissionEvent.occurred_at).desc())
+            .order_by(
+                col(CapacityAdmissionEvent.occurred_at).desc(),
+                col(CapacityAdmissionEvent.id).desc(),
+            )
             .limit(25)
         )
     ]
@@ -584,7 +590,10 @@ def inventory(
     latest = session.exec(
         select(StorageInventorySample)
         .where(col(StorageInventorySample.target_ref) == target_ref)
-        .order_by(col(StorageInventorySample.sampled_at).desc())
+        .order_by(
+            col(StorageInventorySample.sampled_at).desc(),
+            col(StorageInventorySample.id).desc(),
+        )
         .limit(1)
     ).first()
     provider_capacity = _stored_provider_capacity(latest)
@@ -757,7 +766,10 @@ def history(session: Session, target_ref: str) -> list[dict]:
     rows = session.exec(
         select(StorageInventorySample)
         .where(col(StorageInventorySample.target_ref) == target_ref)
-        .order_by(col(StorageInventorySample.sampled_at).desc())
+        .order_by(
+            col(StorageInventorySample.sampled_at).desc(),
+            col(StorageInventorySample.id).desc(),
+        )
         .limit(24 * 14 + 366)
     )
     result = []

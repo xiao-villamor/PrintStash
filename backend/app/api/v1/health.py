@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, text
 from sqlalchemy.engine.url import make_url
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.config import settings
 from app.core.security import allow_mcp_administration, require_superuser
@@ -184,7 +184,10 @@ def _capacity_probe() -> dict:
         with get_session_factory().session() as session:
             latest = session.exec(
                 select(StorageInventorySample)
-                .order_by(StorageInventorySample.sampled_at.desc())  # type: ignore[attr-defined]
+                .order_by(
+                    col(StorageInventorySample.sampled_at).desc(),
+                    col(StorageInventorySample.id).desc(),
+                )
                 .limit(1)
             ).first()
             active = int(

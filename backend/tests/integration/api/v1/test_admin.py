@@ -816,6 +816,36 @@ class TestAuditLog:
         assert len(rows) == 1
         assert rows[0]["resource_type"] == "model"
 
+    def test_pages_through_tied_timestamps_without_repeating_a_row(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        admin = build_user(db_session, "admin-tied-audit", superuser=True)
+        tied = utcnow()
+        rows = [
+            AuditLog(
+                actor_id=admin.id,
+                action="update",
+                resource_type="tied-audit-probe",
+                resource_id=index,
+                created_at=tied,
+            )
+            for index in range(5)
+        ]
+        db_session.add_all(rows)
+        db_session.commit()
+
+        seen: list[int] = []
+        for offset in (0, 2, 4):
+            page = client.get(
+                "/api/v1/admin/audit",
+                params={"resource": "tied-audit-probe", "limit": 2, "offset": offset},
+                headers=_headers(admin),
+            )
+            assert page.status_code == 200
+            seen.extend(row["id"] for row in page.json())
+
+        assert seen == sorted((row.id for row in rows), reverse=True)
+
 
 class TestRunGc:
     def test_run_gc(self, client: TestClient, db_session: Session) -> None:

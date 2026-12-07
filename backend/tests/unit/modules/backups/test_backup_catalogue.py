@@ -64,6 +64,19 @@ class TestBackupCatalogue:
         assert catalogue.select("archive").path == "printstash-backups/current"
         assert [row.precedence for row in catalogue.sources()] == [0, 1, 2]
 
+    @pytest.mark.parametrize(
+        "reverse_discovery", [False, True], ids=["listed", "reversed"]
+    )
+    def test_backups_created_together_list_in_one_order(self, reverse_discovery):
+        first = _source("local", "/backup/first", identity="backup-a")
+        second = _source("local", "/backup/second", identity="backup-b")
+        discovered = [second, first] if reverse_discovery else [first, second]
+
+        catalogue = BackupCatalogue(discovered)
+
+        assert [row.id for row in catalogue.backups()] == ["backup-b", "backup-a"]
+        assert [row.id for row in catalogue.sources()] == ["backup-b", "backup-a"]
+
     def test_unknown_historical_identity_remains_selectable_when_unambiguous(self):
         source = _source("local", "/old/archive", digest=None)
         assert BackupCatalogue([source]).select("archive").path == source.path

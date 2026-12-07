@@ -11,8 +11,9 @@ import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, select
 
+from app.core.time import utcnow
 from app.core.url_safety import PinnedTarget, UnsafeUrlError
 from app.db.models import (
     JobKind,
@@ -1145,6 +1146,28 @@ class TestListRecentDeliveries:
         assert len(rows) == 1
         assert rows[0]["channel_id"] == ch.id
         assert rows[0]["status"] == NotificationDeliveryStatus.PENDING.value
+
+    def test_tied_creation_times_list_the_highest_delivery_id_first(
+        self, printer: Printer, db_session
+    ):
+        set_notifications_enabled(db_session, True)
+        _channel(db_session, events=[NotificationEventType.PRINTER_OFFLINE])
+        for _ in range(3):
+            notifications.enqueue_for_event(
+                db_session, NotificationEventType.PRINTER_OFFLINE, printer_id=printer.id
+            )
+        db_session.commit()
+        tied = utcnow()
+        deliveries = db_session.exec(select(NotificationDelivery)).all()
+        for delivery in deliveries:
+            delivery.created_at = tied
+            db_session.add(delivery)
+        db_session.commit()
+
+        rows = notifications.list_recent_deliveries(db_session, limit=2)
+
+        expected = sorted((delivery.id for delivery in deliveries), reverse=True)[:2]
+        assert [row["id"] for row in rows] == expected
 
 
 class TestSendTest:

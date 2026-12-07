@@ -706,6 +706,21 @@ class TestListRuns:
         assert len(rows) == 1
         assert rows[0].id == newer.id
 
+    def test_tied_start_times_list_the_highest_run_id_first(
+        self, db_session: Session
+    ) -> None:
+        user = _make_user(db_session, "tied-runs-owner")
+        tied = utcnow()
+        runs = [_make_run(db_session, user) for _ in range(3)]
+        for run in runs:
+            run.created_at = tied
+            db_session.add(run)
+        db_session.commit()
+
+        rows = vault_audit.list_runs(db_session, limit=2)
+
+        assert [row.id for row in rows] == [runs[2].id, runs[1].id]
+
 
 class TestLatestRun:
     def test_latest_run_returns_most_recent(self, db_session: Session) -> None:
@@ -717,6 +732,22 @@ class TestLatestRun:
 
         assert result is not None
         assert result.id == newest.id
+
+    def test_tied_start_times_select_the_highest_run_id(
+        self, db_session: Session
+    ) -> None:
+        user = _make_user(db_session, "tied-latest-owner")
+        tied = utcnow()
+        runs = [_make_run(db_session, user) for _ in range(3)]
+        for run in runs:
+            run.created_at = tied
+            db_session.add(run)
+        db_session.commit()
+
+        result = vault_audit.latest_run(db_session)
+
+        assert result is not None
+        assert result.id == runs[2].id
 
 
 class TestRequestCancel:

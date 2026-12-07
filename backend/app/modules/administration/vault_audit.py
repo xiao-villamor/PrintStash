@@ -192,7 +192,7 @@ def create_run(
 def list_runs(session: Session, limit: int = 25) -> list[VaultAuditRunRead]:
     rows = session.exec(
         select(VaultAuditRun)
-        .order_by(VaultAuditRun.created_at.desc())  # type: ignore[attr-defined]
+        .order_by(col(VaultAuditRun.created_at).desc(), col(VaultAuditRun.id).desc())
         .limit(limit)
     ).all()
     return [read_run(session, row, findings=False) for row in rows]
@@ -200,7 +200,9 @@ def list_runs(session: Session, limit: int = 25) -> list[VaultAuditRunRead]:
 
 def latest_run(session: Session) -> VaultAuditRun | None:
     return session.exec(
-        select(VaultAuditRun).order_by(VaultAuditRun.created_at.desc())  # type: ignore[attr-defined]
+        select(VaultAuditRun).order_by(
+            col(VaultAuditRun.created_at).desc(), col(VaultAuditRun.id).desc()
+        )
     ).first()
 
 

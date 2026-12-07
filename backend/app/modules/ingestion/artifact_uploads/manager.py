@@ -14,7 +14,7 @@ from pathlib import Path
 
 from printstash_core.files import PublicationStrategy
 from sqlalchemy import func, update
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.core.metrics import record_artifact_upload_bytes, record_artifact_upload_event
@@ -133,7 +133,10 @@ class SqlArtifactUploadManager:
                     ArtifactUploadSession.request_json == request_json,
                     ArtifactUploadSession.state.in_(_ACTIVE),
                 )
-                .order_by(ArtifactUploadSession.created_at.desc())
+                .order_by(
+                    col(ArtifactUploadSession.created_at).desc(),
+                    col(ArtifactUploadSession.id).desc(),
+                )
             ).first()
             if existing is not None:
                 return existing
