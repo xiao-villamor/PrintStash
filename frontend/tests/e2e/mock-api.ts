@@ -491,8 +491,30 @@ let dashboards: {
   updated_at: string;
 }[] = [];
 
+/** The user's overview panels, or null for the default arrangement. */
+let overviewPanels: unknown[] | null = null;
+const DEFAULT_OVERVIEW = [
+  { id: "summary", kind: "summary", printer_id: null, width: 3 },
+  {
+    id: "completed",
+    kind: "trend",
+    measure: "completed_prints",
+    step: "day",
+    chart: "line",
+    printer_id: null,
+    width: 2,
+  },
+  { id: "causes", kind: "failure_causes", printer_id: null, width: 1 },
+  { id: "printers", kind: "printers", width: 3 },
+].map((panel) => ({ ...panel, collection_id: null, material_type: null }));
+
+function overview() {
+  return { panels: overviewPanels ?? DEFAULT_OVERVIEW, customized: overviewPanels !== null };
+}
+
 export function resetMockApiState(): void {
   dashboards = [];
+  overviewPanels = null;
   collectionEdits.clear();
   printer = { ...initialPrinter };
   configuration = aVaultConfig({ storage_tier: "unguarded" });
@@ -1253,6 +1275,27 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   }
   if (url.pathname === "/api/v1/tags") {
     sendJson(res, []);
+    return;
+  }
+  if (url.pathname === "/api/v1/analytics/dashboards/overview") {
+    if (req.method === "GET") {
+      sendJson(res, overview());
+      return;
+    }
+    if (req.method === "DELETE") {
+      overviewPanels = null;
+      sendJson(res, overview());
+      return;
+    }
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk.toString();
+    });
+    req.on("end", () => {
+      const change: { panels: unknown[] } = JSON.parse(body);
+      overviewPanels = change.panels;
+      sendJson(res, overview());
+    });
     return;
   }
   const dashboardPath = /^\/api\/v1\/analytics\/dashboards(?:\/(\d+))?$/.exec(url.pathname);

@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type DragEvent } from "react";
+import { useRef, useState } from "react";
 import { LayoutDashboard, MoreHorizontal, Plus } from "lucide-react";
 
 import { AddPanelsModal } from "@/components/statistics/add-panels-modal";
-import { DashboardPanelCard, type ScopeChoices } from "@/components/statistics/dashboard-panel";
+import { DashboardGrid } from "@/components/statistics/dashboard-grid";
+import { useScopeChoices } from "@/components/statistics/use-scope-choices";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
@@ -14,9 +15,6 @@ import { Input, inputClasses } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { StatsPeriod } from "@/lib/api";
-import { getMetricReport } from "@/lib/api/analytics";
-import { searchCollections } from "@/lib/api/taxonomy";
-import { useAuth } from "@/lib/auth-context";
 import {
   createDashboard,
   deleteDashboard,
@@ -25,19 +23,17 @@ import {
   type Dashboard,
   type DashboardPanel,
 } from "@/lib/api/dashboards";
-import { movePanel, placePanels, removePanel, replacePanel } from "@/lib/dashboard-panels";
+import { placePanels } from "@/lib/dashboard-panels";
 import { ApiError, userMessage } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { usePrinters } from "@/lib/queries";
-import { overviewWindows, type OverviewWindows } from "@/lib/statistics-overview";
+import { overviewWindows } from "@/lib/statistics-overview";
 import { cn } from "@/lib/utils";
 
 import "../library-items.css";
 
 const MAX_PANELS = 24;
 const DASHBOARDS = ["statistics-dashboards"] as const;
-const SPAN = { 1: "", 2: "lg:col-span-2", 3: "lg:col-span-3" } as const;
 
 function nameError(error: Error) {
   return error instanceof ApiError && error.status === 409
@@ -147,39 +143,6 @@ function DashboardMenu({ onRename, onDelete }: { onRename: () => void; onDelete:
   );
 }
 
-/** The printers, collections and materials a panel header can narrow to. */
-function useScopeChoices(windows: OverviewWindows | null): ScopeChoices {
-  const { user } = useAuth();
-  const printers = usePrinters();
-  const collections = useQuery({
-    queryKey: ["dashboard-collections"],
-    queryFn: ({ signal }) => searchCollections("", "view", null, 50, { signal }),
-    staleTime: 60_000,
-  });
-  const from = windows?.current.from.toISOString();
-  const to = windows?.current.to.toISOString();
-  const materials = useQuery({
-    queryKey: ["dashboard-materials", from, to],
-    queryFn: ({ signal }) => getMetricReport("material_consumption", { from, to }, signal),
-    staleTime: 60_000,
-  });
-  const observed =
-    materials.data && "rows" in materials.data
-      ? materials.data.rows.flatMap((row) =>
-          row.keys.material_type ? [String(row.keys.material_type)] : [],
-        )
-      : [];
-  return {
-    printers: (printers.data ?? []).map(({ id, name }) => ({ id, name })),
-    collections: (collections.data?.items ?? []).map((item) => ({
-      id: item.id,
-      name: item.display_path,
-    })),
-    materials: [...new Set(observed)].sort((left, right) => left.localeCompare(right)),
-    admin: user?.is_superuser ?? false,
-  };
-}
-
 /**
  * The Dashboards section of Statistics: each user's own pages of panels,
  * read for the period chosen above and changed in place.
@@ -202,8 +165,6 @@ export function StatisticsDashboards({
   const [naming, setNaming] = useState<"create" | "rename" | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
-  const [dragging, setDragging] = useState<string | null>(null);
   const windows = overviewWindows(period, new Date());
   const choices = useScopeChoices(windows);
 
@@ -215,7 +176,6 @@ export function StatisticsDashboards({
     const target = new URLSearchParams(params);
     if (id === null) target.delete("dashboard");
     else target.set("dashboard", String(id));
-    setEditing(null);
     router.replace(`${pathname}?${target}`, { resetScroll: false });
   }
 
@@ -309,11 +269,6 @@ export function StatisticsDashboards({
 
   const panels = dashboard.panels;
   const room = MAX_PANELS - panels.length;
-  const dropOn = (index: number) => (event: DragEvent<HTMLElement>) => {
-    event.preventDefault();
-    if (dragging) change(movePanel(panels, dragging, index));
-    setDragging(null);
-  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -349,44 +304,15 @@ export function StatisticsDashboards({
 
       {panels.length ? (
         <>
-          <ol aria-label={dashboard.name} className="grid items-start gap-4 lg:grid-cols-3">
-            {panels.map((panel, index) => (
-              <li
-                key={panel.id}
-                className={cn("min-w-0", SPAN[panel.width])}
-                onDragOver={(event) => {
-                  if (dragging) event.preventDefault();
-                }}
-                onDrop={dropOn(index)}
-              >
-                <DashboardPanelCard
-                  panel={panel}
-                  windows={windows}
-                  currency={currency}
-                  choices={choices}
-                  editing={editing === panel.id}
-                  first={index === 0}
-                  last={index === panels.length - 1}
-                  dragging={dragging === panel.id}
-                  onEdit={() => setEditing(panel.id)}
-                  onDone={() => setEditing(null)}
-                  onChange={(next) => change(replacePanel(panels, next))}
-                  onMove={(offset) => change(movePanel(panels, panel.id, index + offset))}
-                  onRemove={() => {
-                    if (editing === panel.id) setEditing(null);
-                    change(removePanel(panels, panel.id));
-                  }}
-                  onDragStart={(event) => {
-                    event.dataTransfer.effectAllowed = "move";
-                    event.dataTransfer.setData("text/plain", panel.id);
-                    setDragging(panel.id);
-                  }}
-                  onDragEnd={() => setDragging(null)}
-                />
-              </li>
-            ))}
-          </ol>
-          <p className="text-sm text-muted-foreground">{uiText("dashboards.reorderHint")}</p>
+          <DashboardGrid
+            key={dashboard.id}
+            label={dashboard.name}
+            panels={panels}
+            windows={windows}
+            currency={currency}
+            choices={choices}
+            onChange={change}
+          />
         </>
       ) : (
         <Card className="animate-panel-in">

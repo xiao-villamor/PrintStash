@@ -25,7 +25,13 @@ import { formatCurrency } from "@/lib/currency";
 import { formatNumber } from "@/lib/format";
 import { uiText, type MessageKey } from "@/lib/locale";
 
-export type PanelSubject = DashboardMeasure | "failure_causes" | "materials" | CatalogMetric;
+export type PanelSubject =
+  | DashboardMeasure
+  | "failure_causes"
+  | "materials"
+  | "summary"
+  | "printers"
+  | CatalogMetric;
 export type PanelGrouping = "day" | "week" | "month" | "printer" | "total";
 
 export const MEASURES: readonly DashboardMeasure[] = [
@@ -37,7 +43,13 @@ export const MEASURES: readonly DashboardMeasure[] = [
   "print_cost",
 ];
 /** What a print panel can show, before the rest of the catalog. */
-export const PRINT_SUBJECTS: readonly PanelSubject[] = [...MEASURES, "failure_causes", "materials"];
+export const PRINT_SUBJECTS: readonly PanelSubject[] = [
+  "summary",
+  ...MEASURES,
+  "failure_causes",
+  "materials",
+  "printers",
+];
 export const SUBJECTS: readonly PanelSubject[] = [...PRINT_SUBJECTS, ...CATALOG_METRICS];
 const GROUPINGS: readonly PanelGrouping[] = ["day", "week", "month", "printer", "total"];
 
@@ -50,6 +62,8 @@ const PRINT_LABELS = {
   print_cost: "dashboards.cost",
   failure_causes: "dashboards.failureCauses",
   materials: "dashboards.materials",
+  summary: "dashboards.summary",
+  printers: "dashboards.printersVsFleet",
 } satisfies Record<Exclude<PanelSubject, CatalogMetric>, MessageKey>;
 
 function isCatalogMetric(subject: PanelSubject): subject is CatalogMetric {
@@ -96,9 +110,19 @@ export function groupingOf(panel: DashboardPanel): PanelGrouping | null {
 }
 
 /** The groupings a subject offers; the catalog has no print hours per printer. */
+/** Subjects drawn one way only, with no grouping to choose. */
+function isFixed(subject: PanelSubject) {
+  return (
+    subject === "failure_causes" ||
+    subject === "materials" ||
+    subject === "summary" ||
+    subject === "printers" ||
+    isCatalogMetric(subject)
+  );
+}
+
 export function groupingsFor(subject: PanelSubject): readonly PanelGrouping[] {
-  if (subject === "failure_causes" || subject === "materials" || isCatalogMetric(subject))
-    return [];
+  if (isFixed(subject)) return [];
   return subject === "print_hours" ? GROUPINGS.filter((g) => g !== "printer") : GROUPINGS;
 }
 
@@ -108,12 +132,15 @@ const PRINT_SCOPES: readonly PanelScope[] = ["printer", "collection", "material"
 export function scopesOf(panel: DashboardPanel): readonly PanelScope[] {
   if (panel.kind === "catalog") return CATALOG_SPECS[panel.metric].scopes;
   // A panel that compares printers cannot also be narrowed to one.
-  return panel.kind === "by_printer" ? ["collection", "material"] : PRINT_SCOPES;
+  return panel.kind === "by_printer" || panel.kind === "printers"
+    ? ["collection", "material"]
+    : PRINT_SCOPES;
 }
 
 /** The printer a panel is narrowed to; `undefined` when it cannot be narrowed to one. */
 export function printerOf(panel: DashboardPanel): number | null | undefined {
-  if (panel.kind === "by_printer" || !scopesOf(panel).includes("printer")) return undefined;
+  if (panel.kind === "by_printer" || panel.kind === "printers") return undefined;
+  if (!scopesOf(panel).includes("printer")) return undefined;
   return panel.printer_id;
 }
 
@@ -176,8 +203,9 @@ export function withSubject(panel: DashboardPanel, subject: PanelSubject): Dashb
     };
   }
   const base = baseFor(panel, scope, PRINT_SCOPES);
-  if (subject === "failure_causes" || subject === "materials")
+  if (subject === "failure_causes" || subject === "materials" || subject === "summary")
     return { ...base, kind: subject, printer_id: scope.printerId };
+  if (subject === "printers") return { ...base, kind: "printers" };
   const grouping = groupingOf(panel) ?? "day";
   return measurePanel(base, subject, grouping, scope.printerId, chartOf(panel));
 }
@@ -195,9 +223,9 @@ export function withGrouping(panel: DashboardPanel, grouping: PanelGrouping): Da
 }
 
 export function withPrinter(panel: DashboardPanel, printerId: number | null): DashboardPanel {
-  return printerOf(panel) === undefined || panel.kind === "by_printer"
-    ? panel
-    : { ...panel, printer_id: printerId };
+  if (panel.kind === "by_printer" || panel.kind === "printers" || printerOf(panel) === undefined)
+    return panel;
+  return { ...panel, printer_id: printerId };
 }
 
 export function withCollection(panel: DashboardPanel, collectionId: number | null): DashboardPanel {
@@ -397,6 +425,26 @@ export interface PanelTemplate {
 }
 
 const PRINT_TEMPLATES: readonly PanelTemplate[] = [
+  {
+    key: "summary",
+    topic: "production",
+    admin: false,
+    note: "dashboards.note.summary",
+    panel: {
+      collection_id: null,
+      material_type: null,
+      kind: "summary",
+      printer_id: null,
+      width: 3,
+    },
+  },
+  {
+    key: "printers",
+    topic: "quality",
+    admin: false,
+    note: "dashboards.note.printers",
+    panel: { collection_id: null, material_type: null, kind: "printers", width: 3 },
+  },
   {
     key: "completed-trend",
     topic: "production",

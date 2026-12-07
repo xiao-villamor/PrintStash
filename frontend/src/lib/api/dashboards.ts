@@ -1,4 +1,4 @@
-import { getJson, sendAction, sendJson, type GetJsonOptions } from "@/lib/api/request";
+import { getJson, requestApi, sendAction, sendJson, type GetJsonOptions } from "@/lib/api/request";
 
 /** What a trend or a figure counts. */
 export type DashboardMeasure =
@@ -67,6 +67,15 @@ export interface MaterialsPanel extends PanelBase {
   kind: "materials";
   printer_id: number | null;
 }
+/** The period's headline figures in one strip. */
+export interface SummaryPanel extends PanelBase {
+  kind: "summary";
+  printer_id: number | null;
+}
+/** Every printer against the fleet's success rate. */
+export interface FleetPanel extends PanelBase {
+  kind: "printers";
+}
 export interface CatalogPanel extends PanelBase {
   kind: "catalog";
   metric: CatalogMetric;
@@ -78,6 +87,8 @@ export type DashboardPanel =
   | PrinterPanel
   | FailureCausesPanel
   | MaterialsPanel
+  | SummaryPanel
+  | FleetPanel
   | CatalogPanel;
 
 export interface Dashboard {
@@ -98,3 +109,17 @@ export const updateDashboard = (
   change: { name: string } | { panels: DashboardPanel[] },
 ) => sendJson<Dashboard>(`${URL}/${id}`, "PATCH", change);
 export const deleteDashboard = (id: number) => sendAction(`${URL}/${id}`, "DELETE");
+
+/** The user's overview: their own panels, or the default ones until they change it. */
+export interface Overview {
+  panels: DashboardPanel[];
+  customized: boolean;
+}
+
+const OVERVIEW = `${URL}/overview`;
+
+export const getOverview = (options?: GetJsonOptions) => getJson<Overview>(OVERVIEW, options);
+export const saveOverview = (panels: DashboardPanel[]) =>
+  sendJson<Overview>(OVERVIEW, "PUT", { panels });
+/** Forget the user's arrangement; answers with the default overview. */
+export const resetOverview = () => requestApi<Overview>(OVERVIEW, { method: "DELETE" });

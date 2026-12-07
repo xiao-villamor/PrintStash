@@ -26,7 +26,7 @@ import { StatisticsSeries } from "@/components/statistics-series";
 import { CatalogRankings } from "@/components/statistics/catalog-rankings";
 import { RankingTable } from "@/components/statistics/ranking-table";
 import { StatisticsDashboards } from "@/components/statistics/statistics-dashboards";
-import { StatisticsOverview } from "@/components/statistics/statistics-overview";
+import { OverviewDashboard } from "@/components/statistics/overview-dashboard";
 import { useSearchParams, useRouter, usePathname } from "@/lib/navigation";
 import { PrinterPrintHistory } from "@/components/printer-print-history";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -972,7 +972,7 @@ export default function StatisticsPage() {
       {/* Kept mounted while Rankings shows, so the overview keeps its chart choices. */}
       {(section === "overview" || section === "rankings") && (
         <div hidden={section !== "overview"}>
-          <StatisticsOverview
+          <OverviewDashboard
             period={period}
             currency={currency}
             onFallbackChange={setOverviewFallback}

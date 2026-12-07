@@ -377,3 +377,30 @@ describe("PANEL_TEMPLATES", () => {
     ).toEqual(["queue_wait", "dispatch_retries", "between_failures", "since_maintenance"]);
   });
 });
+
+describe("overview subjects", () => {
+  it("keeps the printer when a panel becomes the period summary", () => {
+    expect(withSubject(trend, "summary")).toEqual({
+      id: "a",
+      width: 2,
+      kind: "summary",
+      printer_id: 4,
+      collection_id: null,
+      material_type: null,
+    });
+  });
+
+  it("drops the printer when a panel compares every printer with the fleet", () => {
+    expect(withSubject(trend, "printers")).toEqual({
+      id: "a",
+      width: 2,
+      kind: "printers",
+      collection_id: null,
+      material_type: null,
+    });
+  });
+
+  it("narrows the fleet comparison only by collection or material", () => {
+    expect(scopesOf(withSubject(trend, "printers"))).toEqual(["collection", "material"]);
+  });
+});

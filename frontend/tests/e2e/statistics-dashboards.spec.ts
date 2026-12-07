@@ -28,4 +28,26 @@ test.describe("Statistics dashboards", () => {
     await expect(page.getByRole("region", { name: "Failure causes" })).toBeVisible();
     expect(problems).toEqual([]);
   });
+
+  test("keeps a change to the overview until it is reset", async ({ page }) => {
+    const problems = await collectPageProblems(page);
+    await page.goto("/statistics");
+    const fleet = page.getByRole("region", { name: "Printers against the fleet" });
+    await expect(fleet).toBeVisible();
+
+    await page.getByRole("button", { name: "Actions for Printers against the fleet" }).click();
+    await page.getByRole("menuitem", { name: "Remove panel" }).click();
+    await expect(fleet).toHaveCount(0);
+    await page.reload();
+
+    await expect(page.getByRole("region", { name: "Failure causes" })).toBeVisible();
+    await expect(fleet).toHaveCount(0);
+    await page.getByRole("button", { name: "Reset to default" }).click();
+    await page
+      .getByRole("dialog", { name: "Reset the overview?" })
+      .getByRole("button", { name: "Reset to default" })
+      .click();
+    await expect(fleet).toBeVisible();
+    expect(problems).toEqual([]);
+  });
 });

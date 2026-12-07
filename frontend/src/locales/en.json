@@ -1,4 +1,13 @@
 {
+  "dashboards.summary": "Period summary",
+  "dashboards.printersVsFleet": "Printers against the fleet",
+  "dashboards.note.summary": "Prints, success, hours, filament and cost, against the period before.",
+  "dashboards.note.printers": "Each printer's success rate against the fleet, day by day.",
+  "dashboards.overview": "Overview",
+  "dashboards.resetOverview": "Reset to default",
+  "dashboards.resetTitle": "Reset the overview?",
+  "dashboards.resetDescription": "Your overview goes back to the default panels.",
+  "dashboards.overviewEmpty": "Your overview has no panels",
   "dashboards.moreNames": {
     "one": "and {count} more",
     "other": "and {count} more"

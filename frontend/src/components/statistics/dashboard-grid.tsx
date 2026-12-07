@@ -1,0 +1,81 @@
+import { useState, type DragEvent } from "react";
+
+import { DashboardPanelCard, type ScopeChoices } from "@/components/statistics/dashboard-panel";
+import type { DashboardPanel } from "@/lib/api/dashboards";
+import { movePanel, removePanel, replacePanel } from "@/lib/dashboard-panels";
+import { uiText } from "@/lib/locale";
+import type { OverviewWindows } from "@/lib/statistics-overview";
+import { cn } from "@/lib/utils";
+
+const SPAN = { 1: "", 2: "lg:col-span-2", 3: "lg:col-span-3" } as const;
+
+/**
+ * A dashboard's panels in a three-column grid: each edited in its header,
+ * moved by dragging its handle or from its menu, and every change handed to
+ * `onChange` as the whole new list.
+ */
+export function DashboardGrid({
+  label,
+  panels,
+  windows,
+  currency,
+  choices,
+  onChange,
+}: {
+  label: string;
+  panels: DashboardPanel[];
+  windows: OverviewWindows | null;
+  currency: string | null;
+  choices: ScopeChoices;
+  onChange: (panels: DashboardPanel[]) => void;
+}) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const dropOn = (index: number) => (event: DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    if (dragging) onChange(movePanel(panels, dragging, index));
+    setDragging(null);
+  };
+  return (
+    <>
+      <ol aria-label={label} className="grid items-start gap-4 lg:grid-cols-3">
+        {panels.map((panel, index) => (
+          <li
+            key={panel.id}
+            className={cn("min-w-0", SPAN[panel.width])}
+            onDragOver={(event) => {
+              if (dragging) event.preventDefault();
+            }}
+            onDrop={dropOn(index)}
+          >
+            <DashboardPanelCard
+              panel={panel}
+              windows={windows}
+              currency={currency}
+              choices={choices}
+              editing={editing === panel.id}
+              first={index === 0}
+              last={index === panels.length - 1}
+              dragging={dragging === panel.id}
+              onEdit={() => setEditing(panel.id)}
+              onDone={() => setEditing(null)}
+              onChange={(next) => onChange(replacePanel(panels, next))}
+              onMove={(offset) => onChange(movePanel(panels, panel.id, index + offset))}
+              onRemove={() => {
+                if (editing === panel.id) setEditing(null);
+                onChange(removePanel(panels, panel.id));
+              }}
+              onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData("text/plain", panel.id);
+                setDragging(panel.id);
+              }}
+              onDragEnd={() => setDragging(null)}
+            />
+          </li>
+        ))}
+      </ol>
+      <p className="text-sm text-muted-foreground">{uiText("dashboards.reorderHint")}</p>
+    </>
+  );
+}

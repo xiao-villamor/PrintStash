@@ -1,10 +1,11 @@
-/** The overview reads the catalog for the period and the one before it. */
+/** The overview is the user's own dashboard, read from the catalog for the period and the one before it. */
 import "@testing-library/jest-dom/vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { StatisticsOverview } from "@/components/statistics/statistics-overview";
+import { OverviewDashboard } from "@/components/statistics/overview-dashboard";
+import type { DashboardPanel } from "@/lib/api/dashboards";
 import { overviewWindows } from "@/lib/statistics-overview";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
 
@@ -29,7 +30,26 @@ function series(url: string, current: unknown[], previous: unknown[]) {
   return json({ rows: from === windows?.current.from.toISOString() ? current : previous });
 }
 
+const UNSCOPED = { collection_id: null, material_type: null };
+const DEFAULT: DashboardPanel[] = [
+  { id: "summary", kind: "summary", printer_id: null, width: 3, ...UNSCOPED },
+  {
+    id: "completed",
+    kind: "trend",
+    measure: "completed_prints",
+    step: "day",
+    chart: "line",
+    printer_id: null,
+    width: 2,
+    ...UNSCOPED,
+  },
+  { id: "causes", kind: "failure_causes", printer_id: null, width: 1, ...UNSCOPED },
+  { id: "printers", kind: "printers", width: 3, ...UNSCOPED },
+];
+const LAYOUT = "/api/v1/analytics/dashboards/overview";
+
 const ROUTES: RouteTable = {
+  [`GET ${LAYOUT}`]: json({ panels: DEFAULT, customized: false }),
   [`${SERIES}print_outcomes/series`]: (url) =>
     series(
       url,
@@ -69,9 +89,26 @@ const ROUTES: RouteTable = {
               },
             ]
           : [],
+      labels: { printers: {}, models: {}, collections: {} },
     });
   },
 };
+
+function renderOverview(routes: RouteTable = ROUTES, period: "7d" | "all" = "7d") {
+  return renderApp(
+    <OverviewDashboard period={period} currency="EUR" fallback={<p>Legacy overview</p>} />,
+    { routes },
+  );
+}
+
+/** The summary strip inside the summary panel; both carry the summary's name. */
+async function summaryStrip() {
+  return waitFor(() => {
+    const [, strip] = screen.getAllByRole("region", { name: "Period summary" });
+    if (!strip) throw new Error("The summary strip has not loaded");
+    return strip;
+  });
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -82,13 +119,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("StatisticsOverview", () => {
+describe("OverviewDashboard", () => {
   it("compares the period with the one before it", async () => {
-    renderApp(<StatisticsOverview period="7d" currency="EUR" fallback={null} />, {
-      routes: ROUTES,
-    });
+    renderOverview();
 
-    const summary = await screen.findByRole("region", { name: "Period summary" });
+    const summary = await summaryStrip();
     // 18 completed against 20; 90% success against 80%.
     expect(within(summary).getByText("18").nextSibling).toHaveTextContent("−10%");
     expect(within(summary).getByText("90%").nextSibling).toHaveTextContent("+10 pp");
@@ -97,11 +132,9 @@ describe("StatisticsOverview", () => {
   });
 
   it("colours a change by whether it is good news", async () => {
-    renderApp(<StatisticsOverview period="7d" currency="EUR" fallback={null} />, {
-      routes: ROUTES,
-    });
+    renderOverview();
 
-    const summary = await screen.findByRole("region", { name: "Period summary" });
+    const summary = await summaryStrip();
     expect(within(summary).getByText("+10 pp")).toHaveClass("text-success");
     // The same fall is bad news for prints and good news for cost.
     expect(within(summary).getByText("18").nextSibling).toHaveClass("text-destructive");
@@ -110,12 +143,10 @@ describe("StatisticsOverview", () => {
   });
 
   it("lists each printer against the fleet rate", async () => {
-    renderApp(<StatisticsOverview period="7d" currency="EUR" fallback={null} />, {
-      routes: ROUTES,
-    });
+    renderOverview();
 
-    const printers = await screen.findByRole("region", { name: "Printers" });
-    const [, voron, ender] = within(printers).getAllByRole("row");
+    const printers = await screen.findByRole("region", { name: "Printers against the fleet" });
+    const [, voron, ender] = await within(printers).findAllByRole("row");
     expect(within(voron).getByRole("link", { name: "Voron 2.4" })).toHaveAttribute(
       "href",
       "/printers/1",
@@ -127,19 +158,17 @@ describe("StatisticsOverview", () => {
   });
 
   it("splits failure causes by printer", async () => {
-    renderApp(<StatisticsOverview period="7d" currency="EUR" fallback={null} />, {
-      routes: ROUTES,
-    });
+    renderOverview();
 
     const causes = await screen.findByRole("region", { name: "Failure causes" });
-    expect(within(causes).getByText("Adhesion")).toBeVisible();
+    expect(await within(causes).findByText("Adhesion")).toBeVisible();
     expect(await within(causes).findByTitle("Ender 3 V3: 2")).toBeInTheDocument();
   });
 
   it("keeps the legacy overview without the analytics projection", async () => {
     const onFallbackChange = vi.fn<(showing: boolean) => void>();
     renderApp(
-      <StatisticsOverview
+      <OverviewDashboard
         period="7d"
         currency="EUR"
         fallback={<p>Legacy overview</p>}
@@ -153,20 +182,69 @@ describe("StatisticsOverview", () => {
   });
 
   it("keeps the legacy overview for all history", () => {
-    renderApp(<StatisticsOverview period="all" currency="EUR" fallback={<p>Legacy overview</p>} />);
+    renderOverview(ROUTES, "all");
 
     expect(screen.getByText("Legacy overview")).toBeVisible();
   });
 
-  it("offers a retry when the catalog cannot be read", async () => {
-    const { route } = renderApp(<StatisticsOverview period="7d" currency="EUR" fallback={null} />, {
-      routes: { ...ROUTES, [`${SERIES}print_hours/series`]: json({ detail: "boom" }, 500) },
+  it("offers a retry when a panel cannot be read", async () => {
+    const { route } = renderOverview({
+      ...ROUTES,
+      [`${SERIES}print_hours/series`]: json({ detail: "boom" }, 500),
     });
-    await screen.findByText("Failed to load statistics.");
+    await screen.findByText("This panel could not be loaded.");
     route({ [`${SERIES}print_hours/series`]: ROUTES[`${SERIES}print_hours/series`] });
 
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-    expect(await screen.findByRole("region", { name: "Period summary" })).toBeVisible();
+    expect(await within(await summaryStrip()).findByText("€9.00")).toBeVisible();
+  });
+
+  it("adds a panel to the user's own overview", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { requests } = renderOverview({
+      ...ROUTES,
+      [`PUT ${LAYOUT}`]: (_url, init) =>
+        json({ panels: JSON.parse(String(init?.body)).panels, customized: true }),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Add panels" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Add panels" }));
+    await user.click(dialog.getByRole("button", { name: /Cost/ }));
+    await user.click(dialog.getByRole("checkbox", { name: "Cost per completed print" }));
+    await user.click(dialog.getByRole("button", { name: "Add 1 panel" }));
+
+    await waitFor(() => {
+      const saved = requests().find((call) => call.method === "PUT");
+      expect(
+        JSON.parse(saved?.body ?? "{}").panels.map((panel: DashboardPanel) => panel.kind),
+      ).toEqual(["summary", "trend", "failure_causes", "printers", "catalog"]);
+    });
+  });
+
+  it("returns a changed overview to the default panels", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { requests } = renderOverview({
+      ...ROUTES,
+      [`GET ${LAYOUT}`]: json({ panels: DEFAULT.slice(2, 3), customized: true }),
+      [`DELETE ${LAYOUT}`]: json({ panels: DEFAULT, customized: false }),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Reset to default" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Reset the overview?" }));
+    await user.click(dialog.getByRole("button", { name: "Reset to default" }));
+
+    expect(await screen.findByRole("region", { name: "Printers against the fleet" })).toBeVisible();
+    expect(requests().some((call) => call.method === "DELETE")).toBe(true);
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Reset to default" })).toBeNull(),
+    );
+  });
+
+  it("offers no reset while the overview is the default", async () => {
+    renderOverview();
+
+    await screen.findByRole("region", { name: "Failure causes" });
+    expect(screen.queryByRole("button", { name: "Reset to default" })).toBeNull();
   });
 });

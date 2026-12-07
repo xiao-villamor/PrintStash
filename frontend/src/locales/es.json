@@ -1,4 +1,13 @@
 {
+  "dashboards.summary": "Resumen del periodo",
+  "dashboards.printersVsFleet": "Impresoras frente a la flota",
+  "dashboards.note.summary": "Impresiones, éxito, horas, filamento y coste, frente al periodo anterior.",
+  "dashboards.note.printers": "La tasa de éxito de cada impresora frente a la flota, día a día.",
+  "dashboards.overview": "Resumen",
+  "dashboards.resetOverview": "Restablecer",
+  "dashboards.resetTitle": "¿Restablecer el resumen?",
+  "dashboards.resetDescription": "Tu resumen vuelve a los gráficos por defecto.",
+  "dashboards.overviewEmpty": "Tu resumen no tiene gráficos",
   "dashboards.moreNames": {
     "one": "y {count} más",
     "other": "y {count} más"

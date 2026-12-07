@@ -80,7 +80,14 @@ operational states and maintenance windows without reading job identities.
 
 ## Dashboards
 
-Each signed-in user can keep their own dashboards under **Statistics →
+The **Overview** is a dashboard too. Every user starts from the same panels
+(the period summary, daily completed prints against the period before, failure
+causes split by printer, and each printer against the fleet) and can add,
+move, resize or remove panels like on any dashboard. Their arrangement is kept
+for them alone; **Reset to default** brings the default panels back. Without
+print analytics, and for all history, the Overview shows the earlier totals.
+
+Each signed-in user can also keep their own dashboards under **Statistics →
 Dashboards**. Nobody else sees them, administrators included. A dashboard
 holds up to 24 panels in a three-column grid. A panel stores only what to read,
 never figures: completed or failed prints, success rate, print hours, filament
@@ -115,7 +122,10 @@ A catalog report (`GET /api/v1/analytics/metrics/{metric}`) also returns
 group by, keyed by id.
 
 The API is `GET`/`POST /api/v1/analytics/dashboards` and
-`PATCH`/`DELETE /api/v1/analytics/dashboards/{id}`. A change replaces the
+`PATCH`/`DELETE /api/v1/analytics/dashboards/{id}`. The Overview is
+`GET`/`PUT /api/v1/analytics/dashboards/overview`, which answers with its
+panels and whether the user changed them, and `DELETE` on the same path,
+which returns it to the default. A change replaces the
 dashboard's name or its whole list of panels. Another user's dashboard
 answers `404`.
 
