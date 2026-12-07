@@ -1,4 +1,6 @@
 ARG PRINTSTASH_VARIANT=full
+# The SQLite release the image builds and verifies (sqlite-builder, base).
+ARG SQLITE_VERSION=3.54.1
 
 FROM rust:1.91-slim-bookworm AS opendal-builder
 
@@ -50,6 +52,66 @@ RUN cd /src/rust \
  && PYO3_PYTHON=python3 cargo build --locked --release --features python --lib \
  && install -D -m 0644 target/release/libprintstash_native.so /out/printstash_native.abi3.so
 
+# Debian trixie ships SQLite 3.46.1, which has the WAL-reset corruption race
+# fixed in 3.51.3 (https://sqlite.org/wal.html#walresetbug). Build the pinned
+# release with Debian's compile options; the base stage installs it ahead of
+# the system library and fails unless Python loads exactly this version.
+# tests/repo/test_sqlite_image.py keeps the pins and checks in step.
+FROM python:3.14.10-slim-trixie AS sqlite-builder
+ARG SQLITE_VERSION
+ARG SQLITE_RELEASE_YEAR=2026
+ARG SQLITE_SOURCE_SHA256=926ef8d3eab93fbf6e06011901273eec076b25594a4e1cdadd50c987f4f6d64e
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev make \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN set -eu \
+ && number="$(echo "$SQLITE_VERSION" | awk -F. '{ printf "%d%02d%02d00", $1, $2, $3 }')" \
+ && curl -fsSL "https://www.sqlite.org/${SQLITE_RELEASE_YEAR}/sqlite-autoconf-${number}.tar.gz" \
+      -o /tmp/sqlite.tar.gz \
+ && echo "${SQLITE_SOURCE_SHA256}  /tmp/sqlite.tar.gz" | sha256sum -c - \
+ && mkdir -p /src \
+ && tar -xzf /tmp/sqlite.tar.gz -C /src --strip-components=1 \
+ && cd /src \
+ && CFLAGS="-O2 -fno-strict-aliasing \
+      -DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_ENABLE_DBPAGE_VTAB \
+      -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_ENABLE_FTS3 \
+      -DSQLITE_ENABLE_FTS3_PARENTHESIS -DSQLITE_ENABLE_FTS3_TOKENIZER \
+      -DSQLITE_ENABLE_FTS4 -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_LOAD_EXTENSION \
+      -DSQLITE_ENABLE_MATH_FUNCTIONS \
+      -DSQLITE_ENABLE_PREUPDATE_HOOK -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_SESSION \
+      -DSQLITE_ENABLE_STMTVTAB -DSQLITE_ENABLE_UNLOCK_NOTIFY \
+      -DSQLITE_ENABLE_UPDATE_DELETE_LIMIT \
+      -DSQLITE_SECURE_DELETE -DSQLITE_SOUNDEX -DSQLITE_LIKE_DOESNT_MATCH_BLOBS \
+      -DSQLITE_MAX_DEFAULT_PAGE_SIZE=32768 -DSQLITE_MAX_SCHEMA_RETRY=25 \
+      -DSQLITE_MAX_VARIABLE_NUMBER=250000 \
+      -DSQLITE_USE_URI=1 -DSQLITE_ALLOW_ROWID_IN_VIEW" \
+    ./configure --prefix=/opt/sqlite --disable-static --enable-load-extension \
+ && make -j"$(nproc)" \
+ && make install \
+ && LD_LIBRARY_PATH=/opt/sqlite/lib python3 -c "import sqlite3, sys; \
+options = {row[0] for row in sqlite3.connect(':memory:').execute('PRAGMA compile_options')}; \
+required = {'ENABLE_FTS5', 'ENABLE_FTS4', 'ENABLE_RTREE', 'ENABLE_LOAD_EXTENSION', \
+'ENABLE_MATH_FUNCTIONS', 'ENABLE_COLUMN_METADATA', 'ENABLE_DBSTAT_VTAB', \
+'ENABLE_UPDATE_DELETE_LIMIT', 'SECURE_DELETE', \
+'LIKE_DOESNT_MATCH_BLOBS', 'MAX_VARIABLE_NUMBER=250000', 'MAX_SCHEMA_RETRY=25', \
+'MAX_DEFAULT_PAGE_SIZE=32768', \
+'THREADSAFE=1'}; \
+missing = required - options; \
+db = sqlite3.connect('/tmp/defaults.db'); \
+defaults = {name: db.execute(f'PRAGMA {name}').fetchone()[0] for name in \
+('recursive_triggers', 'secure_delete', 'auto_vacuum', 'synchronous', 'cache_size', \
+'temp_store', 'page_size', 'journal_size_limit', 'trusted_schema')}; \
+debian = {'recursive_triggers': 0, 'secure_delete': 1, 'auto_vacuum': 0, 'synchronous': 2, \
+'cache_size': -2000, 'temp_store': 0, 'page_size': 4096, 'journal_size_limit': -1, \
+'trusted_schema': 1}; \
+assert sqlite3.sqlite_version == sys.argv[1], sqlite3.sqlite_version; \
+assert not missing, sorted(missing); \
+assert defaults == debian, defaults" "$SQLITE_VERSION" \
+ && rm -rf /src /tmp/sqlite.tar.gz /tmp/defaults.db /opt/sqlite/bin /opt/sqlite/share \
+      /opt/sqlite/lib/pkgconfig /opt/sqlite/include
+
 FROM python:3.14.10-slim-trixie AS bgcode-builder
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git cmake g++ make libboost-dev libboost-nowide-dev zlib1g-dev \
@@ -61,6 +123,7 @@ FROM scratch AS bgcode-binary
 COPY --from=bgcode-builder /opt/libbgcode/bin/bgcode /bgcode
 
 FROM python:3.14.10-slim-trixie AS base
+ARG SQLITE_VERSION
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -78,6 +141,12 @@ RUN apt-get update \
     # bsdtar decompresses RAR members for rarfile; stored members need no tool.
     libarchive-tools \
  && rm -rf /var/lib/apt/lists/*
+
+# /usr/local/lib precedes Debian's library directory in the loader cache.
+COPY --from=sqlite-builder /opt/sqlite/lib/ /usr/local/lib/
+RUN ldconfig \
+ && SQLITE_VERSION="$SQLITE_VERSION" python3 -c "import os, sqlite3; \
+assert sqlite3.sqlite_version == os.environ['SQLITE_VERSION'], sqlite3.sqlite_version"
 
 COPY --from=bgcode-builder /opt/libbgcode/bin/bgcode /usr/local/bin/bgcode
 COPY --from=bgcode-builder /opt/libbgcode/share/licenses/libbgcode /usr/local/share/licenses/libbgcode

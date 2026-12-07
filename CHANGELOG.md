@@ -35,6 +35,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Fixed
 
+- The container image runs SQLite 3.54.1 instead of Debian's 3.46.1, which carries the WAL-reset corruption race fixed upstream in 3.51.3. The build keeps Debian's compile options and connection defaults and refuses to build if Python would load any other SQLite.
 - Exclude prints from Statistics while their printer, Model, Artifact, or collection is in Trash. Restoring those records restores their contribution to the totals.
 
 - Fix browser-extension uploads returning a server error on filesystems that use unsigned 64-bit inode numbers.

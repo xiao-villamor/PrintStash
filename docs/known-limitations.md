@@ -76,6 +76,9 @@ for published builds. Anything marked beta here remains beta.
   separate pool defaults.
 
 - Docker Compose is the recommended install path.
+- The container image bundles SQLite 3.54.1. A source install uses its Python's
+  SQLite; versions before 3.51.3 carry the upstream
+  [WAL-reset corruption race](https://sqlite.org/wal.html#walresetbug).
 - SQLite and local disk are the default path and the best-tested path for home
   installs.
 - Local data and thumbnail roots are bound to the installation with a role-specific
