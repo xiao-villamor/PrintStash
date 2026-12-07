@@ -7948,6 +7948,17 @@
             "title": "Original Filename",
             "type": "string"
           },
+          "project_source_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Source Id"
+          },
           "revision_label": {
             "anyOf": [
               {

@@ -1613,6 +1613,8 @@
   "Note": "Nota",
   "Off by default. When enabled, selected printers begin printing after upload.": "Desactivado de forma predeterminada. Al activarlo, las impresoras seleccionadas empiezan a imprimir tras la subida.",
   "Off-site backup": "Copia externa",
+  "Open project in OrcaSlicer": "Abrir proyecto en OrcaSlicer",
+  "OrcaSlicer project launch requested. The PrintStash plugin must be enabled.": "Apertura del proyecto solicitada. El complemento de PrintStash debe estar activado.",
   "Open in slicer": "Abrir en el laminador",
   "Open login": "Abrir inicio de sesión",
   "Open Model": "Abrir modelo",

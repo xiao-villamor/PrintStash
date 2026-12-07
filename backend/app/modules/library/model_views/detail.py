@@ -23,6 +23,7 @@ from app.db.models import (
     ModelStar,
     PrintJob,
     PrintJobState,
+    ProjectVersion,
     ProvenanceCapture,
     User,
 )
@@ -171,10 +172,11 @@ def detail(session: Session, model_id: int, user: User) -> ModelRead | None:
         return None
 
     files_with_meta = session.exec(
-        select(File, Metadata)
+        select(File, Metadata, ProjectVersion.source_id)
         .where(File.model_id == model_id)
         .where(live(File))
         .outerjoin(Metadata, Metadata.file_id == File.id)
+        .outerjoin(ProjectVersion, col(ProjectVersion.file_id) == col(File.id))
         .order_by(File.version.asc())  # type: ignore[attr-defined]
     ).all()
     trashed_sources = session.exec(

@@ -1613,6 +1613,8 @@
   "Note": "Note",
   "Off by default. When enabled, selected printers begin printing after upload.": "Off by default. When enabled, selected printers begin printing after upload.",
   "Off-site backup": "Off-site backup",
+  "Open project in OrcaSlicer": "Open project in OrcaSlicer",
+  "OrcaSlicer project launch requested. The PrintStash plugin must be enabled.": "OrcaSlicer project launch requested. The PrintStash plugin must be enabled.",
   "Open in slicer": "Open in slicer",
   "Open login": "Open login",
   "Open Model": "Open Model",

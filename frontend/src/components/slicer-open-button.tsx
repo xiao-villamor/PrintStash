@@ -12,6 +12,7 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { downloadAuthenticatedFile, getJson } from "@/lib/api/request";
 import { toast } from "@/lib/toast";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
+import { orcaProjectHref, type OrcaProjectTarget } from "@/lib/orca-project";
 
 type Slicer = {
   name: string;
@@ -56,6 +57,7 @@ export function SlicerOpenButton({
   showLabel = false,
   primary = false,
   outline = false,
+  orcaProject,
 }: {
   fileId: number;
   fileType: string;
@@ -64,6 +66,7 @@ export function SlicerOpenButton({
   primary?: boolean;
   /** A bordered secondary button, for the action hierarchy's second tier. */
   outline?: boolean;
+  orcaProject?: OrcaProjectTarget;
 }) {
   useUiLocale();
   const [open, setOpen] = useState(false);
@@ -119,6 +122,18 @@ export function SlicerOpenButton({
     }
   }
 
+  function openEditableProject(target: OrcaProjectTarget) {
+    setOpen(false);
+    try {
+      window.location.assign(orcaProjectHref(window.location.origin, target));
+      toast.info(
+        uiText("OrcaSlicer project launch requested. The PrintStash plugin must be enabled."),
+      );
+    } catch {
+      toast.error(uiText("The slicer protocol could not be launched. Download the file instead."));
+    }
+  }
+
   return (
     <DropdownMenu
       open={open}
@@ -167,6 +182,16 @@ export function SlicerOpenButton({
             )}
         {fileType === "3mf" && ` ${uiText("Opens the whole project, including all plates.")}`}
       </p>
+      {orcaProject && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => openEditableProject(orcaProject)}
+          className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover outline-none transition-colors"
+        >
+          {uiText("Open project in OrcaSlicer")}
+        </button>
+      )}
       {slicers.map(({ name, scheme }) => (
         <button
           key={scheme}

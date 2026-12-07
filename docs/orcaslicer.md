@@ -42,6 +42,23 @@ Unexpanded placeholders are ignored safely. Where Orca supplies equivalent
 precedence over native G-code object labels. `.gcode.3mf` exports are accepted
 and contribute their embedded G-code labels and project metadata.
 
+## Edit and save a project
+
+Use **Open project in OrcaSlicer** for a managed 3MF. This action requires a build of
+OrcaSlicer with plugin project links and the PrintStash plugin enabled for the
+same server. Configure the server URL and account in the plugin before opening
+the link. The standard **OrcaSlicer** menu item still opens the file directly.
+
+On the Model overview, the project action opens the newest saved working version
+of its source. Choose a file explicitly under **Files** to reopen an earlier
+version or the author’s original. A working version opens with its saved
+project settings. The original follows OrcaSlicer’s import preference.
+
+Use **Save Project** in OrcaSlicer to save a local 3MF and send the edited snapshot
+to the source Model. **Save Project As** retains the association. An unsuccessful
+transfer leaves the local save and its queued snapshot available. Use **Retry**
+in the Orca notification to resend the queued save.
+
 ## Mapping behavior
 
 - A single-object export with one exact, live, editable source filename attaches

@@ -1932,3 +1932,46 @@ test.describe("model detail route", () => {
     await expect(add).toBeEnabled();
   });
 });
+
+test("shows Orca project opening for the current project and its source versions", async ({
+  page,
+}, testInfo) => {
+  const original = aRevision({
+    id: 7,
+    file_type: "3mf",
+    original_filename: "Original.3mf",
+    version: 1,
+  });
+  const working = aRevision({
+    id: 8,
+    file_type: "3mf",
+    original_filename: "QIDI working.3mf",
+    version: 2,
+    project_source_id: 7,
+  });
+  await page.route("**/api/v1/models/1", (route) =>
+    route.fulfill({ json: aModel({ effective_role: "admin", files: [original, working] }) }),
+  );
+  await page.route(/\/api\/v1\/files\/[78]\/derivatives$/, (route) => route.fulfill({ json: [] }));
+
+  await page.goto("/models/1");
+  await collapseNavigationSidebar(page);
+  const sidebar = page.getByTestId("model-detail-sidebar");
+  const overviewOpen = sidebar.getByRole("button", { name: "Open in slicer" }).first();
+  const projectAction = page.getByRole("menuitem", { name: "Open project in OrcaSlicer" });
+  await overviewOpen.click();
+  await expect(projectAction).toBeVisible();
+  await projectAction.press("Escape");
+  await expect(projectAction).toHaveCount(0);
+
+  await sidebar.getByRole("tab", { name: /^Files\b/ }).click();
+  for (const filename of ["Original.3mf", "QIDI working.3mf"]) {
+    const file = sidebar.getByRole("article", { name: filename });
+    const open = file.getByRole("button", { name: "Open in slicer" });
+    await open.click();
+    await expect(projectAction).toBeVisible();
+    await projectAction.press("Escape");
+    await expect(projectAction).toHaveCount(0);
+  }
+  await sidebar.screenshot({ path: testInfo.outputPath("orca-project-history.png") });
+});

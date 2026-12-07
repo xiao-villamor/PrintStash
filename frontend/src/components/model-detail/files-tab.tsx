@@ -21,6 +21,7 @@ import { FileRead, ModelRead, TrashedSourceFileRead } from "@/types";
 
 import { DerivativeStatus } from "@/components/derivative-status";
 import { SlicerOpenButton } from "@/components/slicer-open-button";
+import { editableProjectTarget } from "@/lib/orca-project";
 import { Localized } from "@/components/ui/localized";
 import { EntityTagsDialog } from "@/components/entity-tags-dialog";
 import { Button } from "@/components/ui/button";
@@ -236,6 +237,7 @@ export function FilesTab({
                         <SlicerOpenButton
                           fileId={f.id}
                           fileType={f.file_type}
+                          orcaProject={canEdit ? editableProjectTarget(f, sourceFiles) : undefined}
                           size="sm"
                           showLabel
                           outline

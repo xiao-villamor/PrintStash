@@ -85,6 +85,9 @@ class FileRead(BaseModel):
     file_type: FileType
     version: int
     gcode_revision_number: Optional[int] = None
+    project_source_id: int | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     size_bytes: int
     sha256: str
     # Whole-mesh, physical-scale fingerprint for the current source and recipe.

@@ -26,6 +26,7 @@ import { ModelInformation } from "./model-information";
 import { ModelSourceSummary } from "./source-summary";
 import { RelatedProfiles } from "./related-profiles";
 import { useRelatedProfiles } from "./use-related-profiles";
+import { editableProjectTarget } from "@/lib/orca-project";
 import { ModelPrintSummary } from "./model-print-summary";
 import { summarizePrintEstimate } from "./print-estimate";
 import { ProjectProfile } from "./project-profile";
@@ -807,6 +808,9 @@ function ModelDetailPresentation({
   const geometryMeasurement = useMeshGeometryMeasurement(meshFile ?? null);
   const hasGcode = gcodeFiles.length > 0;
   const sliceableFile = sourceFiles.find((file) => ["stl", "3mf", "obj"].includes(file.file_type));
+  const editableSource = sourceFiles.find(
+    (file) => file.file_type === "3mf" && !file.is_external && file.project_source_id === undefined,
+  );
   const { sources: toolpathFiles, availability: toolpathAvailability } =
     useToolpathSources(sortedFiles);
   const hasToolpathPreview = toolpathAvailability === "available";
@@ -1700,6 +1704,11 @@ function ModelDetailPresentation({
                       profiles={summaryProfiles?.filter((item) => item.model_id === model.id)}
                       jobs={canViewPrinters && printJobQuery.isSuccess ? printJobs : null}
                       source={sliceableFile}
+                      orcaProject={
+                        canEditModel
+                          ? editableProjectTarget(editableSource, sourceFiles, true)
+                          : undefined
+                      }
                       onReview={inspectRecommended}
                       onMarkKnownGood={
                         canEditModel &&

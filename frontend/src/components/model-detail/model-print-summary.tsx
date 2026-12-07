@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { SlicerOpenButton } from "@/components/slicer-open-button";
+import type { OrcaProjectTarget } from "@/lib/orca-project";
 import { CalendarDays, ChevronRight, Clock, History } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import type { RelatedProfile } from "./use-related-profiles";
@@ -51,6 +52,7 @@ export function RevisionStatusBadge({ status }: { status: FileRead["revision_sta
 export function ModelPrintSummary({
   revision,
   source,
+  orcaProject,
   estimates,
   jobs = null,
   onReview,
@@ -65,6 +67,7 @@ export function ModelPrintSummary({
 }: {
   revision: FileRead | null;
   source: FileRead | undefined;
+  orcaProject?: OrcaProjectTarget;
   estimates: GcodePlates | null;
   /** Recorded results visible to this viewer; null when they cannot be read. */
   jobs?: ModelPrintJobRead[] | null;
@@ -100,6 +103,7 @@ export function ModelPrintSummary({
               <SlicerOpenButton
                 fileId={source.id}
                 fileType={source.file_type}
+                orcaProject={orcaProject}
                 primary
                 showLabel
                 size="sm"
@@ -198,6 +202,18 @@ export function ModelPrintSummary({
                 ) : (
                   <>
                     {uiText("modelDetail.noPrintsYetShort")}
+                    {orcaProject && source && (
+                      <div className="border-t border-border px-4 py-3">
+                        <SlicerOpenButton
+                          fileId={source.id}
+                          fileType={source.file_type}
+                          orcaProject={orcaProject}
+                          size="sm"
+                          outline
+                          showLabel
+                        />
+                      </div>
+                    )}
                     {untested && (
                       <span className="block text-muted-foreground">
                         {uiText("modelDetail.testNextStep")}

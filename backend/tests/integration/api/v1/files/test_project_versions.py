@@ -32,6 +32,11 @@ def test_saves_editable_project_under_the_source(tmp_path, client, auth_headers)
     history = client.get(versions_url, headers=auth_headers)
     assert history.status_code == 200, history.text
     assert history.json()["latest_file_id"] == saved["file_id"]
+    detail = client.get(f"/api/v1/models/{source['model_id']}", headers=auth_headers)
+    assert detail.status_code == 200, detail.text
+    files = {file["id"]: file for file in detail.json()["files"]}
+    assert "project_source_id" not in files[source["file_id"]]
+    assert files[saved["file_id"]]["project_source_id"] == source["file_id"]
     for file_id, expected in (
         (source["file_id"], original),
         (saved["file_id"], edited),

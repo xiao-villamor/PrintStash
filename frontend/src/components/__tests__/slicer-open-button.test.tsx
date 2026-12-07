@@ -23,6 +23,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SlicerOpenButton } from "@/components/slicer-open-button";
+import { editableProjectTarget } from "@/lib/orca-project";
+import type { FileRead } from "@/types";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 
 const SLICER_URL = "/api/v1/files/20/download?token=not-a-real-token&name=cube.stl";
@@ -183,5 +185,66 @@ describe("Slicer account isolation", () => {
     await user.click(screen.getByRole("button", { name: "Open in slicer" }));
     expect(screen.getAllByRole("menuitem")[0]).toHaveTextContent("OrcaSlicer");
     expect(screen.queryByText("(preferred)")).toBeNull();
+  });
+});
+
+function projectFile(id: number, version: number, sourceId?: number): FileRead {
+  return {
+    id,
+    model_id: 10,
+    original_filename: "part.3mf",
+    file_type: "3mf",
+    version,
+    project_source_id: sourceId,
+    size_bytes: 42,
+    sha256: "project",
+    geometric_sha256: null,
+    revision_status: null,
+    revision_notes: null,
+    is_recommended: false,
+    uploaded_at: "2026-01-01T00:00:00Z",
+    metadata: null,
+    tags: [],
+  };
+}
+
+it("selects the latest editable version of the exact original", () => {
+  const original = projectFile(1, 1);
+  const other = projectFile(2, 2);
+  const older = projectFile(3, 3, 1);
+  const latest = projectFile(4, 4, 1);
+  const unrelated = projectFile(5, 5, 2);
+  expect(
+    editableProjectTarget(original, [unrelated, latest, original, older, other], true),
+  ).toEqual({ sourceId: 1, fileId: 4 });
+});
+
+it("can open an older working version explicitly", () => {
+  const original = projectFile(1, 1);
+  const older = projectFile(3, 3, 1);
+  const latest = projectFile(4, 4, 1);
+  expect(editableProjectTarget(older, [original, older, latest])).toEqual({
+    sourceId: 1,
+    fileId: 3,
+  });
+});
+
+it("hands project identity to Orca without a browser session credential", async () => {
+  const assign = captureNavigation();
+  renderApp(
+    <SlicerOpenButton fileId={20} fileType="3mf" orcaProject={{ sourceId: 20, fileId: 21 }} />,
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Open in slicer" }));
+  await user.click(screen.getByRole("menuitem", { name: "Open project in OrcaSlicer" }));
+  expect(assign).toHaveBeenCalledTimes(1);
+  const [link] = assign.mock.calls[0] ?? [];
+  const prefix = "orcaslicer://open-plugin/printstash_orca_plugin?request=";
+  expect(link?.startsWith(prefix)).toBe(true);
+  const payload = link?.slice(prefix.length).replaceAll("-", "+").replaceAll("_", "/") ?? "";
+  expect(JSON.parse(atob(payload))).toEqual({
+    origin: "http://vault.test",
+    source_id: 20,
+    file_id: 21,
   });
 });
