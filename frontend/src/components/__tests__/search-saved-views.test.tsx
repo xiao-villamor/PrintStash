@@ -14,11 +14,19 @@ import { describe, expect, it } from "vitest";
 
 import { SearchSavedViews } from "@/components/search-saved-views";
 import { json, renderApp } from "@/test-support/render";
+import type { SavedViewFilters } from "@/types";
+
+const NO_FILTERS: SavedViewFilters = {
+  library_view: "all",
+  direct: false,
+  tag: [],
+  favorites: false,
+};
 
 describe("SearchSavedViews", () => {
   it("reports a failed read of saved views instead of an empty list", async () => {
     const user = userEvent.setup();
-    renderApp(<SearchSavedViews filters={{}} onSelect={() => {}} userId={1} />, {
+    renderApp(<SearchSavedViews filters={NO_FILTERS} onSelect={() => {}} userId={1} />, {
       routes: { "GET /api/v1/saved-views": json({ detail: "server_error" }, 500) },
     });
 
