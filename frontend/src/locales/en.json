@@ -1,4 +1,23 @@
 {
+  "insights.headlineRates": ": {rate} of its prints against {referenceRate}.",
+  "insights.headlineSegmentRates": ": {rate} of these prints against {referenceRate}.",
+  "insights.noneElsewhere": "none elsewhere",
+  "insights.thisModel": "This Model",
+  "insights.otherModels": "Other Models",
+  "insights.onThisPrinter": "On this printer",
+  "insights.onOtherPrinters": "On other printers",
+  "insights.sideFailed": "{side}: {rate} failed ({count} of {total})",
+  "insights.sideShare": "{side}: {rate} ({count} of {total})",
+  "insights.timesShort": "{times} as often",
+  "insights.headlineTimes": "Fails {times} as often as {reference}",
+  "insights.headlineHigher": "Fails more often than {reference}",
+  "insights.needsAttention": "Needs attention",
+  "insights.subjectCount": {
+    "one": "{count} with findings",
+    "other": "{count} with findings"
+  },
+  "insights.searchSubjects": "Search printers and Models",
+  "insights.noMatch": "Nothing matches your search.",
   "stats.causeOnly": "Only {printer}",
   "stats.causeMostly": "Mostly {printer} · {count} of {total}",
   "stats.causeAcross": {

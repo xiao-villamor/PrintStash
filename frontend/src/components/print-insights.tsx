@@ -31,6 +31,7 @@ import {
   type InsightGroup,
 } from "@/lib/insight-groups";
 import { Link } from "@/lib/link";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { uiText, type MessageKey } from "@/lib/locale";
 import { insightKeys, insightTitles } from "@/lib/queries/insights";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
@@ -176,21 +177,38 @@ function DurationCorrection({
   );
 }
 
-/** A rate with its counts, and its confidence interval on hover. */
-function RateCell({ rate }: { rate: ComparisonInsight["cohort"] }) {
-  const interval = uiText("insights.interval", {
-    low: percent(rate.ci95[0]),
-    high: percent(rate.ci95[1]),
+/** The two sides a comparison sets against each other, for this finding. */
+function sides(finding: ComparisonInsight): readonly [string, string] {
+  if (finding.kind === "model_failure")
+    return finding.label === "model"
+      ? [uiText("insights.thisModel"), uiText("insights.otherModels")]
+      : [uiText("insights.onThisPrinter"), uiText("insights.onOtherPrinters")];
+  const [cohort, reference] = comparisonLabels[finding.kind];
+  return [uiText(cohort), uiText(reference)];
+}
+
+// Kinds whose flagged prints are failures; the rest count drift, waste or instability.
+const FAILURE_KINDS = new Set<ComparisonInsight["kind"]>([
+  "segment_failure",
+  "temperature_failure",
+  "maintenance_drift",
+  "printer_degradation",
+  "printer_failure",
+  "model_failure",
+]);
+
+/** One side of a comparison in words: its share, and the prints behind it. */
+function sideText(label: string, rate: ComparisonInsight["cohort"], failures: boolean) {
+  return uiText(failures ? "insights.sideFailed" : "insights.sideShare", {
+    side: label,
+    rate: percent(rate.value),
+    count: formatNumber(rate.numerator),
+    total: formatNumber(rate.denominator),
   });
-  return (
-    <td className="px-2 text-right" title={interval}>
-      <div className="font-mono font-semibold tabular-nums">{percent(rate.value)}</div>
-      <div className="font-mono text-xs text-muted-foreground tabular-nums">
-        {formatNumber(rate.numerator)}/{formatNumber(rate.denominator)}
-        <span className="sr-only">, {interval}</span>
-      </div>
-    </td>
-  );
+}
+
+function interval(rate: ComparisonInsight["cohort"]) {
+  return uiText("insights.interval", { low: percent(rate.ci95[0]), high: percent(rate.ci95[1]) });
 }
 
 /** The cohort's rate as a bar, with the reference as a tick on the same scale. */
@@ -298,6 +316,10 @@ function FindingRow({ finding }: { finding: AnyInsight }) {
       disabled: finding.maintenance_window_id !== null,
     });
   const rates = isDuration(finding) || isComparison(finding) ? finding : null;
+  const comparison = isComparison(finding) ? finding : null;
+  const [cohortSide, referenceSide] = comparison ? sides(comparison) : ["", ""];
+  const failures = comparison !== null && FAILURE_KINDS.has(comparison.kind);
+  const times = rates ? ratio(rates.cohort.value, rates.reference.value) : null;
   const evidence = isDuration(finding)
     ? ({
         metric: "duration_accuracy",
@@ -318,6 +340,19 @@ function FindingRow({ finding }: { finding: AnyInsight }) {
     <tr className="border-t align-middle hover:bg-muted/50">
       <th scope="row" className="py-2.5 pl-4 pr-2 text-left font-normal">
         <div className="font-medium">{text.title}</div>
+        {comparison && (
+          <p className="text-sm text-muted-foreground">
+            <span title={interval(comparison.cohort)}>
+              {sideText(cohortSide, comparison.cohort, failures)}
+              <span className="sr-only">, {interval(comparison.cohort)}</span>
+            </span>
+            {" · "}
+            <span title={interval(comparison.reference)}>
+              {sideText(referenceSide, comparison.reference, failures)}
+              <span className="sr-only">, {interval(comparison.reference)}</span>
+            </span>
+          </p>
+        )}
         {(text.detail || link || isDuration(finding)) && (
           <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
             {isDuration(finding) && (
@@ -334,24 +369,19 @@ function FindingRow({ finding }: { finding: AnyInsight }) {
           </div>
         )}
       </th>
-      {rates ? (
-        <>
-          <RateCell rate={rates.cohort} />
-          <RateCell rate={rates.reference} />
-          <td className="px-2">
-            <div className="flex items-center gap-2">
-              <GapBar cohort={rates.cohort.value} reference={rates.reference.value} />
-              <span className="w-10 shrink-0 text-right font-mono text-xs tabular-nums">
-                {ratio(rates.cohort.value, rates.reference.value) ?? "—"}
-              </span>
-            </div>
-          </td>
-        </>
-      ) : (
-        <td colSpan={3} className="px-2 text-sm">
-          {isComparison(finding) || isDuration(finding) ? null : operationalText(finding)}
-        </td>
-      )}
+      <td className="px-2">
+        {rates ? (
+          <div className="flex items-center gap-2">
+            <GapBar cohort={rates.cohort.value} reference={rates.reference.value} />
+            <span className="w-24 shrink-0 text-right font-mono text-xs font-semibold tabular-nums text-destructive">
+              {times ? uiText("insights.timesShort", { times }) : uiText("insights.noneElsewhere")}
+            </span>
+          </div>
+        ) : (
+          !isDuration(finding) &&
+          !isComparison(finding) && <span className="text-sm">{operationalText(finding)}</span>
+        )}
+      </td>
       <td className="px-2">
         <InsightEvidenceSeries
           id={finding.id}
@@ -376,24 +406,28 @@ function FindingRow({ finding }: { finding: AnyInsight }) {
 function GroupHeadline({ group }: { group: InsightGroup }) {
   const { headline } = group;
   if (!headline) return null;
-  const [cohortLabel, referenceLabel] = comparisonLabels[headline.kind];
+  const [, side] = sides(headline);
+  // A setting's comparison speaks only for prints with that setting; say which.
+  const segment = headline.kind === "segment_failure" ? segmentLabel(headline.label) : null;
+  const reference = segment
+    ? `${side.toLocaleLowerCase()} (${segment.dimension} · ${segment.value})`
+    : side.toLocaleLowerCase();
   const times = ratio(headline.cohort.value, headline.reference.value);
-  const figure = (value: string, label: string, tone?: string) => (
-    <div>
-      <div className={`font-mono text-lg font-semibold tabular-nums ${tone ?? ""}`}>{value}</div>
-      <div className="text-xs text-muted-foreground">{label}</div>
-    </div>
-  );
   return (
-    <div className="flex flex-wrap items-end gap-x-10 gap-y-3 border-b px-4 py-3">
-      <div className="self-center text-xs font-medium text-muted-foreground">
-        {uiText("insights.failureRate")}
-      </div>
-      {figure(percent(headline.cohort.value), uiText(cohortLabel), "text-destructive")}
-      {figure(percent(headline.reference.value), uiText(referenceLabel))}
-      {times && figure(times, uiText("insights.timesAsOften"))}
+    <div className="flex flex-col gap-1 border-b px-4 py-3">
+      <p className="text-sm">
+        <span className="font-semibold text-destructive">
+          {times
+            ? uiText("insights.headlineTimes", { times, reference })
+            : uiText("insights.headlineHigher", { reference })}
+        </span>
+        {uiText(segment ? "insights.headlineSegmentRates" : "insights.headlineRates", {
+          rate: percent(headline.cohort.value),
+          referenceRate: percent(headline.reference.value),
+        })}
+      </p>
       {group.settings >= 3 && (
-        <p className="min-w-64 flex-1 text-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           {uiText("insights.printerWide", { count: group.settings })}
         </p>
       )}
@@ -447,14 +481,8 @@ function InsightGroupPanel({ group }: { group: InsightGroup }) {
               <th scope="col" className="py-2 pl-4 pr-2 font-medium">
                 {uiText("insights.finding")}
               </th>
-              <th scope="col" className="w-28 px-2 text-right font-medium">
-                {uiText("insights.observed")}
-              </th>
-              <th scope="col" className="w-28 px-2 text-right font-medium">
+              <th scope="col" className="w-64 px-2 font-medium">
                 {uiText("insights.comparedWith")}
-              </th>
-              <th scope="col" className="w-56 px-2 font-medium">
-                <span className="sr-only">{uiText("insights.gap")}</span>
               </th>
               <th scope="col" className="w-36 px-2 font-medium">
                 {uiText("insights.byDay")}
@@ -472,6 +500,99 @@ function InsightGroupPanel({ group }: { group: InsightGroup }) {
         </table>
       </div>
     </StatsPanel>
+  );
+}
+
+/** How strongly a group stands out: its headline's ratio; the fleet always last. */
+function severity(group: InsightGroup) {
+  if (group.subject.kind === "fleet") return -1;
+  const { headline } = group;
+  if (!headline || headline.reference.value <= 0) return group.findings.length / 100;
+  return headline.cohort.value / headline.reference.value;
+}
+
+function groupName(group: InsightGroup) {
+  return group.subject.kind === "fleet" ? uiText("insights.fleet") : group.subject.name;
+}
+
+/**
+ * Every printer, Model and the fleet with findings, most striking first, beside
+ * the selected one's findings. A long list can be searched by name.
+ */
+function InsightBrowser({ groups }: { groups: InsightGroup[] }) {
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const [search, setSearch] = useState("");
+  const ordered = [...groups].sort((left, right) => severity(right) - severity(left));
+  const query = search.trim().toLocaleLowerCase();
+  const shown = query
+    ? ordered.filter((group) => groupName(group).toLocaleLowerCase().includes(query))
+    : ordered;
+  const selected =
+    ordered.find((group) => group.key === params.get("insight")) ?? ordered[0] ?? null;
+  function select(key: string) {
+    const target = new URLSearchParams(params);
+    target.set("insight", key);
+    router.replace(`${pathname}?${target}`, { resetScroll: false });
+  }
+  return (
+    <div className="grid items-start gap-4 lg:grid-cols-[20rem_minmax(0,1fr)]">
+      <StatsPanel
+        title={uiText("insights.needsAttention")}
+        status={uiText("insights.subjectCount", { count: groups.length })}
+      >
+        {groups.length > 6 && (
+          <div className="border-b p-2">
+            <Input
+              type="search"
+              aria-label={uiText("insights.searchSubjects")}
+              placeholder={uiText("insights.searchSubjects")}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              className="h-8"
+            />
+          </div>
+        )}
+        <ul aria-label={uiText("insights.needsAttention")} className="flex flex-col p-1">
+          {shown.map((group) => {
+            const times = group.headline
+              ? ratio(group.headline.cohort.value, group.headline.reference.value)
+              : null;
+            return (
+              <li key={group.key}>
+                <button
+                  type="button"
+                  aria-current={selected?.key === group.key ? "true" : undefined}
+                  onClick={() => select(group.key)}
+                  className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-left hover:bg-muted ${
+                    selected?.key === group.key ? "bg-accent" : ""
+                  }`}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{groupName(group)}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {uiText("insights.findingCount", { count: group.findings.length })}
+                    </span>
+                  </span>
+                  {times && (
+                    <span className="font-mono text-xs font-semibold tabular-nums text-destructive">
+                      {uiText("insights.timesShort", { times })}
+                    </span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
+          {!shown.length && (
+            <li className="px-3 py-2 text-sm text-muted-foreground">
+              {uiText("insights.noMatch")}
+            </li>
+          )}
+        </ul>
+      </StatsPanel>
+      {selected && <InsightGroupPanel key={selected.key} group={selected} />}
+    </div>
   );
 }
 
@@ -548,9 +669,11 @@ export function PrintInsights({
           {uiText("No active insights.")}
         </p>
       )}
-      {groups.map((group) => (
-        <InsightGroupPanel key={group.key} group={group} />
-      ))}
+      {standalone && groups.length > 0 ? (
+        <InsightBrowser groups={groups} />
+      ) : (
+        groups.map((group) => <InsightGroupPanel key={group.key} group={group} />)
+      )}
     </section>
   );
 }

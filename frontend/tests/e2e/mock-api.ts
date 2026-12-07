@@ -1370,6 +1370,24 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
   // Statistics reads: two failure causes, and no dated prints.
+  if (url.pathname === "/api/v1/analytics/metrics/failures_by_printer") {
+    sendJson(res, {
+      rows: [
+        {
+          keys: { printer_id: 3, failure_category: "adhesion" },
+          n: 4,
+          values: { failed: { value: 4, n: 4 } },
+        },
+        {
+          keys: { printer_id: 3, failure_category: "clog" },
+          n: 2,
+          values: { failed: { value: 2, n: 2 } },
+        },
+      ],
+      labels: { printers: { "3": printer.name }, models: {}, collections: {} },
+    });
+    return;
+  }
   if (url.pathname === "/api/v1/analytics/metrics/failures_by_category") {
     sendJson(res, {
       rows: [

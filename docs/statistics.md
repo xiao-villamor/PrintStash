@@ -105,6 +105,11 @@ Accuracy (print time and filament against the slicer), Temperatures
 failed-print waste, cost per completed print, cost per kilogram and use by spool.
 Panels name printers, Models and collections as they are named now.
 
+Failure-cause panels say where each cause comes from: the only printer it
+happened on, the printer most of it came from, or how many printers share it.
+List panels keep the order chosen from their menu (largest or smallest first,
+or by name), and tables sort by any column header, either way.
+
 Change a panel from its header with the pencil button, choosing what it shows,
 how it groups, and which printer, collection or material it covers; a panel
 offers only the filters its metric accepts. Its menu sets the width, moves the

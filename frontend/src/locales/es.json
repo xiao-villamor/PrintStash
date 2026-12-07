@@ -1,4 +1,23 @@
 {
+  "insights.headlineRates": ": {rate} de sus impresiones frente a {referenceRate}.",
+  "insights.headlineSegmentRates": ": {rate} de esas impresiones frente a {referenceRate}.",
+  "insights.noneElsewhere": "ninguno en otro sitio",
+  "insights.thisModel": "Este modelo",
+  "insights.otherModels": "Otros modelos",
+  "insights.onThisPrinter": "En esta impresora",
+  "insights.onOtherPrinters": "En otras impresoras",
+  "insights.sideFailed": "{side}: {rate} fallaron ({count} de {total})",
+  "insights.sideShare": "{side}: {rate} ({count} de {total})",
+  "insights.timesShort": "{times} más a menudo",
+  "insights.headlineTimes": "Falla {times} más a menudo que {reference}",
+  "insights.headlineHigher": "Falla más a menudo que {reference}",
+  "insights.needsAttention": "Requiere atención",
+  "insights.subjectCount": {
+    "one": "{count} con avisos",
+    "other": "{count} con avisos"
+  },
+  "insights.searchSubjects": "Buscar impresoras y modelos",
+  "insights.noMatch": "Nada coincide con la búsqueda.",
   "stats.causeOnly": "Solo en {printer}",
   "stats.causeMostly": "Casi todas en {printer} · {count} de {total}",
   "stats.causeAcross": {

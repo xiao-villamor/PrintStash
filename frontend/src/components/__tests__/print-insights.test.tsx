@@ -92,8 +92,10 @@ function insightRequests(requests: () => { url: string }[]) {
 function renderCatalog(
   findings: (ComparisonInsight | OperationalInsight)[],
   routes: RouteTable = {},
+  at?: string,
 ) {
   return renderApp(<PrintInsights standalone />, {
+    ...(at && { at }),
     auth: memberSession(),
     routes: {
       [CATALOG]: json(findings),
@@ -163,16 +165,14 @@ describe("PrintInsights", () => {
     const panel = within(await screen.findByRole("region", { name: "Voron" }));
     expect(panel.getByText("3 findings")).toBeVisible();
     expect(panel.getByText(/Seen across 3 unrelated settings/)).toBeVisible();
-    // The broadest setting speaks for the printer against its peers, in the
-    // headline and again in its own row.
-    expect(panel.getAllByText("22.5%")).toHaveLength(2);
-    expect(panel.getByText("This printer")).toBeVisible();
-    expect(panel.getAllByText("4.5×")).toHaveLength(2);
-    expect(panel.getAllByRole("rowheader").map((header) => header.textContent)).toEqual([
-      "Supports · Off",
-      "Infill · 15%",
-      "Material · PLA",
-    ]);
+    // The broadest setting speaks for the printer against its peers.
+    expect(
+      panel.getByText("Fails 4.5× as often as comparable printers (Supports · Off)"),
+    ).toBeVisible();
+    expect(panel.getByText(": 22.5% of these prints against 5%.")).toBeVisible();
+    expect(
+      panel.getAllByRole("rowheader").map((header) => header.firstElementChild?.textContent),
+    ).toEqual(["Supports · Off", "Infill · 15%", "Material · PLA"]);
     expect(panel.getByRole("link", { name: "View print history" })).toHaveAttribute(
       "href",
       "/printers/3?tab=jobs",
@@ -183,11 +183,10 @@ describe("PrintInsights", () => {
     renderCatalog([comparison()]);
 
     const row = await screen.findByRole("row", { name: /This printer is failing more often/ });
-    expect(row).toHaveTextContent("30%");
-    expect(row).toHaveTextContent("6/20");
+    expect(row).toHaveTextContent("Last 30 days: 30% failed (6 of 20)");
     expect(row).toHaveTextContent("95% CI 15%–50%");
-    expect(row).toHaveTextContent("5%");
-    expect(row).toHaveTextContent("6×");
+    expect(row).toHaveTextContent("Previous 30 days: 5% failed (2 of 40)");
+    expect(row).toHaveTextContent("6× as often");
   });
 
   it("links a model's repeated failures to the model", async () => {
@@ -426,5 +425,65 @@ describe("PrintInsights", () => {
 
     const menu = await openActions("Prints take longer than estimated");
     expect(within(menu).getByRole("menuitem", { name: "Correction applied" })).toBeDisabled();
+  });
+
+  it("lists the printer standing out most first", async () => {
+    renderCatalog([
+      comparison({ id: 1, printer_id: 3, printer_name: "Voron", cohort: rate(6, 40) }),
+      comparison({ id: 2, printer_id: 4, printer_name: "Ender", cohort: rate(18, 40) }),
+    ]);
+
+    const list = within(await screen.findByRole("list", { name: "Needs attention" }));
+    expect(list.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      expect.stringContaining("Ender"),
+      expect.stringContaining("Voron"),
+    ]);
+    expect(await screen.findByRole("region", { name: "Ender" })).toBeVisible();
+  });
+
+  it("shows the findings of the printer chosen from the list", async () => {
+    const user = userEvent.setup();
+    renderCatalog([
+      comparison({ id: 1, printer_id: 3, printer_name: "Voron", cohort: rate(6, 40) }),
+      comparison({ id: 2, printer_id: 4, printer_name: "Ender", cohort: rate(18, 40) }),
+    ]);
+
+    await user.click(await screen.findByRole("button", { name: /Voron/ }));
+
+    expect(await screen.findByRole("region", { name: "Voron" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Ender" })).toBeNull();
+    expect(screen.getByRole("button", { name: /Voron/ })).toHaveAttribute("aria-current", "true");
+  });
+
+  it("opens the printer named in the address", async () => {
+    renderCatalog(
+      [
+        comparison({ id: 1, printer_id: 3, printer_name: "Voron", cohort: rate(6, 40) }),
+        comparison({ id: 2, printer_id: 4, printer_name: "Ender", cohort: rate(18, 40) }),
+      ],
+      {},
+      "/statistics?tab=insights&insight=printer:3",
+    );
+
+    expect(await screen.findByRole("region", { name: "Voron" })).toBeVisible();
+  });
+
+  it("searches a long list by name", async () => {
+    const user = userEvent.setup();
+    renderCatalog(
+      Array.from({ length: 8 }, (_, index) =>
+        comparison({ id: index + 1, printer_id: index + 1, printer_name: `Printer ${index + 1}` }),
+      ),
+    );
+
+    await user.type(
+      await screen.findByRole("searchbox", { name: "Search printers and Models" }),
+      "Printer 7",
+    );
+
+    const list = within(screen.getByRole("list", { name: "Needs attention" }));
+    expect(list.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      expect.stringContaining("Printer 7"),
+    ]);
   });
 });
