@@ -163,6 +163,7 @@ class TestQuickGate:
         assert set(gate["needs"]) == {
             "backend",
             "printer-core",
+            "native-kernels",
             "frontend",
             "frontend-tests",
             "browser-smoke",
@@ -173,6 +174,25 @@ class TestQuickGate:
         assert all(
             jobs[name].get("continue-on-error") is not True for name in gate["needs"]
         )
+
+    def test_checks_native_kernels_with_the_image_toolchain(self) -> None:
+        job = _workflow("ci.yml")["jobs"]["native-kernels"]
+        commands = _commands(job)
+        dockerfile = (REPO_ROOT / "backend/Dockerfile").read_text()
+
+        assert f"FROM rust:{job['env']['RUSTUP_TOOLCHAIN']}-" in dockerfile
+        assert "--features python --lib" in dockerfile
+        for command in (
+            "cargo fmt --check",
+            "cargo clippy --locked --all-targets --features python,prototypes"
+            " -- -D warnings",
+            "cargo test --locked --features prototypes",
+            "tests/smoke_python.py",
+            "cargo build --locked --release --features python --lib",
+            "rust/tests/render_parity.py rust/target/release/libprintstash_native.so",
+        ):
+            assert command in commands
+        assert not job.get("needs") and not job.get("if")
 
     def test_frontend_app_partitions_cover_every_shard_once(self) -> None:
         job = _workflow("ci.yml")["jobs"]["frontend-tests"]
