@@ -725,32 +725,33 @@ def sql_statements() -> StatementLog:
 
 
 @pytest.fixture
-def canonical_3mf_writer(
-    native_extension_dir: Path, monkeypatch
-) -> Iterator[ModuleType]:
-    """The native canonical 3MF writer, for this test and the workers it starts.
+def native_3mf(native_extension_dir: Path, monkeypatch) -> Iterator[ModuleType]:
+    """The native 3MF entry points, for this test and the workers it starts.
 
-    Only these tests see the module: it leaves ``sys.modules``, ``sys.path``
-    and the workers' ``PYTHONPATH`` with the test, so every other test keeps
-    running without it, as the PR lanes' environment does.
+    Both the canonical 3MF writer and the slicer project converter load from
+    the module built here. Only these tests see it: it leaves ``sys.modules``,
+    ``sys.path`` and the workers' ``PYTHONPATH`` with the test, so every other
+    test keeps running without it, as the PR lanes' environment does.
     """
     import importlib
 
-    from app.modules.media import canonical_3mf
+    from app.modules.media import canonical_3mf, project_conversion
     from tests.fixtures.native_extension import importable
 
     with importable(monkeypatch, native_extension_dir):
         module = importlib.import_module("printstash_native")
-        monkeypatch.setattr(canonical_3mf, "_module", module)
+        for entry in (canonical_3mf.WRITER, project_conversion.CONVERTER):
+            monkeypatch.setattr(entry, "_module", module)
         yield module
 
 
 @pytest.fixture
-def without_canonical_3mf_writer(monkeypatch) -> None:
+def without_native_3mf(monkeypatch) -> None:
     """This test's process runs without a compatible native module."""
-    from app.modules.media import canonical_3mf
+    from app.modules.media import canonical_3mf, project_conversion
 
-    monkeypatch.setattr(canonical_3mf, "_module", None)
+    for entry in (canonical_3mf.WRITER, project_conversion.CONVERTER):
+        monkeypatch.setattr(entry, "_module", None)
 
 
 @pytest.fixture(scope="session")

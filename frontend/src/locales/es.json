@@ -6614,5 +6614,19 @@
   "Preparing a compact 3MF of {value1}…": "Preparando un 3MF compacto de {value1}…",
   "Geometry only, in millimetres. Leaves out slicer settings and thumbnails.": "Solo la geometría, en milímetros. Sin ajustes del laminador ni miniaturas.",
   "The compact 3MF is still being prepared. Try again in a few minutes.": "El 3MF compacto aún se está preparando. Vuelve a intentarlo en unos minutos.",
-  "This PrintStash server was built without the compact 3MF writer. Download the original instead.": "Este servidor de PrintStash se compiló sin el generador de 3MF compacto. Descarga el original."
+  "This PrintStash server was built without the compact 3MF writer. Download the original instead.": "Este servidor de PrintStash se compiló sin el generador de 3MF compacto. Descarga el original.",
+  "Slicer conversion": "Conversión de laminador",
+  "Slicer project conversions": "Conversiones de proyectos entre laminadores",
+  "Converting {value1} for {value2}…": "Convirtiendo {value1} para {value2}…",
+  "Keeps the plates, profiles and settings, translating those {value1} saves differently.": "Conserva las placas, los perfiles y los ajustes, y traduce los que {value1} guarda de otra forma.",
+  "Download for {value1}": "Descargar para {value1}",
+  "Preparing this project for {value1}…": "Preparando este proyecto para {value1}…",
+  "Project ready for {value1}": "Proyecto listo para {value1}",
+  "Open in {value1}": "Abrir en {value1}",
+  "Only projects saved by OrcaSlicer or Bambu Studio can be converted for the other slicer.": "Solo los proyectos guardados con OrcaSlicer o Bambu Studio se pueden convertir para el otro laminador.",
+  "This project already holds sliced G-code, which can't be moved to another slicer. Download the original instead.": "Este proyecto ya contiene G-code laminado, que no se puede pasar a otro laminador. Descarga el original.",
+  "This project is signed, and converting it would break the signature. Download the original instead.": "Este proyecto está firmado y convertirlo rompería la firma. Descarga el original.",
+  "This project uses a setting that can't be translated safely, such as a per-object override or nozzles of different sizes. Download the original instead.": "Este proyecto usa un ajuste que no se puede traducir con seguridad, como un ajuste por objeto o boquillas de distinto tamaño. Descarga el original.",
+  "The converted project is still being prepared. Try again in a few minutes.": "El proyecto convertido aún se está preparando. Vuelve a intentarlo en unos minutos.",
+  "This PrintStash server was built without the slicer project converter. Download the original instead.": "Este servidor de PrintStash se compiló sin el conversor de proyectos entre laminadores. Descarga el original."
 }

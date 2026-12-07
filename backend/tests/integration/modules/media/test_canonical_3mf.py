@@ -20,7 +20,7 @@ LIMITS = {
     "timeout_seconds": 60.0,
 }
 
-pytestmark = pytest.mark.usefixtures("canonical_3mf_writer")
+pytestmark = pytest.mark.usefixtures("native_3mf")
 
 
 class TestWrite:

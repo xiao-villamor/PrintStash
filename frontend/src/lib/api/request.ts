@@ -133,6 +133,23 @@ export async function getDerivedBlob(path: string, signal?: AbortSignal): Promis
   );
 }
 
+/** A JSON answer that waits on a derivative: its body once ready, or 202 meanwhile. */
+export type DerivedJson<T> = { ready: true; value: T } | { ready: false };
+
+export function getDerivedJson<T>(path: string, signal?: AbortSignal): Promise<DerivedJson<T>> {
+  return requestApi<DerivedJson<T>>(
+    path,
+    { signal, cache: "no-store" },
+    async (response, session) => {
+      await expectOk(response, session);
+      if (response.status === 202) return { ready: false };
+      const value: T = await response.json();
+      session.assertCurrent();
+      return { ready: true, value };
+    },
+  );
+}
+
 /** Read a protected text resource while preserving the shared 401 handling. */
 export async function getAuthenticatedText(path: string, signal?: AbortSignal): Promise<string> {
   return withApiSession(async (session) => {

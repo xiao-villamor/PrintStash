@@ -541,6 +541,7 @@ export type JobKind =
   | "derivatives.gcode"
   | "derivatives.mesh"
   | "derivatives.previews"
+  | "derivatives.project_conversion"
   | "derivatives.plates"
   | "derivatives.project_profile"
   | "derivatives.toolpath"
@@ -602,7 +603,8 @@ export type DerivativeKind =
   | "thumbnail"
   | "toolpath"
   | "viewer_stl"
-  | "canonical_3mf";
+  | "canonical_3mf"
+  | "project_conversion";
 
 export type WorkPriority = "interactive" | "backfill";
 

@@ -74,7 +74,7 @@ def canonical_jobs(db_session) -> list[Job]:
     )
 
 
-@pytest.mark.usefixtures("canonical_3mf_writer")
+@pytest.mark.usefixtures("native_3mf")
 class TestCanonical3mfDownload:
     def test_records_download_demand(self, client, auth_headers, cube, db_session):
         response = client.get(url(cube), headers=auth_headers)
@@ -271,7 +271,7 @@ class TestCanonical3mfDownload:
         assert private.canonical_3mf_requested_at is None
 
 
-@pytest.mark.usefixtures("without_canonical_3mf_writer")
+@pytest.mark.usefixtures("without_native_3mf")
 class TestCanonical3mfWithoutTheWriter:
     def test_reports_a_server_without_the_writer(
         self, client, auth_headers, cube, db_session

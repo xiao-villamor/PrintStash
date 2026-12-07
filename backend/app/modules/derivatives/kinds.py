@@ -53,11 +53,13 @@ GCODE_THUMBNAIL_RECIPE = 8
 TOOLPATH_RECIPE = 1
 VIEWER_STL_RECIPE = 3
 PLATES_RECIPE = 1
-PROJECT_PROFILE_RECIPE = 1
+# Adds the slicer that saved the project.
+PROJECT_PROFILE_RECIPE = 2
 PREVIEWS_RECIPE = 3
 # Includes orbit and full-size cover views.
 PREVIEWS_RECIPE = 10
 CANONICAL_3MF_RECIPE = 1
+PROJECT_CONVERSION_RECIPE = 1
 VIEWER_TYPES = (
     FileType.THREE_MF,
     FileType.OBJ,
@@ -93,9 +95,10 @@ class DerivativeGroup:
     this group derives for; ``applies_to`` is the same rule for one row.
     Both are stated per group, so a group is never assumed by elimination.
 
-    ``demand`` names the ``files`` timestamp an on-demand group derives for:
-    only requested Artifacts are owed, and a request is what makes the work
-    interactive. Groups without one derive for every applicable Artifact.
+    ``demand`` names the ``files`` timestamp an on-demand group derives for
+    (``on_demand.request`` sets it): only requested Artifacts are owed, and a
+    request is what makes the work interactive. Groups without one derive for
+    every applicable Artifact.
     """
 
     definition: JobKind
@@ -106,7 +109,7 @@ class DerivativeGroup:
     format_recipes: dict[FileType, dict[DerivativeKind, int]] = field(
         default_factory=dict
     )
-    demand: Callable[[], Any] | None = None
+    demand: str | None = None
 
     def __post_init__(self) -> None:
         for overrides in self.format_recipes.values():
@@ -232,7 +235,7 @@ GROUPS: tuple[DerivativeGroup, ...] = (
             and file.file_type in VIEWER_TYPES
             and file.viewer_requested_at is not None
         ),
-        demand=lambda: col(File.viewer_requested_at),
+        demand="viewer_requested_at",
     ),
     DerivativeGroup(
         definition=JobKind.DERIVATIVES_CANONICAL_3MF,
@@ -248,7 +251,23 @@ GROUPS: tuple[DerivativeGroup, ...] = (
             and file.file_type in CANONICAL_3MF_TYPES
             and file.canonical_3mf_requested_at is not None
         ),
-        demand=lambda: col(File.canonical_3mf_requested_at),
+        demand="canonical_3mf_requested_at",
+    ),
+    DerivativeGroup(
+        definition=JobKind.DERIVATIVES_PROJECT_CONVERSION,
+        recipes={DerivativeKind.PROJECT_CONVERSION: PROJECT_CONVERSION_RECIPE},
+        label="Slicer project conversions",
+        applies=lambda: and_(
+            _real(),
+            col(File.file_type) == FileType.THREE_MF,
+            col(File.project_conversion_requested_at).is_not(None),
+        ),
+        applies_to=lambda file: (
+            file.sha256 != SENTINEL_FILE_HASH
+            and file.file_type == FileType.THREE_MF
+            and file.project_conversion_requested_at is not None
+        ),
+        demand="project_conversion_requested_at",
     ),
     DerivativeGroup(
         definition=JobKind.DERIVATIVES_PLATES,

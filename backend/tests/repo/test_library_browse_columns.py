@@ -13,9 +13,14 @@ from app.db import library_browse_v2
 
 # Columns added after the frozen v2 contract that are absent from browse data.
 # Production estimates have their own file endpoint and conditional edit contract.
-# Canonical 3MF demand is written by a download request and changes no listing.
+# Canonical 3MF and project conversion demand is written by a download
+# request and changes no listing.
 POST_V2_IGNORED_FIELDS = {
-    "files": {"production_estimate", "canonical_3mf_requested_at"}
+    "files": {
+        "production_estimate",
+        "canonical_3mf_requested_at",
+        "project_conversion_requested_at",
+    }
 }
 
 

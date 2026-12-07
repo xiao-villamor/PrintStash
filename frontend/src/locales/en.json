@@ -6614,5 +6614,19 @@
   "Preparing a compact 3MF of {value1}…": "Preparing a compact 3MF of {value1}…",
   "Geometry only, in millimetres. Leaves out slicer settings and thumbnails.": "Geometry only, in millimetres. Leaves out slicer settings and thumbnails.",
   "The compact 3MF is still being prepared. Try again in a few minutes.": "The compact 3MF is still being prepared. Try again in a few minutes.",
-  "This PrintStash server was built without the compact 3MF writer. Download the original instead.": "This PrintStash server was built without the compact 3MF writer. Download the original instead."
+  "This PrintStash server was built without the compact 3MF writer. Download the original instead.": "This PrintStash server was built without the compact 3MF writer. Download the original instead.",
+  "Slicer conversion": "Slicer conversion",
+  "Slicer project conversions": "Slicer project conversions",
+  "Converting {value1} for {value2}…": "Converting {value1} for {value2}…",
+  "Keeps the plates, profiles and settings, translating those {value1} saves differently.": "Keeps the plates, profiles and settings, translating those {value1} saves differently.",
+  "Download for {value1}": "Download for {value1}",
+  "Preparing this project for {value1}…": "Preparing this project for {value1}…",
+  "Project ready for {value1}": "Project ready for {value1}",
+  "Open in {value1}": "Open in {value1}",
+  "Only projects saved by OrcaSlicer or Bambu Studio can be converted for the other slicer.": "Only projects saved by OrcaSlicer or Bambu Studio can be converted for the other slicer.",
+  "This project already holds sliced G-code, which can't be moved to another slicer. Download the original instead.": "This project already holds sliced G-code, which can't be moved to another slicer. Download the original instead.",
+  "This project is signed, and converting it would break the signature. Download the original instead.": "This project is signed, and converting it would break the signature. Download the original instead.",
+  "This project uses a setting that can't be translated safely, such as a per-object override or nozzles of different sizes. Download the original instead.": "This project uses a setting that can't be translated safely, such as a per-object override or nozzles of different sizes. Download the original instead.",
+  "The converted project is still being prepared. Try again in a few minutes.": "The converted project is still being prepared. Try again in a few minutes.",
+  "This PrintStash server was built without the slicer project converter. Download the original instead.": "This PrintStash server was built without the slicer project converter. Download the original instead."
 }

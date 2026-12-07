@@ -154,7 +154,8 @@ RUN install -m 0644 /tmp/printstash_native.abi3.so \
       "$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["platlib"])')/" \
  && rm /tmp/printstash_native.abi3.so \
  && .venv/bin/python -m app.modules.media.native_render --require \
- && .venv/bin/python -m app.modules.media.canonical_3mf --require
+ && .venv/bin/python -m app.modules.media.canonical_3mf --require \
+ && .venv/bin/python -m app.modules.media.project_conversion --require
 # The full image must construct every registered OpenDAL service from its
 # compiled wheel; the registry, not this file, names those services.
 RUN case "$PRINTSTASH_VARIANT" in \

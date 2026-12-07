@@ -50,6 +50,8 @@ function kindLabel(kind: string): string {
       return uiText("3D preview");
     case "canonical_3mf":
       return uiText("Compact 3MF");
+    case "project_conversion":
+      return uiText("Slicer conversion");
     case "project_profile":
       return uiText("3MF project settings");
     case "plates":

@@ -1,4 +1,4 @@
-"""On-demand STL previews: durable demand and production in a supervised Job."""
+"""Durable demand for on-demand derivatives (``DerivativeGroup.demand``)."""
 
 from __future__ import annotations
 
@@ -11,24 +11,24 @@ from . import policy, records
 from .kinds import group
 
 
-def request(session: Session, file: File) -> None:
+def request(session: Session, file: File, definition: JobKind) -> None:
     """Persist demand once; polling never resets a failure or starts native work."""
     from app.modules.work import nudge
 
+    demand = group(definition).demand
+    if demand is None:
+        raise ValueError(f"{definition.value} derives without demand")
     policy.lock(session)
-    policy.require_enabled(session, JobKind.DERIVATIVES_VIEWER_STL)
+    policy.require_enabled(session, definition)
     session.refresh(file)
-    if file.viewer_requested_at is None:
-        file.viewer_requested_at = utcnow()
+    if getattr(file, demand) is None:
+        setattr(file, demand, utcnow())
         session.add(file)
     needed = records.needed(
-        session,
-        file,
-        group(JobKind.DERIVATIVES_VIEWER_STL).recipes_for(file.file_type),
-        now=utcnow(),
+        session, file, group(definition).recipes_for(file.file_type), now=utcnow()
     )
     # Release the request connection before the hint opens its own Session.
     # The persisted demand remains authoritative if the hint is lost.
     session.commit()
     if needed:
-        nudge(JobKind.DERIVATIVES_VIEWER_STL)
+        nudge(definition)

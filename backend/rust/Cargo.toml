@@ -8,8 +8,9 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-# The PyO3 module, including the canonical 3MF writer (`printstash-3mf`).
-python = ["dep:pyo3", "dep:printstash-3mf"]
+# The PyO3 module, including the canonical 3MF writer and the slicer project
+# converter (`printstash-3mf`, whose ZIP errors the adapter classifies).
+python = ["dep:pyo3", "dep:printstash-3mf", "dep:zip"]
 # STL, topology and ZIP pilots with their C entry points; not built into the image.
 prototypes = ["dep:sha2", "dep:tempfile", "dep:zip"]
 

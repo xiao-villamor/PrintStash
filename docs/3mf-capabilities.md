@@ -98,6 +98,54 @@ The writer is the `printstash-3mf` crate, built into the image's native
 module. A server built from source without that module answers `501`
 (`canonical_3mf_unavailable`).
 
+## Converting projects between OrcaSlicer and Bambu Studio
+
+PrintStash reads which slicer saved a 3MF project from the `Application`
+metadata of its root model (`OrcaSlicer-2.3.0`, `BambuStudio-02.09.02.62`) and
+shows it in the project's settings (`slicer` in
+`GET /api/v1/files/{id}/project-profile`). A project saved by one of the two
+can be converted for the other:
+
+- the file's menu in a Model's **Files** tab offers *Download for Bambu Studio*
+  on an OrcaSlicer project and *Download for OrcaSlicer* on a Bambu Studio
+  project (`GET /api/v1/files/{id}/project-conversion`);
+- **Open in slicer** converts first when the chosen slicer is the other one:
+  `GET /api/v1/files/{id}/slicer-url?slicer=bambu_studio` answers `202` while
+  the project is converted, then a login-free link to the converted project
+  with `converted_for` naming the slicer. Opening a project in the slicer that
+  saved it, or in PrusaSlicer, links the original as before. Until the
+  project's settings have been read, the original opens.
+
+The converted project keeps the geometry, placements, plates, embedded
+profiles and every setting, rewriting only the settings the two slicers save
+differently:
+
+- Orca saves the skin and skeleton infill line widths as a percentage of the
+  nozzle diameter; Bambu Studio needs millimetres.
+- Orca's automatic top and bottom paint penetration (`0`) becomes the matching
+  shell layer count, which Bambu Studio needs explicitly.
+- The enabled vertical shell rule is `ensure_all` in Orca and `enabled` in
+  Bambu Studio.
+
+Other settings are copied as saved; which of them the destination applies
+depends on its version and printer profile. The pair verified with both
+slicers is OrcaSlicer 2.5.3 and Bambu Studio 02.09.02.62.
+
+A project is refused, with its reason, rather than converted wrongly when:
+
+| Reason | Why |
+| --- | --- |
+| `not_a_slicer_project` | Neither OrcaSlicer nor Bambu Studio saved it |
+| `sliced_project` | It already holds sliced G-code |
+| `signed_project` | It carries an OPC signature the conversion would break |
+| `unsupported_project_setting` | A width over mixed nozzle sizes, a zero layer count, or a per-object override of a translated setting |
+| `invalid_project_profile` | Its saved settings are missing or unreadable |
+
+Conversion runs like a compact 3MF download: a background Job in a supervised
+worker, recorded once per file, following the mesh processing setting. The
+converter is the same crate's `convert_project`; a server built without it
+answers `501` (`project_conversion_unavailable`). The original is not changed.
+
 ## Sliced archives (0.16.0 preview)
 
 An explicit `.gcode.3mf` filename identifies a G-code Revision, even when the

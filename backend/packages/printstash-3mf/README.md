@@ -2,8 +2,10 @@
 
 A standalone reader and writer of bounded 3MF Core geometry (with Production
 paths). The application uses it to write canonical 3MF packages (compact 3MF
-downloads, see [3MF capabilities](../../../docs/3mf-capabilities.md#compact-3mf-downloads)),
-through the image's native module (`backend/rust`, `printstash_native.canonical_3mf`).
+downloads, see [3MF capabilities](../../../docs/3mf-capabilities.md#compact-3mf-downloads))
+and to convert projects between OrcaSlicer and Bambu Studio
+([conversions](../../../docs/3mf-capabilities.md#converting-projects-between-orcaslicer-and-bambu-studio)),
+through the image's native module (`backend/rust`, `printstash_native`).
 
 Its reader also reproduces the PrintStash reference measurements for the
 metadata derivative: extremes in millimetres, the placed triangle count, and
@@ -111,7 +113,7 @@ for an unknown volume.
 ## In PrintStash
 
 `backend/rust` depends on this crate under its `python` feature and exposes
-one function, `printstash_native.canonical_3mf(source, destination,
+two functions. The first is `printstash_native.canonical_3mf(source, destination,
 source_format, *, max_faces, max_xml_bytes, max_memory_bytes,
 max_output_bytes, timeout_ns)`. It runs with the GIL released inside the
 supervised conversion worker (`app/modules/media/canonical_3mf_worker.py`).
@@ -119,6 +121,16 @@ supervised conversion worker (`app/modules/media/canonical_3mf_worker.py`).
 removed again on failure. A refusal raises `Canonical3mfError(class, code)`
 with the codes of [Errors](#errors) (plus `invalid_stl` and `output_limit`).
 The module exports `CANONICAL_3MF_ABI`, which the Python adapter checks.
+
+The second is `printstash_native.convert_project(source, destination,
+direction, *, max_memory_bytes, max_output_bytes, timeout_ns)`, run by
+`app/modules/media/project_conversion_worker.py`, where `direction` is
+`"orca_to_bambu"` or `"bambu_to_orca"`. The application chooses it from the
+slicer that saved the project. A refusal raises
+`ProjectConversionError(class, code)`: the reader's codes, `invalid_archive`,
+`output_limit`, `invalid_project_profile`, or, with the class
+`unsupported_project`, `sliced_project`, `signed_project` and
+`unsupported_project_setting`. Its contract is `PROJECT_CONVERSION_ABI`.
 
 ## Scene contract for consumers replacing lib3mf
 

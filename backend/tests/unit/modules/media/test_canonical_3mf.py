@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import sys
-from types import SimpleNamespace
-
 import pytest
 
 from app.modules.media import canonical_3mf
@@ -41,31 +38,3 @@ class TestOutputLimit:
 
     def test_bounds_a_large_source_by_the_ceiling(self):
         assert canonical_3mf.output_limit(10**9) == canonical_3mf.MAX_OUTPUT_BYTES
-
-
-class TestNative:
-    @pytest.fixture(autouse=True)
-    def _unloaded(self, monkeypatch):
-        monkeypatch.setattr(canonical_3mf, "_module", canonical_3mf._UNLOADED)
-
-    def test_accepts_a_module_speaking_its_contract(self, monkeypatch):
-        module = SimpleNamespace(CANONICAL_3MF_ABI=canonical_3mf.ABI)
-        monkeypatch.setitem(sys.modules, "printstash_native", module)
-
-        assert canonical_3mf.native() is module
-
-    def test_refuses_a_module_with_another_contract(self, monkeypatch):
-        module = SimpleNamespace(CANONICAL_3MF_ABI=canonical_3mf.ABI + 1)
-        monkeypatch.setitem(sys.modules, "printstash_native", module)
-
-        assert canonical_3mf.native() is None
-
-    def test_refuses_a_module_without_the_writer(self, monkeypatch):
-        monkeypatch.setitem(sys.modules, "printstash_native", SimpleNamespace(ABI=2))
-
-        assert canonical_3mf.available() is False
-
-    def test_reports_a_missing_module_as_unavailable(self, monkeypatch):
-        monkeypatch.setitem(sys.modules, "printstash_native", None)
-
-        assert canonical_3mf.available() is False

@@ -198,7 +198,7 @@ class DerivativeSource:
     def _recency(self, now: datetime) -> tuple[Any, Any]:
         """The timestamp that orders this group's work, and the interactive test."""
         if self.group.demand is not None:
-            timestamp = self.group.demand()
+            timestamp = col(getattr(File, self.group.demand))
             return timestamp, (timestamp.is_not(None) if self.interactive else false())
         timestamp = col(File.uploaded_at)
         if not self.interactive:

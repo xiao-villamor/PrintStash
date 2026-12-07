@@ -1,11 +1,12 @@
 """Serve a persisted STL preview or report its durable preparation outcome."""
 
+from pathlib import Path
+
 from fastapi import HTTPException, Request, Response
 from sqlmodel import Session
 
 from app.api.derived_response import on_demand_response
-from app.db.models import SENTINEL_FILE_HASH, DerivativeKind, File
-from app.modules.derivatives import viewer_stl
+from app.db.models import SENTINEL_FILE_HASH, DerivativeKind, File, JobKind
 from app.modules.derivatives.kinds import VIEWER_TYPES
 from app.modules.storage.artifact_delivery import DeliveryPurpose
 
@@ -23,7 +24,7 @@ def derived_stl_response(
         request,
         purpose,
         kind=DerivativeKind.VIEWER_STL,
-        demand=viewer_stl.request,
-        suffix=".stl",
+        demand=JobKind.DERIVATIVES_VIEWER_STL,
+        filename=lambda _row: f"{Path(file.original_filename).stem}.stl",
         media_type="application/sla",
     )

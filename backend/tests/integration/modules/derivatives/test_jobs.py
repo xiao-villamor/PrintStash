@@ -523,13 +523,14 @@ class TestProducerAdmission:
                 JobKind.DERIVATIVES_PLATES: "part.3mf",
                 JobKind.DERIVATIVES_PROJECT_PROFILE: "part.3mf",
                 JobKind.DERIVATIVES_CANONICAL_3MF: "part.stl",
+                JobKind.DERIVATIVES_PROJECT_CONVERSION: "part.3mf",
             }[definition],
-            viewer_requested_at=utcnow()
-            if definition is JobKind.DERIVATIVES_VIEWER_STL
-            else None,
-            canonical_3mf_requested_at=utcnow()
-            if definition is JobKind.DERIVATIVES_CANONICAL_3MF
-            else None,
+            # An on-demand group derives only for a requested Artifact.
+            **(
+                {group(definition).demand: utcnow()}
+                if group(definition).demand
+                else {}
+            ),
         )
         derivative_group = group(definition)
         rows = [

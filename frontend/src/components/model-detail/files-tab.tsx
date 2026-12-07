@@ -4,7 +4,15 @@ import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { useState, type ReactNode } from "react";
-import { FileArchive, FileText, FolderSync, MoreHorizontal, Tags, Trash2 } from "lucide-react";
+import {
+  ArrowLeftRight,
+  FileArchive,
+  FileText,
+  FolderSync,
+  MoreHorizontal,
+  Tags,
+  Trash2,
+} from "lucide-react";
 
 import {
   downloadAuthenticatedFile,
@@ -14,6 +22,14 @@ import {
 } from "@/lib/api";
 import type { StlPreviewFailure } from "@/lib/use-stl-preview";
 import { CANONICAL_3MF_TYPES, downloadCanonical3mf } from "@/lib/canonical-3mf";
+import type { DownloadOutcome } from "@/lib/on-demand-download";
+import {
+  CONVERSION_TARGET,
+  downloadConvertedProject,
+  SLICER_NAMES,
+  type ProjectSlicer,
+} from "@/lib/project-conversion";
+import { useProjectProfile } from "@/lib/queries/project-profile";
 import { formatBytes } from "@/lib/format";
 import { useTags } from "@/lib/queries";
 import { copyText } from "@/lib/clipboard";
@@ -57,25 +73,22 @@ export function FilesTab({
   useUiLocale();
   const { data: availableTags = [] } = useTags();
   const [menuFileId, setMenuFileId] = useState<number | null>(null);
-  const [compacting, setCompacting] = useState<ReadonlySet<number>>(new Set());
+  // Downloads being prepared, by `<kind>:<file id>`.
+  const [preparing, setPreparing] = useState<ReadonlySet<string>>(new Set());
 
-  function downloadCompact(file: FileRead) {
+  function prepareDownload(key: string, message: string, run: () => Promise<DownloadOutcome>) {
     setMenuFileId(null);
-    setCompacting((current) => new Set(current).add(file.id));
-    const notice = `canonical-3mf:${file.id}`;
-    toast.progress(
-      uiText("Preparing a compact 3MF of {value1}…", { value1: file.original_filename }),
-      notice,
-    );
+    setPreparing((current) => new Set(current).add(key));
+    toast.progress(message, key);
     const settle = () => {
-      toast.dismiss(notice);
-      setCompacting((current) => {
+      toast.dismiss(key);
+      setPreparing((current) => {
         const next = new Set(current);
-        next.delete(file.id);
+        next.delete(key);
         return next;
       });
     };
-    void downloadCanonical3mf(file.id, file.original_filename).then(
+    void run().then(
       (outcome) => {
         settle();
         if (!outcome.saved) toast.error(outcome.message);
@@ -84,6 +97,25 @@ export function FilesTab({
         settle();
         toast.error(cause);
       },
+    );
+  }
+
+  function downloadCompact(file: FileRead) {
+    prepareDownload(
+      `canonical-3mf:${file.id}`,
+      uiText("Preparing a compact 3MF of {value1}…", { value1: file.original_filename }),
+      () => downloadCanonical3mf(file.id, file.original_filename),
+    );
+  }
+
+  function downloadConverted(file: FileRead, target: ProjectSlicer) {
+    prepareDownload(
+      `project-conversion:${file.id}`,
+      uiText("Converting {value1} for {value2}…", {
+        value1: file.original_filename,
+        value2: SLICER_NAMES[target],
+      }),
+      () => downloadConvertedProject(file.id, file.original_filename, target),
     );
   }
   const [tagsDialog, setTagsDialog] = useState<{ fileId: number | null; opened: number }>({
@@ -230,7 +262,7 @@ export function FilesTab({
                           <button
                             type="button"
                             role="menuitem"
-                            disabled={compacting.has(f.id)}
+                            disabled={preparing.has(`canonical-3mf:${f.id}`)}
                             title={uiText(
                               "Geometry only, in millimetres. Leaves out slicer settings and thumbnails.",
                             )}
@@ -240,6 +272,14 @@ export function FilesTab({
                             <FileArchive className="size-4" aria-hidden />
                             {uiText("Download compact 3MF")}
                           </button>
+                        )}
+                        {f.file_type === "3mf" && (
+                          <ConvertedProjectMenuItem
+                            modelId={modelId}
+                            fileId={f.id}
+                            disabled={preparing.has(`project-conversion:${f.id}`)}
+                            onSelect={(target) => downloadConverted(f, target)}
+                          />
                         )}
                         {canEdit && (
                           <button
@@ -397,5 +437,43 @@ export function FilesTab({
         )}
       </section>
     </Localized>
+  );
+}
+
+/**
+ * "Download for Bambu Studio" on an OrcaSlicer project, and the reverse. The
+ * project's settings evidence names the slicer that saved it; other files and
+ * projects whose slicer is not known show nothing.
+ */
+function ConvertedProjectMenuItem({
+  modelId,
+  fileId,
+  disabled,
+  onSelect,
+}: {
+  modelId: number;
+  fileId: number;
+  disabled: boolean;
+  onSelect: (target: ProjectSlicer) => void;
+}) {
+  const { data } = useProjectProfile(modelId, fileId);
+  const saved = data?.profile?.slicer ?? null;
+  if (saved === null) return null;
+  const target = CONVERSION_TARGET[saved];
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={disabled}
+      title={uiText(
+        "Keeps the plates, profiles and settings, translating those {value1} saves differently.",
+        { value1: SLICER_NAMES[saved] },
+      )}
+      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+      onClick={() => onSelect(target)}
+    >
+      <ArrowLeftRight className="size-4" aria-hidden />
+      {uiText("Download for {value1}", { value1: SLICER_NAMES[target] })}
+    </button>
   );
 }

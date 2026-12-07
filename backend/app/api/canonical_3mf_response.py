@@ -1,11 +1,12 @@
 """Serve an Artifact's canonical 3MF package, preparing it on first request."""
 
+from pathlib import Path
+
 from fastapi import HTTPException, Request, Response
 from sqlmodel import Session
 
 from app.api.derived_response import on_demand_response
-from app.db.models import SENTINEL_FILE_HASH, DerivativeKind, File
-from app.modules.derivatives import canonical_3mf as demand
+from app.db.models import SENTINEL_FILE_HASH, DerivativeKind, File, JobKind
 from app.modules.derivatives.kinds import CANONICAL_3MF_TYPES
 from app.modules.media import canonical_3mf
 from app.modules.storage.artifact_delivery import DeliveryPurpose
@@ -27,7 +28,7 @@ def canonical_3mf_response(
         request,
         purpose,
         kind=DerivativeKind.CANONICAL_3MF,
-        demand=demand.request,
-        suffix=".3mf",
+        demand=JobKind.DERIVATIVES_CANONICAL_3MF,
+        filename=lambda _row: f"{Path(file.original_filename).stem}.3mf",
         media_type=canonical_3mf.MEDIA_TYPE,
     )

@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FilesTab } from "@/components/model-detail/files-tab";
+import { aProjectProfile } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
 import type { FileRead, ModelRead } from "@/types";
 
@@ -312,6 +313,101 @@ describe("FilesTab", () => {
     expect(
       view.requestsWithMethod("GET").some((request) => request.url.endsWith("/download")),
     ).toBe(false);
+  });
+
+  it("downloads an OrcaSlicer project converted for Bambu Studio", async () => {
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn<(_blob: Blob) => string>(() => "blob:converted"),
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: vi.fn<() => void>(),
+    });
+    const saved: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+      function (this: HTMLAnchorElement) {
+        saved.push(this.download);
+      },
+    );
+    renderApp(
+      <FilesTab
+        modelId={1}
+        sourceFiles={[{ ...artifact, original_filename: "bracket.3mf", file_type: "3mf" }]}
+        canEdit={false}
+        onModel={vi.fn<(model: ModelRead) => void>()}
+      />,
+      {
+        routes: {
+          "GET /api/v1/tags": json([]),
+          "GET /api/v1/files/7/derivatives": json([]),
+          "GET /api/v1/files/7/project-profile": json({
+            state: "ready",
+            profile: aProjectProfile({ slicer: "orca_slicer" }),
+            failure_reason: null,
+          }),
+          "GET /api/v1/files/7/project-conversion": new Response("PK"),
+        },
+      },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for bracket.3mf" }));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Download for Bambu Studio" }),
+    );
+
+    await waitFor(() => expect(saved).toEqual(["bracket (Bambu Studio).3mf"]));
+  });
+
+  it("offers a Bambu Studio project for OrcaSlicer", async () => {
+    renderApp(
+      <FilesTab
+        modelId={1}
+        sourceFiles={[{ ...artifact, original_filename: "shelf.3mf", file_type: "3mf" }]}
+        canEdit={false}
+        onModel={vi.fn<(model: ModelRead) => void>()}
+      />,
+      {
+        routes: {
+          "GET /api/v1/tags": json([]),
+          "GET /api/v1/files/7/project-profile": json({
+            state: "ready",
+            profile: aProjectProfile({ slicer: "bambu_studio" }),
+            failure_reason: null,
+          }),
+        },
+      },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for shelf.3mf" }));
+
+    expect(await screen.findByRole("menuitem", { name: "Download for OrcaSlicer" })).toBeVisible();
+  });
+
+  it("offers no conversion for a project whose slicer is not known", async () => {
+    renderApp(
+      <FilesTab
+        modelId={1}
+        sourceFiles={[{ ...artifact, original_filename: "prusa.3mf", file_type: "3mf" }]}
+        canEdit={false}
+        onModel={vi.fn<(model: ModelRead) => void>()}
+      />,
+      {
+        routes: {
+          "GET /api/v1/tags": json([]),
+          "GET /api/v1/files/7/project-profile": json({
+            state: "ready",
+            profile: aProjectProfile({ slicer: null }),
+            failure_reason: null,
+          }),
+        },
+      },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for prusa.3mf" }));
+
+    expect(await screen.findByRole("menuitem", { name: "Download compact 3MF" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: /^Download for / })).not.toBeInTheDocument();
   });
 
   it("offers a compact 3MF only for formats the writer reads", async () => {

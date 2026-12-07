@@ -225,6 +225,7 @@ class JobKind(StrEnum):
     DERIVATIVES_GCODE = "derivatives.gcode"
     DERIVATIVES_MESH = "derivatives.mesh"
     DERIVATIVES_PREVIEWS = "derivatives.previews"
+    DERIVATIVES_PROJECT_CONVERSION = "derivatives.project_conversion"
     DERIVATIVES_PLATES = "derivatives.plates"
     DERIVATIVES_PROJECT_PROFILE = "derivatives.project_profile"
     DERIVATIVES_TOOLPATH = "derivatives.toolpath"
@@ -291,6 +292,7 @@ class DerivativeKind(StrEnum):
     TOOLPATH = "toolpath"
     VIEWER_STL = "viewer_stl"
     CANONICAL_3MF = "canonical_3mf"
+    PROJECT_CONVERSION = "project_conversion"
 
 
 class DerivativeState(StrEnum):

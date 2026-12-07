@@ -612,6 +612,132 @@ fn canonical_3mf(
     }
 }
 
+/// Python adapters refuse a module whose project conversion contract differs.
+const PROJECT_CONVERSION_ABI: u32 = 1;
+
+pyo3::create_exception!(
+    printstash_native,
+    ProjectConversionError,
+    pyo3::exceptions::PyException,
+    "A project the slicer converter refused: args are (class, code)."
+);
+
+/// Why [`convert_project`] wrote nothing.
+enum ProjectFailure {
+    /// The project or its budget refused the work: the error class and code.
+    Refused(&'static str, &'static str),
+    /// The caller passed an argument outside the contract.
+    Misuse(String),
+    Io(std::io::Error),
+}
+
+impl From<std::io::Error> for ProjectFailure {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<printstash_3mf::ProjectConversionError> for ProjectFailure {
+    fn from(error: printstash_3mf::ProjectConversionError) -> Self {
+        use printstash_3mf::ProjectConversionError as Error;
+        use zip::result::ZipError;
+        match error {
+            Error::Package(read) => Self::Refused(read.class().code(), read.code()),
+            Error::InvalidProfile => Self::Refused("invalid", "invalid_project_profile"),
+            // The setting's name stays in the crate's message; the adapter
+            // reports the closed reason.
+            Error::UnsupportedSetting(_) => {
+                Self::Refused("unsupported_project", "unsupported_project_setting")
+            }
+            Error::SlicedProject => Self::Refused("unsupported_project", "sliced_project"),
+            Error::SignedProject => Self::Refused("unsupported_project", "signed_project"),
+            Error::Zip(ZipError::Io(io))
+                if io.get_ref().is_some_and(|inner| inner.is::<OutputLimit>()) =>
+            {
+                Self::Refused("budget", "output_limit")
+            }
+            Error::Zip(ZipError::Io(io)) => Self::Io(io),
+            Error::Zip(_) => Self::Refused("invalid", "invalid_archive"),
+        }
+    }
+}
+
+/// Write the unsliced OrcaSlicer or Bambu Studio project `source` for the
+/// other slicer at `destination`, which must not exist yet and never grows
+/// past `max_output_bytes`. `direction` is `"orca_to_bambu"` or
+/// `"bambu_to_orca"`. A refusal raises `ProjectConversionError(class, code)`
+/// and leaves no destination file.
+#[pyfunction]
+#[pyo3(signature = (source, destination, direction, *, max_memory_bytes, max_output_bytes, timeout_ns))]
+fn convert_project(
+    py: Python<'_>,
+    source: std::path::PathBuf,
+    destination: std::path::PathBuf,
+    direction: String,
+    max_memory_bytes: usize,
+    max_output_bytes: u64,
+    timeout_ns: u64,
+) -> PyResult<()> {
+    use std::fs::{File, OpenOptions};
+    use std::io::{BufWriter, Read, Write};
+
+    use printstash_3mf::{Control, Limits, ProjectConversion, Reason, contract};
+
+    let converted = detached(py, move || -> Result<(), ProjectFailure> {
+        let direction = match direction.as_str() {
+            "orca_to_bambu" => ProjectConversion::OrcaToBambu,
+            "bambu_to_orca" => ProjectConversion::BambuToOrca,
+            other => {
+                return Err(ProjectFailure::Misuse(format!(
+                    "unknown direction {other:?}"
+                )));
+            }
+        };
+        let control = Control::new(
+            Limits::default()
+                .with_max_memory(max_memory_bytes)
+                .with_timeout(std::time::Duration::from_nanos(timeout_ns)),
+        );
+        let input = File::open(&source)?;
+        if input.metadata()?.len() > contract::MAX_ARCHIVE_BYTES {
+            let limit = Reason::ArchiveResourceLimit;
+            return Err(ProjectFailure::Refused(limit.class().code(), limit.code()));
+        }
+        let mut bytes = Vec::new();
+        (&input)
+            .take(contract::MAX_ARCHIVE_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        let output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&destination)?;
+        let result = (|| {
+            let mut sink = BufWriter::new(CappedOutput {
+                inner: &output,
+                remaining: max_output_bytes,
+            });
+            printstash_3mf::convert_project(&bytes, &mut sink, direction, &control)?;
+            sink.flush()?;
+            drop(sink);
+            output.sync_all()?;
+            Ok(())
+        })();
+        if result.is_err() {
+            // Best effort: the caller's workspace is discarded with the job.
+            let _ = std::fs::remove_file(&destination);
+        }
+        result
+    })?;
+    match converted {
+        Ok(()) => Ok(()),
+        Err(ProjectFailure::Refused(class, code)) => {
+            Err(ProjectConversionError::new_err((class, code)))
+        }
+        Err(ProjectFailure::Misuse(message)) => Err(PyValueError::new_err(message)),
+        Err(ProjectFailure::Io(error)) => Err(error.into()),
+    }
+}
+
 /// The bounded ASCII STL reader (`ascii::Reader`) over a descriptor it owns.
 #[pyclass(name = "AsciiStlReader")]
 struct AsciiStlReader {
@@ -683,6 +809,12 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add(
         "Canonical3mfError",
         module.py().get_type::<Canonical3mfError>(),
+    )?;
+    module.add("PROJECT_CONVERSION_ABI", PROJECT_CONVERSION_ABI)?;
+    module.add_function(wrap_pyfunction!(convert_project, module)?)?;
+    module.add(
+        "ProjectConversionError",
+        module.py().get_type::<ProjectConversionError>(),
     )?;
     module.add_class::<AsciiStlReader>()?;
     module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;

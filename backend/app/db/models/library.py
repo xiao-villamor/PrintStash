@@ -233,6 +233,11 @@ class File(SQLModel, table=True):
             "ix_files_canonical_3mf_requested_id", "canonical_3mf_requested_at", "id"
         ),
         Index(
+            "ix_files_project_conversion_requested_id",
+            "project_conversion_requested_at",
+            "id",
+        ),
+        Index(
             "uq_files_live_recommended_gcode_text",
             "model_id",
             unique=True,
@@ -302,6 +307,8 @@ class File(SQLModel, table=True):
     viewer_requested_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     # Durable demand for the canonical 3MF download; never derived unasked.
     canonical_3mf_requested_at: Optional[NaiveDatetime] = Field(default=None)
+    # Durable demand for the project converted for the other slicer.
+    project_conversion_requested_at: Optional[NaiveDatetime] = Field(default=None)
 
     uploaded_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
     deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)

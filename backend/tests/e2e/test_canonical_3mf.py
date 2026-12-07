@@ -9,7 +9,7 @@ from tests.e2e._jobs import settle
 from tests.paths import TESTDATA_DIR
 
 
-@pytest.mark.usefixtures("canonical_3mf_writer")
+@pytest.mark.usefixtures("native_3mf")
 class TestCanonical3mf:
     @pytest.mark.asyncio
     async def test_an_uploaded_stl_downloads_as_a_compact_3mf(
