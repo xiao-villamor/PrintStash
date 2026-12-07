@@ -335,6 +335,9 @@ export interface StorageUseAvailability {
 
 export type ExternalLibraryCollectionMode = "mirror" | "single";
 
+/** ignore: archive files are left out; list: each is shown in its folder for download. */
+export type ExternalLibraryArchiveMode = "ignore" | "list";
+
 // auto: watch only on local filesystems; events: always watch; off: never watch.
 export type ExternalLibraryWatchMode = "auto" | "events" | "off";
 export type LibrarySourceKind = "mounted" | "s3" | "webdav" | "sftp" | "gdrive";
@@ -374,6 +377,8 @@ export interface ExternalLibraryScanSummary {
   skipped: number;
   /** Indexed files found at a new path (same bytes) and followed, not re-added. */
   moved?: number;
+  /** Archive files the scan listed; absent from summaries of older scans. */
+  archives?: number;
   errors: string[];
   error: string | null;
   aborted: boolean;
@@ -409,6 +414,7 @@ export interface ExternalLibrary extends EditingBase {
   approved_removal_count: number | null;
   collection_mode: ExternalLibraryCollectionMode;
   target_collection_id: number | null;
+  archive_mode: ExternalLibraryArchiveMode;
   last_scanned_at: string | null;
   // "partial" = scan completed but one or more files failed to index (terminal,
   // like "ok"); the backend uses it so a green status never hides a per-file error.
@@ -431,6 +437,7 @@ export interface ExternalLibraryCreate {
   watch_mode?: ExternalLibraryWatchMode;
   collection_mode?: ExternalLibraryCollectionMode;
   target_collection_id?: number | null;
+  archive_mode?: ExternalLibraryArchiveMode;
 }
 
 export interface ExternalLibraryUpdate {
@@ -443,4 +450,28 @@ export interface ExternalLibraryUpdate {
   watch_mode?: ExternalLibraryWatchMode;
   collection_mode?: ExternalLibraryCollectionMode;
   target_collection_id?: number | null;
+  archive_mode?: ExternalLibraryArchiveMode;
+}
+
+/** The format an archive file's name says it is. */
+export type SourceArchiveFormat = "zip" | "tar" | "7z" | "rar";
+
+/** An archive file a Library source holds, listed in its folder for download. */
+export interface SourceArchive {
+  id: number;
+  name: string;
+  format: SourceArchiveFormat;
+  size_bytes: number;
+  /** When the source last changed it; null when the source does not say. */
+  modified_at: string | null;
+  /** The folder's collection; null at the library root. */
+  collection_id: number | null;
+  library_id: number;
+  library_name: string;
+}
+
+export interface SourceArchivePage {
+  items: SourceArchive[];
+  /** Archives in the folder, across every page. */
+  total: number;
 }
