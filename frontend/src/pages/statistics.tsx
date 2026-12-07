@@ -23,6 +23,7 @@ import { BarChart3, Settings2 } from "lucide-react";
 
 import { PrintInsights } from "@/components/print-insights";
 import { StatisticsSeries } from "@/components/statistics-series";
+import { StatisticsOverview } from "@/components/statistics/statistics-overview";
 import { useSearchParams, useRouter, usePathname } from "@/lib/navigation";
 import { PrinterPrintHistory } from "@/components/printer-print-history";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -856,9 +857,12 @@ export default function StatisticsPage() {
   const [legacySection, setLegacySection] = useState<"overview" | "rankings" | "printer-history">(
     "overview",
   );
+  // Panel customization belongs to the legacy overview, shown without analytics.
+  const [overviewFallback, setOverviewFallback] = useState(false);
   const urlTab = params.get("tab");
   const section = urlTab === "series" || (urlTab === "insights" && user) ? urlTab : legacySection;
-  const showReports = section === "overview" || section === "rankings";
+  // The overview reads the analytics catalog and reports its own loading and errors.
+  const showReports = section === "rankings" || (section === "overview" && overviewFallback);
   function setSection(next: typeof section) {
     const target = new URLSearchParams(params);
     if (next === "series" || next === "insights") target.set("tab", next);
@@ -899,7 +903,7 @@ export default function StatisticsPage() {
         actions={
           <div className="flex flex-wrap items-center gap-3">
             {section !== "insights" && <PeriodSelector period={period} onChange={setPeriod} />}
-            {section !== "printer-history" && section !== "insights" && (
+            {(section === "rankings" || (section === "overview" && overviewFallback)) && (
               <DropdownMenu
                 portal
                 open={customizeOpen}
@@ -986,15 +990,34 @@ export default function StatisticsPage() {
           />
         </Card>
       )}
-      {section !== "series" && section !== "insights" && data && !denied && (
-        <div hidden={section === "printer-history"}>
-          <StatsContent
-            stats={data}
+      {/* Kept mounted while Rankings shows, so the overview keeps its chart choices. */}
+      {(section === "overview" || section === "rankings") && (
+        <div hidden={section !== "overview"}>
+          <StatisticsOverview
+            period={period}
             currency={currency}
-            visibleWidgets={visibleWidgets}
-            section={section === "printer-history" ? "overview" : section}
+            onFallbackChange={setOverviewFallback}
+            fallback={
+              data &&
+              !denied && (
+                <StatsContent
+                  stats={data}
+                  currency={currency}
+                  visibleWidgets={visibleWidgets}
+                  section="overview"
+                />
+              )
+            }
           />
         </div>
+      )}
+      {section === "rankings" && data && !denied && (
+        <StatsContent
+          stats={data}
+          currency={currency}
+          visibleWidgets={visibleWidgets}
+          section="rankings"
+        />
       )}
     </PageContainer>
   );

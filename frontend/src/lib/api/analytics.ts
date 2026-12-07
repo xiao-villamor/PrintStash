@@ -145,6 +145,8 @@ export function getTelemetrySeries(
 
 export type BusinessMetric =
   | "print_outcomes"
+  | "monthly_printer_totals"
+  | "print_hours"
   | "success_rate"
   | "print_cost"
   | "print_filament_kg"
@@ -166,7 +168,13 @@ export interface BusinessSeriesFilter {
   slicer?: string;
 }
 export interface BusinessMetricRow {
-  keys: { bucket: string; sensor?: "nozzle" | "bed"; material_type?: string };
+  keys: {
+    bucket: string;
+    sensor?: "nozzle" | "bed";
+    material_type?: string;
+    printer_id?: number | null;
+    printer_name?: string | null;
+  };
   n: number;
   values: Record<
     string,
@@ -197,6 +205,32 @@ export function getBusinessSeries(
   if (filters.slicer) params.set("slicer_name", filters.slicer);
   return getJson<BusinessSeries | TelemetryUnavailable>(
     `/api/v1/analytics/metrics/${metric}/series?${params}`,
+    { signal },
+  );
+}
+
+export type ReportMetric = "failures_by_category";
+export interface MetricReportRow {
+  keys: Record<string, string | number | null>;
+  n: number;
+  values: BusinessMetricRow["values"];
+}
+interface MetricReport {
+  rows: MetricReportRow[];
+}
+
+/** One catalog metric over a period, grouped by its keys rather than by date. */
+export function getMetricReport(
+  metric: ReportMetric,
+  filters: { from?: string; to?: string; printer?: string },
+  signal: AbortSignal,
+) {
+  const params = new URLSearchParams();
+  if (filters.from) params.set("from", filters.from);
+  if (filters.to) params.set("to", filters.to);
+  if (filters.printer) params.set("printer_id", filters.printer);
+  return getJson<MetricReport | TelemetryUnavailable>(
+    `/api/v1/analytics/metrics/${metric}?${params}`,
     { signal },
   );
 }

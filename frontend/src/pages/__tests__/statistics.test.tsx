@@ -76,6 +76,8 @@ function renderStatistics(options: RenderAppOptions & { stats?: PrintStatisticsR
     seed: [[queryKeys.vaultConfig, aVaultConfig()], ...seed],
     routes: {
       "GET /api/v1/models/stats/prints": json(stats),
+      // Without the analytics projection the overview keeps its legacy panels.
+      "GET /api/v1/analytics/metrics/": json({ status: "unavailable", reason: "disabled" }),
       "GET /api/v1/config": json(aVaultConfig()),
       ...routes,
     },
@@ -98,7 +100,8 @@ describe("StatisticsPage", () => {
     await screen.findByText("Most printed models");
     await user.click(screen.getByRole("button", { name: "Line" }));
     await user.click(screen.getByRole("tab", { name: "Rankings" }));
-    expect(screen.getByText("Most printed models")).toBeVisible();
+    // The hidden overview stays mounted, so only one accessible heading remains.
+    expect(screen.getByRole("heading", { name: "Most printed models" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Line" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Overview" }));
     expect(screen.getByRole("button", { name: "Line" })).toHaveAttribute("aria-pressed", "true");
@@ -436,8 +439,7 @@ describe("StatisticsPage", () => {
     it("remembers a widget the user hid", async () => {
       const user = userEvent.setup();
       renderStatistics();
-      await screen.findByText("Statistics");
-      await user.click(screen.getByRole("button", { name: /Customize/ }));
+      await user.click(await screen.findByRole("button", { name: /Customize/ }));
 
       const dialog = await screen.findByRole("dialog");
       await user.click(within(dialog).getAllByRole("checkbox")[0]);
@@ -452,8 +454,7 @@ describe("StatisticsPage", () => {
         JSON.stringify(["printers", "filaments", "collections"]),
       );
       renderStatistics();
-      await screen.findByText("Statistics");
-      await user.click(screen.getByRole("button", { name: /Customize/ }));
+      await user.click(await screen.findByRole("button", { name: /Customize/ }));
 
       const dialog = await screen.findByRole("dialog");
       await user.click(within(dialog).getAllByRole("checkbox")[0]);
@@ -530,6 +531,7 @@ describe("Statistics authoritative currency", () => {
     const app = renderApp(<StatisticsPage />, {
       routes: {
         "GET /api/v1/models/stats/prints": json(statistics()),
+        "GET /api/v1/analytics/metrics/": json({ status: "unavailable", reason: "disabled" }),
         "GET /api/v1/config": json({ detail: "unavailable" }, 503),
       },
     });
