@@ -4713,6 +4713,79 @@
         "title": "CatalogInsight",
         "type": "object"
       },
+      "CatalogPanel": {
+        "additionalProperties": false,
+        "description": "Any other catalog metric, read with the filters that metric supports.",
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "catalog",
+            "title": "Kind",
+            "type": "string"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/MetricKind"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "width": {
+            "default": 1,
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "metric"
+        ],
+        "title": "CatalogPanel",
+        "type": "object"
+      },
       "ChannelCreate": {
         "additionalProperties": false,
         "properties": {
@@ -6187,6 +6260,7 @@
               "discriminator": {
                 "mapping": {
                   "by_printer": "#/components/schemas/PrinterPanel",
+                  "catalog": "#/components/schemas/CatalogPanel",
                   "failure_causes": "#/components/schemas/FailureCausesPanel",
                   "figure": "#/components/schemas/FigurePanel",
                   "materials": "#/components/schemas/MaterialsPanel",
@@ -6209,6 +6283,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/MaterialsPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/CatalogPanel"
                 }
               ]
             },
@@ -6256,6 +6333,7 @@
               "discriminator": {
                 "mapping": {
                   "by_printer": "#/components/schemas/PrinterPanel",
+                  "catalog": "#/components/schemas/CatalogPanel",
                   "failure_causes": "#/components/schemas/FailureCausesPanel",
                   "figure": "#/components/schemas/FigurePanel",
                   "materials": "#/components/schemas/MaterialsPanel",
@@ -6278,6 +6356,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/MaterialsPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/CatalogPanel"
                 }
               ]
             },
@@ -6323,6 +6404,7 @@
                   "discriminator": {
                     "mapping": {
                       "by_printer": "#/components/schemas/PrinterPanel",
+                      "catalog": "#/components/schemas/CatalogPanel",
                       "failure_causes": "#/components/schemas/FailureCausesPanel",
                       "figure": "#/components/schemas/FigurePanel",
                       "materials": "#/components/schemas/MaterialsPanel",
@@ -6345,6 +6427,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/MaterialsPanel"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CatalogPanel"
                     }
                   ]
                 },
@@ -7605,6 +7690,18 @@
       "FailureCausesPanel": {
         "additionalProperties": false,
         "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
           "id": {
             "pattern": "^[A-Za-z0-9_-]{1,40}$",
             "title": "Id",
@@ -7614,6 +7711,19 @@
             "const": "failure_causes",
             "title": "Kind",
             "type": "string"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
           },
           "printer_id": {
             "anyOf": [
@@ -7666,6 +7776,18 @@
         "additionalProperties": false,
         "description": "One measure over the whole period, against the period before.",
         "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
           "id": {
             "pattern": "^[A-Za-z0-9_-]{1,40}$",
             "title": "Id",
@@ -7675,6 +7797,19 @@
             "const": "figure",
             "title": "Kind",
             "type": "string"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
           },
           "measure": {
             "$ref": "#/components/schemas/DashboardMeasure"
@@ -12911,6 +13046,18 @@
       "MaterialsPanel": {
         "additionalProperties": false,
         "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
           "id": {
             "pattern": "^[A-Za-z0-9_-]{1,40}$",
             "title": "Id",
@@ -12920,6 +13067,19 @@
             "const": "materials",
             "title": "Kind",
             "type": "string"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
           },
           "printer_id": {
             "anyOf": [
@@ -13477,6 +13637,33 @@
         "title": "MetricKind",
         "type": "string"
       },
+      "MetricLabels": {
+        "properties": {
+          "collections": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Collections",
+            "type": "object"
+          },
+          "models": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "object"
+          },
+          "printers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Printers",
+            "type": "object"
+          }
+        },
+        "title": "MetricLabels",
+        "type": "object"
+      },
       "MetricProjectionObservation": {
         "properties": {
           "generation": {
@@ -13496,7 +13683,7 @@
         "type": "object"
       },
       "MetricReportRead": {
-        "description": "One catalog metric over a period, grouped by its keys.",
+        "description": "One catalog metric over a period, grouped by its keys, with their names.",
         "properties": {
           "as_of": {
             "anyOf": [
@@ -13521,6 +13708,9 @@
               }
             ],
             "title": "From"
+          },
+          "labels": {
+            "$ref": "#/components/schemas/MetricLabels"
           },
           "metric": {
             "$ref": "#/components/schemas/MetricKind"
@@ -13554,7 +13744,8 @@
           "to",
           "as_of",
           "projection",
-          "rows"
+          "rows",
+          "labels"
         ],
         "title": "MetricReportRead",
         "type": "object"
@@ -21527,6 +21718,18 @@
         "additionalProperties": false,
         "description": "One measure for each printer, side by side.",
         "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
           "id": {
             "pattern": "^[A-Za-z0-9_-]{1,40}$",
             "title": "Id",
@@ -21536,6 +21739,19 @@
             "const": "by_printer",
             "title": "Kind",
             "type": "string"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
           },
           "measure": {
             "$ref": "#/components/schemas/PrinterMeasure"
@@ -28088,6 +28304,18 @@
           "chart": {
             "$ref": "#/components/schemas/TrendChart"
           },
+          "collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
           "id": {
             "pattern": "^[A-Za-z0-9_-]{1,40}$",
             "title": "Id",
@@ -28097,6 +28325,19 @@
             "const": "trend",
             "title": "Kind",
             "type": "string"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
           },
           "measure": {
             "$ref": "#/components/schemas/DashboardMeasure"

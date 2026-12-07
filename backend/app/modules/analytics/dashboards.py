@@ -18,7 +18,12 @@ from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import StatisticsDashboard
-from app.modules.analytics.metric_catalog import CalendarGrain
+from app.modules.analytics.metric_catalog import (
+    METRICS,
+    CalendarGrain,
+    MetricFilter,
+    MetricKind,
+)
 
 MAX_PANELS = 24
 
@@ -51,6 +56,24 @@ class TrendChart(StrEnum):
 
 PanelId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,40}$")]
 PrinterScope = Annotated[int | None, Field(default=None, gt=0)]
+CollectionScope = Annotated[int | None, Field(default=None, gt=0)]
+MaterialScope = Annotated[str | None, Field(default=None, min_length=1, max_length=64)]
+
+# Metrics the dedicated panel kinds already draw; every other catalog metric is
+# a catalog panel.
+_DEDICATED = frozenset(
+    (
+        MetricKind.PRINT_OUTCOMES,
+        MetricKind.SUCCESS_RATE,
+        MetricKind.PRINT_HOURS,
+        MetricKind.PRINT_FILAMENT_KG,
+        MetricKind.PRINT_COST,
+        MetricKind.FAILURES_BY_CATEGORY,
+        MetricKind.MATERIAL_CONSUMPTION,
+        MetricKind.MONTHLY_PRINTER_TOTALS,
+    )
+)
+CATALOG_PANEL_METRICS = frozenset(MetricKind) - _DEDICATED
 
 
 class _Panel(BaseModel):
@@ -59,6 +82,9 @@ class _Panel(BaseModel):
     id: PanelId
     # Columns of the three-column dashboard grid.
     width: Literal[1, 2, 3] = 1
+    # Every print panel can be narrowed to one collection or material.
+    collection_id: CollectionScope
+    material_type: MaterialScope
 
 
 class TrendPanel(_Panel):
@@ -96,8 +122,35 @@ class MaterialsPanel(_Panel):
     printer_id: PrinterScope
 
 
+class CatalogPanel(_Panel):
+    """Any other catalog metric, read with the filters that metric supports."""
+
+    kind: Literal["catalog"]
+    metric: MetricKind
+    printer_id: PrinterScope
+
+    @model_validator(mode="after")
+    def _readable(self) -> CatalogPanel:
+        if self.metric not in CATALOG_PANEL_METRICS:
+            raise ValueError(f"{self.metric} has its own panel kind")
+        supported = METRICS[self.metric].filters
+        for value, name in (
+            (self.printer_id, MetricFilter.PRINTER),
+            (self.collection_id, MetricFilter.COLLECTION),
+            (self.material_type, MetricFilter.MATERIAL),
+        ):
+            if value is not None and name not in supported:
+                raise ValueError(f"{self.metric} cannot be narrowed by {name}")
+        return self
+
+
 DashboardPanel = Annotated[
-    TrendPanel | FigurePanel | PrinterPanel | FailureCausesPanel | MaterialsPanel,
+    TrendPanel
+    | FigurePanel
+    | PrinterPanel
+    | FailureCausesPanel
+    | MaterialsPanel
+    | CatalogPanel,
     Field(discriminator="kind"),
 ]
 _PANELS = TypeAdapter(list[DashboardPanel])

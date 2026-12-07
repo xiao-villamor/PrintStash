@@ -49,9 +49,10 @@ class TestCreateDashboard:
         response = _create(client, user_headers(), panels=[TREND, CAUSES])
 
         assert response.status_code == 201, response.text
+        unscoped = {"collection_id": None, "material_type": None}
         assert response.json()["panels"] == [
-            {**TREND, "printer_id": None},
-            {**CAUSES, "width": 1},
+            {**TREND, **unscoped, "printer_id": None},
+            {**CAUSES, **unscoped, "width": 1},
         ]
 
     def test_trims_the_name(
@@ -121,6 +122,57 @@ class TestCreateDashboard:
         ],
     )
     def test_rejects_a_panel_it_cannot_draw(
+        self, client: TestClient, user_headers: UserHeaders, panel: dict[str, Any]
+    ) -> None:
+        response = _create(client, user_headers(), panels=[panel])
+
+        assert response.status_code == 422, response.text
+
+    def test_keeps_a_catalog_panel_narrowed_to_what_its_metric_supports(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        panel = {
+            "id": "cost",
+            "kind": "catalog",
+            "metric": "effective_cost_per_kg",
+            "collection_id": 2,
+            "material_type": "PETG",
+        }
+
+        response = _create(client, user_headers(), panels=[panel])
+
+        assert response.status_code == 201, response.text
+        assert response.json()["panels"][0] == {
+            **panel,
+            "printer_id": None,
+            "width": 1,
+        }
+
+    @pytest.mark.parametrize(
+        "panel",
+        [
+            pytest.param(
+                {"id": "x", "kind": "catalog", "metric": "print_outcomes"},
+                id="metric with its own panel kind",
+            ),
+            pytest.param(
+                {
+                    "id": "x",
+                    "kind": "catalog",
+                    "metric": "library_growth",
+                    "printer_id": 1,
+                },
+                id="filter the metric lacks",
+            ),
+            pytest.param(
+                {"id": "x", "kind": "catalog", "metric": "not_a_metric"},
+                id="unknown metric",
+            ),
+            pytest.param({**CAUSES, "material_type": ""}, id="blank material"),
+            pytest.param({**CAUSES, "collection_id": 0}, id="collection zero"),
+        ],
+    )
+    def test_rejects_a_scope_the_panel_cannot_read(
         self, client: TestClient, user_headers: UserHeaders, panel: dict[str, Any]
     ) -> None:
         response = _create(client, user_headers(), panels=[panel])
