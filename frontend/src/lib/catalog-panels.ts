@@ -79,6 +79,12 @@ export const CATALOG_SPECS = {
     PRINT,
     { upIs: "bad" },
   ),
+  failures_by_setting: spec(
+    "quality",
+    ["dashboards.metric.failuresBySetting", "dashboards.metricNote.failuresBySetting"],
+    "list",
+    PRINT,
+  ),
   reprint_rate: spec(
     "quality",
     ["dashboards.metric.reprintRate", "dashboards.metricNote.reprintRate"],
@@ -197,6 +203,7 @@ export const CATALOG_METRICS: readonly CatalogMetric[] = [
   "library_growth",
   "reprint_rate",
   "failed_waste",
+  "failures_by_setting",
   "cost_per_completed_print",
   "effective_cost_per_kg",
   "spool_consumption",
@@ -310,6 +317,63 @@ function materialLabel(row: MetricReportRow) {
   return row.keys.material_brand ? `${type} · ${String(row.keys.material_brand)}` : type;
 }
 
+function settingName(setting: string): MessageKey | null {
+  switch (setting) {
+    case "material":
+      return "dashboards.setting.material";
+    case "brand":
+      return "dashboards.setting.brand";
+    case "filament_profile":
+      return "dashboards.setting.filamentProfile";
+    case "slicer":
+      return "dashboards.setting.slicer";
+    case "nozzle_diameter_mm":
+      return "dashboards.setting.nozzleDiameter";
+    case "layer_height_mm":
+      return "dashboards.setting.layerHeight";
+    case "infill_percent":
+      return "dashboards.setting.infill";
+    case "wall_loops":
+      return "dashboards.setting.wallLoops";
+    case "supports":
+      return "dashboards.setting.supports";
+    case "nozzle_temperature_c":
+      return "dashboards.setting.nozzleTemperature";
+    case "bed_temperature_c":
+      return "dashboards.setting.bedTemperature";
+    default:
+      return null;
+  }
+}
+
+function settingValue(setting: string, value: string) {
+  const number = Number(value);
+  switch (setting) {
+    case "nozzle_diameter_mm":
+    case "layer_height_mm":
+      return `${formatNumber(number, { maximumFractionDigits: 2 })} mm`;
+    case "infill_percent":
+      return `${formatNumber(number, { maximumFractionDigits: 0 })}%`;
+    case "nozzle_temperature_c":
+    case "bed_temperature_c":
+      return celsius(number);
+    case "filament_profile":
+      return `#${value}`;
+    case "supports":
+      return uiText(value === "true" ? "dashboards.setting.on" : "dashboards.setting.off");
+    default:
+      return value;
+  }
+}
+
+/** "Voron · Layer height 0.28 mm": the printer, then the setting and its value. */
+function settingLabel(row: MetricReportRow, ctx: ReadContext) {
+  const setting = String(row.keys.setting ?? "");
+  const name = settingName(setting);
+  const value = settingValue(setting, String(row.keys.value ?? ""));
+  return `${printer(row, ctx)} · ${name ? uiText(name) : setting} ${value}`;
+}
+
 /* --------------------------------------------------------------- figures -- */
 
 export interface CatalogFigure {
@@ -417,6 +481,18 @@ export function catalogList(
         });
         return { key, label: printer(row, ctx), value: prints, shown, href: toPrinter };
       }
+      case "failures_by_setting": {
+        const rate = row.values.failure_rate;
+        if (!rate || !("numerator" in rate) || !rate.denominator) return null;
+        const value = rate.numerator / rate.denominator;
+        const shown = uiText("dashboards.failureShown", {
+          rate: percent(value),
+          failed: count(rate.numerator),
+          count: rate.denominator,
+          prints: count(rate.denominator),
+        });
+        return { key, label: settingLabel(row, ctx), value, shown, href: toPrinter };
+      }
       case "printer_utilization": {
         const value = pooled([row], "utilization");
         if (value === null) return null;
@@ -516,7 +592,7 @@ export function catalogList(
 
 /** The bar's full length: rates fill against one, everything else against the largest row. */
 export function listScale(metric: CatalogMetric): number | undefined {
-  return metric === "printer_utilization" ? 1 : undefined;
+  return metric === "printer_utilization" || metric === "failures_by_setting" ? 1 : undefined;
 }
 
 /** Models the library holds but the period never printed. */

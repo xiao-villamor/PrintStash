@@ -14,6 +14,7 @@ from uuid import uuid4
 import httpx
 import pytest
 import pytest_asyncio
+from pydantic import SecretStr
 
 from app.bootstrap.mcp import MCPSettings, build_remote_mcp
 from app.core.config import _overlay
@@ -21,6 +22,7 @@ from app.core.url_safety import PinnedTarget
 from app.db.models import (
     CollectionRole,
     DerivativeKind,
+    FailureCategory,
     FileRevisionStatus,
     FileType,
     Job,
@@ -29,6 +31,7 @@ from app.db.models import (
     PrinterProvider,
     PrinterRole,
     PrinterStatus,
+    PrintFailure,
     PrintJob,
     PrintJobState,
     StorageConnectionPurpose,
@@ -37,6 +40,7 @@ from app.main import app
 from app.modules.identity import mcp_oauth
 from app.modules.identity.auth import create_access_token, get_user_by_username
 from app.modules.identity.mcp_oauth import PrintStashOAuth
+from app.modules.work import nudge
 from tests.factories import (
     build_collection,
     build_derivative,
@@ -93,6 +97,10 @@ def remote(api, e2e_db, monkeypatch):
             user, capabilities, PrintStashOAuth("https://other.example.test/mcp")
         ),
         "unlinked": issue(other, ["printstash:read"]),
+        "fleet-reader": issue(user, ["printstash:read", "printstash:printers:read"]),
+        "fleet-admin": issue(
+            user, ["printstash:read", "printstash:printers:read", "printstash:admin"]
+        ),
         "printer-reader": issue(
             printer_user, ["printstash:read", "printstash:printers:read"]
         ),
@@ -468,6 +476,12 @@ class TestRemoteMcp:
             "get_print_options",
             "get_artifact_cost",
             "get_print_statistics",
+            "get_statistic",
+            "get_statistic_series",
+            "list_insights",
+            "get_failure_breakdown",
+            "get_printer_print_history",
+            "list_printer_print_jobs",
         }
 
     async def test_discovery_includes_workflow_instructions(self, remote):
@@ -483,6 +497,7 @@ class TestRemoteMcp:
         assert "apply_batch_change" in instructions
         assert "check_printstash_update" in instructions
         assert "get_print_options" in instructions
+        assert "get_failure_breakdown" in instructions
 
     async def test_legacy_initialize_includes_workflow_guide(self, remote):
         async with remote() as client:
@@ -1666,3 +1681,224 @@ class TestRemotePrintOptions:
         else:
             assert ranked["options"] == []
             assert ranked["excluded"] == {"plate_selection_required": 1}
+
+
+@pytest.fixture
+def print_outcomes(e2e_db, monkeypatch, tmp_path, work_engine):
+    """One printer whose 0.28 mm prints fail and whose 0.2 mm prints succeed."""
+    monkeypatch.setitem(_overlay, "data_root", tmp_path)
+    monkeypatch.setitem(
+        _overlay, "analytics_url", SecretStr("duckdb:///analytics/prints.duckdb")
+    )
+    printer = build_printer(e2e_db, "Voron")
+    collection = build_collection(e2e_db, "Brackets")
+    model = build_model(e2e_db, "Bracket", collection=collection)
+    fine, coarse = (
+        build_file(
+            e2e_db,
+            model,
+            file_type=FileType.GCODE,
+            metadata={"material_type": "PETG", "layer_height_mm": layer},
+        )
+        for layer in (0.2, 0.28)
+    )
+    for state in (PrintJobState.COMPLETED, PrintJobState.COMPLETED):
+        build_print_job(e2e_db, fine, printer=printer, state=state)
+    for cause in (
+        FailureCategory.ADHESION,
+        FailureCategory.ADHESION,
+        FailureCategory.CLOG,
+    ):
+        job = build_print_job(
+            e2e_db, coarse, printer=printer, state=PrintJobState.FAILED
+        )
+        e2e_db.add(PrintFailure(job_id=job.id, category=cause))
+    e2e_db.commit()
+
+    def project():
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+
+    return SimpleNamespace(printer=printer, coarse=coarse, project=project)
+
+
+@pytest.mark.asyncio
+class TestRemoteStatisticsTools:
+    async def test_breakdown_ranks_setting_values_by_failure_rate(
+        self, remote, print_outcomes
+    ):
+        print_outcomes.project()
+
+        result = await printer_tool(
+            remote,
+            "get_failure_breakdown",
+            bearer="fleet-reader",
+            printer_id=print_outcomes.printer.id,
+            min_prints=2,
+        )
+
+        breakdown = result["structuredContent"]
+        assert (breakdown["printer_name"], breakdown["prints"]) == ("Voron", 5)
+        assert breakdown["failure_rate"] == 0.6
+        assert [
+            (row["setting"], row["value"], row["failure_rate"])
+            for row in breakdown["settings"]
+        ] == [
+            ("layer_height_mm", "0.28", 1.0),
+            ("material", "PETG", 0.6),
+            ("layer_height_mm", "0.2", 0.0),
+        ]
+        assert breakdown["causes"] == [
+            {"cause": "adhesion", "failed": 2},
+            {"cause": "clog", "failed": 1},
+        ]
+
+    async def test_breakdown_leaves_out_small_samples(self, remote, print_outcomes):
+        print_outcomes.project()
+
+        result = await printer_tool(
+            remote,
+            "get_failure_breakdown",
+            bearer="fleet-reader",
+            printer_id=print_outcomes.printer.id,
+            min_prints=3,
+        )
+
+        assert [
+            (row["setting"], row["value"])
+            for row in result["structuredContent"]["settings"]
+        ] == [("layer_height_mm", "0.28"), ("material", "PETG")]
+
+    async def test_breakdown_counts_only_visible_prints(self, remote, print_outcomes):
+        """The printer reader holds no role on the Brackets collection."""
+        print_outcomes.project()
+
+        result = await printer_tool(
+            remote,
+            "get_failure_breakdown",
+            bearer="printer-reader",
+            printer_id=print_outcomes.printer.id,
+        )
+
+        breakdown = result["structuredContent"]
+        assert (breakdown["prints"], breakdown["settings"]) == (0, [])
+
+    async def test_reads_a_catalog_metric_with_names(self, remote, print_outcomes):
+        print_outcomes.project()
+
+        result = await printer_tool(
+            remote,
+            "get_statistic",
+            bearer="fleet-reader",
+            metric_name="failures_by_printer",
+        )
+
+        report = result["structuredContent"]
+        assert sorted(
+            (row["keys"]["failure_category"], row["values"]["failed"]["value"])
+            for row in report["rows"]
+        ) == [("adhesion", 2), ("clog", 1)]
+        assert report["labels"]["printers"] == {
+            str(print_outcomes.printer.id): "Voron"
+        }
+
+    async def test_reads_a_metric_as_a_calendar_series(self, remote, print_outcomes):
+        print_outcomes.project()
+
+        result = await printer_tool(
+            remote,
+            "get_statistic_series",
+            bearer="fleet-reader",
+            metric_name="print_outcomes",
+            step="month",
+        )
+
+        rows = result["structuredContent"]["rows"]
+        assert sum(row["values"]["failed"]["value"] for row in rows) == 3
+
+    async def test_lists_insights_for_a_printer(self, remote, print_outcomes):
+        print_outcomes.project()
+
+        result = await printer_tool(
+            remote,
+            "list_insights",
+            bearer="fleet-reader",
+            printer_id=print_outcomes.printer.id,
+        )
+
+        assert result["structuredContent"] == {"insights": []}
+
+    @pytest.mark.parametrize(
+        "tool", ["get_statistic", "get_failure_breakdown", "list_insights"]
+    )
+    async def test_statistics_require_the_printer_read_grant(
+        self, remote, print_outcomes, tool
+    ):
+        arguments = {
+            "get_statistic": {"metric_name": "success_rate"},
+            "get_failure_breakdown": {"printer_id": print_outcomes.printer.id},
+            "list_insights": {},
+        }[tool]
+
+        result = await printer_tool(remote, tool, bearer="valid", **arguments)
+
+        assert result["isError"]
+        assert "403" in result["content"][0]["text"]
+
+    async def test_reports_statistics_before_the_first_projection(
+        self, remote, print_outcomes
+    ):
+        result = await printer_tool(
+            remote,
+            "get_statistic",
+            bearer="fleet-reader",
+            metric_name="success_rate",
+        )
+
+        assert result["isError"]
+        assert "not available yet" in result["content"][0]["text"]
+
+    async def test_lists_a_printers_failed_prints_with_causes(
+        self, remote, print_outcomes
+    ):
+        result = await printer_tool(
+            remote,
+            "list_printer_print_jobs",
+            bearer="fleet-admin",
+            printer_id=print_outcomes.printer.id,
+            state="failed",
+        )
+
+        jobs = result["structuredContent"]["items"]
+        assert sorted(job["failure_category"] for job in jobs) == [
+            "adhesion",
+            "adhesion",
+            "clog",
+        ]
+
+    async def test_reads_a_printers_history_by_revision(self, remote, print_outcomes):
+        result = await printer_tool(
+            remote,
+            "get_printer_print_history",
+            bearer="fleet-admin",
+            printer_id=print_outcomes.printer.id,
+        )
+
+        history = result["structuredContent"]
+        assert (history["totals"]["completed"], history["totals"]["failed"]) == (2, 3)
+
+    @pytest.mark.parametrize(
+        "tool", ["get_printer_print_history", "list_printer_print_jobs"]
+    )
+    async def test_print_history_requires_the_admin_grant(
+        self, remote, print_outcomes, tool
+    ):
+        result = await printer_tool(
+            remote,
+            tool,
+            bearer="fleet-reader",
+            printer_id=print_outcomes.printer.id,
+        )
+
+        assert result["isError"]
+        assert "403" in result["content"][0]["text"]

@@ -17,6 +17,7 @@ class MetricKind(StrEnum):
     SUCCESS_RATE = "success_rate"
     FAILURES_BY_CATEGORY = "failures_by_category"
     FAILURES_BY_PRINTER = "failures_by_printer"
+    FAILURES_BY_SETTING = "failures_by_setting"
     PRINT_HOURS = "print_hours"
     PRINT_FILAMENT_KG = "print_filament_kg"
     PRINT_COST = "print_cost"
@@ -58,6 +59,23 @@ class MetricSource(StrEnum):
     PRINTER_STATE_INTERVAL = "printer_state_interval"
     THERMAL_SAMPLES = "thermal_samples"
     THERMAL_SUMMARY = "thermal_summary"
+    PRINT_SETTING = "print_setting"
+
+
+class PrintSetting(StrEnum):
+    """A slicer or material setting a print records, compared by failure rate."""
+
+    MATERIAL = "material"
+    BRAND = "brand"
+    FILAMENT_PROFILE = "filament_profile"
+    SLICER = "slicer"
+    NOZZLE_DIAMETER = "nozzle_diameter_mm"
+    LAYER_HEIGHT = "layer_height_mm"
+    INFILL = "infill_percent"
+    WALL_LOOPS = "wall_loops"
+    SUPPORTS = "supports"
+    NOZZLE_TEMPERATURE = "nozzle_temperature_c"
+    BED_TEMPERATURE = "bed_temperature_c"
 
 
 class MetricFilter(StrEnum):
@@ -181,6 +199,12 @@ METRICS: Mapping[MetricKind, MetricDefinition] = MappingProxyType(
         # The same failures split by printer, so a cause can say where it comes from.
         MetricKind.FAILURES_BY_PRINTER: _metric(
             "failed", keys=("printer_id", "failure_category")
+        ),
+        # Each printer's failure rate for every value of every recorded setting.
+        MetricKind.FAILURES_BY_SETTING: _metric(
+            rate="failure_rate",
+            source=MetricSource.PRINT_SETTING,
+            keys=("printer_id", "setting", "value"),
         ),
         MetricKind.SUCCESS_RATE: _metric(rate="success_rate"),
         MetricKind.PRINT_HOURS: _metric("print_hours"),

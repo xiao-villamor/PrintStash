@@ -116,15 +116,20 @@ clearance in the CAD file or design notes.
 | “Find the cheapest tested G-code for my router bracket on the Voron. Include machine time.” | Compare known-good revisions against the selected printer’s supported formats, recorded nozzle size, and loaded material. |
 | “What does one bracket cost to produce?” | Read a saved per-piece estimate for its G-code or STL Artifact. |
 | “Show print time, filament use, costs, and failed prints for the last 30 days.” | Read the vault-wide print statistics available to administrators. |
+| “Which settings fail most on the Voron?” | Compare the printer’s failure rate for each recorded material, brand, filament profile, slicer, nozzle, layer height, infill, wall count, support and temperature value, with its failure causes and significant insights. |
+| “How has my success rate changed each week this year?” | Read any Statistics catalog metric, as a total or a day, week or month series, narrowed by printer, collection, material or Model. |
+| “Which prints failed on the Ender last week, and why?” | List a printer’s finished prints by outcome or G-code revision with each recorded failure cause. Requires the administrator grant. |
 | “Queue that revision on the Voron, then move it to the front of the queue.” | Queue, reorder, reassign, remove, or retry a print Job. The queue may start it automatically. |
 | “Pause the print currently running on the Voron.” | Pause, resume, or cancel the specific active Job when the printer supports the action. |
 
 Printer tools use separate OAuth grants. Approve `printstash:printers:read` for
-status, history, and cost comparisons, `printstash:printers:queue` for queue
+status, history, statistics, insights, and cost comparisons, `printstash:printers:queue` for queue
 changes, and `printstash:printers:control` for pause, resume, and cancel.
 The signed-in user also needs the relevant printer role and collection access.
 If you connected before these grants were available, authorize again with the
-ones you need. Vault-wide print statistics require the administrator grant.
+ones you need. Vault-wide print statistics and a printer's individual prints
+require the administrator grant. Statistics only count prints from collections
+and printers you can see; an administrator sees the whole fleet.
 
 In Codex, request the printer grants you need when signing in.
 

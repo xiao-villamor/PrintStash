@@ -407,7 +407,7 @@ describe("PANEL_TEMPLATES", () => {
     );
 
     expect(new Set(catalog).size).toBe(catalog.length);
-    expect(catalog).toHaveLength(20);
+    expect(catalog).toHaveLength(21);
   });
 
   it("marks the administrators' fleet panels", () => {
