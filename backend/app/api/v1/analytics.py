@@ -42,7 +42,12 @@ from app.modules.analytics.insight_subscriptions import (
 from app.modules.analytics.insights import DurationInsight, active_duration_findings
 from app.modules.analytics.metric_catalog import CalendarGrain, MetricKind
 from app.modules.analytics.metric_reads import Calendar, MetricFilters, WeekStart
-from app.modules.analytics.metric_series import MetricSeriesReport, read_metric_series
+from app.modules.analytics.metric_series import (
+    MetricReportRead,
+    MetricSeriesReport,
+    read_metric_report,
+    read_metric_series,
+)
 from app.modules.analytics.reads import (
     MonthlyAnalyticsReport,
     MonthlyAnalyticsUnavailable,
@@ -140,6 +145,39 @@ def printer_series(
             scope.job,
         )
     except SeriesWindowError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+
+
+@router.get(
+    "/metrics/{metric}",
+    summary="Read one statistics catalog metric over a period",
+)
+def metric_report(
+    metric: MetricKind,
+    start_at: Annotated[datetime | None, Query(alias="from")] = None,
+    end_at: Annotated[datetime | None, Query(alias="to")] = None,
+    printer_id: int | None = None,
+    collection_id: int | None = None,
+    material_type: str | None = None,
+    model_id: int | None = None,
+    spool_filament_id: Annotated[int | None, Query(gt=0)] = None,
+    slicer_name: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> MetricReportRead | MonthlyAnalyticsUnavailable:
+    try:
+        filters = MetricFilters(
+            start_at=start_at,
+            end_at=end_at,
+            printer_id=printer_id,
+            collection_id=collection_id,
+            material_type=material_type,
+            model_id=model_id,
+            spool_filament_id=spool_filament_id,
+            slicer_name=slicer_name,
+        )
+        return read_metric_report(session, current_user, metric, filters)
+    except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
 
 

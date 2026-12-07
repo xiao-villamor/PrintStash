@@ -1,64 +1,40 @@
-import { useId, useState, type ReactNode } from "react";
-import { insightKeys } from "@/lib/queries/insights";
+import { useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Check, MoreHorizontal } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { setInsightFeedback, type InsightFeedback } from "@/lib/api/insights";
 import { userMessage } from "@/lib/errors";
-import { currentLocale, uiText } from "@/lib/locale";
+import { uiText } from "@/lib/locale";
+import { insightKeys } from "@/lib/queries/insights";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 
-export function InsightDisclosure({ label, children }: { label: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
-  return (
-    <div>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen((expanded) => !expanded)}
-      >
-        {label}
-      </Button>
-      <div id={panelId} hidden={!open}>
-        {open && children}
-      </div>
-    </div>
-  );
-}
+// The shared menu row style used by every card and row menu.
+import "./library-items.css";
 
-export function RateEvidence({
-  label,
-  rate,
-}: {
+export interface InsightMenuAction {
   label: string;
-  rate: { value: number; numerator: number; denominator: number; ci95: [number, number] };
-}) {
-  const format = new Intl.NumberFormat(currentLocale(), {
-    style: "percent",
-    maximumFractionDigits: 1,
-  });
-  return (
-    <div>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="tabular-nums">
-        {format.format(rate.value)} ({rate.numerator}/{rate.denominator})
-      </dd>
-      <dd className="text-xs text-muted-foreground tabular-nums">
-        {uiText("95% CI")} {format.format(rate.ci95[0])}–{format.format(rate.ci95[1])}
-      </dd>
-    </div>
-  );
+  onSelect: () => void;
+  disabled?: boolean;
 }
 
-export function InsightFeedbackControls({
+/**
+ * One finding's actions behind a single menu button: the finding's own
+ * actions first, then snooze, dismiss and the helpfulness rating.
+ */
+export function InsightActionsMenu({
   finding,
+  subject,
+  actions = [],
 }: {
   finding: { id: number; opened_at: string; helpful: boolean | null };
+  /** Names the finding in the button label, such as "Supports off". */
+  subject: string;
+  actions?: InsightMenuAction[];
 }) {
+  const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   const client = useQueryClient();
   const mutation = useMutation({
     mutationFn: async ({
@@ -74,46 +50,84 @@ export function InsightFeedbackControls({
     },
     onSuccess: () => client.invalidateQueries({ queryKey: insightKeys }),
   });
+  const choose = (run: () => void) => () => {
+    setOpen(false);
+    opener.current?.focus();
+    run();
+  };
   const submit = (feedback: InsightFeedback) =>
     mutation.mutate({ feedback, authority: getSessionVersion() });
+  const item = (key: string, label: ReactNode, run: () => void, disabled = false) => (
+    <button
+      key={key}
+      type="button"
+      role="menuitem"
+      className="library-card-menu-item"
+      disabled={disabled || mutation.isPending}
+      onClick={choose(run)}
+    >
+      {label}
+    </button>
+  );
+  const rating = (helpful: boolean) => (
+    <button
+      key={String(helpful)}
+      type="button"
+      role="menuitemcheckbox"
+      aria-checked={finding.helpful === helpful}
+      className="library-card-menu-item"
+      disabled={mutation.isPending}
+      onClick={choose(() => submit({ opened_at: finding.opened_at, action: "rate", helpful }))}
+    >
+      <Check aria-hidden className={finding.helpful === helpful ? "size-4" : "size-4 opacity-0"} />
+      {uiText(helpful ? "Helpful" : "Not helpful")}
+    </button>
+  );
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={mutation.isPending}
-          onClick={() => submit({ opened_at: finding.opened_at, action: "snooze", days: 7 })}
-        >
-          {uiText("Snooze for 7 days")}
-        </Button>
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={mutation.isPending}
-          onClick={() => submit({ opened_at: finding.opened_at, action: "dismiss" })}
-        >
-          {uiText("Dismiss")}
-        </Button>
-        {[true, false].map((helpful) => (
-          <Button
-            key={String(helpful)}
-            size="xs"
-            variant="ghost"
-            aria-pressed={finding.helpful === helpful}
-            className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-            disabled={mutation.isPending}
-            onClick={() => submit({ opened_at: finding.opened_at, action: "rate", helpful })}
-          >
-            {uiText(helpful ? "Helpful" : "Not helpful")}
-          </Button>
-        ))}
-      </div>
+    <div className="flex items-center justify-end gap-2">
       {mutation.isError && (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-xs text-destructive">
           {userMessage(mutation.error)}
         </p>
       )}
+      <DropdownMenu
+        open={open}
+        onOpenChange={setOpen}
+        portal
+        returnFocusRef={opener}
+        aria-label={uiText("insights.actionsFor", { subject })}
+        contentClassName="flex w-56 flex-col border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+        trigger={
+          <Button
+            ref={opener}
+            data-menu-trigger
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="size-8"
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-label={uiText("insights.actionsFor", { subject })}
+            onClick={() => setOpen((value) => !value)}
+          >
+            <MoreHorizontal aria-hidden className="size-4" />
+          </Button>
+        }
+      >
+        {actions.map((action) =>
+          item(action.label, action.label, action.onSelect, action.disabled),
+        )}
+        {actions.length > 0 && <div role="separator" className="my-1 border-t" />}
+        {item("snooze", uiText("Snooze for 7 days"), () =>
+          submit({ opened_at: finding.opened_at, action: "snooze", days: 7 }),
+        )}
+        {item("dismiss", uiText("Dismiss"), () =>
+          submit({ opened_at: finding.opened_at, action: "dismiss" }),
+        )}
+        <div role="separator" className="my-1 border-t" />
+        {rating(true)}
+        {rating(false)}
+      </DropdownMenu>
     </div>
   );
 }

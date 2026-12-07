@@ -1,0 +1,183 @@
+import { useQueries } from "@tanstack/react-query";
+import { useEffect, type ReactNode } from "react";
+
+import { RankingTable } from "@/components/statistics/ranking-table";
+import { ErrorState } from "@/components/ui/error-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import type { StatsPeriod } from "@/lib/api";
+import { getMetricReport, type MetricReport, type MetricReportRow } from "@/lib/api/analytics";
+import { formatCurrency } from "@/lib/currency";
+import { formatNumber } from "@/lib/format";
+import { Link } from "@/lib/link";
+import { uiText } from "@/lib/locale";
+import { printerTotals } from "@/lib/catalog-panels";
+import { overviewWindows } from "@/lib/statistics-overview";
+
+const REPORTS = [
+  "top_models",
+  "monthly_printer_totals",
+  "material_consumption",
+  "collection_totals",
+] as const;
+
+function measured(row: MetricReportRow, name: string) {
+  const value = row.values[name];
+  return value && "value" in value ? (value.value ?? 0) : 0;
+}
+
+function kilograms(value: number) {
+  return `${formatNumber(value, { maximumFractionDigits: 2 })} kg`;
+}
+
+/**
+ * Rankings read from the statistics catalog: Models, printers, materials and
+ * collections for the period, each named as it is now and limited to what the
+ * viewer may see. Without the analytics projection it renders `fallback`.
+ */
+export function CatalogRankings({
+  period,
+  currency,
+  fallback,
+  onFallbackChange,
+}: {
+  period: StatsPeriod;
+  currency: string | null;
+  fallback: ReactNode;
+  /** Told whether the legacy rankings are showing, for controls that only apply to them. */
+  onFallbackChange?: (showing: boolean) => void;
+}) {
+  const windows = overviewWindows(period, new Date());
+  const from = windows?.current.from.toISOString();
+  const to = windows?.current.to.toISOString();
+  const reads = useQueries({
+    queries: REPORTS.map((metric) => ({
+      queryKey: ["statistics-rankings", metric, from, to] as const,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        getMetricReport(metric, { from, to }, signal),
+      staleTime: 30_000,
+    })),
+  });
+  const showingFallback = reads.some((read) => read.data !== undefined && "status" in read.data);
+  useEffect(() => onFallbackChange?.(showingFallback), [onFallbackChange, showingFallback]);
+  if (showingFallback) return fallback;
+  if (reads.some((read) => read.isError))
+    return (
+      <ErrorState
+        layout="block"
+        message={uiText("Failed to load statistics.")}
+        retryLabel={uiText("Retry")}
+        onRetry={() => reads.forEach((read) => void read.refetch())}
+      />
+    );
+  const reports = reads.flatMap((read) => (read.data && "rows" in read.data ? [read.data] : []));
+  if (reports.length < REPORTS.length)
+    return (
+      <div className="grid gap-4 lg:grid-cols-2" aria-busy>
+        {REPORTS.map((metric) => (
+          <Skeleton key={metric} className="h-64" />
+        ))}
+      </div>
+    );
+  const [models, printers, materials, collections]: MetricReport[] = reports;
+  const money = (value: number) =>
+    currency ? formatCurrency(value, currency) : formatNumber(value, { maximumFractionDigits: 2 });
+  const count = (value: number) => formatNumber(value);
+
+  return (
+    <div className="grid items-start gap-4 lg:grid-cols-2">
+      <RankingTable
+        title={uiText("Most printed models")}
+        nameLabel={uiText("Model")}
+        measureLabel={uiText("Prints")}
+        formatMeasure={count}
+        columns={[]}
+        rows={models.rows.map((row) => {
+          const id = String(row.keys.model_id);
+          const label = models.labels.models[id] ?? uiText("dashboards.unknownModel");
+          return {
+            key: id,
+            name: (
+              <Link href={`/models/${id}`} className="hover:underline">
+                {label}
+              </Link>
+            ),
+            label,
+            measure: measured(row, "completed"),
+            cells: [],
+          };
+        })}
+      />
+      <RankingTable
+        title={uiText("Printer workload")}
+        nameLabel={uiText("Printer")}
+        measureLabel={uiText("Prints")}
+        formatMeasure={count}
+        columns={[uiText("Success rate"), uiText("Filament")]}
+        rows={printerTotals(printers.rows).map((printer) => {
+          const decided = printer.completed + printer.failed;
+          const rate = decided ? printer.completed / decided : null;
+          return {
+            key: printer.id,
+            label: printers.labels.printers[printer.id] ?? uiText("dashboards.unknownPrinter"),
+            name: printers.labels.printers[printer.id] ? (
+              <Link href={`/printers/${printer.id}`} className="hover:underline">
+                {printers.labels.printers[printer.id]}
+              </Link>
+            ) : (
+              uiText("dashboards.unknownPrinter")
+            ),
+            measure: printer.completed,
+            cells: [
+              {
+                shown:
+                  rate === null
+                    ? "—"
+                    : `${formatNumber(rate * 100, { maximumFractionDigits: 1 })}%`,
+                value: rate,
+              },
+              { shown: kilograms(printer.filamentKg), value: printer.filamentKg },
+            ],
+          };
+        })}
+      />
+      <RankingTable
+        title={uiText("Filament usage")}
+        nameLabel={uiText("Material")}
+        measureLabel={uiText("Filament weight")}
+        formatMeasure={kilograms}
+        columns={[]}
+        rows={materials.rows.map((row) => ({
+          key: `${String(row.keys.material_type)}:${String(row.keys.material_brand)}`,
+          name: row.keys.material_type ? String(row.keys.material_type) : uiText("Unknown"),
+          label: row.keys.material_type ? String(row.keys.material_type) : uiText("Unknown"),
+          detail: row.keys.material_brand ? String(row.keys.material_brand) : undefined,
+          measure: measured(row, "filament_kg"),
+          cells: [],
+        }))}
+      />
+      <RankingTable
+        title={uiText("Top collections")}
+        nameLabel={uiText("Collection")}
+        measureLabel={uiText("Prints")}
+        formatMeasure={count}
+        columns={[uiText("Print hours"), uiText("Cost")]}
+        rows={collections.rows.map((row) => {
+          const id = String(row.keys.collection_id);
+          return {
+            key: id,
+            name: collections.labels.collections[id] ?? uiText("dashboards.unknownCollection"),
+            label: collections.labels.collections[id] ?? uiText("dashboards.unknownCollection"),
+            measure: measured(row, "completed"),
+            cells: [
+              {
+                shown: `${formatNumber(measured(row, "print_hours"), { maximumFractionDigits: 1 })} h`,
+                value: measured(row, "print_hours"),
+              },
+              { shown: money(measured(row, "total_cost")), value: measured(row, "total_cost") },
+            ],
+          };
+        })}
+      />
+    </div>
+  );
+}

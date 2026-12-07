@@ -13,6 +13,7 @@ export const insightTitles = {
   filament_drift: "Measured filament differs from the estimate",
   maintenance_drift: "More failures after 300 printing hours since maintenance",
   printer_degradation: "This printer is failing more often",
+  printer_failure: "This printer fails more often than the rest of the fleet",
   model_failure: "Repeated failures for this model",
   filament_waste: "More prints are wasting filament",
   cost_drift: "Actual print cost differs from the estimate more often",
