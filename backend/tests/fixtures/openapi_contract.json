@@ -6387,7 +6387,8 @@
           "previews",
           "thumbnail",
           "toolpath",
-          "viewer_stl"
+          "viewer_stl",
+          "canonical_3mf"
         ],
         "title": "DerivativeKind",
         "type": "string"
@@ -10510,6 +10511,7 @@
           "backups.create",
           "backups.retry_destination",
           "backups.trash_gc",
+          "derivatives.canonical_3mf",
           "derivatives.gcode",
           "derivatives.mesh",
           "derivatives.previews",
@@ -37568,6 +37570,52 @@
           }
         ],
         "summary": "Read a sliced archive image",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/files/{file_id}/canonical-3mf": {
+      "get": {
+        "description": "A geometry-only, Deflate-compressed 3MF in millimetres: one object per unique mesh and one build item per placement, without slicer settings, thumbnails or metadata. The first request records demand and returns 202 while a background Job prepares it; later requests return the package, or 422 with the reason it could not be made. The original stays unchanged. 501 means this server was built without the native 3MF writer.",
+        "operationId": "file_as_canonical_3mf_api_v1_files__file_id__canonical_3mf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download an STL or 3MF Artifact as a compact canonical 3MF",
         "tags": [
           "files"
         ]

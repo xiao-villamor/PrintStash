@@ -210,5 +210,6 @@ class TestGroups:
             JobKind.DERIVATIVES_GCODE,
             JobKind.DERIVATIVES_TOOLPATH,
             JobKind.DERIVATIVES_VIEWER_STL,
+            JobKind.DERIVATIVES_CANONICAL_3MF,
             JobKind.DERIVATIVES_PREVIEWS,
         }

@@ -8,11 +8,13 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-python = ["dep:pyo3"]
+# The PyO3 module, including the canonical 3MF writer (`printstash-3mf`).
+python = ["dep:pyo3", "dep:printstash-3mf"]
 # STL, topology and ZIP pilots with their C entry points; not built into the image.
 prototypes = ["dep:sha2", "dep:tempfile", "dep:zip"]
 
 [dependencies]
+printstash-3mf = { path = "../packages/printstash-3mf", optional = true }
 pyo3 = { version = "=0.30.1", features = ["extension-module", "abi3-py311"], optional = true }
 sha2 = { version = "=0.10.9", optional = true }
 tempfile = { version = "=3.27.0", optional = true }

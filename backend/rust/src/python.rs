@@ -453,6 +453,165 @@ fn cover_depth_shade(
     hits.map_err(invalid)
 }
 
+/// Python adapters refuse a module whose canonical 3MF contract differs.
+const CANONICAL_3MF_ABI: u32 = 1;
+
+pyo3::create_exception!(
+    printstash_native,
+    Canonical3mfError,
+    pyo3::exceptions::PyException,
+    "A source the canonical 3MF writer refused: args are (class, code)."
+);
+
+/// The marker a [`CappedOutput`] refuses with once its cap would be passed.
+#[derive(Debug)]
+struct OutputLimit;
+
+impl std::fmt::Display for OutputLimit {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("output_limit")
+    }
+}
+
+impl std::error::Error for OutputLimit {}
+
+/// A sink that refuses to grow past `remaining` bytes, so the caller can
+/// reserve exactly that much disk before the conversion starts.
+struct CappedOutput<W> {
+    inner: W,
+    remaining: u64,
+}
+
+impl<W: std::io::Write> std::io::Write for CappedOutput<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.len() as u64 > self.remaining {
+            return Err(std::io::Error::other(OutputLimit));
+        }
+        let written = self.inner.write(buf)?;
+        self.remaining -= written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Why [`canonical_3mf`] wrote nothing.
+enum Canonical3mfFailure {
+    /// The source or its budget refused the work: the error class and code.
+    Refused(&'static str, &'static str),
+    /// The caller passed an argument outside the contract.
+    Misuse(String),
+    Io(std::io::Error),
+}
+
+impl From<std::io::Error> for Canonical3mfFailure {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<printstash_3mf::ExportError> for Canonical3mfFailure {
+    fn from(error: printstash_3mf::ExportError) -> Self {
+        use printstash_3mf::ExportError;
+        match error {
+            ExportError::InvalidStl => Self::Refused("invalid", error.code()),
+            ExportError::Limit(read) => Self::Refused(read.class().code(), read.code()),
+            ExportError::Output(io)
+                if io.get_ref().is_some_and(|inner| inner.is::<OutputLimit>()) =>
+            {
+                Self::Refused("budget", "output_limit")
+            }
+            ExportError::Output(io) => Self::Io(io),
+        }
+    }
+}
+
+/// Write `source`, an STL (`"stl"`) or a 3MF (`"3mf"`), as a canonical 3MF
+/// package at `destination`, which must not exist yet and never grows past
+/// `max_output_bytes`. Returns the objects, build items and placed triangles
+/// written. A refusal raises `Canonical3mfError(class, code)` and leaves no
+/// destination file.
+#[pyfunction]
+#[pyo3(signature = (source, destination, source_format, *, max_faces, max_xml_bytes, max_memory_bytes, max_output_bytes, timeout_ns))]
+#[allow(clippy::too_many_arguments)]
+fn canonical_3mf(
+    py: Python<'_>,
+    source: std::path::PathBuf,
+    destination: std::path::PathBuf,
+    source_format: String,
+    max_faces: usize,
+    max_xml_bytes: u64,
+    max_memory_bytes: usize,
+    max_output_bytes: u64,
+    timeout_ns: u64,
+) -> PyResult<(usize, usize, u64)> {
+    use std::fs::{File, OpenOptions};
+    use std::io::{BufReader, BufWriter, Read, Write};
+
+    use printstash_3mf::{Budget, Control, Limits, contract, export_stl, normalize_3mf};
+
+    let written = detached(py, move || -> Result<_, Canonical3mfFailure> {
+        let budget = Budget::new(max_faces, max_xml_bytes)
+            .map_err(|_| Canonical3mfFailure::Misuse("budget out of range".into()))?;
+        if source_format != "stl" && source_format != "3mf" {
+            return Err(Canonical3mfFailure::Misuse(format!(
+                "unknown source format {source_format:?}"
+            )));
+        }
+        let control = Control::new(
+            Limits::default()
+                .with_max_memory(max_memory_bytes)
+                .with_timeout(std::time::Duration::from_nanos(timeout_ns)),
+        );
+        let input = File::open(&source)?;
+        let output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&destination)?;
+        let result = (|| {
+            let mut sink = BufWriter::new(CappedOutput {
+                inner: &output,
+                remaining: max_output_bytes,
+            });
+            let written = if source_format == "stl" {
+                if input.metadata()?.len() > contract::MAX_ARCHIVE_BYTES {
+                    let limit = printstash_3mf::Reason::ArchiveResourceLimit;
+                    return Err(Canonical3mfFailure::Refused(
+                        limit.class().code(),
+                        limit.code(),
+                    ));
+                }
+                let mut bytes = Vec::new();
+                (&input)
+                    .take(contract::MAX_ARCHIVE_BYTES + 1)
+                    .read_to_end(&mut bytes)?;
+                export_stl(&bytes, &mut sink, budget, &control)?
+            } else {
+                normalize_3mf(BufReader::new(&input), &mut sink, budget, &control)?
+            };
+            sink.flush()?;
+            drop(sink);
+            output.sync_all()?;
+            Ok(written)
+        })();
+        if result.is_err() {
+            // Best effort: the caller's workspace is discarded with the job.
+            let _ = std::fs::remove_file(&destination);
+        }
+        result
+    })?;
+    match written {
+        Ok(written) => Ok((written.objects, written.items, written.triangles)),
+        Err(Canonical3mfFailure::Refused(class, code)) => {
+            Err(Canonical3mfError::new_err((class, code)))
+        }
+        Err(Canonical3mfFailure::Misuse(message)) => Err(PyValueError::new_err(message)),
+        Err(Canonical3mfFailure::Io(error)) => Err(error.into()),
+    }
+}
+
 /// The bounded ASCII STL reader (`ascii::Reader`) over a descriptor it owns.
 #[pyclass(name = "AsciiStlReader")]
 struct AsciiStlReader {
@@ -519,6 +678,12 @@ impl AsciiStlReader {
 fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(floor_grid_candidates, module)?)?;
     module.add("ABI", ABI)?;
+    module.add("CANONICAL_3MF_ABI", CANONICAL_3MF_ABI)?;
+    module.add_function(wrap_pyfunction!(canonical_3mf, module)?)?;
+    module.add(
+        "Canonical3mfError",
+        module.py().get_type::<Canonical3mfError>(),
+    )?;
     module.add_class::<AsciiStlReader>()?;
     module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_normals, module)?)?;

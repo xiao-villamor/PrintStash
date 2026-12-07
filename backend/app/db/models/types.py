@@ -221,6 +221,7 @@ class JobKind(StrEnum):
     BACKUPS_CREATE = "backups.create"
     BACKUPS_RETRY_DESTINATION = "backups.retry_destination"
     BACKUPS_TRASH_GC = "backups.trash_gc"
+    DERIVATIVES_CANONICAL_3MF = "derivatives.canonical_3mf"
     DERIVATIVES_GCODE = "derivatives.gcode"
     DERIVATIVES_MESH = "derivatives.mesh"
     DERIVATIVES_PREVIEWS = "derivatives.previews"
@@ -289,6 +290,7 @@ class DerivativeKind(StrEnum):
     THUMBNAIL = "thumbnail"
     TOOLPATH = "toolpath"
     VIEWER_STL = "viewer_stl"
+    CANONICAL_3MF = "canonical_3mf"
 
 
 class DerivativeState(StrEnum):

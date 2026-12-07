@@ -64,6 +64,8 @@ function derivativeLabel(kind: DerivativeKind): string {
       return uiText("3MF plates");
     case "toolpath":
       return uiText("Toolpath previews");
+    case "canonical_3mf":
+      return uiText("Compact 3MF");
   }
 }
 
@@ -71,6 +73,7 @@ const POLICY_SETTINGS = {
   "derivatives.mesh": "derivatives_mesh_enabled",
   "derivatives.previews": "derivatives_previews_enabled",
   "derivatives.viewer_stl": "derivatives_mesh_enabled",
+  "derivatives.canonical_3mf": "derivatives_mesh_enabled",
   "derivatives.plates": "derivatives_mesh_enabled",
   "derivatives.project_profile": "derivatives_mesh_enabled",
   "derivatives.gcode": "derivatives_gcode_enabled",
@@ -81,6 +84,8 @@ function policyPurpose(name: string): string {
   switch (name) {
     case "derivatives.viewer_stl":
       return uiText("3D preview");
+    case "derivatives.canonical_3mf":
+      return uiText("Compact 3MF downloads");
     case "derivatives.mesh":
       return uiText("Mesh metadata and preview images");
     case "derivatives.previews":

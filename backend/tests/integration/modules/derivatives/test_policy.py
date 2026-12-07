@@ -48,12 +48,16 @@ def artifact(producer_group, make_model, make_file):
         JobKind.DERIVATIVES_VIEWER_STL: "part.3mf",
         JobKind.DERIVATIVES_PLATES: "part.3mf",
         JobKind.DERIVATIVES_PROJECT_PROFILE: "part.3mf",
+        JobKind.DERIVATIVES_CANONICAL_3MF: "part.stl",
     }[producer_group.definition]
     return make_file(
         make_model(),
         filename=filename,
         viewer_requested_at=utcnow()
         if producer_group.definition is JobKind.DERIVATIVES_VIEWER_STL
+        else None,
+        canonical_3mf_requested_at=utcnow()
+        if producer_group.definition is JobKind.DERIVATIVES_CANONICAL_3MF
         else None,
     )
 
@@ -281,6 +285,7 @@ class TestAdmission:
             JobKind.DERIVATIVES_VIEWER_STL: producers.derive_viewer_stl,
             JobKind.DERIVATIVES_PLATES: producers.derive_plates,
             JobKind.DERIVATIVES_PROJECT_PROFILE: producers.derive_project_profile,
+            JobKind.DERIVATIVES_CANONICAL_3MF: producers.derive_canonical_3mf,
         }[producer_group.definition]
         with pytest.raises(OperationError, match="derivative_group_disabled"):
             producer(artifact.id)

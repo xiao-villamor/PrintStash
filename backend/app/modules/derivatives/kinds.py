@@ -57,6 +57,7 @@ PROJECT_PROFILE_RECIPE = 1
 PREVIEWS_RECIPE = 3
 # Includes orbit and full-size cover views.
 PREVIEWS_RECIPE = 10
+CANONICAL_3MF_RECIPE = 1
 VIEWER_TYPES = (
     FileType.THREE_MF,
     FileType.OBJ,
@@ -80,6 +81,8 @@ MESH_TYPES = (
     FileType.STEP,
 )
 BINARY_GCODE_SUFFIXES = (".bgcode", ".bgc")
+# Sources the canonical 3MF writer reads (``media.canonical_3mf``).
+CANONICAL_3MF_TYPES = (FileType.STL, FileType.THREE_MF)
 
 
 @dataclass(frozen=True)
@@ -89,6 +92,10 @@ class DerivativeGroup:
     ``applies`` is the SQL predicate over ``files`` selecting the Artifacts
     this group derives for; ``applies_to`` is the same rule for one row.
     Both are stated per group, so a group is never assumed by elimination.
+
+    ``demand`` names the ``files`` timestamp an on-demand group derives for:
+    only requested Artifacts are owed, and a request is what makes the work
+    interactive. Groups without one derive for every applicable Artifact.
     """
 
     definition: JobKind
@@ -99,6 +106,7 @@ class DerivativeGroup:
     format_recipes: dict[FileType, dict[DerivativeKind, int]] = field(
         default_factory=dict
     )
+    demand: Callable[[], Any] | None = None
 
     def __post_init__(self) -> None:
         for overrides in self.format_recipes.values():
@@ -224,6 +232,23 @@ GROUPS: tuple[DerivativeGroup, ...] = (
             and file.file_type in VIEWER_TYPES
             and file.viewer_requested_at is not None
         ),
+        demand=lambda: col(File.viewer_requested_at),
+    ),
+    DerivativeGroup(
+        definition=JobKind.DERIVATIVES_CANONICAL_3MF,
+        recipes={DerivativeKind.CANONICAL_3MF: CANONICAL_3MF_RECIPE},
+        label="Compact 3MF downloads",
+        applies=lambda: and_(
+            _real(),
+            col(File.file_type).in_(CANONICAL_3MF_TYPES),
+            col(File.canonical_3mf_requested_at).is_not(None),
+        ),
+        applies_to=lambda file: (
+            file.sha256 != SENTINEL_FILE_HASH
+            and file.file_type in CANONICAL_3MF_TYPES
+            and file.canonical_3mf_requested_at is not None
+        ),
+        demand=lambda: col(File.canonical_3mf_requested_at),
     ),
     DerivativeGroup(
         definition=JobKind.DERIVATIVES_PLATES,

@@ -537,6 +537,7 @@ export type JobKind =
   | "backups.create"
   | "backups.retry_destination"
   | "backups.trash_gc"
+  | "derivatives.canonical_3mf"
   | "derivatives.gcode"
   | "derivatives.mesh"
   | "derivatives.previews"
@@ -600,7 +601,8 @@ export type DerivativeKind =
   | "previews"
   | "thumbnail"
   | "toolpath"
-  | "viewer_stl";
+  | "viewer_stl"
+  | "canonical_3mf";
 
 export type WorkPriority = "interactive" | "backfill";
 

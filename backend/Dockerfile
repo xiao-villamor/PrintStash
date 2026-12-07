@@ -45,6 +45,8 @@ FROM rust:1.91-slim-bookworm AS native-builder
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 \
  && rm -rf /var/lib/apt/lists/*
+# The canonical 3MF writer is a path dependency of the module's `python` feature.
+COPY packages/printstash-3mf /src/packages/printstash-3mf
 COPY rust /src/rust
 RUN cd /src/rust \
  && PYO3_PYTHON=python3 cargo build --locked --release --features python --lib \
@@ -145,12 +147,14 @@ ENV VAULT_JOBS_SQLITE_QUEUE_NOTIFICATIONS=${PRINTSTASH_DBOS_NOTIFICATIONS}
 # Fresh guarded parsers share code bytes, never interpreter or parser state.
 # Runtime bytecode writes are disabled, so compile application sources at build.
 RUN .venv/bin/python -m compileall -q app
-# Install the native render kernels and prove this image loads and verifies them.
+# Install the native module and prove this image loads and verifies its render
+# kernels and loads its canonical 3MF writer.
 COPY --from=native-builder /out/printstash_native.abi3.so /tmp/printstash_native.abi3.so
 RUN install -m 0644 /tmp/printstash_native.abi3.so \
       "$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["platlib"])')/" \
  && rm /tmp/printstash_native.abi3.so \
- && .venv/bin/python -m app.modules.media.native_render --require
+ && .venv/bin/python -m app.modules.media.native_render --require \
+ && .venv/bin/python -m app.modules.media.canonical_3mf --require
 # The full image must construct every registered OpenDAL service from its
 # compiled wheel; the registry, not this file, names those services.
 RUN case "$PRINTSTASH_VARIANT" in \

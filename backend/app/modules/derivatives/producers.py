@@ -1460,3 +1460,119 @@ def _derive_viewer_stl(
 
 
 derive_viewer_stl = _announced(_derive_viewer_stl)
+
+
+def _derive_canonical_3mf(
+    file_id: int, *, execution: JobExecution | None = None
+) -> Outcome:
+    from app.modules.media import canonical_3mf
+
+    begun = _begin(file_id, JobKind.DERIVATIVES_CANONICAL_3MF, execution=execution)
+    if begun is None or DerivativeKind.CANONICAL_3MF not in begun[1]:
+        return Outcome({})
+    file, attempts = begun
+    attempt = attempts[DerivativeKind.CANONICAL_3MF]
+    started = time.monotonic()
+    source_format = {
+        FileType.STL: canonical_3mf.SourceFormat.STL,
+        FileType.THREE_MF: canonical_3mf.SourceFormat.THREE_MF,
+    }[file.file_type]
+
+    def failed(reason: ThumbnailFailureReason, *, deterministic: bool) -> Outcome:
+        _fail(
+            attempt,
+            reason.value,
+            deterministic=deterministic,
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        return Outcome({DerivativeKind.CANONICAL_3MF: DerivativeState.FAILED})
+
+    def require_current_execution() -> None:
+        checkpoint(force=True)
+        if execution is not None:
+            with get_session_factory().scoped_session() as session:
+                records.require_execution(session, execution)
+
+    output_limit = canonical_3mf.output_limit(file.size_bytes)
+    try:
+        with (
+            reserve_sources((resolve(file),), output_bytes=output_limit) as prepared,
+            CapacityManager(get_session_factory()).hold(
+                f"derive:canonical-3mf:{file_id}:{time.monotonic_ns()}",
+                [
+                    CapacityResource.for_path(
+                        prepared.directory,
+                        file.size_bytes + output_limit,
+                        role="canonical 3MF source preparation and conversion",
+                    ),
+                    vault_allocation(output_limit, role="canonical 3MF publication"),
+                ],
+                transient=True,
+            ),
+            prepared.materialize(capacity_claimed=True) as sources,
+        ):
+            (source,) = sources
+            require_current_execution()
+            with canonical_3mf.prepare(
+                source,
+                source_format=source_format,
+                expected_sha256=file.sha256,
+                workspace=prepared.directory,
+            ) as output:
+                require_current_execution()
+                backend = get_backend()
+                key = backend.blob_key(
+                    "_derivatives",
+                    0,
+                    f"{file.sha256}-canonical-3mf-r{attempt.recipe}-{attempt.token}.3mf",
+                )
+                with get_session_factory().scoped_session() as session:
+                    candidate = prepare_stream(
+                        session,
+                        backend,
+                        key,
+                        output.stream,
+                        expected_size=output.size,
+                        sha256=output.sha256,
+                        object_kind="canonical_3mf",
+                    )
+                    receipt = candidate.receipt
+                    output.verify()
+                    if receipt.size != output.size:
+                        raise MeshWorkerError(ThumbnailFailureReason.STORAGE)
+                    records.mark_ready(
+                        session,
+                        attempt,
+                        now=utcnow(),
+                        storage_key=receipt.key,
+                        output={"size": receipt.size},
+                        duration_ms=int((time.monotonic() - started) * 1000),
+                    )
+                    session.flush()
+                    adopt_publication(session, candidate)
+                    session.commit()
+    except (MeshWorkerError, AdmissionTooLarge) as exc:
+        reason = (
+            ThumbnailFailureReason.RESOURCE_LIMIT
+            if isinstance(exc, AdmissionTooLarge)
+            else exc.reason
+        )
+        return failed(
+            reason,
+            deterministic=reason
+            in {
+                ThumbnailFailureReason.RESOURCE_LIMIT,
+                ThumbnailFailureReason.INVALID_SOURCE,
+                ThumbnailFailureReason.UNSUPPORTED_FORMAT,
+                ThumbnailFailureReason.UNSUPPORTED_CAPABILITY,
+                ThumbnailFailureReason.NO_GEOMETRY,
+            },
+        )
+    except ArtifactContentError:
+        return failed(ThumbnailFailureReason.INVALID_SOURCE, deterministic=True)
+    except OSError, StorageCollisionError:
+        return failed(ThumbnailFailureReason.STORAGE, deterministic=False)
+    return Outcome({DerivativeKind.CANONICAL_3MF: DerivativeState.READY})
+
+
+derive_canonical_3mf = _announced(_derive_canonical_3mf)

@@ -19,6 +19,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - Statistics surfaces print insights with sample counts, confidence intervals, daily charts for the exact print cohort and personal feedback. Administrators can confirm duration corrections and maintenance windows, subscribe to insights and see matching failure history before queueing.
 - Mounted Library sources are read-only by default. Adding and scanning a folder writes nothing into it, so it works on a `:ro` mount, and new revisions of its Models are saved to the vault; the revision dialog says so. Write-back into the folder is now a per-source switch in Settings. Sources enrolled by an earlier release keep write-back on.
 - A scan that finds many indexed files missing, on a mounted or remote source, now stops and lists them in Settings. Approve that exact number to remove them; files moved to another folder of the source keep their Model and history.
+- **Download an STL or 3MF as a compact 3MF.** The file's menu in a Model's Files tab offers *Download compact 3MF*: a geometry-only package in millimetres with one object per unique mesh and one build item per placement, without slicer settings, thumbnails or metadata. An STL usually shrinks to a fifth of its size (3DBenchy: 11.3 MB → 2.2 MB) and keeps its float32 coordinates exactly. The original is never changed. Scripts use `GET /api/v1/files/{id}/canonical-3mf`, which answers 202 while a background Job prepares the package. See [3MF capabilities](docs/3mf-capabilities.md#compact-3mf-downloads).
 
 ### Changed
 

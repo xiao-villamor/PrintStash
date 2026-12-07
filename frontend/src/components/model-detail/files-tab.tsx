@@ -4,7 +4,7 @@ import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { useState, type ReactNode } from "react";
-import { FileText, FolderSync, MoreHorizontal, Tags, Trash2 } from "lucide-react";
+import { FileArchive, FileText, FolderSync, MoreHorizontal, Tags, Trash2 } from "lucide-react";
 
 import {
   downloadAuthenticatedFile,
@@ -13,6 +13,7 @@ import {
   trashSourceFile,
 } from "@/lib/api";
 import type { StlPreviewFailure } from "@/lib/use-stl-preview";
+import { CANONICAL_3MF_TYPES, downloadCanonical3mf } from "@/lib/canonical-3mf";
 import { formatBytes } from "@/lib/format";
 import { useTags } from "@/lib/queries";
 import { copyText } from "@/lib/clipboard";
@@ -56,6 +57,35 @@ export function FilesTab({
   useUiLocale();
   const { data: availableTags = [] } = useTags();
   const [menuFileId, setMenuFileId] = useState<number | null>(null);
+  const [compacting, setCompacting] = useState<ReadonlySet<number>>(new Set());
+
+  function downloadCompact(file: FileRead) {
+    setMenuFileId(null);
+    setCompacting((current) => new Set(current).add(file.id));
+    const notice = `canonical-3mf:${file.id}`;
+    toast.progress(
+      uiText("Preparing a compact 3MF of {value1}…", { value1: file.original_filename }),
+      notice,
+    );
+    const settle = () => {
+      toast.dismiss(notice);
+      setCompacting((current) => {
+        const next = new Set(current);
+        next.delete(file.id);
+        return next;
+      });
+    };
+    void downloadCanonical3mf(file.id, file.original_filename).then(
+      (outcome) => {
+        settle();
+        if (!outcome.saved) toast.error(outcome.message);
+      },
+      (cause) => {
+        settle();
+        toast.error(cause);
+      },
+    );
+  }
   const [tagsDialog, setTagsDialog] = useState<{ fileId: number | null; opened: number }>({
     fileId: null,
     opened: 0,
@@ -196,6 +226,21 @@ export function FilesTab({
                         }
                         contentClassName="w-56 border border-border bg-popover p-1 text-popover-foreground shadow-lg"
                       >
+                        {CANONICAL_3MF_TYPES.has(f.file_type) && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={compacting.has(f.id)}
+                            title={uiText(
+                              "Geometry only, in millimetres. Leaves out slicer settings and thumbnails.",
+                            )}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+                            onClick={() => downloadCompact(f)}
+                          >
+                            <FileArchive className="size-4" aria-hidden />
+                            {uiText("Download compact 3MF")}
+                          </button>
+                        )}
                         {canEdit && (
                           <button
                             type="button"

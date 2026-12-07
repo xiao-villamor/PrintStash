@@ -60,6 +60,44 @@ time limits. A small archive with too many placements can still be refused.
 
 See [compute settings](compute.md#settings) for the XML and memory budgets.
 
+## Compact 3MF downloads
+
+An STL or 3MF Artifact can be downloaded as a compact, canonical 3MF from the
+file's menu in a Model's **Files** tab, or with
+`GET /api/v1/files/{id}/canonical-3mf`. The original Artifact is not changed.
+
+The package holds only the placed geometry, read with the same limits and
+refusals as above:
+
+- one Core model part, in millimetres, whatever unit the source used;
+- one object per unique mesh, with the object type the source declared, and one
+  build item per placement with its composed transform, so a mesh placed many
+  times is stored once;
+- no slicer settings, plates, thumbnails, materials, metadata or unreferenced
+  parts, and no build items the source marked as not printable.
+
+STL has no units, so its coordinates are taken as millimetres. Equal positions
+share one vertex, and facets whose corners coincide (they enclose no area) are
+left out. A closed, consistently wound STL becomes a `model` object; any other
+STL becomes a `surface`. Binary STL coordinates are written as the shortest
+decimal that reads back to the same float32, so no precision is lost.
+
+Every part is Deflate-compressed and the output is deterministic: the same
+source always produces the same bytes. Shared vertices and compression usually
+make the package a fraction of an STL's size.
+
+The first request records the demand and answers `202` while a background Job
+converts the file in a supervised worker; later requests return the package.
+A file the writer cannot read answers `422` with its reason, as the viewer STL
+does, and is not converted again until it is retried from the file's
+processing status. Like 3D previews, downloads follow the mesh processing
+setting (`derivatives_mesh_enabled`): while it is off, a package that is not
+ready yet answers `409`.
+
+The writer is the `printstash-3mf` crate, built into the image's native
+module. A server built from source without that module answers `501`
+(`canonical_3mf_unavailable`).
+
 ## Sliced archives (0.16.0 preview)
 
 An explicit `.gcode.3mf` filename identifies a G-code Revision, even when the

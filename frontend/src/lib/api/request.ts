@@ -308,19 +308,25 @@ export async function downloadAuthenticatedFile(path: string, filename?: string)
     await expectOk(res, session);
     const blob = await res.blob();
     session.assertCurrent();
-    const resolvedFilename =
+    saveBlob(
+      blob,
       sanitizeDownloadFilename(filename) ??
-      parseContentDispositionFilename(res.headers.get("content-disposition")) ??
-      SAFE_DOWNLOAD_FALLBACK;
-    const objectUrl = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = objectUrl;
-    a.download = resolvedFilename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(objectUrl);
+        parseContentDispositionFilename(res.headers.get("content-disposition")) ??
+        SAFE_DOWNLOAD_FALLBACK,
+    );
   });
+}
+
+/** Hand fetched bytes to the browser as a download named `filename`. */
+export function saveBlob(blob: Blob, filename: string): void {
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objectUrl;
+  a.download = sanitizeDownloadFilename(filename) ?? SAFE_DOWNLOAD_FALLBACK;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(objectUrl);
 }
 
 export function getWsUrl(path: string): string {

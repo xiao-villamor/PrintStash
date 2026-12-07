@@ -681,6 +681,30 @@ def stl_response(
 
 
 @router.get(
+    "/{file_id}/canonical-3mf",
+    summary="Download an STL or 3MF Artifact as a compact canonical 3MF",
+    description=(
+        "A geometry-only, Deflate-compressed 3MF in millimetres: one object per "
+        "unique mesh and one build item per placement, without slicer settings, "
+        "thumbnails or metadata. The first request records demand and returns 202 "
+        "while a background Job prepares it; later requests return the package, or "
+        "422 with the reason it could not be made. The original stays unchanged. "
+        "501 means this server was built without the native 3MF writer."
+    ),
+)
+def file_as_canonical_3mf(
+    file_id: int,
+    request: Request,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+):
+    from app.api.canonical_3mf_response import canonical_3mf_response
+
+    f = _accessible_file(session, file_id, current_user)
+    return canonical_3mf_response(session, f, request, DeliveryPurpose.DOWNLOAD)
+
+
+@router.get(
     "/{file_id}/derivatives",
     response_model=list[DerivativeRead],
     summary="Derivative states of one Artifact at the current recipes",

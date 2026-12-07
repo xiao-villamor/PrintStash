@@ -273,6 +273,65 @@ describe("FilesTab", () => {
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Linked")).toBeVisible();
   });
+
+  it("downloads an STL as a compact 3MF once it is prepared", async () => {
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn<(_blob: Blob) => string>(() => "blob:compact"),
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: vi.fn<() => void>(),
+    });
+    const saved: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+      function (this: HTMLAnchorElement) {
+        saved.push(this.download);
+      },
+    );
+    const view = renderApp(
+      <FilesTab
+        modelId={1}
+        sourceFiles={[artifact]}
+        canEdit={false}
+        onModel={vi.fn<(model: ModelRead) => void>()}
+      />,
+      {
+        routes: {
+          "GET /api/v1/tags": json([]),
+          "GET /api/v1/files/7/derivatives": json([]),
+          "GET /api/v1/files/7/canonical-3mf": new Response("PK"),
+        },
+      },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for bracket.stl" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Download compact 3MF" }));
+
+    await waitFor(() => expect(saved).toEqual(["bracket.3mf"]));
+    expect(
+      view.requestsWithMethod("GET").some((request) => request.url.endsWith("/download")),
+    ).toBe(false);
+  });
+
+  it("offers a compact 3MF only for formats the writer reads", async () => {
+    renderApp(
+      <FilesTab
+        modelId={1}
+        sourceFiles={[{ ...artifact, original_filename: "bracket.obj", file_type: "obj" }]}
+        canEdit
+        onModel={vi.fn<(model: ModelRead) => void>()}
+      />,
+      { routes: { "GET /api/v1/tags": json([]) } },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for bracket.obj" }));
+
+    expect(screen.getByRole("menuitem", { name: /tags$/ })).toBeVisible();
+    expect(
+      screen.queryByRole("menuitem", { name: "Download compact 3MF" }),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("FilesTab recorded identity", () => {

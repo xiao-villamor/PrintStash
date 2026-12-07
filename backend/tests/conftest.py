@@ -6,8 +6,10 @@ import atexit
 import os
 import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Iterator
 
 import pytest
@@ -718,6 +720,56 @@ def sql_statements() -> StatementLog:
     the largest bound-parameter count must not grow with the data.
     """
     return StatementLog()
+
+
+@pytest.fixture(scope="session")
+def native_extension_dir(tmp_path_factory) -> Path:
+    """A directory holding ``printstash_native`` built from this checkout."""
+    from tests.native_support import build_native
+
+    return build_native(tmp_path_factory.mktemp("printstash-native"))
+
+
+@pytest.fixture
+def canonical_3mf_writer(
+    native_extension_dir: Path, monkeypatch
+) -> Iterator[ModuleType]:
+    """The native canonical 3MF writer, for this test and the workers it starts.
+
+    Only these tests see the module: it leaves ``sys.modules``, ``sys.path``
+    and the workers' ``PYTHONPATH`` with the test, so every other test keeps
+    running without it, as the PR lanes' environment does.
+    """
+    import importlib
+
+    from app.modules.media import canonical_3mf
+
+    monkeypatch.syspath_prepend(str(native_extension_dir))
+    inherited = os.environ.get("PYTHONPATH")
+    monkeypatch.setenv(
+        "PYTHONPATH",
+        str(native_extension_dir)
+        if not inherited
+        else f"{native_extension_dir}{os.pathsep}{inherited}",
+    )
+    previous = sys.modules.pop("printstash_native", None)
+    try:
+        module = importlib.import_module("printstash_native")
+        monkeypatch.setattr(canonical_3mf, "_module", module)
+        yield module
+    finally:
+        if previous is None:
+            sys.modules.pop("printstash_native", None)
+        else:
+            sys.modules["printstash_native"] = previous
+
+
+@pytest.fixture
+def without_canonical_3mf_writer(monkeypatch) -> None:
+    """This test's process runs without a compatible native module."""
+    from app.modules.media import canonical_3mf
+
+    monkeypatch.setattr(canonical_3mf, "_module", None)
 
 
 @pytest.fixture(scope="session")

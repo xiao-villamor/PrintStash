@@ -522,9 +522,13 @@ class TestProducerAdmission:
                 JobKind.DERIVATIVES_VIEWER_STL: "part.3mf",
                 JobKind.DERIVATIVES_PLATES: "part.3mf",
                 JobKind.DERIVATIVES_PROJECT_PROFILE: "part.3mf",
+                JobKind.DERIVATIVES_CANONICAL_3MF: "part.stl",
             }[definition],
             viewer_requested_at=utcnow()
             if definition is JobKind.DERIVATIVES_VIEWER_STL
+            else None,
+            canonical_3mf_requested_at=utcnow()
+            if definition is JobKind.DERIVATIVES_CANONICAL_3MF
             else None,
         )
         derivative_group = group(definition)

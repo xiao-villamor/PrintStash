@@ -6579,5 +6579,12 @@
   "removal_approval_stale": "El número de archivos ausentes cambió desde que lo revisaste. Vuelve a revisar las eliminaciones.",
   "root_path_missing_or_unreadable": "La carpeta de la biblioteca no existe o no se puede leer. Comprueba su ruta, montaje y permisos.",
   "root_changed_during_scan": "La carpeta de la biblioteca se sustituyó durante el análisis. No se cambió nada; vuelve a analizar cuando el montaje sea estable.",
-  "New revisions will be saved in the “{value1}” folder instead of the vault. PrintStash adds one small marker file there, so the folder must be writable.": "Las nuevas revisiones se guardarán en la carpeta «{value1}» en lugar de en la bóveda. PrintStash añade ahí un pequeño archivo marcador, así que la carpeta debe admitir escritura."
+  "New revisions will be saved in the “{value1}” folder instead of the vault. PrintStash adds one small marker file there, so the folder must be writable.": "Las nuevas revisiones se guardarán en la carpeta «{value1}» en lugar de en la bóveda. PrintStash añade ahí un pequeño archivo marcador, así que la carpeta debe admitir escritura.",
+  "Compact 3MF": "3MF compacto",
+  "Compact 3MF downloads": "Descargas de 3MF compacto",
+  "Download compact 3MF": "Descargar 3MF compacto",
+  "Preparing a compact 3MF of {value1}…": "Preparando un 3MF compacto de {value1}…",
+  "Geometry only, in millimetres. Leaves out slicer settings and thumbnails.": "Solo la geometría, en milímetros. Sin ajustes del laminador ni miniaturas.",
+  "The compact 3MF is still being prepared. Try again in a few minutes.": "El 3MF compacto aún se está preparando. Vuelve a intentarlo en unos minutos.",
+  "This PrintStash server was built without the compact 3MF writer. Download the original instead.": "Este servidor de PrintStash se compiló sin el generador de 3MF compacto. Descarga el original."
 }
