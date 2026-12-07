@@ -218,6 +218,7 @@ preview gain a statistical series on their next evaluation.
 | Duration or filament drift | Measured values at least 15% above or below the slicer estimate, compared with peers |
 | Maintenance | Recorded failure rates before and after 300 printing hours since a maintenance event in the same category |
 | Printer degradation | Failure rates in the last 30 days against the preceding 30 days |
+| Printer against the fleet | One printer's failure rate in the last 30 days against every other printer's over the same days. Insights headline a printer with this comparison when it fires |
 | Model or printer failures | Rates across printers for the same Model or across Models with multiple printers |
 | Waste and production cost | Recent material loss or actual cost overruns against the same Model's preceding 30 days |
 | Fleet imbalance | Measured idle interval with queued work waiting, excluding active maintenance and telemetry gaps |

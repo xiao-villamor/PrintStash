@@ -112,6 +112,17 @@ describe("groupInsights", () => {
     expect(group?.headline).toBe(broad);
   });
 
+  it("headlines a printer with its comparison against the rest of the fleet", () => {
+    const fleet = comparison({ kind: "printer_failure", label: "", cohort: rate(20, 60) });
+    const [group] = groupInsights([
+      comparison({ label: "Supports · false", cohort: rate(27, 120) }),
+      fleet,
+      comparison({ kind: "printer_degradation", label: "", cohort: rate(9, 30) }),
+    ]);
+
+    expect(group?.headline).toBe(fleet);
+  });
+
   it("puts findings without a printer or model last, as the fleet", () => {
     const groups = groupInsights([operational(), comparison()]);
 

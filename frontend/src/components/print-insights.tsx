@@ -42,6 +42,7 @@ const comparisonLabels = {
   filament_drift: ["This printer", "Comparable printers"],
   maintenance_drift: ["After 300 printing hours", "Before 300 printing hours"],
   printer_degradation: ["Last 30 days", "Previous 30 days"],
+  printer_failure: ["This printer", "Rest of the fleet"],
   model_failure: ["Selected model or printer", "Comparable prints"],
   filament_waste: ["Last 30 days", "Previous 30 days"],
   cost_drift: ["Last 30 days", "Previous 30 days"],

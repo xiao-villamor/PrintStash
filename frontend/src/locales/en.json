@@ -1,4 +1,8 @@
 {
+  "fleet.lessBusy": "Less busy",
+  "fleet.moreBusy": "Busier",
+  "This printer fails more often than the rest of the fleet": "This printer fails more often than the rest of the fleet",
+  "Rest of the fleet": "Rest of the fleet",
   "dashboards.summary": "Period summary",
   "dashboards.printersVsFleet": "Printers against the fleet",
   "dashboards.note.summary": "Prints, success, hours, filament and cost, against the period before.",

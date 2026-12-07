@@ -121,6 +121,7 @@ class InsightKind(StrEnum):
     FILAMENT_DRIFT = "filament_drift"
     MAINTENANCE_DRIFT = "maintenance_drift"
     PRINTER_DEGRADATION = "printer_degradation"
+    PRINTER_FAILURE = "printer_failure"
     MODEL_FAILURE = "model_failure"
     FILAMENT_WASTE = "filament_waste"
     COST_DRIFT = "cost_drift"

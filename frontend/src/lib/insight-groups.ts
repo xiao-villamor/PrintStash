@@ -46,15 +46,29 @@ function gap(finding: ComparisonInsight) {
   return finding.cohort.value - finding.reference.value;
 }
 
+/** How well a kind of comparison speaks for a printer as a whole. */
+function headlineOrder(kind: ComparisonInsight["kind"]) {
+  switch (kind) {
+    case "printer_failure":
+      return 4;
+    case "segment_failure":
+      return 3;
+    case "printer_degradation":
+      return 2;
+    default:
+      return 1;
+  }
+}
+
 /**
- * Which comparison best describes the whole subject. A printer's broadest
- * setting comparison (the one covering most of its prints) speaks for the
- * printer against its peers; a trend against its own past comes next; a
- * single model's failures say least about the printer as a whole.
+ * Which comparison best describes the whole subject. The printer against the
+ * rest of the fleet says it directly; failing to that, its broadest setting
+ * comparison (the one covering most of its prints) speaks for it against its
+ * peers; a trend against its own past comes next; a single model's failures
+ * say least about the printer as a whole.
  */
 function describesBetter(candidate: ComparisonInsight, current: ComparisonInsight) {
-  const order = (finding: ComparisonInsight) =>
-    finding.kind === "segment_failure" ? 3 : finding.kind === "printer_degradation" ? 2 : 1;
+  const order = (finding: ComparisonInsight) => headlineOrder(finding.kind);
   if (order(candidate) !== order(current)) return order(candidate) > order(current);
   return candidate.kind === "segment_failure"
     ? candidate.cohort.denominator > current.cohort.denominator
