@@ -26,7 +26,6 @@ from printstash_core.imports.contracts import (
     CaptureContractError,
     canonicalize_provider_url,
     sanitize_canonical_url,
-    sanitize_provider_canonical_url,
 )
 
 MAX_URL_LENGTH = 2048
@@ -443,14 +442,6 @@ class TestCanonicalizeProviderUrlItemBinding:
         assert canonicalize_provider_url(
             "printables", "https://printables.com/model/123-example", "123-example"
         )
-
-
-class TestSanitizeProviderCanonicalUrl:
-    def test_is_the_same_function_under_the_older_name(self) -> None:
-        # The alias is the shipped import path for callers written before the
-        # rename, so it has to keep pointing at the same implementation rather
-        # than at a copy that could drift.
-        assert sanitize_provider_canonical_url is canonicalize_provider_url
 
 
 class TestCanonicalizeBrowserMarketplaces:

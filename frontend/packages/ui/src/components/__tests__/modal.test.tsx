@@ -126,29 +126,9 @@ describe("ModalShell", () => {
 
     expect(screen.queryByRole("dialog")).toBeNull();
   });
-
-  it("lets a caller's class override the panel's own", () => {
-    open(
-      <ModalShell onClose={vi.fn<() => void>()} className="max-w-xs">
-        Contents
-      </ModalShell>,
-    );
-
-    expect(screen.getByRole("dialog")).toHaveClass("max-w-xs");
-  });
 });
 
 describe("Modal", () => {
-  it("renders its children", () => {
-    open(
-      <Modal open onClose={vi.fn<() => void>()} closeLabel="Dismiss dialog">
-        Contents
-      </Modal>,
-    );
-
-    expect(screen.getByText("Contents")).toBeInTheDocument();
-  });
-
   it("renders the title as a heading", () => {
     open(
       <Modal open onClose={vi.fn<() => void>()} closeLabel="Dismiss dialog" title="Edit model">

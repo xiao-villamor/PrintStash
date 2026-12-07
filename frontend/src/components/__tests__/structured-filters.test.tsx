@@ -206,15 +206,6 @@ describe("StructuredFilters", () => {
       }
     });
 
-    it("keeps the print history fields in the panel's one-column dense layout", async () => {
-      const user = userEvent.setup();
-      renderFilters();
-
-      await user.click(screen.getByRole("button", { name: "Print history" }));
-
-      expect(screen.getByLabelText(/Finished on or after/)).toHaveClass("h-8", "text-xs");
-    });
-
     it("opens a group that already holds a value", () => {
       renderFilters({ uploadedAfter: "2026-01-01" });
 

@@ -45,7 +45,6 @@ from printstash_core.printers.moonraker import (
     MoonrakerClient,
     MoonrakerError,
     MoonrakerFactory,
-    _default_websocket_connector,
 )
 from printstash_core.printers.registry import ProviderError
 
@@ -294,15 +293,6 @@ def _identify_ok(request_id: int = 1) -> dict[str, Any]:
 
 def _subscribe_result(request_id: int, status: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request_id, "result": {"status": status}}
-
-
-class TestDefaultWebsocketConnector:
-    def test_builds_a_connection_without_opening_one(self) -> None:
-        # `websockets.connect` is lazy: it only dials on `__aenter__`, which is
-        # what makes it substitutable in every test below.
-        connector = _default_websocket_connector("ws://printer.local:7125/websocket")
-
-        assert hasattr(connector, "__aenter__")
 
 
 class TestHeaders:

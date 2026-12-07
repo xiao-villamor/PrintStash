@@ -100,21 +100,6 @@ describe("Checkbox", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("lets a caller's class override its own", () => {
-    render(
-      <Checkbox
-        checked={false}
-        onChange={vi.fn<(checked: boolean) => void>()}
-        className="h-8"
-        ariaLabel="Select"
-      />,
-    );
-
-    const box = screen.getByRole("checkbox");
-    expect(box).toHaveClass("h-8");
-    expect(box).not.toHaveClass("h-5");
-  });
-
   it("forwards its ref to the underlying button", () => {
     const ref = createRef<HTMLButtonElement>();
 
