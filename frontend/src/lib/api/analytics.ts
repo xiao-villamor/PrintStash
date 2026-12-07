@@ -209,7 +209,7 @@ export function getBusinessSeries(
   );
 }
 
-export type ReportMetric = "failures_by_category";
+export type ReportMetric = "failures_by_category" | "material_consumption";
 export interface MetricReportRow {
   keys: Record<string, string | number | null>;
   n: number;

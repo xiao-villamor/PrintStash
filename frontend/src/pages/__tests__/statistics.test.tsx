@@ -106,6 +106,17 @@ describe("StatisticsPage", () => {
     await user.click(screen.getByRole("tab", { name: "Overview" }));
     expect(screen.getByRole("button", { name: "Line" })).toHaveAttribute("aria-pressed", "true");
   });
+  it("opens the signed-in user's dashboards from the Dashboards tab", async () => {
+    const user = userEvent.setup();
+    const { requests } = renderStatistics({
+      routes: { "GET /api/v1/analytics/dashboards": json([]) },
+    });
+
+    await user.click(await screen.findByRole("tab", { name: "Dashboards" }));
+
+    expect(await screen.findByText("No dashboards yet")).toBeVisible();
+    expect(requests().some(({ url }) => url === "/api/v1/analytics/dashboards")).toBe(true);
+  });
   describe("read recovery", () => {
     it.each([
       [403, false],

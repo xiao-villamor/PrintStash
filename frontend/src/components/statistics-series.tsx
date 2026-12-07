@@ -3,7 +3,11 @@ import { useEffect, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { StatsPanel } from "@/components/statistics/stats-panel";
-import { CHART_TICK, type BucketStyle } from "@/components/statistics/chart-format";
+import {
+  bucketFormatter,
+  CHART_TICK,
+  type BucketStyle,
+} from "@/components/statistics/chart-format";
 import { TrendChart, type TrendPoint } from "@/components/statistics/trend-chart";
 import { inputClasses } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -43,24 +47,6 @@ const OUTCOMES = [
     swatch: "bg-muted-foreground",
   },
 ] as const satisfies readonly { key: Outcome; labelKey: string; fill: string; swatch: string }[];
-
-function bucketFormatter(step: Step) {
-  return (bucket: string, style: BucketStyle) => {
-    const date = new Date(`${bucket}T00:00:00`);
-    if (step === "month") {
-      return new Intl.DateTimeFormat(currentLocale(), {
-        month: style === "long" ? "long" : "short",
-        year: style === "long" ? "numeric" : "2-digit",
-      }).format(date);
-    }
-    const day = new Intl.DateTimeFormat(currentLocale(), {
-      month: "short",
-      day: "numeric",
-      ...(style === "long" && step === "day" && { weekday: "short", year: "numeric" }),
-    }).format(date);
-    return step === "week" && style === "long" ? uiText("stats.weekOf", { date: day }) : day;
-  };
-}
 
 function value(row: BusinessMetricRow, name: string) {
   const metric = row.values[name];

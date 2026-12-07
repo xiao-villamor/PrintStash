@@ -78,6 +78,28 @@ retries, between failures, and since maintenance require a superuser.
 Printer utilization requires current view access to the printer. It uses
 operational states and maintenance windows without reading job identities.
 
+## Dashboards
+
+Each signed-in user can keep their own dashboards under **Statistics →
+Dashboards**. Nobody else sees them, administrators included. A dashboard
+holds up to 24 panels in a three-column grid. A panel stores only what to read,
+never figures: completed or failed prints, success rate, print hours, filament
+or production cost, each by day, week or month, by printer, or over the
+period. The other two kinds are failure causes and material use. Each panel
+reads the catalog when the page loads, with the viewer's own permissions and
+the period chosen at the top of the page.
+
+Change a panel from its header with the pencil button, choosing what it shows,
+how it groups and which printer it covers. Its menu sets the width, moves the
+panel or removes it; the handle in the header drags it to a new place. Changes
+are saved as you make them. **Add panels** previews each panel with the
+selected period before adding it.
+
+The API is `GET`/`POST /api/v1/analytics/dashboards` and
+`PATCH`/`DELETE /api/v1/analytics/dashboards/{id}`. A change replaces the
+dashboard's name or its whole list of panels. Another user's dashboard
+answers `404`.
+
 ## Metric reference
 
 ### Production and estimation

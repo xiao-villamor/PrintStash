@@ -24,6 +24,7 @@ import { BarChart3, Settings2 } from "lucide-react";
 import { PrintInsights } from "@/components/print-insights";
 import { StatisticsSeries } from "@/components/statistics-series";
 import { RankingTable } from "@/components/statistics/ranking-table";
+import { StatisticsDashboards } from "@/components/statistics/statistics-dashboards";
 import { StatisticsOverview } from "@/components/statistics/statistics-overview";
 import { useSearchParams, useRouter, usePathname } from "@/lib/navigation";
 import { PrinterPrintHistory } from "@/components/printer-print-history";
@@ -827,12 +828,16 @@ export default function StatisticsPage() {
   // Panel customization belongs to the legacy overview, shown without analytics.
   const [overviewFallback, setOverviewFallback] = useState(false);
   const urlTab = params.get("tab");
-  const section = urlTab === "series" || (urlTab === "insights" && user) ? urlTab : legacySection;
+  const section =
+    urlTab === "series" || ((urlTab === "insights" || urlTab === "dashboards") && user)
+      ? urlTab
+      : legacySection;
   // The overview reads the analytics catalog and reports its own loading and errors.
   const showReports = section === "rankings" || (section === "overview" && overviewFallback);
   function setSection(next: typeof section) {
     const target = new URLSearchParams(params);
-    if (next === "series" || next === "insights") target.set("tab", next);
+    target.delete("dashboard");
+    if (next === "series" || next === "insights" || next === "dashboards") target.set("tab", next);
     else {
       target.delete("tab");
       setLegacySection(next);
@@ -924,6 +929,7 @@ export default function StatisticsPage() {
           { key: "rankings", label: t("Rankings") },
           { key: "series", label: t("stats.series") },
           ...(user ? [{ key: "insights" as const, label: uiText("Insights") }] : []),
+          ...(user ? [{ key: "dashboards" as const, label: uiText("dashboards.tab") }] : []),
           ...(user?.is_superuser
             ? [{ key: "printer-history" as const, label: uiText("Printer history") }]
             : []),
@@ -944,6 +950,7 @@ export default function StatisticsPage() {
       )}
       {section === "series" && <StatisticsSeries stats={data} currency={currency} />}
       {section === "insights" && <PrintInsights standalone />}
+      {section === "dashboards" && <StatisticsDashboards period={period} currency={currency} />}
       {showReports && isLoading && (
         <div className="animate-panel-in py-16 text-center text-sm text-muted-foreground">
           {translateUiText(locale, "Loading statistics…")}
