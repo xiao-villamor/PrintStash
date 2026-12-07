@@ -409,6 +409,13 @@ within the user's role and collection permissions. See
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `VAULT_MAX_UPLOAD_MB` | `512` | Per-file upload cap; also adjust `NGINX_CLIENT_MAX_BODY_SIZE` as above. |
+| `VAULT_MAX_ARCHIVE_ENTRIES` | `500` | Files an archive import may hold, counting every opened inner archive. |
+| `VAULT_MAX_ARCHIVE_ENTRY_MB` | `512` | Largest single file inside an archive. |
+| `VAULT_MAX_ARCHIVE_UNCOMPRESSED_MB` | `2048` | Uncompressed size of an archive import, counting every opened inner archive. |
+| `VAULT_MAX_ARCHIVE_DEPTH` | `32` | Folder depth of a path inside an archive, through its inner archives. |
+| `VAULT_MAX_ARCHIVE_PATH_BYTES` | `1024` | Length of a path inside an archive, through its inner archives. |
+| `VAULT_MAX_ARCHIVE_LAYERS` | `3` | Archive layers an archive import opens. The uploaded archive is layer 1 and an archive inside it is layer 2; `1` opens only the upload. From 1 to 8. Raising it never lifts the other archive limits. |
+| `VAULT_MAX_ARCHIVE_COMPRESSION_RATIO` | `200` | An archive inside an upload that expands to more than this many times its own size is skipped, once it holds over 1 MiB. |
 | `VAULT_STAGING_MAX_PENDING` | `32` | Pending staging capacity. |
 | `VAULT_STAGING_MAX_ACTIVE_PER_USER` | `4` | Concurrent active staging operations per user. |
 | `VAULT_STAGING_MAX_GB` | `4` | Staging disk budget. |

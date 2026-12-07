@@ -195,6 +195,22 @@ def zip_bytes(entries: dict[str, bytes], *, compress: bool = True) -> bytes:
     return buffer.getvalue()
 
 
+def encrypted_zip_bytes(entries: dict[str, bytes]) -> bytes:
+    """A stored ZIP whose every member carries the "encrypted" flag.
+
+    ``zipfile`` cannot write encryption, and a reader must refuse the member
+    from the flag alone, before it tries any password; so the flag bit is set
+    on stored, readable bytes. Entry contents must not hold a ZIP signature.
+    """
+    data = bytearray(zip_bytes(entries, compress=False))
+    for signature, flag_offset in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        start = 0
+        while (found := data.find(signature, start)) >= 0:
+            data[found + flag_offset] |= 0x01
+            start = found + 4
+    return bytes(data)
+
+
 def compression_bomb_3mf(*, preview: bool = True) -> bytes:
     """A real 3MF that is tiny on disk and enormous decompressed.
 

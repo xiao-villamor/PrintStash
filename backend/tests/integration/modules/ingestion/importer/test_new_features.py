@@ -301,7 +301,13 @@ class TestInspectArchive:
             )
         )
         entries = importer.inspect_archive(archive)
-        manifest = archive_manifest("review", "parts.zip", entries)
+        manifest = archive_manifest(
+            "review",
+            "parts.zip",
+            importer.ArchiveReview(
+                layers=1, entries=entries, expanded=(), skipped=()
+            ),
+        )
         assert [
             (entry.name, entry.is_image, entry.is_document)
             for entry in manifest.entries
