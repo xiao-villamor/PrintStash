@@ -1,6 +1,7 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect, type ReactNode } from "react";
 
+import { Sparkline } from "@/components/statistics/sparkline";
 import { StatsPanel } from "@/components/statistics/stats-panel";
 import { SummaryStrip, type SummaryItem } from "@/components/statistics/summary-strip";
 import { TrendChart } from "@/components/statistics/trend-chart";
@@ -71,34 +72,6 @@ function failedCount(row: MetricReportRow) {
 
 function percent(rate: number | null) {
   return rate === null ? "—" : `${formatNumber(rate * 100, { maximumFractionDigits: 1 })}%`;
-}
-
-function Sparkline({ values, label }: { values: (number | null)[]; label: string }) {
-  const points = values
-    .map((value, index) =>
-      value === null
-        ? null
-        : `${(index / Math.max(1, values.length - 1)) * 100},${22 - value * 20}`,
-    )
-    .filter((point) => point !== null)
-    .join(" ");
-  return (
-    <svg
-      viewBox="0 0 100 24"
-      preserveAspectRatio="none"
-      className="h-6 w-full"
-      role="img"
-      aria-label={label}
-    >
-      <polyline
-        points={points}
-        fill="none"
-        stroke="var(--chart-1)"
-        strokeWidth={1.5}
-        vectorEffect="non-scaling-stroke"
-      />
-    </svg>
-  );
 }
 
 function PrintersTable({

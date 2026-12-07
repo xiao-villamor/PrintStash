@@ -14,7 +14,7 @@ export function StatsPanel({
   children,
   className,
 }: {
-  title: string;
+  title: ReactNode;
   status?: ReactNode;
   children: ReactNode;
   className?: string;
