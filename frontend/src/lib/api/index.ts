@@ -16,6 +16,7 @@ export * from "@/lib/api/filaments";
 export * from "@/lib/api/fleet";
 export * from "@/lib/api/gc";
 export * from "@/lib/api/libraries";
+export * from "@/lib/api/source-archives";
 export * from "@/lib/api/storage-connections";
 export * from "@/lib/api/inbox";
 export * from "@/lib/api/jobs";

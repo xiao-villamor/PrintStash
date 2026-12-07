@@ -36,6 +36,7 @@ from app.api.v1 import (
     setup,
     share,
     slicer_profiles,
+    source_archives,
     spoolman,
     statistics_dashboards,
     storage,
@@ -93,6 +94,7 @@ api_router.include_router(artifact_cache.router)
 api_router.include_router(mesh_workers.router)
 api_router.include_router(artifact_uploads.router)
 api_router.include_router(external_libraries.router)
+api_router.include_router(source_archives.router)
 api_router.include_router(fleet.router)
 api_router.include_router(notifications.router)
 api_router.include_router(spoolman.router)

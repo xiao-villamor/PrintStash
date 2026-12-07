@@ -325,6 +325,9 @@ from .sources import (
 from .sources import (
     RemoteDiscoveryInventory as RemoteDiscoveryInventory,
 )
+from .sources import (
+    SourceArchive as SourceArchive,
+)
 from .storage import (
     OwnedStorageObject as OwnedStorageObject,
 )
@@ -372,6 +375,9 @@ from .types import (
 )
 from .types import (
     DocumentKind as DocumentKind,
+)
+from .types import (
+    ExternalLibraryArchiveMode as ExternalLibraryArchiveMode,
 )
 from .types import (
     ExternalLibraryCollectionMode as ExternalLibraryCollectionMode,

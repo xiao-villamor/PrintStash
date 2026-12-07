@@ -5,7 +5,7 @@ description: Refine existing PrintStash screens and interactions using Impeccabl
 
 # PrintStash design review
 
-Use [DESIGN.md](../../../DESIGN.md) for PrintStash typography, tokens, components, and motion. The [frontend reference](../printstash/references/frontend.md) covers integration and prototype fidelity. [UI capture](../ui-capture/SKILL.md) covers browser evidence.
+Use [DESIGN.md](../../../DESIGN.md) for PrintStash typography, tokens, components, and motion. The [frontend reference](../frontend-engineering/references/frontend.md) covers integration and prototype fidelity. [UI capture](../ui-capture/SKILL.md) covers browser evidence.
 
 ## Choose the interaction before styling it
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -28,6 +28,7 @@ from app.db.models import (
     BackupDestinationResult,
     BackupRetryAttempt,
     BackupRun,
+    Collection,
     DerivativeGroupRegeneration,
     DerivativeKind,
     DerivativeRegeneration,
@@ -54,6 +55,7 @@ from app.db.models import (
     RemoteDiscoveryInventory,
     RestoreMarker,
     ShareLink,
+    SourceArchive,
     StorageConnection,
     StorageConnectionPurpose,
     StorageFailureDomainDeclaration,
@@ -224,6 +226,35 @@ def build_external_library(
 
         enroll_external_root(session, library)
     return library
+
+
+def build_source_archive(
+    session: Session,
+    library: ExternalLibrary,
+    source_key: str | None = None,
+    *,
+    collection: Collection | None = None,
+    **overrides: Any,
+) -> SourceArchive:
+    """An archive file a scan listed from *library*, in *collection*'s folder.
+
+    No *collection* files it at the library root. The row says what a scan
+    saw; it does not put an archive on disk, so a download needs the file too.
+    """
+    reject_aliases(overrides, {"collection_id": "collection"})
+    key = source_key or f"archive-{nth('source_archive')}.zip"
+    overrides.setdefault("size_bytes", 1024)
+    overrides.setdefault("observed_scan", f"scan-{nth('archive_scan')}")
+    return save(
+        session,
+        SourceArchive(
+            library_id=library.id,
+            source_key=key,
+            collection_id=collection.id if collection is not None else None,
+            name=PurePosixPath(key).name,
+            **overrides,
+        ),
+    )
 
 
 def build_document(

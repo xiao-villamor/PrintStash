@@ -94,7 +94,7 @@ class TestRootLayout:
                 "backend/README.md",
                 ".env.example",
                 "scripts/*.sh",
-                ".agents/skills/printstash/**/*.md",
+                ".agents/skills/**/*.md",
             )
             for path in REPO_ROOT.glob(pattern)
             # Both name retired files on purpose, to tell upgraders what replaced them.

@@ -8,6 +8,7 @@ import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
 import type {
   ExternalLibrary,
+  ExternalLibraryArchiveMode,
   ExternalLibraryCollectionMode,
   ExternalLibraryUpdate,
 } from "@/types";
@@ -16,6 +17,14 @@ const LAYOUTS = ["mirror", "single"] as const satisfies readonly ExternalLibrary
 
 function parseLayout(value: string): ExternalLibraryCollectionMode {
   return LAYOUTS.find((layout) => layout === value) ?? "mirror";
+}
+
+const ARCHIVE_MODES = ["ignore", "list"] as const satisfies readonly ExternalLibraryArchiveMode[];
+
+function parseArchiveMode(value: string): ExternalLibraryArchiveMode {
+  const mode = ARCHIVE_MODES.find((candidate) => candidate === value);
+  if (mode === undefined) throw new Error(`unknown archive mode ${value}`);
+  return mode;
 }
 
 /** Rename a library source and change how it maps to collections; a mounted
@@ -40,6 +49,7 @@ export function EditLibrarySourceModal({
   const [name, setName] = useState(source.name);
   const [folder, setFolder] = useState(source.root_path);
   const [layout, setLayout] = useState(source.collection_mode);
+  const [archives, setArchives] = useState(source.archive_mode);
   const [path, setPath] = useState(source.source_prefix ?? "");
 
   function submit(event: React.FormEvent) {
@@ -50,6 +60,7 @@ export function EditLibrarySourceModal({
     if (!mounted && path.trim() !== (source.source_prefix ?? ""))
       payload.source_prefix = path.trim();
     if (layout !== source.collection_mode) payload.collection_mode = layout;
+    if (archives !== source.archive_mode) payload.archive_mode = archives;
     if (Object.keys(payload).length > 0) onSave(payload);
     onClose();
   }
@@ -121,6 +132,23 @@ export function EditLibrarySourceModal({
             <option value="mirror">{uiText("Map subfolders to collections")}</option>
             <option value="single">{uiText("Single collection (flat)")}</option>
           </select>
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+          {uiText("Archive files")}
+          <select
+            className={inputClasses}
+            aria-label={uiText("Archive files")}
+            value={archives}
+            onChange={(event) => setArchives(parseArchiveMode(event.target.value))}
+          >
+            <option value="ignore">{uiText("Leave archives out")}</option>
+            <option value="list">{uiText("List archives for download")}</option>
+          </select>
+          <span className="text-2xs">
+            {uiText(
+              "ZIP, 7z, RAR and tar files appear in their folders and download from the source. They are never opened or copied.",
+            )}
+          </span>
         </label>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onClose}>
