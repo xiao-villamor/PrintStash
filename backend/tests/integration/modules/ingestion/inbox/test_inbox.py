@@ -684,6 +684,43 @@ class TestReconcileInterruptedItems:
             ) == result_snapshot
         assert inbox.get_backend().exists(slot_key)
 
+    def test_cleanup_recovery_keeps_an_item_retryable_when_its_commit_fails(
+        self, db_session: Session, monkeypatch, caplog
+    ) -> None:
+        from sqlalchemy.exc import OperationalError
+
+        owner = _make_user(db_session, "cleanup-recovery-locked")
+        row = _make_item(
+            db_session,
+            owner,
+            state=InboxItemState.COMPLETED,
+            retryable=True,
+            error_code="capture_upload_cleanup_pending",
+        )
+        monkeypatch.setattr(inbox, "_cleanup_capture_slots", lambda *_a, **_k: True)
+        real_commit = Session.commit
+
+        def locked(session: Session) -> None:
+            if any(
+                isinstance(obj, InboxItem) and obj.id == row.id for obj in session.dirty
+            ):
+                raise OperationalError("COMMIT", {}, Exception("database is locked"))
+            real_commit(session)
+
+        monkeypatch.setattr(Session, "commit", locked)
+
+        with caplog.at_level("WARNING", logger="app.modules.ingestion.inbox"):
+            recovered = inbox._recover_completed_capture_cleanups()  # noqa: SLF001
+
+        monkeypatch.setattr(Session, "commit", real_commit)
+        assert recovered == 0
+        assert "capture upload cleanup recovery could not commit" in caplog.text
+        db_session.expire_all()
+        fresh = db_session.get(InboxItem, row.id)
+        assert fresh is not None
+        assert fresh.retryable is True
+        assert fresh.error_code == "capture_upload_cleanup_pending"
+
     def test_reconcile_completed_v2_job_without_results_stays_retryable(
         self,
         imported_model: Model,

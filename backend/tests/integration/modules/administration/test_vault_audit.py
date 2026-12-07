@@ -1155,7 +1155,7 @@ class TestCheckDatabase:
         db_session.refresh(run)
         assert run.state == VaultAuditRunState.CANCELLED
 
-    def test_check_database_thumbnail_exists_check_raises_marks_missing(
+    def test_check_database_reports_a_failed_thumbnail_probe_as_unreadable(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         user = _make_user(db_session, "db-owner6")
@@ -1178,7 +1178,9 @@ class TestCheckDatabase:
         findings = db_session.exec(
             select(VaultAuditFinding).where(VaultAuditFinding.run_id == run.id)
         ).all()
-        assert any(f.code == "thumbnail_missing" for f in findings)
+        codes = {f.code for f in findings}
+        assert "thumbnail_unreadable" in codes
+        assert "thumbnail_missing" not in codes
 
     def test_check_database_flags_unreadable_thumbnail(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch

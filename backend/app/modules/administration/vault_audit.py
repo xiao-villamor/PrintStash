@@ -41,6 +41,7 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.administration import audit
+from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_utils import OwnedBlob, ownership_snapshot
 from app.schemas.maintenance import VaultAuditFindingRead, VaultAuditRunRead
@@ -573,16 +574,27 @@ def _check_database(session: Session, run: VaultAuditRun) -> None:
                 or backend.thumbnail_key(model.thumbnail_file_id)
             )
             legacy = backend.legacy_thumbnail_key(model.thumbnail_file_id)
+            key: str | None
             try:
                 if backend.exists(current):
                     key = current
                 else:
                     compatibility = backend.thumbnail_key(model.thumbnail_file_id)
                     key = compatibility if backend.exists(compatibility) else legacy
-                present = backend.exists(key)
+                if not backend.exists(key):
+                    key = None
+                readable = True
             except Exception:
-                present = False
-            if not present:
+                # A failed probe cannot prove the thumbnail is absent; report
+                # it as unreadable so the finding names what was observed.
+                logger.warning(
+                    "vault audit could not probe thumbnail model_id=%s",
+                    model.id,
+                    exc_info=True,
+                )
+                key = None
+                readable = False
+            if key is None and readable:
                 _add(
                     session,
                     run,
@@ -593,26 +605,31 @@ def _check_database(session: Session, run: VaultAuditRun) -> None:
                     details={"model_id": model.id, "file_id": model.thumbnail_file_id},
                     repair_action="regenerate_thumbnail",
                 )
-            else:
-                try:
-                    from PIL import Image
+            elif key is None or not _thumbnail_verifies(backend, key):
+                _add(
+                    session,
+                    run,
+                    code="thumbnail_unreadable",
+                    severity=VaultAuditSeverity.WARNING,
+                    resource_type="model",
+                    identifier=model.name,
+                    details={
+                        "model_id": model.id,
+                        "file_id": model.thumbnail_file_id,
+                    },
+                    repair_action="regenerate_thumbnail",
+                )
 
-                    with backend.local_path(key) as path, Image.open(path) as image:
-                        image.verify()
-                except Exception:
-                    _add(
-                        session,
-                        run,
-                        code="thumbnail_unreadable",
-                        severity=VaultAuditSeverity.WARNING,
-                        resource_type="model",
-                        identifier=model.name,
-                        details={
-                            "model_id": model.id,
-                            "file_id": model.thumbnail_file_id,
-                        },
-                        repair_action="regenerate_thumbnail",
-                    )
+
+def _thumbnail_verifies(backend: StorageBackend, key: str) -> bool:
+    from PIL import Image
+
+    try:
+        with backend.local_path(key) as path, Image.open(path) as image:
+            image.verify()
+    except Exception:  # noqa: BLE001 - any decode or read failure is the finding
+        return False
+    return True
 
 
 def _check_external(

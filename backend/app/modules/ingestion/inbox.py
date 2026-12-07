@@ -26,12 +26,13 @@ from printstash_core.imports import (
 from printstash_core.imports.contracts import MAX_MANIFEST_BYTES, CaptureFile
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import update as sql_update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import Session, col, or_, select
 
 from app.core.cancellation import OperationCancelled, checkpoint
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
+from app.core.logging import get_logger
 from app.core.metrics import record_capture_operation
 from app.core.provider_redaction import redact_url
 from app.core.time import ensure_utc, utcnow
@@ -119,6 +120,8 @@ from app.schemas.inbox import (
     InboxItemUpdate,
     InboxManifestRead,
 )
+
+logger = get_logger(__name__)
 
 _inbox_manifest_adapter = TypeAdapter(InboxManifestRead)
 
@@ -1320,8 +1323,13 @@ def upload_capture_slot(
             try:
                 if staging_leases.remove_capture_slot_staging(session, slot_id=slot.id):
                     session.commit()
-            except Exception:
+            except Exception:  # noqa: BLE001 - cleanup must not mask the upload outcome
                 session.rollback()
+                logger.warning(
+                    "capture slot staging cleanup failed slot_id=%s",
+                    slot.id,
+                    exc_info=True,
+                )
 
 
 def _receipt_json(receipt: CreationReceipt) -> str:
@@ -3842,8 +3850,14 @@ def _recover_completed_capture_cleanups() -> int:
             session.add(row)
             try:
                 session.commit()
-            except Exception:
+            except SQLAlchemyError:
+                # The item stays retryable; the next recovery pass tries again.
                 session.rollback()
+                logger.warning(
+                    "capture upload cleanup recovery could not commit item_id=%s",
+                    item_id,
+                    exc_info=True,
+                )
                 continue
             recovered += 1
     return recovered
