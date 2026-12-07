@@ -6,7 +6,6 @@ import atexit
 import os
 import re
 import shutil
-import sys
 import tempfile
 from pathlib import Path
 from types import ModuleType
@@ -60,6 +59,9 @@ from app.db.session import (  # noqa: E402
 from app.modules.printing.printer_hub import PrinterHub  # noqa: E402
 from tests import _column_lengths, containers  # noqa: E402
 from tests._statements import StatementLog  # noqa: E402
+from tests.fixtures.native_extension import (  # noqa: E402
+    native_extension_dir as native_extension_dir,
+)
 
 _TIER_MARKERS = {"contract": "contract", "e2e": "e2e"}
 _RESOURCE_DIRS = {"postgres": "postgres"}
@@ -722,14 +724,6 @@ def sql_statements() -> StatementLog:
     return StatementLog()
 
 
-@pytest.fixture(scope="session")
-def native_extension_dir(tmp_path_factory) -> Path:
-    """A directory holding ``printstash_native`` built from this checkout."""
-    from tests.native_support import build_native
-
-    return build_native(tmp_path_factory.mktemp("printstash-native"))
-
-
 @pytest.fixture
 def canonical_3mf_writer(
     native_extension_dir: Path, monkeypatch
@@ -743,25 +737,12 @@ def canonical_3mf_writer(
     import importlib
 
     from app.modules.media import canonical_3mf
+    from tests.fixtures.native_extension import importable
 
-    monkeypatch.syspath_prepend(str(native_extension_dir))
-    inherited = os.environ.get("PYTHONPATH")
-    monkeypatch.setenv(
-        "PYTHONPATH",
-        str(native_extension_dir)
-        if not inherited
-        else f"{native_extension_dir}{os.pathsep}{inherited}",
-    )
-    previous = sys.modules.pop("printstash_native", None)
-    try:
+    with importable(monkeypatch, native_extension_dir):
         module = importlib.import_module("printstash_native")
         monkeypatch.setattr(canonical_3mf, "_module", module)
         yield module
-    finally:
-        if previous is None:
-            sys.modules.pop("printstash_native", None)
-        else:
-            sys.modules["printstash_native"] = previous
 
 
 @pytest.fixture

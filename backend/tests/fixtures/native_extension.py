@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -65,20 +66,38 @@ def _fresh_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(native_render, "_verified", {})
 
 
+@contextmanager
+def importable(monkeypatch: pytest.MonkeyPatch, directory: Path) -> Iterator[None]:
+    """``printstash_native`` from ``directory``, here and in started workers.
+
+    The module leaves ``sys.modules`` with the block. ``monkeypatch.delitem``
+    records nothing for a key that is absent, so a module imported inside the
+    block used to stay loaded, and later tests in the worker rendered through
+    the native kernels instead of the NumPy reference they spy on.
+    """
+    monkeypatch.syspath_prepend(str(directory))
+    inherited = os.environ.get("PYTHONPATH")
+    monkeypatch.setenv(
+        "PYTHONPATH", os.pathsep.join(filter(None, [str(directory), inherited]))
+    )
+    previous = sys.modules.pop("printstash_native", None)
+    try:
+        yield
+    finally:
+        if previous is None:
+            sys.modules.pop("printstash_native", None)
+        else:
+            sys.modules["printstash_native"] = previous
+
+
 @pytest.fixture
 def with_native_extension(
     monkeypatch: pytest.MonkeyPatch, native_extension_dir: Path
 ) -> Iterator[Path]:
     """This process and the workers it starts can import the built module."""
-    monkeypatch.syspath_prepend(str(native_extension_dir))
-    monkeypatch.delitem(sys.modules, "printstash_native", raising=False)
-    inherited = os.environ.get("PYTHONPATH")
-    monkeypatch.setenv(
-        "PYTHONPATH",
-        os.pathsep.join(filter(None, [str(native_extension_dir), inherited])),
-    )
     _fresh_adapter(monkeypatch)
-    yield native_extension_dir
+    with importable(monkeypatch, native_extension_dir):
+        yield native_extension_dir
 
 
 @pytest.fixture

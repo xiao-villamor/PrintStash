@@ -239,7 +239,7 @@ cargo test --release -- --ignored           # 1M- and 2M-face scenes
 
 CI runs the first three in the `Native kernels` job. The application's tests
 build `printstash_native` from `backend/rust` themselves
-(`backend/tests/native_support.py`) for the canonical 3MF route, worker and
+(`backend/tests/fixtures/native_extension.py`) for the canonical 3MF route, worker and
 end-to-end download.
 
 ## Known differences from the reference
