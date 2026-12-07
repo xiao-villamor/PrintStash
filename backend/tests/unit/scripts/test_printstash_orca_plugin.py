@@ -248,3 +248,39 @@ def test_project_save_events_queue_exact_snapshot(configured, host, tmp_path):
     assert len(pending) == 1
     assert pending[0].path.read_bytes() == b"saved with supports"
     assert queue.lookup(edited) == source
+
+
+def test_failed_source_does_not_delay_another_project(configured, tmp_path):
+    from printstash_orca_project_sync import ProjectQueue, ProjectSource
+
+    queue = ProjectQueue(tmp_path / "queue")
+    origin = "https://printstash.example.test"
+    for source_id, saves in ((7, [b"A1", b"A2"]), (8, [b"B1"])):
+        file = tmp_path / f"project-{source_id}.3mf"
+        file.write_bytes(b"original")
+        queue.bind(file, ProjectSource(origin, "test-user", source_id))
+        for content in saves:
+            file.write_bytes(content)
+            queue.enqueue(file, file)
+    uploaded = []
+
+    def upload_project(save):
+        uploaded.append(save.path.read_bytes())
+        if save.source.source_id == 7:
+            raise OSError("source currently unavailable")
+        return 21
+
+    configured._project_client = lambda config: SimpleNamespace(upload=upload_project)
+    notices = []
+    configured._notify_project = lambda message, retry=None: notices.append(
+        (message, retry)
+    )
+    configured._upload_projects(queue, {"url": origin, "username": "test-user"})
+
+    assert uploaded == [b"A1", b"B1"]
+    assert [save.path.read_bytes() for save in queue.pending(origin, "test-user")] == [
+        b"A1",
+        b"A2",
+    ]
+    assert len(notices) == 1
+    assert callable(notices[0][1])

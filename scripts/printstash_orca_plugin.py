@@ -349,33 +349,50 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
         if not self._project_stopped:
             self._worker().submit(self._upload_projects, self._queue(), config)
 
+    def _retry_project_upload(self):
+        try:
+            current = parse_config(self.get_config())
+            if current["enabled"]:
+                self._schedule_project_upload(current)
+            return True
+        except Exception:
+            return False
+
     def _upload_projects(self, queue, config):
         try:
             saves = queue.pending(config["url"], config["username"])
             if not saves or self._project_stopped:
                 return
             client = self._project_client(config)
-            for save in saves:
-                if self._project_stopped:
-                    return
-                client.upload(save)
-                queue.confirm(save)
-            self._notify_project("Project versions saved.")
         except Exception:
             if not self._project_stopped:
-
-                def retry():
-                    try:
-                        current = parse_config(self.get_config())
-                        if current["enabled"]:
-                            self._schedule_project_upload(current)
-                        return True
-                    except Exception:
-                        return False
-
                 self._notify_project(
-                    "Project saved locally. Upload pending.", retry=retry
+                    "Project saved locally. Upload pending.",
+                    retry=self._retry_project_upload,
                 )
+            return
+
+        # A later snapshot of the same source cannot overtake a failed save.
+        # Independent projects may continue even if one source is unavailable.
+        pending_sources = set()
+        for save in saves:
+            if self._project_stopped:
+                return
+            source_id = save.source.source_id
+            if source_id in pending_sources:
+                continue
+            try:
+                client.upload(save)
+                queue.confirm(save)
+            except Exception:
+                pending_sources.add(source_id)
+        if pending_sources:
+            self._notify_project(
+                "Project saved locally. Upload pending.",
+                retry=self._retry_project_upload,
+            )
+        else:
+            self._notify_project("Project versions saved.")
 
     def _open_project(self, request: OpenRequest, queue: ProjectQueue, config):
         destination = None

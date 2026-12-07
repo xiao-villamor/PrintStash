@@ -148,3 +148,90 @@ def test_project_upload_requires_edit_access(
     assert denied.status_code == 403, denied.text
     history = client.get(versions_url, headers=auth_headers)
     assert history.json() == {"latest_file_id": None, "file_ids": []}
+
+
+def test_queued_project_save_rechecks_source_permission(
+    tmp_path,
+    client,
+    auth_headers,
+    db_session,
+    make_collection,
+    make_user,
+    grant_role,
+    headers_for,
+):
+    from app.db.models import CollectionRole
+    from tests.integration.api.v1._ingest_assertions import drain_work
+
+    use_local_storage(tmp_path)
+    collection = make_collection("Shared projects")
+    editor = make_user("temporary-editor")
+    grant = grant_role(editor, collection, CollectionRole.EDIT)
+    editor_headers = headers_for(editor, scope="write")
+    original = build_profile_project({"printer_model": "P1S", "layer_height": "0.2"})
+    edited = build_profile_project({"printer_model": "QIDI Q2", "layer_height": "0.15"})
+    source = completed_job(
+        client,
+        client.post(
+            "/api/v1/ingest/model",
+            headers=auth_headers,
+            files={"file": ("source.3mf", original, "model/3mf")},
+            data={"collection": collection.path},
+        ),
+    )
+    versions_url = f"/api/v1/files/{source['file_id']}/project-versions"
+    accepted = client.post(
+        versions_url,
+        headers=editor_headers,
+        files={"file": ("edited.3mf", edited, "model/3mf")},
+        data={"operation_id": "49687542-4deb-4b83-bbff-a808cb5c2401"},
+    )
+    assert accepted.status_code == 202, accepted.text
+    db_session.delete(grant)
+    db_session.commit()
+
+    drain_work()
+
+    job_id = accepted.json()["job_id"]
+    job = client.get(f"/api/v1/jobs/{job_id}", headers=editor_headers).json()
+    assert job["state"] == "failed", job
+    assert job["error"] == "collection_permission_denied", job
+    assert client.get(versions_url, headers=auth_headers).json()["file_ids"] == []
+
+
+def test_project_upload_targets_the_named_source_id_even_with_matching_bytes(
+    tmp_path, client, auth_headers
+):
+    use_local_storage(tmp_path)
+
+    def ingest(height):
+        raw = build_profile_project({"printer_model": "P1S", "layer_height": height})
+        receipt = completed_job(
+            client,
+            client.post(
+                "/api/v1/ingest/model",
+                headers=auth_headers,
+                files={"file": ("same-name.3mf", raw, "model/3mf")},
+            ),
+        )
+        return raw, receipt
+
+    _, first = ingest("0.2")
+    second_bytes, second = ingest("0.16")
+    assert first["model_id"] != second["model_id"]
+    first_url = f"/api/v1/files/{first['file_id']}/project-versions"
+    saved = completed_job(
+        client,
+        client.post(
+            first_url,
+            headers=auth_headers,
+            files={"file": ("same-name.3mf", second_bytes, "model/3mf")},
+            data={"operation_id": "49687542-4deb-4b83-bbff-a808cb5c2401"},
+        ),
+    )
+    assert saved["model_id"] == first["model_id"]
+    assert client.get(first_url, headers=auth_headers).json()["file_ids"] == [
+        saved["file_id"]
+    ]
+    second_url = f"/api/v1/files/{second['file_id']}/project-versions"
+    assert client.get(second_url, headers=auth_headers).json()["file_ids"] == []
