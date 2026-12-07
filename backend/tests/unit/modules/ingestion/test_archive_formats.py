@@ -667,16 +667,22 @@ class TestZipMembers:
             )
 
 
-@pytest.mark.parametrize("archive", FORMATS, ids=lambda archive: archive.value)
-def test_plans_the_files_with_their_inflated_bytes(tmp_path, archive) -> None:
-    source = tmp_path / "source"
-    source.write_bytes(_build(archive, ENTRIES))
+class TestPlanZip:
+    @pytest.mark.parametrize("archive", FORMATS, ids=lambda archive: archive.value)
+    def test_plans_the_kept_files_with_their_inflated_bytes(
+        self, tmp_path, archive
+    ) -> None:
+        source = tmp_path / "source"
+        source.write_bytes(_build(archive, ENTRIES))
 
-    plan = archive_formats.plan_zip(
-        source, archive, limits=LIMITS, keep=_keep, on_chunk=lambda: None
-    )
+        plan = archive_formats.plan_zip(
+            source, archive, limits=LIMITS, keep=_keep, on_chunk=lambda: None
+        )
 
-    assert (plan.files, plan.inflated_bytes) == (2, len(b"solid a") + len(b"PK-3mf"))
+        assert (plan.files, plan.inflated_bytes) == (
+            2,
+            len(b"solid a") + len(b"PK-3mf"),
+        )
 
 
 class TestRarMembers:

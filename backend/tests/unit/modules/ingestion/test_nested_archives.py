@@ -260,9 +260,7 @@ class TestLayers:
             tmp_path, workspaces, {"two.zip": layer2}, _limits(layers=layers)
         ) as view:
             assert [archive.path for archive in view.expanded] == opened
-            assert {
-                archive.path: archive.layer for archive in view.skipped
-            } == skipped
+            assert {archive.path: archive.layer for archive in view.skipped} == skipped
             assert all(
                 archive.reason is ArchiveSkipReason.LAYER_LIMIT
                 for archive in view.skipped
@@ -472,7 +470,9 @@ class TestSharedLimits:
     ) -> None:
         inner = zip_bytes({f"{index}.stl": b"s" for index in range(6)})
 
-        with _view(tmp_path, workspaces, {"b.zip": inner}, _limited(max_entries=5)) as view:
+        with _view(
+            tmp_path, workspaces, {"b.zip": inner}, _limited(max_entries=5)
+        ) as view:
             assert _skipped(view) == {"b.zip": ArchiveSkipReason.TOO_MANY_ENTRIES}
 
     def test_frees_a_refused_archive_share_for_its_siblings(
@@ -540,9 +540,7 @@ class TestSharedLimits:
         with _view(tmp_path, workspaces, {"b.zip": inner}, limits) as view:
             assert _skipped(view) == {"b.zip": ArchiveSkipReason.TOO_MANY_ENTRIES}
 
-    def test_refuses_the_upload_itself_over_a_limit(
-        self, tmp_path, workspaces
-    ) -> None:
+    def test_refuses_the_upload_itself_over_a_limit(self, tmp_path, workspaces) -> None:
         entries = {f"{index}.stl": b"s" for index in range(6)}
 
         with pytest.raises(ArchivePolicyError, match="archive_too_many_entries"):
@@ -578,7 +576,5 @@ class TestCompressionRatio:
     def test_layer_setting_does_not_lift_the_ratio(self, tmp_path, workspaces) -> None:
         bomb = zip_bytes({"zeros.stl": bytes(2 << 20)})
 
-        with _view(
-            tmp_path, workspaces, {"bomb.zip": bomb}, _limits(layers=8)
-        ) as view:
+        with _view(tmp_path, workspaces, {"bomb.zip": bomb}, _limits(layers=8)) as view:
             assert _skipped(view) == {"bomb.zip": ArchiveSkipReason.COMPRESSION_RATIO}

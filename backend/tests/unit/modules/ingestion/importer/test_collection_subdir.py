@@ -18,7 +18,9 @@ class TestCollectionSubdir:
         assert collection_subdir("kit.zip/legs.tar.gz/left", folders) == "kit/legs/left"
 
     def test_keeps_a_real_folder_that_looks_like_an_archive(self) -> None:
-        assert collection_subdir("renders.zip/front", frozenset()) == "renders.zip/front"
+        assert (
+            collection_subdir("renders.zip/front", frozenset()) == "renders.zip/front"
+        )
 
     def test_keeps_the_archive_root_empty(self) -> None:
         assert collection_subdir("", frozenset({"parts/arm.rar"})) == ""
