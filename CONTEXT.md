@@ -332,6 +332,13 @@ the Vault, and an upload that explicitly targets the source is refused
 (`library_source_read_only`). Write-back only adds files and never overwrites
 existing bytes.
 
+**Source archive**:
+An archive file (ZIP, 7z, RAR, tar) found by a scan of an External library
+whose archive mode is `list` (`ExternalLibrary.archive_mode`). It is listed under
+the collection of its folder and downloaded from the source; it is never opened,
+hashed or copied, and it is neither a Model nor an Artifact. Scans own the rows
+in `source_archives`: an archive missing from a completed scan is removed.
+
 ### Background work
 
 **Job**:
