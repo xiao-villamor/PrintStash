@@ -333,6 +333,31 @@ describe("popup browser adapters", () => {
     expect(preview.dataset.corner).toBe("top-left");
   });
 
+  it("locks the button style while the page button is off", async () => {
+    await fakeBrowser.storage.local.set({ "launcher.enabled": false });
+    await import("../popup.ts");
+    button("#tab-settings").click();
+
+    await vi.waitFor(() =>
+      expect(requiredElement("#launcher-options", HTMLFieldSetElement).disabled).toBe(true),
+    );
+    expect(requiredElement("#launcher-enabled", HTMLInputElement).checked).toBe(false);
+  });
+
+  it("unlocks the button style when the page button is turned on", async () => {
+    await fakeBrowser.storage.local.set({ "launcher.enabled": false });
+    await import("../popup.ts");
+    button("#tab-settings").click();
+    const options = requiredElement("#launcher-options", HTMLFieldSetElement);
+    await vi.waitFor(() => expect(options.disabled).toBe(true));
+
+    requiredElement("#launcher-enabled", HTMLInputElement).click();
+
+    await vi.waitFor(() => expect(options.disabled).toBe(false));
+    const { launcherPreferences } = await import("../launcher-preferences.ts");
+    expect((await launcherPreferences(fakeBrowser.storage).read()).enabled).toBe(true);
+  });
+
   it("restores a hidden site from Settings", async () => {
     const origin = "https://www.thingiverse.com/*";
     fakeBrowser.tabs.query = vi
