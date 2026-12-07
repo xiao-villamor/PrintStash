@@ -23426,7 +23426,8 @@
           "layer_height_mm",
           "wall_loops",
           "infill_percent",
-          "plates"
+          "plates",
+          "slicer"
         ],
         "title": "ProjectProfile",
         "type": "object"
