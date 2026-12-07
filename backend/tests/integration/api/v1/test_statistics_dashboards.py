@@ -14,7 +14,9 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from app.db.models import StatisticsDashboard, User
+from app.db.models import StatisticsDashboard
+from app.modules.analytics.dashboards import DashboardCreate, create_dashboard
+from tests.factories.protocols import MakeUser
 from tests.integration.conftest import UserHeaders
 
 URL = "/api/v1/analytics/dashboards"
@@ -250,10 +252,12 @@ class TestDeleteDashboard:
         assert len(client.get(URL, headers=owner).json()) == 1
 
     def test_goes_with_its_owner(
-        self, client: TestClient, user_headers: UserHeaders, db_session: Session
+        self, make_user: MakeUser, db_session: Session
     ) -> None:
-        _create(client, user_headers("leaver"))
-        owner = db_session.exec(select(User).where(User.username == "leaver")).one()
+        # Signed out on purpose: a session would be another row naming the user.
+        owner = make_user("leaver")
+        assert owner.id is not None
+        create_dashboard(db_session, owner.id, DashboardCreate(name="Morning check"))
 
         db_session.delete(owner)
         db_session.commit()
