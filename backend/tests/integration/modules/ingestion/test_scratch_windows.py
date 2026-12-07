@@ -1,7 +1,9 @@
 """Disposable ingest bytes remain owned and charged until proven cleanup."""
 
+import functools
 import hashlib
 import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -847,3 +849,82 @@ class TestParentAdmission:
             assert session.exec(select(IngestionScratchWindow)).all() == []
             assert session.exec(select(CapacityReservation)).all() == []
         assert list(parent.iterdir()) == []
+
+
+@pytest.fixture
+def unsigned_filesystem_inodes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pretend the ingest volume hands out inodes with the 64th bit set.
+
+    PostgreSQL stores filesystem identities in signed BIGINT columns; the
+    type decorator folds the unsigned value. Without it, an inode >= 2**63
+    overflows on INSERT (create) and UPDATE (seal).
+    """
+
+    def with_unsigned_inode(read_stat):
+        @functools.wraps(read_stat)
+        def read(*args, **kwargs):
+            info = read_stat(*args, **kwargs)
+            fields = list(info)
+            fields[stat.ST_INO] = info.st_ino | (1 << 63)
+            return os.stat_result(
+                fields,
+                {
+                    "st_atime_ns": info.st_atime_ns,
+                    "st_mtime_ns": info.st_mtime_ns,
+                    "st_ctime_ns": info.st_ctime_ns,
+                },
+            )
+
+        return read
+
+    monkeypatch.setattr(os, "lstat", with_unsigned_inode(os.lstat))
+    monkeypatch.setattr(os, "stat", with_unsigned_inode(os.stat))
+    monkeypatch.setattr(os, "fstat", with_unsigned_inode(os.fstat))
+
+
+class TestScratchWindowsUnsignedIdentities:
+    def test_records_unsigned_parent_identities(
+        self, local_storage, unsigned_filesystem_inodes
+    ):
+        window = scratch_windows.create_window(
+            kind=scratch_windows.WindowKind.LOCAL_COPY, max_bytes=16
+        )
+        with get_session_factory().scoped_session() as session:
+            row = session.get(IngestionScratchWindow, window.id)
+            assert row is not None
+            real = (window.directory.parent).lstat()
+            assert row.parent_device == real.st_dev
+            assert row.parent_inode == real.st_ino | (1 << 63)
+
+    def test_seals_unsigned_output_identities(
+        self, local_storage, unsigned_filesystem_inodes
+    ):
+        window = scratch_windows.create_window(
+            kind=scratch_windows.WindowKind.LOCAL_COPY, max_bytes=16
+        )
+        output = window.directory / "part.gcode"
+        output.write_bytes(b"owned")
+        window.seal(output)
+        with get_session_factory().scoped_session() as session:
+            row = session.get(IngestionScratchWindow, window.id)
+            assert row is not None
+            real = os.lstat(output)
+            assert row.output_name == "part.gcode"
+            assert row.output_device == real.st_dev
+            assert row.output_inode == real.st_ino | (1 << 63)
+            assert row.phase == scratch_windows.ScratchWindowPhase.SEALED
+
+    def test_cleans_up_a_sealed_window_with_unsigned_identities(
+        self, local_storage, unsigned_filesystem_inodes
+    ):
+        window = scratch_windows.create_window(
+            kind=scratch_windows.WindowKind.LOCAL_COPY, max_bytes=16
+        )
+        output = window.directory / "part.gcode"
+        output.write_bytes(b"owned")
+        window.seal(output)
+        window.detach()
+        assert scratch_windows.cleanup_window(window.id)
+        with get_session_factory().scoped_session() as session:
+            assert session.get(IngestionScratchWindow, window.id) is None
+            assert session.get(CapacityReservation, window.operation_id) is None
