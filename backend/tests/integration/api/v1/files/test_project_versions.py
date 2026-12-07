@@ -1,0 +1,145 @@
+"""Persist an editable project without losing its original source."""
+
+from tests._env import use_local_storage
+from tests.fixtures.three_mf_projects import build_profile_project
+from tests.integration.api.v1._ingest_assertions import completed_job
+
+
+def test_saves_editable_project_under_the_source(tmp_path, client, auth_headers):
+    use_local_storage(tmp_path)
+    original = build_profile_project({"printer_model": "P1S", "layer_height": "0.2"})
+    edited = build_profile_project({"printer_model": "QIDI Q2", "layer_height": "0.16"})
+    source = completed_job(
+        client,
+        client.post(
+            "/api/v1/ingest/model",
+            headers=auth_headers,
+            files={"file": ("source.3mf", original, "model/3mf")},
+        ),
+    )
+    versions_url = f"/api/v1/files/{source['file_id']}/project-versions"
+    saved = completed_job(
+        client,
+        client.post(
+            versions_url,
+            headers=auth_headers,
+            files={"file": ("project.3mf", edited, "model/3mf")},
+            data={"operation_id": "49687542-4deb-4b83-bbff-a808cb5c2401"},
+        ),
+    )
+    assert saved["model_id"] == source["model_id"]
+    assert saved["file_id"] != source["file_id"]
+    history = client.get(versions_url, headers=auth_headers)
+    assert history.status_code == 200, history.text
+    assert history.json()["latest_file_id"] == saved["file_id"]
+    for file_id, expected in (
+        (source["file_id"], original),
+        (saved["file_id"], edited),
+    ):
+        download = client.get(f"/api/v1/files/{file_id}/download", headers=auth_headers)
+        assert download.status_code == 200, download.text
+        assert download.content == expected
+
+
+def test_stale_retry_cannot_restore_an_older_project(tmp_path, client, auth_headers):
+    use_local_storage(tmp_path)
+    original = build_profile_project({"printer_model": "P1S", "layer_height": "0.2"})
+    source = completed_job(
+        client,
+        client.post(
+            "/api/v1/ingest/model",
+            headers=auth_headers,
+            files={"file": ("source.3mf", original, "model/3mf")},
+        ),
+    )
+    versions_url = f"/api/v1/files/{source['file_id']}/project-versions"
+
+    def save(operation_id, project):
+        return completed_job(
+            client,
+            client.post(
+                versions_url,
+                headers=auth_headers,
+                files={"file": ("project.3mf", project, "model/3mf")},
+                data={"operation_id": operation_id},
+            ),
+        )["file_id"]
+
+    first_operation = "49687542-4deb-4b83-bbff-a808cb5c2401"
+    first_project = build_profile_project(
+        {"printer_model": "QIDI Q2", "layer_height": "0.16"}
+    )
+    second_project = build_profile_project(
+        {"printer_model": "QIDI Q2", "layer_height": "0.24"}
+    )
+    first = save(first_operation, first_project)
+    second = save("6e6d06a1-d905-43c7-b9eb-5babd05692b5", second_project)
+    assert save(first_operation, first_project) == first
+    history = client.get(versions_url, headers=auth_headers)
+    assert history.status_code == 200, history.text
+    assert history.json()["latest_file_id"] == second
+
+
+def test_rejects_reused_operation_with_different_bytes(tmp_path, client, auth_headers):
+    from tests.integration.api.v1._ingest_assertions import drain_work
+
+    use_local_storage(tmp_path)
+    original = build_profile_project({"printer_model": "P1S", "layer_height": "0.2"})
+    source = completed_job(
+        client,
+        client.post(
+            "/api/v1/ingest/model",
+            headers=auth_headers,
+            files={"file": ("source.3mf", original, "model/3mf")},
+        ),
+    )
+    versions_url = f"/api/v1/files/{source['file_id']}/project-versions"
+
+    def submit(layer_height):
+        project = build_profile_project(
+            {"printer_model": "QIDI Q2", "layer_height": layer_height}
+        )
+        return client.post(
+            versions_url,
+            headers=auth_headers,
+            files={"file": ("project.3mf", project, "model/3mf")},
+            data={"operation_id": "49687542-4deb-4b83-bbff-a808cb5c2401"},
+        )
+
+    first = completed_job(client, submit("0.16"))
+    retry = submit("0.24")
+    assert retry.status_code == 202, retry.text
+    drain_work()
+    job_id = retry.json()["job_id"]
+    rejected = client.get(f"/api/v1/jobs/{job_id}", headers=auth_headers).json()
+    assert rejected["state"] == "failed", rejected
+    assert rejected["error"] == "project_save_operation_conflict"
+    history = client.get(versions_url, headers=auth_headers)
+    assert history.json()["file_ids"] == [first["file_id"]]
+
+
+def test_project_upload_requires_edit_access(
+    tmp_path, client, auth_headers, make_collection, user_headers
+):
+    use_local_storage(tmp_path)
+    collection = make_collection("Private projects")
+    project = build_profile_project({"printer_model": "P1S", "layer_height": "0.2"})
+    source = completed_job(
+        client,
+        client.post(
+            "/api/v1/ingest/model",
+            headers=auth_headers,
+            files={"file": ("source.3mf", project, "model/3mf")},
+            data={"collection": collection.path},
+        ),
+    )
+    versions_url = f"/api/v1/files/{source['file_id']}/project-versions"
+    denied = client.post(
+        versions_url,
+        headers=user_headers("outside-project-editor", scope="write"),
+        files={"file": ("project.3mf", project, "model/3mf")},
+        data={"operation_id": "49687542-4deb-4b83-bbff-a808cb5c2401"},
+    )
+    assert denied.status_code == 403, denied.text
+    history = client.get(versions_url, headers=auth_headers)
+    assert history.json() == {"latest_file_id": None, "file_ids": []}

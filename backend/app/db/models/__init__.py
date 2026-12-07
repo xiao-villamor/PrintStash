@@ -201,6 +201,7 @@ from .library import (
 from .library import (
     PartOption as PartOption,
 )
+from .library import ProjectVersion as ProjectVersion
 from .library import (
     SavedView as SavedView,
 )

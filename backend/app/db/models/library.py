@@ -220,6 +220,26 @@ class FilePlate(SQLModel, table=True):
     max_y: float
 
 
+class ProjectVersion(SQLModel, table=True):
+    """The original Artifact from which an editable project was saved."""
+
+    __tablename__ = "project_versions"
+
+    file_id: int = Field(
+        sa_column=Column(
+            Integer, ForeignKey("files.id", ondelete="CASCADE"), primary_key=True
+        )
+    )
+    source_id: int = Field(
+        sa_column=Column(
+            Integer,
+            ForeignKey("files.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        )
+    )
+
+
 class File(SQLModel, table=True):
     """Physical artifact stored on disk; many-to-one with Model."""
 
