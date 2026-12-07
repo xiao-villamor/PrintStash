@@ -19,6 +19,7 @@ from app.modules.ingestion.artifact_uploads import (
     SqlArtifactUploadManager,
     UploadRequest,
 )
+from app.modules.ingestion.artifact_uploads import manager as manager_module
 from app.modules.ingestion.artifact_uploads.api_chunks import CHUNK_SIZE
 from app.modules.ingestion.artifact_uploads.contracts import ChunkReceipt
 from app.modules.storage.storage_backend.contracts import (
@@ -26,6 +27,7 @@ from app.modules.storage.storage_backend.contracts import (
     NativeMultipartHandle,
     NativeMultipartPart,
 )
+from app.modules.storage.storage_backend.runtime import StorageBackendNotBound
 
 
 class _NativeBackend:
@@ -74,6 +76,30 @@ def _upload_request() -> UploadRequest:
 
 
 class TestSqlArtifactUploadManager:
+    def test_offers_only_api_uploads_before_storage_is_bound(
+        self, db_session: Session, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def unbound():
+            raise StorageBackendNotBound("storage_backend_not_bound")
+
+        monkeypatch.setattr(manager_module, "get_backend", unbound)
+
+        manager = SqlArtifactUploadManager(db_session, staging_root=tmp_path)
+
+        assert manager.native_adapter is None
+        assert manager.api_adapter.root == tmp_path
+
+    def test_propagates_a_storage_failure_other_than_an_unbound_backend(
+        self, db_session: Session, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def broken():
+            raise RuntimeError("storage adapter failed to open")
+
+        monkeypatch.setattr(manager_module, "get_backend", broken)
+
+        with pytest.raises(RuntimeError, match="storage adapter failed to open"):
+            SqlArtifactUploadManager(db_session, staging_root=tmp_path)
+
     def test_rejects_inactive_sessions_at_every_transfer_boundary(
         self, db_session: Session, make_user, make_artifact_upload, tmp_path
     ) -> None:

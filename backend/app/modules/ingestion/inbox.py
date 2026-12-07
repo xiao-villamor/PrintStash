@@ -88,7 +88,10 @@ from app.modules.storage.storage_backend.contracts import (
     StorageBackend,
     StorageCollisionError,
 )
-from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_backend.runtime import (
+    StorageBackendNotBound,
+    get_backend,
+)
 from app.modules.storage.storage_deletion import (
     enqueue_prevalidated_receipt,
 )
@@ -3733,15 +3736,11 @@ def _dismiss_browser_lease(session: Session, row: InboxItem) -> bool:
             return True
         except OSError:
             pass
-        detail = (
-            "staging_expired" if "expired" in str(exc) else "staging_cleanup_failed"
-        )
-        raise OperationError(detail, kind=ErrorKind.CONFLICT) from exc
+        raise OperationError("staging_cleanup_failed", kind=ErrorKind.CONFLICT) from exc
+    except staging_leases.StagingLeaseExpired as exc:
+        raise OperationError("staging_expired", kind=ErrorKind.CONFLICT) from exc
     except staging_leases.StagingLeaseError as exc:
-        detail = (
-            "staging_expired" if "expired" in str(exc) else "staging_cleanup_failed"
-        )
-        raise OperationError(detail, kind=ErrorKind.CONFLICT) from exc
+        raise OperationError("staging_cleanup_failed", kind=ErrorKind.CONFLICT) from exc
 
 
 def reconcile_interrupted_items() -> int:
@@ -3755,7 +3754,7 @@ def reconcile_interrupted_items() -> int:
         # use the same exact backend reconciliation seam.
         try:
             backend = get_backend()
-        except RuntimeError:
+        except StorageBackendNotBound:
             backend = None
         if backend is not None:
             _reconcile_storage_publications(session, backend)

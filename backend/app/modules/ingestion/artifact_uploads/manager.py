@@ -28,7 +28,10 @@ from app.db.models import (
 )
 from app.modules.storage.migration_identity import namespace_ref
 from app.modules.storage.storage_backend.contracts import StorageBackend
-from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_backend.runtime import (
+    StorageBackendNotBound,
+    get_backend,
+)
 
 from .api_chunks import CHUNK_SIZE, ApiChunkUploadAdapter
 from .contracts import ChunkReceipt, UploadPlan, UploadRequest, VerifiedStagedArtifact
@@ -62,7 +65,7 @@ class SqlArtifactUploadManager:
         if backend is None:
             try:
                 backend = get_backend()
-            except RuntimeError:
+            except StorageBackendNotBound:
                 backend = None
         self.api_adapter = ApiChunkUploadAdapter(
             staging_root or settings.incoming_dir / "artifact-uploads",

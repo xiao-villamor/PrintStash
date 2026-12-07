@@ -40,6 +40,7 @@ from app.db.models import (
 )
 from app.db.session import get_session_factory
 from app.modules.ingestion import import_resolvers, importer, inbox, staging_leases
+from app.modules.storage.storage_backend.runtime import StorageBackendNotBound
 from app.modules.work.contracts import JobOutcome
 from app.modules.work.jobs import jobs
 from app.modules.work.submission import nudge
@@ -240,6 +241,38 @@ class TestValidateImportSelection:
 
 
 class TestReconcileInterruptedItems:
+    def test_defers_storage_reconciliation_until_storage_is_bound(
+        self, db_session: Session, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        owner = _make_user(db_session, "reconcile-unbound")
+        row = _make_item(db_session, owner, state=InboxItemState.RESOLVING)
+
+        def unbound():
+            raise StorageBackendNotBound("storage_backend_not_bound")
+
+        def unexpected(*_args):
+            raise AssertionError("storage reconciliation ran without a backend")
+
+        monkeypatch.setattr(inbox, "get_backend", unbound)
+        monkeypatch.setattr(inbox, "_reconcile_storage_publications", unexpected)
+
+        inbox.reconcile_interrupted_items()
+
+        with get_session_factory().scoped_session() as session:
+            fresh = session.get(InboxItem, row.id)
+            assert fresh.state == InboxItemState.CAPTURED
+
+    def test_propagates_a_storage_failure_other_than_an_unbound_backend(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def broken():
+            raise RuntimeError("storage adapter failed to open")
+
+        monkeypatch.setattr(inbox, "get_backend", broken)
+
+        with pytest.raises(RuntimeError, match="storage adapter failed to open"):
+            inbox.reconcile_interrupted_items()
+
     def test_returns_an_interrupted_resolve_to_the_resolve_source(
         self, db_session: Session
     ) -> None:
