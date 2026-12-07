@@ -386,39 +386,64 @@ def render_scene_thumbnail(
     )
 
 
-def make_preview_shade(albedo: Vector, lighting: PreviewLighting) -> Shade:
-    """Build the diffuse, Fresnel rim and Blinn-Phong shader for unit normals."""
+@dataclass(frozen=True, eq=False)
+class PreviewShade:
+    """The studio shader: diffuse, Fresnel rim and Blinn-Phong for unit normals.
+
+    Its constants are fields rather than closure cells, so an accelerator can
+    recognise this shader and reproduce it from them.
+    """
+
+    body: FloatArray
+    key_dir: FloatArray
+    fill_dir: FloatArray
+    half: FloatArray
+    key_colour: FloatArray
+    fill_colour: FloatArray
+    rim_colour: FloatArray
+    lighting: PreviewLighting
+
+    def __call__(self, n: FloatArray) -> FloatArray:
+        import numpy as np
+
+        lighting = self.lighting
+        diff_k = np.clip(n @ self.key_dir, 0.0, 1.0)[..., None]
+        diff_f = np.clip(n @ self.fill_dir, 0.0, 1.0)[..., None]
+        fresnel = (1.0 - np.clip(n[..., 2:3], 0.0, 1.0)) ** lighting.rim_power
+        specular = (
+            np.clip(n @ self.half, 0.0, 1.0)[..., None] ** lighting.specular_power
+        )
+        diffuse = (
+            lighting.ambient
+            + lighting.key.strength * diff_k * self.key_colour
+            + lighting.fill.strength * diff_f * self.fill_colour
+        ) * self.body
+        rgb = (
+            diffuse
+            + lighting.rim_strength * fresnel * self.rim_colour
+            + lighting.specular_strength * specular
+        )
+        return np.clip(rgb, 0.0, 1.0)
+
+
+def make_preview_shade(albedo: Vector, lighting: PreviewLighting) -> PreviewShade:
+    """Build the studio shader for ``albedo`` under ``lighting``."""
     import numpy as np
 
     def normalise(direction: FloatArray) -> FloatArray:
         return direction / np.linalg.norm(direction)
 
-    body = np.asarray(albedo)
     key_dir = normalise(np.asarray(lighting.key.direction))
-    fill_dir = normalise(np.asarray(lighting.fill.direction))
-    half = normalise(key_dir + np.array([0.0, 0.0, 1.0]))
-    key_colour = np.asarray(lighting.key.colour)
-    fill_colour = np.asarray(lighting.fill.colour)
-    rim_colour = np.asarray(lighting.rim_colour)
-
-    def shade(n: FloatArray) -> FloatArray:
-        diff_k = np.clip(n @ key_dir, 0.0, 1.0)[..., None]
-        diff_f = np.clip(n @ fill_dir, 0.0, 1.0)[..., None]
-        fresnel = (1.0 - np.clip(n[..., 2:3], 0.0, 1.0)) ** lighting.rim_power
-        specular = np.clip(n @ half, 0.0, 1.0)[..., None] ** lighting.specular_power
-        diffuse = (
-            lighting.ambient
-            + lighting.key.strength * diff_k * key_colour
-            + lighting.fill.strength * diff_f * fill_colour
-        ) * body
-        rgb = (
-            diffuse
-            + lighting.rim_strength * fresnel * rim_colour
-            + lighting.specular_strength * specular
-        )
-        return np.clip(rgb, 0.0, 1.0)
-
-    return shade
+    return PreviewShade(
+        body=np.asarray(albedo),
+        key_dir=key_dir,
+        fill_dir=normalise(np.asarray(lighting.fill.direction)),
+        half=normalise(key_dir + np.array([0.0, 0.0, 1.0])),
+        key_colour=np.asarray(lighting.key.colour),
+        fill_colour=np.asarray(lighting.fill.colour),
+        rim_colour=np.asarray(lighting.rim_colour),
+        lighting=lighting,
+    )
 
 
 def render_prepared_pixels(

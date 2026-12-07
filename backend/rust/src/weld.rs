@@ -2,6 +2,9 @@
 use std::collections::{HashMap, hash_map::Entry};
 use std::slice;
 
+// `!(MIN..MAX).contains(&value)` would send NaN to `i64::MIN`; this keeps
+// the reference cast, which maps NaN to 0.
+#[allow(clippy::manual_range_contains)]
 pub(crate) fn coordinate(value: f64) -> i64 {
     let value = (value * 1e8).round_ties_even();
     if value >= 9_223_372_036_854_775_808.0 || value < -9_223_372_036_854_775_808.0 {

@@ -1,60 +1,92 @@
-use std::path::PathBuf;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use pyo3::{
     buffer::PyBuffer,
-    exceptions::{PyOSError, PyValueError},
+    exceptions::{PyRuntimeError, PyValueError},
     prelude::*,
     types::PyBytes,
 };
 
-use crate::{cover_normals, cover_spans, floor_grid, zip_fixture, zip_selection};
+use crate::{cover_normals, cover_spans, floor_grid};
 
 /// Python adapters refuse a module whose kernel contract differs from theirs.
 const ABI: u32 = 2;
 
-#[pyfunction]
-#[pyo3(signature = (source, destination=None))]
-fn visit_zip_fixture(
-    py: Python<'_>,
-    source: PathBuf,
-    destination: Option<PathBuf>,
-) -> PyResult<u64> {
-    py.detach(move || zip_fixture::visit_fixture(&source, destination.as_deref()))
-        .map_err(|error| PyOSError::new_err(error.to_string()))
+/// Run `work` without the GIL. A panic becomes a `RuntimeError`: PyO3's own
+/// `PanicException` derives from `BaseException`, which the render path and
+/// its Job handling do not treat as an ordinary failure.
+fn detached<T: Send>(py: Python<'_>, work: impl FnOnce() -> T + Send) -> PyResult<T> {
+    py.detach(|| catch_unwind(AssertUnwindSafe(work)))
+        .map_err(|panic| {
+            let message = panic
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_owned())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".to_owned());
+            PyRuntimeError::new_err(format!("native kernel panicked: {message}"))
+        })
 }
 
-#[pyfunction]
-fn verify_zip_selection(
-    py: Python<'_>,
-    source: PathBuf,
-    members: Vec<(usize, String, u64, u64, u32)>,
-    max_entries: usize,
-    max_entry_bytes: u64,
-    max_total_bytes: u64,
-    checkpoint: Py<PyAny>,
-) -> PyResult<Vec<String>> {
-    let members: Vec<_> = members
-        .into_iter()
-        .map(
-            |(index, name, size, compressed_size, crc32)| zip_selection::SelectedMember {
-                index,
-                name,
-                size,
-                compressed_size,
-                crc32,
-            },
-        )
-        .collect();
-    let limits = zip_selection::SelectionLimits {
-        entries: max_entries,
-        entry_bytes: max_entry_bytes,
-        total_bytes: max_total_bytes,
-    };
-    py.detach(move || {
-        zip_selection::verify_selection(&source, &members, limits, || {
-            Python::attach(|py| checkpoint.call0(py).map(|_| ()))
-        })
-    })
+fn invalid(error: cover_spans::InvalidInput) -> PyErr {
+    PyValueError::new_err(error.0)
+}
+
+/// Prototype ZIP readers; not part of the application's module.
+#[cfg(feature = "prototypes")]
+mod prototypes {
+    use std::path::PathBuf;
+
+    use pyo3::{exceptions::PyOSError, prelude::*};
+
+    use super::detached;
+    use crate::{zip_fixture, zip_selection};
+
+    #[pyfunction]
+    #[pyo3(signature = (source, destination=None))]
+    pub(super) fn visit_zip_fixture(
+        py: Python<'_>,
+        source: PathBuf,
+        destination: Option<PathBuf>,
+    ) -> PyResult<u64> {
+        detached(py, move || {
+            zip_fixture::visit_fixture(&source, destination.as_deref())
+        })?
+        .map_err(|error| PyOSError::new_err(error.to_string()))
+    }
+
+    #[pyfunction]
+    pub(super) fn verify_zip_selection(
+        py: Python<'_>,
+        source: PathBuf,
+        members: Vec<(usize, String, u64, u64, u32)>,
+        max_entries: usize,
+        max_entry_bytes: u64,
+        max_total_bytes: u64,
+        checkpoint: Py<PyAny>,
+    ) -> PyResult<Vec<String>> {
+        let members: Vec<_> = members
+            .into_iter()
+            .map(
+                |(index, name, size, compressed_size, crc32)| zip_selection::SelectedMember {
+                    index,
+                    name,
+                    size,
+                    compressed_size,
+                    crc32,
+                },
+            )
+            .collect();
+        let limits = zip_selection::SelectionLimits {
+            entries: max_entries,
+            entry_bytes: max_entry_bytes,
+            total_bytes: max_total_bytes,
+        };
+        detached(py, move || {
+            zip_selection::verify_selection(&source, &members, limits, || {
+                Python::attach(|py| checkpoint.call0(py).map(|_| ()))
+            })
+        })?
+    }
 }
 
 fn bytes_of<T: Copy>(values: &[T]) -> &[u8] {
@@ -104,7 +136,7 @@ fn floor_grid_candidates<'py>(
         cell,
         pixel: pixel.into(),
     };
-    let found = py.detach(move || {
+    let found = detached(py, move || {
         // SAFETY: contiguity and lengths were checked; the exporters keep the
         // buffers alive while the PyBuffer handles are held. Read only.
         let (frame_bytes, axes) = unsafe {
@@ -119,7 +151,7 @@ fn floor_grid_candidates<'py>(
             )
         };
         floor_grid::candidates(&frame, &axes, |pixel| frame_bytes[pixel * 4 + 3])
-    });
+    })?;
     drop((rgba, screen_x, screen_y, edge_x, edge_y));
     Ok([
         PyBytes::new(py, bytes_of(&found.index)),
@@ -144,7 +176,7 @@ fn contiguous<T: pyo3::buffer::Element>(
     Ok(buffer.buf_ptr() as usize)
 }
 
-/// Candidate spans of a face block, as `stl_cover_spans` (one row per face row).
+/// Candidate spans of a face block, as `cover_spans::spans` (one row per face row).
 ///
 /// `bounds` holds `[x0, x1, y0, y1]` (int32) per face; `spans` is the
 /// writable `(rows, 4)` uint32 output. Returns the number of rows written.
@@ -161,26 +193,26 @@ fn cover_block_spans(
     let tri = contiguous(&triangles, faces * 9, false)?;
     let bnd = contiguous(&bounds, faces * 4, false)?;
     let out = contiguous(&spans, rows * 4, true)?;
-    let written = py.detach(move || {
-        // SAFETY: contiguity and lengths were checked; `spans` is writable.
-        unsafe {
-            cover_spans::stl_cover_spans(
-                tri as *const _,
-                bnd as *const [i32; 4],
-                faces,
-                out as *mut cover_spans::Span,
-                rows,
+    let written = detached(py, move || {
+        // SAFETY: contiguity and lengths were checked and `spans` is writable;
+        // the PyBuffer handles keep every buffer alive until they are dropped.
+        let (triangles, bounds, spans) = unsafe {
+            (
+                std::slice::from_raw_parts(tri as *const [[f32; 3]; 3], faces),
+                std::slice::from_raw_parts(bnd as *const [i32; 4], faces),
+                std::slice::from_raw_parts_mut(out as *mut cover_spans::Span, rows),
             )
-        }
-    });
+        };
+        cover_spans::spans(triangles, bounds, spans)
+    })?;
     drop((triangles, bounds, spans));
-    Ok(written)
+    written.map_err(invalid)
 }
 
 /// One bounded depth call of the STL cover callback, followed by the sorted
 /// hits and their unit normals (see `cover_normals::ordered_normals`).
 ///
-/// Same buffers and invariants as `stl_cover_depth`; `normals` is the block's
+/// Same buffers and invariants as `cover_spans::depth`; `normals` is the block's
 /// float64 `(faces, 3, 3)` corner normals. Returns (pixels u32, normals f64).
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
@@ -212,35 +244,77 @@ fn cover_depth_normals<'py>(
     {
         return Err(PyValueError::new_err("invalid cover depth capacity"));
     }
-    let (pixels, unit) = py.detach(move || {
-        let mut winners = vec![[0_u32; 2]; capacity];
-        let mut weights = vec![[0.0_f64; 3]; capacity];
-        // SAFETY: lengths were checked above; spans come from
-        // `stl_cover_spans` for these triangles, as for the ctypes callback.
-        let hits = unsafe {
-            cover_spans::stl_cover_depth(
-                tri as *const _,
-                den as *const f32,
-                faces,
-                spn as *const cover_spans::Span,
-                rows,
-                width,
-                image,
-                dep as *mut f64,
-                slt as *mut i32,
-                winners.as_mut_ptr(),
-                weights.as_mut_ptr(),
-                capacity,
-            )
-        };
+    let call = DepthCall {
+        tri,
+        den,
+        spn,
+        dep,
+        slt,
+        faces,
+        rows,
+        width,
+        image,
+        capacity,
+    };
+    let resolved = detached(py, move || {
+        // SAFETY: see `DepthCall::resolve`.
+        let (winners, weights) = unsafe { call.resolve() }?;
+        // SAFETY: `normals` was checked to hold `faces` corner triples.
         let normals = unsafe { std::slice::from_raw_parts(nrm as *const [[f64; 3]; 3], faces) };
-        cover_normals::ordered_normals(&winners[..hits], &weights[..hits], normals)
-    });
+        Ok(cover_normals::ordered_normals(&winners, &weights, normals))
+    })?;
     drop((triangles, denominators, spans, depth, slots, normals));
+    let (pixels, unit) = resolved.map_err(invalid)?;
     Ok((
         PyBytes::new(py, bytes_of(&pixels)),
         PyBytes::new(py, bytes_of(&unit)),
     ))
+}
+
+/// Checked addresses of one depth call's buffers, held by their PyBuffers.
+#[derive(Clone, Copy)]
+struct DepthCall {
+    tri: usize,
+    den: usize,
+    spn: usize,
+    dep: usize,
+    slt: usize,
+    faces: usize,
+    rows: usize,
+    width: usize,
+    image: usize,
+    capacity: usize,
+}
+
+type Resolved = (Vec<[u32; 2]>, Vec<[f64; 3]>);
+
+impl DepthCall {
+    /// The block's winners and weights, via `cover_spans::depth`.
+    ///
+    /// # Safety
+    /// Every address was checked by `contiguous` for its length, the depth
+    /// and slot buffers are writable, and their PyBuffer handles outlive the call.
+    unsafe fn resolve(self) -> Result<Resolved, cover_spans::InvalidInput> {
+        let mut winners = vec![[0_u32; 2]; self.capacity];
+        let mut weights = vec![[0.0_f64; 3]; self.capacity];
+        let hits = unsafe {
+            cover_spans::depth(
+                std::slice::from_raw_parts(self.tri as *const [[f32; 3]; 3], self.faces),
+                std::slice::from_raw_parts(self.den as *const f32, self.faces),
+                std::slice::from_raw_parts(self.spn as *const cover_spans::Span, self.rows),
+                cover_spans::DepthTarget {
+                    width: self.width,
+                    depth: std::slice::from_raw_parts_mut(self.dep as *mut f64, self.image),
+                    slots: std::slice::from_raw_parts_mut(self.slt as *mut i32, self.image),
+                    winners: &mut winners,
+                    weights: &mut weights,
+                },
+            )?
+        };
+        winners.truncate(hits);
+        weights.truncate(hits);
+        Ok((winners, weights))
+    }
 }
 
 type Vec3 = (f64, f64, f64);
@@ -297,10 +371,11 @@ fn preview_shade<'py>(
     let count = normals.item_count() / 3;
     let address = contiguous(&normals, count * 3, false)?;
     let shader = shader(params);
-    let rgb: Vec<[u8; 3]> = py.detach(move || {
+    let rgb: Vec<[u8; 3]> = detached(py, move || {
+        // SAFETY: `normals` was checked to hold `count` contiguous triples.
         let normals = unsafe { std::slice::from_raw_parts(address as *const [f64; 3], count) };
         normals.iter().map(|&n| shader.pixel(n)).collect()
-    });
+    })?;
     drop(normals);
     Ok(PyBytes::new(py, bytes_of(&rgb)))
 }
@@ -345,37 +420,37 @@ fn cover_depth_shade(
         return Err(PyValueError::new_err("invalid cover depth capacity"));
     }
     let shader = shader(params);
-    let hits = py.detach(move || {
-        let mut winners = vec![[0_u32; 2]; capacity];
-        let mut weights = vec![[0.0_f64; 3]; capacity];
-        // SAFETY: lengths were checked above; spans come from `stl_cover_spans`.
-        let hits = unsafe {
-            cover_spans::stl_cover_depth(
-                tri as *const _,
-                den as *const f32,
-                faces,
-                spn as *const cover_spans::Span,
-                rows,
-                width,
-                pixels_total,
-                dep as *mut f64,
-                slt as *mut i32,
-                winners.as_mut_ptr(),
-                weights.as_mut_ptr(),
-                capacity,
+    let call = DepthCall {
+        tri,
+        den,
+        spn,
+        dep,
+        slt,
+        faces,
+        rows,
+        width,
+        image: pixels_total,
+        capacity,
+    };
+    let hits = detached(py, move || {
+        // SAFETY: see `DepthCall::resolve`.
+        let (winners, weights) = unsafe { call.resolve() }?;
+        // SAFETY: `normals` holds `faces` corner triples and `image` is a
+        // writable RGB frame of the same pixel count as the depth buffer.
+        let (normals, image) = unsafe {
+            (
+                std::slice::from_raw_parts(nrm as *const [[f64; 3]; 3], faces),
+                std::slice::from_raw_parts_mut(img as *mut [u8; 3], pixels_total),
             )
         };
-        let normals = unsafe { std::slice::from_raw_parts(nrm as *const [[f64; 3]; 3], faces) };
-        let image = unsafe { std::slice::from_raw_parts_mut(img as *mut [u8; 3], pixels_total) };
-        let (pixels, unit) =
-            cover_normals::ordered_normals(&winners[..hits], &weights[..hits], normals);
+        let (pixels, unit) = cover_normals::ordered_normals(&winners, &weights, normals);
         for (pixel, n) in pixels.into_iter().zip(unit) {
             image[pixel as usize] = shader.pixel(n);
         }
-        hits
-    });
+        Ok(winners.len())
+    })?;
     drop((triangles, denominators, spans, depth, slots, normals, image));
-    Ok(hits)
+    hits.map_err(invalid)
 }
 
 /// The bounded ASCII STL reader (`ascii::Reader`) over a descriptor it owns.
@@ -425,11 +500,11 @@ impl AsciiStlReader {
             .inner
             .as_mut()
             .ok_or_else(|| PyValueError::new_err("closed reader"))?;
-        let written = py.detach(|| {
+        let written = detached(py, || {
             // SAFETY: a writable contiguous buffer of `facets` facets, held by `out`.
             let slice = unsafe { std::slice::from_raw_parts_mut(address as *mut [f64; 9], facets) };
             reader.read_into(slice)
-        });
+        })?;
         drop(out);
         Ok(written)
     }
@@ -442,7 +517,6 @@ impl AsciiStlReader {
 
 #[pymodule]
 fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add_function(wrap_pyfunction!(visit_zip_fixture, module)?)?;
     module.add_function(wrap_pyfunction!(floor_grid_candidates, module)?)?;
     module.add("ABI", ABI)?;
     module.add_class::<AsciiStlReader>()?;
@@ -450,6 +524,10 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(cover_depth_normals, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_shade, module)?)?;
     module.add_function(wrap_pyfunction!(preview_shade, module)?)?;
-    module.add_function(wrap_pyfunction!(verify_zip_selection, module)?)?;
+    #[cfg(feature = "prototypes")]
+    {
+        module.add_function(wrap_pyfunction!(prototypes::visit_zip_fixture, module)?)?;
+        module.add_function(wrap_pyfunction!(prototypes::verify_zip_selection, module)?)?;
+    }
     Ok(())
 }

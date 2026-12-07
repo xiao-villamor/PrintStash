@@ -121,9 +121,9 @@ pub fn candidates(
                 continue;
             }
             let mut lines = 0.0_f64;
-            for axis in 0..2 {
-                let distance = (remainder(point[axis] + half_cell, frame.cell) - half_cell).abs();
-                let coverage = clip_f64(0.95 - distance / frame.pixel[axis]);
+            for (&coordinate, &pixel) in point.iter().zip(&frame.pixel) {
+                let distance = (remainder(coordinate + half_cell, frame.cell) - half_cell).abs();
+                let coverage = clip_f64(0.95 - distance / pixel);
                 // np.maximum propagates NaN; f64::max would drop it.
                 lines = if coverage.is_nan() || lines.is_nan() {
                     f64::NAN

@@ -382,38 +382,23 @@ def paint_floor_grid(
 # Studio shader verification
 # ---------------------------------------------------------------------------
 
-_SHADE_CODE = next(
-    constant
-    for constant in core.make_preview_shade.__code__.co_consts
-    if getattr(constant, "co_name", None) == "shade"
-)
-_SHADER_VECTORS = (
-    "key_dir",
-    "fill_dir",
-    "half",
-    "key_colour",
-    "fill_colour",
-    "rim_colour",
-    "body",
-)
-
 
 def _shader_key(shade: Any, base_color: Any) -> tuple[Any, ...] | None:
     """The preview shader's constants, or ``None`` for any other shader."""
     import numpy as np
 
-    if getattr(shade, "__code__", None) is not _SHADE_CODE:
+    if type(shade) is not core.PreviewShade:
         return None
-    cells = dict(
-        zip(
-            shade.__code__.co_freevars,
-            (cell.cell_contents for cell in shade.__closure__),
-            strict=True,
-        )
-    )
     vectors = []
-    for name in _SHADER_VECTORS:
-        value = cells[name]
+    for value in (
+        shade.key_dir,
+        shade.fill_dir,
+        shade.half,
+        shade.key_colour,
+        shade.fill_colour,
+        shade.rim_colour,
+        shade.body,
+    ):
         if not (
             isinstance(value, np.ndarray)
             and value.dtype == np.float64
@@ -421,7 +406,7 @@ def _shader_key(shade: Any, base_color: Any) -> tuple[Any, ...] | None:
         ):
             return None
         vectors.append(tuple(float(component) for component in value))
-    light = cells["lighting"]
+    light = shade.lighting
     scalars = (
         light.ambient,
         light.key.strength,

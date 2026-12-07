@@ -1,8 +1,6 @@
 //! Bounded ASCII STL decoding over an already-open isolated file descriptor.
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
-use std::os::fd::FromRawFd;
-use std::slice;
 use std::time::{Duration, Instant};
 
 const MAX_F32: f64 = 3.4028234663852886e38;
@@ -253,47 +251,20 @@ impl Reader {
     }
 }
 
-/// # Safety
-/// The `fd` is an owned, valid descriptor. The caller transfers ownership.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn stl_ascii_open(
-    fd: i32,
-    max_line: usize,
-    max_lines: usize,
-    max_bytes: usize,
-    max_faces: usize,
-    remaining_ns: u64,
-) -> *mut Reader {
-    let file = unsafe { File::from_raw_fd(fd) };
-    match Reader::open(
-        file,
-        max_line,
-        max_lines,
-        max_bytes,
-        max_faces,
-        Duration::from_nanos(remaining_ns),
-    ) {
-        Some(reader) => Box::into_raw(Box::new(reader)),
-        None => std::ptr::null_mut(),
+#[cfg(test)]
+mod tests {
+    use std::io::{Seek, Write};
+
+    use super::*;
+
+    #[test]
+    fn reads_ascii_facets_from_an_owned_file() {
+        let mut source = tempfile::tempfile().unwrap();
+        source.write_all(b"solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid x\n").unwrap();
+        source.rewind().unwrap();
+        let mut reader = Reader::open(source, 128, 16, 512, 2, Duration::from_secs(1)).unwrap();
+        let mut output = [[0.0; 9]; 2];
+        assert_eq!(reader.read_into(&mut output), 1);
+        assert_eq!(output[0], [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
     }
-}
-
-/// # Safety
-/// One caller exclusively owns `reader` and a buffer of `capacity` facets.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn stl_ascii_next(
-    reader: *mut Reader,
-    out: *mut [f64; 9],
-    capacity: usize,
-) -> isize {
-    let reader = unsafe { &mut *reader };
-    let out = unsafe { slice::from_raw_parts_mut(out, capacity) };
-    reader.read_into(out)
-}
-
-/// # Safety
-/// Release the reader exactly once, including its owned descriptor.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn stl_ascii_close(reader: *mut Reader) {
-    drop(unsafe { Box::from_raw(reader) });
 }

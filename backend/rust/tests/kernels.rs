@@ -1,4 +1,4 @@
-//! Exercise the experimental ABI with synthetic geometry and caller-owned buffers.
+//! Exercise the prototype C ABI with synthetic geometry and caller-owned buffers.
 use std::mem::MaybeUninit;
 
 use printstash_native::{cover_spans, cover_visibility, faces, streaming_depth, topology, weld};
@@ -98,30 +98,20 @@ fn fused_visibility_matches_batched_visibility_at_depth_tie() {
     let mut slots = [-1; 4];
     let mut reference_faces = [[0; 2]; 4];
     let mut reference_weights = [[0.0; 3]; 4];
-    let count = unsafe {
-        let span_ptr = spans.as_mut_ptr();
-        let rows = cover_spans::stl_cover_spans(
-            triangles.as_ptr(),
-            bounds.as_ptr(),
-            triangles.len(),
-            span_ptr,
-            spans.len(),
-        );
-        cover_spans::stl_cover_depth(
-            triangles.as_ptr(),
-            denominator.as_ptr(),
-            triangles.len(),
-            span_ptr,
-            rows,
-            2,
-            4,
-            reference_depth.as_mut_ptr(),
-            slots.as_mut_ptr(),
-            reference_faces.as_mut_ptr(),
-            reference_weights.as_mut_ptr(),
-            reference_faces.len(),
-        )
-    };
+    let rows = cover_spans::spans(&triangles, &bounds, &mut spans).unwrap();
+    let count = cover_spans::depth(
+        &triangles,
+        &denominator,
+        &spans[..rows],
+        cover_spans::DepthTarget {
+            width: 2,
+            depth: &mut reference_depth,
+            slots: &mut slots,
+            winners: &mut reference_faces,
+            weights: &mut reference_weights,
+        },
+    )
+    .unwrap();
     assert_eq!(count, 3);
     assert_eq!(candidates, 8);
     assert_eq!(depth, reference_depth);
@@ -160,36 +150,4 @@ fn streams_depth_without_retaining_scratch_values() {
     };
     assert_eq!(depth, [1.0, 1.0, 1.0, f32::INFINITY]);
     assert_eq!(scratch, [f64::INFINITY; 4]);
-}
-
-#[cfg(unix)]
-#[test]
-fn reads_ascii_facets_from_owned_descriptor() {
-    use std::{
-        io::{Seek, Write},
-        os::fd::IntoRawFd,
-    };
-    let mut source = tempfile::tempfile().unwrap();
-    source.write_all(b"solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid x\n").unwrap();
-    source.rewind().unwrap();
-    let reader = unsafe {
-        printstash_native::ascii::stl_ascii_open(
-            source.into_raw_fd(),
-            128,
-            16,
-            512,
-            2,
-            1_000_000_000,
-        )
-    };
-    assert!(!reader.is_null());
-    let mut output = [[0.0; 9]; 2];
-    let count = unsafe {
-        let count =
-            printstash_native::ascii::stl_ascii_next(reader, output.as_mut_ptr(), output.len());
-        printstash_native::ascii::stl_ascii_close(reader);
-        count
-    };
-    assert_eq!(count, 1);
-    assert_eq!(output[0], [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
 }

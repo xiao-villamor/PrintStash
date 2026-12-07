@@ -1,40 +1,47 @@
-# PrintStash native prototypes
+# PrintStash native kernels
 
-This crate builds the experimental STL kernels and a PyO3 ZIP fixture reader. It is built independently of the server and container images.
+This crate builds `printstash_native`, the optional CPU kernels the image
+installs as `printstash_native.abi3.so` (CPython 3.11+), and keeps the STL,
+topology and ZIP prototypes that are not part of the application.
 
-| Entry point | Operation |
+| Feature | Contents |
 | --- | --- |
-| `stl_ascii_*` | Bounded streaming facet decoder for ASCII STL |
-| `stl_weld`, `stl_group_corners`, `stl_edge_roots` | Stable vertex welding, corner grouping and indexed topology |
-| `stl_face_frame` | Face normals and corner-angle cosines with float64 intermediates |
-| `stl_cover_spans`, `stl_cover_depth` | Batched depth resolution for full STL covers |
-| `stl_cover_visibility` | Fused spans and visibility before final shading |
-| `stl_depth_boxes` | Depth-only kernel for streaming STL covers |
-| `printstash_native.visit_zip_fixture` | PyO3 call that verifies a bounded DEFLATE fixture, optionally staging its output |
-| `printstash_native.verify_zip_selection` | PyO3 pilot for a validated DEFLATE selection with CRC, SHA-256 and cancellation |
-| `indexed_binary_stl` | Direct binary STL decoding to first-representative vertices and ordered corners |
-| `printstash_native.AsciiStlReader` | PyO3 ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
-| `printstash_native.floor_grid_candidates` | Per-pixel studio floor-grid pass; `hypot`/`pow` stay in NumPy on the compact candidates |
-| `printstash_native.cover_depth_normals` | One cover depth call, then hits ordered by pixel with interpolated unit normals |
-| `printstash_native.cover_depth_shade`, `preview_shade` | The same, shaded with the studio preview shader into the frame |
+| default | The ASCII STL reader, cover spans and depth, ordered normals, the floor grid and the preview shader |
+| `python` | The PyO3 module over the default kernels; the image builds `--features python` |
+| `prototypes` | The C entry points `stl_weld`, `stl_group_corners`, `stl_edge_roots`, `stl_face_frame`, `stl_cover_visibility` and `stl_depth_boxes`, `indexed_binary_stl`, and the PyO3 ZIP pilots `visit_zip_fixture` and `verify_zip_selection` |
 
-`app/modules/media/native_render.py` adapts the render kernels to the
-`printstash_core` callbacks; the image installs this module as
-`printstash_native.abi3.so` (CPython 3.11+). Covers stay byte-identical: the floor grid
-evaluates its per-axis vectors with the reference NumPy expressions, and native
-shading is used only after a load-time comparison with NumPy on the running
-CPU (OpenBLAS `@` and `pow` vary by CPU); otherwise NumPy shades.
+| Python entry point | Operation |
+| --- | --- |
+| `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
+| `floor_grid_candidates` | Per-pixel studio floor-grid pass; `hypot`/`pow` stay in NumPy on the compact candidates |
+| `cover_spans` | Candidate spans of a face block inside its clipped bounds |
+| `cover_depth_normals` | One cover depth call, then hits ordered by pixel with interpolated unit normals |
+| `cover_depth_shade`, `preview_shade` | The same, shaded with the studio preview shader into the frame |
 
-The STL C ABI takes validated, disjoint typed buffers from its caller. The ASCII reader also takes ownership of an already-open file descriptor. The ZIP entry point is for synthetic fixtures, assigns its own output names and expects a caller-owned empty scratch directory. The caller owns cleanup of that directory.
+`app/modules/media/native_render.py` and `native_stl.py` adapt the kernels to
+the `printstash_core` callbacks and load them only when the module's `ABI`
+matches. Covers stay byte-identical: the floor grid evaluates its per-axis
+vectors with the reference NumPy expressions, and native shading is used only
+after a load-time comparison with NumPy on the running CPU (OpenBLAS `@` and
+`pow` vary by CPU); otherwise NumPy shades.
 
-From `backend/rust`:
+The kernels validate the buffers they are given. A buffer that does not
+describe its frame or faces raises `ValueError`, and any panic becomes a
+`RuntimeError`, so a failure reaches the Job as an ordinary exception. The
+ASCII reader takes ownership of an already-open file descriptor.
+
+CI (`Native kernels` in `.github/workflows/ci.yml`) runs these with the
+toolchain of the image's `native-builder` stage. From `backend/rust`:
 
 ```sh
-cargo test --locked
-cargo build --locked --release --features python
+cargo fmt --check
+cargo clippy --locked --all-targets --features python,prototypes -- -D warnings
+cargo test --locked --features prototypes
+cargo build --locked --release --features python,prototypes --lib
 python3 tests/smoke_python.py target/release/libprintstash_native.so
+cargo build --locked --release --features python --lib
 # NumPy, Pillow, trimesh and printstash_core (the backend environment):
-(cd .. && python rust/tests/render_parity.py rust/target/release/libprintstash_native.so)
+(cd .. && uv run python rust/tests/render_parity.py rust/target/release/libprintstash_native.so)
 ```
 
 ## ZIP selection measurements
@@ -67,7 +74,7 @@ cancellation checkpoint before each read. The server still owns scratch
 windows and Artifact publication.
 
 To compare direct indexed decoding with the existing weld on exact binary
-STL inputs, use `cargo run --locked --release --example compare_indexed_stl --
+STL inputs, use `cargo run --locked --release --features prototypes --example compare_indexed_stl --
 <binary-stl> ...`. Each CSV row reports the input ordinal, elapsed nanoseconds
 for materializing then welding, elapsed nanoseconds for direct indexing,
 source corner count, unique position count and exact corner override count.

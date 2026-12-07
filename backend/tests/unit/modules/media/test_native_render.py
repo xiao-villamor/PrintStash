@@ -127,6 +127,33 @@ class TestFallback:
         assert native_render.main(["--require"]) == 1
 
 
+class TestShaderRecognition:
+    def test_recognises_the_studio_shader_by_its_fields(self) -> None:
+        look = next(iter(core.STUDIO_LOOKS.values()))
+        shade = core.make_preview_shade(look.albedo, look.lighting)
+
+        key = native_render._shader_key(shade, np.full(3, 255, np.float32))
+
+        assert key is not None
+        vectors, scalars, base = key
+        assert vectors[0] == tuple(shade.key_dir) and vectors[-1] == tuple(shade.body)
+        assert scalars[0] == look.lighting.ambient
+        assert base == (255.0, 255.0, 255.0)
+
+    def test_any_other_shader_keeps_numpy_shading(self) -> None:
+        look = next(iter(core.STUDIO_LOOKS.values()))
+        shade = core.make_preview_shade(look.albedo, look.lighting)
+
+        class Tinted(core.PreviewShade):
+            pass
+
+        tinted = Tinted(**{f: getattr(shade, f) for f in shade.__dataclass_fields__})
+        base = np.full(3, 255, np.float32)
+        assert native_render._shader_key(lambda n: n, base) is None
+        assert native_render._shader_key(tinted, base) is None
+        assert native_render._shader_key(shade, base.astype(np.float64)) is None
+
+
 @pytest.mark.usefixtures("with_native_extension")
 class TestNativeKernels:
     @pytest.mark.parametrize("supersample", list(ThumbnailSupersample))
@@ -229,6 +256,47 @@ class TestNativeKernels:
 
     def test_require_succeeds_with_the_module(self, capsys) -> None:
         assert native_render.main(["--require"]) == 0
+
+    def test_ships_only_the_kernels_the_application_calls(self) -> None:
+        module = native_render.kernels()
+
+        assert module is not None
+        assert not hasattr(module, "verify_zip_selection")
+        assert not hasattr(module, "visit_zip_fixture")
+
+    def test_refuses_span_bounds_larger_than_the_output(self) -> None:
+        module = native_render.kernels()
+        assert module is not None
+        triangle = np.array([[[0, 0, 1], [2, 0, 1], [0, 2, 1]]], np.float32)
+        spans = np.zeros((1, 4), np.uint32)
+
+        with pytest.raises(ValueError, match="rows exceed the output"):
+            module.cover_spans(triangle, np.array([[0, 1, 0, 1]], np.int32), spans)
+
+    @pytest.mark.parametrize(
+        "span",
+        [(1, 0, 0, 1), (0, 2, 0, 1), (0, 0, 1, 2)],
+        ids=["unknown-face", "row-below-frame", "past-the-right-edge"],
+    )
+    def test_refuses_a_span_outside_the_frame(self, span) -> None:
+        module = native_render.kernels()
+        assert module is not None
+        triangle = np.array([[[0, 0, 1], [2, 0, 1], [0, 2, 1]]], np.float32)
+        depth = np.full(4, np.inf)
+
+        # A ValueError, not PyO3's PanicException (a BaseException).
+        with pytest.raises(ValueError, match="outside the frame"):
+            module.cover_depth_normals(
+                triangle,
+                np.array([4.0], np.float32),
+                np.array([span], np.uint32),
+                2,
+                depth,
+                np.full(4, -1, np.int32),
+                np.zeros((1, 3, 3)),
+                4,
+            )
+        assert np.isinf(depth).all()
 
 
 class TestGpuRoute:

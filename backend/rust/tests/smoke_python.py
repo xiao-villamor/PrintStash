@@ -1,4 +1,4 @@
-"""Load the optional PyO3 module and verify it reads a ZIP passed as a Path."""
+"""Load the PyO3 module built with `prototypes` and verify its ZIP pilots."""
 
 import sys
 import tempfile

@@ -1,7 +1,13 @@
-//! Bounded candidate spans and depth resolution for the STL cover prototype.
-use std::slice;
+//! Bounded candidate spans and depth resolution for full STL covers.
+//!
+//! Both passes validate what they are given and return [`InvalidInput`]
+//! instead of indexing out of range, so a caller's mistake reaches Python as
+//! a `ValueError` rather than a panic.
 
-#[derive(Clone, Copy, Default)]
+/// One candidate row of a face: `count` pixels from `left` on row `y`.
+///
+/// `repr(C)` because the Python adapter passes a `(rows, 4)` uint32 array.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 pub struct Span {
     pub face: u32,
@@ -10,20 +16,41 @@ pub struct Span {
     pub count: u32,
 }
 
-/// # Safety
-/// The buffers must contain `faces` triangles and bounding boxes and `rows`
-/// writable spans. Coordinates and indices come from the clipped Python pass.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn stl_cover_spans(
-    triangles: *const [[f32; 3]; 3],
-    bounds: *const [i32; 4],
-    faces: usize,
-    spans: *mut Span,
-    rows: usize,
-) -> usize {
-    let triangles = unsafe { slice::from_raw_parts(triangles, faces) };
-    let bounds = unsafe { slice::from_raw_parts(bounds, faces) };
-    let spans = unsafe { slice::from_raw_parts_mut(spans, rows) };
+/// A buffer that does not describe the frame or the faces it claims to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidInput(pub &'static str);
+
+impl std::fmt::Display for InvalidInput {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.0)
+    }
+}
+
+/// Candidate spans of `triangles` inside their clipped `bounds`
+/// (`[x0, x1, y0, y1]`, inclusive), one span per bounded row, in face order.
+///
+/// Returns the number of spans written. Every bound must be non-negative and
+/// ordered, and `spans` must hold every bounded row.
+pub fn spans(
+    triangles: &[[[f32; 3]; 3]],
+    bounds: &[[i32; 4]],
+    spans: &mut [Span],
+) -> Result<usize, InvalidInput> {
+    if triangles.len() != bounds.len() || triangles.len() > u32::MAX as usize {
+        return Err(InvalidInput("cover spans need one bound per face"));
+    }
+    let mut rows = 0_usize;
+    for &[x0, x1, y0, y1] in bounds {
+        if x0 < 0 || y0 < 0 || x1 < x0 || y1 < y0 {
+            return Err(InvalidInput(
+                "cover span bounds must be ordered and clipped",
+            ));
+        }
+        rows += (y1 - y0) as usize + 1;
+    }
+    if rows > spans.len() {
+        return Err(InvalidInput("cover span rows exceed the output"));
+    }
     let mut next = 0;
     for (face, (triangle, &[x0, x1, y0, y1])) in triangles.iter().zip(bounds).enumerate() {
         let edges = [
@@ -65,36 +92,89 @@ pub unsafe extern "C" fn stl_cover_spans(
             next += 1;
         }
     }
-    next
+    Ok(next)
 }
 
-/// # Safety
-/// All buffers must have their declared lengths. `slots` starts at -1 and
-/// `winners` and `weights` have room for min(candidate count, pixel count).
-/// Spans originate from `stl_cover_spans` for these triangles and dimensions.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn stl_cover_depth(
-    triangles: *const [[f32; 3]; 3],
-    denominators: *const f32,
-    faces: usize,
-    spans: *const Span,
-    rows: usize,
-    width: usize,
-    image_size: usize,
-    depth: *mut f64,
-    slots: *mut i32,
-    winners: *mut [u32; 2],
-    weights: *mut [f64; 3],
-    capacity: usize,
-) -> usize {
-    let triangles = unsafe { slice::from_raw_parts(triangles, faces) };
-    let denominators = unsafe { slice::from_raw_parts(denominators, faces) };
-    let spans = unsafe { slice::from_raw_parts(spans, rows) };
-    let depth = unsafe { slice::from_raw_parts_mut(depth, image_size) };
-    let slots = unsafe { slice::from_raw_parts_mut(slots, image_size) };
-    let winners = unsafe { slice::from_raw_parts_mut(winners, capacity) };
-    let weights = unsafe { slice::from_raw_parts_mut(weights, capacity) };
+/// The per-pixel depth state one block updates.
+///
+/// `depth` and `slots` cover the whole row-major frame; `slots` is -1
+/// everywhere between calls. `winners` and `weights` hold this call's hits.
+pub struct DepthTarget<'a> {
+    pub width: usize,
+    pub depth: &'a mut [f64],
+    pub slots: &'a mut [i32],
+    pub winners: &'a mut [[u32; 2]],
+    pub weights: &'a mut [[f64; 3]],
+}
+
+/// Resolve the nearest face of every candidate pixel in `spans`.
+///
+/// Writes one `(pixel, face)` winner and its barycentric weights per pixel
+/// whose depth improved, returns how many, and leaves `slots` at -1 again.
+/// Every span must lie inside the frame and name one of `triangles`.
+pub fn depth(
+    triangles: &[[[f32; 3]; 3]],
+    denominators: &[f32],
+    spans: &[Span],
+    target: DepthTarget<'_>,
+) -> Result<usize, InvalidInput> {
+    let DepthTarget {
+        width,
+        depth,
+        slots,
+        winners,
+        weights,
+    } = target;
+    if triangles.len() != denominators.len() {
+        return Err(InvalidInput("cover depth needs one denominator per face"));
+    }
+    if width == 0
+        || depth.len() != slots.len()
+        || !depth.len().is_multiple_of(width)
+        || depth.len() > i32::MAX as usize
+        || winners.len() != weights.len()
+    {
+        return Err(InvalidInput(
+            "cover depth buffers do not describe one frame",
+        ));
+    }
+    let height = depth.len() / width;
+    for span in spans.iter().filter(|span| span.count > 0) {
+        let end = span.left as usize + span.count as usize;
+        if span.face as usize >= triangles.len() || span.y as usize >= height || end > width {
+            return Err(InvalidInput("cover span lies outside the frame or faces"));
+        }
+    }
     let mut next = 0;
+    let outcome = resolve(
+        triangles,
+        denominators,
+        spans,
+        width,
+        depth,
+        slots,
+        winners,
+        weights,
+        &mut next,
+    );
+    for &[pixel, _] in &winners[..next] {
+        slots[pixel as usize] = -1;
+    }
+    outcome.map(|()| next)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve(
+    triangles: &[[[f32; 3]; 3]],
+    denominators: &[f32],
+    spans: &[Span],
+    width: usize,
+    depth: &mut [f64],
+    slots: &mut [i32],
+    winners: &mut [[u32; 2]],
+    weights: &mut [[f64; 3]],
+    next: &mut usize,
+) -> Result<(), InvalidInput> {
     for &Span {
         face,
         y,
@@ -118,22 +198,183 @@ pub unsafe extern "C" fn stl_cover_depth(
                 let z = (w0 * f64::from(az) + w1 * f64::from(bz)) + w2 * f64::from(cz);
                 let pixel = y as usize * width + x as usize;
                 if z < depth[pixel] {
-                    depth[pixel] = z;
                     let slot = if slots[pixel] < 0 {
-                        slots[pixel] = next as i32;
-                        next += 1;
-                        next - 1
+                        if *next == winners.len() {
+                            return Err(InvalidInput("cover depth hits exceed the capacity"));
+                        }
+                        slots[pixel] = *next as i32;
+                        *next += 1;
+                        *next - 1
                     } else {
-                        slots[pixel] as usize
+                        let slot = slots[pixel] as usize;
+                        if slot >= *next {
+                            return Err(InvalidInput("cover depth slots were not reset"));
+                        }
+                        slot
                     };
+                    depth[pixel] = z;
                     winners[slot] = [pixel as u32, face];
                     weights[slot] = [w0, w1, w2];
                 }
             }
         }
     }
-    for &[pixel, _] in &winners[..next] {
-        slots[pixel as usize] = -1;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TRIANGLE: [[f32; 3]; 3] = [[0.0, 0.0, 1.0], [2.0, 0.0, 1.0], [0.0, 2.0, 1.0]];
+
+    fn denominator([a, b, c]: [[f32; 3]; 3]) -> f32 {
+        (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
     }
-    next
+
+    struct Frame {
+        depth: Vec<f64>,
+        slots: Vec<i32>,
+        winners: Vec<[u32; 2]>,
+        weights: Vec<[f64; 3]>,
+    }
+
+    impl Frame {
+        fn new(pixels: usize, capacity: usize) -> Self {
+            Self {
+                depth: vec![f64::INFINITY; pixels],
+                slots: vec![-1; pixels],
+                winners: vec![[0; 2]; capacity],
+                weights: vec![[0.0; 3]; capacity],
+            }
+        }
+
+        fn target(&mut self, width: usize) -> DepthTarget<'_> {
+            DepthTarget {
+                width,
+                depth: &mut self.depth,
+                slots: &mut self.slots,
+                winners: &mut self.winners,
+                weights: &mut self.weights,
+            }
+        }
+    }
+
+    #[test]
+    fn resolves_a_triangle_and_resets_its_slots() {
+        let mut rows = [Span::default(); 2];
+        assert_eq!(spans(&[TRIANGLE], &[[0, 1, 0, 1]], &mut rows), Ok(2));
+        let mut frame = Frame::new(4, 4);
+        let hits = depth(
+            &[TRIANGLE],
+            &[denominator(TRIANGLE)],
+            &rows,
+            frame.target(2),
+        );
+        assert_eq!(hits, Ok(3));
+        assert_eq!(frame.slots, [-1; 4]);
+        assert_eq!(&frame.winners[..3], &[[0, 0], [1, 0], [2, 0]]);
+    }
+
+    #[test]
+    fn refuses_bounds_with_more_rows_than_the_output() {
+        let mut rows = [Span::default(); 1];
+        assert!(spans(&[TRIANGLE], &[[0, 1, 0, 1]], &mut rows).is_err());
+    }
+
+    #[test]
+    fn refuses_unclipped_bounds() {
+        let mut rows = [Span::default(); 4];
+        assert!(spans(&[TRIANGLE], &[[-1, 1, 0, 1]], &mut rows).is_err());
+        assert!(spans(&[TRIANGLE], &[[1, 0, 0, 1]], &mut rows).is_err());
+        assert!(spans(&[TRIANGLE, TRIANGLE], &[[0, 1, 0, 1]], &mut rows).is_err());
+    }
+
+    #[test]
+    fn refuses_a_span_outside_the_frame_or_faces() {
+        let outside = [
+            Span {
+                face: 1,
+                y: 0,
+                left: 0,
+                count: 1,
+            },
+            Span {
+                face: 0,
+                y: 2,
+                left: 0,
+                count: 1,
+            },
+            Span {
+                face: 0,
+                y: 0,
+                left: 1,
+                count: 2,
+            },
+            Span {
+                face: 0,
+                y: 0,
+                left: u32::MAX,
+                count: u32::MAX,
+            },
+        ];
+        for span in outside {
+            let mut frame = Frame::new(4, 4);
+            let result = depth(
+                &[TRIANGLE],
+                &[denominator(TRIANGLE)],
+                &[span],
+                frame.target(2),
+            );
+            assert!(result.is_err(), "{span:?}");
+            assert_eq!(frame.depth, [f64::INFINITY; 4], "{span:?}");
+        }
+    }
+
+    #[test]
+    fn refuses_hits_beyond_the_capacity_and_still_resets_slots() {
+        let rows = [Span {
+            face: 0,
+            y: 0,
+            left: 0,
+            count: 2,
+        }];
+        let mut frame = Frame::new(4, 1);
+        let result = depth(
+            &[TRIANGLE],
+            &[denominator(TRIANGLE)],
+            &rows,
+            frame.target(2),
+        );
+        assert!(result.is_err());
+        assert_eq!(frame.slots, [-1; 4]);
+    }
+
+    #[test]
+    fn refuses_stale_slots() {
+        let rows = [Span {
+            face: 0,
+            y: 0,
+            left: 0,
+            count: 1,
+        }];
+        let mut frame = Frame::new(4, 4);
+        frame.slots[0] = 3;
+        let result = depth(
+            &[TRIANGLE],
+            &[denominator(TRIANGLE)],
+            &rows,
+            frame.target(2),
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn refuses_buffers_that_are_not_one_frame() {
+        let mut frame = Frame::new(5, 4);
+        assert!(depth(&[TRIANGLE], &[denominator(TRIANGLE)], &[], frame.target(2)).is_err());
+        let mut frame = Frame::new(4, 4);
+        assert!(depth(&[TRIANGLE], &[], &[], frame.target(2)).is_err());
+        assert!(depth(&[TRIANGLE], &[denominator(TRIANGLE)], &[], frame.target(0)).is_err());
+    }
 }
