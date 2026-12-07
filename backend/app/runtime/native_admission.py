@@ -53,6 +53,9 @@ class _Releases:
 _releases = _Releases()
 _MAX_RECORD_BYTES = 4096
 _BACKFILL_MAX_WAIT_NS = 30 * 1_000_000_000
+# How long a queued claim may be passed by later claims that fit in free
+# capacity; afterwards it holds the head until it is admitted.
+_BYPASS_MAX_WAIT_NS = 30 * 1_000_000_000
 
 
 class AdmissionCorrupted(RuntimeError):
@@ -330,18 +333,32 @@ class LocalResourcePool:
             (item for item in live if item.state is _State.QUEUED),
             key=rank,
         )
-        if not waiting or waiting[0].name != ticket.name:
-            return False
         active = [item for item in live if item.state is _State.ACTIVE]
         # A new configuration takes effect only after old native credits drain.
         if any(item.capacity != ticket.capacity for item in active):
             return False
-        return (
-            sum(item.request.slots for item in active) + ticket.request.slots
-            <= ticket.capacity.slots
-            and sum(item.request.bytes for item in active) + ticket.request.bytes
-            <= ticket.capacity.bytes
-        )
+        free_slots = ticket.capacity.slots - sum(item.request.slots for item in active)
+        free_bytes = ticket.capacity.bytes - sum(item.request.bytes for item in active)
+        # Bounded backfill past the head of the queue. Walk the queue in order:
+        # an earlier claim that fits the free capacity is served first, so a
+        # later claim never races it. An earlier claim that does not fit yet
+        # may be passed by a later claim of the same tier that does, so a large
+        # head cannot stall small claims behind credits it cannot use yet. Once
+        # a claim has waited the bypass window, or belongs to a more urgent
+        # tier, it holds the head and accumulates capacity as strict FIFO does.
+        # Its added wait is bounded by the window plus the longest claim
+        # admitted past it; no capacity or limit changes.
+        tier = rank(ticket)[0]
+        for item in waiting:
+            fits = item.request.slots <= free_slots and item.request.bytes <= free_bytes
+            if item.name == ticket.name:
+                return fits
+            if fits:
+                free_slots -= item.request.slots
+                free_bytes -= item.request.bytes
+            elif rank(item)[0] != tier or now - item.order >= _BYPASS_MAX_WAIT_NS:
+                return False
+        raise AdmissionCorrupted("owned resource ticket is not queued")
 
     @staticmethod
     def _write(handle: BinaryIO, ticket: _Ticket) -> None:
