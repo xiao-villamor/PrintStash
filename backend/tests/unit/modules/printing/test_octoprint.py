@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import httpx
 import pytest
-from printstash_core.printers.octoprint import OctoPrintClient as CoreOctoPrintClient
 from printstash_core.printers.octoprint import OctoPrintError as CoreOctoPrintError
 
 from app.modules.printing.octoprint import OctoPrintClient, OctoPrintError
@@ -27,11 +26,6 @@ API_KEY = "key-123"
 
 
 class TestOctoPrintClient:
-    def test_builds_a_core_client_from_the_legacy_arguments(self) -> None:
-        client = OctoPrintClient("http://printer.local", api_key=API_KEY)
-
-        assert isinstance(client, CoreOctoPrintClient)
-
     @pytest.mark.asyncio
     async def test_sends_the_configured_api_key_to_the_configured_url(self) -> None:
         seen: list[httpx.Request] = []

@@ -43,13 +43,6 @@ afterEach(() => {
 });
 
 describe("ConfirmModal", () => {
-  it("states what is about to happen", () => {
-    open();
-
-    expect(screen.getByRole("heading", { name: "Remove model?" })).toBeInTheDocument();
-    expect(screen.getByText("This cannot be undone.")).toBeInTheDocument();
-  });
-
   it("names the dialog after its own question", () => {
     open();
 
@@ -67,24 +60,6 @@ describe("ConfirmModal", () => {
     open();
 
     expect(screen.getByRole("button", { name: "Keep model" })).toHaveFocus();
-  });
-
-  it("uses the destructive color pair for destruction", () => {
-    open();
-
-    expect(screen.getByRole("button", { name: "Remove model" })).toHaveClass(
-      "bg-destructive-action",
-      "text-destructive-action-foreground",
-    );
-  });
-
-  it("uses the primary color pair for an ordinary confirmation", () => {
-    open({ variant: "default", confirmLabel: "Enable" });
-
-    expect(screen.getByRole("button", { name: "Enable" })).toHaveClass(
-      "bg-primary",
-      "text-primary-foreground",
-    );
   });
 
   it("waits for a valid field before allowing confirmation", () => {

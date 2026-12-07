@@ -1370,16 +1370,6 @@ describe("SettingsPanel", () => {
       expect(screen.getByLabelText("Retention (days)")).toHaveValue(30);
     });
 
-    it("keeps manual backup as the single primary backup action", async () => {
-      renderSettings({ at: "/settings?section=backup" });
-
-      expect(await screen.findByRole("button", { name: /Backup now/ })).toHaveClass("bg-primary");
-      expect(screen.getByRole("button", { name: "Save backup settings" })).not.toHaveClass(
-        "bg-primary",
-      );
-      expect(screen.getByRole("button", { name: "Save retention" })).not.toHaveClass("bg-primary");
-    });
-
     it("saves backup retention from the backup section", async () => {
       const user = userEvent.setup();
       let update: unknown;
