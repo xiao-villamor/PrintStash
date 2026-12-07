@@ -39,6 +39,7 @@ from app.db.models import (
     SUFFIX_TO_FILE_TYPE,
     Collection,
     ExternalLibrary,
+    ExternalLibraryArchiveMode,
     ExternalLibraryCheckpoint,
     ExternalLibraryCollectionMode,
     ExternalLibraryObservation,
@@ -78,6 +79,7 @@ from app.modules.storage.root_markers import (
 from app.modules.work.contracts import JobContext, JobOutcome
 from app.modules.work.jobs import failure_of
 
+from . import source_archives
 from .absence_guard import AbsenceEvidence, AbsenceVerdict, judge_absences
 from .root_binding import (
     ExternalRootBindingError,
@@ -170,6 +172,8 @@ class ScanSummary:
     removed: int = 0
     skipped: int = 0
     moved: int = 0
+    # Archive files the scan listed (sources that list archives).
+    archives: int = 0
     errors: list[str] = field(default_factory=list)
     error: Optional[str] = None
     aborted: bool = False
@@ -185,6 +189,7 @@ class ScanSummary:
             "removed": self.removed,
             "skipped": self.skipped,
             "moved": self.moved,
+            "archives": self.archives,
             "errors": self.errors,
             "error": self.error,
             "aborted": self.aborted,
@@ -261,6 +266,8 @@ class _PinnedSnapshot:
     root_device: int
     root_inode: int
     files: dict[str, _PinnedFile] = field(default_factory=dict)
+    # Archive files, when the source lists them; never opened by the scan.
+    archives: dict[str, _PinnedFile] = field(default_factory=dict)
     directories: dict[tuple[str, ...], tuple[int, int]] = field(default_factory=dict)
     _parent: tuple[tuple[str, ...], int] | None = None
 
@@ -321,8 +328,11 @@ def _walk_pinned(
     scope: tuple[str, ...] = (),
     *,
     expected_marker: dict[str, object] | None = None,
+    archives: bool = False,
 ) -> _PinnedSnapshot:
     """List the supported regular files under ``root/scope`` in one traversal.
+
+    With ``archives``, archive files (by name) are listed beside them.
 
     Symlinks are never followed, so a source cannot escape its root. Any
     listing or stat error aborts the traversal: a skipped directory would
@@ -360,12 +370,16 @@ def _walk_pinned(
                         finally:
                             os.close(child_fd)
                         continue
-                    if path.suffix.lower() not in SUFFIX_TO_FILE_TYPE:
+                    supported = path.suffix.lower() in SUFFIX_TO_FILE_TYPE
+                    if not supported and not (
+                        archives and source_archives.archive_format(name) is not None
+                    ):
                         continue
                     stat_result = entry.stat(follow_symlinks=False)
                     if not stat.S_ISREG(stat_result.st_mode):
                         continue
-                    snapshot.files[str(path)] = _PinnedFile(
+                    listing = snapshot.files if supported else snapshot.archives
+                    listing[str(path)] = _PinnedFile(
                         path=str(path),
                         name=name,
                         parent=parts,
@@ -742,6 +756,80 @@ def _remote_collection(
     return taxonomy.resolve_or_create_collection(session, path) if path else None
 
 
+def _target_home(session: Session, library: ExternalLibrary) -> Collection | None:
+    """A single-collection source's live target collection, if it has one."""
+    if library.target_collection_id is None:
+        return None
+    target = session.get(Collection, library.target_collection_id)
+    return target if target is not None and target.deleted_at is None else None
+
+
+def _mounted_archive_home(
+    session: Session, library: ExternalLibrary, homes: _ScanHomes
+) -> Callable[[str], Collection | None]:
+    """The collection a mounted archive's folder files into, as its Models'."""
+
+    def home(source_key: str) -> Collection | None:
+        if library.collection_mode != ExternalLibraryCollectionMode.MIRROR:
+            return _target_home(session, library)
+        folder = PurePosixPath(source_key).parent.as_posix()
+        return None if folder in {"", "."} else homes.mirrored(session, folder)
+
+    return home
+
+
+def _remote_archive_home(
+    session: Session, library: ExternalLibrary
+) -> Callable[[str], Collection | None]:
+    """The collection a remote archive's folder files into."""
+
+    def home(source_key: str) -> Collection | None:
+        if library.collection_mode != ExternalLibraryCollectionMode.MIRROR:
+            return _target_home(session, library)
+        path = _remote_collection_path(library, source_key)
+        return taxonomy.resolve_or_create_collection(session, path) if path else None
+
+    return home
+
+
+def _list_mounted_archives(
+    session: Session,
+    library: ExternalLibrary,
+    root: Path,
+    scope: tuple[str, ...],
+    archives: dict[str, _PinnedFile],
+    *,
+    scan: str,
+    homes: _ScanHomes,
+) -> int:
+    """Mirror a completed mounted listing's archives into the catalog.
+
+    A source that does not list archives has none in its listing, so its
+    rows (if it listed them before) are removed.
+    """
+    sightings = [
+        source_archives.ArchiveSighting(
+            Path(path).relative_to(root).as_posix(), entry.size, entry.mtime
+        )
+        for path, entry in archives.items()
+    ]
+    listed = source_archives.record_archives(
+        session,
+        library,
+        sightings,
+        scan=scan,
+        home=_mounted_archive_home(session, library, homes),
+        remark=False,
+    )
+    source_archives.forget_absent(
+        session,
+        int(library.id),  # type: ignore[arg-type]
+        present={sighting.source_key for sighting in sightings},
+        scope="/".join(scope) if scope else None,
+    )
+    return listed
+
+
 def _remove_external_file(session: Session, file_row: File) -> None:
     """Soft-delete a file whose on-disk source is gone; trash the model if it
     becomes empty. NAS bytes are never touched (the file is already gone)."""
@@ -1101,6 +1189,25 @@ def scan_remote_library(
                     if supported:
                         selected.append(entry)
                         bytes_in_slice += entry.size
+                # Archives first: a restart resumes after the last committed
+                # file's cursor, which must not skip an archive before it.
+                if library.archive_mode == ExternalLibraryArchiveMode.LIST:
+                    summary.archives = source_archives.record_archives(
+                        session,
+                        library,
+                        (
+                            source_archives.ArchiveSighting(
+                                entry.key,
+                                entry.size,
+                                source_timestamp(entry.modified_at),
+                            )
+                            for entry in page.entries[:consumed]
+                            if source_archives.archive_format(entry.key) is not None
+                        ),
+                        scan=checkpoint.epoch,
+                        home=_remote_archive_home(session, library),
+                        remark=True,
+                    )
                 cursors_by_key = dict(
                     zip(
                         (entry.key for entry in page.entries),
@@ -1254,6 +1361,10 @@ def scan_remote_library(
                         for row in missing:
                             _remove_external_file(session, row)
                             summary.removed += 1
+                        # Every archive this epoch saw carries its stamp.
+                        source_archives.forget_absent(
+                            session, library_id, scan=checkpoint.epoch
+                        )
                     checkpoint.completed_at = utcnow()
                 session.add(checkpoint)
                 library.last_scanned_at = utcnow()
@@ -1580,6 +1691,7 @@ def scan_library(
                     expected_marker=expected_root_marker(library)
                     if library.writeback_enabled
                     else None,
+                    archives=library.archive_mode == ExternalLibraryArchiveMode.LIST,
                 )
                 snapshot.assert_root_unchanged(root)
                 if library.writeback_enabled:
@@ -1736,6 +1848,15 @@ def scan_library(
                     assert_root_binding(library)
             except ExternalRootBindingError as exc:
                 return abort(failure_of(exc))
+            summary.archives = _list_mounted_archives(
+                session,
+                library,
+                root,
+                scope,
+                snapshot.archives,
+                scan=claim_token,
+                homes=homes,
+            )
             if library.collection_mode == ExternalLibraryCollectionMode.MIRROR:
                 _repair_mirrored_collection_names(session, root, set(disk), db_by_path)
             for file_row in missing:

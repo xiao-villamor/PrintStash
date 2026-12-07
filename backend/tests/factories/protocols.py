@@ -92,6 +92,7 @@ from app.db.models import (
     SimilarityCandidateObservation,
     SimilarityReviewDecision,
     SimilarityRun,
+    SourceArchive,
     StorageConnection,
     StorageConnectionPurpose,
     StoragePublicationLocator,
@@ -367,6 +368,17 @@ class MakeExternalLibrary(Protocol):
     ) -> ExternalLibrary: ...
 
 
+class MakeSourceArchive(Protocol):
+    def __call__(
+        self,
+        library: ExternalLibrary,
+        source_key: str | None = None,
+        *,
+        collection: Collection | None = None,
+        **overrides: Any,
+    ) -> SourceArchive: ...
+
+
 class MakeJob(Protocol):
     def __call__(
         self,
@@ -520,6 +532,7 @@ __all__ = [
     "MakeCover",
     "MakeDocument",
     "MakeExternalLibrary",
+    "MakeSourceArchive",
     "MakeFile",
     "MakeMetadata",
     "MakeInboxItem",

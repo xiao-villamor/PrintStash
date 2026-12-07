@@ -265,6 +265,16 @@
         "title": "ApiKeyRead",
         "type": "object"
       },
+      "ArchiveFormat": {
+        "enum": [
+          "zip",
+          "tar",
+          "7z",
+          "rar"
+        ],
+        "title": "ArchiveFormat",
+        "type": "string"
+      },
       "ArchiveImageRead": {
         "properties": {
           "file_id": {
@@ -7345,6 +7355,15 @@
         "title": "ExecutorRead",
         "type": "object"
       },
+      "ExternalLibraryArchiveMode": {
+        "description": "Whether a library source's archive files (ZIP, 7z, RAR, tar) are listed.\n\nA listed archive is shown in the folder that holds it and can be\ndownloaded from the source; PrintStash never copies, opens or changes it.",
+        "enum": [
+          "ignore",
+          "list"
+        ],
+        "title": "ExternalLibraryArchiveMode",
+        "type": "string"
+      },
       "ExternalLibraryCollectionMode": {
         "description": "How a scanned file's NAS subfolder maps to a vault Collection.",
         "enum": [
@@ -11142,6 +11161,11 @@
       "LibraryCreate": {
         "additionalProperties": false,
         "properties": {
+          "archive_mode": {
+            "$ref": "#/components/schemas/ExternalLibraryArchiveMode",
+            "default": "ignore",
+            "description": "``list`` shows each archive file (ZIP, 7z, RAR, tar) in its folder for download; ``ignore`` leaves archives out. Archives are never opened or copied into the Vault."
+          },
           "collection_mode": {
             "$ref": "#/components/schemas/ExternalLibraryCollectionMode",
             "default": "mirror"
@@ -11266,6 +11290,9 @@
               }
             ],
             "title": "Approved Removal Count"
+          },
+          "archive_mode": {
+            "$ref": "#/components/schemas/ExternalLibraryArchiveMode"
           },
           "binding_reason": {
             "anyOf": [
@@ -11443,6 +11470,7 @@
           "approved_removal_count",
           "collection_mode",
           "target_collection_id",
+          "archive_mode",
           "last_scanned_at",
           "last_scan_status",
           "last_scan_summary"
@@ -11512,6 +11540,17 @@
       "LibraryUpdate": {
         "additionalProperties": false,
         "properties": {
+          "archive_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExternalLibraryArchiveMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "``list`` shows each archive file (ZIP, 7z, RAR, tar) in its folder for download; ``ignore`` leaves archives out. Archives are never opened or copied into the Vault."
+          },
           "collection_mode": {
             "anyOf": [
               {
@@ -25853,6 +25892,93 @@
           "days"
         ],
         "title": "SnoozeInsight",
+        "type": "object"
+      },
+      "SourceArchivePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SourceArchiveRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "description": "Archives in the folder, across every page.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "SourceArchivePage",
+        "type": "object"
+      },
+      "SourceArchiveRead": {
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The folder's collection; null at the library root.",
+            "title": "Collection Id"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ArchiveFormat"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "library_id": {
+            "title": "Library Id",
+            "type": "integer"
+          },
+          "library_name": {
+            "title": "Library Name",
+            "type": "string"
+          },
+          "modified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the source last changed it; null when the source does not say.",
+            "title": "Modified At"
+          },
+          "name": {
+            "description": "The archive's file name in its folder.",
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "format",
+          "size_bytes",
+          "modified_at",
+          "collection_id",
+          "library_id",
+          "library_name"
+        ],
+        "title": "SourceArchiveRead",
         "type": "object"
       },
       "SourceImageRead": {
@@ -57402,6 +57528,127 @@
         "summary": "List Profile Settings",
         "tags": [
           "slicer-profiles"
+        ]
+      }
+    },
+    "/api/v1/source-archives": {
+      "get": {
+        "description": "Archives Library sources hold in one folder, by name. Omit ``collection_id`` for the library root, which lists archives to administrators only.",
+        "operationId": "list_source_archives_api_v1_source_archives_get",
+        "parameters": [
+          {
+            "description": "The folder's collection; omit for the root.",
+            "in": "query",
+            "name": "collection_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The folder's collection; omit for the root.",
+              "title": "Collection Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceArchivePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List one folder's archive files",
+        "tags": [
+          "source-archives"
+        ]
+      }
+    },
+    "/api/v1/source-archives/{archive_id}/download": {
+      "get": {
+        "description": "Streams the archive's bytes from the source. 410 when it is gone from the source, 409 when it changed since the last scan.",
+        "operationId": "download_source_archive_api_v1_source_archives__archive_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "archive_id",
+            "required": true,
+            "schema": {
+              "title": "Archive Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download an archive file from its Library source",
+        "tags": [
+          "source-archives"
         ]
       }
     },

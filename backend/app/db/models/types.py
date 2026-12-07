@@ -435,6 +435,19 @@ class ExternalLibraryCollectionMode(str, Enum):
     SINGLE = "single"
 
 
+class ExternalLibraryArchiveMode(str, Enum):
+    """Whether a library source's archive files (ZIP, 7z, RAR, tar) are listed.
+
+    A listed archive is shown in the folder that holds it and can be
+    downloaded from the source; PrintStash never copies, opens or changes it.
+    """
+
+    # Archives are left out of the catalog (the default, as before).
+    IGNORE = "ignore"
+    # Each archive is listed in its folder for download.
+    LIST = "list"
+
+
 class ExternalLibraryScanStatus(str, Enum):
     OK = "ok"
     ERROR = "error"
