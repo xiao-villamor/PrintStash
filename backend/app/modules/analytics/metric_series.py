@@ -12,6 +12,7 @@ from app.modules.analytics.metric_catalog import (
     MetricKind,
     supports_calendar,
 )
+from app.modules.analytics.metric_labels import MetricLabels, metric_labels
 from app.modules.analytics.metric_reads import (
     Calendar,
     MetricFilters,
@@ -61,4 +62,33 @@ def read_metric_series(
         projection=report.projection,
         coverage=[row.n for row in report.rows],
         rows=report.rows,
+    )
+
+
+class MetricReportRead(BaseModel):
+    """One catalog metric over a period, grouped by its keys, with their names."""
+
+    metric: MetricKind
+    starts_at: datetime | None = Field(serialization_alias="from")
+    ends_at: datetime | None = Field(serialization_alias="to")
+    as_of: datetime | None
+    projection: MetricProjectionObservation
+    rows: list[MetricRow]
+    labels: MetricLabels
+
+
+def read_metric_report(
+    session: Session, user: User, kind: MetricKind, filters: MetricFilters
+) -> MetricReportRead | MonthlyAnalyticsUnavailable:
+    report = catalog_metric(session, user, kind, filters)
+    if isinstance(report, MonthlyAnalyticsUnavailable):
+        return report
+    return MetricReportRead(
+        metric=kind,
+        starts_at=filters.start_at,
+        ends_at=filters.end_at,
+        as_of=latest_projection_at(session),
+        projection=report.projection,
+        rows=report.rows,
+        labels=metric_labels(session, report.rows),
     )

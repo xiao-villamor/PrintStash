@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { AnalyticsSparkline } from "@/components/analytics-sparkline";
+import { Sparkline } from "@/components/statistics/sparkline";
 import { dailyAnalyticsValues } from "@/lib/analytics-values";
 import { getInsightSeries, type InsightSeriesMetric } from "@/lib/api/analytics";
 import { uiText } from "@/lib/locale";
 import { insightKeys } from "@/lib/queries/insights";
 
+/** The days behind one finding, as a sparkline sized for a table cell. */
 export function InsightEvidenceSeries({
   id,
   observedThrough,
@@ -24,9 +25,9 @@ export function InsightEvidenceSeries({
   });
   if (isError || !data?.rows.length) {
     return (
-      <p className="text-xs text-muted-foreground">
-        {uiText(isPending ? "Loading evidence…" : "No series is available.")}
-      </p>
+      <span className="text-xs text-muted-foreground">
+        {isPending ? <span className="sr-only">{uiText("Loading evidence…")}</span> : "—"}
+      </span>
     );
   }
   const values = dailyAnalyticsValues(
@@ -37,10 +38,6 @@ export function InsightEvidenceSeries({
       "value" in observation ? observation.value : observation.numerator / observation.denominator,
     ]),
   );
-  return (
-    <div>
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <AnalyticsSparkline values={values} label={label} />
-    </div>
-  );
+  const largest = Math.max(...values.flatMap((value) => (value === null ? [] : [value])));
+  return <Sparkline values={values} label={label} max={Number.isFinite(largest) ? largest : 1} />;
 }

@@ -2,7 +2,10 @@ import { useState } from "react";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { insightTitles } from "@/lib/queries/insights";
-import { InsightDisclosure } from "@/components/insight-controls";
+import { Bell } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Modal } from "@/components/ui/modal";
 import { Checkbox } from "@/components/ui/checkbox";
 import { inputClasses } from "@/components/ui/input";
 import {
@@ -21,10 +24,17 @@ const kinds = Object.keys(insightTitles).filter((kind): kind is InsightKind =>
 );
 
 export function InsightNotificationSettings({ userId }: { userId: number }) {
+  const [open, setOpen] = useState(false);
   return (
-    <InsightDisclosure label={uiText("Insight notifications")}>
-      <SubscriptionEditor userId={userId} />
-    </InsightDisclosure>
+    <>
+      <Button type="button" variant="outline" size="xs" onClick={() => setOpen(true)}>
+        <Bell aria-hidden className="size-3.5" />
+        {uiText("Insight notifications")}
+      </Button>
+      <Modal open={open} onClose={() => setOpen(false)} title={uiText("Insight notifications")}>
+        {open && <SubscriptionEditor userId={userId} />}
+      </Modal>
+    </>
   );
 }
 
@@ -64,7 +74,7 @@ function SubscriptionEditor({ userId }: { userId: number }) {
       client.invalidateQueries({ queryKey: ["insight-subscriptions", userId, channelId] }),
   });
   return (
-    <div className="space-y-3 rounded-lg border border-border p-3">
+    <div className="space-y-3">
       {settings.isPending && (
         <p role="status" className="text-sm text-muted-foreground">
           {uiText("Loading…")}

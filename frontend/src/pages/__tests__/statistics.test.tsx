@@ -76,6 +76,8 @@ function renderStatistics(options: RenderAppOptions & { stats?: PrintStatisticsR
     seed: [[queryKeys.vaultConfig, aVaultConfig()], ...seed],
     routes: {
       "GET /api/v1/models/stats/prints": json(stats),
+      // Without the analytics projection the overview keeps its legacy panels.
+      "GET /api/v1/analytics/metrics/": json({ status: "unavailable", reason: "disabled" }),
       "GET /api/v1/config": json(aVaultConfig()),
       ...routes,
     },
@@ -98,10 +100,34 @@ describe("StatisticsPage", () => {
     await screen.findByText("Most printed models");
     await user.click(screen.getByRole("button", { name: "Line" }));
     await user.click(screen.getByRole("tab", { name: "Rankings" }));
-    expect(screen.getByText("Most printed models")).toBeVisible();
+    // The hidden overview stays mounted, so only one accessible heading remains.
+    expect(screen.getByRole("heading", { name: "Most printed models" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Line" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Overview" }));
     expect(screen.getByRole("button", { name: "Line" })).toHaveAttribute("aria-pressed", "true");
+  });
+  it("opens the signed-in user's dashboards from the Dashboards tab", async () => {
+    const user = userEvent.setup();
+    const { requests } = renderStatistics({
+      routes: { "GET /api/v1/analytics/dashboards": json([]) },
+    });
+
+    await user.click(await screen.findByRole("tab", { name: "Dashboards" }));
+
+    expect(await screen.findByText("No dashboards yet")).toBeVisible();
+    expect(requests().some(({ url }) => url === "/api/v1/analytics/dashboards")).toBe(true);
+  });
+  it("reads Rankings from the statistics catalog", async () => {
+    const user = userEvent.setup();
+    const { requests } = renderStatistics();
+
+    await user.click(await screen.findByRole("tab", { name: "Rankings" }));
+
+    await waitFor(() =>
+      expect(
+        requests().some(({ url }) => url.startsWith("/api/v1/analytics/metrics/top_models")),
+      ).toBe(true),
+    );
   });
   describe("read recovery", () => {
     it.each([
@@ -362,8 +388,8 @@ describe("StatisticsPage", () => {
 
       expect(await screen.findByText("Filament by printer")).toBeInTheDocument();
       expect(screen.getAllByText("PLA")).toHaveLength(2);
-      expect(screen.getByText("North").closest("li")).toHaveTextContent("110 g");
-      expect(screen.getByText("Workshop").closest("li")).toHaveTextContent("42 g");
+      expect(screen.getByText("North").closest("tr")).toHaveTextContent("110 g");
+      expect(screen.getByText("Workshop").closest("tr")).toHaveTextContent("42 g");
     });
 
     it("shows failures in a period without a completed print", async () => {
@@ -377,7 +403,7 @@ describe("StatisticsPage", () => {
       });
 
       expect(await screen.findByText("No completed prints in this period.")).toBeInTheDocument();
-      expect(screen.getByText("North").closest("li")).toHaveTextContent("2");
+      expect(screen.getByText("North").closest("tr")).toHaveTextContent("2");
     });
 
     it("shows the source breakdown for completed jobs", async () => {
@@ -436,8 +462,7 @@ describe("StatisticsPage", () => {
     it("remembers a widget the user hid", async () => {
       const user = userEvent.setup();
       renderStatistics();
-      await screen.findByText("Statistics");
-      await user.click(screen.getByRole("button", { name: /Customize/ }));
+      await user.click(await screen.findByRole("button", { name: /Customize/ }));
 
       const dialog = await screen.findByRole("dialog");
       await user.click(within(dialog).getAllByRole("checkbox")[0]);
@@ -452,8 +477,7 @@ describe("StatisticsPage", () => {
         JSON.stringify(["printers", "filaments", "collections"]),
       );
       renderStatistics();
-      await screen.findByText("Statistics");
-      await user.click(screen.getByRole("button", { name: /Customize/ }));
+      await user.click(await screen.findByRole("button", { name: /Customize/ }));
 
       const dialog = await screen.findByRole("dialog");
       await user.click(within(dialog).getAllByRole("checkbox")[0]);
@@ -530,6 +554,7 @@ describe("Statistics authoritative currency", () => {
     const app = renderApp(<StatisticsPage />, {
       routes: {
         "GET /api/v1/models/stats/prints": json(statistics()),
+        "GET /api/v1/analytics/metrics/": json({ status: "unavailable", reason: "disabled" }),
         "GET /api/v1/config": json({ detail: "unavailable" }, 503),
       },
     });
@@ -611,7 +636,8 @@ describe("Printer history in Statistics", () => {
   it("shows a decided-job denominator beside frozen cost coverage", async () => {
     renderHistory();
     await selectPrinter(userEvent.setup());
-    const row = await screen.findByRole("row", { name: /Bracket/ });
+    const revisions = await screen.findByRole("table", { name: "G-code revisions" });
+    const row = within(revisions).getByRole("row", { name: /Bracket/ });
     expect(row).toHaveTextContent("66.7% (2 of 3)");
     expect(row).toHaveTextContent("1 of 2 completed with known cost");
     expect(row).toHaveTextContent("$2.00");

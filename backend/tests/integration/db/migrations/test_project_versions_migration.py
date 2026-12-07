@@ -10,7 +10,7 @@ from app.db.models import File, ProjectVersion
 from tests.factories.library import build_file, build_model
 from tests.paths import ALEMBIC_DIR, ALEMBIC_INI
 
-PREVIOUS = "0de006785c54"
+PREVIOUS = "7f8d53b8fac0"
 REVISION = "9be91634d204"
 
 

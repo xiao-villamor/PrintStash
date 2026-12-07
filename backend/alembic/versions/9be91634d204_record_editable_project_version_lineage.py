@@ -1,7 +1,7 @@
 """record editable project version lineage
 
 Revision ID: 9be91634d204
-Revises: 0de006785c54
+Revises: 7f8d53b8fac0
 Create Date: 2026-12-08 00:28:17.649551
 
 """
@@ -14,7 +14,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "9be91634d204"
-down_revision: Union[str, Sequence[str], None] = "0de006785c54"
+down_revision: Union[str, Sequence[str], None] = "7f8d53b8fac0"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

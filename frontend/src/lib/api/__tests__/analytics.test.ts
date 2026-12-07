@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getBusinessSeries,
   getFleetHistory,
+  getMetricReport,
   getTelemetrySeries,
   saveTelemetryRetention,
 } from "@/lib/api/analytics";
@@ -148,5 +149,26 @@ describe("saveTelemetryRetention", () => {
       expected,
       confirm_reduction: true,
     });
+  });
+});
+
+describe("getMetricReport", () => {
+  it("reads one metric over a period for one printer", async () => {
+    await getMetricReport(
+      "failures_by_category",
+      { from: "2026-03-01T00:00:00Z", to: "2026-04-01T00:00:00Z", printer: "3" },
+      new AbortController().signal,
+    );
+
+    expect(query()).toEqual({
+      path: "/api/v1/analytics/metrics/failures_by_category",
+      params: { from: "2026-03-01T00:00:00Z", to: "2026-04-01T00:00:00Z", printer_id: "3" },
+    });
+  });
+
+  it("reads all history without bounds", async () => {
+    await getMetricReport("failures_by_category", {}, new AbortController().signal);
+
+    expect(query().params).toEqual({});
   });
 });

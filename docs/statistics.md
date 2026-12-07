@@ -78,6 +78,62 @@ retries, between failures, and since maintenance require a superuser.
 Printer utilization requires current view access to the printer. It uses
 operational states and maintenance windows without reading job identities.
 
+## Dashboards
+
+The **Overview** is a dashboard too. Every user starts from the same panels
+(the period summary, daily completed prints against the period before, failure
+causes split by printer, and each printer against the fleet) and can add,
+move, resize or remove panels like on any dashboard. Their arrangement is kept
+for them alone; **Reset to default** brings the default panels back. Without
+print analytics, and for all history, the Overview shows the earlier totals.
+
+Each signed-in user can also keep their own dashboards under **Statistics →
+Dashboards**. Nobody else sees them, administrators included. A dashboard
+holds up to 24 panels in a three-column grid. A panel stores only what to read,
+never figures: completed or failed prints, success rate, print hours, filament
+or production cost, each by day, week or month, by printer, or over the
+period. The other two kinds are failure causes and material use. Each panel
+reads the catalog when the page loads, with the viewer's own permissions and
+the period chosen at the top of the page.
+
+Every other catalog metric is a panel too, grouped in **Add panels** by topic:
+Library (most printed Models, prints by collection, revisions printed, Models
+never printed, library growth), Fleet (utilization, and for administrators queue
+wait, dispatch retries, prints between failures and time since maintenance),
+Accuracy (print time and filament against the slicer), Temperatures
+(stability, distance from the target and heat-up time), plus reprint rate,
+failed-print waste, cost per completed print, cost per kilogram and use by spool.
+Panels name printers, Models and collections as they are named now.
+
+Failure-cause panels say where each cause comes from: the only printer it
+happened on, the printer most of it came from, or how many printers share it.
+List panels keep the order chosen from their menu (largest or smallest first,
+or by name), and tables sort by any column header, either way.
+
+Change a panel from its header with the pencil button, choosing what it shows,
+how it groups, and which printer, collection or material it covers; a panel
+offers only the filters its metric accepts. Its menu sets the width, moves the
+panel or removes it; the handle in the header drags it to a new place. Changes
+are saved as you make them. **Add panels** previews each panel with the
+selected period before adding it.
+
+**Rankings** reads the same catalog for the selected period: most printed
+Models, printer workload with success rate and filament, filament usage by
+material and brand, and collections with their print hours and cost. Without
+print analytics it shows the earlier totals.
+
+A catalog report (`GET /api/v1/analytics/metrics/{metric}`) also returns
+`labels`: the current names of the printers, Models and collections its rows
+group by, keyed by id.
+
+The API is `GET`/`POST /api/v1/analytics/dashboards` and
+`PATCH`/`DELETE /api/v1/analytics/dashboards/{id}`. The Overview is
+`GET`/`PUT /api/v1/analytics/dashboards/overview`, which answers with its
+panels and whether the user changed them, and `DELETE` on the same path,
+which returns it to the default. A change replaces the
+dashboard's name or its whole list of panels. Another user's dashboard
+answers `404`.
+
 ## Metric reference
 
 ### Production and estimation
@@ -167,6 +223,7 @@ preview gain a statistical series on their next evaluation.
 | Duration or filament drift | Measured values at least 15% above or below the slicer estimate, compared with peers |
 | Maintenance | Recorded failure rates before and after 300 printing hours since a maintenance event in the same category |
 | Printer degradation | Failure rates in the last 30 days against the preceding 30 days |
+| Printer against the fleet | One printer's failure rate in the last 30 days against every other printer's over the same days. Insights headline a printer with this comparison when it fires |
 | Model or printer failures | Rates across printers for the same Model or across Models with multiple printers |
 | Waste and production cost | Recent material loss or actual cost overruns against the same Model's preceding 30 days |
 | Fleet imbalance | Measured idle interval with queued work waiting, excluding active maintenance and telemetry gaps |
