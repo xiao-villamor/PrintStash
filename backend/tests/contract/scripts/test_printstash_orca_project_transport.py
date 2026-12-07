@@ -86,7 +86,7 @@ def test_upload_keeps_operation_and_original_bytes(
     save = project_sync.PendingSave(
         project_sync.ProjectSource(origin, "maker", 7),
         "496875424deb4b83bbffa808cb5c2401",
-        "draft.3mf",
+        "QIDI куб.3mf",
         project,
     )
     assert client.upload(save) == 21
@@ -96,6 +96,7 @@ def test_upload_keeps_operation_and_original_bytes(
     assert authorization == "Bearer test-token"
     assert save.operation_id.encode() in body
     assert payload in body
+    assert 'filename="QIDI куб.3mf"'.encode() in body
 
 
 def test_download_rejects_an_unrelated_file(project_sync, project_server, tmp_path):

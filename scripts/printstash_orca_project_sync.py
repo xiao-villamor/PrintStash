@@ -16,7 +16,7 @@ from email.message import Message
 from email.utils import collapse_rfc2231_value
 from pathlib import Path
 from threading import RLock
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID, uuid4
 
@@ -227,7 +227,11 @@ def _project_filename(disposition: str) -> str:
         None,
     )
     name = collapse_rfc2231_value(extended) if extended else message.get_filename()
-    # A server display name must be a portable leaf inside our private directory.
+    return _safe_project_filename(name)
+
+
+def _safe_project_filename(name: str | None) -> str:
+    # Keep a portable leaf for both the downloaded file and the multipart header.
     if (
         not name
         or not name.lower().endswith(".3mf")
@@ -311,16 +315,15 @@ class ProjectClient:
         if _origin(save.source.server) != self.origin:
             raise ValueError("Queued project belongs to another PrintStash server")
         boundary = uuid4().hex
-        filename = quote(save.filename, safe="")
+        filename = _safe_project_filename(save.filename)
         head = (
             f"--{boundary}\r\n"
             'Content-Disposition: form-data; name="operation_id"\r\n\r\n'
             f"{save.operation_id}\r\n"
             f"--{boundary}\r\n"
-            'Content-Disposition: form-data; name="file"; filename="project.3mf"; '
-            f"filename*=UTF-8''{filename}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
             "Content-Type: model/3mf\r\n\r\n"
-        ).encode("ascii")
+        ).encode("utf-8")
         tail = f"\r\n--{boundary}--\r\n".encode("ascii")
 
         with save.path.open("rb") as snapshot:
