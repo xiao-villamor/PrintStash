@@ -261,6 +261,12 @@ for published builds. Anything marked beta here remains beta.
   devices, and names that are not UTF-8 are refused. Compressed RAR members need `bsdtar`, which the container image
   includes; uncompressed members are read without it. Browser captures and
   Pending Imports accept ZIP only.
+- A Library source that indexes the models inside its archives reads each
+  archive again whenever its size or modification time changes, and opening
+  one of its models extracts that model from the archive each time. On a remote
+  source both download the whole archive first, and an archive over 2 GiB is
+  skipped. Multi-volume archives and links inside archives are not read. A model
+  trashed from such an archive stays out until the archive itself changes.
 - The G-code toolpath viewer is a browser-side visualization aid. It is not a
   slicer-grade simulator and does not validate firmware-specific macros,
   acceleration, pressure advance, or printer safety. Previews retain all printable
