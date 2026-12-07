@@ -30,7 +30,6 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, replace
-from enum import Enum
 from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import TYPE_CHECKING, Any, Final
@@ -122,11 +121,6 @@ _THREE_MF_GEOMETRY_TEMPLATE_HEADROOM = 80 * 1024**2
 # worker's memory and looks for a cancel or deadline while the worker is quiet.
 # The worker's own address-space limit is the hard ceiling in between.
 _POLL_SECONDS = 0.1
-# How long the last output a worker streams waits for that worker to exit, so
-# it can be published after the native permit is released. From a cover's
-# last frame to the permit's release took 60-174 ms for small STL and 3MF
-# parts on a loaded host; a worker still alive after this is busy elsewhere.
-_HOLD_LAST_OUTPUT_SECONDS = 0.25
 # After the reply ends, only the exit status is awaited.
 _REAP_POLL_SECONDS = 0.01
 
@@ -427,7 +421,6 @@ def supervise_result(
     reply_limit: int = MAX_REPLY_BYTES,
     withdrawn: Callable[[], bool] | None = None,
     on_chunk: Callable[[bytes], None] | None = None,
-    on_tick: Callable[[], None] | None = None,
     template_headroom_bytes: int | None = None,
 ) -> SupervisedReply:
     """Own the process lifecycle and retain observed costs on every exit.
@@ -435,8 +428,6 @@ def supervise_result(
     Tree RSS is sampled, not a kernel high-water mark. None means no sample was
     available. Staged callbacks retain an independent deadline/RSS monitor;
     callbacks themselves and cancellation remain cooperative on this thread.
-    ``on_tick`` runs on every supervision pass while the worker lives, under
-    that same monitor, so it needs ``on_chunk``.
     No terminal frame can establish the active phase of a killed child.
     """
     if type(reply_limit) is not int or not 0 < reply_limit <= MAX_REPLY_BYTES:
@@ -446,8 +437,6 @@ def supervise_result(
         for code in accepted_exit_codes
     ):
         raise ValueError("accepted worker exit codes must be non-resource status codes")
-    if on_tick is not None and on_chunk is None:
-        raise ValueError("a supervision tick needs staged output")
     started = time.monotonic_ns()
     execution_id = secrets.token_hex(16)
     peak_rss: int | None = None
@@ -573,8 +562,6 @@ def supervise_result(
                         if time.monotonic() >= deadline:
                             cause = WorkerExitCause.DEADLINE
                             raise MeshWorkerError(ThumbnailFailureReason.TIMEOUT)
-                if on_tick is not None:
-                    on_tick()
                 if stdout_closed:
                     code = (
                         watchdog.poll(process)
@@ -753,7 +740,6 @@ def _run_worker(
     sources: tuple[MeshSource, ...],
     work: WorkProfile,
     on_chunk: Callable[[bytes], None] | None = None,
-    on_tick: Callable[[], None] | None = None,
     deadline: float | None = None,
     amount: Resources | None = None,
     stl_cover: bool = False,
@@ -827,7 +813,6 @@ def _run_worker(
             permit=permit,
             lifecycle=WorkerLifecycle.GUARDED,
             on_chunk=on_chunk,
-            on_tick=on_tick,
             template_headroom_bytes=template_headroom,
             temporary_directory=temporary_directory,
         )
@@ -1061,38 +1046,6 @@ def generate(
     )
 
 
-class _StreamKind(Enum):
-    GEOMETRY = "geometry"
-    THUMBNAIL = "thumbnail"
-    VIEWS = "views"
-    # Fingerprint analysis or a prepared handoff: work after the last output.
-    LATER_WORK = "later_work"
-
-
-def _stream_kind(output: BasicOutput) -> _StreamKind:
-    if isinstance(output, GeometryOutput):
-        return _StreamKind.GEOMETRY
-    if isinstance(output, ThumbnailOutput):
-        return _StreamKind.THUMBNAIL
-    if isinstance(output, ViewsReady | ViewsRefused):
-        return _StreamKind.VIEWS
-    raise TypeError("unknown_mesh_basic_output")
-
-
-def _streamed_outputs(request: ThumbnailRequest, *, prepared: bool) -> set[_StreamKind]:
-    """What a worker for *request* still owes before it has nothing left to do."""
-    return {
-        kind
-        for kind, wanted in (
-            (_StreamKind.GEOMETRY, request.include_geometry),
-            (_StreamKind.THUMBNAIL, request.include_thumbnail),
-            (_StreamKind.VIEWS, request.views is not None),
-            (_StreamKind.LATER_WORK, request.include_fingerprint or prepared),
-        )
-        if wanted
-    }
-
-
 def _generate_once(
     request: ThumbnailRequest,
     *,
@@ -1105,28 +1058,9 @@ def _generate_once(
     thumbnail_output: ThumbnailOutput | None = None
     prepared_output: PreparedThumbnailOutput | None = None
     fallback_stats: SupervisionStats | None = None
-    awaited = _streamed_outputs(request, prepared=handoff is not None)
-    held: list[BasicOutput] = []
-    held_since = 0.0
-
-    def deliver(output: BasicOutput) -> None:
-        if on_output is not None:
-            checkpoint(force=True)
-            on_output(output)
-
-    def release_held() -> None:
-        while held:
-            deliver(held.pop(0))
-
-    def tick() -> None:
-        # A worker still alive this long after its last output is doing
-        # something else: publish now, as on arrival, so the output survives
-        # a later deadline or cancellation.
-        if held and time.monotonic() - held_since >= _HOLD_LAST_OUTPUT_SECONDS:
-            release_held()
 
     def receive(chunk: bytes) -> None:
-        nonlocal geometry_output, thumbnail_output, prepared_output, held_since
+        nonlocal geometry_output, thumbnail_output, prepared_output
         outputs = iter(decoder.feed(chunk))
         while True:
             try:
@@ -1144,16 +1078,9 @@ def _generate_once(
                 continue
             elif not isinstance(output, ViewsReady | ViewsRefused):
                 continue
-            awaited.discard(_stream_kind(output))
-            if awaited:
-                # The worker is still producing: publishing now overlaps its work.
-                deliver(output)
-            else:
-                # Nothing is left for the worker but its final frame and exit.
-                # Publishing waits for the native permit to be released, so
-                # the next worker is not held behind this Job's database writes.
-                held.append(output)
-                held_since = time.monotonic()
+            if on_output is not None:
+                checkpoint(force=True)
+                on_output(output)
 
     spec = {
         "path": absolute(request.path),
@@ -1211,31 +1138,23 @@ def _generate_once(
             )
             resources.callback(reservation.release)
         run_options = {"deadline": handoff.deadline} if handoff is not None else {}
-        try:
-            reply = _run_worker(
-                "app.modules.media.mesh_worker",
-                spec,
-                sources=(
-                    MeshSource(request.path, request.file_type or request.path.suffix),
-                ),
-                work=work,
-                on_chunk=receive,
-                on_tick=tick,
-                amount=amount,
-                stl_cover=(
-                    request.include_thumbnail
-                    and request.views is None
-                    and not request.include_fingerprint
-                    and handoff is None
-                ),
-                **run_options,
-            )
-        except MeshWorkerError:
-            # An output that arrived before the failure is published, as it
-            # would have been had it been delivered on arrival.
-            release_held()
-            raise
-        release_held()
+        reply = _run_worker(
+            "app.modules.media.mesh_worker",
+            spec,
+            sources=(
+                MeshSource(request.path, request.file_type or request.path.suffix),
+            ),
+            work=work,
+            on_chunk=receive,
+            amount=amount,
+            stl_cover=(
+                request.include_thumbnail
+                and request.views is None
+                and not request.include_fingerprint
+                and handoff is None
+            ),
+            **run_options,
+        )
         try:
             final = decoder.finish()
             if prepared_output is not None:
