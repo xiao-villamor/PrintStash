@@ -4729,6 +4729,10 @@
             ],
             "title": "Collection Id"
           },
+          "direction": {
+            "$ref": "#/components/schemas/SortDirection",
+            "default": "desc"
+          },
           "id": {
             "pattern": "^[A-Za-z0-9_-]{1,40}$",
             "title": "Id",
@@ -4766,6 +4770,10 @@
               }
             ],
             "title": "Printer Id"
+          },
+          "sort_by": {
+            "$ref": "#/components/schemas/ListSort",
+            "default": "value"
           },
           "width": {
             "default": 1,
@@ -7726,6 +7734,10 @@
             ],
             "title": "Collection Id"
           },
+          "direction": {
+            "$ref": "#/components/schemas/SortDirection",
+            "default": "desc"
+          },
           "id": {
             "pattern": "^[A-Za-z0-9_-]{1,40}$",
             "title": "Id",
@@ -7760,6 +7772,10 @@
               }
             ],
             "title": "Printer Id"
+          },
+          "sort_by": {
+            "$ref": "#/components/schemas/ListSort",
+            "default": "value"
           },
           "width": {
             "default": 1,
@@ -12125,6 +12141,14 @@
         "title": "LibraryView",
         "type": "string"
       },
+      "ListSort": {
+        "enum": [
+          "value",
+          "name"
+        ],
+        "title": "ListSort",
+        "type": "string"
+      },
       "LoginRequest": {
         "additionalProperties": false,
         "properties": {
@@ -13140,6 +13164,10 @@
             ],
             "title": "Collection Id"
           },
+          "direction": {
+            "$ref": "#/components/schemas/SortDirection",
+            "default": "desc"
+          },
           "id": {
             "pattern": "^[A-Za-z0-9_-]{1,40}$",
             "title": "Id",
@@ -13174,6 +13202,10 @@
               }
             ],
             "title": "Printer Id"
+          },
+          "sort_by": {
+            "$ref": "#/components/schemas/ListSort",
+            "default": "value"
           },
           "width": {
             "default": 1,
@@ -13691,6 +13723,7 @@
           "print_outcomes",
           "success_rate",
           "failures_by_category",
+          "failures_by_printer",
           "print_hours",
           "print_filament_kg",
           "print_cost",
@@ -21927,6 +21960,10 @@
             ],
             "title": "Collection Id"
           },
+          "direction": {
+            "$ref": "#/components/schemas/SortDirection",
+            "default": "desc"
+          },
           "id": {
             "pattern": "^[A-Za-z0-9_-]{1,40}$",
             "title": "Id",
@@ -21952,6 +21989,10 @@
           },
           "measure": {
             "$ref": "#/components/schemas/PrinterMeasure"
+          },
+          "sort_by": {
+            "$ref": "#/components/schemas/ListSort",
+            "default": "value"
           },
           "width": {
             "default": 1,
@@ -26701,6 +26742,14 @@
         ],
         "title": "SnoozeInsight",
         "type": "object"
+      },
+      "SortDirection": {
+        "enum": [
+          "asc",
+          "desc"
+        ],
+        "title": "SortDirection",
+        "type": "string"
       },
       "SourceImageRead": {
         "properties": {

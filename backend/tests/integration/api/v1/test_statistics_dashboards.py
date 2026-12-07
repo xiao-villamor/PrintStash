@@ -52,7 +52,7 @@ class TestCreateDashboard:
         unscoped = {"collection_id": None, "material_type": None}
         assert response.json()["panels"] == [
             {**TREND, **unscoped, "printer_id": None},
-            {**CAUSES, **unscoped, "width": 1},
+            {**CAUSES, **unscoped, "width": 1, "sort_by": "value", "direction": "desc"},
         ]
 
     def test_trims_the_name(
@@ -146,6 +146,8 @@ class TestCreateDashboard:
             **panel,
             "printer_id": None,
             "width": 1,
+            "sort_by": "value",
+            "direction": "desc",
         }
 
     @pytest.mark.parametrize(
@@ -176,6 +178,39 @@ class TestCreateDashboard:
         self, client: TestClient, user_headers: UserHeaders, panel: dict[str, Any]
     ) -> None:
         response = _create(client, user_headers(), panels=[panel])
+
+        assert response.status_code == 422, response.text
+
+    def test_keeps_the_order_a_list_panel_is_sorted_in(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        sorted_causes = {**CAUSES, "sort_by": "name", "direction": "asc"}
+
+        response = _create(client, user_headers(), panels=[sorted_causes])
+
+        assert response.json()["panels"][0]["sort_by"] == "name"
+        assert response.json()["panels"][0]["direction"] == "asc"
+
+    @pytest.mark.parametrize(
+        "order",
+        [
+            pytest.param({"sort_by": "colour"}, id="unknown sort"),
+            pytest.param({"direction": "up"}, id="unknown direction"),
+        ],
+    )
+    def test_rejects_an_order_it_cannot_apply(
+        self, client: TestClient, user_headers: UserHeaders, order: dict[str, str]
+    ) -> None:
+        response = _create(client, user_headers(), panels=[{**CAUSES, **order}])
+
+        assert response.status_code == 422, response.text
+
+    def test_rejects_an_order_on_a_trend(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        response = _create(
+            client, user_headers(), panels=[{**TREND, "sort_by": "name"}]
+        )
 
         assert response.status_code == 422, response.text
 

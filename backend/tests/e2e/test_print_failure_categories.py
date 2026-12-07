@@ -124,6 +124,25 @@ class TestPrintFailureClassification:
         }
 
     @pytest.mark.asyncio
+    async def test_splits_failures_by_the_printer_they_happened_on(
+        self, api, superuser_headers, work_engine, make_failure_vault
+    ):
+        vault = make_failure_vault()
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+
+        result = await api.get(
+            "/api/v1/analytics/metrics/failures_by_printer", headers=superuser_headers
+        )
+
+        assert result.status_code == 200, result.text
+        body = result.json()
+        assert [row["keys"] for row in body["rows"]] == [
+            {"printer_id": vault.printer.id, "failure_category": "unknown"}
+        ]
+        assert body["labels"]["printers"] == {str(vault.printer.id): "Workshop"}
+
+    @pytest.mark.asyncio
     async def test_breakdown_rejects_a_filter_the_metric_lacks(
         self, api, superuser_headers, work_engine, make_failure_vault
     ):

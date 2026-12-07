@@ -69,11 +69,22 @@ _DEDICATED = frozenset(
         MetricKind.PRINT_FILAMENT_KG,
         MetricKind.PRINT_COST,
         MetricKind.FAILURES_BY_CATEGORY,
+        MetricKind.FAILURES_BY_PRINTER,
         MetricKind.MATERIAL_CONSUMPTION,
         MetricKind.MONTHLY_PRINTER_TOTALS,
     )
 )
 CATALOG_PANEL_METRICS = frozenset(MetricKind) - _DEDICATED
+
+
+class ListSort(StrEnum):
+    VALUE = "value"
+    NAME = "name"
+
+
+class SortDirection(StrEnum):
+    ASCENDING = "asc"
+    DESCENDING = "desc"
 
 
 class _Panel(BaseModel):
@@ -105,19 +116,26 @@ class FigurePanel(_Panel):
     printer_id: PrinterScope
 
 
-class PrinterPanel(_Panel):
+class _Ranked(BaseModel):
+    """A panel drawn as a ranked list, in the order its owner chose."""
+
+    sort_by: ListSort = ListSort.VALUE
+    direction: SortDirection = SortDirection.DESCENDING
+
+
+class PrinterPanel(_Panel, _Ranked):
     """One measure for each printer, side by side."""
 
     kind: Literal["by_printer"]
     measure: PrinterMeasure
 
 
-class FailureCausesPanel(_Panel):
+class FailureCausesPanel(_Panel, _Ranked):
     kind: Literal["failure_causes"]
     printer_id: PrinterScope
 
 
-class MaterialsPanel(_Panel):
+class MaterialsPanel(_Panel, _Ranked):
     kind: Literal["materials"]
     printer_id: PrinterScope
 
@@ -135,7 +153,7 @@ class FleetPanel(_Panel):
     kind: Literal["printers"]
 
 
-class CatalogPanel(_Panel):
+class CatalogPanel(_Panel, _Ranked):
     """Any other catalog metric, read with the filters that metric supports."""
 
     kind: Literal["catalog"]
