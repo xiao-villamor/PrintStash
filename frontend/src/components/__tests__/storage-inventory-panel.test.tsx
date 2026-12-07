@@ -462,6 +462,20 @@ describe("Storage insights", () => {
     await user.click(view.getByRole("button", { name: "All collections" }));
     expect(view.getByRole("button", { name: /Parts/ })).toBeVisible();
   });
+  it("reports unavailable collection storage instead of none", async () => {
+    const view = renderApp(<StorageInventoryPanel />, {
+      auth: adminSession(),
+      routes: {
+        "GET /api/v1/storage/inventory": () => json(report),
+        "GET /api/v1/storage/inventory/collections?offset=0&limit=11": () =>
+          json({ detail: "unavailable" }, 503),
+      },
+    });
+
+    expect(await view.findByText("Could not load collection storage.")).toBeVisible();
+    expect(view.getByRole("button", { name: "Retry" })).toBeVisible();
+    expect(view.queryByText("No visible Collection storage.")).not.toBeInTheDocument();
+  });
   it("pages collections only when another collection exists", async () => {
     const user = userEvent.setup();
     const rows = Array.from({ length: 11 }, (_, index) => ({

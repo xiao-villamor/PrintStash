@@ -809,6 +809,22 @@ export function StorageInventoryPanel() {
                     </p>
                   )}
                 </div>
+              ) : collectionsRead.isError && !collectionsRead.data ? (
+                <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+                  <span>{t("Could not load collection storage.")}</span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={collectionsRead.isFetching}
+                    onClick={() => void collectionsRead.refetch()}
+                  >
+                    {t("Retry")}
+                  </Button>
+                </div>
+              ) : collectionsRead.isPending ? (
+                <p role="status" className="text-xs text-muted-foreground">
+                  {t("Loading…")}
+                </p>
               ) : collections.length ? (
                 <ul className="grid gap-x-8 sm:grid-cols-2">
                   {collections.map((collection) => {
