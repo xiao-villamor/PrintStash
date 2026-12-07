@@ -31,7 +31,7 @@ compatible, curl, jq y unzip. La prueba simula las respuestas de los sitios exte
 y usa servidores PrintStash reales para el emparejamiento, la transferencia y
 la comprobación del registro guardado en Pending Imports.
 
-Sube **`.output/printstash-browser-extension-0.14.1-chrome.zip`**. El nombre
+Sube **`.output/printstash-browser-extension-0.14.2-chrome.zip`**. El nombre
 incorpora la versión de `package.json`. No subas el repositorio, el directorio
 contenedor, un CRX ni el ZIP de código fuente. No se incluyen credenciales,
 dependencias de desarrollo, mapas de código ni imágenes promocionales.

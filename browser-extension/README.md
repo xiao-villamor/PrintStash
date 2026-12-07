@@ -9,7 +9,7 @@ instance.
 ## Chrome Web Store package
 
 Run `pnpm install --frozen-lockfile && pnpm package:chrome` to validate the
-extension and generate `.output/printstash-browser-extension-0.14.1-chrome.zip`
+extension and generate `.output/printstash-browser-extension-0.14.2-chrome.zip`
 (the filename follows `package.json`). The ZIP contains the production extension
 with its manifest at the root. Chrome and Edge exclude Firefox-specific metadata.
 
