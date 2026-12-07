@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, File, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, File, FileArchive, RefreshCw } from "lucide-react";
 
 import { getJobStatus } from "@/lib/api/jobs";
 import { selectArchiveEntries } from "@/lib/api/models";
@@ -12,11 +12,17 @@ import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { formatBytes } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
-import { uiMessage, uiText } from "@/lib/locale";
+import { uiMessage, uiText, type MessageKey } from "@/lib/locale";
 import { useCollectionLookup, useCollectionSearch } from "@/lib/queries";
 import { listTasks, trackImportJob, updateTask } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
-import type { ArchiveEntry, ArchiveManifest, CollectionNodeRead, JobStatus } from "@/types";
+import type {
+  ArchiveEntry,
+  ArchiveManifest,
+  ArchiveSkipReason,
+  CollectionNodeRead,
+  JobStatus,
+} from "@/types";
 
 import { Input, inputClasses } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -50,7 +56,37 @@ function manifestFromJob(job: JobStatus): ArchiveManifest {
     archive_id: result.archive_id,
     archive_name: result.archive_name,
     entries: result.entries,
+    // A review finished before inner archives were opened recorded neither.
+    expanded_archives: result.expanded_archives ?? [],
+    skipped_archives: result.skipped_archives ?? [],
   };
+}
+
+const SKIP_REASONS = {
+  layer_limit: "Inside too many archives",
+  encrypted: "Password-protected",
+  corrupt: "Damaged or unreadable",
+  unsupported_format: "Archive format not supported",
+  format_unavailable: "This server can't extract this format",
+  too_many_entries: "Too many files",
+  too_large: "Too large when extracted",
+  compression_ratio: "Expands far more than its size",
+  path_too_deep: "File paths too long or too deep",
+  unsafe_entry: "Contains an unsafe file path",
+  duplicate_entry: "Paths clash with other files",
+} as const satisfies Record<ArchiveSkipReason, MessageKey>;
+
+/** `parts/arm.rar/v2/arm.stl` as `parts/arm.rar › v2/arm.stl` when the rar was opened. */
+function archivePath(name: string, archives: ReadonlySet<string>): string {
+  const parts = name.replaceAll("\\", "/").split("/");
+  let path = "";
+  let shown = "";
+  parts.forEach((part, index) => {
+    path = index === 0 ? part : `${path}/${part}`;
+    shown += part;
+    if (index < parts.length - 1) shown += archives.has(path) ? " › " : "/";
+  });
+  return shown;
 }
 
 function segments(entry: ArchiveEntry): string[] {
@@ -116,7 +152,7 @@ function ArchiveReview({
   const [partNames, setPartNames] = useState<Record<string, string>>({});
   const [cover, setCover] = useState<string | null>(null);
   const [documents, setDocuments] = useState<Set<string>>(new Set());
-  const [openFiles, setOpenFiles] = useState<"documents" | "omitted" | null>(null);
+  const [openFiles, setOpenFiles] = useState<"documents" | "omitted" | "skipped" | null>(null);
   const filesId = useId();
   const defaultGroupName = manifest?.archive_name.replace(/\.[^.]+$/, "") ?? "";
   const nameForPart = (name: string) =>
@@ -163,6 +199,13 @@ function ArchiveReview({
     () => manifest?.entries.filter((entry) => entry.file_type !== null) ?? [],
     [manifest],
   );
+  const archiveFolders = useMemo(
+    () => new Set(manifest?.expanded_archives.map((archive) => archive.path) ?? []),
+    [manifest],
+  );
+  const skippedArchives = manifest?.skipped_archives ?? [];
+  const fullPath = (name: string) =>
+    `${manifest?.archive_name ?? ""} › ${archivePath(name, archiveFolders)}`;
   const auxiliary = manifest?.entries.filter((entry) => entry.file_type === null) ?? [];
   const auxiliaryGroups = [
     {
@@ -478,7 +521,7 @@ function ArchiveReview({
                 </p>
               )}
             </fieldset>
-            {auxiliary.length > 0 && (
+            {(auxiliary.length > 0 || skippedArchives.length > 0) && (
               <div className="divide-y divide-border rounded-md border border-border">
                 {auxiliaryGroups.map(({ kind, label, entries }) => {
                   if (entries.length === 0) return null;
@@ -564,6 +607,53 @@ function ArchiveReview({
                     </section>
                   );
                 })}
+                {skippedArchives.length > 0 && (
+                  <section aria-label={uiText("Archives not opened")}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="w-full justify-start"
+                      aria-controls={`${filesId}-skipped`}
+                      aria-expanded={openFiles === "skipped"}
+                      onClick={() => setOpenFiles(openFiles === "skipped" ? null : "skipped")}
+                    >
+                      {openFiles === "skipped" ? (
+                        <ChevronDown className="h-4 w-4 shrink-0" aria-hidden />
+                      ) : (
+                        <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
+                      )}
+                      <span>{uiText("Archives not opened")}</span>{" "}
+                      <span className="ml-auto text-muted-foreground">
+                        {skippedArchives.length}
+                      </span>
+                    </Button>
+                    <div id={`${filesId}-skipped`} hidden={openFiles !== "skipped"}>
+                      <p className="px-3 pb-2 text-sm text-muted-foreground">
+                        {uiText("Their files can't be imported from this upload.")}
+                      </p>
+                      <ul className="max-h-48 divide-y divide-border overflow-y-auto overscroll-contain border-t border-border px-3">
+                        {skippedArchives.map((archive) => (
+                          <li
+                            key={archive.path}
+                            className="flex min-w-0 items-start justify-between gap-3 py-2 text-sm"
+                          >
+                            <span className="block min-w-0" title={fullPath(archive.path)}>
+                              <span className="block wrap-anywhere font-medium">
+                                {archive.path.split("/").at(-1)}
+                              </span>
+                              <span className="block text-muted-foreground">
+                                {uiText(SKIP_REASONS[archive.reason])}
+                              </span>
+                            </span>
+                            <span className="shrink-0 whitespace-nowrap text-right text-muted-foreground">
+                              {formatBytes(archive.size_bytes)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </section>
+                )}
               </div>
             )}
             <SelectionBrowserToolbar
@@ -626,13 +716,28 @@ function ArchiveReview({
                       <li key={path} className="min-w-0">
                         <SelectionFolderCard
                           name={name}
-                          path={path}
+                          path={fullPath(path)}
                           openLabel={uiText("Open folder {value1}", { value1: name })}
                           onOpen={() => setFolder(path)}
-                          summary={uiText("{value1} of {value2} files selected", {
-                            value1: String(selectedCount),
-                            value2: String(children.length),
-                          })}
+                          icon={
+                            archiveFolders.has(path) ? (
+                              <FileArchive
+                                className="h-5 w-5 shrink-0 text-muted-foreground"
+                                aria-hidden
+                              />
+                            ) : undefined
+                          }
+                          summary={
+                            archiveFolders.has(path)
+                              ? uiText("Archive · {value1} of {value2} files selected", {
+                                  value1: String(selectedCount),
+                                  value2: String(children.length),
+                                })
+                              : uiText("{value1} of {value2} files selected", {
+                                  value1: String(selectedCount),
+                                  value2: String(children.length),
+                                })
+                          }
                           selection={{
                             selected: allSelected,
                             partial: selectedCount > 0,
@@ -649,9 +754,13 @@ function ArchiveReview({
                 {visibleFiles.map((entry) => (
                   <li key={entry.name} className="min-w-0">
                     <SelectionItemCard
-                      name={search ? entry.name : (segments(entry).at(-1) ?? entry.name)}
+                      name={
+                        search
+                          ? archivePath(entry.name, archiveFolders)
+                          : (segments(entry).at(-1) ?? entry.name)
+                      }
                       label={entry.name}
-                      title={entry.name}
+                      title={fullPath(entry.name)}
                       icon={<File className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />}
                       summary={
                         <>

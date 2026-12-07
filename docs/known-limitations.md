@@ -248,7 +248,14 @@ for published builds. Anything marked beta here remains beta.
   models and preview images for review, and again when the selection is
   imported, so staging briefly needs room for those files uncompressed.
   Encrypted archives, links inside archives and multi-volume archives are not
-  read. A TAR archive must not unpack to more than the archive size limit
+  read. Archives inside the upload open as folders of the same review, up to
+  `VAULT_MAX_ARCHIVE_LAYERS` layers (3 by default, the upload being the first);
+  an inner archive that is encrypted, damaged, deeper, over a limit or in
+  another format is listed as not opened, with its reason, and its files
+  cannot be selected. The archive limits count every opened layer together,
+  and an opened inner archive briefly needs room in staging twice while the
+  review is assembled.
+  A TAR archive must not unpack to more than the archive size limit
   (`VAULT_MAX_ARCHIVE_UNCOMPRESSED_MB`) in total, counting files that are not
   models; sparse members, member types other than files, folders, links and
   devices, and names that are not UTF-8 are refused. Compressed RAR members need `bsdtar`, which the container image

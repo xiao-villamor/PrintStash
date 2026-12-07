@@ -295,6 +295,8 @@ class TestBatchResume:
                 archive=archive,
                 archive_name=archive.name,
                 names=["first.gcode", "second.gcode"],
+                layers=1,
+                archive_folders=frozenset(),
                 collection=None,
                 tags=None,
                 source_url=None,

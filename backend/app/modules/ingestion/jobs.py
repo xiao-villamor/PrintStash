@@ -182,6 +182,14 @@ def _archive_selection(ctx: JobContext) -> None:
             archive=archive,
             archive_name=str(selection.get("archive_name") or archive.name),
             names=[str(name) for name in selection.get("names", [])],
+            # A selection queued before nested archives recorded no layers: its
+            # review showed the uploaded archive alone.
+            layers=int(selection["archive_layers"])
+            if "archive_layers" in selection
+            else 1,
+            archive_folders=frozenset(selection["archive_folders"])
+            if "archive_folders" in selection
+            else frozenset(),
             intake=TypeAdapter(ArchiveIntake).validate_python(selection["intake"])
             if "intake" in selection
             else None,

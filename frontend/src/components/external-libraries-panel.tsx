@@ -958,6 +958,7 @@ function AdminLibrarySourcesPanel({
                             lib.collection_mode === "mirror"
                               ? uiText("Mirrors subfolders → collections")
                               : uiText("Single collection"),
+                            lib.archive_mode === "list" ? uiText("Lists archives") : null,
                             describeSchedule(lib.scan_schedule),
                             watchStatus(lib),
                             uiText("Last scan {date}", { date: formatDate(lib.last_scanned_at) }),
@@ -976,6 +977,11 @@ function AdminLibrarySourcesPanel({
                               {uiText(" removed")}
                               {s.moved
                                 ? uiText(" · {value1} moved", { value1: String(s.moved) })
+                                : ""}
+                              {s.archives
+                                ? uiText(" · {value1} archives listed", {
+                                    value1: String(s.archives),
+                                  })
                                 : ""}
                               {s.errors.length > 0
                                 ? uiText(" · {value1} errors", {

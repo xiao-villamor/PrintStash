@@ -43,6 +43,7 @@ from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     Collection,
     CollectionTagLink,
+    ExternalLibraryArchiveMode,
     File,
     FileRevisionStatus,
     FileTagLink,
@@ -522,6 +523,43 @@ class TestBuildExternalLibrary:
         library = factories.build_external_library(db_session, tmp_path)
 
         assert library.scan_claim_token is None
+
+
+class TestBuildSourceArchive:
+    def test_files_an_archive_in_its_collection_folder(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        from app.modules.sources import source_archives
+
+        admin = factories.build_user(db_session, superuser=True)
+        library = factories.build_external_library(
+            db_session, tmp_path, archive_mode=ExternalLibraryArchiveMode.LIST
+        )
+        collection = factories.build_collection(db_session, "parts")
+        archive = factories.build_source_archive(
+            db_session, library, "parts/arm.zip", collection=collection
+        )
+
+        listed, _ = source_archives.folder_archives(
+            db_session, admin, collection.id, limit=10, offset=0
+        )
+        assert [item.archive.id for item in listed] == [archive.id]
+
+    def test_files_an_archive_at_the_root_without_a_collection(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        from app.modules.sources import source_archives
+
+        admin = factories.build_user(db_session, superuser=True)
+        library = factories.build_external_library(
+            db_session, tmp_path, archive_mode=ExternalLibraryArchiveMode.LIST
+        )
+        archive = factories.build_source_archive(db_session, library)
+
+        listed, _ = source_archives.folder_archives(
+            db_session, admin, None, limit=10, offset=0
+        )
+        assert [item.archive.id for item in listed] == [archive.id]
 
 
 class TestBuildShareLink:

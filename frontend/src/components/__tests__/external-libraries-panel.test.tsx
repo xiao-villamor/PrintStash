@@ -80,6 +80,7 @@ function aVolume(over: Partial<ExternalLibrary> = {}): ExternalLibrary {
     pending_removal_count: null,
     approved_removal_count: null,
     collection_mode: "mirror",
+    archive_mode: "ignore",
     target_collection_id: null,
     last_scanned_at: FROZEN_NOW,
     last_scan_status: "ok",
@@ -603,6 +604,28 @@ describe("ExternalLibrariesPanel", () => {
       );
     });
 
+    it("switches a source to list its archive files", async () => {
+      const user = userEvent.setup();
+      const { api } = renderPanel();
+      await screen.findByText("NAS models");
+
+      await user.click(screen.getByRole("button", { name: "Edit source" }));
+      const dialog = await screen.findByRole("dialog");
+      await user.selectOptions(
+        within(dialog).getByRole("combobox", { name: "Archive files" }),
+        "list",
+      );
+      await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() =>
+        expect(api.update).toHaveBeenCalledWith(
+          7,
+          { archive_mode: "list" },
+          expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        ),
+      );
+    });
+
     it("sends nothing when saved without a change", async () => {
       const user = userEvent.setup();
       const { api } = renderPanel();
@@ -644,6 +667,30 @@ describe("ExternalLibrariesPanel", () => {
       });
 
       expect(await screen.findByText(/^· paused$/)).toBeInTheDocument();
+    });
+
+    it("says when a source lists its archive files", async () => {
+      renderPanel({
+        list: vi
+          .fn<() => Promise<ExternalLibrary[]>>()
+          .mockResolvedValue([aVolume({ archive_mode: "list" })]),
+      });
+
+      expect(await screen.findByText(/Lists archives/)).toBeInTheDocument();
+    });
+
+    it("counts the archives the last scan listed", async () => {
+      renderPanel({
+        list: vi.fn<() => Promise<ExternalLibrary[]>>().mockResolvedValue([
+          aVolume({
+            archive_mode: "list",
+            last_scan_status: "ok",
+            last_scan_summary: aSummary({ archives: 4 }),
+          }),
+        ]),
+      });
+
+      expect(await screen.findByText(/· 4 archives listed/)).toBeInTheDocument();
     });
 
     it("labels a mounted source read-only by default", async () => {

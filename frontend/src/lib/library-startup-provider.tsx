@@ -152,7 +152,9 @@ export function LibraryStartupProvider({
         mobileIdle ||
         failed ||
         state.requested.has(read) ||
-        ((read === "collection-previews" || read === "card-details") &&
+        ((read === "collection-previews" ||
+          read === "card-details" ||
+          read === "source-archives") &&
           state.parts["primary-media"] === "ready"),
       request,
       settle,

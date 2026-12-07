@@ -1526,3 +1526,92 @@ class TestReadOnlyBinding:
             409,
             "root_path_missing",
         )
+
+
+class TestArchiveMode:
+    """A source lists its archive files only once an administrator asks (#635)."""
+
+    def test_a_new_source_ignores_archives(
+        self, tmp_path: Path, client: TestClient, db_session: Session, auth_headers
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+
+        response = client.post(
+            "/api/v1/libraries",
+            headers=auth_headers,
+            json={"name": "nas", "root_path": str(root)},
+        )
+
+        assert response.json()["archive_mode"] == "ignore"
+
+    def test_creates_a_source_that_lists_archives(
+        self, tmp_path: Path, client: TestClient, db_session: Session, auth_headers
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+
+        response = client.post(
+            "/api/v1/libraries",
+            headers=auth_headers,
+            json={"name": "nas", "root_path": str(root), "archive_mode": "list"},
+        )
+
+        assert response.json()["archive_mode"] == "list"
+
+    def test_listing_archives_asks_for_a_scan(
+        self, tmp_path: Path, client: TestClient, db_session: Session, auth_headers
+    ) -> None:
+        _enable_feature(db_session)
+        library = build_external_library(db_session, tmp_path)
+
+        response = client.patch(
+            f"/api/v1/libraries/{library.id}",
+            headers=auth_headers,
+            json={"archive_mode": "list"},
+        )
+
+        assert response.json()["archive_mode"] == "list"
+        db_session.refresh(library)
+        assert library.scan_requested_at is not None
+
+    def test_ignoring_archives_drops_their_listing(
+        self,
+        tmp_path: Path,
+        client: TestClient,
+        db_session: Session,
+        auth_headers,
+        make_source_archive,
+    ) -> None:
+        from app.db.models import ExternalLibraryArchiveMode, SourceArchive
+
+        _enable_feature(db_session)
+        library = build_external_library(
+            db_session, tmp_path, archive_mode=ExternalLibraryArchiveMode.LIST
+        )
+        make_source_archive(library, "kit.zip")
+
+        client.patch(
+            f"/api/v1/libraries/{library.id}",
+            headers=auth_headers,
+            json={"archive_mode": "ignore"},
+        )
+
+        db_session.expire_all()
+        assert db_session.exec(select(SourceArchive)).all() == []
+
+    def test_rejects_an_unknown_archive_mode(
+        self, tmp_path: Path, client: TestClient, db_session: Session, auth_headers
+    ) -> None:
+        _enable_feature(db_session)
+        library = build_external_library(db_session, tmp_path)
+
+        response = client.patch(
+            f"/api/v1/libraries/{library.id}",
+            headers=auth_headers,
+            json={"archive_mode": "extract"},
+        )
+
+        assert response.status_code == 422
