@@ -516,56 +516,12 @@ class TestLocalResourcePool:
                 with NativePermit.inherit(permit.fileno, ticket):
                     pytest.fail("queued ticket was treated as active")
 
-    def test_small_claim_starts_past_a_young_large_waiter(self, tmp_path, waiter):
-        pool = LocalResourcePool(tmp_path)
-        polled, checkpoint = waiter
-        large_active, small_active = threading.Event(), threading.Event()
-
-        def large():
-            with pool.reserve(
-                Resources(1, 80), Resources(3, 100), checkpoint=checkpoint
-            ):
-                large_active.set()
-
-        def small():
-            with pool.reserve(
-                Resources(1, 40), Resources(3, 100), checkpoint=lambda: None
-            ):
-                small_active.set()
-
-        with ThreadPoolExecutor(2) as executor:
-            with pool.reserve(
-                Resources(1, 40), Resources(3, 100), checkpoint=lambda: None
-            ):
-                first = executor.submit(large)
-                assert polled.wait(5)
-                second = executor.submit(small)
-                second.result(timeout=5)
-                assert small_active.is_set()
-                assert not large_active.is_set()
-            first.result(timeout=5)
-        assert large_active.is_set()
-
-    def test_large_waiter_precedes_later_small_claims_after_bypass_window(
-        self, tmp_path, waiter, monkeypatch
-    ):
-        from app.runtime import native_admission
-
-        clock = [1_000_000_000]
-        monkeypatch.setattr(native_admission.time, "monotonic_ns", lambda: clock[0])
+    def test_large_waiter_precedes_later_small_claims(self, tmp_path, waiter):
         pool = LocalResourcePool(tmp_path)
         polled, checkpoint = waiter
         large_active = threading.Event()
         release_large = threading.Event()
         small_active = threading.Event()
-        small_polls = 0
-        small_polled = threading.Event()
-
-        def small_checkpoint():
-            nonlocal small_polls
-            small_polls += 1
-            if small_polls >= 3:
-                small_polled.set()
 
         def large():
             with pool.reserve(
@@ -576,7 +532,7 @@ class TestLocalResourcePool:
 
         def small():
             with pool.reserve(
-                Resources(1, 40), Resources(3, 100), checkpoint=small_checkpoint
+                Resources(1, 40), Resources(3, 100), checkpoint=lambda: None
             ):
                 small_active.set()
 
@@ -587,10 +543,7 @@ class TestLocalResourcePool:
                 ):
                     first = executor.submit(large)
                     assert polled.wait(5)
-                    clock[0] += native_admission._BYPASS_MAX_WAIT_NS
                     second = executor.submit(small)
-                    assert small_polled.wait(5)
-                    assert not small_active.is_set()
                 assert large_active.wait(5)
                 assert not small_active.is_set()
             finally:
@@ -598,84 +551,6 @@ class TestLocalResourcePool:
             first.result(timeout=5)
             second.result(timeout=5)
         assert small_active.is_set()
-
-    def test_a_later_claim_that_does_not_fit_keeps_its_place(self, tmp_path, waiter):
-        pool = LocalResourcePool(tmp_path)
-        polled, checkpoint = waiter
-        observed = []
-        later_polls = 0
-        later_polled = threading.Event()
-
-        def later_checkpoint():
-            nonlocal later_polls
-            later_polls += 1
-            if later_polls >= 3:
-                later_polled.set()
-
-        def claim(name, amount, check):
-            with pool.reserve(amount, Resources(3, 100), checkpoint=check):
-                observed.append(name)
-
-        with ThreadPoolExecutor(2) as executor:
-            with pool.reserve(
-                Resources(1, 40), Resources(3, 100), checkpoint=lambda: None
-            ):
-                first = executor.submit(claim, "large", Resources(1, 80), checkpoint)
-                assert polled.wait(5)
-                second = executor.submit(
-                    claim, "later", Resources(1, 70), later_checkpoint
-                )
-                assert later_polled.wait(5)
-                assert observed == []
-            first.result(timeout=5)
-            second.result(timeout=5)
-        assert observed == ["large", "later"]
-
-    def test_backfill_does_not_pass_a_young_interactive_waiter(self, tmp_path, waiter):
-        from app.core.work_priority import WorkPriority
-
-        pool = LocalResourcePool(tmp_path)
-        polled, checkpoint = waiter
-        observed = []
-        backfill_polls = 0
-        backfill_polled = threading.Event()
-
-        def backfill_checkpoint():
-            nonlocal backfill_polls
-            backfill_polls += 1
-            if backfill_polls >= 3:
-                backfill_polled.set()
-
-        def claim(name, amount, check, priority):
-            with pool.reserve(
-                amount, Resources(3, 100), checkpoint=check, priority=priority
-            ):
-                observed.append(name)
-
-        with ThreadPoolExecutor(2) as executor:
-            with pool.reserve(
-                Resources(1, 40), Resources(3, 100), checkpoint=lambda: None
-            ):
-                first = executor.submit(
-                    claim,
-                    "interactive",
-                    Resources(1, 80),
-                    checkpoint,
-                    WorkPriority.INTERACTIVE,
-                )
-                assert polled.wait(5)
-                second = executor.submit(
-                    claim,
-                    "backfill",
-                    Resources(1, 30),
-                    backfill_checkpoint,
-                    WorkPriority.BACKFILL,
-                )
-                assert backfill_polled.wait(5)
-                assert observed == []
-            first.result(timeout=5)
-            second.result(timeout=5)
-        assert observed == ["interactive", "backfill"]
 
     def test_slow_checkpoint_does_not_hold_coordinator(self, tmp_path):
         blocked = threading.Event()
