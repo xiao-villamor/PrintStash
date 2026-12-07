@@ -11,6 +11,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
 
+from printstash_core.mesh.preview_profile import ThumbnailSupersample
 from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
 from pydantic import (
     Field,
@@ -385,6 +386,9 @@ class Settings(BaseSettings):
     # aspect ratio. The Settings UI offers bounded presets so higher fidelity is
     # an explicit CPU/RAM/storage tradeoff on self-hosted machines.
     model_thumbnail_width: int = Field(default=640, ge=320, le=1280)
+    # Supersampling of generated studio covers up to 640 px wide; 1280 px
+    # covers keep 1×. Lower factors render faster with softer edges.
+    model_thumbnail_supersample: ThumbnailSupersample = ThumbnailSupersample.X2
 
     # Similar Models remains opt-in. Its geometry budget is bounded by the
     # renderer's adaptive budget and the descriptor implementation's own cap.

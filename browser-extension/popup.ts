@@ -304,6 +304,7 @@ const settingsEdit = requiredElement("#settings-edit-connection", HTMLButtonElem
 const historyMessage = requiredElement("#history-message", HTMLElement);
 const historyList = requiredElement("#history-list", HTMLElement);
 const launcherEnabled = requiredElement("#launcher-enabled", HTMLInputElement);
+const launcherOptions = requiredElement("#launcher-options", HTMLFieldSetElement);
 const launcherPreview = requiredElement("#launcher-preview", HTMLElement);
 const launcherSite = requiredElement("#launcher-site", HTMLButtonElement);
 const launcherError = requiredElement("#launcher-settings-error", HTMLElement);
@@ -2911,6 +2912,8 @@ const cornerFields = LAUNCHER_CORNERS.map((value) =>
 
 function renderLauncherPreferences() {
   launcherEnabled.checked = launcher.enabled;
+  // Style and corner apply only to a shown button.
+  launcherOptions.disabled = !launcher.enabled;
   variantFields.forEach((input) => (input.checked = input.value === launcher.variant));
   cornerFields.forEach((input) => (input.checked = input.value === launcher.corner));
   positionLauncher(launcherPreview, launcher.corner, launcher.variant);

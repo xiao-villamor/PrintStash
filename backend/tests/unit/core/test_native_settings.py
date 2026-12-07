@@ -45,6 +45,18 @@ class TestCapture:
             == application_settings.frozen.model_thumbnail_width
         )
 
+    def test_supersample_crosses_as_its_wire_value(self, monkeypatch):
+        from printstash_core.mesh.preview_profile import ThumbnailSupersample
+
+        monkeypatch.setitem(
+            _overlay, "model_thumbnail_supersample", ThumbnailSupersample.X1_5
+        )
+        values = native_settings.capture()
+
+        assert values["model_thumbnail_supersample"] == "1.5x"
+        native_settings.install(values)
+        assert native_settings.settings.model_thumbnail_supersample == "1.5x"
+
 
 class TestInstall:
     def test_preserves_automatic_adapter_selection(self):

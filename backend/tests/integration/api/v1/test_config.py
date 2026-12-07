@@ -375,6 +375,48 @@ class TestUpdateConfig:
 
         assert response.status_code == 200, response.text
 
+    def test_reports_the_default_supersample(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        response = client.get("/api/v1/config", headers=auth_headers)
+
+        assert response.json()["model_thumbnail_supersample"] == "2x"
+
+    @pytest.mark.parametrize("supersample", ["1x", "1.5x", "2x"])
+    def test_saves_the_supersample_for_new_covers(
+        self, client: TestClient, auth_headers: dict[str, str], supersample: str
+    ) -> None:
+        from printstash_core.mesh.preview_profile import ThumbnailSupersample
+
+        from app.core.config import settings
+
+        response = client.put(
+            "/api/v1/config",
+            json={"model_thumbnail_supersample": supersample},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert (
+            client.get("/api/v1/config", headers=auth_headers).json()[
+                "model_thumbnail_supersample"
+            ]
+            == supersample
+        )
+        assert settings.model_thumbnail_supersample == ThumbnailSupersample(supersample)
+
+    @pytest.mark.parametrize("supersample", ["3x", 1.5, "1.5"])
+    def test_rejects_an_unknown_supersample(
+        self, client: TestClient, auth_headers: dict[str, str], supersample: object
+    ) -> None:
+        response = client.put(
+            "/api/v1/config",
+            json={"model_thumbnail_supersample": supersample},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422, response.text
+
     def test_toggles_auto_mark_known_good(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:

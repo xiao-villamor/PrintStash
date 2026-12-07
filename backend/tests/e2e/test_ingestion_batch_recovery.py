@@ -79,7 +79,7 @@ class BatchProcess:
 
     def start(self, role: str, argument: str) -> subprocess.Popen:
         environment = dict(self.environment)
-        if role == "start":
+        if role.startswith("start"):
             # This child is deliberately killed in one case, so a coverage
             # shard cannot be expected to flush. Recovery exits normally.
             environment.pop("COVERAGE_PROCESS_CONFIG", None)
@@ -230,3 +230,41 @@ class TestBatchInterruption:
         assert {item["sha256"] for item in outcome["originals"]} == {
             hashlib.sha256(payload).hexdigest() for payload in batch_process.payloads
         }, outcome
+
+    @pytest.mark.critical
+    def test_recovers_a_sealed_member_after_process_death(self, batch_process) -> None:
+        digests = [
+            hashlib.sha256(payload).hexdigest() for payload in batch_process.payloads
+        ]
+        interrupted = batch_process.start("start-sealed", str(batch_process.archive))
+        held = _ready(interrupted, batch_process.log)
+        # Member 1 is committed; member 2 is expanded and sealed in the
+        # selection's window, held just before its own commit.
+        assert held["imported"] == 1, held
+        assert held["first"]["sha256"] == digests[0], held
+        (window,) = held["scratch_rows"]
+        assert window["phase"] == "sealed", held
+        assert window["output_sha256"] == digests[1], held
+
+        _kill(interrupted)
+        assert interrupted.returncode == -signal.SIGKILL
+        restarted = batch_process.start("recover", held["job_id"])
+        outcome = _outcome(restarted, batch_process.log)
+
+        assert outcome["job"]["state"] == "completed", outcome
+        assert outcome["originals"][0] == held["first"], outcome
+        assert outcome["total_files"] == len(batch_process.payloads), outcome
+        assert [item["sha256"] for item in outcome["originals"]] == digests, outcome
+        assert len({entry["file_id"] for entry in outcome["entries"]}) == len(
+            batch_process.payloads
+        ), outcome
+        # Recovery runs in the same execution epoch, so its own window never
+        # adopts the killed one: only that sealed window, still charged, is
+        # left, and the due scratch-cleanup replay retires it completely.
+        (left,) = outcome["scratch"]["scratch_rows"]
+        assert (left["id"], left["phase"]) == (window["id"], "sealed"), outcome
+        assert outcome["scratch"]["scratch_claims"] == 1, outcome
+        assert outcome["reaped"]["released"] == [True], outcome
+        assert outcome["reaped"]["scratch_rows"] == [], outcome
+        assert outcome["reaped"]["scratch_children"] == [], outcome
+        assert outcome["reaped"]["scratch_claims"] == 0, outcome

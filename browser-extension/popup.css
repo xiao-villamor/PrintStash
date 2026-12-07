@@ -686,16 +686,14 @@ button:disabled,
 }
 
 .popup-view,
-.connection-overview,
-.launcher-settings {
+.connection-overview {
   display: grid;
   min-width: 0;
   gap: var(--space-12);
 }
 
-#view-settings,
-.launcher-settings {
-  gap: var(--space-8);
+#view-settings {
+  gap: var(--space-12);
 }
 
 main:has(#view-settings:not([hidden])) {
@@ -758,15 +756,58 @@ main:has(#view-settings:not([hidden])) {
   text-align: right;
 }
 
-.launcher-settings {
-  padding-top: var(--space-16);
+.settings-group {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-8);
+}
+
+.settings-group h2 {
+  margin: 0;
+  font-size: var(--popup-text);
+  font-weight: var(--popup-strong);
+}
+
+.settings-group .section-heading {
+  min-height: 24px;
+}
+
+/* Separates the preference groups from the connection details above them. */
+#settings-connection + .settings-group {
+  padding-top: var(--space-12);
   border-top: 1px solid var(--border);
 }
 
-.launcher-settings h2 {
-  margin: 0;
-  font-size: var(--popup-heading);
-  font-weight: var(--popup-strong);
+/* Rows only, as in the app's Settings: no header rule, hairlines between rows. */
+.settings-box {
+  min-width: 0;
+  padding-inline: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+}
+
+.settings-row {
+  padding-block: var(--space-12);
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-box > :last-child,
+.settings-box > :last-child .settings-row {
+  border-bottom: 0;
+}
+
+.row-text {
+  display: grid;
+  gap: 2px;
+  font-size: var(--popup-text);
+  font-weight: var(--popup-regular);
+}
+
+.row-hint {
+  color: var(--muted-foreground);
+  font-size: var(--popup-secondary);
+  font-weight: var(--popup-regular);
 }
 
 .launcher-switch {
@@ -778,21 +819,46 @@ main:has(#view-settings:not([hidden])) {
   cursor: pointer;
 }
 
+/* The app's Switch: a pill track with a white thumb, its state written beside it. */
 .switch-track {
-  display: grid;
+  display: inline-flex;
+  flex: none;
   align-items: center;
-  justify-items: start;
-  width: var(--control-height);
-  height: 20px;
-  padding-inline: var(--space-4);
-  border: 1px solid var(--muted-foreground);
-  border-radius: var(--radius);
-  background: var(--card);
+  width: 40px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  background: var(--input);
+  transition: background-color var(--duration-press) var(--ease-out);
+}
+
+.switch-track::before {
+  width: 18px;
+  height: 18px;
+  margin-left: 2px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.2);
+  content: "";
+  transition: transform var(--duration-press) var(--ease-out);
+}
+
+.launcher-switch input:checked + .switch-track {
+  background: var(--primary);
+}
+
+.launcher-switch input:checked + .switch-track::before {
+  transform: translateX(16px);
+}
+
+.launcher-switch input:disabled ~ * {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .switch-state {
   min-width: 3ch;
-  color: var(--muted-foreground);
+  color: var(--foreground);
+  font-size: var(--popup-secondary);
   font-weight: var(--popup-regular);
 }
 
@@ -801,118 +867,196 @@ main:has(#view-settings:not([hidden])) {
   display: none;
 }
 
-.switch-track::before {
-  width: var(--space-8);
-  height: var(--space-8);
-  border: 1px solid var(--muted-foreground);
-  border-radius: 2px;
-  content: "";
-}
-
-.launcher-switch input:checked + .switch-track {
-  justify-items: end;
-  border-color: var(--primary);
-  background: var(--primary);
-}
-
-.launcher-switch input:checked + .switch-track::before {
-  border-color: var(--primary-foreground);
-  background: var(--primary-foreground);
+@media (prefers-reduced-motion: reduce) {
+  .switch-track,
+  .switch-track::before {
+    transition: none;
+  }
 }
 
 .launcher-variants label,
-.launcher-map label {
+.launcher-corners label {
   position: relative;
 }
 
 .launcher-variants input:focus-visible + span,
-.launcher-map input:focus-visible + span,
+.launcher-corners input:focus-visible + span,
 .launcher-switch input:focus-visible + .switch-track {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 
-.launcher-position {
+.launcher-options:disabled {
+  opacity: 0.5;
+}
+
+.launcher-options:disabled label,
+.launcher-options:disabled span {
+  cursor: not-allowed;
+}
+
+.launcher-look {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(112px, 2fr);
-  gap: var(--space-12);
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--space-8);
 }
 
-.launcher-map,
-.launcher-preview {
-  min-height: 88px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--background);
-}
-
-.launcher-map {
+.launcher-choices {
   display: grid;
-  grid-template-columns: repeat(2, auto);
-  place-content: space-between;
-  padding: var(--space-8);
+  align-content: space-between;
+  gap: var(--space-8);
+  min-width: 0;
 }
 
-.launcher-map label {
-  z-index: 1;
+.launcher-variants span {
+  min-height: 28px;
+  padding-inline: 2px;
+  font-size: var(--popup-secondary);
+  white-space: nowrap;
+}
+
+.launcher-corner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.launcher-corners {
+  display: flex;
+  gap: var(--space-4);
+}
+
+.launcher-corners label {
   cursor: pointer;
 }
 
-.launcher-map label span {
+.launcher-corners label span {
+  position: relative;
   display: grid;
   place-items: center;
-  width: 28px;
+  width: 30px;
   height: 28px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--card);
 }
 
-.launcher-map label span::before {
-  width: var(--space-8);
-  height: var(--space-8);
+/* A page outline with the button's corner filled in. */
+.launcher-corners label span::before {
+  width: 18px;
+  height: 14px;
   border: 1px solid var(--muted-foreground);
-  border-radius: 50%;
+  border-radius: 2px;
   content: "";
 }
 
-.launcher-map input:checked + span {
+.launcher-corners label span::after {
+  position: absolute;
+  width: 6px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--muted-foreground);
+  content: "";
+}
+
+.launcher-corners [value^="top"] + span::after {
+  top: 9px;
+}
+
+.launcher-corners [value^="bottom"] + span::after {
+  bottom: 9px;
+}
+
+.launcher-corners [value$="left"] + span::after {
+  left: 9px;
+}
+
+.launcher-corners [value$="right"] + span::after {
+  right: 9px;
+}
+
+.launcher-corners input:checked + span {
   border-color: var(--ring);
   background: var(--accent);
 }
 
-.launcher-map input:checked + span::before {
+.launcher-corners input:checked + span::before {
   border-color: var(--primary);
+}
+
+.launcher-corners input:checked + span::after {
   background: var(--primary);
 }
 
-.launcher-preview-field {
-  display: grid;
-  gap: var(--space-4);
-  font-size: var(--popup-secondary);
+.launcher-corners label:hover input:not(:checked) + span {
+  border-color: var(--muted-foreground);
 }
 
+/* A scaled-down page with the button where it will appear. */
 .launcher-preview {
-  display: grid;
-  place-items: center;
+  position: relative;
   overflow: clip;
-  --launcher-size: 40px;
+  min-height: 72px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--background);
 }
 
-.launcher-preview[data-variant="edge-tab"] .launcher {
-  justify-self: end;
-  margin-inline-end: -1px;
+/* The browser toolbar above the page. */
+.launcher-preview::before {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--muted);
+  content: "";
+}
+
+.launcher-preview .launcher {
+  position: absolute;
+  scale: 0.5;
+}
+
+.launcher-preview[data-corner^="top"] .launcher {
+  top: 18px;
+}
+
+.launcher-preview[data-corner^="bottom"] .launcher {
+  bottom: var(--space-8);
+}
+
+.launcher-preview[data-corner$="left"] .launcher {
+  left: var(--space-8);
+}
+
+.launcher-preview[data-corner$="right"] .launcher {
+  right: var(--space-8);
+}
+
+.launcher-preview[data-corner="top-left"] .launcher {
+  transform-origin: top left;
+}
+
+.launcher-preview[data-corner="top-right"] .launcher {
+  transform-origin: top right;
+}
+
+.launcher-preview[data-corner="bottom-left"] .launcher {
+  transform-origin: bottom left;
+}
+
+.launcher-preview[data-corner="bottom-right"] .launcher {
+  transform-origin: bottom right;
 }
 
 .launcher-preview[data-variant="edge-tab"][data-corner$="left"] .launcher {
-  justify-self: start;
-  margin-inline-start: -1px;
-  margin-inline-end: 0;
+  left: -1px;
 }
 
-.launcher-preview .launcher-mark {
-  width: 22px;
-  height: 22px;
+.launcher-preview[data-variant="edge-tab"][data-corner$="right"] .launcher {
+  right: -1px;
 }
 
 #launcher-site {
@@ -920,8 +1064,8 @@ main:has(#view-settings:not([hidden])) {
   padding-block: var(--space-4);
 }
 
-@media (max-width: 280px) {
-  html[data-panel] .launcher-position {
+@media (max-width: 300px) {
+  html[data-panel] .launcher-look {
     grid-template-columns: 1fr;
   }
 }

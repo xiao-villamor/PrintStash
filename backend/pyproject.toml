@@ -177,7 +177,9 @@ ignore = ["B008"]  # FastAPI Depends() in argument defaults is the standard patt
 
 [tool.deptry]
 extend_exclude = ["tests"]
-known_first_party = ["app"]
+# printstash_native is this repository's Rust extension (backend/rust), built into
+# the image by its Dockerfile stage; it is optional at runtime and not on PyPI.
+known_first_party = ["app", "printstash_native"]
 # The GPU experiment is tooling, not an application backend.
 optional_dependencies_dev_groups = ["dev", "gpu-pilot", "webgpu-pilot"]
 

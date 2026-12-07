@@ -16,6 +16,21 @@ from app.modules.media.stl_reader import (
 )
 from tests.factories import content
 
+
+@pytest.fixture
+def python_ascii_reader(monkeypatch):
+    """Pin the Python ASCII reader where a test instruments its file object.
+
+    These cases count or fail the reads of Python's stream; the native reader
+    reads its own descriptor and has its own I/O tests (``test_native_stl``).
+    """
+    from app.modules.media import native_stl
+
+    monkeypatch.setattr(
+        native_stl, "ascii_blocks", lambda stream, limits, failure: None
+    )
+
+
 FACETS = [
     ((0.0, 0.0, 0.0), (2.0, 0.0, 1.0), (0.0, 2.0, 1.0)),
     ((100.0, 3.0, 4.0), (101.0, 3.0, 4.0), (100.0, 4.0, 5.0)),
@@ -274,6 +289,7 @@ class TestSTLBudgets:
         assert reads == [source.stat().st_size]
 
     @pytest.mark.parametrize("encoding", ["binary", "ascii"])
+    @pytest.mark.usefixtures("python_ascii_reader")
     def test_materializes_with_bounded_complete_read_passes(
         self,
         tmp_path: Path,
@@ -367,6 +383,7 @@ class TestSTLCompletionSnapshots:
         assert len(observed_stats) >= 4
 
 
+@pytest.mark.usefixtures("python_ascii_reader")
 class TestSTLReadFailures:
     @pytest.mark.parametrize("encoding", ["binary", "ascii"])
     @pytest.mark.parametrize("consumer", ["scan", "sample", "materialize"])

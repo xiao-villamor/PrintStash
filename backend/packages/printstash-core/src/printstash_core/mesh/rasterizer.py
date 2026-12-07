@@ -49,6 +49,7 @@ from .preview_profile import (
     STUDIO_LOOKS,
     PreviewLighting,
     PreviewProfile,
+    ThumbnailSupersample,
     Vector,
     preview_appearance,
 )
@@ -229,6 +230,7 @@ def _render_thumbnail(
     output_format: Literal["PNG", "WEBP"] = "PNG",
     view_rotation: FloatArray | None = None,
     matte: bool = False,
+    supersample: ThumbnailSupersample | None = None,
 ) -> bytes | None:
     try:
         # Keep optional dependency refusal ahead of source allocations.
@@ -273,6 +275,7 @@ def _render_thumbnail(
         output_format=output_format,
         view_rotation=view_rotation,
         matte=matte,
+        supersample=supersample,
     )
 
 
@@ -289,6 +292,7 @@ def render_prepared_thumbnail(
     view_rotation: FloatArray | None = None,
     matte: bool = False,
     reference_thumbnail: bool = False,
+    supersample: ThumbnailSupersample | None = None,
 ) -> bytes | None:
     pixels = render_prepared_pixels(
         prepared,
@@ -301,7 +305,9 @@ def render_prepared_thumbnail(
         view_rotation=view_rotation,
         matte=matte,
         reference_thumbnail=reference_thumbnail,
+        supersample=supersample,
     )
+
     if pixels is None:
         return None
     try:
@@ -332,6 +338,7 @@ def render_mesh_thumbnail(
     output_format: Literal["PNG", "WEBP"] = "PNG",
     view_rotation: FloatArray | None = None,
     matte: bool = False,
+    supersample: ThumbnailSupersample | None = None,
 ) -> bytes | None:
     """Render a loaded structural mesh through the shared prepared geometry path."""
     return _render_thumbnail(
@@ -345,6 +352,7 @@ def render_mesh_thumbnail(
         output_format=output_format,
         view_rotation=view_rotation,
         matte=matte,
+        supersample=supersample,
     )
 
 
@@ -360,6 +368,7 @@ def render_scene_thumbnail(
     output_format: Literal["PNG", "WEBP"] = "PNG",
     view_rotation: FloatArray | None = None,
     matte: bool = False,
+    supersample: ThumbnailSupersample | None = None,
 ) -> bytes | None:
     """Render retained scene resources without source materialization."""
     return _render_thumbnail(
@@ -373,42 +382,68 @@ def render_scene_thumbnail(
         output_format=output_format,
         view_rotation=view_rotation,
         matte=matte,
+        supersample=supersample,
     )
 
 
-def make_preview_shade(albedo: Vector, lighting: PreviewLighting) -> Shade:
-    """Build the diffuse, Fresnel rim and Blinn-Phong shader for unit normals."""
+@dataclass(frozen=True, eq=False)
+class PreviewShade:
+    """The studio shader: diffuse, Fresnel rim and Blinn-Phong for unit normals.
+
+    Its constants are fields rather than closure cells, so an accelerator can
+    recognise this shader and reproduce it from them.
+    """
+
+    body: FloatArray
+    key_dir: FloatArray
+    fill_dir: FloatArray
+    half: FloatArray
+    key_colour: FloatArray
+    fill_colour: FloatArray
+    rim_colour: FloatArray
+    lighting: PreviewLighting
+
+    def __call__(self, n: FloatArray) -> FloatArray:
+        import numpy as np
+
+        lighting = self.lighting
+        diff_k = np.clip(n @ self.key_dir, 0.0, 1.0)[..., None]
+        diff_f = np.clip(n @ self.fill_dir, 0.0, 1.0)[..., None]
+        fresnel = (1.0 - np.clip(n[..., 2:3], 0.0, 1.0)) ** lighting.rim_power
+        specular = (
+            np.clip(n @ self.half, 0.0, 1.0)[..., None] ** lighting.specular_power
+        )
+        diffuse = (
+            lighting.ambient
+            + lighting.key.strength * diff_k * self.key_colour
+            + lighting.fill.strength * diff_f * self.fill_colour
+        ) * self.body
+        rgb = (
+            diffuse
+            + lighting.rim_strength * fresnel * self.rim_colour
+            + lighting.specular_strength * specular
+        )
+        return np.clip(rgb, 0.0, 1.0)
+
+
+def make_preview_shade(albedo: Vector, lighting: PreviewLighting) -> PreviewShade:
+    """Build the studio shader for ``albedo`` under ``lighting``."""
     import numpy as np
 
     def normalise(direction: FloatArray) -> FloatArray:
         return direction / np.linalg.norm(direction)
 
-    body = np.asarray(albedo)
     key_dir = normalise(np.asarray(lighting.key.direction))
-    fill_dir = normalise(np.asarray(lighting.fill.direction))
-    half = normalise(key_dir + np.array([0.0, 0.0, 1.0]))
-    key_colour = np.asarray(lighting.key.colour)
-    fill_colour = np.asarray(lighting.fill.colour)
-    rim_colour = np.asarray(lighting.rim_colour)
-
-    def shade(n: FloatArray) -> FloatArray:
-        diff_k = np.clip(n @ key_dir, 0.0, 1.0)[..., None]
-        diff_f = np.clip(n @ fill_dir, 0.0, 1.0)[..., None]
-        fresnel = (1.0 - np.clip(n[..., 2:3], 0.0, 1.0)) ** lighting.rim_power
-        specular = np.clip(n @ half, 0.0, 1.0)[..., None] ** lighting.specular_power
-        diffuse = (
-            lighting.ambient
-            + lighting.key.strength * diff_k * key_colour
-            + lighting.fill.strength * diff_f * fill_colour
-        ) * body
-        rgb = (
-            diffuse
-            + lighting.rim_strength * fresnel * rim_colour
-            + lighting.specular_strength * specular
-        )
-        return np.clip(rgb, 0.0, 1.0)
-
-    return shade
+    return PreviewShade(
+        body=np.asarray(albedo),
+        key_dir=key_dir,
+        fill_dir=normalise(np.asarray(lighting.fill.direction)),
+        half=normalise(key_dir + np.array([0.0, 0.0, 1.0])),
+        key_colour=np.asarray(lighting.key.colour),
+        fill_colour=np.asarray(lighting.fill.colour),
+        rim_colour=np.asarray(lighting.rim_colour),
+        lighting=lighting,
+    )
 
 
 def render_prepared_pixels(
@@ -423,6 +458,7 @@ def render_prepared_pixels(
     view_rotation: FloatArray | None = None,
     matte: bool = False,
     reference_thumbnail: bool = False,
+    supersample: ThumbnailSupersample | None = None,
 ) -> RenderedPixels | None:
     """Render final RGBA pixels using cached camera-independent geometry.
 
@@ -453,9 +489,11 @@ def render_prepared_pixels(
         profile = (
             REFERENCE_THUMBNAIL_PROFILE if reference_thumbnail else PREVIEW_PROFILE
         )
-        supersample = profile.supersample_for(width)
-        ss_width = width * supersample
-        ss_height = height * supersample
+        if supersample is not None and not studio:
+            raise ValueError("preview_supersample_requires_studio_render")
+        ss_width, ss_height, factor = profile.supersampled_size(
+            width, height, supersample
+        )
 
         # ------------------------------------------------------------------
         # 1. Centre and normalise the mesh to a unit-ish bounding sphere.
@@ -633,13 +671,15 @@ def render_prepared_pixels(
                 verts.max(axis=0),
                 ((x_min + x_max) * 0.5, (y_min + y_max) * 0.5),
                 scale,
-                samples=supersample,
+                samples=factor,
             )
 
         # ------------------------------------------------------------------
         # 7. Post-process: Lanczos downsample (anti-aliasing) + subtle vignette.
         # ------------------------------------------------------------------
-        return postprocess_rgba(rgba.tobytes(), width, height, profile=profile)
+        return postprocess_rgba(
+            rgba.tobytes(), width, height, profile=profile, supersample=supersample
+        )
 
     except Exception:
         if logger is not None:
@@ -650,18 +690,22 @@ def render_prepared_pixels(
 
 
 def postprocess_rgba(
-    rgba: bytes, width: int, height: int, *, profile: PreviewProfile = PREVIEW_PROFILE
+    rgba: bytes,
+    width: int,
+    height: int,
+    *,
+    profile: PreviewProfile = PREVIEW_PROFILE,
+    supersample: ThumbnailSupersample | None = None,
 ) -> RenderedPixels:
     """Apply the same canonical downsample/vignette to CPU or GPU raster pixels."""
     import numpy as np
     from PIL import Image  # pyright: ignore[reportMissingTypeStubs]
 
-    supersample = profile.supersample_for(width)
-    ss_width, ss_height = width * supersample, height * supersample
+    ss_width, ss_height, factor = profile.supersampled_size(width, height, supersample)
     pil = Image.frombytes("RGBA", (ss_width, ss_height), rgba)
     # ``Resampling`` is present in both supported Pillow lines (10 and 12),
     # while Pillow 12's typing no longer exposes the legacy Image.LANCZOS.
-    if supersample > 1:
+    if factor > 1:
         pil = pil.resize((width, height), Image.Resampling.LANCZOS)
 
     # Vignette: darken the corners slightly so the model "pops"

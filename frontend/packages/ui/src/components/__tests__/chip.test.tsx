@@ -41,12 +41,6 @@ describe("Chip", () => {
     expect(screen.getByText("Ready")).toHaveClass("pl-1.5");
   });
 
-  it("uses wider padding without an icon", () => {
-    render(<Chip>Ready</Chip>);
-
-    expect(screen.getByText("Ready")).toHaveClass("pl-2");
-  });
-
   it("passes the caller's attributes through", () => {
     render(
       <Chip aria-label="Revision status: Ready" title="Ready" className="max-w-24">

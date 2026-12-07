@@ -37,6 +37,19 @@ RUN curl -fsSL \
 FROM scratch AS opendal-wheel
 COPY --from=opendal-builder /wheels /
 
+FROM rust:1.91-slim-bookworm AS native-builder
+
+# Optional CPU render kernels (backend/rust) as a PyO3 abi3 module for CPython
+# 3.11+. The application renders identical bytes with NumPy when the module is
+# absent or incompatible, so the module is an accelerator, never a dependency.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 \
+ && rm -rf /var/lib/apt/lists/*
+COPY rust /src/rust
+RUN cd /src/rust \
+ && PYO3_PYTHON=python3 cargo build --locked --release --features python --lib \
+ && install -D -m 0644 target/release/libprintstash_native.so /out/printstash_native.abi3.so
+
 FROM python:3.14.10-slim-trixie AS bgcode-builder
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git cmake g++ make libboost-dev libboost-nowide-dev zlib1g-dev \
@@ -132,6 +145,12 @@ ENV VAULT_JOBS_SQLITE_QUEUE_NOTIFICATIONS=${PRINTSTASH_DBOS_NOTIFICATIONS}
 # Fresh guarded parsers share code bytes, never interpreter or parser state.
 # Runtime bytecode writes are disabled, so compile application sources at build.
 RUN .venv/bin/python -m compileall -q app
+# Install the native render kernels and prove this image loads and verifies them.
+COPY --from=native-builder /out/printstash_native.abi3.so /tmp/printstash_native.abi3.so
+RUN install -m 0644 /tmp/printstash_native.abi3.so \
+      "$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["platlib"])')/" \
+ && rm /tmp/printstash_native.abi3.so \
+ && .venv/bin/python -m app.modules.media.native_render --require
 # The full image must construct every registered OpenDAL service from its
 # compiled wheel; the registry, not this file, names those services.
 RUN case "$PRINTSTASH_VARIANT" in \

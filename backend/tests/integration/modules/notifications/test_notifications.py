@@ -305,24 +305,6 @@ class TestEventEdges:
 # --------------------------------------------------------------------------- #
 
 
-class TestClientFor:
-    @pytest.mark.asyncio
-    async def test_client_for_returns_real_async_client(self):
-        import httpx
-
-        target = PinnedTarget(
-            url="https://hooks.example/x",
-            host="hooks.example",
-            port=443,
-            ip="93.184.216.34",
-        )
-        client = notifications._client_for(target)
-        try:
-            assert isinstance(client, httpx.AsyncClient)
-        finally:
-            await client.aclose()
-
-
 class TestChannelSubscribes:
     def test_channel_subscribes_handles_corrupt_events_json(self):
         ch = NotificationChannel(

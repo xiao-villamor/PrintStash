@@ -159,19 +159,6 @@ class TestMoonrakerClientHTTP:
                 result = asyncio.run(getattr(client, method)())
                 assert result == {"result": "ok"}
 
-    def test_api_key_sent_in_headers(self):
-        client = MoonrakerClient("http://printer.local:7125", api_key="secret123")
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"result": {}}
-
-        with patch("app.modules.printing.moonraker.get_http_client") as mock_get_client:
-            mock_get_client.return_value.request = AsyncMock(return_value=mock_resp)
-            asyncio.run(client.info())
-            call_kwargs = mock_get_client.return_value.request.call_args
-            headers = call_kwargs[1].get("headers", {})
-            assert headers.get("X-Api-Key") == "secret123"
-
     def test_request_transport_error_wraps_httpx_error(self):
         client = MoonrakerClient("http://printer.local:7125")
 

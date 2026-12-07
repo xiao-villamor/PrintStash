@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from printstash_core.mesh.preview_profile import PreviewLook
+from printstash_core.mesh.preview_profile import PreviewLook, ThumbnailSupersample
 from pydantic import NaiveDatetime
 from sqlalchemy import (
     JSON,
@@ -43,7 +43,10 @@ class SystemConfig(SQLModel, table=True):
     """
 
     __tablename__ = "system_config"
-    __table_args__ = (enum_check("preview_look", PreviewLook),)
+    __table_args__ = (
+        enum_check("preview_look", PreviewLook),
+        enum_check("model_thumbnail_supersample", ThumbnailSupersample),
+    )
 
     id: Optional[int] = Field(default=1, primary_key=True)
     # Only the vault-config editing aggregate. Operational bookkeeping and
@@ -211,6 +214,12 @@ class SystemConfig(SQLModel, table=True):
     # Generated Model preview width. Null falls back to
     # VAULT_MODEL_THUMBNAIL_WIDTH (640 by default).
     model_thumbnail_width: Optional[int] = Field(default=None)
+    # Generated cover supersampling. Null falls back to
+    # VAULT_MODEL_THUMBNAIL_SUPERSAMPLE (2x by default).
+    model_thumbnail_supersample: Optional[ThumbnailSupersample] = Field(
+        default=None,
+        sa_column=Column(EnumText(ThumbnailSupersample), nullable=True),
+    )
 
     # Native mesh jobs run at once, set from the administration UI. Null keeps
     # VAULT_MAX_RENDER_JOBS or the automatic CPU-and-memory default.

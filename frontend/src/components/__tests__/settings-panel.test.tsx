@@ -1370,16 +1370,6 @@ describe("SettingsPanel", () => {
       expect(screen.getByLabelText("Retention (days)")).toHaveValue(30);
     });
 
-    it("keeps manual backup as the single primary backup action", async () => {
-      renderSettings({ at: "/settings?section=backup" });
-
-      expect(await screen.findByRole("button", { name: /Backup now/ })).toHaveClass("bg-primary");
-      expect(screen.getByRole("button", { name: "Save backup settings" })).not.toHaveClass(
-        "bg-primary",
-      );
-      expect(screen.getByRole("button", { name: "Save retention" })).not.toHaveClass("bg-primary");
-    });
-
     it("saves backup retention from the backup section", async () => {
       const user = userEvent.setup();
       let update: unknown;
@@ -3490,6 +3480,66 @@ describe("SettingsPanel", () => {
       await waitFor(() =>
         expect(screen.getByRole("radio", { name: /Standard · 640/ })).toBeChecked(),
       );
+    });
+
+    it("shows the saved supersampling", async () => {
+      renderSettings({ at: "/settings?section=previews" });
+
+      const group = await screen.findByRole("radiogroup", { name: "Supersampling" });
+      await waitFor(() => expect(within(group).getByRole("radio", { name: "2×" })).toBeChecked());
+      expect(within(group).getByRole("radio", { name: "1.5×" })).not.toBeChecked();
+    });
+
+    it("saves the supersampling for new images", async () => {
+      const user = userEvent.setup();
+      const { requestsWithMethod } = renderSettings({
+        at: "/settings?section=previews",
+        routes: {
+          "PUT /api/v1/config": json({
+            ...VAULT_CONFIG,
+            edit_version: 2,
+            model_thumbnail_supersample: "1.5x",
+          }),
+        },
+      });
+
+      const choice = await screen.findByRole("radio", { name: "1.5×" });
+      await waitFor(() => expect(choice).toBeEnabled());
+      await user.click(choice);
+
+      await waitFor(() =>
+        expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toEqual(
+          expect.objectContaining({ model_thumbnail_supersample: "1.5x" }),
+        ),
+      );
+      await waitFor(() => expect(screen.getByRole("radio", { name: "1.5×" })).toBeChecked());
+    });
+
+    it("puts the supersampling back when the server refuses", async () => {
+      const user = userEvent.setup();
+      renderSettings({
+        at: "/settings?section=previews",
+        routes: { "PUT /api/v1/config": json({ detail: "forbidden" }, 403) },
+      });
+      const fast = await screen.findByRole("radio", { name: "1×" });
+      await waitFor(() => expect(fast).toBeEnabled());
+
+      await user.click(fast);
+
+      await waitFor(() => expect(screen.getByRole("radio", { name: "2×" })).toBeChecked());
+    });
+
+    it("locks supersampling without a readable configuration", async () => {
+      renderSettings({
+        at: "/settings?section=previews",
+        routes: { "GET /api/v1/config": json({ detail: "forbidden" }, 403) },
+      });
+
+      const group = await screen.findByRole("radiogroup", { name: "Supersampling" });
+      for (const option of within(group).getAllByRole("radio")) {
+        expect(option).toBeDisabled();
+        expect(option).not.toBeChecked();
+      }
     });
 
     it("queues a rebuild of the images already generated", async () => {

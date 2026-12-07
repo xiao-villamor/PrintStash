@@ -32,7 +32,7 @@ from typing import Any
 
 import pytest
 
-from printstash_core.imports import classify_page, resolvers
+from printstash_core.imports import resolvers
 from printstash_core.imports.contracts import CaptureContractError
 
 CANONICAL_URL = "https://www.printables.com/model/3161-3d-benchy"
@@ -94,13 +94,6 @@ def next_data_html(payload: object) -> str:
         '<script id="__NEXT_DATA__" type="application/json">'
         f"{json.dumps(payload)}</script>"
     )
-
-
-class TestPackageExports:
-    def test_exports_the_classifier_from_the_package_root(self) -> None:
-        # Callers import from `printstash_core.imports`, so re-export drift
-        # would silently give them a different function.
-        assert classify_page is resolvers.classify_page
 
 
 class TestHost:

@@ -319,7 +319,8 @@ export function SettingsSegmented<T extends string>({
   disabled = false,
 }: {
   label: string;
-  value: T;
+  /** Undefined while the saved value is still loading: no option is selected. */
+  value: T | undefined;
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
   disabled?: boolean;

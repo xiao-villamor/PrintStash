@@ -386,109 +386,132 @@
           </section>
         </div>
 
-        <label class="launcher-switch">
-          <span>Review before importing</span>
-          <input
-            id="review-before-importing"
-            class="visually-hidden"
-            type="checkbox"
-            role="switch"
-          />
-          <span class="switch-track" aria-hidden="true"></span>
-          <span class="switch-state" aria-hidden="true"><span>Off</span><span>On</span></span>
-        </label>
-        <section class="launcher-settings" aria-labelledby="launcher-heading">
+        <section class="settings-group" aria-labelledby="importing-heading">
+          <h2 id="importing-heading">Importing</h2>
+          <div class="settings-box">
+            <label class="launcher-switch settings-row">
+              <span class="row-text"
+                >Review before importing<span class="row-hint"
+                  >Send captures to Pending Imports first.</span
+                ></span
+              >
+              <input
+                id="review-before-importing"
+                class="visually-hidden"
+                type="checkbox"
+                role="switch"
+              />
+              <span class="switch-track" aria-hidden="true"></span>
+              <span class="switch-state" aria-hidden="true"><span>Off</span><span>On</span></span>
+            </label>
+          </div>
+        </section>
+        <section class="settings-group launcher-settings" aria-labelledby="launcher-heading">
           <div class="section-heading">
-            <h2 id="launcher-heading">On-page launcher</h2>
+            <h2 id="launcher-heading">Page button</h2>
             <button id="launcher-site" class="text-button text-action" type="button" hidden>
               Hide on this site
             </button>
           </div>
-          <label class="launcher-switch">
-            <span>Show the button on supported sites</span>
-            <input
-              id="launcher-enabled"
-              class="visually-hidden"
-              type="checkbox"
-              role="switch"
-              checked
-            />
-            <span class="switch-track" aria-hidden="true"></span>
-            <span class="switch-state" aria-hidden="true"><span>Off</span><span>On</span></span>
-          </label>
-          <fieldset id="launcher-variants" class="launcher-variants">
-            <legend>Style</legend>
-            <div class="segments">
-              <label
-                ><input
-                  class="visually-hidden"
-                  type="radio"
-                  name="launcher-variant"
-                  value="icon"
-                  checked
-                /><span>Icon</span></label
+          <div class="settings-box">
+            <label class="launcher-switch settings-row">
+              <span class="row-text"
+                >Show on supported sites<span class="row-hint"
+                  >Opens PrintStash from a model page.</span
+                ></span
               >
-              <label
-                ><input
-                  class="visually-hidden"
-                  type="radio"
-                  name="launcher-variant"
-                  value="icon-and-label"
-                /><span>Icon and label</span></label
-              >
-              <label
-                ><input
-                  class="visually-hidden"
-                  type="radio"
-                  name="launcher-variant"
-                  value="edge-tab"
-                /><span>Edge tab</span></label
-              >
-            </div>
-          </fieldset>
-          <div class="launcher-position">
-            <fieldset id="launcher-corners">
-              <legend>Position</legend>
-              <div class="launcher-map">
-                <label
-                  ><input
-                    class="visually-hidden"
-                    type="radio"
-                    name="launcher-corner"
-                    value="top-left"
-                    aria-label="Top left" /><span aria-hidden="true"></span
-                ></label>
-                <label
-                  ><input
-                    class="visually-hidden"
-                    type="radio"
-                    name="launcher-corner"
-                    value="top-right"
-                    aria-label="Top right" /><span aria-hidden="true"></span
-                ></label>
-                <label
-                  ><input
-                    class="visually-hidden"
-                    type="radio"
-                    name="launcher-corner"
-                    value="bottom-left"
-                    aria-label="Bottom left" /><span aria-hidden="true"></span
-                ></label>
-                <label
-                  ><input
-                    class="visually-hidden"
-                    type="radio"
-                    name="launcher-corner"
-                    value="bottom-right"
-                    aria-label="Bottom right"
-                    checked /><span aria-hidden="true"></span
-                ></label>
+              <input
+                id="launcher-enabled"
+                class="visually-hidden"
+                type="checkbox"
+                role="switch"
+                checked
+              />
+              <span class="switch-track" aria-hidden="true"></span>
+              <span class="switch-state" aria-hidden="true"><span>Off</span><span>On</span></span>
+            </label>
+            <fieldset id="launcher-options" class="launcher-options">
+              <div class="settings-row launcher-look">
+                <div id="launcher-preview" class="launcher-preview" aria-hidden="true" inert></div>
+                <div class="launcher-choices">
+                  <div
+                    id="launcher-variants"
+                    class="segments launcher-variants"
+                    role="radiogroup"
+                    aria-label="Button style"
+                  >
+                    <label
+                      ><input
+                        class="visually-hidden"
+                        type="radio"
+                        name="launcher-variant"
+                        value="icon"
+                        checked
+                      /><span>Icon</span></label
+                    >
+                    <label
+                      ><input
+                        class="visually-hidden"
+                        type="radio"
+                        name="launcher-variant"
+                        value="icon-and-label"
+                      /><span>Labeled</span></label
+                    >
+                    <label
+                      ><input
+                        class="visually-hidden"
+                        type="radio"
+                        name="launcher-variant"
+                        value="edge-tab"
+                      /><span>Edge tab</span></label
+                    >
+                  </div>
+                  <div class="launcher-corner-row">
+                    <span id="launcher-corner-label" class="row-hint">Corner</span>
+                    <div
+                      id="launcher-corners"
+                      class="launcher-corners"
+                      role="radiogroup"
+                      aria-labelledby="launcher-corner-label"
+                    >
+                      <label
+                        ><input
+                          class="visually-hidden"
+                          type="radio"
+                          name="launcher-corner"
+                          value="top-left"
+                          aria-label="Top left" /><span aria-hidden="true"></span
+                      ></label>
+                      <label
+                        ><input
+                          class="visually-hidden"
+                          type="radio"
+                          name="launcher-corner"
+                          value="top-right"
+                          aria-label="Top right" /><span aria-hidden="true"></span
+                      ></label>
+                      <label
+                        ><input
+                          class="visually-hidden"
+                          type="radio"
+                          name="launcher-corner"
+                          value="bottom-left"
+                          aria-label="Bottom left" /><span aria-hidden="true"></span
+                      ></label>
+                      <label
+                        ><input
+                          class="visually-hidden"
+                          type="radio"
+                          name="launcher-corner"
+                          value="bottom-right"
+                          aria-label="Bottom right"
+                          checked /><span aria-hidden="true"></span
+                      ></label>
+                    </div>
+                  </div>
+                </div>
               </div>
             </fieldset>
-            <div class="launcher-preview-field">
-              <p class="section-description">Preview</p>
-              <div id="launcher-preview" class="launcher-preview" aria-hidden="true" inert></div>
-            </div>
           </div>
           <p id="launcher-settings-error" class="connection-feedback" role="alert" hidden></p>
         </section>
