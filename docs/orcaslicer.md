@@ -47,7 +47,10 @@ and contribute their embedded G-code labels and project metadata.
 Use **Open project in OrcaSlicer** for a managed 3MF. This action requires a build of
 OrcaSlicer with plugin project links and the PrintStash plugin enabled for the
 same server. Configure the server URL and account in the plugin before opening
-the link. The standard **OrcaSlicer** menu item still opens the file directly.
+the link. In the plugin's **Permissions** tab, add that server under **Network
+access → HTTP network** and allow it to start threads. Orca stores the network
+grant for the server's scheme and host. The standard **OrcaSlicer** menu item
+still opens the file directly.
 
 On the Model overview, the project action opens the newest saved working version
 of its source. Choose a file explicitly under **Files** to reopen an earlier
@@ -55,8 +58,9 @@ version or the author’s original. A working version opens with its saved
 project settings. The original follows OrcaSlicer’s import preference.
 
 Use **Save Project** in OrcaSlicer to save a local 3MF and send the edited snapshot
-to the source Model. **Save Project As** retains the association. An unsuccessful
-transfer leaves the local save and its queued snapshot available. Use **Retry**
+to the source Model. Saving without edits keeps the local file linked to the Model.
+**Save Project As** retains the association. An unsuccessful transfer leaves the
+local save and its queued snapshot available. Use **Retry**
 in the Orca notification to resend the queued save.
 
 ## Mapping behavior

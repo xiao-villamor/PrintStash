@@ -214,7 +214,10 @@ class TestPrintStashUpload:
         assert "FileNotFoundError" in result.message
 
 
-def test_project_save_events_queue_exact_snapshot(configured, host, tmp_path):
+@pytest.mark.parametrize("dirty", [True, False], ids=["edited", "unchanged"])
+def test_project_save_events_publish_only_edited_projects(
+    configured, host, tmp_path, dirty
+):
     from enum import Enum
 
     from printstash_orca_project_sync import ProjectQueue, ProjectSource
@@ -228,7 +231,9 @@ def test_project_save_events_queue_exact_snapshot(configured, host, tmp_path):
     edited = tmp_path / "my-print.3mf"
     original.write_bytes(b"original")
     host.bindings.host = SimpleNamespace(
-        plater=lambda: SimpleNamespace(project_path=lambda: str(original))
+        plater=lambda: SimpleNamespace(
+            project_path=lambda: str(original), is_project_dirty=lambda: dirty
+        )
     )
     queue = ProjectQueue(tmp_path / "queue")
     source = ProjectSource("https://printstash.example.test", "test-user", 7)
@@ -245,8 +250,9 @@ def test_project_save_events_queue_exact_snapshot(configured, host, tmp_path):
     )
 
     pending = queue.pending(source.server, source.account)
-    assert len(pending) == 1
-    assert pending[0].path.read_bytes() == b"saved with supports"
+    assert [save.path.read_bytes() for save in pending] == (
+        [b"saved with supports"] if dirty else []
+    )
     assert queue.lookup(edited) == source
 
 

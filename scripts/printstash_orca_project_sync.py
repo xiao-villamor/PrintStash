@@ -142,14 +142,24 @@ class ProjectQueue:
                 pass
             return None
 
-    def enqueue(self, previous_path: Path, saved_path: Path) -> PendingSave | None:
-        """Snapshot a save whose open document was already linked."""
+    def enqueue(
+        self, previous_path: Path, saved_path: Path, *, publish: bool = True
+    ) -> PendingSave | None:
+        """Keep the saved file linked and snapshot it when the project was edited."""
         with self._lock:
             state = self._read()
             entry = state["paths"].get(str(previous_path.resolve()))
             if entry is None:
                 return None
             source = ProjectSource(**entry["source"])
+            if not publish:
+                # Orca can rewrite the ZIP even when the project is unchanged.
+                saved_key = str(saved_path.resolve())
+                updated = {"source": entry["source"], "digest": _digest(saved_path)}
+                if state["paths"].get(saved_key) != updated:
+                    state["paths"][saved_key] = updated
+                    self._write(state)
+                return None
             operation_id = uuid4().hex
             snapshot = self.root / f"{operation_id}.3mf"
             try:
@@ -283,7 +293,7 @@ class ProjectClient:
         with self._request(path, **kwargs) as response:
             payload = json.load(response)
         if not isinstance(payload, dict):
-            raise RuntimeError("Unexpected PrintStash response")
+            raise TypeError("Unexpected PrintStash response")
         return payload
 
     def _project_response(self, request: OpenRequest):
@@ -323,7 +333,7 @@ class ProjectClient:
             f"--{boundary}\r\n"
             f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
             "Content-Type: model/3mf\r\n\r\n"
-        ).encode("utf-8")
+        ).encode()
         tail = f"\r\n--{boundary}--\r\n".encode("ascii")
 
         with save.path.open("rb") as snapshot:

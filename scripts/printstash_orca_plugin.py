@@ -287,7 +287,7 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
         super().__init__()
         self._project_queue = None
         self._project_worker = None
-        self._current_save: tuple[Path, Path] | None = None
+        self._current_save: tuple[Path, Path, bool] | None = None
         self._project_stopped = False
 
     def _queue(self):
@@ -318,7 +318,7 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
                 config["url"], config["username"]
             ):
                 self._schedule_project_upload(config)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — keep Orca callbacks usable
             print(
                 f"PrintStash project queue unavailable ({type(error).__name__})",
                 file=sys.stderr,
@@ -342,7 +342,7 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
             orca.host.ui.push_notification(
                 level, "PrintStash: " + text, "Retry" if retry else "", retry
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 — contain failures at the plugin boundary
             print("PrintStash: " + text, file=sys.stderr)
 
     def _schedule_project_upload(self, config):
@@ -355,7 +355,7 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
             if current["enabled"]:
                 self._schedule_project_upload(current)
             return True
-        except Exception:
+        except Exception:  # noqa: BLE001 — contain failures at the plugin boundary
             return False
 
     def _upload_projects(self, queue, config):
@@ -364,7 +364,7 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
             if not saves or self._project_stopped:
                 return
             client = self._project_client(config)
-        except Exception:
+        except Exception:  # noqa: BLE001 — contain failures at the plugin boundary
             if not self._project_stopped:
                 self._notify_project(
                     "Project saved locally. Upload pending.",
@@ -384,7 +384,7 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
             try:
                 client.upload(save)
                 queue.confirm(save)
-            except Exception:
+            except Exception:  # noqa: BLE001 — contain failures at the plugin boundary
                 pending_sources.add(source_id)
         if pending_sources:
             self._notify_project(
@@ -413,7 +413,7 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
                     destination,
                     ProjectSource(config["url"], config["username"], request.source_id),
                 )
-        except Exception:
+        except Exception:  # noqa: BLE001 — contain failures at the plugin boundary
             if not self._project_stopped:
                 self._notify_project("Could not open the linked project.")
         finally:
@@ -444,20 +444,29 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
                 )
             elif event == events.ProjectBeforeSave:
                 self._current_save = None
-                previous = orca.host.plater().project_path()
+                plater = orca.host.plater()
+                previous = plater.project_path()
                 if previous and ctx.name:
                     source = self._queue().lookup(Path(previous))
                     if source and (source.server, source.account) == (
                         config["url"],
                         config["username"],
                     ):
-                        self._current_save = (Path(previous), Path(ctx.name))
+                        self._current_save = (
+                            Path(previous),
+                            Path(ctx.name),
+                            plater.is_project_dirty(),
+                        )
             elif event == events.ProjectAfterSave:
                 selection, self._current_save = self._current_save, None
                 if selection is not None and selection[1] == Path(ctx.name):
-                    if self._queue().enqueue(*selection) is not None:
+                    previous, saved, changed = selection
+                    if (
+                        self._queue().enqueue(previous, saved, publish=changed)
+                        is not None
+                    ):
                         self._schedule_project_upload(config)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — keep Orca callbacks usable
             self._current_save = None
             self._notify_project(
                 f"Project synchronization could not start ({type(error).__name__})."
