@@ -9,11 +9,13 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     Index,
+    Text,
     UniqueConstraint,
     text,
 )
 from sqlmodel import Field
 
+from app.core.time import utcnow
 from app.db.enum_columns import EnumText, enum_check
 
 from .base import SQLModel
@@ -119,6 +121,7 @@ class InsightKind(StrEnum):
     FILAMENT_DRIFT = "filament_drift"
     MAINTENANCE_DRIFT = "maintenance_drift"
     PRINTER_DEGRADATION = "printer_degradation"
+    PRINTER_FAILURE = "printer_failure"
     MODEL_FAILURE = "model_failure"
     FILAMENT_WASTE = "filament_waste"
     COST_DRIFT = "cost_drift"
@@ -285,3 +288,29 @@ class InsightSubscription(SQLModel, table=True):
     channel_id: int = Field(
         primary_key=True, foreign_key="notification_channels.id", ondelete="CASCADE"
     )
+
+
+class StatisticsDashboard(SQLModel, table=True):
+    """A user's own arrangement of Statistics panels, private to them."""
+
+    __tablename__ = "statistics_dashboards"  # pyright: ignore[reportAssignmentType]
+    __table_args__ = (
+        UniqueConstraint("user_id", "name", name="uq_statistics_dashboards_user_name"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True, ondelete="CASCADE")
+    name: str = Field(max_length=80)
+    panels_json: str = Field(default="[]", sa_column=Column(Text, nullable=False))
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class StatisticsOverview(SQLModel, table=True):
+    """A user's own arrangement of the Statistics overview; absent means the default."""
+
+    __tablename__ = "statistics_overviews"  # pyright: ignore[reportAssignmentType]
+
+    user_id: int = Field(primary_key=True, foreign_key="users.id", ondelete="CASCADE")
+    panels_json: str = Field(sa_column=Column(Text, nullable=False))
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)

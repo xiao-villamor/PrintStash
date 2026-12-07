@@ -92,8 +92,8 @@ describe("StatisticsSeries", () => {
     });
   });
 
-  it("counts the samples behind each measure", async () => {
-    renderApp(<StatisticsSeries stats={undefined} />, {
+  it("sums each measure over the whole range", async () => {
+    renderApp(<StatisticsSeries stats={undefined} currency="EUR" />, {
       at: "/statistics?tab=series",
       routes: {
         [`GET ${prefix}print_outcomes/`]: json({
@@ -107,25 +107,22 @@ describe("StatisticsSeries", () => {
                 cancelled: { value: null, n: 0 },
               },
             },
-          ],
-        }),
-        [`GET ${prefix}success_rate/`]: json({
-          rows: [
-            {
-              keys: { bucket: "2026-03-01" },
-              n: 4,
-              values: { success_rate: { numerator: 3, denominator: 4, n: 4 } },
-            },
             {
               keys: { bucket: "2026-03-02" },
-              n: 0,
-              values: { success_rate: { numerator: 0, denominator: 0, n: 6 } },
+              n: 4,
+              values: {
+                completed: { value: 4, n: 4 },
+                failed: { value: 0, n: 0 },
+                cancelled: { value: 1, n: 1 },
+              },
             },
           ],
         }),
+        [`GET ${prefix}success_rate/`]: json({ rows: [] }),
         [`GET ${prefix}print_cost/`]: json({
           rows: [
             { keys: { bucket: "2026-03-01" }, n: 7, values: { total_cost: { value: 12.5, n: 7 } } },
+            { keys: { bucket: "2026-03-02" }, n: 2, values: { total_cost: { value: 1, n: 2 } } },
           ],
         }),
         [`GET ${prefix}print_filament_kg/`]: json({
@@ -134,15 +131,16 @@ describe("StatisticsSeries", () => {
       },
     });
 
-    expect(await screen.findByRole("heading", { name: "Print outcomes" })).toBeVisible();
-    // The title sits in the card header, whose parent is the card.
-    const card = (title: string) =>
-      within(
-        screen.getByRole("heading", { name: title }).parentElement?.parentElement ?? document.body,
-      );
-    expect(card("Success rate").getByText("n = 10")).toBeVisible();
-    expect(card("Cost").getByText("n = 7")).toBeVisible();
-    expect(card("Filament").getByText("n = 0")).toBeVisible();
+    const panel = async (title: string) =>
+      within(await screen.findByRole("region", { name: title }));
+    const outcomes = await panel("Print outcomes");
+    expect(outcomes.getByText("Completed").closest("li")).toHaveTextContent("6");
+    expect(outcomes.getByText("Failed").closest("li")).toHaveTextContent("1");
+    expect(outcomes.getByText("Cancelled").closest("li")).toHaveTextContent("1");
+    // Six of the seven decided prints finished.
+    expect((await panel("Success rate")).getByText("86%")).toBeVisible();
+    expect((await panel("Cost")).getByText("€13.50")).toBeVisible();
+    expect((await panel("Filament")).getByText("0 kg")).toBeVisible();
   });
 
   it("says when the series are unavailable", async () => {

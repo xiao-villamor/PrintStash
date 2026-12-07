@@ -64,6 +64,7 @@ export type ComparisonKind =
   | "filament_drift"
   | "maintenance_drift"
   | "printer_degradation"
+  | "printer_failure"
   | "model_failure"
   | "filament_waste"
   | "cost_drift";
