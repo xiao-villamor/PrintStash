@@ -16,7 +16,6 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Optional
 
-from printstash_core.files import ArchiveEntry
 from starlette.concurrency import run_in_threadpool
 
 from app.core.cancellation import OperationCancelled, cancellation_scope, checkpoint
@@ -48,8 +47,10 @@ from app.schemas.ingest import (
     ArchiveManifest,
     CollectionManifest,
     CollectionMemberRead,
+    ExpandedArchiveRead,
     ModelFileRead,
     ModelFilesManifest,
+    SkippedArchiveRead,
     UrlIngestRequest,
 )
 
@@ -341,7 +342,7 @@ def _entry_error(exc: Exception) -> str:
 
 
 def archive_manifest(
-    archive_id: str, archive_name: str, entries: list[ArchiveEntry]
+    archive_id: str, archive_name: str, review: importer.ArchiveReview
 ) -> ArchiveManifest:
     return ArchiveManifest(
         archive_id=archive_id,
@@ -355,7 +356,21 @@ def archive_manifest(
                 is_image=e.is_image,
                 is_document=e.is_document,
             )
-            for e in entries
+            for e in review.entries
+        ],
+        archive_layers=review.layers,
+        expanded_archives=[
+            ExpandedArchiveRead(path=archive.path, layer=archive.layer)
+            for archive in review.expanded
+        ],
+        skipped_archives=[
+            SkippedArchiveRead(
+                path=archive.path,
+                layer=archive.layer,
+                size_bytes=archive.size_bytes,
+                reason=archive.reason,
+            )
+            for archive in review.skipped
         ],
     )
 
@@ -364,19 +379,28 @@ def _record_archive(
     job_id: str,
     *,
     archive_name: str,
-    entries: list[ArchiveEntry],
+    review: importer.ArchiveReview,
     source_url: str | None,
 ) -> ArchiveManifest:
+    manifest = archive_manifest(job_id, archive_name, review)
     requests.store_manifest(
         job_id,
         "archive",
         {
             "archive_name": archive_name,
-            "entries": [asdict(entry) for entry in entries],
+            "entries": [asdict(entry) for entry in review.entries],
             "source_url": source_url,
+            "archive_layers": review.layers,
+            "expanded_archives": [
+                archive.model_dump() for archive in manifest.expanded_archives
+            ],
+            "skipped_archives": [
+                archive.model_dump(mode="json")
+                for archive in manifest.skipped_archives
+            ],
         },
     )
-    return archive_manifest(job_id, archive_name, entries)
+    return manifest
 
 
 def _stage_model_files_manifest(
@@ -616,10 +640,11 @@ async def import_from_url(
                     job_context.update(
                         stage="inspecting", current_item=original_filename
                     )
-                    entries = await run_in_threadpool(
-                        importer.inspect_archive_as_zip,
+                    review = await run_in_threadpool(
+                        importer.inspect_archive_review,
                         staged,
                         archive,
+                        layers=settings.max_archive_layers,
                         owner=scratch_windows.JobWindowOwner(
                             job_id, job_context.execution_epoch
                         ),
@@ -640,7 +665,7 @@ async def import_from_url(
                 manifest = _record_archive(
                     job_id,
                     archive_name=original_filename,
-                    entries=entries,
+                    review=review,
                     source_url=req.url,
                 )
                 job_context.finish(
@@ -700,22 +725,30 @@ def inspect_uploaded_archive(
             archive = importer.archive_format(staged, original_filename)
             if archive is None:
                 raise importer.ImportError_("archive_invalid")
-            with importer.zip_view(
+            layers = settings.max_archive_layers
+            with importer.archive_view(
                 staged,
                 archive,
+                layers=layers,
                 owner=scratch_windows.JobWindowOwner(
                     job_id, job_context.execution_epoch
                 ),
             ) as view:
-                entries = importer.prepare_archive_for_review(
-                    view, on_chunk=checkpoint, on_entry=report_entry
+                review = importer.archive_review(
+                    view,
+                    importer.prepare_archive_for_review(
+                        view.path, on_chunk=checkpoint, on_entry=report_entry
+                    ),
+                    layers=layers,
                 )
             checkpoint(force=True)
-            importable_count = sum(entry.file_type is not None for entry in entries)
+            importable_count = sum(
+                entry.file_type is not None for entry in review.entries
+            )
             if importable_count == 0:
                 raise importer.ImportError_("no_importable_files")
             manifest = _record_archive(
-                job_id, archive_name=original_filename, entries=entries, source_url=None
+                job_id, archive_name=original_filename, review=review, source_url=None
             )
             job_context.finish(
                 JobOutcome.COMPLETED,
@@ -743,9 +776,15 @@ def run_archive_selection(
     source_url: Optional[str],
     actor_user_id: int,
     session_factory: SessionFactory,
+    layers: int,
+    archive_folders: frozenset[str],
     intake: ArchiveIntake | None = None,
 ) -> None:
-    """Consume the reviewed selection with one disposable expanded entry."""
+    """Consume the reviewed selection with one disposable expanded entry.
+
+    *layers* and *archive_folders* are what the review opened; the import
+    rebuilds the same view and refuses one that opens different archives.
+    """
     checkpoint(force=True)
     batch = importer.begin_batch(
         job_context=job_context,
@@ -755,6 +794,7 @@ def run_archive_selection(
         actor_user_id=actor_user_id,
         session_factory=session_factory,
         nest_subdirs=True,
+        archive_folders=archive_folders,
     )
     batch.begin(None)
     source_id = f"archive:{job_context.job_id}"
@@ -765,14 +805,18 @@ def run_archive_selection(
             kind = importer.archive_format(archive, archive_name)
             if kind is None:
                 raise importer.ImportError_("archive_invalid")
-            with importer.zip_view(
+            with importer.archive_view(
                 archive,
                 kind,
+                layers=layers,
                 owner=scratch_windows.JobWindowOwner(
                     job_context.job_id, job_context.execution_epoch
                 ),
                 session_factory=session_factory,
-            ) as view:
+            ) as opened:
+                if {folder.path for folder in opened.expanded} != archive_folders:
+                    raise importer.ImportError_("archive_review_stale")
+                view = opened.path
                 if not confirmed:
                     _consume_archive(
                         batch,

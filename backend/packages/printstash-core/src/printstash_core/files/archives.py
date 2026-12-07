@@ -47,8 +47,11 @@ class ArchiveEntry:
 
 
 def safe_entry_name(name: str) -> bool:
-    """Reject absolute paths, drive letters, directories, and traversal."""
+    """Reject absolute paths, drive letters, directories, traversal and controls."""
     if not name or name.endswith(("/", "\\")):
+        return False
+    # A control character can hide a name's real shape in a listing or a log.
+    if any(unicodedata.category(character) == "Cc" for character in name):
         return False
     if name.startswith(("/", "\\")):
         return False

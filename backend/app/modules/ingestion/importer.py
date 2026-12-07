@@ -65,7 +65,7 @@ from app.modules.ingestion.ingestion import StagedArtifact, commit_staged_artifa
 from app.modules.storage.capacity import CapacityManager, CapacityResource
 from app.modules.work.contracts import JobContext, JobExecution
 
-from . import archive_formats, scratch_windows
+from . import archive_formats, nested_archives, scratch_windows
 from .archive_formats import ArchiveFormat
 from .batch_contracts import (
     ArchiveSource,
@@ -333,16 +333,88 @@ def zip_view(
         raise ImportError_(exc.code) from exc
 
 
-def inspect_archive_as_zip(
+@contextmanager
+def archive_view(
     path: Path,
     archive: ArchiveFormat,
     *,
+    layers: int,
     owner: scratch_windows.WindowOwner | None = None,
     session_factory: SessionFactory | None = None,
-) -> list[ArchiveEntry]:
-    """The review entries of any archive, as its ZIP view lists them."""
-    with zip_view(path, archive, owner=owner, session_factory=session_factory) as view:
-        return inspect_archive(view)
+) -> Iterator[nested_archives.ArchiveView]:
+    """The ZIP view of *path* with inner archives opened up to *layers* layers.
+
+    *layers* is the value its review recorded, so an import opens exactly the
+    archives its review showed even if the setting changed in between. One
+    layer is the view of the uploaded archive alone.
+    """
+
+    @contextmanager
+    def workspace(max_bytes: int) -> Iterator[Path]:
+        with scratch_windows.open_window(
+            kind=scratch_windows.WindowKind.ARCHIVE_TRANSCODE,
+            max_bytes=max_bytes,
+            owner=owner,
+            session_factory=session_factory,
+        ) as window:
+            yield window.directory
+
+    with zip_view(path, archive, owner=owner, session_factory=session_factory) as outer:
+        checkpoint(force=True)
+        try:
+            with nested_archives.nested_view(
+                outer,
+                limits=nested_archives.NestedLimits(
+                    archive=_archive_limits(),
+                    layers=layers,
+                    compression_ratio=settings.max_archive_compression_ratio,
+                ),
+                workspace=workspace,
+                on_chunk=checkpoint,
+            ) as view:
+                yield view
+        except ArchivePolicyError as exc:
+            raise ImportError_(exc.code) from exc
+
+
+@dataclass(frozen=True)
+class ArchiveReview:
+    """What a review shows: selectable entries and every inner archive's fate."""
+
+    layers: int
+    entries: list[ArchiveEntry]
+    expanded: tuple[nested_archives.ExpandedArchive, ...]
+    skipped: tuple[nested_archives.SkippedArchive, ...]
+
+
+def archive_review(
+    view: nested_archives.ArchiveView, entries: list[ArchiveEntry], *, layers: int
+) -> ArchiveReview:
+    """Pair a view's entries with its archives; a skipped archive is no entry."""
+    skipped = {archive.path for archive in view.skipped}
+    return ArchiveReview(
+        layers=layers,
+        entries=[
+            entry for entry in entries if entry.name.replace("\\", "/") not in skipped
+        ],
+        expanded=view.expanded,
+        skipped=view.skipped,
+    )
+
+
+def inspect_archive_review(
+    path: Path,
+    archive: ArchiveFormat,
+    *,
+    layers: int,
+    owner: scratch_windows.WindowOwner | None = None,
+    session_factory: SessionFactory | None = None,
+) -> ArchiveReview:
+    """The review of any archive, with its inner archives opened."""
+    with archive_view(
+        path, archive, layers=layers, owner=owner, session_factory=session_factory
+    ) as view:
+        return archive_review(view, inspect_archive(view.path), layers=layers)
 
 
 def inspect_archive(path: Path) -> list[ArchiveEntry]:
@@ -585,15 +657,36 @@ def discard_staged_files(
 # ---------------------------------------------------------------------------
 
 
-def archive_collection_path(parent: Optional[str], archive_name: str) -> str:
-    """Nest an auto collection named after the archive under the chosen parent."""
+def archive_collection_name(archive_name: str) -> str:
+    """The collection an archive becomes: its file name without the suffix."""
     name = Path(archive_name).name
     # ``pack.tar.gz`` names the collection ``pack``, not ``pack.tar``.
     suffix = archive_formats.archive_suffix(name)
-    base = (name[: -len(suffix)] if suffix else Path(name).stem) or "import"
+    return (name[: -len(suffix)] if suffix else Path(name).stem) or "import"
+
+
+def archive_collection_path(parent: Optional[str], archive_name: str) -> str:
+    """Nest an auto collection named after the archive under the chosen parent."""
+    base = archive_collection_name(archive_name)
     if parent and parent.strip():
         return f"{parent.strip().rstrip('/')}/{base}"
     return base
+
+
+def collection_subdir(subdir: str, archive_folders: frozenset[str]) -> str:
+    """Name each opened inner archive's folder in *subdir* after the archive.
+
+    ``parts/arm.rar/v2`` becomes ``parts/arm/v2`` when ``parts/arm.rar`` was
+    opened as a folder; a real folder that only looks like an archive keeps
+    its name.
+    """
+    parts = subdir.split("/")
+    return "/".join(
+        archive_collection_name(part)
+        if "/".join(parts[: index + 1]) in archive_folders
+        else part
+        for index, part in enumerate(parts)
+    )
 
 
 def _ingest_one_file(
@@ -734,10 +827,15 @@ def begin_batch(
     session_factory: SessionFactory,
     model_name: str | None = None,
     nest_subdirs: bool = False,
+    archive_folders: frozenset[str] = frozenset(),
     inbox_item_id: int | None = None,
     grouped: bool = False,
 ) -> BatchSession:
-    """Build one session; materializers register identities before copying bytes."""
+    """Build one session; materializers register identities before copying bytes.
+
+    ``archive_folders`` are the opened inner archives of a nested review, whose
+    folders become collections named after each archive.
+    """
     owner = (
         InboxBatch(inbox_item_id)
         if inbox_item_id is not None
@@ -771,7 +869,7 @@ def begin_batch(
             raise ImportError_("batch_entry_too_large")
         file_collection = collection
         if nest_subdirs:
-            subdir = _safe_subdir(name)
+            subdir = collection_subdir(_safe_subdir(name), archive_folders)
             if subdir:
                 base = (collection or "").rstrip("/")
                 file_collection = f"{base}/{subdir}" if base else subdir

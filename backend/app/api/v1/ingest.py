@@ -591,6 +591,16 @@ def select_archive_entries(
             selection={
                 "names": chosen,
                 "archive_name": manifest.get("archive_name"),
+                # A manifest reviewed before nested archives opened only the
+                # uploaded archive and recorded neither field.
+                "archive_layers": manifest["archive_layers"]
+                if "archive_layers" in manifest
+                else 1,
+                "archive_folders": [
+                    archive["path"] for archive in manifest["expanded_archives"]
+                ]
+                if "expanded_archives" in manifest
+                else [],
                 **(
                     {"intake": req.intake.model_dump()}
                     if req.intake is not None

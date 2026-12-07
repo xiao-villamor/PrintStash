@@ -519,6 +519,14 @@ class Settings(BaseSettings):
     max_archive_central_directory_mb: int = Field(default=32, gt=0)
     max_archive_depth: int = Field(default=32, gt=0)
     max_archive_path_bytes: int = Field(default=1024, gt=0)
+    # Archive layers opened, the uploaded or scanned archive being layer 1: an
+    # archive inside it is layer 2. Folder depth inside one archive is the
+    # separate ``max_archive_depth``. Entry and size limits above also bound
+    # all opened layers together.
+    max_archive_layers: int = Field(default=3, ge=1, le=8)
+    # An inner archive inflating to more than this many times its own size is
+    # skipped once it holds over 1 MiB of files.
+    max_archive_compression_ratio: int = Field(default=200, gt=0)
 
     # Deprecated compatibility input. MakerWorld files are transferred by the
     # browser extension and this value is never used for network requests.
