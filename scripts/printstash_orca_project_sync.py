@@ -8,11 +8,14 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from threading import RLock
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID, uuid4
 
 
@@ -207,3 +210,104 @@ class ProjectQueue:
             ]
             self._write(state)
             (self.root / f"{UUID(save.operation_id).hex}.3mf").unlink(missing_ok=True)
+
+
+class _NoRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # API requests carry credentials and sometimes unpublished project bytes.
+        return None
+
+
+class ProjectClient:
+    """Use the configured Vault and wait for the durable ingestion receipt."""
+
+    def __init__(self, server: str, token: str):
+        self.origin = _origin(server)
+        self.server = server.rstrip("/")
+        self.token = token
+        self.opener = build_opener(_NoRedirects())
+
+    def _request(self, path, *, data=None, headers=None):
+        return self.opener.open(
+            Request(
+                self.server + path,
+                data=data,
+                headers={"Authorization": f"Bearer {self.token}", **(headers or {})},
+            ),
+            timeout=30,
+        )
+
+    def _json(self, path: str, **kwargs) -> dict:
+        with self._request(path, **kwargs) as response:
+            payload = json.load(response)
+        if not isinstance(payload, dict):
+            raise RuntimeError("Unexpected PrintStash response")
+        return payload
+
+    def download(self, request: OpenRequest, destination: Path) -> None:
+        history = self._json(f"/api/v1/files/{request.source_id}/project-versions")
+        if (
+            request.file_id != request.source_id
+            and request.file_id not in history["file_ids"]
+        ):
+            raise ValueError("Requested file does not belong to this source project")
+        with self._request(f"/api/v1/files/{request.file_id}/download") as response:
+            with destination.open("xb") as out:
+                try:
+                    shutil.copyfileobj(response, out)
+                except Exception:
+                    out.close()
+                    destination.unlink(missing_ok=True)
+                    raise
+
+    def upload(self, save: PendingSave) -> int:
+        if _origin(save.source.server) != self.origin:
+            raise ValueError("Queued project belongs to another PrintStash server")
+        boundary = uuid4().hex
+        filename = quote(save.filename, safe="")
+        head = (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="operation_id"\r\n\r\n'
+            f"{save.operation_id}\r\n"
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="file"; filename="project.3mf"; '
+            f"filename*=UTF-8''{filename}\r\n"
+            "Content-Type: model/3mf\r\n\r\n"
+        ).encode("ascii")
+        tail = f"\r\n--{boundary}--\r\n".encode("ascii")
+
+        with save.path.open("rb") as snapshot:
+
+            def body():
+                yield head
+                yield from iter(lambda: snapshot.read(1024 * 1024), b"")
+                yield tail
+
+            response = self._json(
+                f"/api/v1/files/{save.source.source_id}/project-versions",
+                data=body(),
+                headers={
+                    "Content-Type": f"multipart/form-data; boundary={boundary}",
+                    "Content-Length": str(
+                        len(head) + os.fstat(snapshot.fileno()).st_size + len(tail)
+                    ),
+                },
+            )
+
+        job_id = response.get("job_id")
+        if not isinstance(job_id, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{1,64}", job_id
+        ):
+            raise RuntimeError("Invalid PrintStash save receipt")
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            job = self._json(f"/api/v1/jobs/{job_id}")
+            if job["state"] == "completed" and job.get("completion") == "complete":
+                file_id = job.get("file_id")
+                if type(file_id) is int and file_id > 0:
+                    return file_id
+                raise RuntimeError("Invalid PrintStash file receipt")
+            if job["state"] not in {"queued", "running", "interrupted"}:
+                raise RuntimeError("PrintStash did not save the project")
+            time.sleep(0.5)
+        raise TimeoutError("PrintStash has not confirmed the save yet")

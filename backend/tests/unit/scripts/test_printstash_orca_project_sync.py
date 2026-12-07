@@ -85,7 +85,9 @@ def test_saving_identical_bytes_keeps_one_pending_version(project_sync, tmp_path
     filename = tmp_path / "project.3mf"
     filename.write_bytes(b"original")
     queue = project_sync.ProjectQueue(tmp_path / "plugin-data")
-    queue.bind(filename, project_sync.ProjectSource("https://vault.example", "maker", 7))
+    queue.bind(
+        filename, project_sync.ProjectSource("https://vault.example", "maker", 7)
+    )
     filename.write_bytes(b"working")
     first = queue.enqueue(filename, filename)
     assert queue.enqueue(filename, filename) is None
