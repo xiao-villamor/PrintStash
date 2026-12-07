@@ -4,7 +4,7 @@ A new table only; the panels hold what to read, never figures, and go with
 their owner.
 
 Revision ID: 796e18868745
-Revises: eab8f402ac94
+Revises: 0de006785c54
 Create Date: 2026-12-07 03:53:34.886528
 
 """
@@ -17,7 +17,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "796e18868745"
-down_revision: Union[str, Sequence[str], None] = "eab8f402ac94"
+down_revision: Union[str, Sequence[str], None] = "0de006785c54"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

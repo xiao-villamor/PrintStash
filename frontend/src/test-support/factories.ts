@@ -647,6 +647,7 @@ export function anExternalLibrary(override?: Partial<ExternalLibrary>): External
     pending_removal_count: null,
     approved_removal_count: null,
     collection_mode: "mirror",
+    archive_mode: "ignore",
     target_collection_id: null,
     last_scanned_at: null,
     last_scan_status: null,

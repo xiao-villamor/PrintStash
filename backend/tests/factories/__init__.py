@@ -49,7 +49,7 @@ model came from), `capture` (the inbox pipeline), `ops` (everything operational)
 `scenarios` holds multi-row shapes promoted once three files needed them; read
 its docstring before adding one.
 
-Full guidance: `.agents/skills/printstash/references/tests/fixtures.md`.
+Full guidance: `.agents/skills/create-tests/references/tests/fixtures.md`.
 """
 
 from __future__ import annotations
@@ -134,6 +134,7 @@ from tests.factories.ops import (
     build_printer_profile,
     build_restore_marker,
     build_share_link,
+    build_source_archive,
     build_storage_connection,
     build_system_config,
     build_work_executor,
@@ -255,6 +256,7 @@ __all__ = [
     "build_cover",
     "build_document",
     "build_external_library",
+    "build_source_archive",
     "build_discovery_inventory",
     "build_discovery_directory",
     "build_discovery_entry",

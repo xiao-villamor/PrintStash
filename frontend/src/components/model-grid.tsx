@@ -124,6 +124,7 @@ import { ModelCard } from "@/components/model-card";
 import { LibraryModelInspector } from "@/components/library-model-inspector";
 import { InlineTitleEditor } from "@/components/inline-title-editor";
 import { CollectionOverviewCard } from "@/components/collection-overview";
+import { FolderArchives } from "@/components/folder-archives";
 import {
   CollectionCoverEditor,
   type CollectionCardAction,
@@ -3949,6 +3950,10 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                   </section>
                 )}
               </LibraryCollectionsRegion>
+
+              {snapshot !== null && searchQuery === undefined && !hasActiveFilters && (
+                <FolderArchives collectionId={displayedCollection?.id ?? null} />
+              )}
 
               <div ref={modelsContent} className="library-model-content flex flex-1 flex-col">
                 {!collectionOverview && (

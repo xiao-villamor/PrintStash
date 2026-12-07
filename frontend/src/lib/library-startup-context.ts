@@ -9,6 +9,7 @@ export type SecondaryRead =
   | "inbox"
   | "activity"
   | "collection-previews"
+  | "source-archives"
   | "card-details";
 
 export interface LibraryStartup {

@@ -27,6 +27,7 @@ from app.core.time import utcnow
 from app.db.models import (
     Collection,
     ExternalLibrary,
+    ExternalLibraryArchiveMode,
     ExternalLibraryCheckpoint,
     ExternalLibraryCollectionMode,
     ExternalLibraryTombstone,
@@ -42,7 +43,7 @@ from app.db.scopes import live
 from app.db.session import get_session
 from app.modules.administration import runtime_config
 from app.modules.sources import edits as source_edits
-from app.modules.sources import external_library
+from app.modules.sources import external_library, source_archives
 from app.modules.storage.filesystem import detect_fs_kind
 from app.modules.storage.storage_paths import (
     StoragePathOverlapError,
@@ -85,9 +86,17 @@ class LibraryRead(EditingBase):
     approved_removal_count: Optional[int]
     collection_mode: ExternalLibraryCollectionMode
     target_collection_id: Optional[int]
+    archive_mode: ExternalLibraryArchiveMode
     last_scanned_at: Optional[str]
     last_scan_status: Optional[str]
     last_scan_summary: Optional[dict]
+
+
+_ARCHIVE_MODE_HELP = (
+    "``list`` shows each archive file (ZIP, 7z, RAR, tar) in its folder for "
+    "download; ``ignore`` leaves archives out. Archives are never opened or "
+    "copied into the Vault."
+)
 
 
 class LibraryCreate(BaseModel):
@@ -106,6 +115,10 @@ class LibraryCreate(BaseModel):
         ExternalLibraryCollectionMode.MIRROR
     )
     target_collection_id: Optional[int] = None
+    archive_mode: ExternalLibraryArchiveMode = Field(
+        default=ExternalLibraryArchiveMode.IGNORE,
+        description=_ARCHIVE_MODE_HELP,
+    )
 
 
 class LibraryUpdate(BaseModel):
@@ -123,6 +136,9 @@ class LibraryUpdate(BaseModel):
     watch_mode: Optional[ExternalLibraryWatchMode] = None
     collection_mode: Optional[ExternalLibraryCollectionMode] = None
     target_collection_id: Optional[int] = None
+    archive_mode: Optional[ExternalLibraryArchiveMode] = Field(
+        default=None, description=_ARCHIVE_MODE_HELP
+    )
     writeback_enabled: Optional[bool] = Field(
         default=None,
         description=(
@@ -307,6 +323,7 @@ def _to_read(lib: ExternalLibrary) -> LibraryRead:
         approved_removal_count=lib.approved_removal_count,
         collection_mode=lib.collection_mode,
         target_collection_id=lib.target_collection_id,
+        archive_mode=lib.archive_mode,
         last_scanned_at=lib.last_scanned_at.isoformat()
         if lib.last_scanned_at
         else None,
@@ -421,6 +438,7 @@ def create_library(
         ),
         collection_mode=body.collection_mode,
         target_collection_id=body.target_collection_id,
+        archive_mode=body.archive_mode,
     )
     # A new source is read-only: nothing is written into a mounted folder
     # until write-back is explicitly switched on.
@@ -477,6 +495,15 @@ def update_library(
     if body.target_collection_id is not None:
         _require_target_collection(session, body.target_collection_id)
         lib.target_collection_id = body.target_collection_id
+    lists_archives = (
+        body.archive_mode is not None
+        and body.archive_mode != lib.archive_mode
+        and body.archive_mode == ExternalLibraryArchiveMode.LIST
+    )
+    if body.archive_mode is not None:
+        lib.archive_mode = body.archive_mode
+        if body.archive_mode == ExternalLibraryArchiveMode.IGNORE:
+            source_archives.clear_library(session, library_id)
     lib.updated_at = utcnow()
     session.add(lib)
     if body.writeback_enabled is not None and (
@@ -490,6 +517,10 @@ def update_library(
     response.headers["ETag"] = (
         f'"library-source-{library_id}-e{receipt.edit_epoch}-v{receipt.edit_version}"'
     )
+    if lists_archives:
+        # The archives already in the folder appear with the next scan.
+        external_library.request_scan(session, library_id)
+        nudge(JobKind.SOURCES_SCAN)
     _schedule_watcher_refresh(request)
     return receipt
 
