@@ -54,6 +54,13 @@ def _partitions(engine) -> set[str]:
     }
 
 
+def duckdb_ledger_months(engine) -> tuple[datetime, ...]:
+    return tuple(
+        datetime.strptime(name.removeprefix(f"{_RAW}_"), "%Y%m")
+        for name in sorted(_partitions(engine))
+    )
+
+
 def _create_partition(engine, table: str) -> None:
     engine.execute(f"""
         CREATE TABLE IF NOT EXISTS {table} (

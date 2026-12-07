@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueueAdvice } from "@/lib/queries/insights";
 import { ReadFailure } from "@/components/read-failure";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
@@ -39,6 +40,7 @@ import {
 import { formatPlateEstimate } from "./format-plate-estimate";
 import { revisionStatusLabel } from "./presentation";
 import { ChoiceField } from "./choice-field";
+import { QueueCorrectedEstimate, QueueHistoryAdvice } from "@/components/queue-advice";
 import { revisionLabel } from "@/features/printers/saved-revision";
 import {
   PrintConfirmationField,
@@ -191,16 +193,6 @@ export function SendToButtons({
   const estimate = sliced
     ? platesQuery.data?.plate_metadata?.find((plate) => plate.number === plateIndex)?.metadata
     : selectedFileDetails?.metadata;
-  const plateFacts = [
-    estimate?.estimated_time_s == null
-      ? null
-      : formatPlateEstimate("estimated_time_s", estimate.estimated_time_s),
-    estimate?.filament_weight_g == null
-      ? null
-      : formatPlateEstimate("filament_weight_g", estimate.filament_weight_g),
-  ]
-    .filter(Boolean)
-    .join(" · ");
   const [priority, setPriority] = useState<JobPriority>("normal");
   const [queueAllowMismatch, setQueueAllowMismatch] = useState(false);
   const [targetGroup, setTargetGroup] = useState("");
@@ -524,8 +516,34 @@ export function SendToButtons({
 
   const selectedSpool =
     selectedSpoolId !== "" ? spools.find((spool) => spool.id === selectedSpoolId) : undefined;
-  // ponytail: single-file check only — a multi-plate build evaluated as one set
-  // needs a batch-send feature that doesn't exist yet (#64 follow-up).
+  const advice = useQueueAdvice(
+    showSend &&
+      deliveryMode === "queue" &&
+      routingStrategy === "manual" &&
+      queuePrinter &&
+      selectedFileDetails &&
+      (!sliced || plateIndex !== null)
+      ? {
+          fileId: selectedFileDetails.id,
+          printerId: queuePrinter.id,
+          plateIndex: sliced ? plateIndex : null,
+          spoolFilamentId: selectedSpool?.filament_id ?? undefined,
+        }
+      : null,
+  );
+  const plateFacts = [
+    advice?.estimate
+      ? `${formatPlateEstimate("estimated_time_s", advice.estimate.corrected_seconds)} ${uiText("(corrected)")}`
+      : estimate?.estimated_time_s == null
+        ? null
+        : formatPlateEstimate("estimated_time_s", estimate.estimated_time_s),
+    estimate?.filament_weight_g == null
+      ? null
+      : formatPlateEstimate("filament_weight_g", estimate.filament_weight_g),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  // The selected spool belongs to one file or selected plate.
   const requiredWeightG = selectedFileDetails?.metadata?.filament_weight_g ?? null;
   const ready = compact ? printers.filter((printer) => printer.status === "ready").length : 0;
   const busy = compact
@@ -1146,6 +1164,12 @@ export function SendToButtons({
                           disabled={sending}
                         />
                       )}
+                      {preparingModel && queuePrinter && (
+                        <QueueHistoryAdvice
+                          risk={advice?.risk ?? null}
+                          printerId={queuePrinter.id}
+                        />
+                      )}
                       <QueuePriorityField
                         value={priority}
                         onChange={setPriority}
@@ -1342,7 +1366,11 @@ export function SendToButtons({
                           <>
                             <dt>{uiText("Estimated time per copy")}</dt>
                             <dd className="tabular-nums">
-                              {formatPlateEstimate("estimated_time_s", estimate?.estimated_time_s)}
+                              {advice?.estimate ? (
+                                <QueueCorrectedEstimate estimate={advice.estimate} />
+                              ) : (
+                                formatPlateEstimate("estimated_time_s", estimate?.estimated_time_s)
+                              )}
                             </dd>
                             <dt>{uiText("Filament per copy")}</dt>
                             <dd className="tabular-nums">
@@ -1356,6 +1384,9 @@ export function SendToButtons({
                       </dl>
                     )}
                   </div>
+                  {queuePrinter && (
+                    <QueueHistoryAdvice risk={advice?.risk ?? null} printerId={queuePrinter.id} />
+                  )}
                 </QueueDispatchDetails>
               )}
             </div>

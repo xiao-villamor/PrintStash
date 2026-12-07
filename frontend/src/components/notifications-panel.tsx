@@ -925,7 +925,9 @@ export function NotificationsPanel({
                 return (
                   <div key={d.id} className="settings-list-row text-sm">
                     <span className="text-muted-foreground wrap-anywhere">
-                      {EVENTS.find((e) => e.value === d.event_type)?.label ?? d.event_type}
+                      {d.event_type === "analytics_insight"
+                        ? uiText("New print insight")
+                        : (EVENTS.find((e) => e.value === d.event_type)?.label ?? d.event_type)}
                     </span>
                     <div>
                       {d.attempts > 1 && (

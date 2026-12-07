@@ -26,7 +26,7 @@ from sqlmodel import select
 
 import app.modules.sources.root_binding as source_root_binding
 from app.core.logging import get_logger
-from app.db.models import ExternalLibrary, JobKind
+from app.db.models import ExternalLibrary, JobKind, LibrarySourceKind
 from app.db.session import get_session_factory
 from app.modules.administration.runtime_config import external_libraries_enabled
 from app.modules.sources import external_library
@@ -139,9 +139,13 @@ class LibraryWatcher:
             for lib in libs:
                 if lib.id is None:
                     continue
-                # Watching an unbound, missing, or replacement root would
-                # observe a namespace that is not proven to belong to this
-                # library.  Scan itself repeats the check before mutation.
+                if lib.source_kind != LibrarySourceKind.MOUNTED:
+                    continue
+                # A read-only source is watched while its root is a readable
+                # directory (inotify works on a local ``:ro`` mount); one with
+                # write-back also needs its marker. Watching a missing or
+                # replacement root would observe a namespace that is not this
+                # library's. Scan itself repeats the check before mutation.
                 binding_state, _ = source_root_binding.root_binding_state(lib)
                 if binding_state != "bound":
                     continue

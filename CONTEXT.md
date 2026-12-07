@@ -248,10 +248,14 @@ See [Model previews](docs/model-previews.md).
 ### Library sources
 
 **External library**:
-A user-managed mounted folder or read-only S3, WebDAV, or SFTP namespace that
-PrintStash indexes in place. The source remains authoritative; only generated
-thumbnails and metadata are stored by the Vault. Opt-in and OFF by default
-(`SystemConfig.external_libraries_enabled`). Owned by
+A user-managed mounted folder or S3, WebDAV, SFTP or Google Drive namespace
+that PrintStash indexes in place. The source remains authoritative; only
+generated thumbnails and metadata are stored by the Vault. Every source is
+read-only unless **Write-back** is on: PrintStash writes nothing into it, so a
+mounted folder works on a `:ro` mount, and new files of its Models go to the
+Vault. A read-only mounted source is bound by its path only (it must exist and
+be readable); the root marker exists only for write-back. Opt-in and OFF by
+default (`SystemConfig.external_libraries_enabled`). Owned by
 `modules/sources/external_library`. The UI calls these **Library sources**.
 
 **Remote I/O**:
@@ -297,8 +301,14 @@ observations into a database inventory, then process that completed inventory in
 bounded pages. A cursor identifies the inventory and the last committed entry.
 Interrupted incomplete directories restart; completed directories and processing
 pages survive a restart. Indexed observations replace whole-epoch JSON key sets.
-Absence is interpreted only after all inventory pages finish. Empty or unexpectedly
-large removal sets fail closed. A completed scan releases its inventory; abandoned
+Absence is interpreted only after all inventory pages finish. Mounted and remote
+epochs share one absence guard (`modules/sources/absence_guard`): a removal set
+that is the whole index, or larger than `min(25, max(5, indexed ÷ 100))`, fails
+closed, removes nothing and is recorded as `pending_removal_count` with a
+sample. An administrator approves that exact count; the next full epoch applies
+at most that many removals and consumes the approval. Before absence, an absent
+indexed file whose size and SHA-256 match a newly seen path is a move: the
+Artifact follows its new `source_key` instead of being removed. A completed scan releases its inventory; abandoned
 inventories expire after 30 days. Unchanged usable markers retain the weekly hash
 sweep; sources without usable markers are hashed every scan.
 
@@ -314,9 +324,13 @@ the next scan. Restore or explicit Rediscover clears it.
 
 **Write-back**:
 Create-only web uploads or revisions routed into a mounted library folder
-instead of Vault storage (`ingestion.resolve_write_target`). It is disabled for
-S3, WebDAV, and SFTP library sources. Mounted write-back only adds files and
-never overwrites existing bytes.
+instead of Vault storage (`ingestion.resolve_write_target`). Off by default and
+switched on per mounted source (`ExternalLibrary.writeback_enabled`); switching it
+on enrolls the root marker, which every write-back operation and scan then
+verifies. Remote sources never write back. With it off, a Model's new files go to
+the Vault, and an upload that explicitly targets the source is refused
+(`library_source_read_only`). Write-back only adds files and never overwrites
+existing bytes.
 
 ### Background work
 

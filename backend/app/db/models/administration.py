@@ -426,7 +426,8 @@ class AuditLog(SQLModel, table=True):
 
     id: Optional[int] = Field(default=None, primary_key=True)
     actor_id: Optional[int] = Field(default=None, foreign_key="users.id", index=True)
-    action: str = Field(max_length=32, index=True)
+    # "vault.migration.recovery_required" is 33 characters.
+    action: str = Field(max_length=64, index=True)
     resource_type: str = Field(max_length=64, index=True)
     resource_id: Optional[int] = Field(default=None, index=True)
     diff_json: str = Field(default="{}")

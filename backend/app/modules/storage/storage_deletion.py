@@ -53,7 +53,7 @@ def cleanup_status(result: DeleteIntentResult) -> str:
     return "completed"
 
 
-def _intent_receipt(row: StorageDeleteIntent) -> CreationReceipt:
+def intent_receipt(row: StorageDeleteIntent) -> CreationReceipt:
     return CreationReceipt(
         key=row.key,
         size=row.size_bytes,
@@ -181,7 +181,7 @@ def enqueue_prevalidated_receipt(
             )
         ).all()
         for intent in existing:
-            if same_creation(_intent_receipt(intent), receipt):
+            if same_creation(intent_receipt(intent), receipt):
                 return intent
             if intent.token == receipt.token:
                 raise UnsafeStorageDeleteError("storage_receipt_token_collision")
@@ -535,7 +535,7 @@ def process_storage_delete_intents(
                 intent.updated_at = utcnow()
                 session.add(intent)
                 session.commit()
-                receipt = _intent_receipt(intent)
+                receipt = intent_receipt(intent)
                 if backup_owner:
                     from app.modules.backups.backup.receipt_cleanup import (
                         reclaim_receipt,

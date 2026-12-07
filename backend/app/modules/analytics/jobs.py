@@ -101,6 +101,7 @@ def _project(ctx: JobContext) -> None:
         session.commit()
     if changed:
         events.analytics_changed()
+        ctx.nudge(JobKind.ANALYTICS_INSIGHTS)
     ctx.update(result={"projected_print_jobs": count})
 
 

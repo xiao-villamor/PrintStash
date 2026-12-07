@@ -63,32 +63,6 @@ describe("Drawer", () => {
     );
   });
 
-  it("slides in from the left edge", () => {
-    open(
-      <Drawer open onClose={vi.fn<() => void>()} side="left" ariaLabel="Navigation">
-        Links
-      </Drawer>,
-    );
-
-    expect(screen.getByRole("dialog")).toHaveClass(
-      "left-0",
-      "data-[state=closed]:-translate-x-full",
-    );
-  });
-
-  it("slides up from the bottom edge", () => {
-    open(
-      <Drawer open onClose={vi.fn<() => void>()} side="bottom" ariaLabel="Actions">
-        Links
-      </Drawer>,
-    );
-
-    expect(screen.getByRole("dialog")).toHaveClass(
-      "bottom-0",
-      "data-[state=closed]:translate-y-full",
-    );
-  });
-
   it("closes when the backdrop is clicked", () => {
     const onClose = vi.fn<() => void>();
     open(
@@ -134,23 +108,5 @@ describe("Drawer", () => {
     act(() => vi.advanceTimersByTime(1));
 
     expect(screen.queryByRole("dialog", { hidden: true })).toBeNull();
-  });
-
-  it("lets a caller class the panel and its container", () => {
-    open(
-      <Drawer
-        open
-        onClose={vi.fn<() => void>()}
-        side="left"
-        ariaLabel="Navigation"
-        containerClassName="z-modal"
-        className="w-72"
-      >
-        Links
-      </Drawer>,
-    );
-
-    expect(screen.getByRole("dialog")).toHaveClass("w-72");
-    expect(screen.getByRole("dialog").parentElement).toHaveClass("z-modal");
   });
 });

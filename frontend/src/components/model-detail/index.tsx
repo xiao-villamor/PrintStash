@@ -1,5 +1,6 @@
 "use client";
 
+import { PrintInsights } from "@/components/print-insights";
 import { useQueryClient } from "@tanstack/react-query";
 import { refreshLibraryMetadata } from "@/features/library/metadata";
 import { useTaxonomyCommands } from "@/features/library/taxonomy";
@@ -991,6 +992,7 @@ function ModelDetailPresentation({
               gcodeFiles.find((file) => file.is_recommended)?.gcode_revision_number ?? undefined
             }
             modelId={model.id}
+            librarySource={model.library_source}
             onClose={() => setAddRevisionOpen(false)}
             onUploaded={async (updated) => {
               if (!(await setModel(updated))) return;
@@ -1956,6 +1958,7 @@ function ModelDetailPresentation({
                   <DocumentBrowser key={model.id} modelId={model.id} canCreate={canEditModel} />
                 )}
 
+                {activeTab === "history" && <PrintInsights modelId={model.id} />}
                 {activeTab === "history" && canViewPrinters && printJobQuery.isError && (
                   <Button variant="outline" onClick={() => void printJobQuery.refetch()}>
                     {uiText("Retry")}

@@ -647,7 +647,7 @@ class TestLocalRootSafetyBranches:
             "app.modules.storage.storage_backend.local.os.link", no_hardlinks
         )
         monkeypatch.setattr(
-            "app.modules.storage.storage_backend.local._fsync_directory",
+            "app.modules.storage.storage_backend.local.fsync_directory",
             lambda _path: None,
         )
         receipt = backend.create_bytes(b"backup", str(key))
@@ -737,7 +737,7 @@ class TestLocalRootSafetyBranches:
             ),
         )
         monkeypatch.setattr(
-            "app.modules.storage.storage_backend.local._fsync_directory",
+            "app.modules.storage.storage_backend.local.fsync_directory",
             lambda _path: (_ for _ in ()).throw(OSError("fsync failed")),
         )
         receipt = backend.create_bytes(b"backup", str(key))

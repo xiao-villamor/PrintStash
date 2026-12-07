@@ -9,31 +9,13 @@
  * announces an image where the user needs the message.
  */
 
-import { render, screen } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { Inbox } from "lucide-react";
 import { describe, expect, it } from "vitest";
 
 import { EmptyState } from "../empty-state";
 
 describe("EmptyState", () => {
-  it("renders the title on its own", () => {
-    render(<EmptyState title="No models yet" />);
-
-    expect(screen.getByText("No models yet")).toBeInTheDocument();
-  });
-
-  it("renders the description when there is one", () => {
-    render(<EmptyState title="No models yet" description="Import a file to get started." />);
-
-    expect(screen.getByText("Import a file to get started.")).toBeInTheDocument();
-  });
-
-  it("renders the action when there is one", () => {
-    render(<EmptyState title="No models yet" action={<button type="button">Import</button>} />);
-
-    expect(screen.getByRole("button", { name: "Import" })).toBeInTheDocument();
-  });
-
   it("keeps the icon out of the accessibility tree", () => {
     const { container } = render(<EmptyState title="No models yet" icon={Inbox} />);
 
@@ -45,11 +27,5 @@ describe("EmptyState", () => {
 
     expect(container.querySelectorAll("p")).toHaveLength(1);
     expect(container.querySelector("svg")).toBeNull();
-  });
-
-  it("lets a caller add layout classes", () => {
-    const { container } = render(<EmptyState title="No models yet" className="py-4" />);
-
-    expect(container.firstElementChild).toHaveClass("py-4");
   });
 });

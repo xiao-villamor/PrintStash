@@ -50,7 +50,7 @@ jobs:
           - suite: integration-migrations-c
             paths: tests/integration/db/migrations/test_[n-z]*.py
           - suite: integration-platform
-            paths: tests/integration/bootstrap tests/integration/core tests/integration/db/test_*.py tests/integration/db/models tests/integration/db/derived_objects tests/integration/main tests/integration/postgres tests/integration/runtime tests/integration/scripts
+            paths: tests/integration/bootstrap tests/integration/core tests/integration/db/test_*.py tests/integration/db/models tests/integration/db/derived_objects tests/integration/main tests/integration/postgres tests/integration/runtime tests/integration/scripts tests/integration/worker
           # Run the largest domain group on independent runners, keeping whole
           # domain directories together. Repository tests prove exact coverage.
           - suite: integration-ingestion

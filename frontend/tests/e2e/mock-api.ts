@@ -838,9 +838,12 @@ const externalLibrary = {
   watch_mode: "auto",
   fs_kind: "network",
   watch_active: false,
+  writeback_enabled: true,
   binding_state: "bound",
   binding_reason: null,
   root_enrollable: false,
+  pending_removal_count: null,
+  approved_removal_count: null,
   collection_mode: "mirror",
   target_collection_id: null,
   last_scanned_at: now,
@@ -1840,6 +1843,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   }
   if (url.pathname === "/api/v1/printer-profiles") {
     sendJson(res, printerProfiles);
+    return;
+  }
+  // Printer and Model pages ask for print insights; the mock vault has none.
+  if (
+    url.pathname === "/api/v1/analytics/insights" ||
+    url.pathname === "/api/v1/analytics/insights/duration"
+  ) {
+    sendJson(res, []);
     return;
   }
   if (url.pathname === "/api/v1/printers") {

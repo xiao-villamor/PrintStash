@@ -61,4 +61,73 @@ describe("mergeTelemetryDelta", () => {
     const next = { ...series([0, 15], [10, 30], 0, 17), step: "15s" } satisfies TelemetrySeries;
     expect(mergeTelemetryDelta(previous, next)).toBe(next);
   });
+
+  it("merges temperature bands bucket by bucket", () => {
+    const gauge = (avg: number[]) => ({
+      kind: "gauge" as const,
+      unit: "celsius" as const,
+      avg,
+      min: avg.map((value) => value - 1),
+      max: avg.map((value) => value + 1),
+      n: avg.map(() => 2),
+    });
+    const previous = {
+      ...series([0, 5, 10], [0, 10, 20], 0, 13),
+      series: { nozzle: gauge([200, 205, 210]), bed: gauge([60, 60, 60]) },
+    };
+    const next = {
+      ...series([10, 15], [25, 30], 5, 17),
+      series: { nozzle: gauge([212, 214]), chamber: gauge([30, 31]) },
+    };
+
+    const merged = mergeTelemetryDelta(previous, next).series;
+
+    expect(merged.nozzle).toEqual({
+      kind: "gauge",
+      unit: "celsius",
+      avg: [205, 212, 214],
+      min: [204, 211, 213],
+      max: [206, 213, 215],
+      n: [2, 2, 2],
+    });
+    expect(merged.bed).toBeUndefined();
+    expect(merged.chamber).toEqual(next.series.chamber);
+  });
+
+  it("clips earlier intervals to the retained window", () => {
+    const previous = {
+      ...series([0, 5, 10], [0, 10, 20], 0, 13),
+      gaps: [
+        { from: at(0), to: at(4), reason: "offline" as const },
+        { from: at(3), to: at(12), reason: "no_data" as const },
+      ],
+      state: [
+        { printer_id: 1, starts_at: at(0), ends_at: at(4), state: "idle" as const },
+        { printer_id: 1, starts_at: at(4), ends_at: at(13), state: "printing" as const },
+      ],
+    };
+    const next = {
+      ...series([10, 15], [25, 30], 5, 17),
+      gaps: [{ from: at(15), to: at(16), reason: "offline" as const }],
+      state: [{ printer_id: 1, starts_at: at(10), ends_at: at(17), state: "printing" as const }],
+    };
+
+    const merged = mergeTelemetryDelta(previous, next);
+
+    expect(merged.gaps).toEqual([
+      { from: at(5), to: at(10), reason: "no_data" },
+      { from: at(15), to: at(16), reason: "offline" },
+    ]);
+    expect(merged.state).toEqual([
+      { printer_id: 1, starts_at: at(5), ends_at: at(10), state: "printing" },
+      { printer_id: 1, starts_at: at(10), ends_at: at(17), state: "printing" },
+    ]);
+  });
+
+  it("keeps the previous history when the delta has no new bucket", () => {
+    const previous = series([0, 5, 10], [0, 10, 20], 0, 13);
+    const next = series([], [], 5, 14);
+
+    expect(mergeTelemetryDelta(previous, next).t).toEqual([at(5), at(10)]);
+  });
 });

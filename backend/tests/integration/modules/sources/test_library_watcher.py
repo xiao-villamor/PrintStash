@@ -249,6 +249,46 @@ class TestComputeDesired:
         db_session.refresh(lib)
         assert lib.fs_kind is not None  # detect_fs_kind's result got persisted
 
+    def test_compute_desired_watches_a_read_only_source_without_a_marker(
+        self, db_session: Session, tmp_path: Path
+    ) -> None:
+        _enable_external_libraries(db_session)
+        lib = build_external_library(
+            db_session, tmp_path, watch_mode=ExternalLibraryWatchMode.EVENTS
+        )
+
+        desired = lw.LibraryWatcher()._compute_desired()  # noqa: SLF001
+
+        assert lib.id in desired
+
+    def test_compute_desired_skips_a_missing_read_only_root(
+        self, db_session: Session, tmp_path: Path
+    ) -> None:
+        _enable_external_libraries(db_session)
+        build_external_library(
+            db_session,
+            tmp_path / "unmounted",
+            watch_mode=ExternalLibraryWatchMode.EVENTS,
+        )
+
+        assert lw.LibraryWatcher()._compute_desired() == {}  # noqa: SLF001
+
+    def test_compute_desired_skips_writeback_without_its_marker(
+        self, db_session: Session, tmp_path: Path
+    ) -> None:
+        from app.modules.storage import root_markers
+
+        _enable_external_libraries(db_session)
+        build_external_library(
+            db_session,
+            tmp_path,
+            watch_mode=ExternalLibraryWatchMode.EVENTS,
+            writeback_enabled=True,
+        )
+        (tmp_path / root_markers.ROOT_MARKER_FILENAME).unlink()
+
+        assert lw.LibraryWatcher()._compute_desired() == {}  # noqa: SLF001
+
     def test_compute_desired_excludes_watch_mode_off(
         self, db_session: Session, tmp_path: Path
     ) -> None:

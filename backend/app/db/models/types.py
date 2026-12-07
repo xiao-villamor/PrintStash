@@ -216,6 +216,7 @@ class JobKind(StrEnum):
     ANALYTICS_PROJECT = "analytics.project"
     ANALYTICS_TELEMETRY = "analytics.telemetry"
     ANALYTICS_TELEMETRY_SUMMARY = "analytics.telemetry_summary"
+    ANALYTICS_INSIGHTS = "analytics.insights"
     BACKUPS_AUTOMATIC = "backups.automatic"
     BACKUPS_CREATE = "backups.create"
     BACKUPS_RETRY_DESTINATION = "backups.retry_destination"
@@ -399,6 +400,7 @@ class NotificationEventType(str, Enum):
     STORAGE_AUDIT_CANCELLED = "storage_audit_cancelled"
     STORAGE_AUDIT_OVERDUE = "storage_audit_overdue"
     STORAGE_REPAIR_FAILED = "storage_repair_failed"
+    ANALYTICS_INSIGHT = "analytics_insight"
     VAULT_MIGRATION = "vault_migration"
 
 

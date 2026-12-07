@@ -16,6 +16,9 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - The analytics catalog measures printer utilization from recorded states and maintenance windows, with separate totals for known offline time and gaps in coverage.
 - An optional DuckDB command exports monthly print outcomes, filament usage, and recorded cost by printer.
 - Administrators can choose the supersampling of generated Model images (1×, 1.5× or 2×) in Settings → Previews to trade edge smoothness for render time.
+- Statistics surfaces print insights with sample counts, confidence intervals, daily charts for the exact print cohort and personal feedback. Administrators can confirm duration corrections and maintenance windows, subscribe to insights and see matching failure history before queueing.
+- Mounted Library sources are read-only by default. Adding and scanning a folder writes nothing into it, so it works on a `:ro` mount, and new revisions of its Models are saved to the vault; the revision dialog says so. Write-back into the folder is now a per-source switch in Settings. Sources enrolled by an earlier release keep write-back on.
+- A scan that finds many indexed files missing, on a mounted or remote source, now stops and lists them in Settings. Approve that exact number to remove them; files moved to another folder of the source keep their Model and history.
 
 ### Fixed
 
@@ -23,15 +26,28 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 - Fix browser-extension uploads returning a server error on filesystems that use unsigned 64-bit inode numbers.
 - Keep MakerWorld packages selectable when a print profile name contains a greater-than sign.
+- Fix the thermal deviation calendar series in the analytics API, which returned a server error.
+- **Scan large NAS libraries on PostgreSQL.** Folder names up to 255 characters, deep folder trees, long file paths and long slicer header values no longer fail with `value too long for type character varying`. A file that does fail no longer stops the rest of the scan. Very long folder names get a shortened, unique collection slug.
+- Workers started together with a fresh API wait for first-run setup instead of running Jobs with the settings they found before it, which made library scans fail with `root_marker_mismatch` until the workers restarted.
+- Workers deriving G-code at the same time no longer fail when they detect the same printer or filament profile.
+- Vault migrations on PostgreSQL can record entering recovery; the audit entry no longer exceeds its column.
+
+### Removed
+
+- Remove the `VAULT_PORTABLE_MANIFEST_MAX_MB` and `VAULT_MEDIA_WORKER_TIMEOUT_SECONDS` settings. No release ever read them, so setting them had no effect; existing values are ignored as before.
 
 ### Performance
 
+- Speed up long printer telemetry ranges and fleet state history by reusing derived state intervals and complete measurement rollups.
+- Statistics time series for users with shared collections answer in about a quarter of a second at 100,000 prints and 25,000 collections, instead of more than a minute.
+- Daily, weekly and monthly Statistics series in a local time zone are about twice as fast, because only bucket boundaries are converted to local time.
 - Reduce the work needed to generate CPU thumbnails by reusing WebP setup across workers and finding duplicate triangles faster.
 - Let large binary STL covers rendered by streaming share the worker memory budget with other thumbnails.
 - Reduce temporary geometry copies when computing normals for CPU thumbnails.
 - Read ASCII STL sources with the native reader when the image includes it, with the same facets, limits and errors as the Python reader, which remains the fallback.
 - Render CPU covers with native kernels for the floor grid, hit ordering, normals and studio shading when the image includes them. Covers stay byte-identical, and the renderer falls back to NumPy when the module is missing or incompatible.
 - Reduce database work when listing Documents and profile usage, exporting assemblies and provenance, and preparing search index batches. Printer inventory sync now matches files in batches and commits a complete refresh together.
+- Scan libraries where many files share a name, such as `Base.stl` in every folder, without slowing down as the library grows. On a 16,000-file test library the previous code indexed 5,020 files in 20 minutes; the whole library now scans in 4 to 8 minutes. Scans also resolve each folder's collection once and write each new file in one commit, which makes a 16,000-file scan on PostgreSQL 20% faster (527 s to 423 s) with 23% fewer database statements.
 
 ## 0.16.0
 

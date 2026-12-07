@@ -25,6 +25,7 @@ from app.db.models import (
     User,
 )
 from app.db.session import get_session
+from app.modules.analytics.queue_advice import QueueAdvice, read_queue_advice
 from app.modules.identity import printer_rbac, rbac
 from app.modules.printing import fleet, materials, print_options
 from app.modules.printing.jobs import wake_dispatch
@@ -121,6 +122,38 @@ def get_print_options(
         raise HTTPException(status_code=404, detail="printer_not_found")
     return print_options.print_options(
         session, model_id, printer, cost_basis=cost_basis, limit=limit
+    )
+
+
+@router.get(
+    "/queue-advice",
+    summary="Read history and confirmed duration advice for a queue choice",
+)
+def queue_advice(
+    file_id: Annotated[int, Query(gt=0)],
+    printer_id: Annotated[int, Query(gt=0)],
+    plate_index: Annotated[int | None, Query(ge=0)] = None,
+    spool_filament_id: Annotated[int | None, Query(gt=0)] = None,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> QueueAdvice:
+    printer_rbac.require_printer_role(
+        session, current_user, printer_id, PrinterRole.PRINT
+    )
+    artifact = session.get(File, file_id)
+    model = session.get(Model, artifact.model_id) if artifact is not None else None
+    if (
+        artifact is None
+        or artifact.deleted_at is not None
+        or model is None
+        or model.deleted_at is not None
+    ):
+        raise HTTPException(status_code=404, detail="file_not_found")
+    rbac.require_model_collection_role(
+        session, current_user, model.collection_id, CollectionRole.EDIT
+    )
+    return read_queue_advice(
+        session, artifact, printer_id, plate_index, spool_filament_id
     )
 
 

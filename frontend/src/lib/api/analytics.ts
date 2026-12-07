@@ -143,7 +143,15 @@ export function getTelemetrySeries(
   );
 }
 
-export type BusinessMetric = "print_outcomes" | "success_rate" | "print_cost" | "print_filament_kg";
+export type BusinessMetric =
+  | "print_outcomes"
+  | "success_rate"
+  | "print_cost"
+  | "print_filament_kg"
+  | "duration_accuracy"
+  | "thermal_deviation"
+  | "filament_accuracy"
+  | "failed_waste";
 export interface BusinessSeriesFilter {
   step: "day" | "week" | "month";
   timezone: string;
@@ -151,11 +159,14 @@ export interface BusinessSeriesFilter {
   from?: string;
   to?: string;
   printer?: string;
+  model?: string;
   collection?: string;
   material?: string;
+  spoolFilamentId?: number;
+  slicer?: string;
 }
 export interface BusinessMetricRow {
-  keys: { bucket: string };
+  keys: { bucket: string; sensor?: "nozzle" | "bed"; material_type?: string };
   n: number;
   values: Record<
     string,
@@ -178,12 +189,35 @@ export function getBusinessSeries(
   if (filters.from) params.set("from", filters.from);
   if (filters.to) params.set("to", filters.to);
   if (filters.printer) params.set("printer_id", filters.printer);
+  if (filters.model) params.set("model_id", filters.model);
   if (filters.collection) params.set("collection_id", filters.collection);
   if (filters.material) params.set("material_type", filters.material);
+  if (filters.spoolFilamentId !== undefined)
+    params.set("spool_filament_id", String(filters.spoolFilamentId));
+  if (filters.slicer) params.set("slicer_name", filters.slicer);
   return getJson<BusinessSeries | TelemetryUnavailable>(
     `/api/v1/analytics/metrics/${metric}/series?${params}`,
     { signal },
   );
+}
+
+export type InsightSeriesMetric = BusinessMetric | "printer_utilization" | "spool_consumption";
+
+export function getInsightSeries(
+  metric: InsightSeriesMetric,
+  id: number,
+  observedThrough: string,
+  signal: AbortSignal,
+) {
+  const params = new URLSearchParams({
+    insight_id: String(id),
+    observed_through: observedThrough,
+  });
+  return getJson<{
+    from: string;
+    to: string;
+    rows: (BusinessMetricRow & { values: { observation: BusinessMetricRow["values"][string] } })[];
+  }>(`/api/v1/analytics/metrics/${metric}/series?${params}`, { signal });
 }
 
 export type FleetPeriod = "24h" | "7d";

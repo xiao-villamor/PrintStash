@@ -89,11 +89,6 @@ class ProviderIdentity:
     canonical_slug: str | None = None
     canonical_url: str | None = None
 
-    @property
-    def opaque_id(self) -> str | None:
-        """Compatibility name for callers that emphasize API opacity."""
-        return self.provider_id
-
 
 @dataclass(frozen=True)
 class ProviderModelMetadata:

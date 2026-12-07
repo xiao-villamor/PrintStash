@@ -115,21 +115,6 @@ const REVISION_STATUS_LABELS = {
   archived: "Archived",
 } satisfies Record<FileRevisionStatus, string>;
 
-export function revisionStatusClass(status: FileRevisionStatus | null): string {
-  switch (status) {
-    case "known_good":
-      return "bg-success/15 text-success border-success/30";
-    case "needs_test":
-      return "bg-warning/15 text-warning border-warning/30";
-    case "failed":
-      return "border-destructive/30 bg-destructive/10 text-destructive";
-    case "archived":
-      return "border-border bg-muted text-muted-foreground";
-    default:
-      return "border-border bg-muted text-muted-foreground";
-  }
-}
-
 export function slicerDisplayName(meta: MetadataRead | null | undefined) {
   const name = meta?.slicer_name?.trim();
   const version = meta?.slicer_version?.trim();
@@ -139,10 +124,6 @@ export function slicerDisplayName(meta: MetadataRead | null | undefined) {
 
 export function revisionStatusLabel(status: FileRevisionStatus | null): string {
   return knownUiText(status ? REVISION_STATUS_LABELS[status] : "Unmarked");
-}
-
-export function headerStatusLabel(status: FileRevisionStatus | null): string {
-  return status === "known_good" ? uiText("Printed OK") : revisionStatusLabel(status);
 }
 
 export type PrintJobTone = "success" | "error" | "progress";
@@ -197,17 +178,6 @@ export const PRINT_JOB_PRESENTATION = {
     tone: "error",
   },
 } satisfies Record<PrintJobState, { label: string; tone: PrintJobTone }>;
-
-export function printJobToneClass(tone: PrintJobTone): string {
-  switch (tone) {
-    case "success":
-      return "bg-success/15 text-success border-success/30";
-    case "error":
-      return "border-destructive/30 bg-destructive/10 text-destructive";
-    default:
-      return "bg-warning/15 text-warning border-warning/30";
-  }
-}
 
 export type PrintSettingRow = {
   label: string;

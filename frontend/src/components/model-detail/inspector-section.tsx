@@ -2,8 +2,6 @@ import { useId, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import type { FileRead } from "@/types";
-import { revisionStatusLabel } from "./presentation";
 
 /**
  * A small label above a soft card, with at most one action on the label line.
@@ -101,34 +99,6 @@ export function CardLinkRow({ children }: { children: ReactNode }) {
     <span className="flex min-h-10 items-center justify-between gap-3 px-4 py-2 text-sm">
       <span className="min-w-0">{children}</span>
       <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-    </span>
-  );
-}
-
-const STATUS_PILL = {
-  known_good: "bg-success/10 text-success",
-  needs_test: "bg-warning/10 text-warning",
-  failed: "bg-destructive/10 text-destructive",
-  archived: "bg-muted text-muted-foreground",
-} satisfies Record<NonNullable<FileRead["revision_status"]>, string>;
-
-/** A revision's manual status as a soft colored pill. */
-export function StatusPill({ status }: { status: FileRead["revision_status"] }) {
-  return (
-    <span
-      className={`inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium ${status ? STATUS_PILL[status] : "bg-muted text-muted-foreground"}`}
-    >
-      <span aria-hidden className="size-1.5 rounded-full bg-current" />
-      {revisionStatusLabel(status)}
-    </span>
-  );
-}
-
-/** A neutral pill for secondary facts such as "Recommended". */
-export function NeutralPill({ children }: { children: ReactNode }) {
-  return (
-    <span className="inline-flex h-6 items-center rounded-full bg-muted px-2.5 text-xs font-medium text-muted-foreground">
-      {children}
     </span>
   );
 }

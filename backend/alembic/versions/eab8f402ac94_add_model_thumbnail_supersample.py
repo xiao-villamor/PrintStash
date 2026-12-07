@@ -5,7 +5,7 @@ The CHECK rebuilds system_config on SQLite, which drops its triggers, so every
 contract on that table is reinstalled after the batch.
 
 Revision ID: eab8f402ac94
-Revises: 02fcf2096239
+Revises: 1ac19b35c10a
 Create Date: 2026-12-05 05:54:23.337753
 
 """
@@ -25,7 +25,7 @@ from app.db import (
 
 # revision identifiers, used by Alembic.
 revision: str = "eab8f402ac94"
-down_revision: Union[str, Sequence[str], None] = "02fcf2096239"
+down_revision: Union[str, Sequence[str], None] = "1ac19b35c10a"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

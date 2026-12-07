@@ -40,6 +40,7 @@ from printstash_core.files import (
     PublicationStrategy,
     UnsafeStorageComponent,
     UploadTooLarge,
+    bounded_slug,
     ensure_unique_slug,
     publish_staged_file,
     sha256_file,
@@ -160,6 +161,47 @@ class TestEnsureUniqueSlug:
         # Not just "is the base taken": a slug is a URL, and stopping at the
         # first collision would keep producing one that is already in use.
         assert ensure_unique_slug("gear", existing.__contains__) == "gear-4"
+
+    def test_a_suffixed_slug_stays_within_its_limit(self) -> None:
+        base = "a" * 20
+        existing = {bounded_slug(base, 20)}
+
+        slug = ensure_unique_slug(base, existing.__contains__, max_length=20)
+
+        assert (len(slug), slug.endswith("-2")) == (20, True)
+
+    def test_an_unbounded_base_keeps_its_full_length(self) -> None:
+        assert ensure_unique_slug("a" * 300, lambda _slug: False) == "a" * 300
+
+
+class TestBoundedSlug:
+    """Collection and Model slugs are VARCHAR columns (#633).
+
+    PostgreSQL rejects a slug longer than its column, so a folder named past
+    the limit has to get a slug that fits. The cut is deterministic, and the
+    digest keeps two long names with the same opening words apart.
+    """
+
+    def test_keeps_a_slug_that_fits(self) -> None:
+        assert bounded_slug("dragon-hunters", 128) == "dragon-hunters"
+
+    def test_cuts_a_long_slug_to_the_limit(self) -> None:
+        assert len(bounded_slug("x" * 300, 128)) == 128
+
+    def test_cuts_the_same_slug_the_same_way(self) -> None:
+        assert bounded_slug("y" * 300, 128) == bounded_slug("y" * 300, 128)
+
+    def test_keeps_two_long_slugs_with_a_shared_prefix_distinct(self) -> None:
+        shared = "loot-studios-" * 20
+
+        assert bounded_slug(shared + "a", 128) != bounded_slug(shared + "b", 128)
+
+    def test_never_ends_the_kept_prefix_in_a_separator(self) -> None:
+        assert "--" not in bounded_slug("ab-" * 100, 64)
+
+    def test_rejects_a_limit_with_no_room_for_the_digest(self) -> None:
+        with pytest.raises(ValueError, match="slug_limit_below_digest"):
+            bounded_slug("anything", 9)
 
 
 class TestStreamToPath:

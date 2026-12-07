@@ -115,7 +115,7 @@ export function LibraryItems<T>({
   layout,
   compact = false,
   estimateSize = layout === "list" ? 65 : 320,
-  virtualize = import.meta.env.VITE_LIBRARY_VIRTUALIZATION !== "off",
+  virtualize = true,
   className,
   freezeInspectorTracks = false,
   keepCollectionCardWidth = false,

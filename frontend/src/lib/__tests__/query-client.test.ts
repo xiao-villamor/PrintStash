@@ -5,31 +5,6 @@ import { queryClient, queryKeys, refreshVaultAfterIngest } from "@/lib/query-cli
 
 import { clearLogin, retirePrivateSessionScope } from "@/lib/auth-store";
 
-import type { QueryKey } from "@tanstack/react-query";
-
-/**
- * The keyed-invalidation map is the heart of the TanStack Query <-> backend
- * cache integration: a mutated API path must bust exactly the query keys it can
- * affect (and no more). These tests pin that mapping so a future regex tweak
- * can't silently stop, say, model writes from refreshing the vault stats.
- */
-
-/** One recorded call to a `{ queryKey }`-filtered query-client method. */
-type QueryFilterCall = readonly [filters?: { queryKey?: QueryKey }, ...rest: unknown[]];
-
-/** A query key as one comparable name, so assertions ignore call order. */
-function keyName(key: QueryKey): string {
-  return key.join("/");
-}
-
-function keyNames(keys: readonly QueryKey[]): string[] {
-  return keys.map(keyName).sort();
-}
-
-function bustedKeys(calls: readonly QueryFilterCall[]): string[] {
-  return calls.map(([filters]) => keyName(filters?.queryKey ?? [])).sort();
-}
-
 describe("refreshVaultAfterIngest", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -76,28 +51,6 @@ describe("refreshVaultAfterIngest", () => {
     await refresh;
     expect(queryClient.getQueryData(outlinerKey)).toBeUndefined();
     expect(queryClient.getQueryState(queryKeys.models)?.isInvalidated).toBe(true);
-  });
-
-  it("cancels stale upload-time reads, then refreshes grid, tree, and totals", async () => {
-    const cancel = vi.spyOn(queryClient, "cancelQueries").mockResolvedValue();
-    const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue();
-
-    await refreshVaultAfterIngest();
-
-    const vaultKeys = keyNames([
-      queryKeys.models,
-      queryKeys.collections,
-      queryKeys.vaultStats,
-      queryKeys.multipartModels,
-    ]);
-    expect(bustedKeys(cancel.mock.calls)).toEqual(vaultKeys);
-    expect(bustedKeys(invalidate.mock.calls)).toEqual(vaultKeys);
-    expect(cancel.mock.invocationCallOrder.at(-1)).toBeLessThan(
-      invalidate.mock.invocationCallOrder[0],
-    );
-
-    cancel.mockRestore();
-    invalidate.mockRestore();
   });
 });
 

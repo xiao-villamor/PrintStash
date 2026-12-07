@@ -10,6 +10,7 @@ from app.modules.analytics.duckdb_state_intervals import (
     StateIntervalRange,
     read_printer_state_intervals,
 )
+from app.modules.analytics.duckdb_state_rollups import STATE_ROLLUP_TABLE
 from app.modules.analytics.telemetry import (
     TelemetryPrinterState as State,
 )
@@ -105,6 +106,124 @@ class TestReadPrinterStateIntervals:
             PrinterStateInterval(10, _at(0), _at(5), State.PRINTING),
             PrinterStateInterval(10, _at(5), _at(12), None),
         ]
+
+    def test_refreshes_the_next_hour_after_a_late_sample(self, tmp_path):
+        path = tmp_path / "ledger.duckdb"
+        append_duckdb(
+            path,
+            [
+                TelemetrySample(
+                    10, _at(3596), State.IDLE, None, None, None, None, None, None, None
+                )
+            ],
+            None,
+        )
+        append_duckdb(
+            path,
+            [
+                TelemetrySample(
+                    10,
+                    _at(3598),
+                    State.PAUSED,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            ],
+            None,
+        )
+        with connect(path) as engine:
+            result = read_printer_state_intervals(
+                engine, 10, StateIntervalRange(_at(3597), _at(3605))
+            )
+        assert result == [
+            PrinterStateInterval(10, _at(3597), _at(3598), State.IDLE),
+            PrinterStateInterval(10, _at(3598), _at(3603), State.PAUSED),
+            PrinterStateInterval(10, _at(3603), _at(3605), None),
+        ]
+
+    def test_pruning_removes_state_carried_into_the_next_hour(self, tmp_path):
+        path = tmp_path / "ledger.duckdb"
+        append_duckdb(
+            path,
+            [
+                TelemetrySample(
+                    10, _at(3598), State.IDLE, None, None, None, None, None, None, None
+                )
+            ],
+            None,
+        )
+        append_duckdb(path, [], 1, at=_at(86400 + 3599))
+        with connect(path) as engine:
+            result = read_printer_state_intervals(
+                engine, 10, StateIntervalRange(_at(3599), _at(3605))
+            )
+        assert result == [PrinterStateInterval(10, _at(3599), _at(3605), None)]
+
+    def test_keeps_a_gap_between_observations_of_the_same_state(self, tmp_path):
+        path = tmp_path / "ledger.duckdb"
+        append_duckdb(
+            path,
+            [
+                TelemetrySample(
+                    10, _at(i), State.PRINTING, None, None, None, None, None, None, None
+                )
+                for i in (0, 10)
+            ],
+            None,
+        )
+
+        with connect(path) as engine:
+            result = read_printer_state_intervals(
+                engine, 10, StateIntervalRange(_at(0), _at(15))
+            )
+        assert result == [
+            PrinterStateInterval(10, _at(0), _at(5), State.PRINTING),
+            PrinterStateInterval(10, _at(5), _at(10), None),
+            PrinterStateInterval(10, _at(10), _at(15), State.PRINTING),
+        ]
+
+    def test_backfills_state_carried_into_an_empty_month(self, tmp_path):
+        path = tmp_path / "ledger.duckdb"
+        append_duckdb(
+            path,
+            [
+                TelemetrySample(
+                    10,
+                    _at(-2),
+                    State.PRINTING,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            ],
+            None,
+        )
+        period = StateIntervalRange(_at(0), _at(5))
+        with connect(path) as engine:
+            engine.execute(f"DROP TABLE {STATE_ROLLUP_TABLE}")
+            before_upgrade = read_printer_state_intervals(engine, 10, period)
+
+        append_duckdb(path, [], None)
+
+        with connect(path) as engine:
+            after_upgrade = read_printer_state_intervals(engine, 10, period)
+        assert (
+            before_upgrade
+            == after_upgrade
+            == [
+                PrinterStateInterval(10, _at(0), _at(3), State.PRINTING),
+                PrinterStateInterval(10, _at(3), _at(5), None),
+            ]
+        )
 
     def test_marks_pruned_history_as_unknown(self, tmp_path):
         path = tmp_path / "ledger.duckdb"

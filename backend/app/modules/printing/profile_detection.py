@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.core.time import utcnow
 from app.db.models import FilamentProfile, PrinterProfile
+from app.db.text_bounds import fits
 
 
 def _clean(value: object) -> str | None:
@@ -19,12 +22,52 @@ def _clean(value: object) -> str | None:
     return stripped or None
 
 
+def _detected(value: object, attribute: Any) -> str | None:
+    """A header value the profile column holds, else nothing to detect.
+
+    Detection is a convenience over a free-form slicer comment. A value longer
+    than the profile column is not a name a user would pick, so no profile is
+    made from it rather than one with a cut name.
+    """
+    cleaned = _clean(value)
+    if cleaned is None or not fits(attribute, cleaned):
+        return None
+    return cleaned
+
+
+_Profile = TypeVar("_Profile", FilamentProfile, PrinterProfile)
+
+
+def _create_or_adopt(
+    session: Session, profile: _Profile, find: Callable[[], _Profile | None]
+) -> tuple[_Profile, bool]:
+    """Insert a detected profile, or adopt the one another writer just made.
+
+    Workers derive G-code concurrently, and two that parse the same printer
+    both find no profile and both insert it: the name is unique, so on
+    PostgreSQL the second insert failed its whole derivative Job (#633). The
+    insert runs in a savepoint, so losing that race keeps the caller's
+    transaction and returns the winner's row. Returns ``(profile, created)``.
+    """
+    try:
+        with session.begin_nested():
+            session.add(profile)
+    except IntegrityError:
+        existing = find()
+        if existing is None:
+            raise
+        return existing, False
+    session.commit()
+    session.refresh(profile)
+    return profile, True
+
+
 def _to_float(value: object) -> float | None:
     if value is None:
         return None
     try:
         parsed = float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     return parsed if math.isfinite(parsed) and parsed >= 0 else None
 
@@ -69,10 +112,12 @@ def upsert_detected_filament_profile(
     session: Session,
     meta: dict[str, Any],
 ) -> FilamentProfile | None:
-    material_type = _clean(meta.get("material_type"))
-    material_brand = _clean(meta.get("material_brand"))
+    material_type = _detected(meta.get("material_type"), FilamentProfile.material_type)
+    material_brand = _detected(
+        meta.get("material_brand"), FilamentProfile.material_brand
+    )
     name = material_brand or material_type
-    if name is None:
+    if name is None or not fits(FilamentProfile.name, name):
         return None
 
     inferred_cost_per_kg = _infer_cost_per_kg(meta)
@@ -84,21 +129,28 @@ def upsert_detected_filament_profile(
     )
 
     if profile is None:
-        profile = FilamentProfile(
-            name=name,
-            material_type=material_type,
-            material_brand=material_brand,
-            cost_per_kg=inferred_cost_per_kg,
-            notes=(
-                "Cost/kg inferred from slicer total filament cost."
-                if inferred_cost_per_kg is not None
-                else None
+        profile, created = _create_or_adopt(
+            session,
+            FilamentProfile(
+                name=name,
+                material_type=material_type,
+                material_brand=material_brand,
+                cost_per_kg=inferred_cost_per_kg,
+                notes=(
+                    "Cost/kg inferred from slicer total filament cost."
+                    if inferred_cost_per_kg is not None
+                    else None
+                ),
+            ),
+            lambda: _find_filament_profile(
+                session,
+                name=name,
+                material_type=material_type,
+                material_brand=material_brand,
             ),
         )
-        session.add(profile)
-        session.commit()
-        session.refresh(profile)
-        return profile
+        if created:
+            return profile
 
     changed = False
     if profile.material_type is None and material_type is not None:
@@ -143,14 +195,18 @@ def upsert_detected_printer_profile(
     session: Session,
     meta: dict[str, Any],
 ) -> PrinterProfile | None:
-    printer_model = _clean(meta.get("printer_model"))
+    printer_model = _detected(meta.get("printer_model"), PrinterProfile.printer_model)
     if printer_model is None:
         return None
 
     # The full slicer preset name ("Ender-3 V3 SE 0.4 nozzle") names the
     # profile; the bare machine model is kept in printer_model.
-    preset_name = _clean(meta.get("printer_preset_name")) or printer_model
-    slicer_name = _clean(meta.get("slicer_name"))
+    preset_name = (
+        _detected(meta.get("printer_preset_name"), PrinterProfile.name) or printer_model
+    )
+    if not fits(PrinterProfile.name, preset_name):
+        return None
+    slicer_name = _detected(meta.get("slicer_name"), PrinterProfile.slicer_name)
     nozzle_diameter_mm = _to_float(meta.get("nozzle_diameter_mm"))
     profile = _find_printer_profile(
         session,
@@ -159,16 +215,20 @@ def upsert_detected_printer_profile(
     )
 
     if profile is None:
-        profile = PrinterProfile(
-            name=preset_name,
-            printer_model=printer_model,
-            slicer_name=slicer_name,
-            nozzle_diameter_mm=nozzle_diameter_mm,
+        profile, created = _create_or_adopt(
+            session,
+            PrinterProfile(
+                name=preset_name,
+                printer_model=printer_model,
+                slicer_name=slicer_name,
+                nozzle_diameter_mm=nozzle_diameter_mm,
+            ),
+            lambda: _find_printer_profile(
+                session, name=preset_name, printer_model=printer_model
+            ),
         )
-        session.add(profile)
-        session.commit()
-        session.refresh(profile)
-        return profile
+        if created:
+            return profile
 
     changed = False
     if preset_name != printer_model and profile.name.lower() == printer_model.lower():

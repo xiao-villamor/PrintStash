@@ -19,9 +19,9 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.analytics.configuration import configured_analytics
+from app.modules.analytics.layout import SAMPLE_SECONDS
 from app.modules.analytics.retention import retention_days
 from app.modules.analytics.telemetry import (
-    SAMPLE_SECONDS,
     TelemetrySample,
     append_duckdb,
     from_snapshot,

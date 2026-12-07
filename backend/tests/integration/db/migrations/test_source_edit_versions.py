@@ -68,7 +68,8 @@ class TestSourceEditMigration:
                     == 2
                 )
             command.downgrade(config, PREVIOUS)
-            command.upgrade(config, REVISION)
+            # The ORM reads the current table, so read it back at head.
+            command.upgrade(config, "head")
             with Session(engine) as session:
                 row = session.get(ExternalLibrary, 1)
                 assert row is not None

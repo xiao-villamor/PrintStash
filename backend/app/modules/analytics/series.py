@@ -1,5 +1,6 @@
 """Read columnar telemetry series from a single DuckDB snapshot."""
 
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -21,7 +22,11 @@ from app.modules.analytics.duckdb_state_intervals import (
 from app.modules.analytics.duckdb_telemetry import has_telemetry_target
 from app.modules.analytics.layout import TELEMETRY_TARGET_COLUMNS
 from app.modules.analytics.reads import MonthlyAnalyticsUnavailable
-from app.modules.analytics.rollups import Resolution, duck_rollups_exist
+from app.modules.analytics.rollups import (
+    PUBLIC_RESOLUTIONS,
+    Resolution,
+    duck_rollup_levels,
+)
 from app.modules.analytics.series_scope import PrintSeriesContext
 from app.modules.analytics.series_window import (
     SeriesBucket,
@@ -197,9 +202,16 @@ def read_series(
                 "AND table_name IN ('printer_telemetry', 'printer_telemetry_retention')"
             ).fetchall()
         }
-        tier = window.tier if window.tier and duck_rollups_exist(engine) else None
+        levels = duck_rollup_levels(engine)
+        tier = (
+            window.tier
+            if all(level in levels for level in PUBLIC_RESOLUTIONS)
+            else None
+        )
         rows = (
-            _read_buckets(engine, printer_id, buckets, tier, names)
+            _read_buckets(
+                engine, printer_id, buckets, levels if tier is not None else (), names
+            )
             if buckets and "printer_telemetry" in tables
             else {}
         )
@@ -277,26 +289,33 @@ def _read_buckets(
     engine: "DuckDBPyConnection",
     printer_id: int,
     buckets: tuple[SeriesBucket, ...],
-    tier: Resolution | None,
+    levels: tuple[Resolution, ...],
     names: tuple[SeriesName, ...],
 ) -> dict[int, tuple]:
     # Only complete persisted buckets can join a requested bucket. Read raw
-    # samples at the clipped edges so out-of-range values cannot leak in.
+    # samples only where even a complete minute cannot fit.
     raw: list[tuple[int, datetime, datetime]] = []
-    rolled: list[tuple[int, datetime, datetime]] = []
+    rolled: dict[Resolution, list[tuple[int, datetime, datetime]]] = {
+        level: [] for level in levels
+    }
     for index, bucket in enumerate(buckets):
-        start, end = bucket.starts_at, bucket.ends_at
-        if tier is not None:
-            first, last = tier.floor(start), tier.floor(end)
-            if first < start:
-                first += timedelta(seconds=tier)
-            if first < last:
-                rolled.append((index, first, last))
+        remaining = [(bucket.starts_at, bucket.ends_at)]
+        for level, windows in rolled.items():
+            edges = []
+            for start, end in remaining:
+                first, last = level.floor(start), level.floor(end)
+                if first < start:
+                    first += timedelta(seconds=level)
+                if first >= last:
+                    edges.append((start, end))
+                    continue
+                windows.append((index, first, last))
                 if start < first:
-                    raw.append((index, start, first))
-                start = last
-        if start < end:
-            raw.append((index, start, end))
+                    edges.append((start, first))
+                if last < end:
+                    edges.append((last, end))
+            remaining = edges
+        raw.extend((index, start, end) for start, end in remaining)
 
     columns = [name.column for name in names]
     queries = []
@@ -313,15 +332,13 @@ def _read_buckets(
             f"{column}::DOUBLE, ({column} IS NOT NULL)::BIGINT, {column}, {column}, {column}"
             for column in raw_columns
         )
-        queries.append(
-            _source(
-                "printer_telemetry", "sampled_at", "1", fields, "AND state != 'offline'"
-            )
-        )
+        queries.append(_source(None, fields))
         bindings.extend(_bindings(raw, printer_id))
-    if rolled and tier is not None:
+    for level, windows in rolled.items():
+        if not windows:
+            continue
         has_targets = not needs_targets or has_telemetry_target(
-            engine, tier.name_sql, "nozzle_target_c_last"
+            engine, level.name_sql, "nozzle_target_c_last"
         )
         fields = ", ".join(
             ("0::BIGINT" if field == "count" else "NULL::DOUBLE")
@@ -330,8 +347,8 @@ def _read_buckets(
             for column in columns
             for field in ("sum", "count", "min", "max", "last")
         )
-        queries.append(_source(tier.name_sql, "bucket", "samples", fields, ""))
-        bindings.extend(_bindings(rolled, printer_id))
+        queries.append(_source(level, fields))
+        bindings.extend(_bindings(windows, printer_id))
 
     aliases = ", ".join(
         f"{column}_{field}"
@@ -356,24 +373,49 @@ def _read_buckets(
     }
 
 
-def _source(table: str, at: str, count: str, fields: str, extra: str) -> str:
+def _source(level: Resolution | None, fields: str) -> str:
+    windows = """
+        SELECT bounds.b, bounds.lo, bounds.hi
+        FROM unnest(from_json_strict(?, '[{"b":"INTEGER","lo":"TIMESTAMP","hi":"TIMESTAMP"}]')) AS windows(bounds)
+    """
+    if level is None:
+        return f"""
+            SELECT windows.b, source.sampled_at, 1, {fields}
+            FROM printer_telemetry AS source JOIN ({windows}) AS windows
+              ON source.sampled_at >= windows.lo AND source.sampled_at < windows.hi
+            WHERE printer_id = ? AND source.sampled_at >= ? AND source.sampled_at < ? AND state != 'offline'
+        """
+    # Expand only the requested rollup keys so the join uses equality even for
+    # disjoint minute windows around civil time boundaries.
     return f"""
-        SELECT windows.b, source.{at}, {count}, {fields}
-        FROM {table} AS source
-        JOIN (SELECT unnest(?::INTEGER[]) AS b, unnest(?::TIMESTAMP[]) AS lo,
-                     unnest(?::TIMESTAMP[]) AS hi) AS windows
-          ON source.{at} >= windows.lo AND source.{at} < windows.hi
-        WHERE printer_id = ? AND source.{at} >= ? AND source.{at} < ? {extra}
+        SELECT windows.b, source.bucket, samples, {fields}
+        FROM {level.name_sql} AS source JOIN (
+            SELECT b, unnest(range(lo, hi, INTERVAL {int(level)} SECOND)) AS bucket
+            FROM ({windows})
+        ) AS windows ON source.bucket = windows.bucket
+        WHERE printer_id = ? AND source.bucket >= ? AND source.bucket < ?
     """
 
 
 def _bindings(
     windows: list[tuple[int, datetime, datetime]], printer_id: int
 ) -> list[object]:
-    indexes, starts, ends = zip(*windows, strict=True)
-    lo = [start.replace(tzinfo=None) for start in starts]
-    hi = [end.replace(tzinfo=None) for end in ends]
-    return [indexes, lo, hi, printer_id, lo[0], hi[-1]]
+    # Bind one typed payload per source so DuckDB can decode the windows in
+    # bulk. Binding three Python arrays dominates the work for small rollups.
+    bounds = [
+        {
+            "b": index,
+            "lo": start.replace(tzinfo=None).isoformat(),
+            "hi": end.replace(tzinfo=None).isoformat(),
+        }
+        for index, start, end in windows
+    ]
+    return [
+        json.dumps(bounds, separators=(",", ":")),
+        printer_id,
+        windows[0][1].replace(tzinfo=None),
+        windows[-1][2].replace(tzinfo=None),
+    ]
 
 
 def _series_values(rows: dict[int, tuple], count: int, index: int) -> list[tuple]:

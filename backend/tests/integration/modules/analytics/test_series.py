@@ -109,6 +109,96 @@ class TestReadSeries:
         assert isinstance(fan, LastSeries)
         assert fan.last[0] == 50
 
+    def test_combines_hourly_rollups_with_fractional_zone_edges(self, ledger):
+        midnight = datetime(2026, 3, 29, 18, 15, tzinfo=UTC)
+        start = midnight + timedelta(seconds=1)
+        append_duckdb(
+            ledger,
+            [
+                TelemetrySample(
+                    1, at, State.IDLE, None, nozzle, None, None, None, fan, None
+                )
+                for at, nozzle, fan in (
+                    (midnight, 500, 100),
+                    (start, 100, 25),
+                    (midnight + timedelta(minutes=1), 200, 30),
+                    (midnight + timedelta(hours=1), 300, 50),
+                    (midnight + timedelta(days=1), 500, 100),
+                )
+            ],
+            None,
+        )
+        append_duckdb(
+            ledger,
+            [
+                TelemetrySample(
+                    1,
+                    midnight + timedelta(hours=23, minutes=59),
+                    State.IDLE,
+                    None,
+                    400,
+                    None,
+                    None,
+                    None,
+                    75,
+                    None,
+                )
+            ],
+            None,
+        )
+        result = read_series(
+            1,
+            (SeriesName.NOZZLE, SeriesName.FAN),
+            start,
+            midnight + timedelta(days=30),
+            "Asia/Kathmandu",
+            SeriesStep.DAY,
+        )
+
+        assert isinstance(result, TelemetrySeries)
+        assert result.tier is SeriesTier.MINUTE
+        gauge = result.series[SeriesName.NOZZLE]
+        fan = result.series[SeriesName.FAN]
+        assert isinstance(gauge, GaugeSeries)
+        assert isinstance(fan, LastSeries)
+        assert (gauge.n[0], gauge.avg[0], gauge.min[0], gauge.max[0], fan.last[0]) == (
+            4,
+            250,
+            100,
+            400,
+            75,
+        )
+
+    def test_preserves_series_across_quarter_hour_rollup_backfill(self, ledger):
+        midnight = datetime(2026, 3, 29, 18, 15, tzinfo=UTC)
+        append_duckdb(
+            ledger,
+            [
+                TelemetrySample(
+                    1, midnight, State.IDLE, None, 200, None, None, None, None, None
+                )
+            ],
+            None,
+        )
+        with connect(ledger) as engine:
+            engine.execute(f"DROP TABLE {Resolution.QUARTER_HOUR.name_sql}")
+
+        bounds = (midnight, midnight + timedelta(days=30))
+        before = read_series(
+            1, (SeriesName.NOZZLE,), *bounds, "Asia/Kathmandu", SeriesStep.DAY
+        )
+        append_duckdb(ledger, [], None)
+        after = read_series(
+            1, (SeriesName.NOZZLE,), *bounds, "Asia/Kathmandu", SeriesStep.DAY
+        )
+
+        assert isinstance(before, TelemetrySeries)
+        assert isinstance(after, TelemetrySeries)
+        assert before.tier is after.tier is SeriesTier.MINUTE
+        assert before.coverage == after.coverage
+        assert after.coverage[0].received == 1
+        assert before.series == after.series
+
     def test_reports_the_committed_retention_cutoff(self, ledger):
         append_duckdb(ledger, [], 90, at=_START + timedelta(days=90))
 

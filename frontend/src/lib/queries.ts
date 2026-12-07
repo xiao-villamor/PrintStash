@@ -55,7 +55,6 @@ import type {
   CollectionLookupRead,
   CollectionPage,
   CollectionRole,
-  Dashboard,
   FleetSummary,
   ListModelsParams,
   ModelPageRead,
@@ -296,16 +295,6 @@ export function usePrinters(options?: {
   return useQuery({
     ...printersOptions(api),
     ...options,
-  });
-}
-
-export function usePrinterDashboard(options?: { enabled?: boolean; refetchInterval?: number }) {
-  const api = useQueryApi();
-  return useQuery<Dashboard>({
-    queryKey: queryKeys.printerDashboard,
-    queryFn: () => api.getDashboard({}),
-    enabled: options?.enabled ?? true,
-    refetchInterval: options?.refetchInterval,
   });
 }
 

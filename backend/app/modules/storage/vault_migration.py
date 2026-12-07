@@ -620,16 +620,6 @@ class VaultMigrations:
                 raise
         return self.get(run_id)
 
-    def work_pending(self) -> None:
-        with self.factory.scoped_session() as session:
-            ids = [
-                run.id
-                for run in session.exec(select(VaultMigrationRun)).all()
-                if run.state == "copying"
-            ]
-        for run_id in ids:
-            self.advance(run_id, batch_size=4)
-
     def _copy(
         self,
         run_id: str,

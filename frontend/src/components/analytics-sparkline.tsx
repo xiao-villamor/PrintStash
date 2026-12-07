@@ -15,7 +15,7 @@ export function AnalyticsSparkline({
             dataKey="value"
             stroke="var(--chart-1)"
             strokeWidth={2}
-            dot={false}
+            dot={{ r: 2, fill: "var(--chart-1)" }}
             connectNulls={false}
             isAnimationActive={false}
           />

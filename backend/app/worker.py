@@ -2,9 +2,12 @@
 
 A worker serves no HTTP and supervises no printer or folder connections; it
 binds the vault's configuration and storage, launches the job engine on every
-lane, heartbeats, and exits cleanly on SIGTERM/SIGINT. The API owns the schema:
-a worker waits until the database is migrated to the version it was built
-for, so workers can start before or alongside the API.
+lane, heartbeats, and exits cleanly on SIGTERM/SIGINT. The API owns the schema
+and first-run setup: a worker waits until the database is migrated to the
+version it was built for, then until setup has given the vault its storage and
+identity, so workers can start before or alongside the API. A worker reads the
+vault's configuration once; one that bound it before setup would keep running
+Jobs against the defaults it found (#633).
 
 Split topologies need PostgreSQL and storage every process can reach; see
 ``docs/deployment.md``.
@@ -44,6 +47,34 @@ def wait_for_schema(*, timeout: float = _SCHEMA_WAIT_MAX_S) -> None:
         time.sleep(_SCHEMA_WAIT_S)
 
 
+def _vault_set_up() -> bool:
+    from app.db.models import SystemConfig
+    from app.db.session import get_session_factory
+    from app.modules.administration.runtime_config import is_configured
+
+    with get_session_factory().scoped_session() as session:
+        if not is_configured(session):
+            return False
+        config = session.get(SystemConfig, 1)
+        return config is not None and bool(config.storage_identity)
+
+
+def wait_for_setup(stop: threading.Event) -> bool:
+    """Wait until first-run setup finished; False when stopped first.
+
+    Setup waits on a person, so there is no deadline. The schema is current
+    by now, so a failure to read is a real error, not a database starting up.
+    """
+    logged = False
+    while not _vault_set_up():
+        if not logged:
+            logger.info("waiting for first-run setup to finish in the API")
+            logged = True
+        if stop.wait(_SCHEMA_WAIT_S):
+            return False
+    return True
+
+
 def main() -> int:
     if settings.process_role is not ProcessRole.WORKER:
         raise SystemExit("python -m app.worker requires VAULT_PROCESS_ROLE=worker")
@@ -57,11 +88,6 @@ def main() -> int:
     from app.runtime.realtime import build_event_bus
 
     work.validate_topology()
-    wait_for_schema()
-    prepare_process(owner=False)
-    # A worker changes the library too (ingest commits), so what search must
-    # re-project is recorded here as well.
-    previous_search = bind_search()
     stop = threading.Event()
 
     def _signal(signum, _frame) -> None:
@@ -70,6 +96,13 @@ def main() -> int:
 
     signal.signal(signal.SIGTERM, _signal)
     signal.signal(signal.SIGINT, _signal)
+    wait_for_schema()
+    if not wait_for_setup(stop):
+        return 0
+    prepare_process(owner=False)
+    # A worker changes the library too (ingest commits), so what search must
+    # re-project is recorded here as well.
+    previous_search = bind_search()
     work.start(publisher=build_event_bus(listen=False))
     try:
         stop.wait()

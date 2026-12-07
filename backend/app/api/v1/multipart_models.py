@@ -18,7 +18,7 @@ from fastapi import (
     status,
 )
 from fastapi import File as UploadFileParam
-from printstash_core.files import slugify
+from printstash_core.files import bounded_slug, slugify
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, delete, select
 
@@ -46,6 +46,7 @@ from app.db.models import (
 from app.db.projections import content_changed
 from app.db.scopes import live
 from app.db.session import get_session
+from app.db.text_bounds import column_length
 from app.modules.identity import rbac
 from app.modules.library import multipart_covers, multipart_models, taxonomy, trash
 from app.modules.library.edit_preconditions import (
@@ -105,7 +106,7 @@ def _collection_for_write(
 
 
 def _unique_slug(session: Session, name: str, *, exclude_id: int | None = None) -> str:
-    slug = slugify(name)
+    slug = bounded_slug(slugify(name), column_length(MultipartModel.slug))
     existing = session.exec(
         select(MultipartModel).where(MultipartModel.slug == slug)
     ).first()

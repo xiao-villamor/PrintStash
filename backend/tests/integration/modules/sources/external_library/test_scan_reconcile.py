@@ -27,6 +27,9 @@ import pytest
 from sqlmodel import Session, select
 
 from app.db.models import (
+    ArtifactDerivative,
+    Collection,
+    DerivativeKind,
     File,
     Model,
 )
@@ -36,7 +39,7 @@ from app.modules.sources import external_library
 from app.modules.storage.storage_opendal import OpenDALStorageBackend
 from app.modules.storage.storage_providers import TransportKind, TransportSpec
 from tests._env import use_local_storage
-from tests.factories import build_external_library
+from tests.factories import build_derivative, build_external_library
 from tests.integration.modules.sources.external_library._helpers import (
     drop_gcode,
     enable_feature,
@@ -199,30 +202,119 @@ class TestScanLibrary:
         db_session.refresh(after[0])
         assert after[0].sha256 != old_sha
 
-    def test_file_moved_within_nas_is_reconciled(
+    def test_a_moved_file_keeps_its_file(
         self, tmp_path: Path, db_session: Session
     ) -> None:
-        """Moving a file to another subfolder reads as remove(old) + add(new): the
-        index follows the file to its new path without leaving a stale live row."""
+        """A move is recognised by its bytes: the File follows its new path, so
+        its id, derivatives and links survive a reorganised share."""
         use_local_storage(tmp_path)
         enable_feature(db_session)
         nas = tmp_path / "nas"
         old_path = drop_gcode(nas / "incoming", "widget.gcode", marker="move")
         lib = build_external_library(db_session, nas, name="nas")
         external_library.scan_library(lib.id)
-        assert len(external_files(db_session)) == 1
-
-        new_dir = nas / "sorted"
-        new_dir.mkdir(parents=True)
-        shutil.move(str(old_path), str(new_dir / "widget.gcode"))
+        (before,) = external_files(db_session)
+        (nas / "sorted").mkdir()
+        shutil.move(str(old_path), str(nas / "sorted" / "widget-v2.gcode"))
 
         summary = external_library.scan_library(lib.id)
 
-        assert summary["added"] == 1
-        assert summary["removed"] == 1
-        live_files = external_files(db_session)
-        assert len(live_files) == 1
-        assert live_files[0].path == str(new_dir / "widget.gcode")
+        (after,) = external_files(db_session)
+        assert (summary["moved"], summary["added"], summary["removed"]) == (1, 0, 0)
+        assert (after.id, after.source_key, after.original_filename) == (
+            before.id,
+            "sorted/widget-v2.gcode",
+            "widget-v2.gcode",
+        )
+
+    def test_a_moved_file_keeps_its_derivatives(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        use_local_storage(tmp_path)
+        enable_feature(db_session)
+        nas = tmp_path / "nas"
+        old_path = drop_gcode(nas, "widget.gcode", marker="derived")
+        lib = build_external_library(db_session, nas, name="nas")
+        external_library.scan_library(lib.id)
+        (indexed,) = external_files(db_session)
+        derivative = build_derivative(db_session, indexed, DerivativeKind.THUMBNAIL)
+        (nas / "sorted").mkdir()
+        shutil.move(str(old_path), str(nas / "sorted" / "widget.gcode"))
+
+        external_library.scan_library(lib.id)
+
+        db_session.expire_all()
+        assert db_session.get(ArtifactDerivative, derivative.id) is not None
+
+    def test_a_moved_model_follows_its_mirrored_folder(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        use_local_storage(tmp_path)
+        enable_feature(db_session)
+        nas = tmp_path / "nas"
+        old_path = drop_gcode(nas / "incoming", "widget.gcode", marker="folder")
+        lib = build_external_library(db_session, nas, name="nas")
+        external_library.scan_library(lib.id)
+        (nas / "sorted").mkdir()
+        shutil.move(str(old_path), str(nas / "sorted" / "widget.gcode"))
+
+        external_library.scan_library(lib.id)
+
+        (moved,) = external_files(db_session)
+        model = db_session.get(Model, moved.model_id)
+        assert model is not None
+        collection = db_session.get(Collection, model.collection_id)
+        assert collection is not None
+        assert collection.name == "sorted"
+
+    def test_a_move_beside_a_deletion_removes_only_the_deleted_file(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        use_local_storage(tmp_path)
+        enable_feature(db_session)
+        nas = tmp_path / "nas"
+        moved = drop_gcode(nas, "moved.gcode", marker="moved")
+        deleted = drop_gcode(nas, "deleted.gcode", marker="deleted")
+        for index in range(3):
+            drop_gcode(nas, f"kept-{index}.gcode", marker=f"kept-{index}")
+        lib = build_external_library(db_session, nas, name="nas")
+        external_library.scan_library(lib.id)
+        (nas / "archive").mkdir()
+        shutil.move(str(moved), str(nas / "archive" / "moved.gcode"))
+        deleted.unlink()
+
+        summary = external_library.scan_library(lib.id)
+
+        assert (summary["moved"], summary["removed"]) == (1, 1)
+        assert sorted(row.source_key for row in external_files(db_session)) == [
+            "archive/moved.gcode",
+            "kept-0.gcode",
+            "kept-1.gcode",
+            "kept-2.gcode",
+        ]
+
+    def test_a_reorganised_share_is_not_a_mass_removal(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        """Moving every file to new folders would otherwise read as the whole
+        source deleted and block on approval."""
+        use_local_storage(tmp_path)
+        enable_feature(db_session)
+        nas = tmp_path / "nas"
+        for index in range(10):
+            drop_gcode(nas, f"part-{index}.gcode", marker=f"part-{index}")
+        lib = build_external_library(db_session, nas, name="nas")
+        external_library.scan_library(lib.id)
+        (nas / "sorted").mkdir()
+        for index in range(10):
+            shutil.move(
+                str(nas / f"part-{index}.gcode"),
+                str(nas / "sorted" / f"part-{index}.gcode"),
+            )
+
+        summary = external_library.scan_library(lib.id)
+
+        assert (summary["moved"], summary["error"]) == (10, None)
 
     def test_a_removed_file_trashes_the_model_it_was_alone_in(
         self, tmp_path: Path, db_session: Session

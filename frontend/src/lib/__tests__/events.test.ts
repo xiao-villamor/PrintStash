@@ -261,6 +261,30 @@ describe("subscribeEvents", () => {
   });
 });
 
+describe("followAnalyticsInsights", () => {
+  it("delivers the notices that refresh insights", async () => {
+    const heard = vi.fn<(notice: EventNotice) => void>();
+    stops.push(events.followAnalyticsInsights(heard));
+    const socket = await connected();
+    const subscribed = { type: "subscribed", channel: "analytics:insights" };
+    const changed = { type: "analytics_insights_changed" };
+    const resync = { type: "resync" };
+
+    expect(socket.sent()).toEqual([JSON.stringify({ subscribe: "analytics:insights" })]);
+    for (const notice of [
+      { type: "subscribed", channel: "analytics:changed" },
+      { type: "analytics_changed" },
+      subscribed,
+      changed,
+      resync,
+    ]) {
+      socket.frame(JSON.stringify(notice));
+    }
+
+    expect(heard.mock.calls).toEqual([[subscribed], [changed], [resync]]);
+  });
+});
+
 describe("followModel", () => {
   it("subscribes to the Model's channel once the socket is open", async () => {
     follow(3, vi.fn<(notice: EventNotice) => void>());

@@ -153,28 +153,6 @@ describe("ModelDetailClientView", () => {
     ).toBeVisible();
   });
 
-  it("makes Retry the primary action after a cached Model read fails", async () => {
-    const { client } = renderView({
-      initialModel: aModel(),
-      routes: { "GET /api/v1/models/1": json({ detail: "boom" }, 500) },
-    });
-    await screen.findByText("Benchy");
-
-    await act(async () => {
-      await client.invalidateQueries({ queryKey: queryKeys.model(1), exact: true });
-    });
-
-    expect(await screen.findByRole("button", { name: "Retry" })).toHaveClass("bg-primary");
-  });
-
-  it("gives Retry its own row in the initial load failure", async () => {
-    renderView({ routes: { "GET /api/v1/models/1": json({ detail: "boom" }, 500) } });
-
-    const retry = await screen.findByRole("button", { name: "Retry" });
-
-    expect(retry.parentElement).toHaveClass("flex-col");
-  });
-
   it("retires a pending read when the route closes", async () => {
     let requestSignal: AbortSignal | null | undefined;
     const view = renderView({

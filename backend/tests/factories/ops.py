@@ -189,7 +189,11 @@ def build_external_library(
     scanning: bool = False,
     **overrides: Any,
 ) -> ExternalLibrary:
-    """A mirrored NAS folder at *root*.
+    """A mirrored NAS folder at *root*, read-only unless `writeback_enabled=True`.
+
+    Write-back is enrolled the way production switches it on: the marker is
+    created in *root*, so the folder must exist. A read-only library writes
+    nothing into its root.
 
     `scanning=True` holds a live scan claim, which is what makes a second scan
     request coalesce onto the running job instead of starting a duplicate walk of
@@ -198,6 +202,7 @@ def build_external_library(
     does nothing.
     """
     overrides.setdefault("edit_version", 1)
+    writeback = bool(overrides.pop("writeback_enabled", False))
     if scanning:
         overrides.setdefault("scan_claim_token", f"claim-{nth('scan_claim')}")
         overrides.setdefault("scan_claim_expires_at", utcnow() + timedelta(minutes=30))
@@ -210,11 +215,11 @@ def build_external_library(
             **overrides,
         ),
     )
-    # Factory rows model an already configured library.  Production creation
-    # performs this enrollment explicitly through the API; keeping the marker
-    # here prevents every existing scan test from accidentally exercising the
-    # legacy-unbound state.
-    if "root_identity" not in overrides and Path(root).is_dir():
+    if writeback:
+        if "root_identity" in overrides:
+            # A row restored with a known identity: no new marker is written.
+            library.writeback_enabled = True
+            return save(session, library)
         from app.modules.sources.root_binding import enroll_external_root
 
         enroll_external_root(session, library)

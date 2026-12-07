@@ -4,7 +4,9 @@ A worker only makes sense as a worker, on a topology that can share work (the
 whole lifecycle runs for real in ``tests/e2e/test_split_topology.py``). It
 never migrates: it waits for the API to bring the schema to this build's
 head, tolerating a database that is still starting, and gives up with a clear
-error rather than running against a schema it was not written for.
+error rather than running against a schema it was not written for. It never
+sets the vault up either: it waits for the API's first-run setup, because the
+configuration it binds is read once.
 """
 
 from __future__ import annotations
@@ -64,6 +66,37 @@ class TestWaitForSchema:
             worker.wait_for_schema(timeout=0)
 
 
+class TestWaitForSetup:
+    @staticmethod
+    def _setup_answers(monkeypatch, *answers: bool) -> list[bool]:
+        remaining = list(answers)
+        asked: list[bool] = []
+
+        def set_up() -> bool:
+            asked.append(remaining.pop(0))
+            return asked[-1]
+
+        monkeypatch.setattr(worker, "_vault_set_up", set_up)
+        return asked
+
+    def test_returns_once_setup_has_finished(self, monkeypatch, instant) -> None:
+        import threading
+
+        asked = self._setup_answers(monkeypatch, False, False, True)
+
+        assert worker.wait_for_setup(threading.Event()) is True
+        assert asked == [False, False, True]
+
+    def test_gives_up_quietly_when_stopped_first(self, monkeypatch, instant) -> None:
+        import threading
+
+        self._setup_answers(monkeypatch, False)
+        stop = threading.Event()
+        stop.set()
+
+        assert worker.wait_for_setup(stop) is False
+
+
 class TestMain:
     def test_refuses_to_run_outside_the_worker_role(self) -> None:
         with pytest.raises(SystemExit, match="VAULT_PROCESS_ROLE=worker"):
@@ -94,6 +127,9 @@ class TestMain:
         monkeypatch.setattr(work, "validate_topology", lambda: steps.append("check"))
         monkeypatch.setattr(worker, "wait_for_schema", lambda: steps.append("schema"))
         monkeypatch.setattr(
+            worker, "wait_for_setup", lambda _stop: steps.append("setup") or True
+        )
+        monkeypatch.setattr(
             lifecycle, "prepare_process", lambda *, owner: steps.append(f"bind:{owner}")
         )
         monkeypatch.setattr(
@@ -116,6 +152,7 @@ class TestMain:
         assert steps == [
             "check",
             "schema",
+            "setup",
             "bind:False",
             "start:bus:listen=False",
             "stop",
@@ -140,6 +177,7 @@ class TestMain:
 
         monkeypatch.setattr(work, "validate_topology", lambda: None)
         monkeypatch.setattr(worker, "wait_for_schema", lambda: None)
+        monkeypatch.setattr(worker, "wait_for_setup", lambda _stop: True)
         monkeypatch.setattr(lifecycle, "prepare_process", lambda *, owner: None)
         monkeypatch.setattr(realtime, "build_event_bus", lambda *, listen: None)
         monkeypatch.setattr(worker.signal, "signal", lambda *_args: None)
@@ -149,3 +187,19 @@ class TestMain:
 
         assert worker.main() == 0
         assert (content_search._search, projections._projection) == before
+
+
+    def test_binds_nothing_when_stopped_before_setup(self, monkeypatch) -> None:
+        from app.bootstrap import lifecycle, work
+
+        _overlay["process_role"] = ProcessRole.WORKER
+        bound: list[bool] = []
+        monkeypatch.setattr(work, "validate_topology", lambda: None)
+        monkeypatch.setattr(worker, "wait_for_schema", lambda: None)
+        monkeypatch.setattr(worker, "wait_for_setup", lambda _stop: False)
+        monkeypatch.setattr(
+            lifecycle, "prepare_process", lambda *, owner: bound.append(owner)
+        )
+        monkeypatch.setattr(worker.signal, "signal", lambda *_args: None)
+
+        assert (worker.main(), bound) == (0, [])

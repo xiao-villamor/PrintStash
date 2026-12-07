@@ -1,21 +1,45 @@
-"""Read-only analytics endpoints, scoped like the established print statistics."""
+"""Analytics reads and explicit insight actions."""
 
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import AwareDatetime, BaseModel
 from sqlmodel import Session
 
 from app.core.security import require_superuser, require_user
 from app.core.time import ensure_utc
-from app.db.models import PrinterRole, User
+from app.db.models import InsightKind, PrinterRole, User
 from app.db.session import get_session
 from app.modules.administration.runtime_config import get_config
+from app.modules.analytics.catalog_findings import (
+    CatalogInsight,
+    OperationalInsight,
+    active_catalog_findings,
+)
 from app.modules.analytics.fleet_series import (
     FleetHistory,
     FleetPeriod,
     read_fleet_history,
 )
+from app.modules.analytics.insight_actions import (
+    ConfirmDurationCorrection,
+    ConfirmMaintenance,
+    DurationCorrectionReceipt,
+    FeedbackCommand,
+    confirm_duration_correction,
+    confirm_maintenance_window,
+    record_feedback,
+)
+from app.modules.analytics.insight_series import (
+    InsightSeriesReport,
+    read_insight_series,
+)
+from app.modules.analytics.insight_subscriptions import (
+    set_insight_subscription,
+    subscriptions_for_channel,
+)
+from app.modules.analytics.insights import DurationInsight, active_duration_findings
 from app.modules.analytics.metric_catalog import CalendarGrain, MetricKind
 from app.modules.analytics.metric_reads import Calendar, MetricFilters, WeekStart
 from app.modules.analytics.metric_series import MetricSeriesReport, read_metric_series
@@ -45,6 +69,7 @@ from app.modules.analytics.telemetry_series import (
     read_temperature_series,
 )
 from app.modules.identity.printer_rbac import require_printer_role
+from app.schemas.fleet import MaintenanceWindowRead
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -133,9 +158,13 @@ def metric_series(
     collection_id: int | None = None,
     material_type: str | None = None,
     model_id: int | None = None,
+    spool_filament_id: Annotated[int | None, Query(gt=0)] = None,
+    slicer_name: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+    insight_id: Annotated[int | None, Query(gt=0)] = None,
+    observed_through: AwareDatetime | None = None,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
-) -> MetricSeriesReport | MonthlyAnalyticsUnavailable:
+) -> MetricSeriesReport | InsightSeriesReport | MonthlyAnalyticsUnavailable:
     try:
         filters = MetricFilters(
             start_at=start_at,
@@ -144,10 +173,25 @@ def metric_series(
             collection_id=collection_id,
             material_type=material_type,
             model_id=model_id,
+            spool_filament_id=spool_filament_id,
+            slicer_name=slicer_name,
         )
-        return read_metric_series(
-            session, current_user, metric, filters, Calendar(step, tz, week_start)
-        )
+        calendar = Calendar(step, tz, week_start)
+        if insight_id is not None:
+            if (
+                observed_through is None
+                or filters != MetricFilters()
+                or calendar != Calendar(CalendarGrain.DAY, "UTC")
+            ):
+                raise ValueError(
+                    "Insight evidence requires its observation time and daily UTC buckets"
+                )
+            return read_insight_series(
+                session, current_user, metric, insight_id, observed_through
+            )
+        if observed_through is not None:
+            raise ValueError("An observation time requires an insight")
+        return read_metric_series(session, current_user, metric, filters, calendar)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
 
@@ -168,6 +212,99 @@ def fleet_history(
         return read_fleet_history(session, start, end, tz, period)
     except SeriesWindowError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
+
+
+@router.get(
+    "/insights/duration",
+    summary="Read active printer duration insights",
+)
+def duration_insights(
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    printer_id: Annotated[int | None, Query(gt=0)] = None,
+    filament_profile_id: Annotated[int | None, Query(gt=0)] = None,
+    current_user: User = Depends(require_superuser),
+    session: Session = Depends(get_session),
+) -> list[DurationInsight]:
+    return active_duration_findings(
+        session,
+        limit,
+        user_id=current_user.id,
+        printer_id=printer_id,
+        filament_profile_id=filament_profile_id,
+    )
+
+
+@router.get(
+    "/insights", summary="Read active statistical insights visible to the caller"
+)
+def catalog_insights(
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    printer_id: Annotated[int | None, Query(gt=0)] = None,
+    model_id: Annotated[int | None, Query(gt=0)] = None,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> list[CatalogInsight | OperationalInsight]:
+    return active_catalog_findings(
+        session, current_user, limit, printer_id=printer_id, model_id=model_id
+    )
+
+
+@router.put("/insights/{finding_id}/feedback", status_code=204)
+def set_insight_feedback(
+    finding_id: int,
+    body: FeedbackCommand,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> Response:
+    record_feedback(session, finding_id, current_user, body)
+    return Response(status_code=204)
+
+
+@router.put(
+    "/insights/duration/{finding_id}/correction",
+)
+def apply_duration_correction(
+    finding_id: int,
+    body: ConfirmDurationCorrection,
+    current_user: User = Depends(require_superuser),
+    session: Session = Depends(get_session),
+) -> DurationCorrectionReceipt:
+    return confirm_duration_correction(session, finding_id, current_user, body)
+
+
+@router.put("/insights/{finding_id}/maintenance", response_model=MaintenanceWindowRead)
+def schedule_insight_maintenance(
+    finding_id: int,
+    body: ConfirmMaintenance,
+    current_user: User = Depends(require_superuser),
+    session: Session = Depends(get_session),
+):
+    return confirm_maintenance_window(session, finding_id, current_user, body)
+
+
+class InsightOptIn(BaseModel):
+    enabled: bool
+
+
+@router.get("/insight-subscriptions/{channel_id}")
+def insight_subscriptions(
+    channel_id: int,
+    actor: User = Depends(require_superuser),
+    session: Session = Depends(get_session),
+) -> list[InsightKind]:
+    return subscriptions_for_channel(session, actor, channel_id)
+
+
+@router.put("/insight-subscriptions/{channel_id}/{kind}", status_code=204)
+def update_insight_subscription(
+    channel_id: int,
+    kind: InsightKind,
+    body: InsightOptIn,
+    actor: User = Depends(require_superuser),
+    session: Session = Depends(get_session),
+) -> Response:
+    set_insight_subscription(session, actor, channel_id, kind, body.enabled)
+    return Response(status_code=204)
 
 
 @router.get(

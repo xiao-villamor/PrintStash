@@ -158,15 +158,20 @@ class PartGroupWrite(BaseModel):
     options: List[PartOptionWrite] = Field(min_length=1, max_length=100)
 
 
-class PartGroupsReplace(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    groups: List[PartGroupWrite] = Field(max_length=50)
-
-
 class ModelSimilarityRead(BaseModel):
     open_candidates: int = 0
     confirmed: int = 0
+
+
+class ModelLibrarySourceRead(BaseModel):
+    """The Library source a Model's files are indexed from.
+
+    ``writeback_enabled`` false means new revisions and files of the Model are
+    stored in the vault, because the source is read-only.
+    """
+
+    name: str
+    writeback_enabled: bool
 
 
 class ModelRead(EditingBase):
@@ -189,6 +194,9 @@ class ModelRead(EditingBase):
     updated_at: datetime
     files: List[FileRead] = []
     trashed_source_files: List[TrashedSourceFileRead] = []
+    # Set on the detail read while Library sources are on and the Model has an
+    # indexed file; None for a vault-only Model and in list reads.
+    library_source: Optional[ModelLibrarySourceRead] = None
     starred: bool = False
     # Opaque; equal to the `revision` of a later `subscribed` acknowledgement on
     # this Model's channel when no derivative changed in between.

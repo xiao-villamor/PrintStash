@@ -7,7 +7,6 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from printstash_core.files import slugify
 from sqlmodel import Session, select
 
 from app.core.cancellation import OperationCancelled
@@ -22,7 +21,12 @@ from app.db.models import (
 )
 from app.db.projections import content_changed
 from app.db.scopes import live
-from app.modules.library import document_uploads, multipart_covers, multipart_models
+from app.modules.library import (
+    document_uploads,
+    multipart_covers,
+    multipart_models,
+    taxonomy,
+)
 from app.modules.library.edit_preconditions import EditKind, etag
 from app.modules.media.source_cover_processing import (
     MAX_SOURCE_COVER_BYTES,
@@ -101,9 +105,7 @@ def finalize(
         user = session.get(User, actor_user_id)
         if user is None or not user.is_active:
             raise OperationError("archive_actor_unavailable")
-        path = "/".join(
-            slugify(part.strip()) for part in collection_path.split("/") if part.strip()
-        )
+        path = taxonomy.collection_path_for(collection_path)
         collection = session.exec(
             select(Collection).where(Collection.path == path, live(Collection))
         ).first()

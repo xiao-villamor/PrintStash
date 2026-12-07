@@ -33,7 +33,6 @@ from fastapi import (
 from fastapi import (
     File as UploadFileParam,
 )
-from printstash_core.files import slugify
 from sqlmodel import Session, select
 
 from app.api.command_actor import CommandActor, command_session, require_command_writer
@@ -60,6 +59,7 @@ from app.modules.ingestion import (
     staging_leases,
 )
 from app.modules.ingestion import background as ingest_background
+from app.modules.library import taxonomy
 from app.modules.storage import storage
 from app.modules.work import service as work_service
 from app.schemas.ingest import (
@@ -73,11 +73,6 @@ from app.schemas.jobs import JobAccepted
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
-
-
-def _collection_path_for(raw_path: str) -> str:
-    segments = [slugify(s.strip()) for s in raw_path.split("/") if s.strip()]
-    return "/".join(segments)
 
 
 @dataclass(frozen=True)
@@ -116,7 +111,7 @@ def _require_ingest_collection(
         if expected_collection_id is not None or not user.is_superuser:
             raise HTTPException(status_code=403, detail="collection_required")
         return
-    collection_path = _collection_path_for(collection)
+    collection_path = taxonomy.collection_path_for(collection)
     row = session.exec(
         select(Collection).where(Collection.path == collection_path, live(Collection))
     ).first()

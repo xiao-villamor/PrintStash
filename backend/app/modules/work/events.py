@@ -69,10 +69,15 @@ def job_changed(status: JobStatus) -> None:
 
 
 ANALYTICS_CHANNEL = "analytics:changed"
+ANALYTICS_INSIGHTS_CHANNEL = "analytics:insights"
 
 
 def analytics_changed() -> None:
     _publish(ANALYTICS_CHANNEL, {"type": "analytics_changed"})
+
+
+def analytics_insights_changed() -> None:
+    _publish(ANALYTICS_INSIGHTS_CHANNEL, {"type": "analytics_insights_changed"})
 
 
 def printer_telemetry_changed(printer_id: int) -> None:

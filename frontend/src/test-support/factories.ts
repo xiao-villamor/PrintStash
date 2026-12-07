@@ -644,6 +644,8 @@ export function anExternalLibrary(override?: Partial<ExternalLibrary>): External
     binding_state: "bound",
     binding_reason: null,
     root_enrollable: false,
+    pending_removal_count: null,
+    approved_removal_count: null,
     collection_mode: "mirror",
     target_collection_id: null,
     last_scanned_at: null,
