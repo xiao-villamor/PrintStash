@@ -26,6 +26,7 @@ SMALL_BY_NATURE = {
     "/api/v1/admin/users": "accounts on one install",
     "/api/v1/auth/api-keys": "one user's keys",
     "/api/v1/backups": "configured backup destinations",
+    "/api/v1/analytics/dashboards": "one user's dashboards",
     "/api/v1/analytics/insight-subscriptions/{channel_id}": "one user and channel, bounded by the insight catalog",
     "/api/v1/backups/sources": "configured backup sources",
     "/api/v1/browser-pairings": "one user's paired browsers",

@@ -65,6 +65,7 @@ from .analytics import InsightMaintenance as InsightMaintenance
 from .analytics import InsightResolution as InsightResolution
 from .analytics import InsightSubscription as InsightSubscription
 from .analytics import PrintTelemetrySummary as PrintTelemetrySummary
+from .analytics import StatisticsDashboard as StatisticsDashboard
 from .artifact_uploads import ArtifactUploadPart as ArtifactUploadPart
 from .artifact_uploads import ArtifactUploadSession as ArtifactUploadSession
 from .backups import (

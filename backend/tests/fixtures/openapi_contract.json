@@ -6173,6 +6173,194 @@
         "title": "CultsConnectRequest",
         "type": "object"
       },
+      "DashboardCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "panels": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "by_printer": "#/components/schemas/PrinterPanel",
+                  "failure_causes": "#/components/schemas/FailureCausesPanel",
+                  "figure": "#/components/schemas/FigurePanel",
+                  "materials": "#/components/schemas/MaterialsPanel",
+                  "trend": "#/components/schemas/TrendPanel"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TrendPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FigurePanel"
+                },
+                {
+                  "$ref": "#/components/schemas/PrinterPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FailureCausesPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/MaterialsPanel"
+                }
+              ]
+            },
+            "maxItems": 24,
+            "title": "Panels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "DashboardCreate",
+        "type": "object"
+      },
+      "DashboardMeasure": {
+        "description": "What a trend or a figure counts.",
+        "enum": [
+          "completed_prints",
+          "failed_prints",
+          "success_rate",
+          "print_hours",
+          "filament_kg",
+          "print_cost"
+        ],
+        "title": "DashboardMeasure",
+        "type": "string"
+      },
+      "DashboardRead": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "panels": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "by_printer": "#/components/schemas/PrinterPanel",
+                  "failure_causes": "#/components/schemas/FailureCausesPanel",
+                  "figure": "#/components/schemas/FigurePanel",
+                  "materials": "#/components/schemas/MaterialsPanel",
+                  "trend": "#/components/schemas/TrendPanel"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TrendPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FigurePanel"
+                },
+                {
+                  "$ref": "#/components/schemas/PrinterPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FailureCausesPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/MaterialsPanel"
+                }
+              ]
+            },
+            "title": "Panels",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "panels",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "DashboardRead",
+        "type": "object"
+      },
+      "DashboardUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "panels": {
+            "anyOf": [
+              {
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "by_printer": "#/components/schemas/PrinterPanel",
+                      "failure_causes": "#/components/schemas/FailureCausesPanel",
+                      "figure": "#/components/schemas/FigurePanel",
+                      "materials": "#/components/schemas/MaterialsPanel",
+                      "trend": "#/components/schemas/TrendPanel"
+                    },
+                    "propertyName": "kind"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/TrendPanel"
+                    },
+                    {
+                      "$ref": "#/components/schemas/FigurePanel"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PrinterPanel"
+                    },
+                    {
+                      "$ref": "#/components/schemas/FailureCausesPanel"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MaterialsPanel"
+                    }
+                  ]
+                },
+                "maxItems": 24,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Panels"
+          }
+        },
+        "title": "DashboardUpdate",
+        "type": "object"
+      },
       "Days": {
         "properties": {
           "days": {
@@ -7414,6 +7602,49 @@
         "title": "FailureCategory",
         "type": "string"
       },
+      "FailureCausesPanel": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "failure_causes",
+            "title": "Kind",
+            "type": "string"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "width": {
+            "default": 1,
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "title": "FailureCausesPanel",
+        "type": "object"
+      },
       "FailureDomainDeclarationInput": {
         "additionalProperties": false,
         "properties": {
@@ -7429,6 +7660,54 @@
           "failure_domain"
         ],
         "title": "FailureDomainDeclarationInput",
+        "type": "object"
+      },
+      "FigurePanel": {
+        "additionalProperties": false,
+        "description": "One measure over the whole period, against the period before.",
+        "properties": {
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "figure",
+            "title": "Kind",
+            "type": "string"
+          },
+          "measure": {
+            "$ref": "#/components/schemas/DashboardMeasure"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "width": {
+            "default": 1,
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "measure"
+        ],
+        "title": "FigurePanel",
         "type": "object"
       },
       "FilamentProfileCreate": {
@@ -12627,6 +12906,49 @@
           "label"
         ],
         "title": "MaterialToolWrite",
+        "type": "object"
+      },
+      "MaterialsPanel": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "materials",
+            "title": "Kind",
+            "type": "string"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "width": {
+            "default": 1,
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "title": "MaterialsPanel",
         "type": "object"
       },
       "MeasuredVolumeRead": {
@@ -21189,6 +21511,54 @@
         "title": "PrinterMaterialStateRead",
         "type": "object"
       },
+      "PrinterMeasure": {
+        "description": "The measures the catalog totals per printer; print hours are not among them.",
+        "enum": [
+          "completed_prints",
+          "failed_prints",
+          "success_rate",
+          "filament_kg",
+          "print_cost"
+        ],
+        "title": "PrinterMeasure",
+        "type": "string"
+      },
+      "PrinterPanel": {
+        "additionalProperties": false,
+        "description": "One measure for each printer, side by side.",
+        "properties": {
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "by_printer",
+            "title": "Kind",
+            "type": "string"
+          },
+          "measure": {
+            "$ref": "#/components/schemas/PrinterMeasure"
+          },
+          "width": {
+            "default": 1,
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "measure"
+        ],
+        "title": "PrinterPanel",
+        "type": "object"
+      },
       "PrinterPermissionRead": {
         "properties": {
           "created_at": {
@@ -27703,6 +28073,70 @@
         "title": "TrashedSourceFileRead",
         "type": "object"
       },
+      "TrendChart": {
+        "enum": [
+          "line",
+          "bars"
+        ],
+        "title": "TrendChart",
+        "type": "string"
+      },
+      "TrendPanel": {
+        "additionalProperties": false,
+        "description": "One measure per calendar bucket, on every printer or on one.",
+        "properties": {
+          "chart": {
+            "$ref": "#/components/schemas/TrendChart"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "trend",
+            "title": "Kind",
+            "type": "string"
+          },
+          "measure": {
+            "$ref": "#/components/schemas/DashboardMeasure"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "step": {
+            "$ref": "#/components/schemas/CalendarGrain"
+          },
+          "width": {
+            "default": 1,
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "measure",
+          "step",
+          "chart"
+        ],
+        "title": "TrendPanel",
+        "type": "object"
+      },
       "TunePrinter": {
         "additionalProperties": false,
         "properties": {
@@ -30803,6 +31237,175 @@
         "summary": "Restore Resource",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/v1/analytics/dashboards": {
+      "get": {
+        "operationId": "list_dashboards_api_v1_analytics_dashboards_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DashboardRead"
+                  },
+                  "title": "Response List Dashboards Api V1 Analytics Dashboards Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List the current user's dashboards",
+        "tags": [
+          "analytics"
+        ]
+      },
+      "post": {
+        "operationId": "create_dashboard_api_v1_analytics_dashboards_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create a dashboard",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/dashboards/{dashboard_id}": {
+      "delete": {
+        "operationId": "delete_dashboard_api_v1_analytics_dashboards__dashboard_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dashboard_id",
+            "required": true,
+            "schema": {
+              "title": "Dashboard Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Delete a dashboard",
+        "tags": [
+          "analytics"
+        ]
+      },
+      "patch": {
+        "operationId": "update_dashboard_api_v1_analytics_dashboards__dashboard_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dashboard_id",
+            "required": true,
+            "schema": {
+              "title": "Dashboard Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Rename a dashboard or replace its panels",
+        "tags": [
+          "analytics"
         ]
       }
     },

@@ -1,0 +1,261 @@
+"""A Statistics dashboard belongs to one user, and only describes what to read.
+
+Another user's dashboard is invisible: listing leaves it out and a change or
+delete answers 404, never 403, so even its existence stays private. Names are
+unique per user. Panels are a closed set of shapes, so a panel the dashboard
+could not draw is refused when it is saved rather than when it is viewed.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlmodel import Session, select
+
+from app.db.models import StatisticsDashboard, User
+from tests.integration.conftest import UserHeaders
+
+URL = "/api/v1/analytics/dashboards"
+TREND: dict[str, Any] = {
+    "id": "prints",
+    "kind": "trend",
+    "measure": "completed_prints",
+    "step": "day",
+    "chart": "line",
+    "width": 2,
+}
+CAUSES: dict[str, Any] = {"id": "causes", "kind": "failure_causes", "printer_id": 3}
+
+
+def _create(
+    client: TestClient,
+    headers: dict[str, str],
+    name: str = "Morning check",
+    panels: list[dict[str, Any]] | None = None,
+):
+    return client.post(
+        URL, headers=headers, json={"name": name, "panels": panels or [TREND]}
+    )
+
+
+class TestCreateDashboard:
+    def test_returns_the_panels_with_their_defaults(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        response = _create(client, user_headers(), panels=[TREND, CAUSES])
+
+        assert response.status_code == 201, response.text
+        assert response.json()["panels"] == [
+            {**TREND, "printer_id": None},
+            {**CAUSES, "width": 1},
+        ]
+
+    def test_trims_the_name(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        response = _create(client, user_headers(), name="  Costs  ")
+
+        assert response.json()["name"] == "Costs"
+
+    def test_rejects_a_blank_name(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        response = _create(client, user_headers(), name="   ")
+
+        assert response.status_code == 422, response.text
+
+    def test_rejects_a_name_the_user_already_has(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers()
+        _create(client, headers)
+
+        response = _create(client, headers)
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "dashboard_name_exists"
+
+    def test_lets_two_users_share_a_name(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        _create(client, user_headers("first"))
+
+        response = _create(client, user_headers("second"))
+
+        assert response.status_code == 201, response.text
+
+    def test_refuses_a_read_only_token(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        response = _create(client, user_headers(scope="read"))
+
+        assert (response.status_code, response.json()["detail"]) == (
+            401,
+            "insufficient_scope",
+        )
+
+    @pytest.mark.parametrize(
+        "panel",
+        [
+            pytest.param({**TREND, "kind": "gauge"}, id="unknown kind"),
+            pytest.param(
+                {"id": "x", "kind": "by_printer", "measure": "print_hours"},
+                id="print hours per printer",
+            ),
+            pytest.param({**TREND, "printer_id": 0}, id="printer zero"),
+            pytest.param({**TREND, "width": 4}, id="wider than the grid"),
+            pytest.param({**TREND, "id": "has space"}, id="malformed id"),
+            pytest.param(
+                {
+                    "id": "x",
+                    "kind": "figure",
+                    "measure": "completed_prints",
+                    "step": "day",
+                },
+                id="figure with a step",
+            ),
+        ],
+    )
+    def test_rejects_a_panel_it_cannot_draw(
+        self, client: TestClient, user_headers: UserHeaders, panel: dict[str, Any]
+    ) -> None:
+        response = _create(client, user_headers(), panels=[panel])
+
+        assert response.status_code == 422, response.text
+
+    def test_rejects_two_panels_with_one_id(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        response = _create(
+            client, user_headers(), panels=[TREND, {**CAUSES, "id": "prints"}]
+        )
+
+        assert response.status_code == 422, response.text
+
+    def test_rejects_more_panels_than_a_dashboard_holds(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        panels = [{**CAUSES, "id": f"p{index}"} for index in range(25)]
+
+        response = _create(client, user_headers(), panels=panels)
+
+        assert response.status_code == 422, response.text
+
+
+class TestListDashboards:
+    def test_lists_dashboards_in_the_order_they_were_made(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers()
+        for name in ("Zebra", "Alpha"):
+            _create(client, headers, name=name)
+
+        listed = client.get(URL, headers=headers).json()
+
+        assert [row["name"] for row in listed] == ["Zebra", "Alpha"]
+
+    def test_leaves_out_another_users_dashboards(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        _create(client, user_headers("owner"))
+
+        listed = client.get(URL, headers=user_headers("stranger")).json()
+
+        assert listed == []
+
+    def test_requires_a_signed_in_user(self, client: TestClient) -> None:
+        response = client.get(URL)
+
+        assert response.status_code == 401, response.text
+
+
+class TestUpdateDashboard:
+    def test_replaces_the_panels(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers()
+        created = _create(client, headers).json()
+
+        response = client.patch(
+            f"{URL}/{created['id']}", headers=headers, json={"panels": [CAUSES]}
+        )
+
+        assert response.status_code == 200, response.text
+        assert [panel["id"] for panel in response.json()["panels"]] == ["causes"]
+
+    def test_keeps_the_panels_when_renaming(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers()
+        created = _create(client, headers).json()
+
+        renamed = client.patch(
+            f"{URL}/{created['id']}", headers=headers, json={"name": "Weekly"}
+        ).json()
+
+        assert (renamed["name"], renamed["panels"]) == ("Weekly", created["panels"])
+
+    def test_rejects_renaming_onto_another_of_the_users_dashboards(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers()
+        _create(client, headers, name="Costs")
+        second = _create(client, headers, name="Quality").json()
+
+        response = client.patch(
+            f"{URL}/{second['id']}", headers=headers, json={"name": "Costs"}
+        )
+
+        assert response.status_code == 409, response.text
+
+    def test_answers_not_found_for_another_users_dashboard(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        created = _create(client, user_headers("owner")).json()
+
+        response = client.patch(
+            f"{URL}/{created['id']}",
+            headers=user_headers("stranger"),
+            json={"name": "Mine now"},
+        )
+
+        assert response.status_code == 404, response.text
+
+
+class TestDeleteDashboard:
+    def test_removes_the_dashboard(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers()
+        created = _create(client, headers).json()
+
+        response = client.delete(f"{URL}/{created['id']}", headers=headers)
+
+        assert response.status_code == 204, response.text
+        assert client.get(URL, headers=headers).json() == []
+
+    def test_answers_not_found_for_another_users_dashboard(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        owner = user_headers("owner")
+        created = _create(client, owner).json()
+
+        response = client.delete(
+            f"{URL}/{created['id']}", headers=user_headers("stranger")
+        )
+
+        assert response.status_code == 404, response.text
+        assert len(client.get(URL, headers=owner).json()) == 1
+
+    def test_goes_with_its_owner(
+        self, client: TestClient, user_headers: UserHeaders, db_session: Session
+    ) -> None:
+        _create(client, user_headers("leaver"))
+        owner = db_session.exec(select(User).where(User.username == "leaver")).one()
+
+        db_session.delete(owner)
+        db_session.commit()
+
+        assert db_session.exec(select(StatisticsDashboard)).all() == []

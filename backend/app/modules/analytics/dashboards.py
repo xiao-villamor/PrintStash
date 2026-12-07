@@ -1,0 +1,236 @@
+"""Personal Statistics dashboards: named arrangements of panels, one owner each.
+
+A panel only describes what to read. Every panel's figures come from the
+statistics catalog at view time, under the viewer's own permissions, so a
+dashboard never stores numbers and never widens what its owner may see.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from enum import StrEnum
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session, col, select
+
+from app.core.time import utcnow
+from app.db.models import StatisticsDashboard
+from app.modules.analytics.metric_catalog import CalendarGrain
+
+MAX_PANELS = 24
+
+
+class DashboardMeasure(StrEnum):
+    """What a trend or a figure counts."""
+
+    COMPLETED_PRINTS = "completed_prints"
+    FAILED_PRINTS = "failed_prints"
+    SUCCESS_RATE = "success_rate"
+    PRINT_HOURS = "print_hours"
+    FILAMENT_KG = "filament_kg"
+    PRINT_COST = "print_cost"
+
+
+class PrinterMeasure(StrEnum):
+    """The measures the catalog totals per printer; print hours are not among them."""
+
+    COMPLETED_PRINTS = "completed_prints"
+    FAILED_PRINTS = "failed_prints"
+    SUCCESS_RATE = "success_rate"
+    FILAMENT_KG = "filament_kg"
+    PRINT_COST = "print_cost"
+
+
+class TrendChart(StrEnum):
+    LINE = "line"
+    BARS = "bars"
+
+
+PanelId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,40}$")]
+PrinterScope = Annotated[int | None, Field(default=None, gt=0)]
+
+
+class _Panel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: PanelId
+    # Columns of the three-column dashboard grid.
+    width: Literal[1, 2, 3] = 1
+
+
+class TrendPanel(_Panel):
+    """One measure per calendar bucket, on every printer or on one."""
+
+    kind: Literal["trend"]
+    measure: DashboardMeasure
+    step: CalendarGrain
+    chart: TrendChart
+    printer_id: PrinterScope
+
+
+class FigurePanel(_Panel):
+    """One measure over the whole period, against the period before."""
+
+    kind: Literal["figure"]
+    measure: DashboardMeasure
+    printer_id: PrinterScope
+
+
+class PrinterPanel(_Panel):
+    """One measure for each printer, side by side."""
+
+    kind: Literal["by_printer"]
+    measure: PrinterMeasure
+
+
+class FailureCausesPanel(_Panel):
+    kind: Literal["failure_causes"]
+    printer_id: PrinterScope
+
+
+class MaterialsPanel(_Panel):
+    kind: Literal["materials"]
+    printer_id: PrinterScope
+
+
+DashboardPanel = Annotated[
+    TrendPanel | FigurePanel | PrinterPanel | FailureCausesPanel | MaterialsPanel,
+    Field(discriminator="kind"),
+]
+_PANELS = TypeAdapter(list[DashboardPanel])
+DashboardName = Annotated[str, Field(min_length=1, max_length=80)]
+
+
+def _distinct(panels: list[DashboardPanel]) -> list[DashboardPanel]:
+    ids = [panel.id for panel in panels]
+    if len(set(ids)) != len(ids):
+        raise ValueError("Panel ids must be distinct")
+    return panels
+
+
+class DashboardCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: DashboardName
+    panels: list[DashboardPanel] = Field(default_factory=list, max_length=MAX_PANELS)
+
+    @model_validator(mode="after")
+    def _panels_distinct(self) -> DashboardCreate:
+        _distinct(self.panels)
+        return self
+
+
+class DashboardUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: DashboardName | None = None
+    panels: list[DashboardPanel] | None = Field(default=None, max_length=MAX_PANELS)
+
+    @model_validator(mode="after")
+    def _panels_distinct(self) -> DashboardUpdate:
+        if self.panels is not None:
+            _distinct(self.panels)
+        return self
+
+
+class DashboardRead(BaseModel):
+    id: int
+    name: str
+    panels: list[DashboardPanel]
+    created_at: datetime
+    updated_at: datetime
+
+
+class DashboardNameTaken(Exception):
+    """The owner already has a dashboard with this name."""
+
+
+def _name(value: str) -> str:
+    name = value.strip()
+    if not name:
+        raise ValueError("A dashboard needs a name")
+    return name
+
+
+def _read(row: StatisticsDashboard) -> DashboardRead:
+    assert row.id is not None
+    return DashboardRead(
+        id=row.id,
+        name=row.name,
+        panels=_PANELS.validate_python(json.loads(row.panels_json)),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _dump(panels: list[DashboardPanel]) -> str:
+    return _PANELS.dump_json(panels).decode()
+
+
+def _owned(
+    session: Session, user_id: int, dashboard_id: int
+) -> StatisticsDashboard | None:
+    return session.exec(
+        select(StatisticsDashboard).where(
+            StatisticsDashboard.id == dashboard_id,
+            StatisticsDashboard.user_id == user_id,
+        )
+    ).first()
+
+
+def _save(session: Session, row: StatisticsDashboard) -> DashboardRead:
+    session.add(row)
+    try:
+        session.commit()
+    except IntegrityError as error:
+        session.rollback()
+        raise DashboardNameTaken from error
+    session.refresh(row)
+    return _read(row)
+
+
+def list_dashboards(session: Session, user_id: int) -> list[DashboardRead]:
+    """The owner's dashboards in the order they made them."""
+    rows = session.exec(
+        select(StatisticsDashboard)
+        .where(StatisticsDashboard.user_id == user_id)
+        .order_by(col(StatisticsDashboard.created_at), col(StatisticsDashboard.id))
+    ).all()
+    return [_read(row) for row in rows]
+
+
+def create_dashboard(
+    session: Session, user_id: int, payload: DashboardCreate
+) -> DashboardRead:
+    return _save(
+        session,
+        StatisticsDashboard(
+            user_id=user_id, name=_name(payload.name), panels_json=_dump(payload.panels)
+        ),
+    )
+
+
+def update_dashboard(
+    session: Session, user_id: int, dashboard_id: int, payload: DashboardUpdate
+) -> DashboardRead | None:
+    row = _owned(session, user_id, dashboard_id)
+    if row is None:
+        return None
+    if payload.name is not None:
+        row.name = _name(payload.name)
+    if payload.panels is not None:
+        row.panels_json = _dump(payload.panels)
+    row.updated_at = utcnow()
+    return _save(session, row)
+
+
+def delete_dashboard(session: Session, user_id: int, dashboard_id: int) -> bool:
+    row = _owned(session, user_id, dashboard_id)
+    if row is None:
+        return False
+    session.delete(row)
+    session.commit()
+    return True
