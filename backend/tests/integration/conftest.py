@@ -89,6 +89,7 @@ from tests.factories.protocols import (
     MakeSimilarityDecision,
     MakeSimilarityObservation,
     MakeSimilarityRun,
+    MakeSourceArchive,
     MakeStorageConnection,
     MakeStoragePublicationLocator,
     MakeSubjectCaption,
@@ -330,6 +331,12 @@ def make_inbox_result(db_session: Session) -> Any:
 def make_external_library(db_session: Session) -> MakeExternalLibrary:
     """A mirrored NAS folder. `scanning=True` holds a live scan claim."""
     return _bound(factories.build_external_library, db_session)
+
+
+@pytest.fixture
+def make_source_archive(db_session: Session) -> MakeSourceArchive:
+    """An archive a scan listed; no *collection* files it at the root."""
+    return _bound(factories.build_source_archive, db_session)
 
 
 @pytest.fixture

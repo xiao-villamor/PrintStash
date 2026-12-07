@@ -10,7 +10,7 @@
  * Without the environment path the suite reports them as skipped rather than
  * treating an arbitrary directory as safe.
  */
-import { access, mkdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { test, expect } from "./helpers";
@@ -445,6 +445,84 @@ test.describe("source conditional editing", () => {
       await page.request.put("/api/v1/config", {
         data: { external_libraries_enabled: config.external_libraries_enabled },
       });
+    }
+  });
+});
+
+test.describe("mounted library source archives", () => {
+  test("lists a folder's archive files for download", async ({ page }) => {
+    if (!externalRoot) {
+      test.skip(
+        true,
+        "Issue #237: Set PLAYWRIGHT_EXTERNAL_LIBRARY_ROOT to an existing test-owned directory to run this contract. https://github.com/xiao-villamor/PrintStash/issues/237",
+      );
+      return;
+    }
+    const stamp = Date.now();
+    const name = `e2e-archives-${stamp}`;
+    const folderName = `Kits ${stamp}`;
+    const root = path.join(externalRoot, name);
+    const archiveBytes = Buffer.from(`PK archive ${stamp}`);
+    let libraryId: number | null = null;
+
+    await mkdir(path.join(root, folderName), { recursive: true });
+    await writeFile(path.join(root, folderName, "Sub-archive.zip"), archiveBytes);
+    await writeFile(path.join(root, folderName, "part.gcode"), `; part ${stamp}\nG28\n`);
+    try {
+      expect(
+        (
+          await page.request.put("/api/v1/config", { data: { external_libraries_enabled: true } })
+        ).ok(),
+      ).toBe(true);
+      const created = await page.request.post("/api/v1/libraries", {
+        data: { name, root_path: root, scan_schedule: "", watch_mode: "off" },
+      });
+      expect(created.status()).toBe(201);
+      libraryId = Number((await created.json()).id);
+
+      await page.goto("/settings?section=libraries");
+      const row = page.getByRole("listitem").filter({ hasText: name });
+      await row.getByRole("button", { name: "Edit source" }).click();
+      const dialog = page.getByRole("dialog", { name: "Edit source" });
+      await dialog.getByRole("combobox", { name: "Archive files" }).selectOption("list");
+      await dialog.getByRole("button", { name: "Save changes" }).click();
+      await expect(row.getByText(/Lists archives/)).toBeVisible();
+
+      let collectionPath = "";
+      await expect
+        .poll(
+          async () => {
+            const collections = await (await page.request.get("/api/v1/collections")).json();
+            const folder = collections.find((item: { name: string }) => item.name === folderName);
+            if (!folder) return 0;
+            collectionPath = folder.path;
+            const listed = await (
+              await page.request.get(`/api/v1/source-archives?collection_id=${folder.id}`)
+            ).json();
+            return listed.total;
+          },
+          { timeout: 60_000 },
+        )
+        .toBe(1);
+
+      await page.goto(`/?c=${encodeURIComponent(collectionPath)}`);
+      const archives = page.getByRole("region", { name: "Archives" });
+      await expect(archives.getByText("Sub-archive.zip")).toBeVisible({ timeout: 30_000 });
+      const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        archives.getByRole("button", { name: "Download Sub-archive.zip" }).click(),
+      ]);
+      expect(download.suggestedFilename()).toBe("Sub-archive.zip");
+      const saved = await download.path();
+      if (saved === null) throw new Error("The archive download did not finish");
+      expect(await readFile(saved)).toEqual(archiveBytes);
+    } finally {
+      try {
+        if (libraryId !== null) await page.request.delete(`/api/v1/libraries/${libraryId}`);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+        await page.request.put("/api/v1/config", { data: { external_libraries_enabled: false } });
+      }
     }
   });
 });

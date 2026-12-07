@@ -159,6 +159,24 @@ runs inside the full API image, not as another container, and it does not expose
 a separate user-facing endpoint. The lite API image cannot activate remote
 profiles.
 
+## Archive Files In A Source
+
+A scan skips ZIP, 7z, RAR and tar files by default. To show them, open
+Settings → Library sources → Edit source and set **Archive files** to **List
+archives for download**. PrintStash then scans the source again and lists each
+archive under the collection of the folder that holds it. An archive in the
+source root appears only to administrators.
+
+Archives are recognised by name (`.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`,
+`.tgz`, `.tar.bz2`, `.tar.xz`). PrintStash records the name, size and
+modification time only. It does not open, hash or copy an archive, and models
+inside it are not indexed.
+
+A download streams the archive from the source. It is refused when the file
+has gone or its size or modification time no longer matches the last scan; scan
+the source again to refresh the listing. Setting the option back to **Leave
+archives out** removes the listing immediately.
+
 ## Network And Scan Budgets
 
 Remote discovery is intentionally conservative:

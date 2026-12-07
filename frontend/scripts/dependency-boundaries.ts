@@ -81,6 +81,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
     "navigation-reads",
     "reading-position",
     "saved-views",
+    "source-archives",
     "thumbnails",
     "taxonomy",
     "metadata",

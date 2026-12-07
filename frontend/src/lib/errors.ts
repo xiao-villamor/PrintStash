@@ -233,6 +233,12 @@ const ERROR_MESSAGES = {
   archive_unsafe_entry: "The archive contains an unsafe file path.",
   archive_format_unavailable: "This archive is compressed in a way this server can't extract.",
   archive_encrypted: "This archive is password-protected. Remove the password and upload it again.",
+  source_archive_missing:
+    "This archive is no longer in its source folder. Scan the source to refresh the list.",
+  source_archive_changed:
+    "This archive changed since the last scan. Scan the source, then download it again.",
+  library_source_unavailable:
+    "The source holding this archive cannot be read right now. Check that it is mounted or reachable.",
   archive_review_stale:
     "The archive limits changed since this review. Upload the archive again to review it.",
   document_import_result_missing:

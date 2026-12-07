@@ -15,10 +15,12 @@ from sqlalchemy.orm import Mapped, column_property
 from sqlmodel import Field, select
 
 from app.core.time import utcnow
+from app.db.enum_columns import EnumText, enum_check
 
 from .base import SQLModel
 from .library import LibraryRevision
 from .types import (
+    ExternalLibraryArchiveMode,
     ExternalLibraryCollectionMode,
     ExternalLibraryScanStatus,
     ExternalLibraryWatchMode,
@@ -38,6 +40,7 @@ class ExternalLibrary(SQLModel, table=True):
     """
 
     __tablename__ = "external_libraries"
+    __table_args__ = (enum_check("archive_mode", ExternalLibraryArchiveMode),)
 
     id: Optional[int] = Field(default=None, primary_key=True)
     edit_version: int = Field(
@@ -80,6 +83,16 @@ class ExternalLibrary(SQLModel, table=True):
     )
     target_collection_id: Optional[int] = Field(
         default=None, foreign_key="collections.id"
+    )
+    # Whether scans list the source's archive files (see the enum). Off for
+    # every source until an administrator switches it on.
+    archive_mode: ExternalLibraryArchiveMode = Field(
+        default=ExternalLibraryArchiveMode.IGNORE,
+        sa_column=Column(
+            EnumText(ExternalLibraryArchiveMode),
+            nullable=False,
+            server_default=ExternalLibraryArchiveMode.IGNORE.value,
+        ),
     )
 
     last_scanned_at: Optional[NaiveDatetime] = Field(default=None)
@@ -228,6 +241,43 @@ class ExternalLibraryObservation(SQLModel, table=True):
         default=None, foreign_key="files.id", ondelete="CASCADE"
     )
     created_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class SourceArchive(SQLModel, table=True):
+    """An archive file a Library source holds, listed in its folder.
+
+    A scan of a source whose ``archive_mode`` lists archives mirrors each
+    archive file it sees into one row, and removes the row once the archive
+    is gone. It is neither a Model nor an Artifact: nothing is extracted,
+    hashed or copied, and a download streams the source's current bytes after
+    checking they are still the size (and mtime) the scan recorded.
+    """
+
+    __tablename__ = "source_archives"
+    __table_args__ = (
+        UniqueConstraint("library_id", "source_key", name="uq_source_archive_key"),
+        # The folder listing: one collection's archives by name.
+        Index("ix_source_archive_collection_name", "collection_id", "name"),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    # Reads by library use the unique (library_id, source_key) index.
+    library_id: int = Field(foreign_key="external_libraries.id", ondelete="CASCADE")
+    # Source-relative path, as ``File.source_key`` for linked files.
+    source_key: str = Field(max_length=4096)
+    # The folder's collection; NULL files it at the library root.
+    collection_id: Optional[int] = Field(
+        default=None, foreign_key="collections.id", ondelete="SET NULL"
+    )
+    name: str = Field(max_length=1024)
+    size_bytes: int = Field(sa_column=Column(BigInteger, nullable=False))
+    # The source's modification time; NULL when a remote listing has none.
+    source_mtime: Optional[float] = None
+    # The scan that last saw the archive: the mounted scan's claim or the
+    # remote discovery epoch. A completed scan removes rows it did not see.
+    observed_scan: str = Field(max_length=64)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 ExternalLibrary.database_epoch = column_property(
