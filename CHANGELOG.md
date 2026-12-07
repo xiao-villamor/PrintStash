@@ -26,6 +26,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - Statistics surfaces print insights with sample counts, confidence intervals, daily charts for the exact print cohort and personal feedback. Administrators can confirm duration corrections and maintenance windows, subscribe to insights and see matching failure history before queueing.
 - Mounted Library sources are read-only by default. Adding and scanning a folder writes nothing into it, so it works on a `:ro` mount, and new revisions of its Models are saved to the vault; the revision dialog says so. Write-back into the folder is now a per-source switch in Settings. Sources enrolled by an earlier release keep write-back on.
 - A scan that finds many indexed files missing, on a mounted or remote source, now stops and lists them in Settings. Approve that exact number to remove them; files moved to another folder of the source keep their Model and history.
+- Archive imports open archives inside the uploaded archive, such as a ZIP of per-part RAR or 7z files, as folders of the review, up to three layers by default (`VAULT_MAX_ARCHIVE_LAYERS`). Their models import into collections named after each archive. An inner archive that is password-protected, damaged, nested too deep, over a limit or in an unsupported format is listed with its reason while the rest stays importable.
 
 ### Changed
 

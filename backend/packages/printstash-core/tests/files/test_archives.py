@@ -347,6 +347,22 @@ class TestSafeEntryName:
     @pytest.mark.parametrize(
         "name",
         [
+            pytest.param("part\n.stl", id="newline"),
+            pytest.param("dir/\x1b[31mpart.stl", id="escape-sequence"),
+            pytest.param("part\x00.stl", id="nul"),
+            pytest.param("part\x7f.stl", id="delete"),
+            pytest.param("part\x85.stl", id="c1-next-line"),
+        ],
+    )
+    def test_refuses_a_name_holding_a_control_character(self, name: str) -> None:
+        assert safe_entry_name(name) is False
+
+    def test_accepts_a_name_in_another_script(self) -> None:
+        assert safe_entry_name("piezas/brazo_ñ_日本.stl") is True
+
+    @pytest.mark.parametrize(
+        "name",
+        [
             pytest.param("part.stl", id="root"),
             pytest.param("nested/part.stl", id="nested"),
             pytest.param("a/b/c/part.stl", id="deep"),

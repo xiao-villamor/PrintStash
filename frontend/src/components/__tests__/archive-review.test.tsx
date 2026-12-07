@@ -14,7 +14,7 @@ import { clearCompletedTasks, createTask, listTasks, updateTask } from "@/lib/ta
 import { aCollection, aJob } from "@/test-support/factories";
 import { json, renderApp, type RouteAnswer } from "@/test-support/render";
 import { storeLogin } from "@/lib/auth-store";
-import type { ArchiveEntry } from "@/types";
+import type { ArchiveEntry, ExpandedArchive, SkippedArchive } from "@/types";
 
 const entries: ArchiveEntry[] = [
   { name: "Animals/cat.stl", size_bytes: 12, file_type: "stl", is_image: false },
@@ -28,6 +28,8 @@ function openReview(
   options: {
     broken?: boolean;
     entries?: ArchiveEntry[];
+    expanded?: ExpandedArchive[];
+    skipped?: SkippedArchive[];
     collection?: string | null;
     readJob?: RouteAnswer;
     select?: RouteAnswer;
@@ -59,6 +61,8 @@ function openReview(
                   archive_id: "archive-1",
                   archive_name: "parts.zip",
                   entries: options.entries ?? entries,
+                  ...(options.expanded && { expanded_archives: options.expanded }),
+                  ...(options.skipped && { skipped_archives: options.skipped }),
                 },
           }),
         ),
@@ -484,5 +488,84 @@ describe("Archive grouping", () => {
     await userEvent.type(screen.getByLabelText("Piece name: Animals/cat.stl"), "Edited cat");
     await userEvent.click(screen.getByRole("button", { name: "Open folder Animals" }));
     expect(screen.getByLabelText("Piece name: Animals/cat.stl")).toHaveValue("Edited cat");
+  });
+
+  describe("archives inside the upload", () => {
+    const nested: ArchiveEntry[] = [
+      { name: "top.stl", size_bytes: 12, file_type: "stl", is_image: false },
+      { name: "parts/arm.rar/arm.stl", size_bytes: 12, file_type: "stl", is_image: false },
+      {
+        name: "parts/arm.rar/hand.7z/hand.stl",
+        size_bytes: 12,
+        file_type: "stl",
+        is_image: false,
+      },
+    ];
+    const opened: ExpandedArchive[] = [
+      { path: "parts/arm.rar", layer: 2 },
+      { path: "parts/arm.rar/hand.7z", layer: 3 },
+    ];
+
+    it("marks an opened inner archive as an archive folder", async () => {
+      openReview({ entries: nested, expanded: opened });
+      await userEvent.click(await screen.findByRole("button", { name: "Open folder parts" }));
+
+      expect(screen.getByText("Archive · 0 of 2 files selected")).toBeVisible();
+    });
+
+    it("shows a nested entry's path through its archives in search results", async () => {
+      openReview({ entries: nested, expanded: opened });
+      await userEvent.type(
+        await screen.findByRole("textbox", { name: "Search ZIP files" }),
+        "hand",
+      );
+
+      expect(await screen.findByText("parts/arm.rar › hand.7z › hand.stl")).toBeVisible();
+    });
+
+    it("imports a nested entry by its full path", async () => {
+      const app = openReview({ entries: nested, expanded: opened });
+      await userEvent.click(await screen.findByRole("button", { name: "Open folder parts" }));
+      await userEvent.click(screen.getByRole("button", { name: "Select folder arm.rar" }));
+      await userEvent.click(screen.getByRole("button", { name: "Import 2 selected" }));
+
+      await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+      expect(JSON.parse(app.requestsWithMethod("POST")[0].body).names).toEqual([
+        "parts/arm.rar/arm.stl",
+        "parts/arm.rar/hand.7z/hand.stl",
+      ]);
+    });
+
+    it("lists a skipped inner archive with its reason", async () => {
+      openReview({
+        entries: nested,
+        expanded: opened,
+        skipped: [{ path: "locked.7z", layer: 2, size_bytes: 2048, reason: "encrypted" }],
+      });
+      await userEvent.click(await screen.findByRole("button", { name: /Archives not opened/ }));
+
+      const section = screen.getByRole("region", { name: "Archives not opened" });
+      expect(within(section).getByText("locked.7z")).toBeVisible();
+      expect(within(section).getByText("Password-protected")).toBeVisible();
+    });
+
+    it("hides the skipped-archive list when every inner archive opened", async () => {
+      openReview({ entries: nested, expanded: opened, skipped: [] });
+      await screen.findByRole("button", { name: "Open folder parts" });
+
+      expect(screen.queryByRole("button", { name: /Archives not opened/ })).not.toBeInTheDocument();
+    });
+
+    it("keeps a plain folder named like an archive a plain folder", async () => {
+      openReview({
+        entries: [
+          { name: "renders.zip/front.stl", size_bytes: 12, file_type: "stl", is_image: false },
+        ],
+      });
+
+      await screen.findByRole("button", { name: "Open folder renders.zip" });
+
+      expect(screen.queryByText(/^Archive ·/)).not.toBeInTheDocument();
+    });
   });
 });

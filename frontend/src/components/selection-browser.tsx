@@ -158,6 +158,7 @@ export function SelectionFolderCard({
   openLabel,
   onOpen,
   summary,
+  icon,
   selection,
 }: {
   name: string;
@@ -165,6 +166,8 @@ export function SelectionFolderCard({
   openLabel: string;
   onOpen: () => void;
   summary: ReactNode;
+  /** Replaces the folder icon, for a folder that is something else (an archive). */
+  icon?: ReactNode;
   selection?: {
     selected: boolean;
     partial: boolean;
@@ -194,7 +197,7 @@ export function SelectionFolderCard({
           title={path}
           onClick={onOpen}
         >
-          <Folder className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+          {icon ?? <Folder className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />}
           <span className="line-clamp-2 break-words text-sm font-medium">{name}</span>
         </Button>
         {selection && (
