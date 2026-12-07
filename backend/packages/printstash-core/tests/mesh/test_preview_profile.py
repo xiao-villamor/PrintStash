@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 import printstash_core.mesh.preview_profile as profile_module
-from printstash_core.mesh.preview_profile import PREVIEW_PROFILE
+from printstash_core.mesh.preview_profile import PREVIEW_PROFILE, ThumbnailSupersample
 
 
 class TestPreviewProfile:
@@ -193,3 +193,56 @@ class TestPreviewRasterizerRecipe:
 
         with profile_module.appearance_scope(appearance):
             assert profile_module.preview_rasterizer_recipe(matte=True) == original
+
+
+class TestThumbnailSupersample:
+    @staticmethod
+    @pytest.mark.parametrize(
+        ("supersample", "size"),
+        [
+            (ThumbnailSupersample.X1, (640, 480, 1)),
+            (ThumbnailSupersample.X1_5, (960, 720, 1.5)),
+            (ThumbnailSupersample.X2, (1280, 960, 2)),
+        ],
+        ids=lambda value: (
+            value.value if isinstance(value, ThumbnailSupersample) else ""
+        ),
+    )
+    def test_scales_the_standard_cover(
+        supersample: ThumbnailSupersample, size: tuple[int, int, float]
+    ) -> None:
+        assert PREVIEW_PROFILE.supersampled_size(640, 480, supersample) == size
+
+    @staticmethod
+    def test_scales_the_compact_cover_exactly() -> None:
+        assert PREVIEW_PROFILE.supersampled_size(
+            320, 240, ThumbnailSupersample.X1_5
+        ) == (480, 360, 1.5)
+
+    @staticmethod
+    def test_two_times_is_the_profile_default() -> None:
+        assert PREVIEW_PROFILE.supersampled_size(
+            640, 480, ThumbnailSupersample.X2
+        ) == PREVIEW_PROFILE.supersampled_size(640, 480)
+
+    @staticmethod
+    @pytest.mark.parametrize("supersample", list(ThumbnailSupersample))
+    def test_large_covers_keep_the_profile_factor(
+        supersample: ThumbnailSupersample,
+    ) -> None:
+        assert PREVIEW_PROFILE.supersampled_size(1280, 960, supersample) == (
+            1280,
+            960,
+            1,
+        )
+
+    @staticmethod
+    def test_rounds_a_custom_width_to_whole_pixels() -> None:
+        assert PREVIEW_PROFILE.supersampled_size(
+            513, 385, ThumbnailSupersample.X1_5
+        ) == (770, 578, 1.5)
+
+    @staticmethod
+    def test_rejects_an_unknown_factor() -> None:
+        with pytest.raises(ValueError):
+            ThumbnailSupersample("3x")

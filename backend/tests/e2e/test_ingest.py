@@ -433,6 +433,65 @@ class TestMetadata:
             assert 0 < top < bottom < 384
 
     @pytest.mark.asyncio
+    async def test_renders_new_covers_at_the_configured_supersample(
+        self, api, tmp_path, e2e_db, monkeypatch
+    ):
+        """Settings → Previews → Supersampling changes how new covers are sampled."""
+        from printstash_core.mesh.preview_profile import ThumbnailSupersample
+
+        from app.modules.media import mesh_render
+        from app.modules.media.visual_loading import load_visual_mesh
+        from tests.factories.geometry import tetrahedron
+
+        monkeypatch.setitem(_overlay, "model_thumbnail_width", 640)
+        source = tetrahedron().export(file_type="stl")
+        headers = await _setup_and_login(api, tmp_path)
+        configured = await api.put(
+            "/api/v1/config",
+            json={"model_thumbnail_supersample": "1.5x"},
+            headers=headers,
+        )
+        assert configured.status_code == 200, configured.text
+        assert configured.json()["model_thumbnail_supersample"] == "1.5x"
+
+        uploaded = await api.post(
+            "/api/v1/ingest/model",
+            files={"file": ("sampled.stl", source, "application/octet-stream")},
+            data={"model_name": "Sampled"},
+            headers=headers,
+        )
+        assert uploaded.status_code == 202, uploaded.text
+        job = await _await_job(api, headers, uploaded.json()["job_id"])
+        assert job["state"] == "completed", job
+        file_id = job["file_id"]
+        assert (await _thumbnail_derivative(api, headers, file_id))["state"] == "ready"
+        thumbnail = await api.get(f"/api/v1/files/{file_id}/thumbnail", headers=headers)
+        assert thumbnail.status_code == 200
+        with Image.open(io.BytesIO(thumbnail.content)) as image:
+            assert image.size == (640, 480)
+            served = np.asarray(image.convert("RGBA"))[..., 3]
+
+        path = tmp_path / "sampled.stl"
+        path.write_bytes(source)
+
+        def alpha(supersample: ThumbnailSupersample) -> np.ndarray:
+            monkeypatch.setitem(_overlay, "model_thumbnail_supersample", supersample)
+            cover = mesh_render.render_mesh_thumbnail(
+                load_visual_mesh(path, ".stl"),
+                path.name,
+                640,
+                480,
+                output_format="WEBP",
+            )
+            assert cover is not None
+            with Image.open(io.BytesIO(cover)) as image:
+                return np.asarray(image.convert("RGBA"))[..., 3]
+
+        # WebP keeps alpha losslessly: edge coverage identifies the sampling.
+        np.testing.assert_array_equal(served, alpha(ThumbnailSupersample.X1_5))
+        assert not np.array_equal(served, alpha(ThumbnailSupersample.X2))
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("file_type", ["gltf", "3dm", "fbx"])
     async def test_previews_an_exchange_format_in_millimetres(
         self, api, tmp_path, e2e_db, file_type

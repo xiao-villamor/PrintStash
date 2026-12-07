@@ -93,6 +93,29 @@ class PreviewLighting:
     specular_power: float
 
 
+class ThumbnailSupersample(StrEnum):
+    """Studio cover supersampling, applied up to the profile's small-output width.
+
+    Larger outputs keep the profile's large factor. ``2x`` is the profile's
+    historical small factor and renders byte-identically to the default.
+    """
+
+    X1 = "1x"
+    X1_5 = "1.5x"
+    X2 = "2x"
+
+    @property
+    def factor(self) -> float:
+        return _SUPERSAMPLE_FACTORS[self]
+
+
+_SUPERSAMPLE_FACTORS: dict[ThumbnailSupersample, float] = {
+    ThumbnailSupersample.X1: 1,
+    ThumbnailSupersample.X1_5: 1.5,
+    ThumbnailSupersample.X2: 2,
+}
+
+
 @dataclass(frozen=True)
 class PreviewProfile:
     version: int
@@ -116,6 +139,25 @@ class PreviewProfile:
         if output_width <= self.supersample_max_output_width:
             return self.supersample_small_factor
         return self.supersample_large_factor
+
+    def supersampled_size(
+        self,
+        width: int,
+        height: int,
+        supersample: ThumbnailSupersample | None = None,
+    ) -> tuple[int, int, float]:
+        """Raster dimensions and factor for an output.
+
+        ``None`` keeps the profile factor. A chosen factor applies only up to
+        the small-output width. Dimensions round to whole pixels; the preset
+        outputs (320 × 240, 640 × 480) are exact at every factor.
+        """
+        factor: float = (
+            supersample.factor
+            if supersample is not None and width <= self.supersample_max_output_width
+            else self.supersample_for(width)
+        )
+        return round(width * factor), round(height * factor), factor
 
 
 def _read_profile(filename: str) -> tuple[bytes, Mapping[str, object]]:
@@ -304,4 +346,9 @@ def preview_rasterizer_recipe(*, matte: bool) -> str:
     return f"{RASTERIZER_RECIPE}-{preview_appearance().fingerprint}"
 
 
-__all__ = ["PREVIEW_PROFILE", "REFERENCE_THUMBNAIL_PROFILE", "PreviewProfile"]
+__all__ = [
+    "PREVIEW_PROFILE",
+    "REFERENCE_THUMBNAIL_PROFILE",
+    "PreviewProfile",
+    "ThumbnailSupersample",
+]

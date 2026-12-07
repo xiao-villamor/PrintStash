@@ -27357,6 +27357,16 @@
         "title": "ThermalEvidence",
         "type": "object"
       },
+      "ThumbnailSupersample": {
+        "description": "Studio cover supersampling, applied up to the profile's small-output width.\n\nLarger outputs keep the profile's large factor. ``2x`` is the profile's\nhistorical small factor and renders byte-identically to the default.",
+        "enum": [
+          "1x",
+          "1.5x",
+          "2x"
+        ],
+        "title": "ThumbnailSupersample",
+        "type": "string"
+      },
       "TimeBucketRead": {
         "properties": {
           "bucket": {
@@ -28516,6 +28526,9 @@
             "title": "Manual Local Backup Enabled",
             "type": "boolean"
           },
+          "model_thumbnail_supersample": {
+            "$ref": "#/components/schemas/ThumbnailSupersample"
+          },
           "model_thumbnail_width": {
             "default": 640,
             "title": "Model Thumbnail Width",
@@ -28684,7 +28697,8 @@
           "prefer_rendered_3mf_preview",
           "preview_look",
           "preview_floor_grid",
-          "pricing_defaults"
+          "pricing_defaults",
+          "model_thumbnail_supersample"
         ],
         "title": "VaultConfigRead",
         "type": "object"
@@ -28904,6 +28918,16 @@
               }
             ],
             "title": "Manual Local Backup Enabled"
+          },
+          "model_thumbnail_supersample": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThumbnailSupersample"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model_thumbnail_width": {
             "anyOf": [

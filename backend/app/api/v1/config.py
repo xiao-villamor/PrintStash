@@ -6,7 +6,11 @@ from datetime import datetime
 from typing import Any, Literal, NoReturn, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from printstash_core.mesh.preview_profile import PreviewAppearance, PreviewLook
+from printstash_core.mesh.preview_profile import (
+    PreviewAppearance,
+    PreviewLook,
+    ThumbnailSupersample,
+)
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlmodel import Session
 
@@ -97,6 +101,7 @@ class VaultConfigRead(EditingBase):
     currency: str = "USD"
     pricing_defaults: PricingRates
     model_thumbnail_width: int = 640
+    model_thumbnail_supersample: ThumbnailSupersample
     oidc_enabled: bool = False
     oidc_issuer_url: str = ""
     oidc_client_id: str = ""
@@ -134,6 +139,7 @@ class VaultConfigUpdate(BaseModel):
     currency: Optional[str] = Field(default=None, min_length=3, max_length=3)
     pricing_defaults: PricingRates | None = None
     model_thumbnail_width: Optional[Literal[320, 640, 1280]] = None
+    model_thumbnail_supersample: ThumbnailSupersample | None = None
     oidc_enabled: Optional[bool] = None
     oidc_issuer_url: Optional[str] = Field(default=None, max_length=512)
     oidc_client_id: Optional[str] = Field(default=None, max_length=255)
@@ -562,6 +568,7 @@ def update_config(
             storage_min_free_bytes=body.storage_min_free_bytes,
             trash_retention_days=body.trash_retention_days,
             model_thumbnail_width=body.model_thumbnail_width,
+            model_thumbnail_supersample=body.model_thumbnail_supersample,
             backup_s3_bucket=body.backup_s3_bucket,
             backup_s3_endpoint_url=body.backup_s3_endpoint_url,
             backup_s3_region=body.backup_s3_region,

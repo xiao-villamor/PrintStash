@@ -15,6 +15,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - The analytics API returns bounded printer and print telemetry with explicit coverage gaps, alongside local calendar series for print outcomes, success rates, cost and filament.
 - The analytics catalog measures printer utilization from recorded states and maintenance windows, with separate totals for known offline time and gaps in coverage.
 - An optional DuckDB command exports monthly print outcomes, filament usage, and recorded cost by printer.
+- Administrators can choose the supersampling of generated Model images (1×, 1.5× or 2×) in Settings → Previews to trade edge smoothness for render time.
 - Statistics surfaces print insights with sample counts, confidence intervals, daily charts for the exact print cohort and personal feedback. Administrators can confirm duration corrections and maintenance windows, subscribe to insights and see matching failure history before queueing.
 - Mounted Library sources are read-only by default. Adding and scanning a folder writes nothing into it, so it works on a `:ro` mount, and new revisions of its Models are saved to the vault; the revision dialog says so. Write-back into the folder is now a per-source switch in Settings. Sources enrolled by an earlier release keep write-back on.
 - A scan that finds many indexed files missing, on a mounted or remote source, now stops and lists them in Settings. Approve that exact number to remove them; files moved to another folder of the source keep their Model and history.
@@ -47,6 +48,8 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - Reduce the work needed to generate CPU thumbnails by reusing WebP setup across workers and finding duplicate triangles faster.
 - Let large binary STL covers rendered by streaming share the worker memory budget with other thumbnails.
 - Reduce temporary geometry copies when computing normals for CPU thumbnails.
+- Read ASCII STL sources with the native reader when the image includes it, with the same facets, limits and errors as the Python reader, which remains the fallback.
+- Render CPU covers with native kernels for the floor grid, hit ordering, normals and studio shading when the image includes them. Covers stay byte-identical, and the renderer falls back to NumPy when the module is missing or incompatible.
 - Reduce database work when listing Documents and profile usage, exporting assemblies and provenance, and preparing search index batches. Printer inventory sync now matches files in batches and commits a complete refresh together.
 - Scan libraries where many files share a name, such as `Base.stl` in every folder, without slowing down as the library grows. On a 16,000-file test library the previous code indexed 5,020 files in 20 minutes; the whole library now scans in 4 to 8 minutes. Scans also resolve each folder's collection once and write each new file in one commit, which makes a 16,000-file scan on PostgreSQL 20% faster (527 s to 423 s) with 23% fewer database statements.
 

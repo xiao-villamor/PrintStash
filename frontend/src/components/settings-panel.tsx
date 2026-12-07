@@ -15,7 +15,7 @@ import { captureEditingBase } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
 import type { PricingRates } from "@/types/production-costing";
 import type { PreferenceIntent } from "@/lib/queries/settings-preferences";
-import type { PreviewMode } from "@/types/config";
+import type { PreviewMode, ThumbnailSupersample } from "@/types/config";
 
 import { PreviewAppearanceSettings } from "@/components/preview-appearance-settings";
 import { GettingStartedReminder } from "@/components/getting-started-reminder";
@@ -354,6 +354,11 @@ const MESH_RENDERERS = [
 /** Widths the vault offers; a legacy config value outside this list shows as "Custom". */
 const MODEL_THUMBNAIL_WIDTHS = [320, 640, 1280] as const;
 type ModelThumbnailWidth = (typeof MODEL_THUMBNAIL_WIDTHS)[number];
+const THUMBNAIL_SUPERSAMPLES = [
+  "1x",
+  "1.5x",
+  "2x",
+] as const satisfies readonly ThumbnailSupersample[];
 
 /**
  * What the trash panel is busy with: the typed identity of the single entry being purged, or a
@@ -456,6 +461,8 @@ function preferenceLabel(intent: PreferenceIntent): string {
       return uiText("Default pricing");
     case "thumbnail-width":
       return uiText("Model image quality");
+    case "thumbnail-supersample":
+      return uiText("Supersampling");
     case "backup-retention":
       return uiText("settings.backupRetentionTitle");
     case "trash-retention":
@@ -836,6 +843,10 @@ export function SettingsPanel() {
     preferenceIntent?.kind === "thumbnail-width"
       ? preferenceIntent.value
       : (remoteConfigData?.model_thumbnail_width ?? 640);
+  const thumbnailSupersample =
+    preferenceIntent?.kind === "thumbnail-supersample"
+      ? preferenceIntent.value
+      : remoteConfigData?.model_thumbnail_supersample;
   const [previewBusy, setPreviewBusy] = useState<"rebuild" | null>(null);
   const [purgeTarget, setPurgeTarget] = useState<TrashRow | null>(null);
   const [trashSelection, setTrashSelection] = useState<ReadonlySet<TrashRowKey>>(() => new Set());
@@ -1212,6 +1223,23 @@ export function SettingsPanel() {
       await preferenceCommand.run({ kind: "thumbnail-width", value: next }, remoteConfigData);
       if (accountCurrent(session))
         toast.success(uiText("Model image quality updated for new previews."));
+    } catch (error) {
+      if (accountCurrent(session)) toast.error(error);
+    }
+  }
+  async function saveThumbnailSupersample(next: ThumbnailSupersample) {
+    if (
+      !user?.is_superuser ||
+      !remoteConfigData ||
+      remoteConfig.isError ||
+      backupPolicy.isPending ||
+      preferenceCommand.blocked
+    )
+      return;
+    const session = getSessionVersion();
+    try {
+      await preferenceCommand.run({ kind: "thumbnail-supersample", value: next }, remoteConfigData);
+      if (accountCurrent(session)) toast.success(uiText("Supersampling updated for new previews."));
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
     }
@@ -5933,6 +5961,36 @@ export function SettingsPanel() {
                           { value: "320", label: uiText("Compact · 320 × 240") },
                           { value: "640", label: uiText("Standard · 640 × 480") },
                           { value: "1280", label: uiText("High · 1280 × 960") },
+                        ]}
+                      />
+                    </div>
+                    <div className="settings-preference-row">
+                      <span>
+                        {uiText("Supersampling")}
+                        <span className="settings-row-hint">
+                          {uiText(
+                            "Smoother edges take longer to render. Applies to Compact and Standard; High always renders at 1×.",
+                          )}
+                        </span>
+                      </span>
+                      <SettingsSegmented
+                        label={uiText("Supersampling")}
+                        value={thumbnailSupersample}
+                        onChange={(value) =>
+                          saveThumbnailSupersample(selectedOption(THUMBNAIL_SUPERSAMPLES, value))
+                        }
+                        disabled={
+                          !user?.is_superuser ||
+                          !remoteConfigData ||
+                          remoteConfig.isError ||
+                          previewBusy !== null ||
+                          preferenceCommand.blocked ||
+                          backupPolicy.isPending
+                        }
+                        options={[
+                          { value: "1x", label: uiText("1×") },
+                          { value: "1.5x", label: uiText("1.5×") },
+                          { value: "2x", label: uiText("2×") },
                         ]}
                       />
                     </div>

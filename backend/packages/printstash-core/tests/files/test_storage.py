@@ -331,6 +331,25 @@ class TestStreamToPath:
         assert stream_to_path(BytesIO(b"payload"), destination) == 7
         assert destination.read_bytes() == b"payload"
 
+    def test_receipt_identifies_the_published_inode(self, tmp_path):
+        destination = tmp_path / "artifact.bin"
+        received = []
+        stream_to_path(BytesIO(b"payload"), destination, on_linked=received.append)
+        (receipt,) = received
+        assert receipt.st_ino == destination.stat().st_ino
+        assert receipt.st_ctime_ns == destination.stat().st_ctime_ns
+
+    def test_exclusive_copy_does_not_issue_a_link_receipt(self, tmp_path, monkeypatch):
+        def unavailable(*args, **kwargs):
+            raise OSError(errno.EXDEV, "hard links unavailable")
+
+        monkeypatch.setattr(os, "link", unavailable)
+        destination = tmp_path / "artifact.bin"
+        received = []
+        stream_to_path(BytesIO(b"payload"), destination, on_linked=received.append)
+        assert not received
+        assert destination.read_bytes() == b"payload"
+
     def test_leaves_no_staging_file_behind_after_a_failed_stream(
         self, tmp_path: Path
     ) -> None:

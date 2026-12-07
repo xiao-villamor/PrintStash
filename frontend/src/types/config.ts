@@ -1,6 +1,9 @@
 import type { EditingBase } from "./editing";
 import type { PricingRates } from "./production-costing";
 
+/** Supersampling of generated studio covers; `2x` is the profile default. */
+export type ThumbnailSupersample = "1x" | "1.5x" | "2x";
+
 export type PreviewMode = "single" | "oblique" | "oblique-poles";
 
 export interface SetupStatus {
@@ -148,6 +151,7 @@ export interface VaultConfigRead extends EditingBase, PreviewAppearance {
   currency: string;
   pricing_defaults: PricingRates;
   model_thumbnail_width: number;
+  model_thumbnail_supersample: ThumbnailSupersample;
   oidc_enabled: boolean;
   oidc_issuer_url: string;
   oidc_client_id: string;
@@ -195,6 +199,7 @@ export interface VaultConfigUpdate extends Partial<PreviewAppearance> {
   currency?: string;
   pricing_defaults?: PricingRates;
   model_thumbnail_width?: 320 | 640 | 1280;
+  model_thumbnail_supersample?: ThumbnailSupersample;
   oidc_enabled?: boolean;
   oidc_issuer_url?: string;
   oidc_client_id?: string;

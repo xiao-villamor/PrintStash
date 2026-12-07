@@ -45,6 +45,7 @@ from printstash_core.mesh import rasterizer, render_mesh_thumbnail
 from printstash_core.mesh.preview_profile import (
     RASTERIZER_RECIPE,
     PreviewAppearance,
+    ThumbnailSupersample,
     appearance_scope,
 )
 from printstash_core.mesh.rasterizer import (
@@ -1787,3 +1788,78 @@ class TestPostprocessRgba:
         assert (result.width, result.height) == (size, size)
         assert len(result.rgba) == size * size * 4
         assert set(result.rgba[3::4]) == {0}
+
+
+class TestSupersample:
+    """Studio covers honour the chosen supersampling at the same output size."""
+
+    @staticmethod
+    def render(**options: Any) -> bytes:
+        webp = render_mesh_thumbnail(
+            box_mesh(),
+            "box.stl",
+            width=320,
+            height=240,
+            output_format="WEBP",
+            **options,
+        )
+        assert webp is not None
+        return webp
+
+    def test_two_times_matches_the_default_bytes(self) -> None:
+        assert self.render(supersample=ThumbnailSupersample.X2) == self.render()
+
+    @pytest.mark.parametrize(
+        "supersample", [ThumbnailSupersample.X1, ThumbnailSupersample.X1_5]
+    )
+    def test_lower_factors_resample_edges_at_the_same_output_size(
+        self, supersample: ThumbnailSupersample
+    ) -> None:
+        webp = self.render(supersample=supersample)
+
+        with Image.open(io.BytesIO(webp)) as decoded:
+            assert decoded.size == (320, 240)
+            alpha = np.asarray(decoded.convert("RGBA"))[..., 3]
+        assert alpha.max() == 255 and alpha.min() == 0
+        assert webp != self.render()
+
+    def test_rasterises_at_the_chosen_size(self) -> None:
+        sizes: list[tuple[int, int]] = []
+
+        def recording(img, zbuf, tri, normals, shade, base_color, width, height):
+            sizes.append((width, height))
+            return rasterizer._rasterise_triangles(
+                img, zbuf, tri, normals, shade, base_color, width, height
+            )
+
+        self.render(
+            supersample=ThumbnailSupersample.X1_5, rasterise_triangles=recording
+        )
+
+        assert sizes and set(sizes) == {(480, 360)}
+
+    def test_refuses_a_factor_for_matte_renders(self) -> None:
+        logger = RecordingLogger()
+
+        assert (
+            render_mesh_thumbnail(
+                box_mesh(),
+                "box.stl",
+                width=320,
+                height=240,
+                matte=True,
+                logger=logger,
+                supersample=ThumbnailSupersample.X1_5,
+            )
+            is None
+        )
+        assert any("render_thumbnail failed" in warning for warning in logger.warnings)
+
+    def test_postprocess_downsamples_a_fractional_factor(self) -> None:
+        from printstash_core.mesh.rasterizer import postprocess_rgba
+
+        rgba = bytes([100, 150, 200, 255]) * (480 * 360)
+        result = postprocess_rgba(rgba, 320, 240, supersample=ThumbnailSupersample.X1_5)
+
+        assert (result.width, result.height) == (320, 240)
+        assert len(result.rgba) == 320 * 240 * 4

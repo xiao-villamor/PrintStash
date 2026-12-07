@@ -28,7 +28,11 @@ from app.db.models.ingestion_scratch import (
     ScratchWindowPhase,
 )
 from app.db.session import SessionFactory, get_session_factory
-from app.modules.storage.capacity import CapacityManager, CapacityResource
+from app.modules.storage.capacity import (
+    CapacityManager,
+    CapacityReservationHandle,
+    CapacityResource,
+)
 
 WindowKind = ScratchWindowKind
 _MARKER = ".ownership.json"
@@ -343,7 +347,7 @@ class ScratchWindow:
         row.execution_epoch = owner.execution_epoch
         session.add(row)
 
-    def seal(self, output: Path) -> None:
+    def seal(self, output: Path) -> os.stat_result:
         if output.parent != self.directory:
             raise ValueError("scratch_output_outside_window")
         receipt = _receipt(self.id, self._factory)
@@ -369,7 +373,105 @@ class ScratchWindow:
                 info.st_dev,
                 info.st_ino,
             )
+            row.max_bytes = self.max_bytes
             row.phase = ScratchWindowPhase.SEALED
+            session.add(row)
+            session.commit()
+        return info
+
+    def admit(self, max_bytes: int) -> None:
+        """Resize this open window's durable claim to the next output's bytes.
+
+        A reused window holds one output at a time: its previous output is
+        released first, so the claim never charges two outputs or one twice.
+        """
+        if type(max_bytes) is not int or max_bytes <= 0:
+            raise ValueError("invalid_scratch_window")
+        if self._lock is None:
+            raise WindowCleanupError()
+        if max_bytes == self.max_bytes:
+            return
+        CapacityReservationHandle(
+            CapacityManager(self._factory), self.operation_id, (), ()
+        ).renew(
+            [
+                CapacityResource.for_path(
+                    self.directory.parent, max_bytes, role="ingestion scratch window"
+                )
+            ]
+        )
+        self.max_bytes = max_bytes
+
+    def release_output(
+        self, output: Path, *, expected_identity: tuple[int, int] | None
+    ) -> None:
+        """Durably remove this window's output and its receipt; the window stays open.
+
+        Every regular file in the private flat workspace goes, so a stray
+        partial file cannot outlive its claim. The directory is synced before
+        the receipt forgets the output: a crash in between replays as a
+        receipt naming an absent file, which cleanup already accepts.
+        """
+        if output.parent != self.directory:
+            raise ValueError("scratch_output_outside_window")
+        if self._lock is None:
+            raise WindowCleanupError()
+        receipt = _receipt(self.id, self._factory)
+        if receipt is None:
+            raise WindowCleanupError()
+        if receipt.output_name is not None:
+            with self._factory.scoped_session() as session:
+                if (
+                    session.exec(
+                        select(StagingLease.id).where(
+                            StagingLease.path
+                            == str(receipt.directory / receipt.output_name)
+                        )
+                    ).first()
+                    is not None
+                ):
+                    # Durable custody moved the output elsewhere.
+                    raise WindowCleanupError()
+        parent = _parent(receipt)
+        try:
+            directory = _directory(receipt, parent, self.directory.name)
+            try:
+                names = [name for name in os.listdir(directory) if name != _MARKER]
+                # Prove every child before removing any of them.
+                for name in names:
+                    info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                    if not stat.S_ISREG(info.st_mode):
+                        raise WindowCleanupError()
+                    identity = (info.st_dev, info.st_ino)
+                    if name == output.name and expected_identity not in (
+                        None,
+                        identity,
+                    ):
+                        raise WindowCleanupError()
+                    if name == receipt.output_name and identity != (
+                        receipt.output_device,
+                        receipt.output_inode,
+                    ):
+                        raise WindowCleanupError()
+                for name in names:
+                    os.unlink(name, dir_fd=directory)
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            os.close(parent)
+        if receipt.output_name is None:
+            return
+        with self._factory.scoped_session() as session:
+            row = session.get(IngestionScratchWindow, self.id)
+            if (
+                row is None
+                or row.marker_token != receipt.token
+                or row.phase != ScratchWindowPhase.SEALED
+            ):
+                raise WindowCleanupError()
+            row.output_name = row.output_device = row.output_inode = None
+            row.phase = ScratchWindowPhase.OPEN
             session.add(row)
             session.commit()
 

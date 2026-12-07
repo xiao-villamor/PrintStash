@@ -25,7 +25,11 @@ from printstash_core.mesh.measurements import (
     VolumeNotCalculated,
     VolumeNotCalculatedCause,
 )
-from printstash_core.mesh.preview_profile import appearance_scope, preview_appearance
+from printstash_core.mesh.preview_profile import (
+    ThumbnailSupersample,
+    appearance_scope,
+    preview_appearance,
+)
 from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
 from printstash_core.resin.reader import ResinFormatError
 from sqlmodel import Session, col, delete, select
@@ -299,6 +303,7 @@ def _publish_thumbnail(
     recipe_tag = (
         f"{DerivativeKind.THUMBNAIL}:{attempt.recipe}:{attempt.token}"
         f":w{settings.model_thumbnail_width}"
+        f":s{ThumbnailSupersample(settings.model_thumbnail_supersample).value}"
     )
     if appearance is not None:
         recipe_tag = f"{recipe_tag}:{appearance}"
