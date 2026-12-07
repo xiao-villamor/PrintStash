@@ -19,8 +19,8 @@ from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database
 from tests.factories.migration_rows import seed_schema_row
 
-PREVIOUS = "0de006785c54"
-REVISION = "662741ca46c0"
+PREVIOUS = "7f8d53b8fac0"
+REVISION = "47ee9196687c"
 
 _INSERT = text(
     "INSERT INTO external_libraries (id, edit_version, edit_identity, name, "

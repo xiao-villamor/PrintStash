@@ -7,9 +7,9 @@ read, and why) and the signature ``source_archives`` were last indexed at.
 A downgrade lists the archives of an indexing source instead; the indexed
 Artifacts stay in the catalog as linked files whose content cannot be read.
 
-Revision ID: 662741ca46c0
-Revises: 0de006785c54
-Create Date: 2026-12-07 23:07:34.471190
+Revision ID: 47ee9196687c
+Revises: 7f8d53b8fac0
+Create Date: 2026-12-08 00:10:44.097113
 
 """
 
@@ -20,8 +20,8 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "662741ca46c0"
-down_revision: Union[str, Sequence[str], None] = "0de006785c54"
+revision: str = "47ee9196687c"
+down_revision: Union[str, Sequence[str], None] = "7f8d53b8fac0"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
