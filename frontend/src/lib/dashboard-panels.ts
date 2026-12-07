@@ -11,6 +11,7 @@ import type {
   CatalogMetric,
   DashboardMeasure,
   DashboardPanel,
+  ListOrder,
   PanelWidth,
   PrinterMeasure,
   TrendPanel,
@@ -179,10 +180,11 @@ function measurePanel(
   grouping: PanelGrouping,
   printerId: number | null,
   chart: TrendPanel["chart"],
+  order: ListOrder,
 ): DashboardPanel {
   if (grouping === "total") return { ...base, kind: "figure", measure, printer_id: printerId };
   if (grouping === "printer" && isPrinterMeasure(measure))
-    return { ...base, kind: "by_printer", measure };
+    return { ...base, ...order, kind: "by_printer", measure };
   const step = grouping === "printer" ? "day" : grouping;
   return { ...base, kind: "trend", measure, step, chart, printer_id: printerId };
 }
@@ -197,17 +199,20 @@ export function withSubject(panel: DashboardPanel, subject: PanelSubject): Dashb
     const scopes = CATALOG_SPECS[subject].scopes;
     return {
       ...baseFor(panel, scope, scopes),
+      ...(orderOf(panel) ?? DEFAULT_ORDER),
       kind: "catalog",
       metric: subject,
       printer_id: scopes.includes("printer") ? scope.printerId : null,
     };
   }
   const base = baseFor(panel, scope, PRINT_SCOPES);
-  if (subject === "failure_causes" || subject === "materials" || subject === "summary")
-    return { ...base, kind: subject, printer_id: scope.printerId };
+  const order = orderOf(panel) ?? DEFAULT_ORDER;
+  if (subject === "failure_causes" || subject === "materials")
+    return { ...base, ...order, kind: subject, printer_id: scope.printerId };
+  if (subject === "summary") return { ...base, kind: subject, printer_id: scope.printerId };
   if (subject === "printers") return { ...base, kind: "printers" };
   const grouping = groupingOf(panel) ?? "day";
-  return measurePanel(base, subject, grouping, scope.printerId, chartOf(panel));
+  return measurePanel(base, subject, grouping, scope.printerId, chartOf(panel), order);
 }
 
 export function withGrouping(panel: DashboardPanel, grouping: PanelGrouping): DashboardPanel {
@@ -219,6 +224,7 @@ export function withGrouping(panel: DashboardPanel, grouping: PanelGrouping): Da
     grouping,
     scope.printerId,
     chartOf(panel),
+    orderOf(panel) ?? DEFAULT_ORDER,
   );
 }
 
@@ -234,6 +240,18 @@ export function withCollection(panel: DashboardPanel, collectionId: number | nul
 
 export function withMaterial(panel: DashboardPanel, materialType: string | null): DashboardPanel {
   return scopesOf(panel).includes("material") ? { ...panel, material_type: materialType } : panel;
+}
+
+/** Largest first: what a list panel starts with. */
+export const DEFAULT_ORDER: ListOrder = { sort_by: "value", direction: "desc" };
+
+/** How a list panel orders its rows; null for panels that are not lists. */
+export function orderOf(panel: DashboardPanel): ListOrder | null {
+  return "sort_by" in panel ? { sort_by: panel.sort_by, direction: panel.direction } : null;
+}
+
+export function withOrder(panel: DashboardPanel, order: ListOrder): DashboardPanel {
+  return "sort_by" in panel ? { ...panel, ...order } : panel;
 }
 
 export function replacePanel(panels: readonly DashboardPanel[], next: DashboardPanel) {
@@ -484,6 +502,8 @@ const PRINT_TEMPLATES: readonly PanelTemplate[] = [
       collection_id: null,
       material_type: null,
       kind: "by_printer",
+      sort_by: "value",
+      direction: "desc",
       measure: "completed_prints",
       width: 1,
     },
@@ -497,6 +517,8 @@ const PRINT_TEMPLATES: readonly PanelTemplate[] = [
       collection_id: null,
       material_type: null,
       kind: "by_printer",
+      sort_by: "value",
+      direction: "desc",
       measure: "success_rate",
       width: 1,
     },
@@ -510,6 +532,8 @@ const PRINT_TEMPLATES: readonly PanelTemplate[] = [
       collection_id: null,
       material_type: null,
       kind: "failure_causes",
+      sort_by: "value",
+      direction: "desc",
       printer_id: null,
       width: 1,
     },
@@ -583,6 +607,8 @@ const PRINT_TEMPLATES: readonly PanelTemplate[] = [
       collection_id: null,
       material_type: null,
       kind: "by_printer",
+      sort_by: "value",
+      direction: "desc",
       measure: "print_cost",
       width: 1,
     },
@@ -596,6 +622,8 @@ const PRINT_TEMPLATES: readonly PanelTemplate[] = [
       collection_id: null,
       material_type: null,
       kind: "materials",
+      sort_by: "value",
+      direction: "desc",
       printer_id: null,
       width: 1,
     },
@@ -625,6 +653,8 @@ const PRINT_TEMPLATES: readonly PanelTemplate[] = [
       collection_id: null,
       material_type: null,
       kind: "by_printer",
+      sort_by: "value",
+      direction: "desc",
       measure: "filament_kg",
       width: 1,
     },
@@ -644,6 +674,7 @@ export const PANEL_TEMPLATES: readonly PanelTemplate[] = [
       panel: {
         kind: "catalog",
         metric,
+        ...DEFAULT_ORDER,
         printer_id: null,
         collection_id: null,
         material_type: null,

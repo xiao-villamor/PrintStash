@@ -9,12 +9,13 @@ import { useReport, useSeries } from "@/components/statistics/catalog-queries";
 import {
   OverviewSummary,
   PrintersAgainstFleet,
-  SplitFailureCauses,
+  FailureCausesByPrinter,
 } from "@/components/statistics/overview-panels";
 import { PanelEmpty, PanelStatus } from "@/components/statistics/panel-status";
 import { TrendChart, type TrendPoint } from "@/components/statistics/trend-chart";
 import { type BusinessMetricRow, type MetricReportRow } from "@/lib/api/analytics";
 import type {
+  ListOrder,
   CatalogPanel,
   DashboardMeasure,
   DashboardPanel,
@@ -39,6 +40,7 @@ import {
   printerValues,
 } from "@/lib/dashboard-panels";
 import { panelScope } from "@/lib/dashboard-scope";
+import { sortRows } from "@/lib/table-sort";
 import { Link } from "@/lib/link";
 import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
@@ -320,16 +322,22 @@ function BarList({
   label,
   max,
   limit,
+  order,
   links = true,
 }: {
   rows: BarRow[];
   label: string;
   max?: number;
   limit: number;
+  order: ListOrder;
   /** A preview inside "Add panels" names rows without linking away. */
   links?: boolean;
 }) {
-  const shown = rows.filter((row) => row.value > 0).slice(0, limit);
+  const shown = sortRows(
+    rows.filter((row) => row.value > 0),
+    (row) => (order.sort_by === "name" ? row.label : row.value),
+    order.direction,
+  ).slice(0, limit);
   if (!shown.length) return <PanelEmpty />;
   const scale = max ?? Math.max(...shown.map((row) => row.value));
   return (
@@ -377,6 +385,7 @@ function PrinterBody({
     <PanelStatus query={query} height={96}>
       {({ rows }) => (
         <BarList
+          order={panel}
           label={panelTitle(panel)}
           limit={limit}
           max={panel.measure === "success_rate" ? 1 : undefined}
@@ -412,6 +421,7 @@ function MaterialsBody({
     <PanelStatus query={query} height={96}>
       {({ rows }) => (
         <BarList
+          order={panel}
           label={panelTitle(panel)}
           limit={limit}
           rows={rows
@@ -491,6 +501,7 @@ function CatalogBody({
           case "list":
             return (
               <BarList
+                order={panel}
                 label={label}
                 limit={limit}
                 max={listScale(panel.metric)}
@@ -499,7 +510,7 @@ function CatalogBody({
               />
             );
           case "names": {
-            const names = catalogNames(rows, ctx);
+            const names = sortRows(catalogNames(rows, ctx), (name) => name.label, panel.direction);
             if (!names.length)
               return (
                 <p className="py-6 text-sm text-muted-foreground">
@@ -572,11 +583,12 @@ export function DashboardPanelBody({
       return <PrinterBody panel={panel} windows={windows} currency={currency} limit={limit} />;
     case "failure_causes":
       return (
-        <SplitFailureCauses
+        <FailureCausesByPrinter
           label={panelTitle(panel)}
           windows={windows}
           scope={panelScope(panel)}
           limit={limit}
+          order={panel}
         />
       );
     case "summary":

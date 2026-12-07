@@ -5,12 +5,13 @@ import { DashboardPanelBody } from "@/components/statistics/dashboard-panel-body
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
-import type { DashboardPanel, PanelWidth } from "@/lib/api/dashboards";
+import type { DashboardPanel, ListOrder, PanelWidth } from "@/lib/api/dashboards";
 import { CATALOG_METRICS, CATALOG_SPECS } from "@/lib/catalog-panels";
 import {
   groupingLabel,
   groupingOf,
   groupingsFor,
+  orderOf,
   panelTitle,
   printerOf,
   PRINT_SUBJECTS,
@@ -21,6 +22,7 @@ import {
   withCollection,
   withGrouping,
   withMaterial,
+  withOrder,
   withPrinter,
   withSubject,
   type PanelSubject,
@@ -45,6 +47,13 @@ export interface ScopeChoices {
   /** Administrators also see the fleet metrics only they may read. */
   admin: boolean;
 }
+
+const ORDERS = [
+  [{ sort_by: "value", direction: "desc" }, "dashboards.largestFirst"],
+  [{ sort_by: "value", direction: "asc" }, "dashboards.smallestFirst"],
+  [{ sort_by: "name", direction: "asc" }, "dashboards.nameAscending"],
+  [{ sort_by: "name", direction: "desc" }, "dashboards.nameDescending"],
+] as const satisfies readonly (readonly [ListOrder, string])[];
 
 const WIDTHS = [
   [1, "dashboards.narrow"],
@@ -191,6 +200,7 @@ function PanelMenu({
   first,
   last,
   onResize,
+  onOrder,
   onMove,
   onRemove,
 }: {
@@ -199,9 +209,11 @@ function PanelMenu({
   first: boolean;
   last: boolean;
   onResize: (width: PanelWidth) => void;
+  onOrder: (order: ListOrder) => void;
   onMove: (offset: -1 | 1) => void;
   onRemove: () => void;
 }) {
+  const order = orderOf(panel);
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const choose = (run: () => void) => () => {
@@ -244,6 +256,25 @@ function PanelMenu({
           onSelect={choose(() => onResize(width))}
         />
       ))}
+      {order && (
+        <>
+          <div role="separator" className="my-1 border-t" />
+          <div
+            role="presentation"
+            className="px-3 pt-1 pb-1 text-xs font-semibold text-muted-foreground"
+          >
+            {uiText("dashboards.sort")}
+          </div>
+          {ORDERS.map(([option, key]) => (
+            <MenuRow
+              key={key}
+              label={uiText(key)}
+              checked={order.sort_by === option.sort_by && order.direction === option.direction}
+              onSelect={choose(() => onOrder(option))}
+            />
+          ))}
+        </>
+      )}
       <div role="separator" className="my-1 border-t" />
       <MenuRow
         label={uiText("dashboards.moveEarlier")}
@@ -500,6 +531,7 @@ export function DashboardPanelCard({
             first={first}
             last={last}
             onResize={(width) => onChange({ ...panel, width })}
+            onOrder={(next) => onChange(withOrder(panel, next))}
             onMove={onMove}
             onRemove={onRemove}
           />

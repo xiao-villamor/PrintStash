@@ -1,4 +1,16 @@
 {
+  "stats.causeOnly": "Only {printer}",
+  "stats.causeMostly": "Mostly {printer} · {count} of {total}",
+  "stats.causeAcross": {
+    "one": "On {count} printer",
+    "other": "Across {count} printers"
+  },
+  "dashboards.sort": "Sort",
+  "dashboards.largestFirst": "Largest first",
+  "dashboards.smallestFirst": "Smallest first",
+  "dashboards.nameAscending": "Name A–Z",
+  "dashboards.nameDescending": "Name Z–A",
+  "stats.sortBy": "Sort by {column}",
   "fleet.lessBusy": "Less busy",
   "fleet.moreBusy": "Busier",
   "This printer fails more often than the rest of the fleet": "This printer fails more often than the rest of the fleet",

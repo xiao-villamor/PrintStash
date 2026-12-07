@@ -36,6 +36,12 @@ export type CatalogMetric =
   | "thermal_deviation"
   | "heatup_time";
 
+/** How a list panel orders its rows. */
+export interface ListOrder {
+  sort_by: "value" | "name";
+  direction: "asc" | "desc";
+}
+
 interface PanelBase {
   id: string;
   /** Columns of the three-column grid. */
@@ -55,15 +61,15 @@ export interface FigurePanel extends PanelBase {
   measure: DashboardMeasure;
   printer_id: number | null;
 }
-export interface PrinterPanel extends PanelBase {
+export interface PrinterPanel extends PanelBase, ListOrder {
   kind: "by_printer";
   measure: PrinterMeasure;
 }
-export interface FailureCausesPanel extends PanelBase {
+export interface FailureCausesPanel extends PanelBase, ListOrder {
   kind: "failure_causes";
   printer_id: number | null;
 }
-export interface MaterialsPanel extends PanelBase {
+export interface MaterialsPanel extends PanelBase, ListOrder {
   kind: "materials";
   printer_id: number | null;
 }
@@ -76,7 +82,7 @@ export interface SummaryPanel extends PanelBase {
 export interface FleetPanel extends PanelBase {
   kind: "printers";
 }
-export interface CatalogPanel extends PanelBase {
+export interface CatalogPanel extends PanelBase, ListOrder {
   kind: "catalog";
   metric: CatalogMetric;
   printer_id: number | null;

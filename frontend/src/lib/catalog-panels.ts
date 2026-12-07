@@ -7,6 +7,7 @@
 import type { MetricLabels, MetricReportRow } from "@/lib/api/analytics";
 import type { CatalogMetric } from "@/lib/api/dashboards";
 import { formatCurrency } from "@/lib/currency";
+import { failureCategoryLabel } from "@/lib/failure-categories";
 import { formatDuration, formatNumber } from "@/lib/format";
 import { uiText, type MessageKey } from "@/lib/locale";
 
@@ -553,4 +554,66 @@ export function printerTotals(rows: readonly MetricReportRow[]): PrinterTotal[] 
     totals.set(id, total);
   }
   return [...totals.values()].sort((left, right) => right.completed - left.completed);
+}
+
+export interface FailureCause {
+  category: string;
+  label: string;
+  count: number;
+  /** Failures of this cause on each printer, most first. */
+  printers: { id: string; name: string; count: number }[];
+}
+
+/** Failures per cause from the per-printer rows, most common cause first. */
+export function failureCauses(
+  rows: readonly MetricReportRow[],
+  printerNames: Record<string, string>,
+): FailureCause[] {
+  const causes = new Map<string, FailureCause>();
+  for (const row of rows) {
+    const count = measurement(row, "failed") ?? 0;
+    if (!count) continue;
+    const category = String(row.keys.failure_category ?? "unknown");
+    const cause = causes.get(category) ?? {
+      category,
+      label: failureCategoryLabel(category) ?? category,
+      count: 0,
+      printers: [],
+    };
+    const id = String(row.keys.printer_id ?? "");
+    cause.count += count;
+    cause.printers.push({
+      id,
+      name: printerNames[id] ?? uiText("dashboards.unknownPrinter"),
+      count,
+    });
+    causes.set(category, cause);
+  }
+  return [...causes.values()]
+    .map((cause) => ({
+      ...cause,
+      printers: [...cause.printers].sort((left, right) => right.count - left.count),
+    }))
+    .sort((left, right) => right.count - left.count);
+}
+
+/** How many printers had any failure at all in the rows. */
+export function failingPrinters(rows: readonly MetricReportRow[]) {
+  return new Set(
+    rows.filter((row) => (measurement(row, "failed") ?? 0) > 0).map((row) => row.keys.printer_id),
+  ).size;
+}
+
+/** Where a cause comes from, in words: one printer, mostly one, or several. */
+export function causeSource(cause: FailureCause) {
+  const [top] = cause.printers;
+  if (!top) return "";
+  if (cause.printers.length === 1) return uiText("stats.causeOnly", { printer: top.name });
+  if (top.count * 2 > cause.count)
+    return uiText("stats.causeMostly", {
+      printer: top.name,
+      count: top.count,
+      total: cause.count,
+    });
+  return uiText("stats.causeAcross", { count: cause.printers.length });
 }

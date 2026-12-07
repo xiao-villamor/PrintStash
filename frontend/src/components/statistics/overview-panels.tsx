@@ -3,18 +3,20 @@
  * every printer against the fleet, and failure causes split by printer. Each
  * reads the catalog with the panel's printer, collection and material.
  */
-import { useQueries } from "@tanstack/react-query";
+import { useState } from "react";
 
 import { useReport, useSeries } from "@/components/statistics/catalog-queries";
 import { PanelEmpty, PanelStatus } from "@/components/statistics/panel-status";
+import { SortableHeader } from "@/components/statistics/sortable-header";
 import { Sparkline } from "@/components/statistics/sparkline";
 import { SummaryStrip, type SummaryItem } from "@/components/statistics/summary-strip";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getMetricReport, type BusinessMetricRow, type MetricReportRow } from "@/lib/api/analytics";
+import type { BusinessMetricRow } from "@/lib/api/analytics";
+import type { ListOrder } from "@/lib/api/dashboards";
+import { causeSource, failingPrinters, failureCauses } from "@/lib/catalog-panels";
 import { formatCurrency } from "@/lib/currency";
-import { scopeFilters, type PanelScope } from "@/lib/dashboard-scope";
-import { failureCategoryLabel } from "@/lib/failure-categories";
+import type { PanelScope } from "@/lib/dashboard-scope";
 import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
@@ -29,14 +31,7 @@ import {
   type PrinterSummary,
   type Window,
 } from "@/lib/statistics-overview";
-
-const PRINTER_COLORS = [
-  "bg-chart-blue",
-  "bg-chart-cyan",
-  "bg-chart-violet",
-  "bg-chart-amber",
-  "bg-chart-rose",
-];
+import { nextSort, sortRows, type SortState } from "@/lib/table-sort";
 
 function percent(rate: number | null) {
   return rate === null ? "—" : `${formatNumber(rate * 100, { maximumFractionDigits: 1 })}%`;
@@ -161,6 +156,12 @@ export function OverviewSummary({
   return <SummaryStrip items={items} />;
 }
 
+type PrinterSort = "name" | "rate" | "finished" | "failed" | "unit";
+
+function unitCost(printer: PrinterSummary) {
+  return printer.cost === null || !printer.completed ? null : printer.cost / printer.completed;
+}
+
 function PrintersTable({
   printers,
   fleetRate,
@@ -170,21 +171,50 @@ function PrintersTable({
   fleetRate: number | null;
   money: (value: number | null) => string;
 }) {
+  const [sort, setSort] = useState<SortState<PrinterSort>>({ key: "finished", direction: "desc" });
+  const ordered = sortRows(
+    printers,
+    (printer) => {
+      switch (sort.key) {
+        case "name":
+          return printer.name;
+        case "rate":
+          return printer.rate;
+        case "finished":
+          return printer.completed + printer.failed;
+        case "failed":
+          return printer.failed;
+        case "unit":
+          return unitCost(printer);
+      }
+    },
+    sort.direction,
+  );
+  const header = (key: PrinterSort, label: string, className: string, align: "start" | "end") => (
+    <SortableHeader
+      label={label}
+      active={sort.key === key}
+      direction={sort.direction}
+      align={align}
+      className={className}
+      onSort={() => setSort((current) => nextSort(current, key, key === "name" ? "asc" : "desc"))}
+    />
+  );
   return (
     <div className="-mx-4 overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
           <tr className="text-left text-xs text-muted-foreground">
-            <th className="py-2.5 pl-4 pr-2 font-medium">{uiText("Printer")}</th>
-            <th className="w-1/3 px-2 font-medium">{uiText("Success rate")}</th>
-            <th className="px-2 text-right font-medium">{uiText("Finished")}</th>
-            <th className="px-2 text-right font-medium">{uiText("Failed")}</th>
-            <th className="px-2 text-right font-medium">{uiText("stats.filamentCostPerPrint")}</th>
+            {header("name", uiText("Printer"), "py-2.5 pl-4 pr-2", "start")}
+            {header("rate", uiText("Success rate"), "w-1/3 px-2", "start")}
+            {header("finished", uiText("Finished"), "px-2", "end")}
+            {header("failed", uiText("Failed"), "px-2", "end")}
+            {header("unit", uiText("stats.filamentCostPerPrint"), "px-2", "end")}
             <th className="w-32 pl-2 pr-4 font-medium">{uiText("stats.dailySuccess")}</th>
           </tr>
         </thead>
         <tbody>
-          {printers.map((printer) => (
+          {ordered.map((printer) => (
             <tr key={String(printer.id)} className="border-t hover:bg-muted/50">
               <td className="py-3 pl-4 pr-2 font-semibold">
                 {printer.id === null ? (
@@ -223,13 +253,7 @@ function PrintersTable({
               <td className="px-2 text-right font-mono tabular-nums">
                 {formatNumber(printer.failed)}
               </td>
-              <td className="px-2 text-right font-mono tabular-nums">
-                {money(
-                  printer.cost === null || !printer.completed
-                    ? null
-                    : printer.cost / printer.completed,
-                )}
-              </td>
+              <td className="px-2 text-right font-mono tabular-nums">{money(unitCost(printer))}</td>
               <td className="py-2 pl-2 pr-4">
                 <Sparkline
                   values={printer.daily}
@@ -283,147 +307,62 @@ export function PrintersAgainstFleet({
   );
 }
 
-function failedCount(row: MetricReportRow) {
-  const value = row.values.failed;
-  return value && "value" in value ? (value.value ?? 0) : 0;
-}
-
-interface CauseSplit {
-  printer: PrinterSummary;
-  counts: Map<string, number>;
-}
-
-function FailureCauses({
-  rows,
-  splits,
-  label,
-  limit,
-}: {
-  rows: MetricReportRow[];
-  splits: CauseSplit[];
-  label: string;
-  limit: number;
-}) {
-  const causes = rows
-    .map((row) => ({
-      category: String(row.keys.failure_category ?? "unknown"),
-      count: failedCount(row),
-    }))
-    .filter((cause) => cause.count > 0)
-    .sort((left, right) => right.count - left.count)
-    .slice(0, limit);
-  if (!causes.length)
-    return <p className="py-6 text-sm text-muted-foreground">{uiText("stats.noFailures")}</p>;
-  const largest = Math.max(...causes.map((cause) => cause.count));
-  return (
-    <div className="flex flex-col gap-3 py-1">
-      <ol aria-label={label} className="flex flex-col gap-3">
-        {causes.map((cause) => (
-          <li key={cause.category} className="flex flex-col gap-1.5">
-            <div className="flex justify-between gap-2 text-sm">
-              <span>{failureCategoryLabel(cause.category) ?? cause.category}</span>
-              <span className="font-mono tabular-nums text-muted-foreground">
-                {formatNumber(cause.count)}
-              </span>
-            </div>
-            <div className="flex h-2 gap-0.5">
-              {splits.length ? (
-                splits.map(({ printer, counts }, index) => {
-                  const count = counts.get(cause.category) ?? 0;
-                  return count ? (
-                    <div
-                      key={String(printer.id)}
-                      title={`${printer.name}: ${count}`}
-                      className={`rounded-sm ${PRINTER_COLORS[index]}`}
-                      style={{ width: `${(count / largest) * 100}%` }}
-                    />
-                  ) : null;
-                })
-              ) : (
-                <div
-                  className="rounded-sm bg-chart-blue"
-                  style={{ width: `${(cause.count / largest) * 100}%` }}
-                />
-              )}
-            </div>
-          </li>
-        ))}
-      </ol>
-      {splits.length > 1 && (
-        <div className="flex flex-wrap gap-x-3.5 gap-y-1 border-t pt-2.5 text-xs text-muted-foreground">
-          {splits.map(({ printer }, index) => (
-            <span key={String(printer.id)} className="flex items-center gap-1.5">
-              <span aria-hidden className={`size-2.5 rounded-sm ${PRINTER_COLORS[index]}`} />
-              {printer.name}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 /**
- * Why prints failed, most common first. Across every printer each cause is
- * split by the printers that failed with it, while there are few enough of them
- * to tell apart by colour.
+ * Why prints failed, most common first. Across every printer each cause says
+ * where it comes from: the printer most of it happened on, or how many
+ * printers share it. One read covers any number of printers.
  */
-export function SplitFailureCauses({
+export function FailureCausesByPrinter({
   label,
   windows,
   scope,
   limit,
+  order,
 }: {
   label: string;
   windows: OverviewWindows | null;
   scope: PanelScope;
   limit: number;
+  order: ListOrder;
 }) {
-  const window = windows?.current;
-  const causes = useReport("failures_by_category", window, scope);
-  const totals = useSeries("monthly_printer_totals", window, "day", scope, scope.printer === null);
-  const totalRows = rowsOf(totals.data);
-  const failing =
-    scope.printer === null
-      ? printerSummaries(totalRows, windowOf(windows, totalRows)).filter(
-          (printer) => printer.id !== null && printer.failed > 0,
-        )
-      : [];
-  const split = failing.length <= PRINTER_COLORS.length ? failing : [];
-  const filters = {
-    from: window?.from.toISOString(),
-    to: window?.to.toISOString(),
-    ...scopeFilters(scope),
-  };
-  const perPrinter = useQueries({
-    queries: split.map((printer) => {
-      const narrowed = { ...filters, printer: String(printer.id) };
-      return {
-        queryKey: ["dashboard-report", "failures_by_category", narrowed] as const,
-        queryFn: ({ signal }: { signal: AbortSignal }) =>
-          getMetricReport("failures_by_category", narrowed, signal),
-        staleTime: 30_000,
-      };
-    }),
-  });
+  const query = useReport("failures_by_printer", windows?.current, scope);
   return (
-    <PanelStatus query={causes} height={96}>
-      {({ rows }) => (
-        <FailureCauses
-          rows={rows}
-          label={label}
-          limit={limit}
-          splits={split.map((printer, index) => ({
-            printer,
-            counts: new Map(
-              rowsOf(perPrinter[index]?.data).map((row) => [
-                String(row.keys.failure_category ?? "unknown"),
-                failedCount(row),
-              ]),
-            ),
-          }))}
-        />
-      )}
+    <PanelStatus query={query} height={96}>
+      {({ rows, labels }) => {
+        const causes = failureCauses(rows, labels.printers);
+        if (!causes.length)
+          return <p className="py-6 text-sm text-muted-foreground">{uiText("stats.noFailures")}</p>;
+        const largest = Math.max(...causes.map((cause) => cause.count));
+        const shown = sortRows(
+          causes,
+          (cause) => (order.sort_by === "name" ? cause.label : cause.count),
+          order.direction,
+        ).slice(0, limit);
+        const acrossPrinters = scope.printer === null && failingPrinters(rows) > 1;
+        return (
+          <ol aria-label={label} className="flex flex-col gap-3 py-1">
+            {shown.map((cause) => (
+              <li key={cause.category} className="flex flex-col gap-1">
+                <div className="flex justify-between gap-2 text-sm">
+                  <span>{cause.label}</span>
+                  <span className="font-mono tabular-nums text-muted-foreground">
+                    {formatNumber(cause.count)}
+                  </span>
+                </div>
+                <div aria-hidden className="h-1.5 rounded-full bg-muted">
+                  <div
+                    className="h-full rounded-full bg-chart-blue"
+                    style={{ width: `${(cause.count / largest) * 100}%` }}
+                  />
+                </div>
+                {acrossPrinters && (
+                  <span className="text-xs text-muted-foreground">{causeSource(cause)}</span>
+                )}
+              </li>
+            ))}
+          </ol>
+        );
+      }}
     </PanelStatus>
   );
 }

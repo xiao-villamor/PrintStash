@@ -561,8 +561,9 @@ function OutcomePanels({ stats, visible }: { stats: PrintStatisticsRead; visible
           rows={stats.printer_failures.map((printer) => ({
             key: `${printer.printer_id ?? "manual"}`,
             name: printer.name ?? uiText("Unassigned / manual"),
+            label: printer.name ?? uiText("Unassigned / manual"),
             measure: printer.failed,
-            cells: [formatNumber(printer.completed)],
+            cells: [{ shown: formatNumber(printer.completed), value: printer.completed }],
           }))}
         />
       )}
@@ -604,9 +605,10 @@ function OutcomePanels({ stats, visible }: { stats: PrintStatisticsRead; visible
           rows={stats.printer_filaments.map((row) => ({
             key: `${row.printer_id ?? "manual"}:${row.material_type ?? ""}:${row.material_brand ?? ""}`,
             name: filamentLabel(row),
+            label: filamentLabel(row),
             detail: row.printer_name ?? uiText("Unassigned / manual"),
             measure: row.total_g,
-            cells: [formatNumber(row.print_count)],
+            cells: [{ shown: formatNumber(row.print_count), value: row.print_count }],
           }))}
         />
       )}
@@ -685,8 +687,9 @@ function StatsContent({
                 {model.name}
               </Link>
             ),
+            label: model.name,
             measure: model.print_count,
-            cells: [formatFilament(model.total_g)],
+            cells: [{ shown: formatFilament(model.total_g), value: model.total_g ?? null }],
           }))}
         />
       ),
@@ -710,8 +713,9 @@ function StatsContent({
                   {printer.name}
                 </Link>
               ),
+            label: printer.name,
             measure: printer.print_time_s,
-            cells: [prints(printer.print_count)],
+            cells: [{ shown: prints(printer.print_count), value: printer.print_count }],
           }))}
         />
       ),
@@ -729,8 +733,12 @@ function StatsContent({
             key: `${filament.material_type ?? ""}:${filament.material_brand ?? ""}`,
             name: filament.material_type ?? uiText("Unknown"),
             detail: filament.material_brand,
+            label: filament.material_type ?? uiText("Unknown"),
             measure: filament.total_g ?? 0,
-            cells: [prints(filament.print_count), money(filament.total_cost)],
+            cells: [
+              { shown: prints(filament.print_count), value: filament.print_count },
+              { shown: money(filament.total_cost), value: filament.total_cost ?? null },
+            ],
           }))}
         />
       ),
@@ -748,8 +756,9 @@ function StatsContent({
             key: `${collection.collection_id ?? "unfiled"}:${collection.name}`,
             name: collection.name,
             detail: collection.path,
+            label: collection.name,
             measure: collection.print_count,
-            cells: [money(collection.total_cost)],
+            cells: [{ shown: money(collection.total_cost), value: collection.total_cost ?? null }],
           }))}
         />
       ),

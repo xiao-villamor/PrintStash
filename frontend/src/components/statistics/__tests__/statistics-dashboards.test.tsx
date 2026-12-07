@@ -24,6 +24,8 @@ function dashboard(id: number, name: string, panels: DashboardPanel[] = []): Das
 const CAUSES: DashboardPanel = {
   id: "causes",
   kind: "failure_causes",
+  sort_by: "value",
+  direction: "desc",
   collection_id: null,
   material_type: null,
   printer_id: null,
@@ -78,8 +80,13 @@ function renderDashboards(
         aPrinter({ id: 4, name: "Ender" }),
         aPrinter({ id: 5, name: "Voron" }),
       ]),
-      "GET /api/v1/analytics/metrics/failures_by_category": json({
-        rows: [cause("clog", 2), cause("adhesion", 5)],
+      "GET /api/v1/analytics/metrics/failures_by_printer": json({
+        rows: [
+          { ...cause("clog", 2), keys: { printer_id: 5, failure_category: "clog" } },
+          { ...cause("adhesion", 3), keys: { printer_id: 4, failure_category: "adhesion" } },
+          { ...cause("adhesion", 2), keys: { printer_id: 5, failure_category: "adhesion" } },
+        ],
+        labels: { printers: { "4": "Ender", "5": "Voron" }, models: {}, collections: {} },
       }),
       "GET /api/v1/analytics/metrics/print_outcomes/series": json({ rows: [] }),
       "GET /api/v1/analytics/metrics/print_hours/series": (url: string) => {
@@ -156,8 +163,8 @@ describe("StatisticsDashboards", () => {
 
     const causes = within(await screen.findByRole("list", { name: "Failure causes" }));
     expect((await causes.findAllByRole("listitem")).map((item) => item.textContent)).toEqual([
-      "Adhesion5",
-      "Nozzle clog2",
+      "Adhesion5Mostly Ender · 3 of 5",
+      "Nozzle clog2Only Voron",
     ]);
   });
 
@@ -176,6 +183,8 @@ describe("StatisticsDashboards", () => {
     expect(patches(requests)[0].panels.slice(1)).toEqual([
       expect.objectContaining({
         kind: "by_printer",
+        sort_by: "value",
+        direction: "desc",
         collection_id: null,
         material_type: null,
         measure: "success_rate",
@@ -251,6 +260,21 @@ describe("StatisticsDashboards", () => {
         "causes",
       ]),
     );
+  });
+
+  it("keeps the order a list is sorted in from its menu", async () => {
+    const user = userEvent.setup();
+    const base = dashboard(1, "Quality", [CAUSES]);
+    const { requests } = renderDashboards([base], { [`PATCH ${BASE}/1`]: patched(base) });
+
+    await user.click(await screen.findByRole("button", { name: "Actions for Failure causes" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "Smallest first" }));
+
+    await waitFor(() =>
+      expect(patches(requests)).toEqual([{ panels: [{ ...CAUSES, direction: "asc" }] }]),
+    );
+    const causes = within(await screen.findByRole("list", { name: "Failure causes" }));
+    expect((await causes.findAllByRole("listitem"))[0]).toHaveTextContent("Nozzle clog");
   });
 
   it("widens a panel from its menu", async () => {
@@ -340,6 +364,8 @@ describe("StatisticsDashboards", () => {
     const panel: DashboardPanel = {
       id: "models",
       kind: "catalog",
+      sort_by: "value",
+      direction: "desc",
       metric: "top_models",
       printer_id: null,
       collection_id: null,
@@ -368,6 +394,8 @@ describe("StatisticsDashboards", () => {
     const panel: DashboardPanel = {
       id: "wait",
       kind: "catalog",
+      sort_by: "value",
+      direction: "desc",
       metric: "queue_wait",
       printer_id: null,
       collection_id: null,
@@ -403,7 +431,7 @@ describe("StatisticsDashboards", () => {
       expect(
         requests().some(
           ({ url }) =>
-            url.startsWith("/api/v1/analytics/metrics/failures_by_category") &&
+            url.startsWith("/api/v1/analytics/metrics/failures_by_printer") &&
             url.includes("collection_id=3"),
         ),
       ).toBe(true),

@@ -43,7 +43,15 @@ const DEFAULT: DashboardPanel[] = [
     width: 2,
     ...UNSCOPED,
   },
-  { id: "causes", kind: "failure_causes", printer_id: null, width: 1, ...UNSCOPED },
+  {
+    id: "causes",
+    kind: "failure_causes",
+    sort_by: "value",
+    direction: "desc",
+    printer_id: null,
+    width: 1,
+    ...UNSCOPED,
+  },
   { id: "printers", kind: "printers", width: 3, ...UNSCOPED },
 ];
 const LAYOUT = "/api/v1/analytics/dashboards/overview";
@@ -76,22 +84,21 @@ const ROUTES: RouteTable = {
       ),
     ],
   }),
-  [`${SERIES}failures_by_category`]: (url) => {
-    const printer = new URL(url, "http://localhost").searchParams.get("printer_id");
-    return json({
-      rows:
-        printer === "3" || printer === null
-          ? [
-              {
-                keys: { failure_category: "adhesion" },
-                n: 2,
-                values: { failed: { value: 2, n: 2 } },
-              },
-            ]
-          : [],
-      labels: { printers: {}, models: {}, collections: {} },
-    });
-  },
+  [`${SERIES}failures_by_printer`]: json({
+    rows: [
+      {
+        keys: { printer_id: 3, failure_category: "adhesion" },
+        n: 2,
+        values: { failed: { value: 2, n: 2 } },
+      },
+      {
+        keys: { printer_id: 1, failure_category: "clog" },
+        n: 1,
+        values: { failed: { value: 1, n: 1 } },
+      },
+    ],
+    labels: { printers: { "1": "Voron 2.4", "3": "Ender 3 V3" }, models: {}, collections: {} },
+  }),
 };
 
 function renderOverview(routes: RouteTable = ROUTES, period: "7d" | "all" = "7d") {
@@ -157,12 +164,26 @@ describe("OverviewDashboard", () => {
     ).toBeVisible();
   });
 
-  it("splits failure causes by printer", async () => {
+  it("sorts the printers by the column chosen", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderOverview();
+    const printers = await screen.findByRole("region", { name: "Printers against the fleet" });
+    await within(printers).findAllByRole("row");
+
+    // Largest first, then reversed: the printer failing most leads.
+    await user.click(within(printers).getByRole("button", { name: "Success rate" }));
+    await user.click(within(printers).getByRole("button", { name: "Success rate" }));
+
+    const [, first] = within(printers).getAllByRole("row");
+    expect(first).toHaveTextContent("Ender 3 V3");
+  });
+
+  it("names the printer a failure cause comes from", async () => {
     renderOverview();
 
     const causes = await screen.findByRole("region", { name: "Failure causes" });
     expect(await within(causes).findByText("Adhesion")).toBeVisible();
-    expect(await within(causes).findByTitle("Ender 3 V3: 2")).toBeInTheDocument();
+    expect(within(causes).getByText("Only Ender 3 V3")).toBeVisible();
   });
 
   it("keeps the legacy overview without the analytics projection", async () => {

@@ -10,6 +10,9 @@ import {
   catalogList,
   catalogMonths,
   catalogNames,
+  causeSource,
+  failingPrinters,
+  failureCauses,
   printerTotals,
 } from "@/lib/catalog-panels";
 
@@ -247,5 +250,38 @@ describe("printerTotals", () => {
       { id: "2", completed: 8, failed: 0, filamentKg: 0.9 },
       { id: "1", completed: 5, failed: 1, filamentKg: 1 },
     ]);
+  });
+});
+
+describe("failureCauses", () => {
+  const failed = (printer: number, category: string, count: number) =>
+    row({ printer_id: printer, failure_category: category }, { failed: value(count) });
+
+  it("totals each cause across printers, most common first", () => {
+    const causes = failureCauses(
+      [failed(1, "clog", 2), failed(2, "adhesion", 3), failed(1, "adhesion", 4)],
+      { "1": "Voron", "2": "Ender" },
+    );
+
+    expect(causes.map((cause) => [cause.label, cause.count])).toEqual([
+      ["Adhesion", 7],
+      ["Nozzle clog", 2],
+    ]);
+  });
+
+  it.each([
+    [[failed(2, "clog", 3)], "Only Ender"],
+    [[failed(2, "clog", 3), failed(1, "clog", 1)], "Mostly Ender · 3 of 4"],
+    [[failed(2, "clog", 2), failed(1, "clog", 2)], "Across 2 printers"],
+  ])("says where a cause comes from (%#)", (rows, source) => {
+    const [cause] = failureCauses(rows, { "1": "Voron", "2": "Ender" });
+
+    expect(cause && causeSource(cause)).toBe(source);
+  });
+
+  it("counts the printers that failed at all", () => {
+    expect(
+      failingPrinters([failed(1, "clog", 2), failed(2, "clog", 0), failed(1, "adhesion", 1)]),
+    ).toBe(1);
   });
 });

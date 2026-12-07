@@ -132,4 +132,18 @@ describe("PrinterPrintHistory", () => {
     expect(viewClip).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByRole("button", { name: "Clear revision filter" })).toBeNull();
   });
+
+  it("sorts the revisions by the column chosen", async () => {
+    const user = userEvent.setup();
+    renderHistory();
+    const table = await screen.findByRole("table", { name: "G-code revisions" });
+
+    await user.click(within(table).getByRole("button", { name: "Revision" }));
+
+    expect(
+      within(table)
+        .getAllByRole("rowheader")
+        .map((row) => row.textContent),
+    ).toEqual(["Clip · v1Clip.gcode", "Cube · v1Cube.gcode", "Hinge · v1Hinge.gcode"]);
+  });
 });

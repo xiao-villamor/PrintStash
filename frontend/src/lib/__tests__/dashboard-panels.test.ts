@@ -13,11 +13,13 @@ import {
   placePanels,
   printerValues,
   removePanel,
+  orderOf,
   PANEL_TEMPLATES,
   scopesOf,
   withCollection,
   withGrouping,
   withMaterial,
+  withOrder,
   withPrinter,
   withSubject,
 } from "@/lib/dashboard-panels";
@@ -52,6 +54,8 @@ describe("withSubject", () => {
       id: "a",
       width: 2,
       kind: "failure_causes",
+      sort_by: "value",
+      direction: "desc",
       collection_id: null,
       material_type: null,
       printer_id: 4,
@@ -62,6 +66,8 @@ describe("withSubject", () => {
     const perPrinter: DashboardPanel = {
       id: "b",
       kind: "by_printer",
+      sort_by: "value",
+      direction: "desc",
       collection_id: null,
       material_type: null,
       measure: "success_rate",
@@ -82,6 +88,8 @@ describe("withSubject", () => {
     const materials: DashboardPanel = {
       id: "c",
       kind: "materials",
+      sort_by: "value",
+      direction: "desc",
       collection_id: null,
       material_type: null,
       printer_id: 2,
@@ -116,7 +124,14 @@ describe("withGrouping", () => {
     ],
     [
       "printer",
-      { kind: "by_printer", collection_id: null, material_type: null, measure: "completed_prints" },
+      {
+        kind: "by_printer",
+        sort_by: "value",
+        direction: "desc",
+        collection_id: null,
+        material_type: null,
+        measure: "completed_prints",
+      },
     ],
     [
       "month",
@@ -143,6 +158,8 @@ describe("withGrouping", () => {
     const causes: DashboardPanel = {
       id: "d",
       kind: "failure_causes",
+      sort_by: "value",
+      direction: "desc",
       collection_id: null,
       material_type: null,
       printer_id: null,
@@ -172,6 +189,8 @@ describe("withPrinter", () => {
     const perPrinter: DashboardPanel = {
       id: "b",
       kind: "by_printer",
+      sort_by: "value",
+      direction: "desc",
       collection_id: null,
       material_type: null,
       measure: "print_cost",
@@ -202,8 +221,24 @@ describe("panel lists", () => {
     const rolls = [0, 0, 0.5];
     const placed = placePanels(
       [
-        { kind: "materials", collection_id: null, material_type: null, printer_id: null, width: 1 },
-        { kind: "materials", collection_id: null, material_type: null, printer_id: null, width: 1 },
+        {
+          kind: "materials",
+          sort_by: "value",
+          direction: "desc",
+          collection_id: null,
+          material_type: null,
+          printer_id: null,
+          width: 1,
+        },
+        {
+          kind: "materials",
+          sort_by: "value",
+          direction: "desc",
+          collection_id: null,
+          material_type: null,
+          printer_id: null,
+          width: 1,
+        },
       ],
       [{ ...trend, id: newPanelId([], () => 0) }],
       () => rolls.shift() ?? 0.9,
@@ -276,6 +311,8 @@ describe("panelTitle", () => {
       panelTitle({
         id: "x",
         kind: "failure_causes",
+        sort_by: "value",
+        direction: "desc",
         collection_id: null,
         material_type: null,
         printer_id: null,
@@ -308,6 +345,8 @@ describe("catalog subjects", () => {
       id: "a",
       width: 2,
       kind: "catalog",
+      sort_by: "value",
+      direction: "desc",
       metric: "top_models",
       printer_id: 4,
       collection_id: 3,
@@ -402,5 +441,40 @@ describe("overview subjects", () => {
 
   it("narrows the fleet comparison only by collection or material", () => {
     expect(scopesOf(withSubject(trend, "printers"))).toEqual(["collection", "material"]);
+  });
+});
+
+describe("list order", () => {
+  const causes: DashboardPanel = {
+    id: "c",
+    kind: "failure_causes",
+    sort_by: "name",
+    direction: "asc",
+    collection_id: null,
+    material_type: null,
+    printer_id: null,
+    width: 1,
+  };
+
+  it("keeps a list's order when it switches to another list", () => {
+    expect(orderOf(withSubject(causes, "top_models"))).toEqual({
+      sort_by: "name",
+      direction: "asc",
+    });
+  });
+
+  it("starts a new list largest first", () => {
+    expect(orderOf(withSubject(trend, "materials"))).toEqual({
+      sort_by: "value",
+      direction: "desc",
+    });
+  });
+
+  it("has no order for a chart", () => {
+    expect(orderOf(trend)).toBeNull();
+  });
+
+  it("ignores an order for a chart", () => {
+    expect(withOrder(trend, { sort_by: "name", direction: "asc" })).toBe(trend);
   });
 });

@@ -212,6 +212,7 @@ export function getBusinessSeries(
 
 export type ReportMetric =
   | "failures_by_category"
+  | "failures_by_printer"
   | "material_consumption"
   | "monthly_printer_totals"
   | CatalogMetric;

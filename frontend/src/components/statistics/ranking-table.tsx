@@ -1,19 +1,31 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
+import { SortableHeader } from "@/components/statistics/sortable-header";
 import { StatsPanel } from "@/components/statistics/stats-panel";
 import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
+import { nextSort, sortRows, type SortState } from "@/lib/table-sort";
+
+/** A supporting figure: how it reads, and what it sorts by. */
+export interface RankingCell {
+  shown: string;
+  value: number | null;
+}
 
 export interface RankingRow {
   key: string;
   name: ReactNode;
+  /** The name as text, for sorting by name. */
+  label: string;
   /** A muted second line, such as a brand or a collection path. */
   detail?: string | null;
   /** The figure the table is ranked by; the bar shows its share of the leader. */
   measure: number;
-  /** Further figures, one per extra column, already formatted. */
-  cells: string[];
+  /** Further figures, one per extra column. */
+  cells: RankingCell[];
 }
+
+type SortKey = "measure" | "name" | `column-${number}`;
 
 const SHOWN = 8;
 
@@ -36,19 +48,44 @@ export function RankingTable({
   columns: string[];
   rows: RankingRow[];
 }) {
-  const ranked = rows
-    .filter((row) => row.measure > 0)
-    .sort((left, right) => right.measure - left.measure);
+  const [sort, setSort] = useState<SortState<SortKey>>({ key: "measure", direction: "desc" });
+  const counted = rows.filter((row) => row.measure > 0);
+  const ranked = sortRows(
+    counted,
+    (row) => {
+      if (sort.key === "measure") return row.measure;
+      if (sort.key === "name") return row.label;
+      return row.cells[Number(sort.key.slice("column-".length))]?.value ?? null;
+    },
+    sort.direction,
+  );
   const shown = ranked.slice(0, SHOWN);
-  const leader = shown[0]?.measure ?? 0;
-  const total = ranked.reduce((sum, row) => sum + row.measure, 0);
+  const leader = Math.max(0, ...counted.map((row) => row.measure));
+  const total = counted.reduce((sum, row) => sum + row.measure, 0);
+  const sortLabel =
+    sort.key === "measure"
+      ? measureLabel
+      : sort.key === "name"
+        ? nameLabel
+        : (columns[Number(sort.key.slice("column-".length))] ?? measureLabel);
+  const header = (key: SortKey, label: string, align: "start" | "end", className: string) => (
+    <SortableHeader
+      key={key}
+      label={label}
+      active={sort.key === key}
+      direction={sort.direction}
+      align={align}
+      className={className}
+      onSort={() => setSort((current) => nextSort(current, key, key === "name" ? "asc" : "desc"))}
+    />
+  );
   return (
     <StatsPanel
       title={title}
       status={
         ranked.length > SHOWN
-          ? uiText("stats.rankedTop", { shown: SHOWN, total: ranked.length, measure: measureLabel })
-          : uiText("stats.rankedBy", { measure: measureLabel })
+          ? uiText("stats.rankedTop", { shown: SHOWN, total: ranked.length, measure: sortLabel })
+          : uiText("stats.rankedBy", { measure: sortLabel })
       }
     >
       {shown.length === 0 ? (
@@ -63,25 +100,16 @@ export function RankingTable({
                 <th scope="col" className="w-10 py-2.5 pl-4 pr-1 font-medium">
                   <span className="sr-only">{uiText("stats.rank")}</span>
                 </th>
-                <th scope="col" className="px-2 font-medium">
-                  {nameLabel}
-                </th>
-                <th scope="col" className="w-2/5 px-2 font-medium">
-                  {measureLabel}
-                </th>
-                {columns.map((column, index) => (
-                  <th
-                    key={column}
-                    scope="col"
-                    className={
-                      index === columns.length - 1
-                        ? "pl-2 pr-4 text-right font-medium"
-                        : "px-2 text-right font-medium"
-                    }
-                  >
-                    {column}
-                  </th>
-                ))}
+                {header("name", nameLabel, "start", "px-2")}
+                {header("measure", measureLabel, "start", "w-2/5 px-2")}
+                {columns.map((column, index) =>
+                  header(
+                    `column-${index}`,
+                    column,
+                    "end",
+                    index === columns.length - 1 ? "pl-2 pr-4" : "px-2",
+                  ),
+                )}
               </tr>
             </thead>
             <tbody>
@@ -124,7 +152,7 @@ export function RankingTable({
                           : "px-2 text-right font-mono tabular-nums"
                       }
                     >
-                      {cell}
+                      {cell.shown}
                     </td>
                   ))}
                 </tr>

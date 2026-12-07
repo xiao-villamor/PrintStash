@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 
 import { PrintFailureCategoryControl } from "@/components/print-failure-category";
+import { SortableHeader } from "@/components/statistics/sortable-header";
 import { StatsPanel } from "@/components/statistics/stats-panel";
 import { SummaryStrip } from "@/components/statistics/summary-strip";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,7 @@ import { formatNumber } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
 import { usePrinters } from "@/lib/queries";
 import { overviewWindows } from "@/lib/statistics-overview";
+import { nextSort, sortRows, type SortState } from "@/lib/table-sort";
 import { cn } from "@/lib/utils";
 
 function focusJobsHeading(heading: HTMLElement | null) {
@@ -358,6 +360,21 @@ function FailureCauses({ printerId, period }: { printerId: number; period: Stats
   );
 }
 
+type RevisionSort = "name" | "rate" | "cancelled" | "cost";
+
+function revisionSortLabel(key: RevisionSort) {
+  switch (key) {
+    case "name":
+      return uiText("Revision");
+    case "rate":
+      return uiText("Success rate");
+    case "cancelled":
+      return uiText("Cancelled");
+    case "cost":
+      return uiText("Frozen filament cost");
+  }
+}
+
 function RevisionsPanel({
   revisions,
   hasMore,
@@ -375,32 +392,57 @@ function RevisionsPanel({
   onPage: (offset: number) => void;
   onFilter: (filter: JobFilter) => void;
 }) {
-  // Worst first: the revision to look at is the one failing most often.
-  const ordered = [...revisions].sort(
-    (left, right) => (rateOf(left) ?? 2) - (rateOf(right) ?? 2) || right.failed - left.failed,
+  // Worst first by default: the revision to look at is the one failing most often.
+  const [sort, setSort] = useState<SortState<RevisionSort>>({ key: "rate", direction: "asc" });
+  const worstFirst = [...revisions].sort((left, right) => right.failed - left.failed);
+  const ordered = sortRows(
+    worstFirst,
+    (row) => {
+      switch (sort.key) {
+        case "name":
+          return revisionLabel(row.revision);
+        case "rate":
+          return rateOf(row);
+        case "cancelled":
+          return row.cancelled;
+        case "cost":
+          return row.total_cost;
+      }
+    },
+    sort.direction,
+  );
+  const header = (key: RevisionSort, label: string, className: string, align: "start" | "end") => (
+    <SortableHeader
+      label={label}
+      active={sort.key === key}
+      direction={sort.direction}
+      align={align}
+      className={className}
+      onSort={() =>
+        setSort((current) =>
+          nextSort(current, key, key === "name" || key === "rate" ? "asc" : "desc"),
+        )
+      }
+    />
   );
   return (
     <StatsPanel
       title={uiText("G-code revisions")}
-      status={uiText("stats.worstFirst")}
+      status={
+        sort.key === "rate" && sort.direction === "asc"
+          ? uiText("stats.worstFirst")
+          : uiText("stats.rankedBy", { measure: revisionSortLabel(sort.key) })
+      }
       className="lg:col-span-2"
     >
       <div className="overflow-x-auto">
         <table aria-label={uiText("G-code revisions")} className="w-full text-sm">
           <thead>
             <tr className="text-left text-xs text-muted-foreground">
-              <th scope="col" className="py-2.5 pl-4 pr-2 font-medium">
-                {uiText("Revision")}
-              </th>
-              <th scope="col" className="w-2/5 px-2 font-medium">
-                {uiText("Success rate")}
-              </th>
-              <th scope="col" className="px-2 text-right font-medium">
-                {uiText("Cancelled")}
-              </th>
-              <th scope="col" className="px-2 text-right font-medium">
-                {uiText("Frozen filament cost")}
-              </th>
+              {header("name", uiText("Revision"), "py-2.5 pl-4 pr-2", "start")}
+              {header("rate", uiText("Success rate"), "w-2/5 px-2", "start")}
+              {header("cancelled", uiText("Cancelled"), "px-2", "end")}
+              {header("cost", uiText("Frozen filament cost"), "px-2", "end")}
               <th scope="col" className="pl-2 pr-4">
                 <span className="sr-only">{uiText("Print jobs")}</span>
               </th>

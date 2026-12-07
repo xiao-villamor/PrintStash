@@ -93,13 +93,15 @@ export function CatalogRankings({
         columns={[]}
         rows={models.rows.map((row) => {
           const id = String(row.keys.model_id);
+          const label = models.labels.models[id] ?? uiText("dashboards.unknownModel");
           return {
             key: id,
             name: (
               <Link href={`/models/${id}`} className="hover:underline">
-                {models.labels.models[id] ?? uiText("dashboards.unknownModel")}
+                {label}
               </Link>
             ),
+            label,
             measure: measured(row, "completed"),
             cells: [],
           };
@@ -113,8 +115,10 @@ export function CatalogRankings({
         columns={[uiText("Success rate"), uiText("Filament")]}
         rows={printerTotals(printers.rows).map((printer) => {
           const decided = printer.completed + printer.failed;
+          const rate = decided ? printer.completed / decided : null;
           return {
             key: printer.id,
+            label: printers.labels.printers[printer.id] ?? uiText("dashboards.unknownPrinter"),
             name: printers.labels.printers[printer.id] ? (
               <Link href={`/printers/${printer.id}`} className="hover:underline">
                 {printers.labels.printers[printer.id]}
@@ -124,10 +128,14 @@ export function CatalogRankings({
             ),
             measure: printer.completed,
             cells: [
-              decided
-                ? `${formatNumber((printer.completed / decided) * 100, { maximumFractionDigits: 1 })}%`
-                : "—",
-              kilograms(printer.filamentKg),
+              {
+                shown:
+                  rate === null
+                    ? "—"
+                    : `${formatNumber(rate * 100, { maximumFractionDigits: 1 })}%`,
+                value: rate,
+              },
+              { shown: kilograms(printer.filamentKg), value: printer.filamentKg },
             ],
           };
         })}
@@ -141,6 +149,7 @@ export function CatalogRankings({
         rows={materials.rows.map((row) => ({
           key: `${String(row.keys.material_type)}:${String(row.keys.material_brand)}`,
           name: row.keys.material_type ? String(row.keys.material_type) : uiText("Unknown"),
+          label: row.keys.material_type ? String(row.keys.material_type) : uiText("Unknown"),
           detail: row.keys.material_brand ? String(row.keys.material_brand) : undefined,
           measure: measured(row, "filament_kg"),
           cells: [],
@@ -157,10 +166,14 @@ export function CatalogRankings({
           return {
             key: id,
             name: collections.labels.collections[id] ?? uiText("dashboards.unknownCollection"),
+            label: collections.labels.collections[id] ?? uiText("dashboards.unknownCollection"),
             measure: measured(row, "completed"),
             cells: [
-              `${formatNumber(measured(row, "print_hours"), { maximumFractionDigits: 1 })} h`,
-              money(measured(row, "total_cost")),
+              {
+                shown: `${formatNumber(measured(row, "print_hours"), { maximumFractionDigits: 1 })} h`,
+                value: measured(row, "print_hours"),
+              },
+              { shown: money(measured(row, "total_cost")), value: measured(row, "total_cost") },
             ],
           };
         })}

@@ -1,4 +1,16 @@
 {
+  "stats.causeOnly": "Solo en {printer}",
+  "stats.causeMostly": "Casi todas en {printer} · {count} de {total}",
+  "stats.causeAcross": {
+    "one": "En {count} impresora",
+    "other": "En {count} impresoras"
+  },
+  "dashboards.sort": "Ordenar",
+  "dashboards.largestFirst": "De mayor a menor",
+  "dashboards.smallestFirst": "De menor a mayor",
+  "dashboards.nameAscending": "Nombre A–Z",
+  "dashboards.nameDescending": "Nombre Z–A",
+  "stats.sortBy": "Ordenar por {column}",
   "fleet.lessBusy": "Menos uso",
   "fleet.moreBusy": "Más uso",
   "This printer fails more often than the rest of the fleet": "Esta impresora falla más que el resto de la flota",
