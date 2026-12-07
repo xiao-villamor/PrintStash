@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from sqlalchemy import (
@@ -11,11 +13,13 @@ from sqlalchemy import (
     Connection,
     Date,
     DateTime,
+    Engine,
     Float,
     Integer,
     MetaData,
     Numeric,
     Table,
+    inspect,
 )
 
 RELEASED_V0121_REVISION = "e7b4c1d9a6f2"
@@ -188,6 +192,45 @@ _V0121_POSTGRES_DDL_B85 = (
     "NX+OH?(h%_o31<rY_OM?%)^Z41J|fL1g^4;0oOPz1g=fh2yk@)z8BbkAHKK6NCWk^IH-;Kz%lEE@KMguw4&*oVQSIT&gt12gb0(Q"
     "Ox#XSP9|eK<qQy>VxsgO`wVJ}5qWTLHp>;6Ft~~Bb+_M?NnXTZtzj5i?<v$UnBkknK?68;8howlJCpmzi~j=wyKEH"
 )
+
+
+@contextmanager
+def orm_writable(engine: Engine) -> Iterator[None]:
+    """Let the current ORM factories seed a database at an older revision.
+
+    The factories build rows through the current models, which map every
+    column added since that revision; the older table refuses them. For the
+    block, each missing column of an existing table is added as a plain
+    nullable column, and it is dropped again before the migration under test
+    runs, so the upgrade sees the old schema with rows an older release could
+    have written (the extra columns held nothing it would not).
+    """
+    from sqlmodel import SQLModel
+
+    added: list[tuple[str, str]] = []
+    with engine.begin() as connection:
+        schema = inspect(connection)
+        existing = set(schema.get_table_names())
+        for table in SQLModel.metadata.sorted_tables:
+            if table.name not in existing:
+                continue
+            present = {column["name"] for column in schema.get_columns(table.name)}
+            for column in table.columns:
+                if column.name in present:
+                    continue
+                kind = column.type.compile(dialect=connection.dialect)
+                connection.exec_driver_sql(
+                    f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {kind}'
+                )
+                added.append((table.name, column.name))
+    try:
+        yield
+    finally:
+        with engine.begin() as connection:
+            for table_name, column_name in reversed(added):
+                connection.exec_driver_sql(
+                    f'ALTER TABLE "{table_name}" DROP COLUMN "{column_name}"'
+                )
 
 
 def seed_schema_row(connection, table: str, **values: object) -> None:
