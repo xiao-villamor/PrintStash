@@ -3529,7 +3529,7 @@ describe("SettingsPanel", () => {
       await waitFor(() => expect(screen.getByRole("radio", { name: "2×" })).toBeChecked());
     });
 
-    it("leaves supersampling unselected and disabled without a readable configuration", async () => {
+    it("locks supersampling without a readable configuration", async () => {
       renderSettings({
         at: "/settings?section=previews",
         routes: { "GET /api/v1/config": json({ detail: "forbidden" }, 403) },
