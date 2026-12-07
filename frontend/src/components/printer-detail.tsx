@@ -49,6 +49,7 @@ import {
 import { getSessionVersion } from "@/lib/session-transport";
 import { ApiError, userMessage } from "@/lib/errors";
 import { isLoggedIn, onAuthChange } from "@/lib/auth-store";
+import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import { PrintInsights } from "@/components/print-insights";
 import { useRequireAuth } from "@/lib/use-require-auth";
@@ -1236,7 +1237,7 @@ async function copyProviderJson(data: ProviderJsonObject | PrinterDiagnostics) {
   try {
     const text = JSON.stringify(data, null, 2);
     if (text === undefined) throw new Error("provider_json_missing");
-    await navigator.clipboard.writeText(text);
+    await copyText(text);
     toast.success(uiText("migration.copied"));
   } catch {
     toast.error(uiText("Could not copy JSON."));
