@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Protocol
@@ -41,7 +41,7 @@ _painter: ContextVar[FloorGridPainter | None] = ContextVar(
 
 
 @contextmanager
-def floor_grid_painter(painter: FloorGridPainter | None) -> Iterator[None]:
+def floor_grid_painter(painter: FloorGridPainter | None) -> Generator[None]:
     """Paint grids in this context with ``painter`` (``None``: the reference)."""
     token = _painter.set(painter)
     try:
