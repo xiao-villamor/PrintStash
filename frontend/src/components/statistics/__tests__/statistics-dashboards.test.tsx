@@ -1,0 +1,453 @@
+/** A user's dashboards: made, filled from "Add panels", and changed from each panel's header. */
+import "@testing-library/jest-dom/vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import { StatisticsDashboards } from "@/components/statistics/statistics-dashboards";
+import type { Dashboard, DashboardPanel } from "@/lib/api/dashboards";
+import { aPrinter } from "@/test-support/factories";
+import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
+
+const BASE = "/api/v1/analytics/dashboards";
+
+function dashboard(id: number, name: string, panels: DashboardPanel[] = []): Dashboard {
+  return {
+    id,
+    name,
+    panels,
+    created_at: "2026-03-01T00:00:00Z",
+    updated_at: "2026-03-01T00:00:00Z",
+  };
+}
+
+const CAUSES: DashboardPanel = {
+  id: "causes",
+  kind: "failure_causes",
+  sort_by: "value",
+  direction: "desc",
+  collection_id: null,
+  material_type: null,
+  printer_id: null,
+  width: 1,
+};
+const PRINTS: DashboardPanel = {
+  id: "prints",
+  kind: "trend",
+  collection_id: null,
+  material_type: null,
+  measure: "completed_prints",
+  step: "day",
+  chart: "line",
+  printer_id: null,
+  width: 2,
+};
+const HOURS: DashboardPanel = {
+  id: "hours",
+  kind: "figure",
+  collection_id: null,
+  material_type: null,
+  measure: "print_hours",
+  printer_id: null,
+  width: 1,
+};
+
+function cause(category: string, failed: number) {
+  return {
+    keys: { failure_category: category },
+    n: failed,
+    values: { failed: { value: failed, n: failed } },
+  };
+}
+
+/** Echo a PATCH back as the stored dashboard, as the server does. */
+function patched(base: Dashboard) {
+  return (_url: string, init?: RequestInit) => json({ ...base, ...JSON.parse(String(init?.body)) });
+}
+
+function renderDashboards(
+  list: Dashboard[],
+  routes: RouteTable = {},
+  at = "/statistics?tab=dashboards",
+  auth?: ReturnType<typeof memberSession>,
+) {
+  return renderApp(<StatisticsDashboards period="30d" currency="EUR" />, {
+    at,
+    ...(auth && { auth }),
+    routes: {
+      [`GET ${BASE}`]: json(list),
+      "GET /api/v1/printers": json([
+        aPrinter({ id: 4, name: "Ender" }),
+        aPrinter({ id: 5, name: "Voron" }),
+      ]),
+      "GET /api/v1/analytics/metrics/failures_by_printer": json({
+        rows: [
+          { ...cause("clog", 2), keys: { printer_id: 5, failure_category: "clog" } },
+          { ...cause("adhesion", 3), keys: { printer_id: 4, failure_category: "adhesion" } },
+          { ...cause("adhesion", 2), keys: { printer_id: 5, failure_category: "adhesion" } },
+        ],
+        labels: { printers: { "4": "Ender", "5": "Voron" }, models: {}, collections: {} },
+      }),
+      "GET /api/v1/analytics/metrics/print_outcomes/series": json({ rows: [] }),
+      "GET /api/v1/analytics/metrics/print_hours/series": (url: string) => {
+        // The figure reads this period and the one before; only this one starts within a month.
+        const from = new URL(url, window.location.origin).searchParams.get("from") ?? "";
+        const current = Date.parse(from) > Date.now() - 31 * 86_400_000;
+        return json({
+          rows: [
+            {
+              keys: { bucket: "2026-03-01" },
+              n: 1,
+              values: { print_hours: { value: current ? 30 : 20, n: 4 } },
+            },
+          ],
+        });
+      },
+      ...routes,
+    },
+  });
+}
+
+function patches(requests: () => { method: string; url: string; body: string }[]) {
+  return requests()
+    .filter((call) => call.method === "PATCH")
+    .map((call) => JSON.parse(call.body));
+}
+
+describe("StatisticsDashboards", () => {
+  it("offers to make the first dashboard", async () => {
+    const user = userEvent.setup();
+    const created = dashboard(7, "Morning check");
+    const { requests } = renderDashboards([], { [`POST ${BASE}`]: json(created, 201) });
+
+    await user.click(await screen.findByRole("button", { name: "Create dashboard" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "New dashboard" }));
+    await user.type(dialog.getByRole("textbox", { name: "Name" }), "Morning check");
+    await user.click(dialog.getByRole("button", { name: "Create dashboard" }));
+
+    expect(await screen.findByRole("dialog", { name: "Add panels" })).toBeVisible();
+    expect(requests().find((call) => call.method === "POST")?.body).toBe(
+      JSON.stringify({ name: "Morning check", panels: [] }),
+    );
+  });
+
+  it("says when the name is already one of the user's dashboards", async () => {
+    const user = userEvent.setup();
+    renderDashboards([dashboard(1, "Costs", [CAUSES])], {
+      [`POST ${BASE}`]: json({ detail: "dashboard_name_exists" }, 409),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "New dashboard" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "New dashboard" }));
+    await user.type(dialog.getByRole("textbox", { name: "Name" }), "Costs");
+    await user.click(dialog.getByRole("button", { name: "Create dashboard" }));
+
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      "You already have a dashboard with this name.",
+    );
+  });
+
+  it("opens the dashboard named in the address", async () => {
+    renderDashboards(
+      [dashboard(1, "Costs", [HOURS]), dashboard(2, "Quality", [CAUSES])],
+      {},
+      "/statistics?tab=dashboards&dashboard=2",
+    );
+
+    expect(await screen.findByRole("combobox", { name: "Dashboard" })).toHaveValue("2");
+    expect(await screen.findByRole("region", { name: "Failure causes" })).toBeVisible();
+  });
+
+  it("draws each panel from the catalog", async () => {
+    renderDashboards([dashboard(1, "Quality", [CAUSES])]);
+
+    const causes = within(await screen.findByRole("list", { name: "Failure causes" }));
+    expect((await causes.findAllByRole("listitem")).map((item) => item.textContent)).toEqual([
+      "Adhesion5Mostly Ender · 3 of 5",
+      "Nozzle clog2Only Voron",
+    ]);
+  });
+
+  it("adds the panels checked in Add panels", async () => {
+    const user = userEvent.setup();
+    const base = dashboard(1, "Quality", [CAUSES]);
+    const { requests } = renderDashboards([base], { [`PATCH ${BASE}/1`]: patched(base) });
+
+    await user.click(await screen.findByRole("button", { name: "Add panels" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Add panels" }));
+    await user.click(dialog.getByRole("button", { name: /Quality/ }));
+    await user.click(dialog.getByRole("checkbox", { name: "Success rate by printer" }));
+    await user.click(dialog.getByRole("button", { name: "Add 1 panel" }));
+
+    await waitFor(() => expect(patches(requests)).toHaveLength(1));
+    expect(patches(requests)[0].panels.slice(1)).toEqual([
+      expect.objectContaining({
+        kind: "by_printer",
+        sort_by: "value",
+        direction: "desc",
+        collection_id: null,
+        material_type: null,
+        measure: "success_rate",
+        width: 1,
+      }),
+    ]);
+  });
+
+  it("finds a panel by name across topics", async () => {
+    const user = userEvent.setup();
+    renderDashboards([dashboard(1, "Quality", [CAUSES])]);
+
+    await user.click(await screen.findByRole("button", { name: "Add panels" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Add panels" }));
+    await user.type(dialog.getByRole("searchbox", { name: "Search panels" }), "material");
+
+    expect(dialog.getAllByRole("checkbox").map((box) => box.closest("label")?.textContent)).toEqual(
+      [expect.stringContaining("Material use")],
+    );
+  });
+
+  it("regroups a panel from its header", async () => {
+    const user = userEvent.setup();
+    const base = dashboard(1, "Production", [PRINTS]);
+    const { requests } = renderDashboards([base], { [`PATCH ${BASE}/1`]: patched(base) });
+
+    await user.click(await screen.findByRole("button", { name: "Edit Completed prints by day" }));
+    await user.click(screen.getByRole("button", { name: "Group: by day" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "by week" }));
+
+    await waitFor(() => expect(patches(requests)).toHaveLength(1));
+    expect(patches(requests)[0].panels).toEqual([{ ...PRINTS, step: "week" }]);
+  });
+
+  it("narrows a panel to one printer", async () => {
+    const user = userEvent.setup();
+    const base = dashboard(1, "Quality", [CAUSES]);
+    const { requests } = renderDashboards([base], { [`PATCH ${BASE}/1`]: patched(base) });
+
+    await user.click(await screen.findByRole("button", { name: "Edit Failure causes" }));
+    await user.click(screen.getByRole("button", { name: "Printer: All printers" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "Voron" }));
+
+    await waitFor(() =>
+      expect(patches(requests)).toEqual([{ panels: [{ ...CAUSES, printer_id: 5 }] }]),
+    );
+  });
+
+  it("draws a trend as bars", async () => {
+    const user = userEvent.setup();
+    const base = dashboard(1, "Production", [PRINTS]);
+    const { requests } = renderDashboards([base], { [`PATCH ${BASE}/1`]: patched(base) });
+
+    await user.click(await screen.findByRole("button", { name: "Edit Completed prints by day" }));
+    await user.click(screen.getByRole("radio", { name: "Bars" }));
+
+    await waitFor(() =>
+      expect(patches(requests)).toEqual([{ panels: [{ ...PRINTS, chart: "bars" }] }]),
+    );
+  });
+
+  it("moves a panel later from its menu", async () => {
+    const user = userEvent.setup();
+    const base = dashboard(1, "Mixed", [CAUSES, HOURS]);
+    const { requests } = renderDashboards([base], { [`PATCH ${BASE}/1`]: patched(base) });
+
+    await user.click(await screen.findByRole("button", { name: "Actions for Failure causes" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move later" }));
+
+    await waitFor(() =>
+      expect(patches(requests)[0].panels.map((panel: DashboardPanel) => panel.id)).toEqual([
+        "hours",
+        "causes",
+      ]),
+    );
+  });
+
+  it("keeps the order a list is sorted in from its menu", async () => {
+    const user = userEvent.setup();
+    const base = dashboard(1, "Quality", [CAUSES]);
+    const { requests } = renderDashboards([base], { [`PATCH ${BASE}/1`]: patched(base) });
+
+    await user.click(await screen.findByRole("button", { name: "Actions for Failure causes" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "Smallest first" }));
+
+    await waitFor(() =>
+      expect(patches(requests)).toEqual([{ panels: [{ ...CAUSES, direction: "asc" }] }]),
+    );
+    const causes = within(await screen.findByRole("list", { name: "Failure causes" }));
+    expect((await causes.findAllByRole("listitem"))[0]).toHaveTextContent("Nozzle clog");
+  });
+
+  it("widens a panel from its menu", async () => {
+    const user = userEvent.setup();
+    const base = dashboard(1, "Quality", [CAUSES]);
+    const { requests } = renderDashboards([base], { [`PATCH ${BASE}/1`]: patched(base) });
+
+    await user.click(await screen.findByRole("button", { name: "Actions for Failure causes" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "Full width" }));
+
+    await waitFor(() => expect(patches(requests)).toEqual([{ panels: [{ ...CAUSES, width: 3 }] }]));
+  });
+
+  it("removes a panel from its menu", async () => {
+    const user = userEvent.setup();
+    const base = dashboard(1, "Mixed", [CAUSES, HOURS]);
+    renderDashboards([base], { [`PATCH ${BASE}/1`]: patched(base) });
+
+    await user.click(await screen.findByRole("button", { name: "Actions for Failure causes" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove panel" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Failure causes" })).toBeNull(),
+    );
+  });
+
+  it("puts the stored panels back when a change is refused", async () => {
+    const user = userEvent.setup();
+    renderDashboards([dashboard(1, "Mixed", [CAUSES, HOURS])], {
+      [`PATCH ${BASE}/1`]: json({ detail: "boom" }, 500),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Actions for Failure causes" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove panel" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("could not be saved");
+    expect(await screen.findByRole("region", { name: "Failure causes" })).toBeVisible();
+  });
+
+  it("deletes a dashboard once confirmed", async () => {
+    const user = userEvent.setup();
+    const { requests } = renderDashboards([dashboard(1, "Costs", [HOURS])], {
+      [`DELETE ${BASE}/1`]: new Response(null, { status: 204 }),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Dashboard actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete dashboard" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Delete “Costs”?" }));
+    await user.click(dialog.getByRole("button", { name: "Delete dashboard" }));
+
+    await waitFor(() =>
+      expect(requests().some((call) => call.method === "DELETE" && call.url === `${BASE}/1`)).toBe(
+        true,
+      ),
+    );
+  });
+
+  it("renames a dashboard", async () => {
+    const user = userEvent.setup();
+    const base = dashboard(1, "Costs", [HOURS]);
+    renderDashboards([base], { [`PATCH ${BASE}/1`]: patched(base) });
+
+    await user.click(await screen.findByRole("button", { name: "Dashboard actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Rename dashboard" }));
+    const name = dialog.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Monthly costs");
+    await user.click(dialog.getByRole("button", { name: "Rename" }));
+
+    expect(
+      await screen.findByRole("option", { name: "Monthly costs", selected: true }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a figure against the period before", async () => {
+    renderDashboards([dashboard(1, "Production", [HOURS])]);
+
+    const panel = within(
+      await screen.findByRole("region", { name: "Print hours over the period" }),
+    );
+    expect(await panel.findByText("30 h")).toBeVisible();
+    expect(panel.getByText("+50%")).toBeVisible();
+  });
+
+  it("draws a catalog panel with the names its report gives", async () => {
+    const panel: DashboardPanel = {
+      id: "models",
+      kind: "catalog",
+      sort_by: "value",
+      direction: "desc",
+      metric: "top_models",
+      printer_id: null,
+      collection_id: null,
+      material_type: null,
+      width: 1,
+    };
+    renderDashboards([dashboard(1, "Library", [panel])], {
+      "GET /api/v1/analytics/metrics/top_models": json({
+        rows: [
+          { keys: { model_id: 5 }, n: 1, values: { completed: { value: 58, n: 1 } } },
+          { keys: { model_id: 9 }, n: 1, values: { completed: { value: 12, n: 1 } } },
+        ],
+        labels: { printers: {}, models: { "5": "Benchy" }, collections: {} },
+      }),
+    });
+
+    const list = within(await screen.findByRole("list", { name: "Most printed Models" }));
+    expect((await list.findAllByRole("listitem")).map((item) => item.textContent)).toEqual([
+      "Benchy58",
+      "Removed Model12",
+    ]);
+    expect(list.getByRole("link", { name: "Benchy" })).toHaveAttribute("href", "/models/5");
+  });
+
+  it("says when a panel is for administrators only", async () => {
+    const panel: DashboardPanel = {
+      id: "wait",
+      kind: "catalog",
+      sort_by: "value",
+      direction: "desc",
+      metric: "queue_wait",
+      printer_id: null,
+      collection_id: null,
+      material_type: null,
+      width: 1,
+    };
+    renderDashboards([dashboard(1, "Fleet", [panel])], {
+      "GET /api/v1/analytics/metrics/queue_wait": json({ detail: "forbidden" }, 403),
+    });
+
+    expect(await screen.findByText("Only administrators can read this panel.")).toBeVisible();
+  });
+
+  it("narrows a panel to a collection from its header", async () => {
+    const user = userEvent.setup();
+    const base = dashboard(1, "Quality", [CAUSES]);
+    const { requests } = renderDashboards([base], {
+      [`PATCH ${BASE}/1`]: patched(base),
+      "GET /api/v1/collections/search": json({
+        items: [{ id: 3, display_path: "Parts/Brackets" }],
+        next_cursor: null,
+      }),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Edit Failure causes" }));
+    await user.click(screen.getByRole("button", { name: "Collection: All collections" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "Parts/Brackets" }));
+
+    await waitFor(() =>
+      expect(patches(requests)).toEqual([{ panels: [{ ...CAUSES, collection_id: 3 }] }]),
+    );
+    await waitFor(() =>
+      expect(
+        requests().some(
+          ({ url }) =>
+            url.startsWith("/api/v1/analytics/metrics/failures_by_printer") &&
+            url.includes("collection_id=3"),
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("offers the fleet panels only to administrators", async () => {
+    const user = userEvent.setup();
+    renderDashboards([dashboard(1, "Mine", [CAUSES])], {}, undefined, memberSession());
+
+    await user.click(await screen.findByRole("button", { name: "Add panels" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Add panels" }));
+    await user.click(dialog.getByRole("button", { name: /Fleet/ }));
+
+    expect(dialog.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual([
+      "Printer utilization",
+    ]);
+  });
+});

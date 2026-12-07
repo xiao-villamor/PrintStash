@@ -482,7 +482,39 @@ function artifactUploadStatus(uploadState: "created" | "uploading" | "ingesting"
   };
 }
 
+/** Each test's own Statistics dashboards, as the server would store them. */
+let dashboards: {
+  id: number;
+  name: string;
+  panels: unknown[];
+  created_at: string;
+  updated_at: string;
+}[] = [];
+
+/** The user's overview panels, or null for the default arrangement. */
+let overviewPanels: unknown[] | null = null;
+const DEFAULT_OVERVIEW = [
+  { id: "summary", kind: "summary", printer_id: null, width: 3 },
+  {
+    id: "completed",
+    kind: "trend",
+    measure: "completed_prints",
+    step: "day",
+    chart: "line",
+    printer_id: null,
+    width: 2,
+  },
+  { id: "causes", kind: "failure_causes", printer_id: null, width: 1 },
+  { id: "printers", kind: "printers", width: 3 },
+].map((panel) => ({ ...panel, collection_id: null, material_type: null }));
+
+function overview() {
+  return { panels: overviewPanels ?? DEFAULT_OVERVIEW, customized: overviewPanels !== null };
+}
+
 export function resetMockApiState(): void {
+  dashboards = [];
+  overviewPanels = null;
   collectionEdits.clear();
   printer = { ...initialPrinter };
   configuration = aVaultConfig({ storage_tier: "unguarded" });
@@ -1243,6 +1275,131 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   }
   if (url.pathname === "/api/v1/tags") {
     sendJson(res, []);
+    return;
+  }
+  if (url.pathname === "/api/v1/analytics/dashboards/overview") {
+    if (req.method === "GET") {
+      sendJson(res, overview());
+      return;
+    }
+    if (req.method === "DELETE") {
+      overviewPanels = null;
+      sendJson(res, overview());
+      return;
+    }
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk.toString();
+    });
+    req.on("end", () => {
+      const change: { panels: unknown[] } = JSON.parse(body);
+      overviewPanels = change.panels;
+      sendJson(res, overview());
+    });
+    return;
+  }
+  const dashboardPath = /^\/api\/v1\/analytics\/dashboards(?:\/(\d+))?$/.exec(url.pathname);
+  if (dashboardPath) {
+    const id = dashboardPath[1] === undefined ? null : Number(dashboardPath[1]);
+    if (req.method === "GET" && id === null) {
+      sendJson(res, dashboards);
+      return;
+    }
+    if (req.method === "DELETE" && id !== null) {
+      dashboards = dashboards.filter((entry) => entry.id !== id);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk.toString();
+    });
+    req.on("end", () => {
+      const change: { name?: string; panels?: unknown[] } = JSON.parse(body);
+      const now = new Date().toISOString();
+      if (id === null) {
+        const created = {
+          id: dashboards.length + 1,
+          name: change.name ?? "",
+          panels: change.panels ?? [],
+          created_at: now,
+          updated_at: now,
+        };
+        dashboards = [...dashboards, created];
+        sendJson(res, created, 201);
+        return;
+      }
+      dashboards = dashboards.map((entry) =>
+        entry.id === id ? { ...entry, ...change, updated_at: now } : entry,
+      );
+      sendJson(
+        res,
+        dashboards.find((entry) => entry.id === id),
+      );
+    });
+    return;
+  }
+  // The Statistics page's period totals: an empty month.
+  if (url.pathname === "/api/v1/models/stats/prints") {
+    sendJson(res, {
+      period: url.searchParams.get("period") ?? "30d",
+      start_at: null,
+      end_at: now,
+      total_prints: 0,
+      outcomes: { failed: 0, cancelled: 0 },
+      printer_failures: [],
+      data_coverage: {
+        recorded_time: 0,
+        slicer_time: 0,
+        recorded_filament: 0,
+        slicer_filament: 0,
+        known_cost: 0,
+      },
+      printer_filaments: [],
+      total_cost: 0,
+      total_filament_g: 0,
+      avg_filament_g: 0,
+      total_print_time_s: 0,
+      top_collections: [],
+      top_filaments: [],
+      top_models: [],
+      top_printers: [],
+      cost_over_time: [],
+    });
+    return;
+  }
+  // Statistics reads: two failure causes, and no dated prints.
+  if (url.pathname === "/api/v1/analytics/metrics/failures_by_printer") {
+    sendJson(res, {
+      rows: [
+        {
+          keys: { printer_id: 3, failure_category: "adhesion" },
+          n: 4,
+          values: { failed: { value: 4, n: 4 } },
+        },
+        {
+          keys: { printer_id: 3, failure_category: "clog" },
+          n: 2,
+          values: { failed: { value: 2, n: 2 } },
+        },
+      ],
+      labels: { printers: { "3": printer.name }, models: {}, collections: {} },
+    });
+    return;
+  }
+  if (url.pathname === "/api/v1/analytics/metrics/failures_by_category") {
+    sendJson(res, {
+      rows: [
+        { keys: { failure_category: "adhesion" }, n: 4, values: { failed: { value: 4, n: 4 } } },
+        { keys: { failure_category: "clog" }, n: 2, values: { failed: { value: 2, n: 2 } } },
+      ],
+      labels: { printers: {}, models: {}, collections: {} },
+    });
+    return;
+  }
+  if (url.pathname.startsWith("/api/v1/analytics/metrics/")) {
+    sendJson(res, { rows: [], labels: { printers: {}, models: {}, collections: {} } });
     return;
   }
   if (url.pathname === "/api/v1/saved-views") {

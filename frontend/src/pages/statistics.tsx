@@ -23,6 +23,10 @@ import { BarChart3, Settings2 } from "lucide-react";
 
 import { PrintInsights } from "@/components/print-insights";
 import { StatisticsSeries } from "@/components/statistics-series";
+import { CatalogRankings } from "@/components/statistics/catalog-rankings";
+import { RankingTable } from "@/components/statistics/ranking-table";
+import { StatisticsDashboards } from "@/components/statistics/statistics-dashboards";
+import { OverviewDashboard } from "@/components/statistics/overview-dashboard";
 import { useSearchParams, useRouter, usePathname } from "@/lib/navigation";
 import { PrinterPrintHistory } from "@/components/printer-print-history";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -320,73 +324,6 @@ function loadVisibleWidgets(): Set<WidgetId> {
   }
 }
 
-function RankingCard({
-  title,
-  data,
-  valueLabel,
-  tone = "blue",
-  formatValue = (value) => String(value),
-}: {
-  title: string;
-  data: { name: string; value: number; detail?: string }[];
-  valueLabel: string;
-  tone?: "blue" | "cyan" | "violet";
-  formatValue?: (value: number) => string;
-}) {
-  useUiLocale();
-  const { locale } = useI18n();
-  const max = Math.max(...data.map((item) => item.value), 1);
-  const localizedTitle = translateUiText(locale, title);
-  const localizedValueLabel = translateUiText(locale, valueLabel);
-  const fill = {
-    blue: "bg-chart-blue",
-    cyan: "bg-chart-cyan",
-    violet: "bg-chart-violet",
-  }[tone];
-  return (
-    <Card className="overflow-hidden">
-      <CardHeader className="border-b border-border/70 pb-3">
-        <CardTitle className="text-sm font-semibold">{localizedTitle}</CardTitle>
-        <p className="text-xs text-muted-foreground">
-          {uiText("Ranked by {metric}", { metric: localizedValueLabel })}
-        </p>
-      </CardHeader>
-      <CardContent className="pt-4">
-        {data.length === 0 ? (
-          <p className="flex h-40 items-center justify-center text-sm text-muted-foreground">
-            {translateUiText(locale, "No data for this period")}
-          </p>
-        ) : (
-          <ol className="space-y-3">
-            {data.slice(0, 8).map((item, index) => (
-              <li
-                key={`${item.name}-${index}`}
-                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1"
-              >
-                <span className="truncate text-xs font-medium text-foreground" title={item.name}>
-                  {item.name}
-                </span>
-                <span className="font-mono text-2xs tabular-nums text-muted-foreground">
-                  {formatValue(item.value)}
-                </span>
-                {item.detail && (
-                  <span className="col-span-2 text-xs text-muted-foreground">{item.detail}</span>
-                )}
-                <div className="col-span-2 h-1.5 overflow-hidden rounded-full bg-muted">
-                  <div
-                    className={`h-full origin-left rounded-full ${fill}`}
-                    style={{ transform: `scaleX(${item.value / max})` }}
-                  />
-                </div>
-              </li>
-            ))}
-          </ol>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
 function TimeSeriesCard({
   stats,
   currency,
@@ -615,16 +552,19 @@ function OutcomePanels({ stats, visible }: { stats: PrintStatisticsRead; visible
         </Card>
       )}
       {visible.has("failures") && (
-        <RankingCard
+        <RankingTable
           title={uiText("Failures by printer")}
-          valueLabel={uiText("Failed jobs")}
-          tone="violet"
-          data={stats.printer_failures.map((printer) => ({
+          nameLabel={uiText("Printer")}
+          measureLabel={uiText("Failed jobs")}
+          formatMeasure={formatNumber}
+          columns={[uiText("Completed")]}
+          rows={stats.printer_failures.map((printer) => ({
+            key: `${printer.printer_id ?? "manual"}`,
             name: printer.name ?? uiText("Unassigned / manual"),
-            value: printer.failed,
-            detail: uiText("{count} completed", { count: formatNumber(printer.completed) }),
+            label: printer.name ?? uiText("Unassigned / manual"),
+            measure: printer.failed,
+            cells: [{ shown: formatNumber(printer.completed), value: printer.completed }],
           }))}
-          formatValue={formatNumber}
         />
       )}
       {visible.has("coverage") && (
@@ -656,16 +596,20 @@ function OutcomePanels({ stats, visible }: { stats: PrintStatisticsRead; visible
         </Card>
       )}
       {visible.has("printer-filaments") && (
-        <RankingCard
+        <RankingTable
           title={uiText("Filament by printer")}
-          valueLabel={uiText("Filament weight")}
-          data={stats.printer_filaments.map((row) => ({
+          nameLabel={uiText("Material")}
+          measureLabel={uiText("Filament weight")}
+          formatMeasure={formatFilament}
+          columns={[uiText("Prints")]}
+          rows={stats.printer_filaments.map((row) => ({
+            key: `${row.printer_id ?? "manual"}:${row.material_type ?? ""}:${row.material_brand ?? ""}`,
             name: filamentLabel(row),
-            value: row.total_g,
+            label: filamentLabel(row),
             detail: row.printer_name ?? uiText("Unassigned / manual"),
+            measure: row.total_g,
+            cells: [{ shown: formatNumber(row.print_count), value: row.print_count }],
           }))}
-          formatValue={formatFilament}
-          tone="cyan"
         />
       )}
     </div>
@@ -714,20 +658,6 @@ function StatsContent({
     );
   }
 
-  const collectionData = stats.top_collections.map((c: CollectionStatRead) => ({
-    name: c.name,
-    prints: c.print_count,
-  }));
-  const filamentData = stats.top_filaments.map((f) => ({
-    name: filamentLabel(f),
-    value: f.total_g ?? 0,
-  }));
-  const modelData = stats.top_models.map((m) => ({ name: m.name, value: m.print_count }));
-  const printerData = stats.top_printers.map((p) => ({
-    name: p.name,
-    value: p.print_time_s,
-  }));
-  const collectionRanking = collectionData.map((c) => ({ name: c.name, value: c.prints }));
   const periodDays = stats.start_at
     ? Math.max(
         1,
@@ -736,51 +666,100 @@ function StatsContent({
     : Math.max(1, stats.cost_over_time.length);
   const weeklyFilament =
     stats.total_filament_g == null ? null : (stats.total_filament_g / periodDays) * 7;
+  const money = (value: number | null | undefined) =>
+    value == null || currency === null ? "—" : formatCurrency(value, currency);
+  const prints = (value: number) => formatNumber(value);
 
   const rankingCards = [
     {
       id: "models",
       card: (
-        <RankingCard
+        <RankingTable
           title={uiText("Most printed models")}
-          data={modelData}
-          valueLabel={uiText("Prints")}
-          formatValue={(value) => `${value}×`}
+          nameLabel={uiText("Model")}
+          measureLabel={uiText("Prints")}
+          formatMeasure={prints}
+          columns={[uiText("Filament")]}
+          rows={stats.top_models.map((model) => ({
+            key: String(model.model_id),
+            name: (
+              <Link href={`/models/${model.model_id}`} className="hover:underline">
+                {model.name}
+              </Link>
+            ),
+            label: model.name,
+            measure: model.print_count,
+            cells: [{ shown: formatFilament(model.total_g), value: model.total_g ?? null }],
+          }))}
         />
       ),
     },
     {
       id: "printers",
       card: (
-        <RankingCard
+        <RankingTable
           title={uiText("Printer workload")}
-          data={printerData}
-          valueLabel={uiText("Print time")}
-          tone="cyan"
-          formatValue={formatDuration}
+          nameLabel={uiText("Printer")}
+          measureLabel={uiText("Print time")}
+          formatMeasure={formatDuration}
+          columns={[uiText("Prints")]}
+          rows={stats.top_printers.map((printer) => ({
+            key: `${printer.printer_id ?? "removed"}:${printer.name}`,
+            name:
+              printer.printer_id === null ? (
+                printer.name
+              ) : (
+                <Link href={`/printers/${printer.printer_id}`} className="hover:underline">
+                  {printer.name}
+                </Link>
+              ),
+            label: printer.name,
+            measure: printer.print_time_s,
+            cells: [{ shown: prints(printer.print_count), value: printer.print_count }],
+          }))}
         />
       ),
     },
     {
       id: "filaments",
       card: (
-        <RankingCard
+        <RankingTable
           title={uiText("Filament usage")}
-          data={filamentData}
-          valueLabel={uiText("Filament weight")}
-          tone="violet"
-          formatValue={formatFilament}
+          nameLabel={uiText("Material")}
+          measureLabel={uiText("Filament weight")}
+          formatMeasure={formatFilament}
+          columns={[uiText("Prints"), uiText("Cost")]}
+          rows={stats.top_filaments.map((filament: FilamentStatRead) => ({
+            key: `${filament.material_type ?? ""}:${filament.material_brand ?? ""}`,
+            name: filament.material_type ?? uiText("Unknown"),
+            detail: filament.material_brand,
+            label: filament.material_type ?? uiText("Unknown"),
+            measure: filament.total_g ?? 0,
+            cells: [
+              { shown: prints(filament.print_count), value: filament.print_count },
+              { shown: money(filament.total_cost), value: filament.total_cost ?? null },
+            ],
+          }))}
         />
       ),
     },
     {
       id: "collections",
       card: (
-        <RankingCard
+        <RankingTable
           title={uiText("Top collections")}
-          data={collectionRanking}
-          valueLabel={uiText("Prints")}
-          formatValue={(value) => `${value}×`}
+          nameLabel={uiText("Collection")}
+          measureLabel={uiText("Prints")}
+          formatMeasure={prints}
+          columns={[uiText("Cost")]}
+          rows={stats.top_collections.map((collection: CollectionStatRead) => ({
+            key: `${collection.collection_id ?? "unfiled"}:${collection.name}`,
+            name: collection.name,
+            detail: collection.path,
+            label: collection.name,
+            measure: collection.print_count,
+            cells: [{ shown: money(collection.total_cost), value: collection.total_cost ?? null }],
+          }))}
         />
       ),
     },
@@ -856,12 +835,21 @@ export default function StatisticsPage() {
   const [legacySection, setLegacySection] = useState<"overview" | "rankings" | "printer-history">(
     "overview",
   );
+  // Panel customization belongs to the legacy overview, shown without analytics.
+  const [overviewFallback, setOverviewFallback] = useState(false);
+  const [rankingsFallback, setRankingsFallback] = useState(false);
   const urlTab = params.get("tab");
-  const section = urlTab === "series" || (urlTab === "insights" && user) ? urlTab : legacySection;
-  const showReports = section === "overview" || section === "rankings";
+  const section =
+    urlTab === "series" || ((urlTab === "insights" || urlTab === "dashboards") && user)
+      ? urlTab
+      : legacySection;
+  // The overview reads the analytics catalog and reports its own loading and errors.
+  const showReports =
+    (section === "rankings" && rankingsFallback) || (section === "overview" && overviewFallback);
   function setSection(next: typeof section) {
     const target = new URLSearchParams(params);
-    if (next === "series" || next === "insights") target.set("tab", next);
+    target.delete("dashboard");
+    if (next === "series" || next === "insights" || next === "dashboards") target.set("tab", next);
     else {
       target.delete("tab");
       setLegacySection(next);
@@ -898,8 +886,10 @@ export default function StatisticsPage() {
         )}
         actions={
           <div className="flex flex-wrap items-center gap-3">
-            {section !== "insights" && <PeriodSelector period={period} onChange={setPeriod} />}
-            {section !== "printer-history" && section !== "insights" && (
+            {section !== "insights" && section !== "series" && (
+              <PeriodSelector period={period} onChange={setPeriod} />
+            )}
+            {showReports && (
               <DropdownMenu
                 portal
                 open={customizeOpen}
@@ -951,6 +941,7 @@ export default function StatisticsPage() {
           { key: "rankings", label: t("Rankings") },
           { key: "series", label: t("stats.series") },
           ...(user ? [{ key: "insights" as const, label: uiText("Insights") }] : []),
+          ...(user ? [{ key: "dashboards" as const, label: uiText("dashboards.tab") }] : []),
           ...(user?.is_superuser
             ? [{ key: "printer-history" as const, label: uiText("Printer history") }]
             : []),
@@ -969,8 +960,9 @@ export default function StatisticsPage() {
       {section === "printer-history" && user?.is_superuser && (
         <PrinterPrintHistory period={period} currency={currency} />
       )}
-      {section === "series" && <StatisticsSeries stats={data} />}
+      {section === "series" && <StatisticsSeries stats={data} currency={currency} />}
       {section === "insights" && <PrintInsights standalone />}
+      {section === "dashboards" && <StatisticsDashboards period={period} currency={currency} />}
       {showReports && isLoading && (
         <div className="animate-panel-in py-16 text-center text-sm text-muted-foreground">
           {translateUiText(locale, "Loading statistics…")}
@@ -986,15 +978,44 @@ export default function StatisticsPage() {
           />
         </Card>
       )}
-      {section !== "series" && section !== "insights" && data && !denied && (
-        <div hidden={section === "printer-history"}>
-          <StatsContent
-            stats={data}
+      {/* Kept mounted while Rankings shows, so the overview keeps its chart choices. */}
+      {(section === "overview" || section === "rankings") && (
+        <div hidden={section !== "overview"}>
+          <OverviewDashboard
+            period={period}
             currency={currency}
-            visibleWidgets={visibleWidgets}
-            section={section === "printer-history" ? "overview" : section}
+            onFallbackChange={setOverviewFallback}
+            fallback={
+              data &&
+              !denied && (
+                <StatsContent
+                  stats={data}
+                  currency={currency}
+                  visibleWidgets={visibleWidgets}
+                  section="overview"
+                />
+              )
+            }
           />
         </div>
+      )}
+      {section === "rankings" && (
+        <CatalogRankings
+          period={period}
+          currency={currency}
+          onFallbackChange={setRankingsFallback}
+          fallback={
+            data &&
+            !denied && (
+              <StatsContent
+                stats={data}
+                currency={currency}
+                visibleWidgets={visibleWidgets}
+                section="rankings"
+              />
+            )
+          }
+        />
       )}
     </PageContainer>
   );

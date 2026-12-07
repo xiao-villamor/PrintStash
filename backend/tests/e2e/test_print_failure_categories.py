@@ -83,6 +83,83 @@ class TestPrintFailureClassification:
         }
 
     @pytest.mark.asyncio
+    async def test_breakdown_reaches_the_api_for_a_collection_viewer(
+        self, api, work_engine, make_failure_vault
+    ):
+        vault = make_failure_vault()
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+        token = create_access_token(
+            vault.viewer.id, vault.viewer.username, scope="read"
+        )
+
+        result = await api.get(
+            "/api/v1/analytics/metrics/failures_by_category",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+        assert result.status_code == 200, result.text
+        body = result.json()
+        assert body["metric"] == "failures_by_category"
+        assert {
+            row["keys"]["failure_category"]: row["values"]["failed"]["value"]
+            for row in body["rows"]
+        } == {"unknown": 1}
+
+    @pytest.mark.asyncio
+    async def test_breakdown_names_the_collections_it_groups_by(
+        self, api, superuser_headers, work_engine, make_failure_vault
+    ):
+        vault = make_failure_vault()
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+
+        result = await api.get(
+            "/api/v1/analytics/metrics/collection_totals", headers=superuser_headers
+        )
+
+        assert result.status_code == 200, result.text
+        assert result.json()["labels"]["collections"] == {
+            str(vault.visible.id): "Visible"
+        }
+
+    @pytest.mark.asyncio
+    async def test_splits_failures_by_the_printer_they_happened_on(
+        self, api, superuser_headers, work_engine, make_failure_vault
+    ):
+        vault = make_failure_vault()
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+
+        result = await api.get(
+            "/api/v1/analytics/metrics/failures_by_printer", headers=superuser_headers
+        )
+
+        assert result.status_code == 200, result.text
+        body = result.json()
+        assert [row["keys"] for row in body["rows"]] == [
+            {"printer_id": vault.printer.id, "failure_category": "unknown"}
+        ]
+        assert body["labels"]["printers"] == {str(vault.printer.id): "Workshop"}
+
+    @pytest.mark.asyncio
+    async def test_breakdown_rejects_a_filter_the_metric_lacks(
+        self, api, superuser_headers, work_engine, make_failure_vault
+    ):
+        make_failure_vault()
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+
+        result = await api.get(
+            "/api/v1/analytics/metrics/library_growth",
+            params={"printer_id": 1},
+            headers=superuser_headers,
+        )
+
+        assert result.status_code == 422
+        assert result.json()["detail"] == "This metric does not support printer_id"
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("role, status", [("anonymous", 401), ("viewer", 403)])
     async def test_rejects_unauthorized_corrections(
         self, api, make_failure_vault, role, status

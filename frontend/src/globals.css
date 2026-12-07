@@ -66,7 +66,7 @@
     --warning-foreground: #ffffff;
 
     /* Data visualisation palette. Stable semantic order across themes. */
-    --chart-1: #4d6f9b;
+    --chart-1: #3b6fb6;
     --chart-2: #0891b2;
     --chart-3: #7c3aed;
     --chart-4: #b67515;
@@ -174,7 +174,7 @@
     --success-foreground: #052e16;
     --warning: #fcd34d;
     --warning-foreground: #451a03;
-    --chart-1: #7896bc;
+    --chart-1: #5b8fd6;
     --chart-2: #22d3ee;
     --chart-3: #a78bfa;
     --chart-4: #e6ad58;

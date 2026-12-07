@@ -5,25 +5,14 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { OptionPicker } from "@/components/ui/option-picker";
 import { updatePrintFailureCategory } from "@/lib/api";
-import { uiText, type MessageKey } from "@/lib/locale";
+import { FAILURE_CATEGORY_LABELS, isFailureCategory } from "@/lib/failure-categories";
+import { uiText } from "@/lib/locale";
 import { toast } from "@/lib/toast";
 import type { FailureCategory } from "@/types";
 
-const categoryLabels = {
-  adhesion: "Adhesion",
-  spaghetti: "Spaghetti",
-  clog: "Nozzle clog",
-  layer_shift: "Layer shift",
-  filament_runout: "Filament runout",
-  power_loss: "Power loss",
-  firmware_error: "Firmware error",
-  user_cancelled: "Cancelled by user",
-  unknown: "Unknown",
-} as const satisfies Record<FailureCategory, MessageKey>;
+const categoryLabels = FAILURE_CATEGORY_LABELS;
 
-const categories = Object.keys(categoryLabels).filter((value): value is FailureCategory =>
-  Object.hasOwn(categoryLabels, value),
-);
+const categories = Object.keys(categoryLabels).filter(isFailureCategory);
 
 export function PrintFailureCategoryField({
   value,

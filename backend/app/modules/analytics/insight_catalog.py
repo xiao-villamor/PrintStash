@@ -96,6 +96,16 @@ INSIGHT_DEFINITIONS = {
         1.5,
         InsightAction.OPEN_PRINTER,
     ),
+    # One printer against every other printer over the same days and prints.
+    InsightKind.PRINTER_FAILURE: InsightDefinition(
+        InsightAudience.ADMIN,
+        MetricKind.SUCCESS_RATE,
+        30,
+        30,
+        0.10,
+        1.5,
+        InsightAction.OPEN_PRINTER,
+    ),
     InsightKind.MODEL_FAILURE: InsightDefinition(
         InsightAudience.ADMIN,
         MetricKind.SUCCESS_RATE,
@@ -323,6 +333,17 @@ SELECT printer_id, NULL, '', count_if(recent), count_if(recent AND failed),
 FROM facts WHERE printer_id IS NOT NULL GROUP BY printer_id
 """
 
+# Each printer's failures against the rest of the fleet's, in the same window.
+_PRINTER_FAILURE = """
+SELECT printer_id, NULL, '', n, flagged,
+       sum(n) OVER () - n, sum(flagged) OVER () - flagged, days, flagged_days
+FROM (
+    SELECT printer_id, count(*) AS n, count_if(failed) AS flagged,
+           histogram(day) AS days, histogram(day) FILTER (WHERE failed) AS flagged_days
+    FROM facts WHERE printer_id IS NOT NULL GROUP BY printer_id
+)
+"""
+
 _MODEL_FAILURE = """
 SELECT printer_id, model_id, 'printer', n, flagged,
        sum(n) OVER w - n, sum(flagged) OVER w - flagged, days, flagged_days
@@ -389,6 +410,7 @@ _COMPARISONS = {
     InsightKind.FILAMENT_DRIFT: _FILAMENT,
     InsightKind.MAINTENANCE_DRIFT: _MAINTENANCE,
     InsightKind.PRINTER_DEGRADATION: _DEGRADATION,
+    InsightKind.PRINTER_FAILURE: _PRINTER_FAILURE,
     InsightKind.MODEL_FAILURE: _MODEL_FAILURE,
     InsightKind.FILAMENT_WASTE: _WASTE,
     InsightKind.COST_DRIFT: _COST,

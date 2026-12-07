@@ -1,12 +1,18 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { X } from "lucide-react";
 
 import { PrintFailureCategoryControl } from "@/components/print-failure-category";
+import { SortableHeader } from "@/components/statistics/sortable-header";
+import { StatsPanel } from "@/components/statistics/stats-panel";
+import { SummaryStrip } from "@/components/statistics/summary-strip";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
 import { ErrorState } from "@/components/ui/error-state";
 import { inputClasses } from "@/components/ui/input";
 import { OptionPicker } from "@/components/ui/option-picker";
+import { Skeleton } from "@/components/ui/skeleton";
+import { getMetricReport, type MetricReportRow } from "@/lib/api/analytics";
 import {
   getPrinterPrintHistory,
   getPrinterPrintHistoryJobs,
@@ -17,28 +23,39 @@ import {
   type StatsPeriod,
 } from "@/lib/api/statistics";
 import { formatCurrency } from "@/lib/currency";
+import { failureCategoryLabel } from "@/lib/failure-categories";
 import { formatNumber } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
 import { usePrinters } from "@/lib/queries";
+import { overviewWindows } from "@/lib/statistics-overview";
+import { nextSort, sortRows, type SortState } from "@/lib/table-sort";
+import { cn } from "@/lib/utils";
 
 function focusJobsHeading(heading: HTMLElement | null) {
   heading?.focus();
 }
-
-const cell = "px-3 py-2 align-top";
 
 function costLabel(cost: number | null, currency: string | null) {
   if (cost === null) return uiText("Unknown");
   return currency === null ? uiText("stats.costUnavailable") : formatCurrency(cost, currency);
 }
 
-function successLabel({ completed, failed }: PrintHistoryTotals) {
-  const total = completed + failed;
-  if (total === 0) return "—";
+function rateOf({ completed, failed }: PrintHistoryTotals) {
+  const decided = completed + failed;
+  return decided === 0 ? null : completed / decided;
+}
+
+function percent(rate: number) {
+  return formatNumber(rate, { style: "percent", maximumFractionDigits: 1 });
+}
+
+function successLabel(totals: PrintHistoryTotals) {
+  const rate = rateOf(totals);
+  if (rate === null) return "—";
   return uiText("{rate} ({known} of {total})", {
-    rate: formatNumber(completed / total, { style: "percent", maximumFractionDigits: 1 }),
-    known: formatNumber(completed),
-    total: formatNumber(total),
+    rate: percent(rate),
+    known: formatNumber(totals.completed),
+    total: formatNumber(totals.completed + totals.failed),
   });
 }
 
@@ -68,6 +85,12 @@ function stateLabel(state: FinishedPrintState) {
   }
 }
 
+const STATE_TONE = {
+  completed: "success",
+  failed: "destructive",
+  cancelled: "neutral",
+} as const satisfies Record<FinishedPrintState, "success" | "destructive" | "neutral">;
+
 function HistoryPagination({
   offset,
   hasMore,
@@ -79,20 +102,20 @@ function HistoryPagination({
 }) {
   if (offset === 0 && !hasMore) return null;
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2">
+    <div className="flex flex-wrap items-center justify-end gap-2 border-t px-4 py-2">
       <Button
-        size="sm"
+        size="xs"
         variant="outline"
         disabled={offset === 0}
         onClick={() => onChange(offset - PRINT_HISTORY_PAGE_SIZE)}
       >
         {uiText("Previous page")}
       </Button>
-      <span className="text-sm text-muted-foreground" aria-live="polite">
+      <span className="font-mono text-xs text-muted-foreground" aria-live="polite">
         {uiText("Page {page}", { page: formatNumber(offset / PRINT_HISTORY_PAGE_SIZE + 1) })}
       </span>
       <Button
-        size="sm"
+        size="xs"
         variant="outline"
         disabled={!hasMore}
         onClick={() => onChange(offset + PRINT_HISTORY_PAGE_SIZE)}
@@ -103,7 +126,7 @@ function HistoryPagination({
   );
 }
 
-type JobFilter = { revision: number | "unknown" | null; label: string };
+type JobFilter = { revision: number | "unknown"; label: string } | null;
 
 function HistoryJobs({
   printerId,
@@ -126,36 +149,39 @@ function HistoryJobs({
     dateStyle: "medium",
     timeStyle: "short",
   });
+  const revision = filter?.revision ?? null;
   const result = useQuery({
-    queryKey: [
-      "print-stats",
-      "printer-jobs",
-      printerId,
-      period,
-      endAt,
-      filter.revision,
-      state,
-      offset,
-    ],
+    queryKey: ["print-stats", "printer-jobs", printerId, period, endAt, revision, state, offset],
     queryFn: ({ signal }) =>
-      getPrinterPrintHistoryJobs(
-        printerId,
-        { period, endAt, revision: filter.revision, state, offset },
-        { signal },
-      ),
+      getPrinterPrintHistoryJobs(printerId, { period, endAt, revision, state, offset }, { signal }),
   });
 
   return (
-    <Card>
-      <CardHeader className="border-b p-4">
-        <CardTitle tabIndex={-1} ref={focusJobsHeading} className="text-sm">
+    <StatsPanel
+      title={
+        <span tabIndex={-1} ref={filter ? focusJobsHeading : undefined}>
           {uiText("Print jobs")}
-        </CardTitle>
+        </span>
+      }
+      status={
         <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex items-center gap-2 text-sm">
+          {filter && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-foreground/10 py-0.5 pl-2.5 pr-1 text-xs text-foreground">
+              <span className="break-all">{filter.label}</span>
+              <button
+                type="button"
+                className="rounded-full p-0.5 hover:bg-foreground/10"
+                aria-label={uiText("Clear revision filter")}
+                onClick={onClear}
+              >
+                <X aria-hidden className="size-3" />
+              </button>
+            </span>
+          )}
+          <label className="inline-flex items-center gap-2">
             {uiText("Status")}
             <select
-              className={`${inputClasses} h-9 w-auto`}
+              className={cn(inputClasses, "h-8 w-auto text-sm text-foreground")}
               value={state ?? ""}
               onChange={(event) => {
                 const value = event.target.value;
@@ -173,88 +199,313 @@ function HistoryJobs({
               <option value="cancelled">{uiText("Cancelled")}</option>
             </select>
           </label>
-          {filter.revision !== null && (
-            <>
-              <span className="break-all text-sm">{filter.label}</span>
-              <Button size="sm" variant="outline" onClick={onClear}>
-                {uiText("Clear revision filter")}
-              </Button>
-            </>
-          )}
         </div>
-      </CardHeader>
-      <CardContent className="space-y-3 p-4">
-        {result.isError ? (
+      }
+    >
+      {result.isError ? (
+        <div className="p-4">
           <ErrorState
             message={uiText("Failed to load print jobs.")}
             onRetry={() => void result.refetch()}
           />
-        ) : result.data ? (
-          <>
-            {result.data.items.length === 0 ? (
-              <p role="status" className="text-sm text-muted-foreground">
-                {uiText("No matching jobs.")}
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table aria-label={uiText("Print jobs")} className="w-full text-start text-sm">
-                  <thead className="border-b text-start text-muted-foreground">
-                    <tr>
-                      {[
-                        uiText("Print jobs"),
-                        uiText("Revision"),
-                        uiText("Date"),
-                        uiText("Status"),
-                        uiText("Frozen filament cost"),
-                      ].map((label) => (
-                        <th key={label} scope="col" className={`${cell} font-medium text-start`}>
-                          {label}
-                        </th>
-                      ))}
+        </div>
+      ) : result.data ? (
+        <>
+          {result.data.items.length === 0 ? (
+            <p role="status" className="px-4 py-6 text-sm text-muted-foreground">
+              {uiText("No matching jobs.")}
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table aria-label={uiText("Print jobs")} className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-muted-foreground">
+                    <th scope="col" className="py-2.5 pl-4 pr-2 font-medium">
+                      {uiText("Print jobs")}
+                    </th>
+                    <th scope="col" className="px-2 font-medium">
+                      {uiText("Revision")}
+                    </th>
+                    <th scope="col" className="px-2 font-medium">
+                      {uiText("Date")}
+                    </th>
+                    <th scope="col" className="px-2 font-medium">
+                      {uiText("Status")}
+                    </th>
+                    <th scope="col" className="pl-2 pr-4 text-right font-medium">
+                      {uiText("Frozen filament cost")}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.data.items.map((job) => (
+                    <tr key={job.id} className="border-t align-middle hover:bg-muted/50">
+                      <td className="py-2.5 pl-4 pr-2 wrap-anywhere">
+                        {job.filename}{" "}
+                        <span className="font-mono text-xs text-muted-foreground">#{job.id}</span>
+                      </td>
+                      <td className="px-2 wrap-anywhere">{revisionLabel(job.revision)}</td>
+                      <td className="whitespace-nowrap px-2 font-mono text-xs tabular-nums">
+                        {date.format(new Date(job.occurred_at))}
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Chip tone={STATE_TONE[job.state]}>{stateLabel(job.state)}</Chip>
+                          {job.failure_category && (
+                            <PrintFailureCategoryControl
+                              jobId={job.id}
+                              category={job.failure_category}
+                              onSaved={() => void result.refetch()}
+                            />
+                          )}
+                        </div>
+                      </td>
+                      <td className="pl-2 pr-4 text-right font-mono tabular-nums">
+                        {job.state === "completed" ? costLabel(job.cost, currency) : "—"}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {result.data.items.map((job) => (
-                      <tr key={job.id}>
-                        <td className={`${cell} wrap-anywhere`}>
-                          {job.filename} <span className="text-muted-foreground">#{job.id}</span>
-                        </td>
-                        <td className={`${cell} wrap-anywhere`}>{revisionLabel(job.revision)}</td>
-                        <td className={cell}>{date.format(new Date(job.occurred_at))}</td>
-                        <td className={cell}>
-                          <div className="flex flex-col gap-1">
-                            <span>{stateLabel(job.state)}</span>
-                            {job.failure_category && (
-                              <PrintFailureCategoryControl
-                                jobId={job.id}
-                                category={job.failure_category}
-                                onSaved={() => void result.refetch()}
-                              />
-                            )}
-                          </div>
-                        </td>
-                        <td className={cell}>
-                          {job.state === "completed" ? costLabel(job.cost, currency) : "—"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <HistoryPagination
-              offset={offset}
-              hasMore={result.data.has_more}
-              onChange={setOffset}
-            />
-          </>
-        ) : (
-          <p role="status" className="text-sm text-muted-foreground">
-            {uiText("Loading print jobs…")}
-          </p>
-        )}
-      </CardContent>
-    </Card>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <HistoryPagination offset={offset} hasMore={result.data.has_more} onChange={setOffset} />
+        </>
+      ) : (
+        <p role="status" className="px-4 py-6 text-sm text-muted-foreground">
+          {uiText("Loading print jobs…")}
+        </p>
+      )}
+    </StatsPanel>
+  );
+}
+
+function failedCount(row: MetricReportRow) {
+  const value = row.values.failed;
+  return value && "value" in value ? (value.value ?? 0) : 0;
+}
+
+function causeCounts(data: { rows: MetricReportRow[] } | { status: "unavailable" } | undefined) {
+  if (!data || !("rows" in data)) return null;
+  const counts = new Map<string, number>();
+  for (const row of data.rows) {
+    const count = failedCount(row);
+    if (count > 0) counts.set(String(row.keys.failure_category ?? "unknown"), count);
+  }
+  return counts;
+}
+
+/** What this printer's failures were, against how often each cause happens fleet-wide. */
+function FailureCauses({ printerId, period }: { printerId: number; period: StatsPeriod }) {
+  const [now] = useState(() => new Date());
+  const range = overviewWindows(period, now)?.current;
+  const filters = range ? { from: range.from.toISOString(), to: range.to.toISOString() } : {};
+  const printer = useQuery({
+    queryKey: ["print-stats", "printer-causes", printerId, period],
+    queryFn: ({ signal }) =>
+      getMetricReport("failures_by_category", { ...filters, printer: String(printerId) }, signal),
+    retry: false,
+  });
+  const fleet = useQuery({
+    queryKey: ["print-stats", "fleet-causes", period],
+    queryFn: ({ signal }) => getMetricReport("failures_by_category", filters, signal),
+    retry: false,
+  });
+  const mine = causeCounts(printer.data);
+  const everyone = causeCounts(fleet.data);
+  const causes = [...(mine ?? new Map<string, number>())].sort((left, right) => right[1] - left[1]);
+  const largest = causes[0]?.[1] ?? 0;
+  return (
+    <StatsPanel title={uiText("stats.failureCauses")}>
+      {printer.isPending ? (
+        <div className="space-y-3 p-4">
+          <Skeleton className="h-5" />
+          <Skeleton className="h-5" />
+        </div>
+      ) : mine === null ? (
+        <p className="px-4 py-6 text-sm text-muted-foreground">
+          {uiText("stats.causesUnavailable")}
+        </p>
+      ) : causes.length === 0 ? (
+        <p className="px-4 py-6 text-sm text-muted-foreground">{uiText("stats.noFailures")}</p>
+      ) : (
+        <ul className="flex flex-col gap-3 px-4 py-3.5">
+          {causes.map(([category, count]) => {
+            const fleetCount = everyone?.get(category);
+            return (
+              <li key={category} className="flex flex-col gap-1.5">
+                <div className="flex items-baseline justify-between gap-2 text-sm">
+                  <span>{failureCategoryLabel(category) ?? category}</span>
+                  <span className="font-mono tabular-nums">
+                    {formatNumber(count)}
+                    {fleetCount !== undefined && (
+                      <span className="ml-1.5 text-xs text-muted-foreground">
+                        {uiText("stats.ofFleet", { count: formatNumber(fleetCount) })}
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-muted">
+                  <div
+                    className="h-1.5 rounded-full bg-destructive"
+                    style={{ width: `${(count / largest) * 100}%` }}
+                  />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </StatsPanel>
+  );
+}
+
+type RevisionSort = "name" | "rate" | "cancelled" | "cost";
+
+function revisionSortLabel(key: RevisionSort) {
+  switch (key) {
+    case "name":
+      return uiText("Revision");
+    case "rate":
+      return uiText("Success rate");
+    case "cancelled":
+      return uiText("Cancelled");
+    case "cost":
+      return uiText("Frozen filament cost");
+  }
+}
+
+function RevisionsPanel({
+  revisions,
+  hasMore,
+  offset,
+  currency,
+  filter,
+  onPage,
+  onFilter,
+}: {
+  revisions: (PrintHistoryTotals & { revision: PrintedRevision | null })[];
+  hasMore: boolean;
+  offset: number;
+  currency: string | null;
+  filter: JobFilter;
+  onPage: (offset: number) => void;
+  onFilter: (filter: JobFilter) => void;
+}) {
+  // Worst first by default: the revision to look at is the one failing most often.
+  const [sort, setSort] = useState<SortState<RevisionSort>>({ key: "rate", direction: "asc" });
+  const worstFirst = [...revisions].sort((left, right) => right.failed - left.failed);
+  const ordered = sortRows(
+    worstFirst,
+    (row) => {
+      switch (sort.key) {
+        case "name":
+          return revisionLabel(row.revision);
+        case "rate":
+          return rateOf(row);
+        case "cancelled":
+          return row.cancelled;
+        case "cost":
+          return row.total_cost;
+      }
+    },
+    sort.direction,
+  );
+  const header = (key: RevisionSort, label: string, className: string, align: "start" | "end") => (
+    <SortableHeader
+      label={label}
+      active={sort.key === key}
+      direction={sort.direction}
+      align={align}
+      className={className}
+      onSort={() =>
+        setSort((current) =>
+          nextSort(current, key, key === "name" || key === "rate" ? "asc" : "desc"),
+        )
+      }
+    />
+  );
+  return (
+    <StatsPanel
+      title={uiText("G-code revisions")}
+      status={
+        sort.key === "rate" && sort.direction === "asc"
+          ? uiText("stats.worstFirst")
+          : uiText("stats.rankedBy", { measure: revisionSortLabel(sort.key) })
+      }
+      className="lg:col-span-2"
+    >
+      <div className="overflow-x-auto">
+        <table aria-label={uiText("G-code revisions")} className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-xs text-muted-foreground">
+              {header("name", uiText("Revision"), "py-2.5 pl-4 pr-2", "start")}
+              {header("rate", uiText("Success rate"), "w-2/5 px-2", "start")}
+              {header("cancelled", uiText("Cancelled"), "px-2", "end")}
+              {header("cost", uiText("Frozen filament cost"), "px-2", "end")}
+              <th scope="col" className="pl-2 pr-4">
+                <span className="sr-only">{uiText("Print jobs")}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {ordered.map((row) => {
+              const id = row.revision?.file_id ?? "unknown";
+              const label = revisionLabel(row.revision);
+              const rate = rateOf(row);
+              return (
+                <tr key={id} className="border-t align-middle hover:bg-muted/50">
+                  <th scope="row" className="py-2.5 pl-4 pr-2 text-left font-normal wrap-anywhere">
+                    <div className="font-medium">{label}</div>
+                    {row.revision && (
+                      <div className="text-xs text-muted-foreground">
+                        {row.revision.label && `${row.revision.label} · `}
+                        {row.revision.filename}
+                      </div>
+                    )}
+                  </th>
+                  <td className="px-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="h-1.5 flex-1 rounded-full bg-muted">
+                        {rate !== null && (
+                          <div
+                            className="h-1.5 rounded-full bg-chart-blue"
+                            style={{ width: `${rate * 100}%` }}
+                          />
+                        )}
+                      </div>
+                      <span className="whitespace-nowrap text-right font-mono text-xs tabular-nums">
+                        {successLabel(row)}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-2 text-right font-mono tabular-nums">
+                    {formatNumber(row.cancelled)}
+                  </td>
+                  <td className="px-2 text-right">
+                    <div className="font-mono tabular-nums">
+                      {costLabel(row.total_cost, currency)}
+                    </div>
+                    <div className="text-xs text-muted-foreground">{coverageLabel(row)}</div>
+                  </td>
+                  <td className="py-1.5 pl-2 pr-4 text-right">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      aria-pressed={filter?.revision === id}
+                      onClick={() => onFilter({ revision: id, label })}
+                    >
+                      {uiText("View jobs")}
+                    </Button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <HistoryPagination offset={offset} hasMore={hasMore} onChange={onPage} />
+    </StatsPanel>
   );
 }
 
@@ -268,7 +519,7 @@ function PrinterReport({
   currency: string | null;
 }) {
   const [page, setPage] = useState<{ offset: number; endAt?: string }>({ offset: 0 });
-  const [filter, setFilter] = useState<JobFilter | null>(null);
+  const [filter, setFilter] = useState<JobFilter>(null);
   const result = useQuery({
     queryKey: ["print-stats", "printer", printerId, period, page],
     queryFn: ({ signal }) => getPrinterPrintHistory(printerId, { period, ...page }, { signal }),
@@ -284,136 +535,89 @@ function PrinterReport({
   }
   if (!result.data) {
     return (
-      <p role="status" className="text-sm text-muted-foreground">
-        {uiText("Loading statistics…")}
-      </p>
+      <div role="status" aria-label={uiText("Loading statistics…")} className="space-y-4">
+        <Skeleton className="h-16" />
+        <Skeleton className="h-64" />
+      </div>
     );
   }
   const { totals, revisions, has_more: hasMore, end_at: endAt } = result.data;
   if (totals.completed + totals.failed + totals.cancelled === 0) {
     return (
-      <p role="status" className="text-sm text-muted-foreground">
+      <p
+        role="status"
+        className="rounded-lg border bg-card px-4 py-6 text-sm text-muted-foreground"
+      >
         {uiText("No finished jobs for this printer in this period.")}
       </p>
     );
   }
+  const rate = rateOf(totals);
   return (
     <>
-      <Card>
-        <CardHeader className="border-b p-4">
-          <CardTitle className="text-sm">{uiText("Print outcomes")}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3 p-4">
-          <dl className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <div>
-              <dt className="text-xs text-muted-foreground">{uiText("Success rate")}</dt>
-              <dd className="text-xl font-semibold">{successLabel(totals)}</dd>
-            </div>
-            {(["completed", "failed", "cancelled"] as const).map((state) => (
-              <div key={state}>
-                <dt className="text-xs text-muted-foreground">{stateLabel(state)}</dt>
-                <dd className="text-xl font-semibold">{formatNumber(totals[state])}</dd>
-              </div>
-            ))}
-            <div>
-              <dt className="text-xs text-muted-foreground">{uiText("Frozen filament cost")}</dt>
-              <dd className="text-xl font-semibold">{costLabel(totals.total_cost, currency)}</dd>
-              <dd className="text-xs text-muted-foreground">{coverageLabel(totals)}</dd>
-            </div>
-          </dl>
-          <p className="text-xs text-muted-foreground">
-            {uiText("Success rate uses completed and failed jobs.")}{" "}
-            {uiText("Costs are the amounts saved when jobs were completed.")}
-          </p>
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader className="border-b p-4">
-          <CardTitle className="text-sm">{uiText("G-code revisions")}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3 p-4">
-          <div className="overflow-x-auto">
-            <table aria-label={uiText("G-code revisions")} className="w-full text-sm">
-              <thead className="border-b text-muted-foreground">
-                <tr>
-                  {[
-                    uiText("Revision"),
-                    uiText("Success rate"),
-                    uiText("Cancelled"),
-                    uiText("Frozen filament cost"),
-                    uiText("Print jobs"),
-                  ].map((label) => (
-                    <th key={label} scope="col" className={`${cell} font-medium text-start`}>
-                      {label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {revisions.map((row) => {
-                  const id = row.revision?.file_id ?? "unknown";
-                  const label = revisionLabel(row.revision);
-                  return (
-                    <tr key={id}>
-                      <th scope="row" className={`${cell} text-start font-medium wrap-anywhere`}>
-                        {label}
-                        {row.revision && (
-                          <span className="block text-xs font-normal text-muted-foreground">
-                            {row.revision.label && `${row.revision.label} · `}
-                            {row.revision.filename}
-                          </span>
-                        )}
-                      </th>
-                      <td className={cell}>{successLabel(row)}</td>
-                      <td className={cell}>{formatNumber(row.cancelled)}</td>
-                      <td className={cell}>
-                        {costLabel(row.total_cost, currency)}
-                        <span className="block text-xs text-muted-foreground">
-                          {coverageLabel(row)}
-                        </span>
-                      </td>
-                      <td className={cell}>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          aria-pressed={filter?.revision === id}
-                          onClick={() => setFilter({ revision: id, label })}
-                        >
-                          {uiText("View jobs")}
-                        </Button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <HistoryPagination
-            offset={page.offset}
-            hasMore={hasMore}
-            onChange={(offset) => setPage({ offset, endAt })}
-          />
-          <Button
-            size="sm"
-            variant="outline"
-            aria-pressed={filter?.revision === null}
-            onClick={() => setFilter({ revision: null, label: "" })}
-          >
-            {uiText("View all finished jobs")}
-          </Button>
-        </CardContent>
-      </Card>
-      {filter && (
-        <HistoryJobs
-          key={`${endAt}:${filter.revision ?? "all"}`}
-          printerId={printerId}
-          period={period}
-          endAt={endAt}
+      <SummaryStrip
+        items={[
+          {
+            label: uiText("Success rate"),
+            value: rate === null ? "—" : percent(rate),
+            change: null,
+            better: "up",
+          },
+          {
+            label: uiText("Completed"),
+            value: formatNumber(totals.completed),
+            change: null,
+            better: "up",
+          },
+          {
+            label: uiText("Failed"),
+            value: formatNumber(totals.failed),
+            change: null,
+            better: "down",
+          },
+          {
+            label: uiText("Cancelled"),
+            value: formatNumber(totals.cancelled),
+            change: null,
+            better: "neither",
+          },
+          {
+            // Coverage only needs saying when some completed jobs lack a cost.
+            label:
+              totals.known_cost < totals.completed
+                ? `${uiText("Frozen filament cost")} · ${coverageLabel(totals)}`
+                : uiText("Frozen filament cost"),
+            value: costLabel(totals.total_cost, currency),
+            change: null,
+            better: "neither",
+          },
+        ]}
+      />
+      <div className="grid items-start gap-4 lg:grid-cols-3">
+        <RevisionsPanel
+          revisions={revisions}
+          hasMore={hasMore}
+          offset={page.offset}
           currency={currency}
           filter={filter}
-          onClear={() => setFilter({ revision: null, label: "" })}
+          onPage={(offset) => setPage({ offset, endAt })}
+          onFilter={setFilter}
         />
-      )}
+        <FailureCauses printerId={printerId} period={period} />
+      </div>
+      <HistoryJobs
+        key={`${endAt}:${filter?.revision ?? "all"}`}
+        printerId={printerId}
+        period={period}
+        endAt={endAt}
+        currency={currency}
+        filter={filter}
+        onClear={() => setFilter(null)}
+      />
+      <p className="text-xs text-muted-foreground">
+        {uiText("Success rate uses completed and failed jobs.")}{" "}
+        {uiText("Costs are the amounts saved when jobs were completed.")}
+      </p>
     </>
   );
 }
@@ -444,15 +648,19 @@ export function PrinterPrintHistory({
   }
   if (printers.data.length === 0) {
     return (
-      <p role="status" className="text-sm text-muted-foreground">
+      <p
+        role="status"
+        className="rounded-lg border bg-card px-4 py-6 text-sm text-muted-foreground"
+      >
         {uiText("No registered printers.")}
       </p>
     );
   }
-  const selected = printers.data.find((printer) => printer.id === printerId);
+  // The first printer opens straight away; picking one is a switch, not a gate.
+  const selected = printers.data.find((printer) => printer.id === printerId) ?? printers.data[0];
   return (
     <div className="space-y-4">
-      <div className="max-w-sm">
+      <div className="w-72">
         <OptionPicker
           label={uiText("Printer")}
           placeholder={uiText("build.choosePrinter")}
