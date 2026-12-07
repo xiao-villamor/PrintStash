@@ -19,6 +19,8 @@ def _stage_restore_archive(
     archive_path: Path, staging_dir: Path
 ) -> tuple[Path, list[_contracts_module._StagedBlob]]:
     """Extract a validated database and blobs into private staging files."""
+    from app.modules.analytics.telemetry_archive import ARTIFACT, validate_ledger
+
     database_path = staging_dir / "db.sqlite3"
     staged_blobs: list[_contracts_module._StagedBlob] = []
     with tarfile.open(archive_path, mode="r:gz") as tar:
@@ -34,6 +36,7 @@ def _stage_restore_archive(
         manifest, manifest_entries = _archive_format_module._restore_manifest_entries(
             tar
         )
+        telemetry = _archive_format_module._telemetry_member(tar, manifest)
         version = str(manifest["version"])
         if version in {
             _contracts_module._LEGACY_MANIFEST_V2,
@@ -58,6 +61,7 @@ def _stage_restore_archive(
                 "manifest.json",
                 "db.sqlite3",
                 *manifest_entries,
+                *([ARTIFACT] if telemetry is not None else []),
             }:
                 raise RuntimeError("backup_manifest_invalid")
         arc_to_key = _archive_format_module._restore_key_map(tar)
@@ -71,6 +75,18 @@ def _stage_restore_archive(
         with database_path.open("wb") as destination:
             shutil.copyfileobj(db_member, destination)
         _snapshot_module._validate_sqlite_snapshot(database_path)
+
+        if telemetry is not None:
+            member, metadata = telemetry
+            source = tar.extractfile(member)
+            if source is None:
+                raise RuntimeError("backup_telemetry_invalid")
+            ledger = staging_dir / ARTIFACT
+            with source, ledger.open("wb") as target:
+                shutil.copyfileobj(source, target)
+            if _archive_format_module._sha256_path(ledger) != metadata["sha256"]:
+                raise RuntimeError("backup_telemetry_invalid")
+            validate_ledger(ledger, metadata["rows"])
 
         for member in members:
             if not member.name.startswith("files/") or member.name == "files/":

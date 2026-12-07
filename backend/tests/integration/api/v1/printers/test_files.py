@@ -22,6 +22,7 @@ from app.db.models import (
     File,
     FileType,
     PrinterFile,
+    PrinterRole,
     PrintJob,
     PrintJobState,
     User,
@@ -32,12 +33,51 @@ from tests.factories import (
     build_file,
     build_model,
     build_printer,
+    build_printer_file,
     grant_collection_role,
+    grant_printer_role,
 )
 from tests.integration.api.v1.printers._helpers import grant_printer, user_headers
 
 
 class TestPrinterFiles:
+    def test_inventory_resolves_library_visibility_once(
+        self, client, db_session, make_model, make_file, make_collection, sql_statements
+    ):
+        headers = user_headers(db_session, "inventory-reader")
+        viewer = db_session.exec(
+            select(User).where(User.username == "inventory-reader")
+        ).one()
+        printer = build_printer(db_session)
+        grant_printer_role(db_session, viewer, printer, PrinterRole.VIEW)
+        shared = make_collection("Shared")
+        hidden = make_collection("Hidden")
+        grant_collection_role(db_session, viewer, shared)
+        path = f"/api/v1/printers/{printer.id}/files"
+        expected = {}
+        counts = []
+        for i in range(32):
+            folder = make_collection(
+                f"Folder {i}", parent=shared if i % 2 == 0 else hidden
+            )
+            model = make_model(f"Model {i}", collection=folder, trashed=i % 5 == 4)
+            file = make_file(model)
+            row = build_printer_file(
+                db_session, printer, file=file if i % 7 != 6 else None
+            )
+            expected[row.remote_filename] = (
+                model.id if i % 2 == 0 and i % 5 != 4 and i % 7 != 6 else None
+            )
+            if i in (3, 31):
+                with sql_statements.recording():
+                    response = client.get(path, headers=headers)
+                assert response.status_code == 200
+                assert [
+                    (r["remote_filename"], r["model_id"]) for r in response.json()
+                ] == sorted(expected.items())
+                counts.append(sql_statements.count)
+        assert counts[0] == counts[1], counts
+
     def _setup_file(self, db_session: Session):
 
         m = build_model(db_session, name="Bracket", slug="bracket", hash="b" * 64)
@@ -214,12 +254,11 @@ class TestPrinterFiles:
     ):
         p = build_printer(
             db_session,
-            name="Bambu",
-            provider="bambu_lan",
+            name="Centauri",
+            provider="elegoo_centauri",
             moonraker_url="",
-            bambu_host="192.168.1.50",
-            bambu_serial="SN123",
-            bambu_access_code="access",
+            elegoo_centauri_host="192.0.2.5",
+            elegoo_centauri_mainboard_id="board",
         )
         resp = client.post(f"/api/v1/printers/{p.id}/files/sync", headers=auth_headers)
         assert resp.status_code == 409
@@ -440,16 +479,37 @@ class TestPrinterFiles:
             bambu_access_code="access",
         )
 
-        with patch(
-            "app.modules.printing.printer_provider.BambuLanProvider.start",
-            new_callable=AsyncMock,
-            return_value={"ok": True},
+        with (
+            patch(
+                "app.modules.printing.bambu_adapter.BambuLanProvider.query_status",
+                new_callable=AsyncMock,
+            ) as status,
+            patch(
+                "app.modules.printing.bambu_adapter.BambuLanProvider.start",
+                new_callable=AsyncMock,
+            ) as start,
         ):
-            resp = client.post(
-                f"/api/v1/printers/{p.id}/start",
-                json={"remote_filename": "part.gcode"},
-                headers=auth_headers,
+            path = f"/api/v1/printers/{p.id}/start"
+            archive = client.post(
+                path, json={"remote_filename": "project.3mf"}, headers=auth_headers
             )
+            assert archive.status_code == 409
+            status.assert_not_awaited()
+            status.return_value = {
+                "result": {"status": {"print_stats": {"state": "printing"}}}
+            }
+            busy = client.post(
+                path, json={"remote_filename": "part.gcode"}, headers=auth_headers
+            )
+            assert busy.status_code == 409
+            start.assert_not_awaited()
+            status.return_value = {
+                "result": {"status": {"print_stats": {"state": "standby"}}}
+            }
+            resp = client.post(
+                path, json={"remote_filename": "part.gcode"}, headers=auth_headers
+            )
+            start.assert_awaited_once_with("part.gcode")
 
         assert resp.status_code == 200
 

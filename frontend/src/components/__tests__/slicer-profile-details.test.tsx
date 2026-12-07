@@ -25,9 +25,8 @@ function renderDetails(
   });
 }
 async function openDetails() {
-  const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "Slicer settings and variants" }));
-  return user;
+  // The settings are always shown under their heading; there is nothing to open.
+  return userEvent.setup();
 }
 
 describe("ProfileSettingsDetails", () => {
@@ -35,10 +34,7 @@ describe("ProfileSettingsDetails", () => {
     renderDetails();
     const user = await openDetails();
     await user.click(screen.getByRole("button", { name: "View settings" }));
-    expect(screen.getByRole("link", { name: "bracket.gcode · Bracket" })).toHaveAttribute(
-      "href",
-      "/models/4",
-    );
+    expect(screen.getByRole("link", { name: "Bracket" })).toHaveAttribute("href", "/models/4");
   });
   it("preserves multiple filament values", async () => {
     renderDetails();
@@ -68,7 +64,7 @@ describe("ProfileSettingsDetails", () => {
     renderDetails([]);
     await openDetails();
     expect(
-      screen.getByText("No settings found for this profile's material and brand or printer model."),
+      screen.getByText("No settings found for this preset's material and brand or printer model."),
     ).toBeVisible();
   });
   it("keeps process settings with their file", async () => {
@@ -95,8 +91,8 @@ describe("ProfileSettingsDetails", () => {
     expect(await screen.findByText("Variants: 1 · Loaded files: 2")).toBeVisible();
     expect(screen.getAllByRole("article")).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: "View settings" }));
-    expect(screen.getByRole("link", { name: "older.gcode · Bracket" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "bracket.gcode · Bracket" })).toBeVisible();
+    expect(screen.getByText("older.gcode")).toBeVisible();
+    expect(screen.getByText("bracket.gcode")).toBeVisible();
   });
   it("offers retry after a failed read", async () => {
     renderApp(<ProfileSettingsDetails kind="filament" profile={profile} />, {
@@ -136,7 +132,7 @@ describe("ProfileSettingsDetails", () => {
     await screen.findByRole("alert");
     expect(
       screen.queryByText(
-        "No settings found for this profile's material and brand or printer model.",
+        "No settings found for this preset's material and brand or printer model.",
       ),
     ).not.toBeInTheDocument();
   });
@@ -146,11 +142,10 @@ describe("ProfileSettingsDetails", () => {
     expect(screen.getByText("No captured settings in the loaded files yet.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Load more source files" })).toBeVisible();
   });
-  it("collapses the profile details", async () => {
+  it("shows the settings under a heading without a disclosure control", () => {
     renderDetails();
-    const user = await openDetails();
-    await user.click(screen.getByRole("button", { name: "Hide slicer settings" }));
-    expect(screen.queryByRole("article")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Slicer configurations" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Slicer configurations" })).not.toBeInTheDocument();
   });
   it("collapses a variant", async () => {
     renderDetails();
@@ -158,9 +153,7 @@ describe("ProfileSettingsDetails", () => {
     await user.click(screen.getByRole("button", { name: "View settings" }));
     await user.click(screen.getByRole("button", { name: "Hide settings" }));
     await waitFor(() =>
-      expect(
-        screen.queryByRole("link", { name: "bracket.gcode · Bracket" }),
-      ).not.toBeInTheDocument(),
+      expect(screen.queryByRole("link", { name: "Bracket" })).not.toBeInTheDocument(),
     );
   });
 });

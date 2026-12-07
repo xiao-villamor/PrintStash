@@ -19,6 +19,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from printstash_core.imports.contracts import CaptureManifestV2
 from printstash_core.mesh.measurements import (
     VolumeLegacyUnassessed,
     VolumeMeasured,
@@ -33,6 +34,7 @@ from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.core.config import _overlay
+from app.core.errors import OperationError
 from app.db.models import (
     File,
     FileType,
@@ -53,6 +55,7 @@ from app.modules.library import provenance
 from app.modules.storage.storage_backend.contracts import StorageConfigurationError
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
+from tests._statements import StatementLog
 from tests.factories import (
     build_external_library,
     build_file,
@@ -113,7 +116,7 @@ class TestPersistArtifact:
     ) -> None:
         nas = tmp_path / "nas"
         nas.mkdir()
-        library = build_external_library(db_session, nas)
+        library = build_external_library(db_session, nas, writeback_enabled=True)
         staged = _staged(tmp_path)
         original = staged.read_bytes()
         destination = nas / "bracket.stl"
@@ -191,12 +194,12 @@ class TestPersistArtifact:
         dedup_hash = "c" * 64
         real_ensure = storage_mod.ensure_unique_slug
 
-        def _insert_the_winner(base_slug, exists):
+        def _insert_the_winner(base_slug, exists, **options):
             # Runs after resolve_or_create_model's SELECT found nothing and before
             # its INSERT lands — exactly the window the race lives in.
             with get_session_factory().session() as other:
                 build_model(other, name="Winner", slug="winner", hash=dedup_hash)
-            return real_ensure(base_slug, exists)
+            return real_ensure(base_slug, exists, **options)
 
         monkeypatch.setattr(ingestion.storage, "ensure_unique_slug", _insert_the_winner)
 
@@ -210,6 +213,55 @@ class TestPersistArtifact:
             len(db_session.exec(select(Model).where(Model.hash == dedup_hash)).all())
             == 1
         )
+
+
+class TestModelSlugs:
+    """Slugs for libraries where thousands of files share a stem (#633).
+
+    A miniature pack names a part "Base" in every folder. Each new Model
+    probed one candidate slug per statement, so the nth "Base" cost n
+    statements and a 16,000-file scan ran for hours.
+    """
+
+    def test_takes_the_first_free_suffix(self, db_session: Session) -> None:
+        for slug in ("base", "base-2", "base-4"):
+            build_model(db_session, name="Base", slug=slug)
+
+        assert ingestion.unique_model_slug(db_session, "Base") == "base-3"
+
+    def test_ignores_a_longer_slug_that_shares_the_prefix(
+        self, db_session: Session
+    ) -> None:
+        build_model(db_session, name="Base Plate", slug="base-plate")
+
+        assert ingestion.unique_model_slug(db_session, "Base") == "base"
+
+    def test_reads_the_taken_slugs_in_one_statement(self, db_session: Session) -> None:
+        for index in range(1, 40):
+            build_model(
+                db_session, name="Base", slug="base" if index == 1 else f"base-{index}"
+            )
+
+        with StatementLog().recording() as log:
+            slug = ingestion.unique_model_slug(db_session, "Base")
+
+        assert (slug, log.count) == ("base-40", 1)
+
+    def test_keeps_a_suffixed_long_slug_within_its_column(
+        self, db_session: Session
+    ) -> None:
+        name = "n" * 255
+        build_model(db_session, name=name, slug="n" * 255)
+
+        assert len(ingestion.unique_model_slug(db_session, name)) == 255
+
+    def test_refuses_a_model_name_longer_than_its_column(
+        self, db_session: Session
+    ) -> None:
+        with pytest.raises(OperationError, match="model_name_too_long"):
+            ingestion.resolve_or_create_model(
+                db_session, dedup_hash="f" * 64, model_name="n" * 256
+            )
 
 
 class TestReserveNextVersion:
@@ -758,7 +810,7 @@ class TestProvenance:
         )
 
         def manifest(title: str, revision: str):
-            return provenance.CaptureManifestV2.from_dict(
+            return CaptureManifestV2.from_dict(
                 {
                     "schema_version": 2,
                     "kind": "model_files",

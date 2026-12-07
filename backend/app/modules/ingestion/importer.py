@@ -16,13 +16,15 @@ count + per-entry + total uncompressed size caps).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import stat
 import sys
 import tempfile
 import uuid
-from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
+import zipfile
+from collections.abc import Callable, Generator, Iterable, Iterator, Sequence, Set
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -65,9 +67,10 @@ from app.modules.ingestion.ingestion import StagedArtifact, commit_staged_artifa
 from app.modules.storage.capacity import CapacityManager, CapacityResource
 from app.modules.work.contracts import JobContext, JobExecution
 
-from . import archive_formats, scratch_windows
+from . import archive_formats, nested_archives, scratch_windows
 from .archive_formats import ArchiveFormat
 from .batch_contracts import (
+    ArchiveDigest,
     ArchiveSource,
     BatchCommitReference,
     EntryRecord,
@@ -76,6 +79,7 @@ from .batch_contracts import (
     JobBatch,
     LocalSource,
     RemoteSource,
+    StagedArchiveEntry,
 )
 from .batch_session import BatchSession, StagedInput, import_failure_code
 
@@ -289,11 +293,6 @@ def archive_format(path: Path, filename: str) -> ArchiveFormat | None:
     return archive_formats.sniff_format(path)
 
 
-def _kept_in_review(name: str) -> bool:
-    suffix = Path(name).suffix.lower()
-    return suffix in _IMPORTABLE_SUFFIXES or suffix in _IMAGE_SUFFIXES
-
-
 @contextmanager
 def zip_view(
     path: Path,
@@ -306,7 +305,8 @@ def zip_view(
 
     A ZIP is itself. Any other archive is planned under the archive limits,
     then rewritten into a scratch window sized for exactly that plan, which is
-    released when the caller leaves. Only models and preview images are kept.
+    released when the caller leaves. All bounded regular entries stay visible
+    so review can explain which entries will be omitted.
     """
     if archive is ArchiveFormat.ZIP:
         yield path
@@ -315,7 +315,7 @@ def zip_view(
     limits = _archive_limits()
     try:
         planned = archive_formats.planned_zip_bytes(
-            path, archive, limits=limits, keep=_kept_in_review, on_chunk=checkpoint
+            path, archive, limits=limits, keep=lambda _name: True, on_chunk=checkpoint
         )
         with scratch_windows.open_window(
             kind=scratch_windows.WindowKind.ARCHIVE_TRANSCODE,
@@ -329,7 +329,7 @@ def zip_view(
                 archive,
                 target,
                 limits=limits,
-                keep=_kept_in_review,
+                keep=lambda _name: True,
                 on_chunk=checkpoint,
             )
             yield target
@@ -337,20 +337,92 @@ def zip_view(
         raise ImportError_(exc.code) from exc
 
 
-def inspect_archive_as_zip(
+@contextmanager
+def archive_view(
     path: Path,
     archive: ArchiveFormat,
     *,
+    layers: int,
     owner: scratch_windows.WindowOwner | None = None,
     session_factory: SessionFactory | None = None,
-) -> list[ArchiveEntry]:
-    """The review entries of any archive, as its ZIP view lists them."""
-    with zip_view(path, archive, owner=owner, session_factory=session_factory) as view:
-        return inspect_archive(view)
+) -> Iterator[nested_archives.ArchiveView]:
+    """The ZIP view of *path* with inner archives opened up to *layers* layers.
+
+    *layers* is the value its review recorded, so an import opens exactly the
+    archives its review showed even if the setting changed in between. One
+    layer is the view of the uploaded archive alone.
+    """
+
+    @contextmanager
+    def workspace(max_bytes: int) -> Iterator[Path]:
+        with scratch_windows.open_window(
+            kind=scratch_windows.WindowKind.ARCHIVE_TRANSCODE,
+            max_bytes=max_bytes,
+            owner=owner,
+            session_factory=session_factory,
+        ) as window:
+            yield window.directory
+
+    with zip_view(path, archive, owner=owner, session_factory=session_factory) as outer:
+        checkpoint(force=True)
+        try:
+            with nested_archives.nested_view(
+                outer,
+                limits=nested_archives.NestedLimits(
+                    archive=_archive_limits(),
+                    layers=layers,
+                    compression_ratio=settings.max_archive_compression_ratio,
+                ),
+                workspace=workspace,
+                on_chunk=checkpoint,
+            ) as view:
+                yield view
+        except ArchivePolicyError as exc:
+            raise ImportError_(exc.code) from exc
 
 
-def inspect_archive(path: Path) -> list[ArchiveEntry]:
-    """List archive entries, enforcing zip-bomb caps. Importable + image only."""
+@dataclass(frozen=True)
+class ArchiveReview:
+    """What a review shows: selectable entries and every inner archive's fate."""
+
+    layers: int
+    entries: list[ArchiveEntry]
+    expanded: tuple[nested_archives.ExpandedArchive, ...]
+    skipped: tuple[nested_archives.SkippedArchive, ...]
+
+
+def archive_review(
+    view: nested_archives.ArchiveView, entries: list[ArchiveEntry], *, layers: int
+) -> ArchiveReview:
+    """Pair a view's entries with its archives; a skipped archive is no entry."""
+    skipped = {archive.path for archive in view.skipped}
+    return ArchiveReview(
+        layers=layers,
+        entries=[
+            entry for entry in entries if entry.name.replace("\\", "/") not in skipped
+        ],
+        expanded=view.expanded,
+        skipped=view.skipped,
+    )
+
+
+def inspect_archive_review(
+    path: Path,
+    archive: ArchiveFormat,
+    *,
+    layers: int,
+    owner: scratch_windows.WindowOwner | None = None,
+    session_factory: SessionFactory | None = None,
+) -> ArchiveReview:
+    """The review of any archive, with its inner archives opened."""
+    with archive_view(
+        path, archive, layers=layers, owner=owner, session_factory=session_factory
+    ) as view:
+        return archive_review(view, inspect_archive(view.path), layers=layers)
+
+
+def inspect_archive(path: Path | zipfile.ZipFile) -> list[ArchiveEntry]:
+    """List review entries, including explicitly classified auxiliaries and omissions."""
     try:
         return inspect_archive_entries(
             path,
@@ -360,6 +432,8 @@ def inspect_archive(path: Path) -> list[ArchiveEntry]:
                 for suffix, file_type in SUFFIX_TO_FILE_TYPE.items()
             },
             image_suffixes=_IMAGE_SUFFIXES,
+            document_suffixes={".pdf", ".md", ".markdown", ".txt"},
+            include_unsupported=True,
         )
     except ArchivePolicyError as exc:
         raise ImportError_(exc.code) from exc
@@ -425,16 +499,21 @@ def extract_selected(path: Path, names: list[str]) -> list[tuple[Path, str]]:
 
 
 def selected_archive_entries(
-    path: Path, names: Sequence[str]
+    path: Path | zipfile.ZipFile, names: Sequence[str], *, auxiliary: bool = False
 ) -> tuple[ArchiveEntry, ...]:
     """Validate the complete directory before selecting disposable outputs."""
     checkpoint(force=True)
     wanted = set(names)
+    allowed = (
+        _IMAGE_SUFFIXES | {".pdf", ".md", ".markdown", ".txt"}
+        if auxiliary
+        else _IMPORTABLE_SUFFIXES
+    )
     entries = tuple(
         entry
         for entry in inspect_archive(path)
         if (entry.name in wanted or entry.entry_id in wanted)
-        and Path(entry.name).suffix.lower() in _IMPORTABLE_SUFFIXES
+        and Path(entry.name).suffix.lower() in allowed
     )
     cap = settings.ingestion_batch_max_mb * 1024 * 1024
     if any(entry.size_bytes > cap for entry in entries):
@@ -462,58 +541,123 @@ def iter_archive_entries(
     names: Sequence[str],
     *,
     skip_entry: Callable[[ArchiveEntry], bool] | None = None,
+    auxiliary: bool = False,
     owner: scratch_windows.WindowOwner | None = None,
     session_factory: SessionFactory | None = None,
-) -> Generator[tuple[ArchiveEntry, tuple[Path, str]], None, None]:
+) -> Generator[tuple[ArchiveEntry, StagedArchiveEntry], None, None]:
     """Yield one expanded output with capacity retained until consumption/cleanup.
 
     Callers close the iterator on unwind. A durable source archive is never
-    transferred to disposable cleanup. Sequential one-entry windows satisfy
-    both configured bounds without staging the rest of the selection.
+    transferred to disposable cleanup. One private window serves the whole
+    selection, holding one member at a time: its claim is resized to each
+    member before extraction, and the previous output and its receipt are
+    durably released before the next member is admitted.
     """
-    entries = selected_archive_entries(path, names)
-    for entry in entries:
-        checkpoint(force=True)
-        if skip_entry is not None and skip_entry(entry):
-            continue
-        files: list[tuple[Path, str]] = []
-        output_identity: tuple[int, int] | None = None
+    checkpoint(force=True)
+    try:
+        archive = zipfile.ZipFile(path)
+    except zipfile.BadZipFile as exc:
+        raise ImportError_("archive_invalid") from exc
+    with archive:
+        entries = selected_archive_entries(archive, names, auxiliary=auxiliary)
+        allowed = (
+            _IMAGE_SUFFIXES | {".pdf", ".md", ".markdown", ".txt"}
+            if auxiliary
+            else _IMPORTABLE_SUFFIXES
+        )
+        workspace: scratch_windows.ScratchWindow | None = None
         try:
-            with scratch_windows.open_window(
-                kind=scratch_windows.WindowKind.ARCHIVE_ENTRY,
-                max_bytes=max(entry.size_bytes, 1),
-                owner=owner,
-                session_factory=session_factory,
-            ) as workspace:
-                try:
-                    files = extract_selected_archive_entries(
-                        path,
-                        [entry.name],
-                        staging_dir=workspace.directory,
-                        max_entry_bytes=entry.size_bytes,
-                        importable_suffixes=_IMPORTABLE_SUFFIXES,
-                        on_chunk=checkpoint,
-                        on_entry=lambda: checkpoint(force=True),
+            for entry in entries:
+                checkpoint(force=True)
+                if skip_entry is not None and skip_entry(entry):
+                    continue
+                if workspace is None:
+                    workspace = scratch_windows.create_window(
+                        kind=scratch_windows.WindowKind.ARCHIVE_ENTRY,
+                        max_bytes=max(entry.size_bytes, 1),
+                        owner=owner,
+                        session_factory=session_factory,
                     )
-                    if len(files) != 1:
-                        raise ImportError_("archive_entry_missing")
-                    workspace.seal(files[0][0])
-                    metadata = files[0][0].lstat()
-                    output_identity = (metadata.st_dev, metadata.st_ino)
-                    checkpoint(force=True)
-                    yield entry, files[0]
-                finally:
-                    for staged, _ in files:
-                        _discard_staged_file(
-                            staged,
-                            strict=True,
-                            expected_identity=output_identity,
-                            session_factory=session_factory,
-                        )
+                else:
+                    workspace.admit(max(entry.size_bytes, 1))
+                yield from _stage_archive_entry(
+                    archive, entry, workspace, allowed, auxiliary=auxiliary
+                )
         except scratch_windows.WindowCleanupError as exc:
             raise WindowReleaseError() from exc
         except ArchivePolicyError as exc:
             raise ImportError_(exc.code) from exc
+        finally:
+            if workspace is not None:
+                _close_window(workspace)
+
+
+def _stage_archive_entry(
+    archive: zipfile.ZipFile,
+    entry: ArchiveEntry,
+    workspace: scratch_windows.ScratchWindow,
+    allowed: Set[str],
+    *,
+    auxiliary: bool,
+) -> Generator[tuple[ArchiveEntry, StagedArchiveEntry], None, None]:
+    """Expand, certify and seal one member; release it once it is consumed."""
+    files: list[tuple[Path, str]] = []
+    output_identity: tuple[int, int] | None = None
+    try:
+        digest = None if auxiliary else hashlib.sha256()
+        linked: list[os.stat_result] = []
+        files = extract_selected_archive_entries(
+            archive,
+            [entry.name],
+            staging_dir=workspace.directory,
+            max_entry_bytes=entry.size_bytes,
+            importable_suffixes=allowed,
+            digest=digest,
+            on_linked=linked.append if digest is not None else None,
+            on_chunk=checkpoint,
+            on_entry=lambda: checkpoint(force=True),
+        )
+        if len(files) != 1:
+            raise ImportError_("archive_entry_missing")
+        staged, name = files[0]
+        certificate = (
+            ArchiveDigest.seal(digest.hexdigest(), linked[0])
+            if digest is not None and linked
+            else None
+        )
+        sealed = workspace.seal(staged)
+        output_identity = (sealed.st_dev, sealed.st_ino)
+        if certificate is not None and certificate != ArchiveDigest.seal(
+            certificate.sha256, sealed
+        ):
+            raise ImportError_("batch_snapshot_mismatch")
+        checkpoint(force=True)
+        yield entry, StagedArchiveEntry(staged, name, certificate)
+    finally:
+        if files:
+            primary = sys.exception()
+            try:
+                workspace.release_output(files[0][0], expected_identity=output_identity)
+            except (
+                OSError,
+                SQLAlchemyError,
+                scratch_windows.WindowCleanupError,
+            ) as exc:
+                if primary is None:
+                    raise WindowReleaseError() from exc
+                primary.add_note(f"batch_window_release_failed: {exc}")
+
+
+def _close_window(workspace: scratch_windows.ScratchWindow) -> None:
+    """Retire the selection's window, preserving a primary failure."""
+    primary = sys.exception()
+    try:
+        workspace.close()
+    except Exception as exc:
+        if primary is not None:
+            primary.add_note(f"scratch cleanup failed: {exc}")
+        else:
+            raise WindowReleaseError() from exc
 
 
 def _discard_staged_file(
@@ -576,15 +720,36 @@ def discard_staged_files(
 # ---------------------------------------------------------------------------
 
 
-def archive_collection_path(parent: Optional[str], archive_name: str) -> str:
-    """Nest an auto collection named after the archive under the chosen parent."""
+def archive_collection_name(archive_name: str) -> str:
+    """The collection an archive becomes: its file name without the suffix."""
     name = Path(archive_name).name
     # ``pack.tar.gz`` names the collection ``pack``, not ``pack.tar``.
     suffix = archive_formats.archive_suffix(name)
-    base = (name[: -len(suffix)] if suffix else Path(name).stem) or "import"
+    return (name[: -len(suffix)] if suffix else Path(name).stem) or "import"
+
+
+def archive_collection_path(parent: Optional[str], archive_name: str) -> str:
+    """Nest an auto collection named after the archive under the chosen parent."""
+    base = archive_collection_name(archive_name)
     if parent and parent.strip():
         return f"{parent.strip().rstrip('/')}/{base}"
     return base
+
+
+def collection_subdir(subdir: str, archive_folders: frozenset[str]) -> str:
+    """Name each opened inner archive's folder in *subdir* after the archive.
+
+    ``parts/arm.rar/v2`` becomes ``parts/arm/v2`` when ``parts/arm.rar`` was
+    opened as a folder; a real folder that only looks like an archive keeps
+    its name.
+    """
+    parts = subdir.split("/")
+    return "/".join(
+        archive_collection_name(part)
+        if "/".join(parts[: index + 1]) in archive_folders
+        else part
+        for index, part in enumerate(parts)
+    )
 
 
 def _ingest_one_file(
@@ -600,6 +765,7 @@ def _ingest_one_file(
     ingestion_key: str,
     provenance_context: ProvenanceContext | None = None,
     batch_commit: BatchCommitReference | None = None,
+    received: StagedArchiveEntry | None = None,
 ) -> Optional[dict]:
     """Commit one staged file as its own Artifact.
 
@@ -623,6 +789,7 @@ def _ingest_one_file(
     if file_type is None:
         staged.unlink(missing_ok=True)
         return None
+    received_sha256 = received.received_sha256() if received is not None else None
     try:
         outcome = commit_staged_artifact(
             StagedArtifact(
@@ -633,6 +800,7 @@ def _ingest_one_file(
                 collection=collection,
                 tags=tags,
                 source_url=source_url,
+                received_sha256=received_sha256,
             ),
             ingestion_key=ingestion_key,
             actor_user_id=actor_user_id,
@@ -687,7 +855,9 @@ def direct_entry_spec(
     return EntrySpec(identity, filename.replace("\\", "/"), descriptor, size_bytes)
 
 
-def entry_spec(staged: StagedInput, *, source_id: str | None = None) -> EntrySpec:
+def entry_spec(
+    staged: tuple[Path, str] | StagedAsset, *, source_id: str | None = None
+) -> EntrySpec:
     """Identify a direct-call source independently of staging path or execution order."""
     if isinstance(staged, StagedAsset):
         resolved = staged.resolved
@@ -725,10 +895,15 @@ def begin_batch(
     session_factory: SessionFactory,
     model_name: str | None = None,
     nest_subdirs: bool = False,
+    archive_folders: frozenset[str] = frozenset(),
     inbox_item_id: int | None = None,
     grouped: bool = False,
 ) -> BatchSession:
-    """Build one session; materializers register identities before copying bytes."""
+    """Build one session; materializers register identities before copying bytes.
+
+    ``archive_folders`` are the opened inner archives of a nested review, whose
+    folders become collections named after each archive.
+    """
     owner = (
         InboxBatch(inbox_item_id)
         if inbox_item_id is not None
@@ -753,7 +928,11 @@ def begin_batch(
             )
             actual_url = staged.resolved.member_url or entry_source_url or source_url
         else:
-            path, name = staged
+            path, name = (
+                (staged.path, staged.name)
+                if isinstance(staged, StagedArchiveEntry)
+                else staged
+            )
             provenance = None
             actual_url = (
                 entry_source_url if entry_source_url is not None else source_url
@@ -762,7 +941,7 @@ def begin_batch(
             raise ImportError_("batch_entry_too_large")
         file_collection = collection
         if nest_subdirs:
-            subdir = _safe_subdir(name)
+            subdir = collection_subdir(_safe_subdir(name), archive_folders)
             if subdir:
                 base = (collection or "").rstrip("/")
                 file_collection = f"{base}/{subdir}" if base else subdir
@@ -785,6 +964,7 @@ def begin_batch(
             ingestion_key=record.ingestion_key,
             provenance_context=provenance,
             batch_commit=reference,
+            received=staged if isinstance(staged, StagedArchiveEntry) else None,
         )
 
     return BatchSession(
@@ -800,7 +980,7 @@ def begin_batch(
 def import_assets(
     *,
     job_context: JobContext,
-    staged_files: Sequence[StagedInput],
+    staged_files: Sequence[tuple[Path, str] | StagedAsset],
     collection: Optional[str],
     tags: Optional[str],
     source_url: Optional[str],

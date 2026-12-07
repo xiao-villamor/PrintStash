@@ -1,8 +1,7 @@
 """Models, Artifacts, taxonomies, multipart compositions and saved library views."""
 
-from datetime import datetime
 from sys import float_info
-from typing import ClassVar, List, Optional
+from typing import Any, ClassVar, List, Optional
 
 from printstash_core.mesh.measurements import (
     VolumeMethod,
@@ -10,7 +9,9 @@ from printstash_core.mesh.measurements import (
     VolumeState,
     VolumeUnavailableCause,
 )
+from pydantic import NaiveDatetime
 from sqlalchemy import (
+    JSON,
     BigInteger,
     CheckConstraint,
     Column,
@@ -86,8 +87,14 @@ class Metadata(SQLModel, table=True):
 
     # Slicer
     slicer_name: Optional[str] = Field(default=None, max_length=64)
-    slicer_version: Optional[str] = Field(default=None, max_length=32)
-    printer_model: Optional[str] = Field(default=None, max_length=128)
+    # Slicer facts are copied from free-form header comments. They are display
+    # text with no index, so they are unbounded rather than cut or refused.
+    slicer_version: Optional[str] = Field(
+        default=None, sa_column=Column(Text, nullable=True)
+    )
+    printer_model: Optional[str] = Field(
+        default=None, sa_column=Column(Text, nullable=True)
+    )
     nozzle_diameter_mm: Optional[float] = None
     layer_height_mm: Optional[float] = None
     first_layer_height_mm: Optional[float] = None
@@ -108,8 +115,12 @@ class Metadata(SQLModel, table=True):
     filament_weight_g: Optional[float] = None
     filament_length_mm: Optional[float] = None
     filament_cost: Optional[float] = None
-    material_type: Optional[str] = Field(default=None, max_length=64)
-    material_brand: Optional[str] = Field(default=None, max_length=128)
+    material_type: Optional[str] = Field(
+        default=None, sa_column=Column(Text, nullable=True)
+    )
+    material_brand: Optional[str] = Field(
+        default=None, sa_column=Column(Text, nullable=True)
+    )
     native_context_json: Optional[str] = Field(
         default=None, sa_column=Column(Text, nullable=True)
     )
@@ -147,7 +158,7 @@ class Metadata(SQLModel, table=True):
     )
     triangle_count: Optional[int] = None
 
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
 
     file: Optional["File"] = Relationship(back_populates="file_metadata")
 
@@ -165,10 +176,12 @@ class ArtifactMaterialRequirement(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     file_id: int = Field(foreign_key="files.id", index=True)
     tool_index: int = Field(default=0)
-    material_type: Optional[str] = Field(default=None, max_length=64)
+    material_type: Optional[str] = Field(
+        default=None, sa_column=Column(Text, nullable=True)
+    )
     color_hex: Optional[str] = Field(default=None, max_length=16)
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class FilePlate(SQLModel, table=True):
@@ -232,7 +245,8 @@ class File(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     model_id: int = Field(foreign_key="models.id", index=True)
 
-    path: str = Field(max_length=1024)
+    # PATH_MAX: the longest path a local filesystem lets us open (#633).
+    path: str = Field(max_length=4096)
     original_filename: str = Field(max_length=512)
     # Extensible source formats are stored as enum names in a plain string
     # column. PostgreSQL's native enum cannot accept a new label through
@@ -248,6 +262,9 @@ class File(SQLModel, table=True):
     revision_label: Optional[str] = Field(default=None, max_length=128)
     revision_status: Optional[FileRevisionStatus] = Field(default=None, index=True)
     revision_notes: Optional[str] = None
+    production_estimate: Optional[dict[str, Any]] = Field(
+        default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
+    )
     is_recommended: bool = Field(default=False, index=True)
 
     # External libraries (NAS folder mirroring). When ``is_external`` is true the
@@ -262,7 +279,7 @@ class File(SQLModel, table=True):
     # Remote libraries keep a provider-relative immutable key here. ``path``
     # remains the stable display/resolution URI and is never interpreted as a
     # local pathname by ArtifactContent.
-    source_key: Optional[str] = Field(default=None, max_length=2048, index=True)
+    source_key: Optional[str] = Field(default=None, max_length=4096, index=True)
     source_mtime: Optional[float] = None
     source_etag: Optional[str] = Field(
         default=None, sa_column=Column(Text, nullable=True)
@@ -273,16 +290,16 @@ class File(SQLModel, table=True):
     # Last time discovery read and hashed the source bytes. Metadata-only scans
     # remain cheap, while a rotating weekly sweep still catches content changes
     # on appliances that preserve both size and mtime.
-    source_verified_at: Optional[datetime] = Field(default=None, index=True)
+    source_verified_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     ingestion_key: Optional[str] = Field(
         default=None, max_length=64, unique=True, index=True
     )
     thumbnail_path: Optional[str] = Field(default=None, max_length=2048)
     # Durable demand: scans never convert unopened mesh previews.
-    viewer_requested_at: Optional[datetime] = Field(default=None, index=True)
+    viewer_requested_at: Optional[NaiveDatetime] = Field(default=None, index=True)
 
-    uploaded_at: datetime = Field(default_factory=utcnow, index=True)
-    deleted_at: Optional[datetime] = Field(default=None, index=True)
+    uploaded_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
+    deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     deleted_by: Optional[int] = Field(default=None, foreign_key="users.id")
     purge_token: Optional[str] = Field(default=None, max_length=64, index=True)
 
@@ -311,36 +328,43 @@ class Collection(SQLModel, table=True):
     __tablename__ = "collections"
 
     id: Optional[int] = Field(default=None, primary_key=True)
-    name: str = Field(max_length=128)
+    # NAME_MAX: the longest folder name a POSIX, SMB or NTFS share holds.
+    name: str = Field(max_length=255)
+    # Generated by taxonomy.collection_slug, which keeps a slug within 128.
     slug: str = Field(max_length=128, index=True)
     parent_id: Optional[int] = Field(
         default=None, foreign_key="collections.id", index=True
     )
-    path: str = Field(max_length=512, unique=True, index=True)
+    # Slugs are ASCII, so 2048 characters stay inside PostgreSQL's B-tree
+    # entry limit. taxonomy.collection_child_path refuses a deeper tree.
+    path: str = Field(max_length=2048, unique=True, index=True)
 
     # Short markdown description shown on top of the collection view. Image refs
     # point at /collections/{id}/images/{name} (self-hosted).
     readme: Optional[str] = Field(default=None, sa_column=Column(Text))
+    cover_selection: dict[str, Any] | None = Field(
+        default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
+    )
 
-    deleted_at: Optional[datetime] = Field(default=None, index=True)
+    deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     deleted_by: Optional[int] = Field(default=None, foreign_key="users.id")
     purge_token: Optional[str] = Field(default=None, max_length=64, index=True)
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
     updated_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class Tag(SQLModel, table=True):
     __tablename__ = "tags"
 
     id: Optional[int] = Field(default=None, primary_key=True)
-    name: str = Field(max_length=64, unique=True, index=True)
-    slug: str = Field(max_length=64, unique=True, index=True)
-    deleted_at: Optional[datetime] = Field(default=None, index=True)
+    name: str = Field(max_length=255, unique=True, index=True)
+    slug: str = Field(max_length=255, unique=True, index=True)
+    deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     deleted_by: Optional[int] = Field(default=None, foreign_key="users.id")
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
     updated_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class ModelTagLink(SQLModel, table=True):
@@ -425,7 +449,7 @@ class PartGroup(SQLModel, table=True):
     name: str = Field(max_length=128)
     name_key: str = Field(max_length=128)
     sort_order: int = Field(default=0)
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class PartOption(SQLModel, table=True):
@@ -474,7 +498,6 @@ class PartOption(SQLModel, table=True):
             Integer,
             ForeignKey("files.id", ondelete="CASCADE"),
             nullable=True,
-            index=True,
         ),
     )
     model_id: Optional[int] = Field(
@@ -483,14 +506,13 @@ class PartOption(SQLModel, table=True):
             Integer,
             ForeignKey("models.id", ondelete="CASCADE"),
             nullable=True,
-            index=True,
         ),
     )
     name: str = Field(max_length=128)
     name_key: str = Field(max_length=128)
     sort_order: int = Field(default=0)
     is_default: bool = Field(default=False)
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class ModelStar(SQLModel, table=True):
@@ -504,7 +526,7 @@ class ModelStar(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     user_id: int = Field(foreign_key="users.id", index=True, ondelete="CASCADE")
     model_id: int = Field(foreign_key="models.id", index=True, ondelete="CASCADE")
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class SavedView(SQLModel, table=True):
@@ -519,8 +541,8 @@ class SavedView(SQLModel, table=True):
     user_id: int = Field(foreign_key="users.id", index=True, ondelete="CASCADE")
     name: str = Field(max_length=128)
     filters_json: str = Field(default="{}", sa_column=Column(Text, nullable=False))
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class Model(SQLModel, table=True):
@@ -556,13 +578,13 @@ class Model(SQLModel, table=True):
     thumbnail_path: Optional[str] = Field(default=None, max_length=512)
     thumbnail_file_id: Optional[int] = Field(default=None, foreign_key="files.id")
 
-    deleted_at: Optional[datetime] = Field(default=None, index=True)
+    deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     deleted_by: Optional[int] = Field(default=None, foreign_key="users.id")
     purge_token: Optional[str] = Field(default=None, max_length=64, index=True)
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
     updated_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow, index=True)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
 
     files: List[File] = Relationship(
         back_populates="model",
@@ -615,7 +637,7 @@ class MultipartModel(SQLModel, table=True):
         default=1, sa_column=Column(BigInteger, nullable=False, server_default="1")
     )
     name: str = Field(max_length=255, index=True)
-    slug: str = Field(max_length=255, index=True)
+    slug: str = Field(max_length=255)
     description: Optional[str] = Field(default=None, sa_column=Column(Text))
     collection_id: Optional[int] = Field(
         default=None, foreign_key="collections.id", index=True
@@ -635,10 +657,10 @@ class MultipartModel(SQLModel, table=True):
     cover_size_bytes: Optional[int] = Field(default=None, ge=0)
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
     updated_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow, index=True)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
 
-    deleted_at: Optional[datetime] = Field(default=None, index=True)
+    deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     deleted_by: Optional[int] = Field(default=None, foreign_key="users.id")
     purge_token: Optional[str] = Field(default=None, max_length=64, index=True)
 
@@ -660,7 +682,7 @@ class MultipartModelStar(SQLModel, table=True):
     multipart_model_id: int = Field(
         foreign_key="multipart_models.id", index=True, ondelete="CASCADE"
     )
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class MultipartPart(SQLModel, table=True):
@@ -693,8 +715,8 @@ class MultipartPart(SQLModel, table=True):
     name: str = Field(max_length=128)
     name_key: str = Field(max_length=128)
     sort_order: int = Field(default=0)
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class MultipartModelChoice(SQLModel, table=True):
@@ -754,15 +776,19 @@ class MultipartModelChoice(SQLModel, table=True):
     )
     label: Optional[str] = Field(default=None, max_length=128)
     sort_order: int = Field(default=0)
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class Document(SQLModel, table=True):
-    """A standalone document item (manual / notes) living in a collection,
-    shown in the library alongside models. Markdown docs keep their content in
-    ``body`` (editable); binary docs (PDF/other) store ``filename`` + a blob."""
+    """A library Document or one owned by a Model. Binary files live in storage."""
 
     __tablename__ = "documents"
+    __table_args__ = (
+        CheckConstraint(
+            "model_id IS NULL OR (collection_id IS NULL AND multipart_model_id IS NULL)",
+            name="document_model_owns_scope",
+        ),
+    )
 
     id: Optional[int] = Field(default=None, primary_key=True)
     edit_epoch: ClassVar[Mapped[str]]
@@ -784,18 +810,20 @@ class Document(SQLModel, table=True):
         ),
     )
 
+    model_id: Optional[int] = Field(default=None, foreign_key="models.id", index=True)
+
     body: Optional[str] = Field(default=None, sa_column=Column(Text))  # markdown
     filename: Optional[str] = Field(default=None, max_length=255)  # binary
     size_bytes: Optional[int] = None
     sha256: Optional[str] = Field(default=None, max_length=64)
 
-    deleted_at: Optional[datetime] = Field(default=None, index=True)
+    deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     deleted_by: Optional[int] = Field(default=None, foreign_key="users.id")
     purge_token: Optional[str] = Field(default=None, max_length=64, index=True)
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
     updated_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow, index=True)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
 
 
 class LibraryRevision(SQLModel, table=True):

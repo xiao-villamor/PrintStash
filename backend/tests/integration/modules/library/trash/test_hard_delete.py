@@ -439,7 +439,7 @@ class TestHardDeleteExpiredModels:
         db_session.add(model)
         db_session.commit()
 
-        purged = trash.hard_delete_expired_models(db_session, 1)
+        purged, _ = trash.hard_delete_expired_models(db_session, 1)
 
         assert purged == [model.id]
 
@@ -452,7 +452,8 @@ class TestHardDeleteExpiredModels:
         db_session.commit()
 
         # A negative retention is the operator saying "never empty the trash".
-        assert trash.hard_delete_expired_models(db_session, -1) == []
+        purged, _ = trash.hard_delete_expired_models(db_session, -1)
+        assert purged == []
         assert db_session.get(Model, model.id) is not None
 
 

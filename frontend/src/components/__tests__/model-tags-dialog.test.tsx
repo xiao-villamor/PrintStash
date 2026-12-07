@@ -48,6 +48,11 @@ afterEach(() => {
 });
 
 describe("ModelTagsDialog", () => {
+  it("focuses the tag search when opened", () => {
+    renderDialog();
+    expect(screen.getByRole("combobox", { name: "Find or create tag" })).toHaveFocus();
+  });
+
   it("publishes the confirmed tag version", async () => {
     const user = userEvent.setup();
     function Harness() {
@@ -196,7 +201,7 @@ describe("ModelTagsDialog conflict recovery", () => {
     await user.click(screen.getByRole("button", { name: "Save tags" }));
     expect(await screen.findByRole("button", { name: "Review latest version" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Save tags" })).toBeDisabled();
-    expect(screen.getByText("No tags assigned yet.")).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Tags" })).toBeNull();
     expect(result.requestsWithMethod("POST")).toHaveLength(1);
   });
 
@@ -253,7 +258,7 @@ describe("ModelTagsDialog conflict recovery", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Review latest version" })).toBeEnabled(),
     );
-    expect(screen.getByText("No tags assigned yet.")).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Tags" })).toBeNull();
     expect(screen.getByRole("button", { name: "Save tags" })).toBeDisabled();
   });
 
@@ -343,6 +348,19 @@ describe("ModelTagsDialog conflict recovery", () => {
     await act(async () => pending.resolve(json(aModel({ tags: ["Late private tag"] }))));
     expect(screen.queryByText("Late private tag")).toBeNull();
     expect(screen.queryByRole("button", { name: "Save my draft against this version" })).toBeNull();
+  });
+
+  it("explains a failed model review inside the tag dialog", async () => {
+    const user = userEvent.setup();
+    const result = renderDialog(json(conflict));
+    result.route({ "GET /api/v1/models/1": json({ detail: "model_not_found" }, 404) });
+    await user.click(screen.getByRole("button", { name: "Remove Workshop" }));
+    await user.click(screen.getByRole("button", { name: "Save tags" }));
+
+    await user.click(await screen.findByRole("button", { name: "Review latest version" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("This model no longer exists.");
   });
 
   it("freezes selection while save is pending", async () => {

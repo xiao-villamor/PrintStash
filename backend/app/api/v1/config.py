@@ -6,14 +6,18 @@ from datetime import datetime
 from typing import Any, Literal, NoReturn, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from printstash_core.mesh.preview_profile import PreviewAppearance, PreviewLook
+from printstash_core.mesh.preview_profile import (
+    PreviewAppearance,
+    PreviewLook,
+    ThumbnailSupersample,
+)
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlmodel import Session
 
 from app.api.edit_preconditions import edit_precondition
 from app.core.config import settings
-from app.core.security import require_superuser
-from app.db.models import User
+from app.core.security import allow_mcp_administration, require_superuser, require_user
+from app.db.models import SystemConfig, User
 from app.db.session import get_session
 from app.db.transactions import rollback_on_failure
 from app.modules.administration import config_edits, runtime_config
@@ -23,8 +27,14 @@ from app.modules.storage.storage_operations import (
     vault_operations,
 )
 from app.schemas.editing import EditingBase, EditPrecondition
+from app.schemas.production_costing import PricingRates
 
 router = APIRouter(prefix="/config", tags=["config"])
+
+
+@router.get("/mcp", summary="Read the configured remote MCP URL")
+def get_mcp_connection(_: User = Depends(require_user)) -> dict[str, str | None]:
+    return {"url": settings.mcp_public_url or None}
 
 
 class SetupSampleChoice(BaseModel):
@@ -89,7 +99,9 @@ class VaultConfigRead(EditingBase):
     auto_mark_known_good: bool = True
     external_libraries_enabled: bool = False
     currency: str = "USD"
+    pricing_defaults: PricingRates
     model_thumbnail_width: int = 640
+    model_thumbnail_supersample: ThumbnailSupersample
     oidc_enabled: bool = False
     oidc_issuer_url: str = ""
     oidc_client_id: str = ""
@@ -125,7 +137,9 @@ class VaultConfigUpdate(BaseModel):
     auto_mark_known_good: Optional[bool] = None
     external_libraries_enabled: Optional[bool] = None
     currency: Optional[str] = Field(default=None, min_length=3, max_length=3)
+    pricing_defaults: PricingRates | None = None
     model_thumbnail_width: Optional[Literal[320, 640, 1280]] = None
+    model_thumbnail_supersample: ThumbnailSupersample | None = None
     oidc_enabled: Optional[bool] = None
     oidc_issuer_url: Optional[str] = Field(default=None, max_length=512)
     oidc_client_id: Optional[str] = Field(default=None, max_length=255)
@@ -162,6 +176,26 @@ class VaultConfigUpdate(BaseModel):
     backup_s3_region: Optional[str] = None
     backup_s3_access_key: Optional[str] = None
     backup_s3_secret_key: Optional[str] = None
+
+
+class PreviewLookRead(BaseModel):
+    """The look generated Model images currently use."""
+
+    preview_look: PreviewLook
+
+
+@router.get(
+    "/preview-look",
+    summary="Get the look generated Model images use",
+    description="Lets every signed-in viewer shade interactive 3D views like the cards.",
+    dependencies=[Depends(require_user)],
+)
+def get_preview_look(session: Session = Depends(get_session)) -> PreviewLookRead:
+    from app.modules.derivatives.policy import render_appearance
+
+    return PreviewLookRead(
+        preview_look=render_appearance(session.get(SystemConfig, 1)).look
+    )
 
 
 @router.get("/preview-example", dependencies=[Depends(require_superuser)])
@@ -229,6 +263,7 @@ def enroll_storage_root(
         "Secret values are masked."
     ),
 )
+@allow_mcp_administration
 def get_config(
     response: Response,
     _: object = Depends(require_superuser),
@@ -378,6 +413,7 @@ def makerworld_disconnect(session: Session = Depends(get_session)) -> MakerWorld
         "singleton to take full effect for file operations."
     ),
 )
+@allow_mcp_administration
 def update_config(
     body: VaultConfigUpdate,
     response: Response,
@@ -506,6 +542,9 @@ def update_config(
         if body.currency is not None:
             runtime_config.set_currency(session, body.currency, commit=False)
 
+        if body.pricing_defaults is not None:
+            runtime_config.set_pricing_defaults(session, body.pricing_defaults)
+
         if requested_provider is not None:
             runtime_config.update_storage_provider(
                 session,
@@ -529,6 +568,7 @@ def update_config(
             storage_min_free_bytes=body.storage_min_free_bytes,
             trash_retention_days=body.trash_retention_days,
             model_thumbnail_width=body.model_thumbnail_width,
+            model_thumbnail_supersample=body.model_thumbnail_supersample,
             backup_s3_bucket=body.backup_s3_bucket,
             backup_s3_endpoint_url=body.backup_s3_endpoint_url,
             backup_s3_region=body.backup_s3_region,

@@ -13,17 +13,21 @@
 import { expect, test } from "@playwright/test";
 
 import { useMockApi } from "./_setup";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 
 useMockApi();
 
 test.describe("app navigation", () => {
-  test("keeps the desktop header focused on search", async ({ page }) => {
+  test("opens Library search from the desktop rail", async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto("/");
     await expect(page.locator("header").getByRole("link", { name: "Similar models" })).toHaveCount(
       0,
     );
-    await expect(page.getByRole("searchbox", { name: "Search models", exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "Search", exact: true }).click();
+    await expect(
+      page.getByRole("searchbox", { name: "Search library", exact: true }),
+    ).toBeVisible();
   });
 
   test("desktop toolbar opens Similar models", async ({ page }, testInfo) => {
@@ -44,7 +48,9 @@ test.describe("app navigation", () => {
   test("mobile tab opens Similar models", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("similar-entry-mobile.png") });
 
     await page
@@ -99,7 +105,9 @@ for (const width of [1280, 390]) {
   test(`${width === 1280 ? "desktop" : "mobile"} navigation omits Builds`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     if (width === 1280) {
       await page.getByRole("button", { name: "My workspace" }).click();
       await expect(page.getByRole("menuitem", { name: "Builds", exact: true })).toHaveCount(0);
@@ -121,10 +129,47 @@ for (const width of [1280, 390]) {
 }
 
 test.describe("desktop workspace quick access", () => {
+  test("opens Connect MCP beside the workspace menu", async ({ page }, testInfo) => {
+    const url = "https://vault.example.com/mcp";
+    await page.route("**/api/v1/config/mcp", (route) => route.fulfill({ json: { url } }));
+    await page.goto("/");
+    await collapseNavigationSidebar(page);
+    const account = page.getByRole("button", { name: "My workspace" });
+    await account.click();
+    const workspace = page.getByRole("menu", { name: "", exact: true });
+    const trigger = workspace.getByRole("menuitem", { name: "Connect MCP" });
+    await trigger.press("ArrowRight");
+    const submenu = page.getByRole("menu", { name: "Connect MCP" });
+    const claude = submenu.getByRole("menuitem", { name: "Claude" });
+    await expect(claude).toHaveAttribute("href", /\/customize\/connectors\?/);
+    await page.keyboard.press("Home");
+    await expect(claude).toBeFocused();
+    const link = new URL((await claude.getAttribute("href"))!);
+    expect(link.searchParams.get("connectorUrl")).toBe(url);
+    await expect
+      .poll(async () => {
+        const parentBox = await workspace.boundingBox();
+        const submenuBox = await submenu.boundingBox();
+        return parentBox && submenuBox ? submenuBox.x - parentBox.x - parentBox.width : -1;
+      })
+      .toBeGreaterThanOrEqual(0);
+    await page.screenshot({ path: testInfo.outputPath("connect-mcp-workspace.png") });
+    await page.keyboard.press("ArrowLeft");
+    await expect(submenu).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await expect(submenu).toBeVisible();
+    await expect(claude).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(account).toBeFocused();
+  });
+
   test("keeps workspace choices within the viewport beside the rail", async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto("/");
-    const collections = page.getByRole("complementary", { name: "Collections", exact: true });
+    const collections = page.getByRole("complementary", { name: "Library", exact: true });
     await expect(collections.getByRole("treeitem", { name: "maraio", exact: true })).toBeVisible();
     const trigger = page.getByRole("button", { name: "My workspace", exact: true });
     await trigger.click();
@@ -173,11 +218,9 @@ test.describe("desktop Saved views quick access", () => {
     expect(box!.x + box!.width).toBeLessThanOrEqual(content!.x);
     await page
       .getByRole("navigation", { name: "Navigation" })
-      .getByRole("link", { name: "Collections", exact: true })
+      .getByRole("link", { name: "Library", exact: true })
       .click();
-    await expect(
-      page.getByRole("complementary", { name: "Collections", exact: true }),
-    ).toBeVisible();
+    await expect(page.getByRole("complementary", { name: "Library", exact: true })).toBeVisible();
   });
 });
 
@@ -202,7 +245,7 @@ test.describe("language choices", () => {
     ).toBeFocused();
     await page.reload();
     await expect(
-      page.getByRole("heading", { name: "Todos los modelos", exact: true }),
+      page.getByRole("heading", { name: "Biblioteca", level: 1, exact: true }),
     ).toBeVisible();
   });
 });

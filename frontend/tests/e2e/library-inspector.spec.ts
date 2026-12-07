@@ -2,8 +2,16 @@
 import { expect, test, type Page } from "@playwright/test";
 import { apiPort, collectPageProblems, useMockApi } from "./_setup";
 import { aModelListItem } from "../../src/test-support/factories";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 
 useMockApi();
+
+declare global {
+  interface Window {
+    paneCardAnimations: number;
+    paneCardsCrossingCells: string[];
+  }
+}
 
 async function inspect(page: Page) {
   await page.goto("/?c=maraio&type=all");
@@ -13,7 +21,7 @@ async function inspect(page: Page) {
   await card.click();
   const drawer = page.locator("#model-drawer");
   await expect(drawer).toBeVisible();
-  await expect(drawer.getByRole("button", { name: "OK", exact: true })).toBeEnabled();
+  await expect(drawer.getByRole("region", { name: "Preview", exact: true })).toBeVisible();
   return { card, drawer };
 }
 
@@ -21,7 +29,8 @@ async function libraryCard(page: Page) {
   const model = aModelListItem({
     id: 1,
     name: "Bracket",
-    recommended_revision_status: "needs_test",
+    gcode_file_count: 1,
+    recommended_revision_status: "known_good",
   });
   await page.route("**/api/v1/models/browse?**", (route) =>
     route.fulfill({
@@ -47,6 +56,57 @@ async function records(page: Page) {
 }
 
 test.describe("Library inline inspector", () => {
+  test("keeps the header clear when the preview controls scroll out of view", async ({
+    page,
+  }, testInfo) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.route("**/api/v1/models/1", async (route) => {
+      const response = await route.fetch();
+      const model = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...model, previews: { ...model.previews, cover_image_kind: "photo" } },
+      });
+    });
+    const { drawer } = await inspect(page);
+    await collapseNavigationSidebar(page);
+    const header = drawer.locator(".library-inspector-header");
+    const scroll = drawer.locator(".library-inspector-scroll");
+    const preview = drawer.getByRole("region", { name: "Preview", exact: true });
+    const modes = preview.getByRole("tablist");
+    const images = modes.getByRole("tab", { name: "Images" });
+    await images.click();
+    await expect(preview.getByRole("tab", { name: "G-code", exact: true })).toHaveCount(0);
+    await expect(preview.getByText("Cover", { exact: true })).toHaveCount(0);
+
+    const headerBounds = (await header.boundingBox())!;
+    const modeBounds = (await modes.boundingBox())!;
+    const mediaBounds = (await preview.locator(".library-inspector-preview").boundingBox())!;
+    expect(modeBounds.y).toBeGreaterThan(mediaBounds.y);
+    expect(modeBounds.y + modeBounds.height).toBeLessThan(mediaBounds.y + mediaBounds.height);
+    const offset = Math.round(
+      modeBounds.y + modeBounds.height - headerBounds.y - headerBounds.height + 8,
+    );
+    await page.mouse.move(modeBounds.x + 12, modeBounds.y + modeBounds.height + 30);
+    await page.mouse.wheel(0, offset);
+    await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBe(offset);
+    expect(await header.boundingBox()).toEqual(headerBounds);
+    const scrollBounds = (await scroll.boundingBox())!;
+    expect(scrollBounds.y).toBeCloseTo(headerBounds.y + headerBounds.height, 0);
+    await expect(modes).not.toBeInViewport();
+    await expect(drawer.getByRole("button", { name: "Close details" })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("inspector-mid-scroll.png") });
+
+    await page.mouse.wheel(0, -offset);
+    await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBe(0);
+    await expect(modes).toBeInViewport({ ratio: 1 });
+    await expect(images).toHaveAttribute("aria-selected", "true");
+    await page.screenshot({ path: testInfo.outputPath("inspector-at-top.png") });
+    await images.focus();
+    await images.press("ArrowRight");
+    await expect(modes.getByRole("tab", { name: "3D model", exact: true })).toBeFocused();
+  });
+
   for (const details of ["closed", "open"] as const) {
     test(`keeps the ${details} inspector stable during background refresh`, async ({
       page,
@@ -116,6 +176,92 @@ test.describe("Library inline inspector", () => {
     });
   }
 
+  test("animates visible cards only on Details transitions", async ({ page }) => {
+    const models = Array.from({ length: 92 }, (_, index) =>
+      aModelListItem({ id: index + 1, name: `Part ${index + 1}` }),
+    );
+    await page.route("**/api/v1/models/browse?**", (route) =>
+      route.fulfill({
+        json: {
+          items: models.map((model) => ({ kind: "model", model })),
+          total: models.length,
+          next_cursor: null,
+          browse_revision: "r1",
+          authorization_revision: "a1",
+        },
+      }),
+    );
+    await page.addInitScript(() => {
+      window.paneCardAnimations = 0;
+      window.paneCardsCrossingCells = [];
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        if (this instanceof HTMLElement && this.matches("main [data-library-key]")) {
+          window.paneCardAnimations++;
+          const [frames] = args;
+          const transform = Array.isArray(frames) ? frames[0]?.transform : undefined;
+          const match = /^translate\(([-.\d]+)px, [-.\d]+px\) scale\(([-.\d]+),/.exec(
+            String(transform ?? ""),
+          );
+          if (match && this.parentElement) {
+            const distance = Math.abs(Number(match[1]));
+            const spacing = Number.parseFloat(getComputedStyle(this.parentElement).columnGap);
+            const originalWidth = Number(match[2]) * this.offsetWidth;
+            if (distance > originalWidth + spacing + 1)
+              window.paneCardsCrossingCells.push(this.dataset.libraryKey ?? "");
+          }
+        }
+        const animation = animate.apply(this, args);
+        if (this.id === "model-drawer" && this.getAttribute("data-state") === "open")
+          animation.pause();
+        return animation;
+      };
+    });
+    await page.goto("/?type=all&sort=date-desc");
+    await expect(page.getByRole("heading", { name: "Part 92", exact: true })).toBeVisible();
+    const details = page.getByRole("button", { name: "Show or hide details", exact: true });
+    const sidebar = page.getByRole("button", { name: "Toggle sidebar", exact: true });
+    const drawer = page.locator("#model-drawer");
+
+    const animations = () => page.evaluate(() => window.paneCardAnimations);
+    const beforeOpeningDetails = await animations();
+
+    await details.click();
+    await expect(drawer).toBeVisible();
+    await expect.poll(animations).toBeGreaterThan(beforeOpeningDetails);
+    const readLayout = () =>
+      page.evaluate(() => ({
+        paneWidth: document.getElementById("model-drawer")?.offsetWidth,
+        models: [
+          ...document.querySelectorAll<HTMLElement>(".library-model-content .library-virtual-row"),
+        ].map((row) => [row.clientWidth, row.style.gridTemplateColumns]),
+      }));
+    const openingLayout = await readLayout();
+    await drawer.evaluate(
+      (element) =>
+        new Promise<void>((resolve) => {
+          for (const animation of element.getAnimations()) animation.finish();
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        }),
+    );
+    expect(await readLayout()).toEqual(openingLayout);
+    const beforeClosingDetails = await animations();
+    await details.click();
+    await expect(drawer).toBeHidden();
+    await expect.poll(animations).toBeGreaterThan(beforeClosingDetails);
+
+    const beforeClosingSidebar = await animations();
+    await sidebar.click();
+    await expect(sidebar).toHaveAttribute("aria-expanded", "false");
+    await page.waitForFunction(() => !document.documentElement.hasAttribute("data-pane-moving"));
+    expect(await animations()).toBe(beforeClosingSidebar);
+    await sidebar.click();
+    await expect(sidebar).toHaveAttribute("aria-expanded", "true");
+    await page.waitForFunction(() => !document.documentElement.hasAttribute("data-pane-moving"));
+    expect(await animations()).toBe(beforeClosingSidebar);
+    expect(await page.evaluate(() => window.paneCardsCrossingCells)).toEqual([]);
+  });
+
   test("returns from the explicit full page to the same inspector", async ({ page }) => {
     const problems = await collectPageProblems(page);
     const { drawer } = await inspect(page);
@@ -127,7 +273,7 @@ test.describe("Library inline inspector", () => {
     await expect(page).toHaveURL(origin);
     await expect(drawer).toBeVisible();
     await expect(
-      drawer.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true }),
+      drawer.getByRole("heading", { name: "skadis kitchen-roll screw", exact: true }),
     ).toBeVisible();
     expect(problems).toEqual([]);
   });
@@ -152,26 +298,28 @@ test.describe("Library inline inspector", () => {
     );
   });
 
-  test("keeps the status in the image corner", async ({ page }) => {
+  test("shows the revision status below the image", async ({ page }) => {
     const card = await libraryCard(page);
     await page.mouse.move(0, 0);
 
-    const status = await card.locator(".library-card-status").boundingBox();
-    const frame = await card.boundingBox();
+    const status = card.getByLabel(/^Revision status: Ready(?:;|$)/);
+    await expect(status).toBeVisible();
+    const badge = (await status.boundingBox())!;
+    const preview = (await card.locator("[data-model-preview]").boundingBox())!;
 
-    expect(status!.y - frame!.y).toBeLessThanOrEqual(8);
+    expect(badge.y).toBeGreaterThanOrEqual(preview.y + preview.height);
   });
 
-  test("moves the status clear of the full-page action on hover", async ({ page }) => {
+  test("keeps the status clear of the full-page action on hover", async ({ page }) => {
     const card = await libraryCard(page);
     await card.hover();
     const action = card.getByRole("link", { name: "Open full page", exact: true });
 
     await expect
       .poll(async () => {
-        const status = await card.locator(".library-card-status").boundingBox();
-        const corner = await action.boundingBox();
-        return status!.x + status!.width <= corner!.x;
+        const status = (await card.getByLabel(/^Revision status:/).boundingBox())!;
+        const corner = (await action.boundingBox())!;
+        return status.y >= corner.y + corner.height;
       })
       .toBe(true);
   });
@@ -200,19 +348,27 @@ test.describe("Library inline inspector", () => {
         posts.push(request.postDataJSON());
     });
     const { drawer } = await inspect(page);
-    await drawer.getByRole("tab", { name: "Print", exact: true }).focus();
+    await drawer.getByRole("link", { name: "Open page", exact: true }).click();
+    await page.getByRole("tab", { name: /^Print\b/ }).click();
+    await page
+      .getByRole("list", { name: "Revisions", exact: true })
+      .getByRole("button", { name: /^Rev 1\b/ })
+      .focus();
+    await page.keyboard.down("1");
+    const result = page.getByRole("dialog", { name: "Record result", exact: true });
+    await expect(result).toBeVisible();
+    await page.keyboard.down("1");
+    await page.keyboard.up("1");
+    await result.getByRole("button", { name: "Printer", exact: true }).click();
+    await page.getByRole("option", { name: "ender", exact: true }).click();
     const receipt = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
         new URL(response.url()).pathname === "/api/v1/models/1/print-jobs",
     );
-    await page.keyboard.down("1");
+    await result.getByRole("button", { name: "Save record", exact: true }).click();
     expect((await receipt).ok()).toBe(true);
-    await expect(drawer.getByRole("tabpanel", { name: /History/ })).toBeVisible();
-    await drawer.getByRole("tab", { name: "Print", exact: true }).click();
-    await expect(drawer.getByRole("button", { name: "OK", exact: true })).toBeEnabled();
-    await page.keyboard.down("1");
-    await page.keyboard.up("1");
+    await expect(result).toBeHidden();
     expect(posts).toEqual([
       expect.objectContaining({ file_id: 2, printer_id: 3, state: "completed", error: null }),
     ]);
@@ -233,10 +389,17 @@ test.describe("Library inline inspector", () => {
   test("persists the focused failure note through Mod Enter", async ({ page }) => {
     const problems = await collectPageProblems(page);
     const { drawer } = await inspect(page);
-    await drawer.getByRole("tab", { name: "Print", exact: true }).focus();
-    await page.keyboard.press("2");
-    const note = drawer.getByRole("textbox", { name: /What went wrong/ });
+    await drawer.getByRole("link", { name: "Open page", exact: true }).click();
+    await page.getByRole("tab", { name: /^Print\b/ }).click();
+    await page
+      .getByRole("list", { name: "Revisions", exact: true })
+      .getByRole("button", { name: /^Rev 1\b/ })
+      .press("2");
+    const result = page.getByRole("dialog", { name: "Record result", exact: true });
+    const note = result.getByRole("textbox", { name: /What went wrong/ });
     await expect(note).toBeFocused();
+    await result.getByRole("button", { name: "Printer", exact: true }).click();
+    await page.getByRole("option", { name: "ender", exact: true }).click();
     await note.fill("Corner lifted at layer 112");
     const receipt = page.waitForResponse(
       (response) =>
@@ -246,10 +409,10 @@ test.describe("Library inline inspector", () => {
     await note.press("Control+Enter");
     expect((await receipt).ok()).toBe(true);
     await expect(note).toBeHidden();
-    await drawer.getByRole("tab", { name: /History/ }).click();
+    await page.getByRole("tab", { name: /^Activity\b/ }).click();
     await expect(
-      drawer
-        .getByRole("tabpanel", { name: /History/ })
+      page
+        .getByRole("tabpanel", { name: /^Activity\b/ })
         .getByText("Corner lifted at layer 112", { exact: true }),
     ).toBeVisible();
     expect(await records(page)).toEqual(
@@ -266,7 +429,102 @@ test.describe("Library inline inspector", () => {
     expect(problems).toEqual([]);
   });
 
-  test("cancels failure before closing details before clearing selection", async ({ page }) => {
+  for (const destination of ["/?c=maraio&type=all", "/"] as const) {
+    test(`keeps navigating Collections when a tree Model opens details from ${destination === "/" ? "Library" : "its collection"}`, async ({
+      page,
+    }, testInfo) => {
+      await page.goto(destination);
+      const sidebar = page.getByRole("complementary", { name: "Library" });
+      const folder = sidebar.getByRole("treeitem", { name: "maraio", exact: true });
+      const model = sidebar.getByRole("treeitem", {
+        name: "skadis_kitchen-roll_screw",
+        exact: true,
+      });
+      await expect(folder).toBeVisible();
+      await folder.focus();
+      if ((await folder.getAttribute("aria-expanded")) === "false")
+        await page.keyboard.press("ArrowRight");
+      await expect(model).toBeVisible();
+      await page.keyboard.press("ArrowDown");
+      await expect(model).toBeFocused();
+      await page.keyboard.press("Enter");
+
+      const drawer = page.getByRole("complementary", { name: "Model details" });
+      await expect(drawer).toBeVisible();
+      await expect(drawer.getByRole("region", { name: "Preview", exact: true })).toBeVisible();
+      await expect(page).toHaveURL(/c=maraio/);
+      await expect(model).toBeFocused();
+      await page.keyboard.press("w");
+      await expect(folder).toBeFocused();
+      await expect(drawer).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath("tree-focus-with-details.png") });
+      await page.keyboard.press("Escape");
+      await expect(drawer).toBeHidden();
+      await expect(folder).toBeFocused();
+    });
+  }
+
+  test("toggles Details from the focused collection", async ({ page }) => {
+    await page.goto("/?c=maraio&type=all");
+    const card = page.getByRole("main").getByRole("link", { name: "skadis_kitchen-roll_screw" });
+    await expect(card).toBeVisible();
+    const folder = page
+      .getByRole("complementary", { name: "Library" })
+      .getByRole("treeitem", { name: "maraio", exact: true });
+    await folder.focus();
+    await page.keyboard.press("Control+Alt+b");
+    const drawer = page.getByRole("complementary", { name: "Model details" });
+    await expect(drawer).toBeVisible();
+    await expect(folder).toBeFocused();
+
+    await page.keyboard.press("Control+Alt+b");
+    await expect(drawer).toBeHidden();
+    await expect(folder).toBeFocused();
+  });
+
+  test("returns Escape focus to the model card after a pointer opening", async ({ page }) => {
+    await page.goto("/?c=maraio&type=all");
+    const sidebar = page.getByRole("button", { name: "Toggle sidebar", exact: true });
+    await sidebar.click();
+    await expect(sidebar).toHaveAttribute("aria-expanded", "false");
+    const card = page
+      .getByRole("main")
+      .getByRole("link", { name: "skadis_kitchen-roll_screw", exact: true });
+    await card.click();
+    const drawer = page.locator("#model-drawer");
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByRole("heading", { level: 2 })).toBeFocused();
+
+    await page.keyboard.press("Escape");
+
+    await expect(drawer).toBeHidden();
+    await expect(card).toBeFocused();
+  });
+
+  test("returns Escape focus to the inspected card when details opened from the workspace", async ({
+    page,
+  }) => {
+    await page.goto("/?c=maraio&type=all");
+    const sidebar = page.getByRole("button", { name: "Toggle sidebar", exact: true });
+    await sidebar.click();
+    await expect(sidebar).toHaveAttribute("aria-expanded", "false");
+    const main = page.getByRole("main");
+    const card = main.getByRole("link", { name: "skadis_kitchen-roll_screw", exact: true });
+    await expect(card).toBeVisible();
+    await main.focus();
+    await page.keyboard.press("Control+Alt+b");
+    const drawer = page.locator("#model-drawer");
+    await expect(drawer).toBeVisible();
+
+    await page.keyboard.press("Escape");
+
+    await expect(drawer).toBeHidden();
+    await expect(card).toBeFocused();
+  });
+
+  test("dismisses printer preparation before closing details before clearing selection", async ({
+    page,
+  }) => {
     const problems = await collectPageProblems(page);
     await page.goto("/?c=maraio&type=all");
     const card = page
@@ -281,14 +539,11 @@ test.describe("Library inline inspector", () => {
     await page.keyboard.press("Control+Alt+b");
     const drawer = page.locator("#model-drawer");
     await expect(drawer).toBeVisible();
-    await expect(drawer.getByRole("button", { name: "OK", exact: true })).toBeEnabled();
-    await drawer.getByRole("tab", { name: "Print", exact: true }).focus();
-    await page.keyboard.press("2");
-    const note = drawer.getByRole("textbox", { name: /What went wrong/ });
-    await expect(note).toBeFocused();
-    await note.fill("Unsaved note");
+    await drawer.getByRole("button", { name: "Send to printer", exact: true }).click();
+    const preparation = page.getByRole("dialog", { name: /^Send Rev 1 to printer$/ });
+    await expect(preparation).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(note).toBeHidden();
+    await expect(preparation).toBeHidden();
     await expect(drawer).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(drawer).toBeHidden();

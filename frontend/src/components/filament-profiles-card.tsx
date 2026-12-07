@@ -1,7 +1,11 @@
 "use client";
 
+import { PrintInsights } from "@/components/print-insights";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
+import { formatNumber } from "@/lib/format";
+import { useSearchParams } from "@/lib/navigation";
+import { Link } from "@/lib/link";
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -17,22 +21,50 @@ import { captureEditingBase } from "@/lib/api/editing";
 import {
   FilamentProfileRead,
   PrinterProfileRead,
+  PrinterProfileCreate,
   FilamentProfileUpdate,
   PrinterProfileUpdate,
+  type MaterialSlotRead,
 } from "@/types";
 
-import { useSpoolmanStatus, useVaultConfig } from "@/lib/queries";
+import { useFleetSummary, usePrinters, useSpoolmanStatus, useVaultConfig } from "@/lib/queries";
 import { useAuth } from "@/lib/auth-context";
 import { toast } from "@/lib/toast";
 import { useRequireAuth } from "@/lib/use-require-auth";
-import { Check, Layers, Loader2, Plus, Printer, RefreshCw, Trash2, X, Pencil } from "lucide-react";
+import {
+  Check,
+  ChevronRight,
+  Loader2,
+  Plus,
+  RefreshCw,
+  X,
+  Pencil,
+  type LucideIcon,
+  Trash2,
+} from "lucide-react";
+import { FilamentSpool } from "@/components/ui/filament-spool";
+import { Printer3D } from "@/components/ui/printer-3d";
+import { FilamentSpoolPrice } from "@/components/filament-spool-price";
+import {
+  expenseDraft,
+  expenseFields,
+  expenseProblem,
+  expensesChanged,
+  parseExpenses,
+  machineCostBreakdown,
+  type ExpenseDraft,
+} from "@/lib/printer-expenses";
+import { PrinterExpenseFields } from "@/components/printer-expense-fields";
+import { PrinterProfileFields } from "@/components/printer-profile-fields";
+import { PricingTemplatesPanel } from "@/components/pricing-templates";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Modal } from "@/components/ui/modal";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/ui/empty-state";
+import { FieldErrors } from "@/components/ui/field-errors";
+import { useFormValidation } from "@/lib/form-validation";
 import { FormField } from "@/components/ui/form-field";
 import { Input, inputClasses } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -56,10 +88,75 @@ type PrinterEdit = {
   name: string;
   model: string;
   nozzle: string;
+  expenses: ExpenseDraft;
   notes: string;
 };
 
 type PrinterDraft = PrinterEdit & { base: PrinterProfileRead };
+
+type ProfilePrinterLink = { href: string; name: string; detail?: string };
+
+function matchesLoadedFilament(
+  slot: Pick<MaterialSlotRead, "material_type" | "material_brand" | "spool_filament_id">,
+  profile: FilamentProfileRead,
+) {
+  if (profile.spoolman_filament_id !== null) {
+    return slot.spool_filament_id === profile.spoolman_filament_id;
+  }
+  const material = profile.material_type?.trim().toLowerCase();
+  const brand = profile.material_brand?.trim().toLowerCase();
+  return Boolean(
+    material &&
+    slot.material_type?.trim().toLowerCase() === material &&
+    (!brand || slot.material_brand?.trim().toLowerCase() === brand),
+  );
+}
+
+function ProfilePrinterLinks({
+  title,
+  printers,
+  empty,
+}: {
+  title: string;
+  printers: ProfilePrinterLink[];
+  empty: string;
+}) {
+  return (
+    <section className="space-y-2 border-t border-border pt-4" aria-label={title}>
+      <h4 className="text-sm font-semibold">{title}</h4>
+      {printers.length ? (
+        <ul className="max-w-xl divide-y divide-border rounded-lg border border-border">
+          {printers.map(({ href, name, detail }) => (
+            <li key={href}>
+              <Link
+                href={href}
+                className="flex min-w-0 items-center gap-3 rounded-md px-3 py-2.5 text-sm text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <Printer3D className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0 flex-1">
+                  <span className="block wrap-anywhere font-medium">{name}</span>
+                  {detail && (
+                    <span className="block wrap-anywhere text-xs text-muted-foreground">
+                      {detail}
+                    </span>
+                  )}
+                </span>
+                <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm text-muted-foreground">{empty}</p>
+          <Button asChild size="sm" variant="outline">
+            <Link href="/printers">{uiText("Manage printers")}</Link>
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
 
 type PresetReview<Row> = { phase: "required" | "loading" } | { phase: "ready"; snapshot: Row };
 
@@ -86,7 +183,7 @@ function parseOptionalNumber(value: string): number | null {
 }
 
 function formatCost(value: number | null): string {
-  return value == null ? "" : String(Number(value.toFixed(2)));
+  return value == null ? "" : String(value);
 }
 
 function formatNozzle(value: number | null): string {
@@ -108,6 +205,7 @@ function printerEdit(profile: PrinterProfileRead): PrinterEdit {
     name: profile.name,
     model: profile.printer_model ?? "",
     nozzle: formatNozzle(profile.nozzle_diameter_mm),
+    expenses: expenseDraft(profile.expenses),
     notes: profile.notes ?? "",
   };
 }
@@ -129,6 +227,7 @@ function printerDirty(profile: PrinterProfileRead, edit: PrinterEdit): boolean {
     base.name !== edit.name ||
     base.model !== edit.model ||
     base.nozzle !== edit.nozzle ||
+    expensesChanged(base.expenses, edit.expenses) ||
     base.notes !== edit.notes
   );
 }
@@ -140,7 +239,7 @@ function RowStatus({ state }: { state?: "saving" | "saved" }) {
   if (state === "saved")
     return (
       <span role="status" aria-label={uiText("Saved")}>
-        <Check className="h-3.5 w-3.5 text-emerald-500" aria-hidden />
+        <Check className="h-3.5 w-3.5 text-success" aria-hidden />
       </span>
     );
   return null;
@@ -169,7 +268,7 @@ function PresetReviewPanel({
     <div
       role="status"
       aria-label={uiText("Current preset values")}
-      className="col-span-full space-y-2 rounded-md border p-3 text-sm"
+      className="col-span-full space-y-2 rounded-lg border p-3 text-sm"
     >
       <p>{uiText("This preset needs review before another save. Your draft is preserved.")}</p>
       {replaced && (
@@ -200,6 +299,13 @@ function PresetReviewPanel({
               <dd>{row.printer_model}</dd>
               <dt>{uiText("Nozzle")}</dt>
               <dd>{row.nozzle_diameter_mm}</dd>
+              {row.expenses &&
+                expenseFields.map(({ key, label }) => (
+                  <div key={key} className="contents">
+                    <dt>{label}</dt>
+                    <dd>{row.expenses?.[key]}</dd>
+                  </div>
+                ))}
             </>
           )}
           <dt>{uiText("Notes")}</dt>
@@ -235,6 +341,10 @@ function ProfileRow({
   summary,
   editor,
   feedback,
+  icon: Icon,
+  facts,
+  rate,
+  notes,
   onBlur,
   onClose,
   onSelect,
@@ -247,8 +357,17 @@ function ProfileRow({
 }: {
   name: string;
   summary: string;
-  editor: React.ReactNode;
+  editor: (focusCosts: boolean) => React.ReactNode;
   feedback: React.ReactNode;
+  icon: LucideIcon;
+  facts: [string, string | null][];
+  rate: {
+    label: string;
+    value: string | null;
+    canConfigure: boolean;
+    breakdown?: [string, string | null][];
+  };
+  notes: string | null;
   onBlur: React.FocusEventHandler<HTMLDivElement>;
   onClose: () => void;
   onSelect: () => void;
@@ -256,53 +375,112 @@ function ProfileRow({
   deleteLabel?: string;
   editTitle: string;
   selected: boolean;
-  detailsHost: HTMLDivElement | null;
+  detailsHost: HTMLElement | null;
   children: React.ReactNode;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [editorMode, setEditorMode] = useState<"profile" | "costs" | null>(null);
+  const editing = editorMode !== null;
   const detailsRef = useRef<HTMLDivElement>(null);
   function toggleDetails() {
     if (!selected) onSelect();
   }
   const details = selected ? (
-    <div ref={detailsRef} className="min-w-0 space-y-4 px-4 pb-4 sm:px-5">
-      <div className="absolute right-5 top-4 flex items-center gap-2">
-        <Button
-          variant="ghost"
-          size="xs"
-          aria-label={uiText(editing ? "profiles.closeEditor" : "profiles.editProfile", { name })}
-          aria-expanded={editing}
-          onClick={() => {
-            if (editing) onClose();
-            setEditing(!editing);
-          }}
-        >
-          {editing ? (
-            <X className="h-3.5 w-3.5" aria-hidden />
-          ) : (
-            <Pencil className="h-3.5 w-3.5" aria-hidden />
+    <div ref={detailsRef} className="min-w-0 space-y-5 p-5 sm:p-6">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <div className="grid size-10 shrink-0 place-items-center rounded-md bg-foreground/10 text-foreground">
+            <Icon className="size-5" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <h3 className="break-words text-xl font-semibold tracking-tight">{name}</h3>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={uiText(editing ? "profiles.closeEditor" : "profiles.editProfile", { name })}
+            aria-expanded={editing}
+            onClick={() => {
+              if (editing) onClose();
+              setEditorMode(editing ? null : "profile");
+            }}
+          >
+            {editing ? (
+              <X className="size-3.5" aria-hidden />
+            ) : (
+              <Pencil className="size-3.5" aria-hidden />
+            )}
+            {uiText(editing ? "profiles.closeEditorLabel" : "Edit")}
+          </Button>
+          {onDelete && (
+            <Button variant="danger" size="sm" onClick={onDelete} aria-label={deleteLabel}>
+              <Trash2 className="size-3.5" aria-hidden />
+              {uiText("Delete")}
+            </Button>
           )}
-          {uiText(editing ? "profiles.closeEditorLabel" : "Edit")}
-        </Button>
-        {onDelete && (
-          <Button variant="ghost" size="xs" onClick={onDelete} aria-label={deleteLabel}>
-            {uiText("Delete")}
+        </div>
+      </header>
+      <section
+        aria-label={rate.label}
+        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-4 py-3"
+      >
+        <div className="min-w-0">
+          <h4 className="text-xs font-medium text-muted-foreground">{rate.label}</h4>
+          {rate.value == null ? (
+            <p className="mt-1 text-sm font-semibold">{uiText("Cost not configured")}</p>
+          ) : (
+            <output
+              aria-label={rate.label}
+              className="mt-1 block text-2xl font-semibold tracking-tight tabular-nums"
+            >
+              {rate.value}
+            </output>
+          )}
+        </div>
+        {rate.value == null && rate.canConfigure && (
+          <Button variant="outline" size="sm" onClick={() => setEditorMode("costs")}>
+            {uiText("Set operating costs")}
           </Button>
         )}
-      </div>
+        {rate.breakdown && (
+          <dl
+            className="grid w-full grid-cols-2 gap-3 border-t border-border pt-3 sm:grid-cols-4"
+            aria-label={uiText("Hourly cost breakdown")}
+          >
+            {rate.breakdown.map(([label, amount]) => (
+              <div key={label} className="min-w-0 space-y-1">
+                <dt className="text-xs text-muted-foreground">{label}</dt>
+                <dd className="break-words text-sm font-medium tabular-nums">{amount}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </section>
+      <ProfileFacts facts={facts} notes={notes} />
       <Modal
         open={editing}
         onClose={() => {
           onClose();
-          setEditing(false);
+          setEditorMode(null);
         }}
         title={editTitle}
+        footer={
+          <Button
+            onClick={() => {
+              onClose();
+              setEditorMode(null);
+            }}
+          >
+            {uiText("Save and close")}
+          </Button>
+        }
       >
         <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-6">
           <p className="col-span-full text-xs text-muted-foreground">
-            {uiText("Changes save automatically when leaving a row.")}
+            {uiText("Changes save when you close this editor.")}
           </p>
-          {editor}
+          {editor(editorMode === "costs")}
         </div>
         {feedback}
       </Modal>
@@ -316,7 +494,8 @@ function ProfileRow({
       onBlur={(event) => {
         if (
           event.relatedTarget instanceof Node &&
-          detailsRef.current?.contains(event.relatedTarget)
+          (detailsRef.current?.contains(event.relatedTarget) ||
+            event.target.closest("[data-overlay-open]")?.contains(event.relatedTarget))
         )
           return;
         onBlur(event);
@@ -324,14 +503,18 @@ function ProfileRow({
       role="region"
       aria-label={uiText("profiles.profileRow", { name })}
     >
-      <div className={`m-3 ${selected ? "bg-muted" : ""}`}>
+      <div
+        className={
+          selected ? "rounded-md bg-accent text-accent-foreground" : "rounded-md hover:bg-muted"
+        }
+      >
         <button
           type="button"
           onClick={toggleDetails}
           aria-pressed={selected}
-          className="w-full min-w-0 px-3 py-3 text-left"
+          className="w-full min-w-0 rounded-md px-3 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <h3 className="break-words text-sm font-semibold">{name}</h3>
+          <span className="block break-words text-sm font-semibold">{name}</span>
           {summary && <p className="mt-1 break-words text-xs text-muted-foreground">{summary}</p>}
         </button>
       </div>
@@ -340,20 +523,45 @@ function ProfileRow({
   );
 }
 
-function ProfileSummary({ name, facts }: { name: string; facts: [string, string | null][] }) {
+function ProfileFacts({
+  facts,
+  notes,
+}: {
+  facts: [string, string | null][];
+  notes: string | null;
+}) {
+  const populated = facts.filter(([, value]) => value);
+  if (populated.length === 0 && !notes) return null;
   return (
-    <div className="space-y-4 p-4 sm:p-5">
-      <strong className="block break-words pr-36 text-base">{name}</strong>
-      <dl className="grid gap-4 border-t border-border pt-4 sm:grid-cols-2 xl:grid-cols-4">
-        {facts.map(([label, value]) => (
-          <div key={label} className="min-w-0">
-            <dt className="text-xs text-muted-foreground">{label}</dt>
-            <dd className="mt-1 whitespace-pre-wrap break-words text-sm">{value || "—"}</dd>
-          </div>
-        ))}
-      </dl>
-    </div>
+    <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+      {populated.map(([label, value]) => (
+        <div key={label} className="min-w-0">
+          <dt className="text-xs text-muted-foreground">{label}</dt>
+          <dd className="mt-1 break-words text-sm">{value}</dd>
+        </div>
+      ))}
+      {notes && (
+        <div className="col-span-full min-w-0">
+          <dt className="text-xs text-muted-foreground">{uiText("Notes")}</dt>
+          <dd className="mt-1 whitespace-pre-wrap break-words text-sm">{notes}</dd>
+        </div>
+      )}
+    </dl>
   );
+}
+
+function formatProfileRate(
+  value: number | null,
+  currency: string | null,
+  maximumFractionDigits = 4,
+): string | null {
+  if (value === null) return null;
+  const options: Intl.NumberFormatOptions = { maximumFractionDigits };
+  if (currency) {
+    options.style = "currency";
+    options.currency = currency;
+  }
+  return formatNumber(value, options);
 }
 
 export function FilamentProfilesCard() {
@@ -361,12 +569,19 @@ export function FilamentProfilesCard() {
   const helpId = useId();
   const filamentFormId = useId();
   const printerFormId = useId();
+  const filamentValidation = useFormValidation();
+  const printerValidation = useFormValidation();
   const auth = useRequireAuth();
   const { locale, t } = useI18n();
   const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState<"filaments" | "printers">("filaments");
+  const params = useSearchParams();
+  const initialTab = params.get("tab");
+  const [activeTab, setActiveTab] = useState<"filaments" | "printers" | "pricing">(
+    initialTab === "pricing" || initialTab === "printers" ? initialTab : "filaments",
+  );
   const filamentQuery = useQuery({ ...filamentProfilesOptions(), enabled: auth.isAuthenticated });
   const printerQuery = useQuery({ ...printerProfilesOptions(), enabled: auth.isAuthenticated });
+  const fleetQuery = usePrinters({ enabled: auth.isAuthenticated && activeTab === "printers" });
   const commands = useProfileCommands();
   const filamentDenied =
     filamentQuery.error instanceof ApiError && [401, 403, 404].includes(filamentQuery.error.status);
@@ -374,13 +589,44 @@ export function FilamentProfilesCard() {
     printerQuery.error instanceof ApiError && [401, 403, 404].includes(printerQuery.error.status);
   const filaments = filamentDenied ? [] : (filamentQuery.data ?? []);
   const printers = printerDenied ? [] : (printerQuery.data ?? []);
-  const [detailsHost, setDetailsHost] = useState<HTMLDivElement | null>(null);
+  const [detailsHost, setDetailsHost] = useState<HTMLElement | null>(null);
   const [selectedFilamentId, setSelectedFilamentId] = useState<number | null>(null);
-  const [selectedPrinterId, setSelectedPrinterId] = useState<number | null>(null);
+  const [selectedPrinterId, setSelectedPrinterId] = useState<number | null>(() => {
+    const id = Number(params.get("profile"));
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  });
   const selectedFilament =
     filaments.find((profile) => profile.id === selectedFilamentId) ?? filaments[0];
   const selectedPrinter =
     printers.find((profile) => profile.id === selectedPrinterId) ?? printers[0];
+  const assigned = selectedPrinter
+    ? fleetQuery.data?.flatMap((printer) =>
+        printer.cost_profile_id === selectedPrinter.id
+          ? [{ href: `/printers/${printer.id}?tab=settings`, name: printer.name }]
+          : [],
+      )
+    : undefined;
+  const showLoadedFilament =
+    activeTab === "filaments" &&
+    selectedFilament !== undefined &&
+    Boolean(selectedFilament.material_type || selectedFilament.spoolman_filament_id);
+  const fleetSummary = useFleetSummary({ enabled: auth.isAuthenticated && showLoadedFilament });
+  const loadedOn = showLoadedFilament
+    ? fleetSummary.data?.printers.flatMap((printer) => {
+        const slots = printer.loaded_material_slots?.filter((slot) =>
+          matchesLoadedFilament(slot, selectedFilament),
+        );
+        return slots?.length
+          ? [
+              {
+                href: `/printers/${printer.printer_id}?tab=materials`,
+                name: printer.name,
+                detail: slots.map((slot) => slot.label).join(" · "),
+              },
+            ]
+          : [];
+      })
+    : undefined;
   const activeDenied = activeTab === "filaments" ? filamentDenied : printerDenied;
   const activeQuery = activeTab === "filaments" ? filamentQuery : printerQuery;
   const loading = activeQuery.isPending;
@@ -435,7 +681,8 @@ export function FilamentProfilesCard() {
   const [newPrinterModel, setNewPrinterModel] = useState("");
   const [newPrinterNozzle, setNewPrinterNozzle] = useState("");
   const [newPrinterNotes, setNewPrinterNotes] = useState("");
-  const config = useVaultConfig({ enabled: !!user?.is_superuser && showAddFilament, retry: false });
+  const [newPrinterExpenses, setNewPrinterExpenses] = useState(() => expenseDraft(null));
+  const config = useVaultConfig({ enabled: !!user?.is_superuser, retry: false });
   const currency = user?.is_superuser && !config.isError ? (config.data?.currency ?? null) : null;
   let currencyName = currency;
   if (currency) {
@@ -460,6 +707,7 @@ export function FilamentProfilesCard() {
     setNewPrinterModel("");
     setNewPrinterNozzle("");
     setNewPrinterNotes("");
+    setNewPrinterExpenses(expenseDraft(null));
     setShowAddPrinter(false);
   }
 
@@ -742,19 +990,25 @@ export function FilamentProfilesCard() {
       toast.error(uiText("Invalid nozzle diameter"));
       return;
     }
+    const expenses = parseExpenses(newPrinterExpenses, newPrinterModel);
+    const problem = expenseProblem(expenses);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+    const payload: PrinterProfileCreate = {
+      name: trimmedName,
+      printer_model: newPrinterModel.trim() || null,
+      nozzle_diameter_mm: parsedNozzle,
+      notes: newPrinterNotes.trim() || null,
+    };
+    if (expenses) payload.expenses = expenses;
     const session = getSessionVersion();
     try {
-      await commands.createPrinter.mutateAsync({
-        session,
-        payload: {
-          name: trimmedName,
-          printer_model: newPrinterModel.trim() || null,
-          nozzle_diameter_mm: parsedNozzle,
-          notes: newPrinterNotes.trim() || null,
-        },
-      });
+      const created = await commands.createPrinter.mutateAsync({ session, payload });
       if (getSessionVersion() !== session) return;
       setError(null);
+      setSelectedPrinterId(created.id);
       resetNewPrinter();
       toast.success(uiText('Printer preset "{value1}" saved', { value1: String(trimmedName) }));
     } catch (e) {
@@ -815,6 +1069,8 @@ export function FilamentProfilesCard() {
       toast.error(uiText("Invalid nozzle diameter"));
       return;
     }
+    const expenses = parseExpenses(edit.expenses, edit.model);
+    if (expenseProblem(expenses)) return;
     const key = `p${profile.id}`;
     cancelSavedFeedback(key);
     setRowStatus((s) => ({ ...s, [key]: "saving" }));
@@ -822,6 +1078,7 @@ export function FilamentProfilesCard() {
     if (edit.name !== initial.name) payload.name = edit.name.trim();
     if (edit.model !== initial.model) payload.printer_model = edit.model.trim() || null;
     if (edit.nozzle !== initial.nozzle) payload.nozzle_diameter_mm = parsedNozzle;
+    if (expensesChanged(initial.expenses, edit.expenses)) payload.expenses = expenses;
     if (edit.notes !== initial.notes) payload.notes = edit.notes.trim() || null;
     const session = getSessionVersion();
     try {
@@ -855,7 +1112,7 @@ export function FilamentProfilesCard() {
   }
 
   const tabClass =
-    "flex items-center gap-1 px-0 py-3 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+    "flex h-7.5 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
   const profileActions = (
     <div className="flex items-center justify-end gap-2">
@@ -863,7 +1120,7 @@ export function FilamentProfilesCard() {
         <Button
           type="button"
           variant="outline"
-          size="xs"
+          size="sm"
           onClick={handleSyncSpoolman}
           loading={syncing}
           disabled={!auth.isAuthenticated || activeDenied || !spoolmanEnabled}
@@ -875,7 +1132,7 @@ export function FilamentProfilesCard() {
       <Button
         ref={newPresetButton}
         type="button"
-        size="xs"
+        size="sm"
         disabled={!auth.isAuthenticated || activeDenied}
         aria-expanded={activeTab === "filaments" ? showAddFilament : showAddPrinter}
         onClick={() => {
@@ -887,12 +1144,10 @@ export function FilamentProfilesCard() {
           else setShowAddPrinter((value) => !value);
         }}
       >
-        <Plus className="h-3.5 w-3.5" />
+        <Plus className="h-4 w-4" aria-hidden />
         {translateUiText(
           locale,
-          activeTab === "filaments"
-            ? uiText("New filament profile")
-            : uiText("New printer profile"),
+          activeTab === "filaments" ? uiText("New filament preset") : uiText("New printer preset"),
         )}
       </Button>
     </div>
@@ -900,11 +1155,11 @@ export function FilamentProfilesCard() {
 
   return (
     <Localized>
-      <div className="space-y-4">
+      <div className="space-y-5">
         <PageHeader
           title={translateUiText(locale, "Profiles")}
           description={translateUiText(locale, "profiles.description")}
-          actions={profileActions}
+          actions={activeTab === "pricing" ? undefined : profileActions}
         />
         <ConfirmModal
           open={
@@ -930,7 +1185,7 @@ export function FilamentProfilesCard() {
           }
           confirmLabel={uiText("Delete preset")}
         />
-        {(error || activeQuery.isError) && (
+        {activeTab !== "pricing" && (error || activeQuery.isError) && (
           <div
             role="alert"
             className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
@@ -944,8 +1199,8 @@ export function FilamentProfilesCard() {
           </div>
         )}
 
-        <Card className="overflow-hidden">
-          <div className="border-b border-border px-5">
+        <div className="space-y-3">
+          <div>
             <TabBar
               tabs={[
                 {
@@ -955,7 +1210,7 @@ export function FilamentProfilesCard() {
                       {translateUiText(locale, "Filaments")}{" "}
                       <Badge
                         variant="secondary"
-                        className="border-0 bg-transparent px-0 text-muted-foreground"
+                        className="rounded-full border-0 bg-foreground/10 px-1.5 font-mono text-xs text-foreground/82"
                       >
                         {filaments.length}
                       </Badge>
@@ -969,22 +1224,26 @@ export function FilamentProfilesCard() {
                       {translateUiText(locale, "Printers")}{" "}
                       <Badge
                         variant="secondary"
-                        className="border-0 bg-transparent px-0 text-muted-foreground"
+                        className="rounded-full border-0 bg-foreground/10 px-1.5 font-mono text-xs text-foreground/82"
                       >
                         {printers.length}
                       </Badge>
                     </>
                   ),
                 },
+                { key: "pricing", label: uiText("Pricing templates") },
               ]}
               active={activeTab}
               onChange={setActiveTab}
-              className="max-w-full flex-wrap gap-6"
+              showIndicator={false}
+              className="w-fit max-w-full gap-0.5 rounded-lg border border-border bg-card p-0.75"
               tabClassName={tabClass}
-              activeTabClassName="font-semibold text-foreground"
+              activeTabClassName="bg-accent text-accent-foreground"
             />
           </div>
-          {activeDenied ? null : activeTab === "filaments" ? (
+          {activeTab === "pricing" ? (
+            auth.isAuthenticated && <PricingTemplatesPanel admin={user?.is_superuser === true} />
+          ) : activeDenied ? null : activeTab === "filaments" ? (
             <section aria-labelledby="filament-presets-heading">
               <h2 id="filament-presets-heading" className="sr-only">
                 {uiText("Filament presets")}
@@ -1013,94 +1272,109 @@ export function FilamentProfilesCard() {
                       type="submit"
                       form={filamentFormId}
                       loading={commands.createFilament.isPending}
-                      disabled={!newName.trim()}
                     >
-                      {uiText("Add profile")}
+                      {uiText("Add preset")}
                     </Button>
                   </>
                 }
               >
                 <form
                   id={filamentFormId}
+                  {...filamentValidation.formProps}
                   onSubmit={(e) => {
-                    e.preventDefault();
-                    handleCreateFilament();
+                    filamentValidation.handle(e, () => {
+                      e.preventDefault();
+                      void handleCreateFilament();
+                    });
                   }}
                   aria-label={uiText("Create filament preset")}
                   className="space-y-5"
                 >
-                  <FormField
-                    label={uiText("Name")}
-                    hintId={`${helpId}-filament-name`}
-                    hint={uiText("Required · up to 128 characters.")}
-                  >
-                    <Input
-                      value={newName}
-                      onChange={(e) => setNewName(e.target.value)}
-                      placeholder={uiText("Everyday PLA")}
-                      data-autofocus
-                      required
-                      maxLength={128}
-                      aria-describedby={`${helpId}-filament-name`}
-                    />
-                  </FormField>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <h3 className="col-span-full text-field font-semibold">
-                      {uiText("Material & cost")}
-                    </h3>
-                    <FormField label={uiText("Material")}>
-                      <Input
-                        value={newType}
-                        onChange={(e) => setNewType(e.target.value)}
-                        placeholder={uiText("PLA, PETG…")}
-                      />
-                    </FormField>
-                    <FormField label={uiText("Brand")}>
-                      <Input
-                        value={newBrand}
-                        onChange={(e) => setNewBrand(e.target.value)}
-                        placeholder={uiText("Manufacturer")}
-                      />
-                    </FormField>
+                  <FieldErrors errors={filamentValidation.errors}>
                     <FormField
-                      className="col-span-full"
-                      label={
-                        currency
-                          ? t("Cost per kg ({currency})", { currency })
-                          : uiText("Cost per kg")
-                      }
-                      hintId={`${helpId}-filament-cost`}
-                      hint={
-                        currencyName
-                          ? t("{currency} per kilogram. Enter zero or a positive amount.", {
-                              currency: currencyName,
-                            })
-                          : t("Enter zero or a positive amount.")
-                      }
+                      label={uiText("Name")}
+                      htmlFor={`${helpId}-filament-name-input`}
+                      hintId={`${helpId}-filament-name`}
+                      hint={uiText("Required · up to 128 characters.")}
                     >
                       <Input
-                        value={newCost}
-                        onChange={(e) => setNewCost(e.target.value)}
-                        inputMode="decimal"
-                        placeholder="0.00"
-                        className="max-w-40"
-                        aria-describedby={`${helpId}-filament-cost`}
+                        id={`${helpId}-filament-name-input`}
+                        value={newName}
+                        onChange={(e) => setNewName(e.target.value)}
+                        placeholder={uiText("Everyday PLA")}
+                        data-autofocus
+                        required
+                        maxLength={128}
+                        aria-describedby={`${helpId}-filament-name`}
                       />
                     </FormField>
-                  </div>
-                  <FormField
-                    label={uiText("Notes")}
-                    hintId={`${helpId}-filament-notes`}
-                    hint={uiText("Optional details to keep with this preset.")}
-                  >
-                    <textarea
-                      value={newNotes}
-                      onChange={(e) => setNewNotes(e.target.value)}
-                      placeholder={uiText("Optional")}
-                      className={inputClasses}
-                      aria-describedby={`${helpId}-filament-notes`}
-                    />
-                  </FormField>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <h3 className="col-span-full text-field font-semibold">
+                        {uiText("Material & cost")}
+                      </h3>
+                      <FormField label={uiText("Material")}>
+                        <Input
+                          value={newType}
+                          onChange={(e) => setNewType(e.target.value)}
+                          placeholder={uiText("PLA, PETG…")}
+                        />
+                      </FormField>
+                      <FormField label={uiText("Brand")}>
+                        <Input
+                          value={newBrand}
+                          onChange={(e) => setNewBrand(e.target.value)}
+                          placeholder={uiText("Manufacturer")}
+                        />
+                      </FormField>
+                      <FormField
+                        className="col-span-full"
+                        label={
+                          currency
+                            ? t("Cost per kg ({currency})", { currency })
+                            : uiText("Cost per kg")
+                        }
+                        htmlFor={`${helpId}-filament-cost-input`}
+                        hintId={`${helpId}-filament-cost`}
+                        hint={
+                          currencyName
+                            ? t("{currency} per kilogram. Enter zero or a positive amount.", {
+                                currency: currencyName,
+                              })
+                            : t("Enter zero or a positive amount.")
+                        }
+                      >
+                        <Input
+                          id={`${helpId}-filament-cost-input`}
+                          value={newCost}
+                          onChange={(e) => setNewCost(e.target.value)}
+                          pattern="\s*\d*[.,]?\d*\s*"
+                          title={uiText("Invalid filament cost")}
+                          inputMode="decimal"
+                          placeholder="0.00"
+                          className="max-w-40"
+                          aria-describedby={`${helpId}-filament-cost`}
+                        />
+                      </FormField>
+                      <FilamentSpoolPrice
+                        currency={currency}
+                        disabled={commands.createFilament.isPending}
+                        onApply={setNewCost}
+                      />
+                    </div>
+                    <FormField
+                      label={uiText("Notes")}
+                      hintId={`${helpId}-filament-notes`}
+                      hint={uiText("Optional details to keep with this preset.")}
+                    >
+                      <textarea
+                        value={newNotes}
+                        onChange={(e) => setNewNotes(e.target.value)}
+                        placeholder={uiText("Optional")}
+                        className={inputClasses}
+                        aria-describedby={`${helpId}-filament-notes`}
+                      />
+                    </FormField>
+                  </FieldErrors>
                 </form>
               </Modal>
 
@@ -1112,14 +1386,14 @@ export function FilamentProfilesCard() {
                 </div>
               ) : filamentQuery.isError && !filamentQuery.data ? null : filaments.length === 0 ? (
                 <EmptyState
-                  icon={Layers}
+                  icon={FilamentSpool}
                   title={uiText("No filament presets")}
                   description={uiText("Create one to track materials, brands, and costs.")}
                   className="py-12"
                 />
               ) : (
-                <div className="grid min-w-0 md:grid-cols-[minmax(220px,27%)_minmax(0,1fr)]">
-                  <div className="border-b border-border md:border-b-0 md:border-r">
+                <div className="grid min-w-0 items-start gap-3 md:grid-cols-[minmax(15rem,1fr)_minmax(0,2fr)]">
+                  <div className="space-y-1 rounded-lg border border-border bg-card p-2">
                     {filaments.map((profile) => {
                       const review = filamentReviews[profile.id];
                       const edit = filamentEdits[profile.id] ?? filamentEdit(profile);
@@ -1130,6 +1404,17 @@ export function FilamentProfilesCard() {
                         <ProfileRow
                           key={`filament/${profile.id}`}
                           name={profile.name}
+                          icon={FilamentSpool}
+                          facts={[
+                            [uiText("Material"), profile.material_type],
+                            [uiText("Brand"), profile.material_brand],
+                          ]}
+                          notes={profile.notes}
+                          rate={{
+                            label: uiText("Cost per kg"),
+                            value: formatProfileRate(profile.cost_per_kg, currency, 2),
+                            canConfigure: false,
+                          }}
                           summary={[
                             profile.material_type,
                             profile.material_brand,
@@ -1165,7 +1450,7 @@ export function FilamentProfilesCard() {
                           editTitle={uiText("Edit filament preset")}
                           selected={profile.id === selectedFilament?.id}
                           detailsHost={detailsHost}
-                          editor={
+                          editor={() => (
                             <>
                               <FormField className="min-w-0 sm:col-span-2" label={uiText("Name")}>
                                 <Input
@@ -1207,7 +1492,14 @@ export function FilamentProfilesCard() {
                                   placeholder={uiText("Brand")}
                                 />
                               </FormField>
-                              <FormField className="lg:col-span-2" label={uiText("Cost / kg")}>
+                              <FormField
+                                className="lg:col-span-2"
+                                label={
+                                  currency
+                                    ? `${uiText("Cost / kg")} (${currency})`
+                                    : uiText("Cost / kg")
+                                }
+                              >
                                 <Input
                                   value={edit.cost}
                                   onChange={(e) =>
@@ -1236,6 +1528,13 @@ export function FilamentProfilesCard() {
                                   </span>
                                 )}
                               </FormField>
+                              {!linked && (
+                                <FilamentSpoolPrice
+                                  currency={currency}
+                                  disabled={locked}
+                                  onApply={(cost) => updateFilamentEdit(profile.id, { cost })}
+                                />
+                              )}
                               <FormField className="col-span-full min-w-0" label={uiText("Notes")}>
                                 <textarea
                                   value={edit.notes}
@@ -1258,7 +1557,7 @@ export function FilamentProfilesCard() {
                                     <RowStatus state={rowStatus[`f${profile.id}`]} />
                                     <Button
                                       type="button"
-                                      variant="ghost"
+                                      variant="danger"
                                       size="xs"
                                       onClick={() =>
                                         setDeleteTarget({
@@ -1277,14 +1576,13 @@ export function FilamentProfilesCard() {
                                       title={uiText("Delete")}
                                       className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                                     >
-                                      <Trash2 className="h-3.5 w-3.5" aria-hidden />
                                       {uiText("Delete")}
                                     </Button>
                                   </>
                                 )}
                               </div>
                             </>
-                          }
+                          )}
                           feedback={
                             review && (
                               <PresetReviewPanel
@@ -1309,34 +1607,26 @@ export function FilamentProfilesCard() {
                             )
                           }
                         >
-                          <ProfileSettingsDetails
-                            kind="filament"
-                            profile={profile}
-                            initiallyExpanded
-                          />
+                          {loadedOn && (
+                            <ProfilePrinterLinks
+                              title={uiText("Printers with matching filament")}
+                              printers={loadedOn}
+                              empty={uiText("No matching filament is loaded.")}
+                            />
+                          )}
+                          <ProfileSettingsDetails kind="filament" profile={profile} />
+                          {profile.id === selectedFilament?.id &&
+                            profile.spoolman_filament_id !== null && (
+                              <PrintInsights profileId={profile.id} />
+                            )}
                         </ProfileRow>
                       );
                     })}
                   </div>
-                  <aside className="relative min-w-0">
-                    {selectedFilament && (
-                      <ProfileSummary
-                        name={selectedFilament.name}
-                        facts={[
-                          [uiText("Material"), selectedFilament.material_type],
-                          [uiText("Brand"), selectedFilament.material_brand],
-                          [
-                            uiText("Cost per kg"),
-                            selectedFilament.cost_per_kg === null
-                              ? null
-                              : formatCost(selectedFilament.cost_per_kg),
-                          ],
-                          [uiText("Notes"), selectedFilament.notes],
-                        ]}
-                      />
-                    )}
-                    <div ref={setDetailsHost} />
-                  </aside>
+                  <aside
+                    className="min-w-0 rounded-lg border border-border bg-card"
+                    ref={setDetailsHost}
+                  />
                 </div>
               )}
             </section>
@@ -1371,70 +1661,73 @@ export function FilamentProfilesCard() {
                       type="submit"
                       form={printerFormId}
                       loading={commands.createPrinter.isPending}
-                      disabled={!newPrinterName.trim()}
                     >
-                      {uiText("Add profile")}
+                      {uiText("Add preset")}
                     </Button>
                   </>
                 }
               >
                 <form
                   id={printerFormId}
+                  {...printerValidation.formProps}
                   onSubmit={(e) => {
-                    e.preventDefault();
-                    handleCreatePrinter();
+                    printerValidation.handle(e, () => {
+                      e.preventDefault();
+                      void handleCreatePrinter();
+                    });
                   }}
                   aria-label={uiText("Create printer preset")}
                   className="space-y-5"
                 >
-                  <FormField
-                    label={uiText("Name")}
-                    hintId={`${helpId}-printer-name`}
-                    hint={uiText("Required · up to 128 characters.")}
-                  >
-                    <Input
-                      value={newPrinterName}
-                      onChange={(e) => setNewPrinterName(e.target.value)}
-                      placeholder={uiText("Voron 2.4 — 0.4 mm")}
-                      data-autofocus
-                      required
-                      maxLength={128}
-                      aria-describedby={`${helpId}-printer-name`}
-                    />
-                  </FormField>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <h3 className="col-span-full text-field font-semibold">
-                      {uiText("Printer & nozzle")}
-                    </h3>
-                    <FormField label={uiText("Printer model")}>
+                  <FieldErrors errors={printerValidation.errors}>
+                    <FormField
+                      label={uiText("Name")}
+                      htmlFor={`${helpId}-printer-name-input`}
+                      hintId={`${helpId}-printer-name`}
+                      hint={uiText("Required · up to 128 characters.")}
+                    >
                       <Input
-                        value={newPrinterModel}
-                        onChange={(e) => setNewPrinterModel(e.target.value)}
-                        placeholder={uiText("Machine model")}
+                        id={`${helpId}-printer-name-input`}
+                        value={newPrinterName}
+                        onChange={(e) => setNewPrinterName(e.target.value)}
+                        placeholder={uiText("Voron 2.4 — 0.4 mm")}
+                        data-autofocus
+                        required
+                        maxLength={128}
+                        aria-describedby={`${helpId}-printer-name`}
                       />
                     </FormField>
-                    <FormField label={uiText("Nozzle diameter")}>
-                      <Input
-                        value={newPrinterNozzle}
-                        onChange={(e) => setNewPrinterNozzle(e.target.value)}
-                        inputMode="decimal"
-                        placeholder="0.4"
+                    <div className="space-y-4">
+                      <h3 className="text-field font-semibold">{uiText("Printer & nozzle")}</h3>
+                      <PrinterProfileFields
+                        model={newPrinterModel}
+                        nozzle={newPrinterNozzle}
+                        disabled={commands.createPrinter.isPending}
+                        onModelChange={setNewPrinterModel}
+                        onNozzleChange={setNewPrinterNozzle}
+                      />
+                    </div>
+                    <FormField
+                      label={uiText("Notes")}
+                      hintId={`${helpId}-printer-notes`}
+                      hint={uiText("Optional details to keep with this preset.")}
+                    >
+                      <textarea
+                        value={newPrinterNotes}
+                        onChange={(e) => setNewPrinterNotes(e.target.value)}
+                        placeholder={uiText("Optional")}
+                        className={inputClasses}
+                        aria-describedby={`${helpId}-printer-notes`}
                       />
                     </FormField>
-                  </div>
-                  <FormField
-                    label={uiText("Notes")}
-                    hintId={`${helpId}-printer-notes`}
-                    hint={uiText("Optional details to keep with this preset.")}
-                  >
-                    <textarea
-                      value={newPrinterNotes}
-                      onChange={(e) => setNewPrinterNotes(e.target.value)}
-                      placeholder={uiText("Optional")}
-                      className={inputClasses}
-                      aria-describedby={`${helpId}-printer-notes`}
+                    <PrinterExpenseFields
+                      currency={currency}
+                      draft={newPrinterExpenses}
+                      model={newPrinterModel}
+                      disabled={commands.createPrinter.isPending}
+                      onChange={setNewPrinterExpenses}
                     />
-                  </FormField>
+                  </FieldErrors>
                 </form>
               </Modal>
 
@@ -1446,21 +1739,74 @@ export function FilamentProfilesCard() {
                 </div>
               ) : printerQuery.isError && !printerQuery.data ? null : printers.length === 0 ? (
                 <EmptyState
-                  icon={Printer}
+                  icon={Printer3D}
                   title={uiText("No printer presets")}
                   description={uiText("Create one to reuse machine and nozzle settings.")}
                   className="py-12"
                 />
               ) : (
-                <div className="grid min-w-0 md:grid-cols-[minmax(220px,27%)_minmax(0,1fr)]">
-                  <div className="border-b border-border md:border-b-0 md:border-r">
+                <div className="grid min-w-0 items-start gap-3 md:grid-cols-[minmax(15rem,1fr)_minmax(0,2fr)]">
+                  <div className="space-y-1 rounded-lg border border-border bg-card p-2">
                     {printers.map((profile) => {
                       const review = printerReviews[profile.id];
                       const edit = printerEdits[profile.id] ?? printerEdit(profile);
+                      const rates = profile.expenses
+                        ? machineCostBreakdown(profile.expenses)
+                        : null;
                       return (
                         <ProfileRow
                           key={`printer/${profile.id}`}
                           name={profile.name}
+                          icon={Printer3D}
+                          facts={[
+                            [uiText("Printer model"), profile.printer_model],
+                            [
+                              uiText("Nozzle"),
+                              profile.nozzle_diameter_mm === null
+                                ? null
+                                : `${formatNozzle(profile.nozzle_diameter_mm)} mm`,
+                            ],
+                            [
+                              uiText("Print failure rate"),
+                              profile.expenses && profile.expenses.failure_rate_percent > 0
+                                ? formatNumber(profile.expenses.failure_rate_percent / 100, {
+                                    style: "percent",
+                                    maximumFractionDigits: 2,
+                                  })
+                                : null,
+                            ],
+                          ]}
+                          notes={profile.notes}
+                          rate={{
+                            label: uiText("Machine cost per print hour"),
+                            value: formatProfileRate(
+                              rates
+                                ? Object.values(rates).reduce((total, rate) => total + rate, 0)
+                                : null,
+                              currency,
+                            ),
+                            breakdown: rates
+                              ? [
+                                  [
+                                    uiText("Depreciation"),
+                                    formatProfileRate(rates.depreciation, currency),
+                                  ],
+                                  [
+                                    uiText("Maintenance"),
+                                    formatProfileRate(rates.maintenance, currency),
+                                  ],
+                                  [
+                                    uiText("Electricity"),
+                                    formatProfileRate(rates.electricity, currency),
+                                  ],
+                                  [
+                                    uiText("Other costs"),
+                                    formatProfileRate(rates.additional, currency),
+                                  ],
+                                ]
+                              : undefined,
+                            canConfigure: auth.isAuthenticated,
+                          }}
                           summary={[
                             profile.printer_model,
                             profile.nozzle_diameter_mm == null
@@ -1493,9 +1839,9 @@ export function FilamentProfilesCard() {
                           editTitle={uiText("Edit printer preset")}
                           selected={profile.id === selectedPrinter?.id}
                           detailsHost={detailsHost}
-                          editor={
+                          editor={(focusCosts) => (
                             <>
-                              <FormField className="min-w-0 sm:col-span-2" label={uiText("Name")}>
+                              <FormField className="col-span-full" label={uiText("Name")}>
                                 <Input
                                   value={edit.name}
                                   onChange={(e) =>
@@ -1510,39 +1856,18 @@ export function FilamentProfilesCard() {
                                   })}
                                 />
                               </FormField>
-                              <FormField className="lg:col-span-2" label={uiText("Printer model")}>
-                                <Input
-                                  value={edit.model}
-                                  onChange={(e) =>
-                                    updatePrinterEdit(profile.id, { model: e.target.value })
-                                  }
-                                  disabled={
-                                    !auth.isAuthenticated ||
-                                    rowStatus[`p${profile.id}`] === "saving"
-                                  }
-                                  aria-label={uiText("Printer model {value1}", {
-                                    value1: String(profile.id),
-                                  })}
-                                  placeholder={uiText("Machine model")}
-                                />
-                              </FormField>
-                              <FormField className="lg:col-span-2" label={uiText("Nozzle")}>
-                                <Input
-                                  value={edit.nozzle}
-                                  onChange={(e) =>
-                                    updatePrinterEdit(profile.id, { nozzle: e.target.value })
-                                  }
-                                  disabled={
-                                    !auth.isAuthenticated ||
-                                    rowStatus[`p${profile.id}`] === "saving"
-                                  }
-                                  inputMode="decimal"
-                                  aria-label={uiText("Printer nozzle diameter {value1}", {
-                                    value1: String(profile.id),
-                                  })}
-                                  placeholder="0.4"
-                                />
-                              </FormField>
+                              <PrinterProfileFields
+                                id={profile.id}
+                                model={edit.model}
+                                nozzle={edit.nozzle}
+                                disabled={
+                                  !auth.isAuthenticated || rowStatus[`p${profile.id}`] === "saving"
+                                }
+                                onModelChange={(model) => updatePrinterEdit(profile.id, { model })}
+                                onNozzleChange={(nozzle) =>
+                                  updatePrinterEdit(profile.id, { nozzle })
+                                }
+                              />
                               <FormField className="col-span-full min-w-0" label={uiText("Notes")}>
                                 <textarea
                                   value={edit.notes}
@@ -1560,11 +1885,21 @@ export function FilamentProfilesCard() {
                                   className={inputClasses}
                                 />
                               </FormField>
+                              <PrinterExpenseFields
+                                currency={currency}
+                                focus={focusCosts}
+                                draft={edit.expenses}
+                                model={edit.model}
+                                disabled={
+                                  !auth.isAuthenticated || rowStatus[`p${profile.id}`] === "saving"
+                                }
+                                onChange={(expenses) => updatePrinterEdit(profile.id, { expenses })}
+                              />
                               <div className="col-span-full flex items-center gap-2">
                                 <RowStatus state={rowStatus[`p${profile.id}`]} />
                                 <Button
                                   type="button"
-                                  variant="ghost"
+                                  variant="danger"
                                   size="xs"
                                   onClick={() =>
                                     setDeleteTarget({
@@ -1583,12 +1918,11 @@ export function FilamentProfilesCard() {
                                   title={uiText("Delete")}
                                   className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" aria-hidden />
                                   {uiText("Delete")}
                                 </Button>
                               </div>
                             </>
-                          }
+                          )}
                           feedback={
                             review && (
                               <PresetReviewPanel
@@ -1612,38 +1946,27 @@ export function FilamentProfilesCard() {
                             )
                           }
                         >
-                          <ProfileSettingsDetails
-                            kind="printer"
-                            profile={profile}
-                            initiallyExpanded
-                          />
+                          {assigned && (
+                            <ProfilePrinterLinks
+                              title={uiText("Assigned printers")}
+                              printers={assigned}
+                              empty={uiText("No printers use this cost profile.")}
+                            />
+                          )}
+                          <ProfileSettingsDetails kind="printer" profile={profile} />
                         </ProfileRow>
                       );
                     })}
                   </div>
-                  <aside className="relative min-w-0">
-                    {selectedPrinter && (
-                      <ProfileSummary
-                        name={selectedPrinter.name}
-                        facts={[
-                          [uiText("Printer model"), selectedPrinter.printer_model],
-                          [
-                            uiText("Nozzle"),
-                            selectedPrinter.nozzle_diameter_mm === null
-                              ? null
-                              : `${formatNozzle(selectedPrinter.nozzle_diameter_mm)} mm`,
-                          ],
-                          [uiText("Notes"), selectedPrinter.notes],
-                        ]}
-                      />
-                    )}
-                    <div ref={setDetailsHost} />
-                  </aside>
+                  <aside
+                    className="min-w-0 rounded-lg border border-border bg-card"
+                    ref={setDetailsHost}
+                  />
                 </div>
               )}
             </section>
           )}
-        </Card>
+        </div>
       </div>
     </Localized>
   );

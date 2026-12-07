@@ -1,9 +1,16 @@
 /** Direct grants have one resource owner; choices and unsaved roles remain local. */
-import { queryOptions, useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
+import {
+  queryOptions,
+  useMutation,
+  useQueries,
+  useQueryClient,
+  type QueryFilters,
+} from "@tanstack/react-query";
 import {
   listCollectionPermissions,
   updateCollectionPermission,
   deleteCollectionPermission,
+  grantAllCollectionPermissions,
 } from "@/lib/api/taxonomy";
 import {
   listPrinterPermissions,
@@ -20,9 +27,12 @@ import type {
   PrinterRead,
 } from "@/types";
 
+const collectionAccessPrefix = (actorId: number | null) =>
+  ["collection-permissions", actorId] as const;
+
 export const accessKeys = {
   collection: (actorId: number | null, id: number | null) =>
-    ["collection-permissions", actorId, id] as const,
+    [...collectionAccessPrefix(actorId), id] as const,
   printer: (actorId: number | null, id: number) => ["printer-permissions", actorId, id] as const,
 };
 export function collectionAccessOptions(actorId: number | null, id: number | null) {
@@ -71,35 +81,48 @@ interface AccessGesture {
   session: number;
   targetUserId: number;
 }
-export type CollectionAccessCommand = AccessGesture & { collectionId: number } & (
-    | { kind: "grant"; role: CollectionRole }
-    | { kind: "revoke" }
+export type CollectionAccessCommand = AccessGesture &
+  (
+    | { kind: "grant"; collectionId: number; role: CollectionRole; includeDescendants?: boolean }
+    | { kind: "grant-all"; role: CollectionRole }
+    | { kind: "revoke"; collectionId: number }
   );
+function collectionAccessFilter(command: CollectionAccessCommand): QueryFilters {
+  return command.kind === "grant-all"
+    ? { queryKey: collectionAccessPrefix(command.actorId) }
+    : { queryKey: accessKeys.collection(command.actorId, command.collectionId), exact: true };
+}
 export function useCollectionAccessCommand() {
   const client = useQueryClient();
   return useMutation({
     retry: false,
     onMutate: async (command: CollectionAccessCommand) => {
       requireSessionVersion(command.session);
-      await client.cancelQueries({
-        queryKey: accessKeys.collection(command.actorId, command.collectionId),
-        exact: true,
-      });
+      await client.cancelQueries(collectionAccessFilter(command));
       requireSessionVersion(command.session);
     },
     mutationFn: async (
       command: CollectionAccessCommand,
     ): Promise<CollectionPermissionRead | null> => {
       requireSessionVersion(command.session);
+      if (command.kind === "grant-all") {
+        await grantAllCollectionPermissions(command.targetUserId, command.role);
+        return null;
+      }
       if (command.kind === "grant")
         return updateCollectionPermission(command.collectionId, command.targetUserId, {
           role: command.role,
+          include_descendants: command.includeDescendants,
         });
       await deleteCollectionPermission(command.collectionId, command.targetUserId);
       return null;
     },
     onSuccess: async (row, command) => {
       requireSessionVersion(command.session);
+      if (command.kind === "grant-all") {
+        await client.invalidateQueries(collectionAccessFilter(command));
+        return;
+      }
       const key = accessKeys.collection(command.actorId, command.collectionId);
       await client.cancelQueries({ queryKey: key, exact: true });
       requireSessionVersion(command.session);
@@ -114,10 +137,7 @@ export function useCollectionAccessCommand() {
     },
     onError: (_error, command) => {
       if (command.session === getSessionVersion())
-        void client.invalidateQueries({
-          queryKey: accessKeys.collection(command.actorId, command.collectionId),
-          exact: true,
-        });
+        void client.invalidateQueries(collectionAccessFilter(command));
     },
   });
 }

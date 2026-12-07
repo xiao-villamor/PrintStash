@@ -24,7 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StatisticsPage from "@/pages/statistics";
 import { queryKeys } from "@/lib/query-client";
 import { json, renderApp, memberSession, type RenderAppOptions } from "@/test-support/render";
-import { aVaultConfig } from "@/test-support/factories";
+import { aPrinter, aVaultConfig } from "@/test-support/factories";
 import type { PrintStatisticsRead } from "@/types";
 
 const WIDGET_PREFERENCE_KEY = "printstash:statistics-widgets";
@@ -35,6 +35,16 @@ function statistics(over: Partial<PrintStatisticsRead> = {}): PrintStatisticsRea
     start_at: "2026-01-01T00:00:00Z",
     end_at: "2026-01-31T00:00:00Z",
     total_prints: 12,
+    outcomes: { failed: 0, cancelled: 0 },
+    printer_failures: [],
+    data_coverage: {
+      recorded_time: 0,
+      slicer_time: 0,
+      recorded_filament: 0,
+      slicer_filament: 0,
+      known_cost: 0,
+    },
+    printer_filaments: [],
     total_cost: 34.5,
     total_filament_g: 900,
     avg_filament_g: 75,
@@ -155,6 +165,16 @@ describe("StatisticsPage", () => {
 
       expect(await screen.findByText("Most printed models")).toBeInTheDocument();
     });
+  });
+
+  it("shows sub-hour printer workload without rounding it to zero", async () => {
+    renderStatistics({
+      stats: statistics({
+        top_printers: [{ printer_id: 4, name: "Voron", print_count: 1, print_time_s: 900 }],
+      }),
+    });
+
+    expect(await screen.findByText("15m 0s")).toBeVisible();
   });
 
   describe("the reporting period", () => {
@@ -299,14 +319,118 @@ describe("StatisticsPage", () => {
   });
 
   describe("choosing which widgets to show", () => {
-    it("offers the customisation menu", async () => {
+    it("opts into print outcomes with cancellations excluded from success rate", async () => {
+      const user = userEvent.setup();
+      renderStatistics({ stats: statistics({ outcomes: { failed: 4, cancelled: 8 } }) });
+      await screen.findByText("Total cost");
+      expect(screen.queryByText("Success rate")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Customize" }));
+      await user.click(screen.getByRole("checkbox", { name: "Print outcomes" }));
+      await user.keyboard("{Escape}");
+
+      expect(await screen.findByText("75%")).toBeInTheDocument();
+      expect(screen.getByText("24")).toBeInTheDocument();
+      expect(JSON.parse(window.localStorage.getItem(WIDGET_PREFERENCE_KEY) ?? "[]")).toContain(
+        "outcomes",
+      );
+    });
+
+    it("lists the same material separately for each printer", async () => {
+      window.localStorage.setItem(WIDGET_PREFERENCE_KEY, JSON.stringify(["printer-filaments"]));
+      renderStatistics({
+        stats: statistics({
+          printer_filaments: [
+            {
+              printer_id: 4,
+              printer_name: "North",
+              material_type: "PLA",
+              material_brand: null,
+              print_count: 3,
+              total_g: 110,
+            },
+            {
+              printer_id: null,
+              printer_name: "Workshop",
+              material_type: "PLA",
+              material_brand: null,
+              print_count: 1,
+              total_g: 42,
+            },
+          ],
+        }),
+      });
+
+      expect(await screen.findByText("Filament by printer")).toBeInTheDocument();
+      expect(screen.getAllByText("PLA")).toHaveLength(2);
+      expect(screen.getByText("North").closest("li")).toHaveTextContent("110 g");
+      expect(screen.getByText("Workshop").closest("li")).toHaveTextContent("42 g");
+    });
+
+    it("shows failures in a period without a completed print", async () => {
+      window.localStorage.setItem(WIDGET_PREFERENCE_KEY, JSON.stringify(["failures"]));
+      renderStatistics({
+        stats: statistics({
+          total_prints: 0,
+          outcomes: { failed: 2, cancelled: 0 },
+          printer_failures: [{ printer_id: 4, name: "North", failed: 2, completed: 0 }],
+        }),
+      });
+
+      expect(await screen.findByText("No completed prints in this period.")).toBeInTheDocument();
+      expect(screen.getByText("North").closest("li")).toHaveTextContent("2");
+    });
+
+    it("shows the source breakdown for completed jobs", async () => {
+      window.localStorage.setItem(WIDGET_PREFERENCE_KEY, JSON.stringify(["coverage"]));
+      renderStatistics({
+        stats: statistics({
+          data_coverage: {
+            recorded_time: 9,
+            slicer_time: 2,
+            recorded_filament: 5,
+            slicer_filament: 3,
+            known_cost: 6,
+          },
+        }),
+      });
+
+      expect((await screen.findByText("Recorded print time")).parentElement).toHaveTextContent(
+        "9 of 12",
+      );
+      expect(screen.getByText("Slicer time estimate").parentElement).toHaveTextContent("2 of 12");
+      expect(screen.getByText("Known filament cost").parentElement).toHaveTextContent("6 of 12");
+    });
+
+    it("names the customization dialog", async () => {
       const user = userEvent.setup();
       renderStatistics();
-      await screen.findByText("Statistics");
+      await user.click(await screen.findByRole("button", { name: "Customize" }));
 
-      await user.click(screen.getByRole("button", { name: /Customize/ }));
+      expect(
+        await screen.findByRole("dialog", { name: "Visible statistics panels" }),
+      ).toBeVisible();
+    });
 
-      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    it("focuses the first statistics checkbox when Customize opens", async () => {
+      const user = userEvent.setup();
+      renderStatistics();
+      (await screen.findByRole("button", { name: "Customize" })).focus();
+      await user.keyboard("{Enter}");
+
+      expect(await screen.findByRole("checkbox", { name: "Most printed models" })).toHaveFocus();
+    });
+
+    it("returns focus to Customize when dismissed with Escape", async () => {
+      const user = userEvent.setup();
+      renderStatistics();
+      const trigger = await screen.findByRole("button", { name: "Customize" });
+      trigger.focus();
+      await user.keyboard("{Enter}");
+      await screen.findByRole("dialog", { name: "Visible statistics panels" });
+      await user.keyboard("{Escape}");
+
+      expect(trigger).toHaveFocus();
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
     });
 
     it("remembers a widget the user hid", async () => {
@@ -362,12 +486,12 @@ describe("StatisticsPage", () => {
     it.each([
       [
         "en",
-        "Statistics use completed print jobs. Review the selected period or manage your printers.",
+        "Material and time totals use completed jobs. Review the selected period or manage your printers.",
         "Manage printers",
       ],
       [
         "es",
-        "Las estadísticas usan trabajos de impresión completados. Revisa el periodo seleccionado o gestiona tus impresoras.",
+        "Los totales de material y tiempo usan los trabajos completados. Revisa el periodo seleccionado o gestiona tus impresoras.",
         "Gestionar impresoras",
       ],
     ] as const)(
@@ -432,5 +556,101 @@ describe("Statistics authoritative currency", () => {
     expect(
       app.requestsWithMethod("GET").filter((request) => request.url.includes("/api/v1/config")),
     ).toHaveLength(0);
+  });
+});
+
+describe("Printer history in Statistics", () => {
+  const endAt = "2026-01-31T00:00:00Z";
+  const revision = {
+    file_id: 17,
+    model_name: "Bracket",
+    filename: "bracket.gcode",
+    version: 1,
+    label: null,
+  };
+  const totals = { completed: 2, failed: 1, cancelled: 1, known_cost: 1, total_cost: 2 };
+  const url = "/api/v1/models/stats/prints/printers/4";
+
+  function renderHistory() {
+    return renderStatistics({
+      routes: {
+        "GET /api/v1/printers": json([aPrinter({ id: 4, name: "Test bench" })]),
+        [`GET ${url}`]: json({
+          totals,
+          end_at: endAt,
+          revisions: [{ ...totals, revision }],
+          has_more: false,
+        }),
+        [`GET ${url}/jobs`]: (request) => {
+          const secondPage =
+            new URL(request, window.location.origin).searchParams.get("offset") === "20";
+          return json({
+            items: [
+              {
+                id: secondPage ? 7 : 8,
+                filename: "bracket.gcode",
+                state: "completed",
+                revision,
+                occurred_at: endAt,
+                cost: secondPage ? 2 : null,
+              },
+            ],
+            has_more: !secondPage,
+          });
+        },
+      },
+    });
+  }
+
+  async function selectPrinter(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("tab", { name: "Printer history" }));
+    await user.click(await screen.findByRole("button", { name: "Printer" }));
+    await user.click(screen.getByRole("option", { name: "Test bench" }));
+  }
+
+  it("shows a decided-job denominator beside frozen cost coverage", async () => {
+    renderHistory();
+    await selectPrinter(userEvent.setup());
+    const row = await screen.findByRole("row", { name: /Bracket/ });
+    expect(row).toHaveTextContent("66.7% (2 of 3)");
+    expect(row).toHaveTextContent("1 of 2 completed with known cost");
+    expect(row).toHaveTextContent("$2.00");
+  });
+
+  it("carries the selected reporting scope into paginated jobs", async () => {
+    const user = userEvent.setup();
+    const app = renderHistory();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Period" }), "7d");
+    await selectPrinter(user);
+    await user.click(await screen.findByRole("button", { name: "View jobs" }));
+
+    const first = await screen.findByRole("table", { name: "Print jobs" });
+    expect(within(first).getByText("Unknown")).toBeVisible();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Status" }), "completed");
+    await user.click(await screen.findByRole("button", { name: "Next page" }));
+
+    const second = await screen.findByRole("table", { name: "Print jobs" });
+    expect(within(second).getByText("$2.00")).toBeVisible();
+    const last = app
+      .requests()
+      .filter(({ url: target }) => target.includes(`${url}/jobs`))
+      .at(-1);
+    expect(last?.url).toContain(`${url}/jobs?`);
+    expect(
+      Object.fromEntries(new URL(last?.url ?? "", window.location.origin).searchParams),
+    ).toEqual({
+      period: "7d",
+      limit: "20",
+      offset: "20",
+      end_at: endAt,
+      revision: "17",
+      state: "completed",
+    });
+  });
+
+  it("keeps the printer history entry point hidden from members", async () => {
+    renderStatistics({ auth: memberSession() });
+    await screen.findByRole("tab", { name: "Overview" });
+    expect(screen.queryByRole("tab", { name: "Printer history" })).not.toBeInTheDocument();
   });
 });

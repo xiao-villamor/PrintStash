@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session, select
 
 from app.api.edit_preconditions import edit_precondition
-from app.core.security import require_superuser
+from app.core.security import allow_mcp_administration, require_superuser
 from app.db.models import (
     BackupDestinationResult,
     ExternalLibrary,
@@ -34,6 +34,7 @@ from app.modules.storage.storage_backend.contracts import StorageConfigurationEr
 from app.modules.storage.storage_connections import (
     StorageConnectionConfigError,
     connection_target_signature,
+    connection_transport,
     serialize_connection_config,
 )
 from app.modules.storage.storage_operations import (
@@ -131,6 +132,7 @@ def _read(row: StorageConnection) -> StorageConnectionRead:
 
 
 @router.get("", response_model=list[StorageConnectionRead])
+@allow_mcp_administration
 def list_connections(
     session: Session = Depends(get_session),
 ) -> list[StorageConnectionRead]:
@@ -141,6 +143,7 @@ def list_connections(
 
 
 @router.post("", response_model=StorageConnectionRead, status_code=201)
+@allow_mcp_administration
 def create_connection(
     body: StorageConnectionCreate, session: Session = Depends(get_session)
 ) -> StorageConnectionRead:
@@ -168,6 +171,7 @@ def create_connection(
 
 
 @router.post("/{connection_id}/probe")
+@allow_mcp_administration
 def probe_connection(
     connection_id: int, session: Session = Depends(get_session)
 ) -> dict[str, object]:
@@ -204,6 +208,7 @@ def probe_connection(
 
 
 @router.patch("/{connection_id}", response_model=StorageConnectionRead)
+@allow_mcp_administration
 def update_connection(
     connection_id: int,
     body: StorageConnectionUpdate,
@@ -263,9 +268,12 @@ def update_connection(
             # An invalid historical profile cannot prove that an edit retains its
             # target. It can still be repaired when no dependent data exists.
             changed = True
-        if row.kind == LibrarySourceKind.GDRIVE and secrets != old_secrets:
-            # Refresh credentials can select another account. Until Drive account
-            # identity is proven, an existing dependency prevents that ambiguity.
+        if connection_transport(row.kind).secrets_select_account and (
+            secrets != old_secrets
+        ):
+            # Refresh credentials can select another account. Until the
+            # account identity is proven, an existing dependency prevents that
+            # ambiguity.
             changed = True
         if changed and _has_target_dependencies(row, session):
             raise HTTPException(

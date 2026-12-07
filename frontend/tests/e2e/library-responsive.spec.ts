@@ -1,5 +1,5 @@
 /** Library controls fit the available pane without sacrificing titles or access to actions. */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 import { aCollectionNode, aModelListItem } from "../../src/test-support/factories";
 import { useMockApi } from "./_setup";
@@ -39,17 +39,6 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-async function openDisplayMenu(page: Page): Promise<void> {
-  await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
-  const more = page.getByRole("main").getByRole("button", { name: "More", exact: true });
-  if (await more.isVisible()) await more.click();
-  else await page.getByRole("heading", { name: "Models", exact: true }).click({ button: "right" });
-  await page
-    .getByRole("button", { name: "Display", exact: true })
-    .or(page.getByRole("menuitem", { name: "Display", exact: true }))
-    .click();
-}
-
 test.describe("Library responsive layout", () => {
   for (const width of [320, 824, 1440]) {
     test(
@@ -80,7 +69,9 @@ test.describe("Library responsive layout", () => {
           );
         }, label);
         await page.goto("/");
-        await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+        await expect(
+          page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+        ).toBeVisible();
         if (width < 768) {
           await expect(page.getByRole("button", { name: "Recent", exact: true })).toBeHidden();
           return;
@@ -127,9 +118,11 @@ test.describe("Library responsive layout", () => {
     for (const density of ["Comfortable", "Compact"]) {
       test(`uses the available width for a ${density} grid at ${width}px`, async ({ page }) => {
         await page.setViewportSize({ width, height: 900 });
+        await page.addInitScript(
+          (value) => localStorage.setItem("ps-vault-density", value),
+          density.toLowerCase(),
+        );
         await page.goto("/");
-        await openDisplayMenu(page);
-        await page.getByRole("menuitem", { name: density, exact: true }).click();
         await expect(page.getByRole("article")).toHaveCount(8);
 
         const bounds = await page
@@ -156,7 +149,7 @@ test.describe("Library responsive layout", () => {
     await page.goto("/?c=maraio");
     const tags = page.getByRole("button", { name: "Add tag", exact: true });
     const description = page.getByRole("button", {
-      name: "Add a description for this collection",
+      name: "Add a description",
       exact: true,
     });
     await expect(description).toBeVisible();
@@ -165,16 +158,18 @@ test.describe("Library responsive layout", () => {
     const descriptionBox = await description.boundingBox();
     expect(tagsBox).not.toBeNull();
     expect(descriptionBox).not.toBeNull();
-    expect(tagsBox!.y).toBeGreaterThanOrEqual(descriptionBox!.y + descriptionBox!.height);
-    expect(tagsBox!.height).toBe(26);
+    const band = await page.locator(".library-collection-meta").boundingBox();
+    expect(band).not.toBeNull();
+    for (const box of [tagsBox!, descriptionBox!]) {
+      expect(box.y).toBeGreaterThanOrEqual(band!.y);
+      expect(box.y + box.height).toBeLessThanOrEqual(band!.y + band!.height);
+    }
   });
 
   test("keeps description editor actions reachable on a phone", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 900 });
     await page.goto("/?c=maraio");
-    await page
-      .getByRole("button", { name: "Add a description for this collection", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Add a description", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Description", exact: true })).toBeVisible();
 
     const hint = await page
@@ -184,7 +179,7 @@ test.describe("Library responsive layout", () => {
     expect(hint!.x + hint!.width).toBeLessThanOrEqual(320);
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "Add a description for this collection", exact: true }),
+      page.getByRole("button", { name: "Add a description", exact: true }),
     ).toBeVisible();
   });
 
@@ -228,21 +223,19 @@ test.describe("Library responsive layout", () => {
     const menu = page.getByRole("menu");
     await expect(menu.getByRole("menuitem", { name: "Library tools" })).toHaveCount(0);
     await expect(menu.getByRole("menuitem", { name: "New multipart set" })).toBeVisible();
-    await expect(menu.getByRole("menuitem", { name: "Display", exact: true })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Documents", exact: true })).toBeVisible();
   });
 
   for (const width of [320, 390, 824, 1440]) {
     test(`fits library actions within the toolbar at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/");
-      const actions = page.getByRole("main").getByRole("group", { name: "Library tools" });
-      const toolbar = actions.locator("..");
+      const toolbar = page.getByRole("main").locator(".library-model-toolbar");
       await expect(toolbar.getByRole("button", { name: "Filters", exact: true })).toBeVisible();
       await expect(toolbar.getByRole("button", { name: "More", exact: true })).toBeVisible();
       await expect(
         page.getByRole("main").getByRole("button", { name: "New collection", exact: true }),
       ).toBeVisible();
-      await expect(actions.getByRole("button", { name: "Select", exact: true })).toBeVisible();
       await expect(
         page.getByRole("checkbox", { name: "Select Responsive bracket 1", exact: true }),
       ).toBeVisible();
@@ -259,15 +252,16 @@ test.describe("Library responsive layout", () => {
   test("aligns library actions with Filters", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto("/");
-    const actions = page.getByRole("main").getByRole("group", { name: "Library tools" });
-    const filters = actions.locator("..").getByRole("button", { name: "Filters", exact: true });
+    const toolbar = page.getByRole("main").locator(".library-model-toolbar");
+    const filters = toolbar.getByRole("button", { name: "Filters", exact: true });
     const boxes = await Promise.all([
       filters.boundingBox(),
-      actions.locator("..").getByRole("button", { name: "More", exact: true }).boundingBox(),
-      actions.getByRole("button", { name: "Select", exact: true }).boundingBox(),
+      toolbar.getByRole("button", { name: "More", exact: true }).boundingBox(),
+      toolbar.getByRole("combobox", { name: "Sort models", exact: true }).boundingBox(),
     ]);
     expect(boxes.every((box) => box !== null)).toBe(true);
-    expect(new Set(boxes.map((box) => Math.round(box!.y))).size).toBe(1);
+    const centers = boxes.map((box) => box!.y + box!.height / 2);
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
     expect(boxes[1]!.x).toBeGreaterThan(boxes[0]!.x);
     await page.screenshot({
       path: testInfo.outputPath("library-actions-toolbar.png"),
@@ -282,7 +276,7 @@ test.describe("Library responsive layout", () => {
     await main.getByRole("button", { name: "Filters", exact: true }).focus();
 
     await page.keyboard.press("Tab");
-    await expect(main.getByRole("button", { name: "Sort models", exact: true })).toBeFocused();
+    await expect(main.getByRole("combobox", { name: "Sort models", exact: true })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(main.getByRole("button", { name: "More", exact: true })).toBeFocused();
     await page.keyboard.press("Enter");
@@ -290,7 +284,9 @@ test.describe("Library responsive layout", () => {
     await page.keyboard.press("Escape");
     await expect(main.getByRole("button", { name: "More", exact: true })).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(main.getByRole("button", { name: "Select", exact: true })).toBeFocused();
+    await expect(
+      main.getByRole("checkbox", { name: "Select Responsive bracket 1", exact: true }),
+    ).toBeFocused();
   });
 
   test("selects directly from a card using the keyboard on a phone", async ({ page }, testInfo) => {
@@ -422,7 +418,7 @@ test.describe("Collection header", () => {
     await page.goto("/?c=maraio");
     const header = page.locator(".library-collection-header");
     await expect(header.getByText("Base in PETG for UV resistance.")).toBeVisible();
-    expect((await header.locator(".collection-header-tag").first().boundingBox())!.height).toBe(28);
+    expect((await header.locator(".collection-header-tag").first().boundingBox())!.height).toBe(24);
     await header.getByRole("button", { name: "Add tag", exact: true }).click();
     await header.getByRole("textbox", { name: "New tag" }).fill("outdoor");
     await header.getByRole("textbox", { name: "New tag" }).press("Enter");
@@ -449,7 +445,7 @@ test.describe("Collection header", () => {
         toolbar.getByRole("heading", { name: "Models" }),
         status,
         filters,
-        toolbar.getByRole("button", { name: "Sort models" }),
+        toolbar.getByRole("combobox", { name: "Sort models" }),
       ].map((locator) => locator.boundingBox()),
     );
     const centers = boxes.map((box) => box!.y + box!.height / 2);
@@ -458,7 +454,7 @@ test.describe("Collection header", () => {
     await expect(page).toHaveURL(/revision_status=known_good/);
     await filters.focus();
     await page.keyboard.press("Shift+F10");
-    await expect(page.getByRole("menuitem", { name: "Display", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Documents", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(filters).toBeFocused();
   });
@@ -498,7 +494,7 @@ test.describe("Collection header", () => {
     const inputBounds = await name.boundingBox();
     expect(inputBounds!.height).toBe(40);
     expect(Math.abs(inputBounds!.y - headingBounds!.y)).toBeLessThan(6);
-    await expect(name).toHaveCSS("font-size", "24px");
+    await expect(name).toHaveCSS("font-size", "20px");
     await name.fill("Discard this");
     await name.press("Escape");
     await expect(page.getByRole("button", { name: "Rename Planter with legs" })).toBeFocused();
@@ -539,6 +535,7 @@ test.describe("Collection header", () => {
     await expect(editor).toHaveCSS("font-size", "13px");
     await editor.fill("Use a brim on the large pieces.");
     await editor.press("Control+Enter");
+    await expect(editor).toBeHidden();
     await expect(page.getByText("Use a brim on the large pieces.", { exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByText("Use a brim on the large pieces.", { exact: true })).toBeVisible();

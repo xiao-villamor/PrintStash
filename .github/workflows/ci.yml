@@ -40,7 +40,7 @@ jobs:
           - suite: integration-api-routes
             paths: tests/integration/api/test_*.py tests/integration/api/v1/test_*.py
           - suite: integration-api-domains
-            paths: tests/integration/api/v1/config tests/integration/api/v1/files tests/integration/api/v1/inbox tests/integration/api/v1/ingest tests/integration/api/v1/models tests/integration/api/v1/printers tests/integration/api/v1/provider_connections tests/integration/api/v1/storage tests/integration/api/v1/taxonomy
+            paths: tests/integration/api/v1/auth tests/integration/api/v1/config tests/integration/api/v1/files tests/integration/api/v1/inbox tests/integration/api/v1/ingest tests/integration/api/v1/models tests/integration/api/v1/printers tests/integration/api/v1/provider_connections tests/integration/api/v1/storage tests/integration/api/v1/taxonomy
           # Migration upgrades are costly enough that one shard can hit the
           # 15-minute job limit on a slower runner. Keep the file sets disjoint.
           - suite: integration-migrations-a
@@ -50,7 +50,7 @@ jobs:
           - suite: integration-migrations-c
             paths: tests/integration/db/migrations/test_[n-z]*.py
           - suite: integration-platform
-            paths: tests/integration/bootstrap tests/integration/core tests/integration/db/test_*.py tests/integration/db/models tests/integration/db/derived_objects tests/integration/main tests/integration/postgres tests/integration/runtime tests/integration/scripts
+            paths: tests/integration/bootstrap tests/integration/core tests/integration/db/test_*.py tests/integration/db/models tests/integration/db/derived_objects tests/integration/main tests/integration/postgres tests/integration/runtime tests/integration/scripts tests/integration/worker
           # Run the largest domain group on independent runners, keeping whole
           # domain directories together. Repository tests prove exact coverage.
           - suite: integration-ingestion
@@ -58,7 +58,7 @@ jobs:
           - suite: integration-library-media
             paths: tests/integration/modules/library tests/integration/modules/media
           - suite: integration-administration
-            paths: tests/integration/modules/administration tests/integration/modules/backups tests/integration/modules/identity tests/integration/modules/inference
+            paths: tests/integration/modules/administration tests/integration/modules/analytics tests/integration/modules/backups tests/integration/modules/identity tests/integration/modules/inference
           - suite: integration-domains-b
             paths: tests/integration/modules/notifications tests/integration/modules/printing tests/integration/modules/search tests/integration/modules/similarity tests/integration/modules/sources tests/integration/modules/storage tests/integration/modules/work
           - suite: repository
@@ -73,7 +73,7 @@ jobs:
           enable-cache: true
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
       - run: uv sync --extra dev --extra full --frozen
       - name: Verify optional dependency boundary
         if: matrix.suite == 'unit'
@@ -118,9 +118,9 @@ jobs:
           enable-cache: true
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
       - run: |
-          uv venv --python 3.14.8
+          uv venv --python 3.14.10
           uv pip install --python .venv/bin/python --resolution highest --editable ".[dev,mesh,printers-all,testkit]"
       - run: .venv/bin/pytest tests -q -m "not coverage_gate"
       - run: .venv/bin/ruff check src tests
@@ -129,6 +129,42 @@ jobs:
         run: >-
           .venv/bin/python -m printstash_core.printers.codegen
           --output ../../../frontend/src/generated/printer-contracts.ts --check
+
+  native-kernels:
+    name: Native kernels
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # The toolchain of the image's native-builder stage (backend/Dockerfile).
+      RUSTUP_TOOLCHAIN: "1.91"
+    defaults:
+      run:
+        working-directory: backend/rust
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v8.1.0
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14.10"
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets --features python,prototypes -- -D warnings
+      - run: cargo test --locked --features prototypes
+      - name: Smoke the prototype readers through PyO3
+        run: |
+          cargo build --locked --release --features python,prototypes --lib
+          cp target/release/libprintstash_native.so "$RUNNER_TEMP/prototypes.so"
+          python tests/smoke_python.py "$RUNNER_TEMP/prototypes.so"
+      - name: Build the image's module
+        run: cargo build --locked --release --features python --lib
+      - name: Install the backend environment
+        working-directory: backend
+        run: uv sync --extra dev --extra full --frozen
+      - name: Prove byte parity with the NumPy references
+        working-directory: backend
+        run: uv run python rust/tests/render_parity.py rust/target/release/libprintstash_native.so
 
   frontend:
     name: Frontend checks and packages
@@ -193,7 +229,7 @@ jobs:
           enable-cache: true
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
       - name: Install backend
         working-directory: backend
         run: uv sync --extra dev --frozen
@@ -236,8 +272,8 @@ jobs:
           if-no-files-found: ignore
 
   browser-extension:
-    name: Browser extension quick
-    runs-on: ubuntu-latest
+    name: Browser extension
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
       run:
@@ -259,12 +295,29 @@ jobs:
       - name: Build browser variants and run unit tests
         run: pnpm test
       - name: Verify Chrome Web Store package
-        run: pnpm zip:chrome && pnpm test:store
+        id: chrome-package
+        run: |
+          pnpm zip:chrome
+          pnpm test:store
+          version="$(node -p "require('./package.json').version")"
+          echo "path=.output/printstash-browser-extension-$version-chrome.zip" >> "$GITHUB_OUTPUT"
+      - name: Verify packaged capture against released servers
+        env:
+          STORE_ZIP: ${{ steps.chrome-package.outputs.path }}
+        run: pnpm test:store-capture "$STORE_ZIP"
+      - name: Upload verified Chrome Web Store ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          path: browser-extension/${{ steps.chrome-package.outputs.path }}
+          archive: false
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
 
   gate:
     name: PR gate
     runs-on: ubuntu-latest
-    needs: [backend, printer-core, frontend, frontend-tests, browser-smoke, browser-extension]
+    needs: [backend, printer-core, native-kernels, frontend, frontend-tests, browser-smoke, browser-extension]
     if: ${{ always() }}
     env:
       NEEDS_JSON: ${{ toJSON(needs) }}

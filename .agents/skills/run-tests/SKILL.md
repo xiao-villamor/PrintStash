@@ -13,8 +13,9 @@ uncovered contract or a test needs an edit, use
 
 Run the smallest useful local checks first. Report the exact commands and
 outcomes, including environment failures and inherited failures. Match hosted
-results to the final commit. Use Deep CI for the backend handoff gate and
-release verification as prescribed by the reference.
+results to the final commit. `PR gate` is the required handoff gate. Start
+Deep CI only when the user explicitly requests it, and for release
+verification as prescribed by the reference.
 
 ## Select a lane by the claim
 

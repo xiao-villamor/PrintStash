@@ -1,0 +1,125 @@
+"""Failure classifications survive manual logging, correction and projection."""
+
+import pytest
+from pydantic import SecretStr
+
+from app.core.config import _overlay
+from app.core.time import utcnow
+from app.db.models import JobKind, PrintJobState
+from app.modules.analytics.metric_catalog import MetricKind
+from app.modules.analytics.metric_reads import Measurement, MetricReport
+from app.modules.analytics.reads import catalog_metric
+from app.modules.identity.auth import create_access_token
+from app.modules.work import nudge
+from tests.factories.analytics import build_statistics_vault
+from tests.factories.library import build_file, build_model
+from tests.factories.printers import build_print_job
+
+
+@pytest.fixture
+def make_failure_vault(e2e_db, monkeypatch, tmp_path):
+    monkeypatch.setitem(_overlay, "data_root", tmp_path)
+    monkeypatch.setitem(
+        _overlay, "analytics_url", SecretStr("duckdb:///analytics/prints.duckdb")
+    )
+    return lambda: build_statistics_vault(e2e_db)
+
+
+class TestPrintFailureClassification:
+    @pytest.mark.asyncio
+    async def test_correction_reaches_the_catalog(
+        self, api, superuser_headers, e2e_db, work_engine, make_failure_vault
+    ):
+        vault = make_failure_vault()
+        private_model = build_model(e2e_db, collection=vault.restricted)
+        build_print_job(
+            e2e_db,
+            build_file(e2e_db, private_model),
+            printer=vault.printer,
+            state=PrintJobState.FAILED,
+        )
+        model_path = f"/api/v1/models/{vault.model.id}/print-jobs"
+        payload = {
+            "printer_id": vault.printer.id,
+            "file_id": vault.artifact.id,
+            "state": "failed",
+            "failure_category": "adhesion",
+        }
+        created = await api.post(model_path, json=payload, headers=superuser_headers)
+        assert created.status_code == 200, created.text
+        assert created.json()["failure_category"] == "adhesion"
+        job_id = created.json()["id"]
+
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+        corrected = await api.patch(
+            f"/api/v1/models/print-jobs/{job_id}/failure-category",
+            json={"failure_category": "clog"},
+            headers=superuser_headers,
+        )
+        assert corrected.status_code == 200, corrected.text
+        history = await api.get(model_path, headers=superuser_headers)
+        [updated] = [row for row in history.json() if row["id"] == job_id]
+        assert updated["failure_category"] == "clog"
+        printer_history = await api.get(
+            f"/api/v1/models/stats/prints/printers/{vault.printer.id}/jobs",
+            params={"period": "all", "end_at": utcnow().isoformat()},
+            headers=superuser_headers,
+        )
+        assert printer_history.status_code == 200, printer_history.text
+        assert {row["failure_category"] for row in printer_history.json()["items"]} >= {
+            "unknown",
+            "clog",
+        }
+
+        work_engine.drain()
+        report = catalog_metric(e2e_db, vault.viewer, MetricKind.FAILURES_BY_CATEGORY)
+        assert isinstance(report, MetricReport)
+        assert {
+            row.keys["failure_category"]: row.values["failed"] for row in report.rows
+        } == {
+            "clog": Measurement(1, 1),
+            "unknown": Measurement(1, 1),
+        }
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("role, status", [("anonymous", 401), ("viewer", 403)])
+    async def test_rejects_unauthorized_corrections(
+        self, api, make_failure_vault, role, status
+    ):
+        vault = make_failure_vault()
+        headers = {}
+        if role == "viewer":
+            token = create_access_token(
+                vault.viewer.id, vault.viewer.username, scope="write"
+            )
+            headers["Authorization"] = f"Bearer {token}"
+        result = await api.patch(
+            f"/api/v1/models/print-jobs/{vault.failed.id}/failure-category",
+            headers=headers,
+            json={"failure_category": "clog"},
+        )
+        assert result.status_code == status, result.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "target, category, status",
+        [
+            ("manual", "clog", 409),
+            ("failed", "unlisted", 422),
+            ("missing", "adhesion", 404),
+        ],
+    )
+    async def test_rejects_invalid_corrections(
+        self, api, superuser_headers, make_failure_vault, target, category, status
+    ):
+        vault = make_failure_vault()
+        job_id = (
+            vault.failed.id + 100 if target == "missing" else getattr(vault, target).id
+        )
+        result = await api.patch(
+            f"/api/v1/models/print-jobs/{job_id}/failure-category",
+            headers=superuser_headers,
+            json={"failure_category": category},
+        )
+        assert result.status_code == status, result.text

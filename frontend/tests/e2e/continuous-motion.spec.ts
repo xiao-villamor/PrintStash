@@ -3,6 +3,14 @@ import { expect, test, type Page } from "@playwright/test";
 import { aCollectionNode, aModelListItem } from "../../src/test-support/factories";
 import { useMockApi } from "./_setup";
 
+/** Favorites is a Library filter: toggle it in the (non-modal) Filters picker. */
+async function toggleFavorites(page: Page) {
+  const picker = page.getByRole("dialog", { name: "Filter Models" });
+  if (!(await picker.isVisible()))
+    await page.getByRole("button", { name: /^Filters(?: \d+)?$/ }).click();
+  await picker.getByRole("switch", { name: "Favorites", exact: true }).click();
+}
+
 useMockApi();
 declare global {
   interface Window {
@@ -27,7 +35,7 @@ test.describe("Continuous workbench motion", () => {
         const result = animate.apply(this, args);
         if (
           this.matches(
-            ".settings-main,.model-detail-tab-body,.upload-mode-content,.workbench-main-content,.library-content-reveal",
+            ".settings-main,.model-detail-tab-body,.upload-source-region,.workbench-main-content,.library-content-reveal",
           ) &&
           result.effect instanceof KeyframeEffect
         ) {
@@ -124,18 +132,17 @@ test.describe("Continuous workbench motion", () => {
     await page.goto("/models/1");
     await page.getByRole("tab", { name: /Files/ }).click();
     await expectStationaryReveal(page, "model-detail-tab-body");
-    await page.getByRole("tab", { name: /History/ }).click();
+    await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
     await expectStationaryReveal(page, "model-detail-tab-body");
   });
 
   test("Upload mode switches reveal without zooming", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("button", { name: "Upload", exact: true }).click();
-    await page.getByRole("tab", { name: "From URL", exact: true }).click();
-    await expect(
-      page.getByPlaceholder("Model page, collection, or direct .stl/.zip link"),
-    ).toBeVisible();
-    await expectStationaryReveal(page, "upload-mode-content");
+    const dialog = page.getByRole("dialog", { name: "Upload model" });
+    await dialog.getByRole("tab", { name: "Bulk", exact: true }).click();
+    await expect(dialog.getByRole("tabpanel", { name: "Bulk", exact: true })).toBeVisible();
+    await expectStationaryReveal(page, "upload-source-region");
   });
 
   test("Favorites filters Library without replaying the entire main destination", async ({
@@ -144,11 +151,15 @@ test.describe("Continuous workbench motion", () => {
     await page.goto("/settings");
     const rail = page.getByRole("navigation", { name: "Navigation", exact: true });
     await rail.getByRole("link", { name: "Search", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await expectStationaryReveal(page, "workbench-main-content");
-    await rail.getByRole("button", { name: "Favorites", exact: true }).click();
+    await toggleFavorites(page);
     await expect(page).toHaveURL(/favorites=true/);
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     expect(
       await page.evaluate(() =>
         window.sectionReveals.filter((item) => item.surface === "workbench-main-content"),

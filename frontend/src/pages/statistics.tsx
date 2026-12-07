@@ -4,7 +4,7 @@ import { formatNumber } from "@/lib/format";
 import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Link } from "@/lib/link";
 import {
   Area,
@@ -21,10 +21,16 @@ import {
 } from "recharts";
 import { BarChart3, Settings2 } from "lucide-react";
 
+import { PrintInsights } from "@/components/print-insights";
+import { StatisticsSeries } from "@/components/statistics-series";
+import { useSearchParams, useRouter, usePathname } from "@/lib/navigation";
+import { PrinterPrintHistory } from "@/components/printer-print-history";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
+import { ErrorState } from "@/components/ui/error-state";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { TabBar } from "@/components/ui/tabs";
 import { inputClasses } from "@/components/ui/input";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
@@ -194,7 +200,7 @@ function MetricCard({ label, value }: { label: string; value: string }) {
   useUiLocale();
   const { locale } = useI18n();
   return (
-    <div className="min-w-0 py-1">
+    <div className="min-w-0 bg-card p-4">
       <div className="text-xs text-muted-foreground">{translateUiText(locale, label)}</div>
       <div className="mt-1 break-words text-xl font-semibold tabular-nums text-foreground">
         {value}
@@ -232,12 +238,15 @@ function PeriodSelector({
   );
 }
 
-function filamentLabel(f: FilamentStatRead): string {
+function filamentLabel(f: Pick<FilamentStatRead, "material_type" | "material_brand">): string {
   if (f.material_type && f.material_brand) return `${f.material_brand} ${f.material_type}`;
   return f.material_type || f.material_brand || uiText("Unknown");
 }
 
-type WidgetId = "collections" | "filaments" | "models" | "printers";
+type RankingId = "collections" | "filaments" | "models" | "printers";
+const PANEL_IDS = ["outcomes", "failures", "coverage", "printer-filaments"] as const;
+type PanelId = (typeof PANEL_IDS)[number];
+type WidgetId = RankingId | PanelId;
 const WIDGETS: { id: WidgetId; label: string }[] = [
   {
     id: "models",
@@ -263,8 +272,33 @@ const WIDGETS: { id: WidgetId; label: string }[] = [
       return uiText("Top collections");
     },
   },
+  {
+    id: "outcomes",
+    get label() {
+      return uiText("Print outcomes");
+    },
+  },
+  {
+    id: "failures",
+    get label() {
+      return uiText("Failures by printer");
+    },
+  },
+  {
+    id: "coverage",
+    get label() {
+      return uiText("Print data coverage");
+    },
+  },
+  {
+    id: "printer-filaments",
+    get label() {
+      return uiText("Filament by printer");
+    },
+  },
 ];
 const ALL_WIDGET_IDS: readonly WidgetId[] = WIDGETS.map((widget) => widget.id);
+const DEFAULT_WIDGETS: readonly RankingId[] = ["models", "printers", "filaments", "collections"];
 const WIDGET_PREFERENCE_KEY = "printstash:statistics-widgets";
 
 /**
@@ -272,17 +306,17 @@ const WIDGET_PREFERENCE_KEY = "printstash:statistics-widgets";
  *
  * The stored value is whatever a previous build wrote, so it is treated as
  * untrusted: anything that is not a JSON array of ids we still ship is
- * discarded and every widget is shown, which is also the first-visit default.
+ * discarded and the default ranking panels are shown, which is also the first-visit default.
  */
 function loadVisibleWidgets(): Set<WidgetId> {
   const saved = window.localStorage.getItem(WIDGET_PREFERENCE_KEY);
-  if (saved === null) return new Set(ALL_WIDGET_IDS);
+  if (saved === null) return new Set(DEFAULT_WIDGETS);
   try {
     const parsed: unknown = JSON.parse(saved);
-    if (!Array.isArray(parsed)) return new Set(ALL_WIDGET_IDS);
+    if (!Array.isArray(parsed)) return new Set(DEFAULT_WIDGETS);
     return new Set(ALL_WIDGET_IDS.filter((id) => parsed.includes(id)));
   } catch {
-    return new Set(ALL_WIDGET_IDS);
+    return new Set(DEFAULT_WIDGETS);
   }
 }
 
@@ -294,7 +328,7 @@ function RankingCard({
   formatValue = (value) => String(value),
 }: {
   title: string;
-  data: { name: string; value: number }[];
+  data: { name: string; value: number; detail?: string }[];
   valueLabel: string;
   tone?: "blue" | "cyan" | "violet";
   formatValue?: (value: number) => string;
@@ -327,18 +361,18 @@ function RankingCard({
             {data.slice(0, 8).map((item, index) => (
               <li
                 key={`${item.name}-${index}`}
-                className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1"
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1"
               >
-                <span className="row-span-2 font-mono text-2xs tabular-nums text-muted-foreground">
-                  {String(index + 1).padStart(2, "0")}
-                </span>
                 <span className="truncate text-xs font-medium text-foreground" title={item.name}>
                   {item.name}
                 </span>
                 <span className="font-mono text-2xs tabular-nums text-muted-foreground">
                   {formatValue(item.value)}
                 </span>
-                <div className="col-span-2 col-start-2 h-1.5 overflow-hidden rounded-full bg-muted">
+                {item.detail && (
+                  <span className="col-span-2 text-xs text-muted-foreground">{item.detail}</span>
+                )}
+                <div className="col-span-2 h-1.5 overflow-hidden rounded-full bg-muted">
                   <div
                     className={`h-full origin-left rounded-full ${fill}`}
                     style={{ transform: `scaleX(${item.value / max})` }}
@@ -356,13 +390,9 @@ function RankingCard({
 function TimeSeriesCard({
   stats,
   currency,
-  period,
-  onPeriodChange,
 }: {
   stats: PrintStatisticsRead;
   currency: string | null;
-  period: StatsPeriod;
-  onPeriodChange: (period: StatsPeriod) => void;
 }) {
   useUiLocale();
   const { locale, t } = useI18n();
@@ -399,11 +429,13 @@ function TimeSeriesCard({
       axisLine={false}
       tickMargin={10}
       tick={AXIS_TICK}
-      tickFormatter={(value) =>
-        new Intl.DateTimeFormat(currentLocale(), { month: "short", day: "numeric" }).format(
-          new Date(`${value}T00:00:00`),
-        )
-      }
+      tickFormatter={(value: string) => {
+        const monthly = value.length === 7;
+        return new Intl.DateTimeFormat(currentLocale(), {
+          month: "short",
+          ...(monthly ? { year: "numeric" } : { day: "numeric" }),
+        }).format(new Date(`${monthly ? `${value}-01` : value}T00:00:00`));
+      }}
     />
   );
   const yAxis = (
@@ -426,93 +458,217 @@ function TimeSeriesCard({
   );
 
   return (
-    <>
-      <div className="flex flex-wrap items-center gap-3">
-        <PeriodSelector period={period} onChange={onPeriodChange} />
-        <label className="inline-flex items-center gap-2 text-xs text-foreground">
-          {t("Metric")}
-          <select
-            value={metric}
-            onChange={(event) => {
-              const selected = METRICS.find((option) => option.id === event.target.value);
-              if (selected) setMetric(selected.id);
-            }}
-            className={`${inputClasses} h-9 w-auto`}
-          >
-            {METRICS.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Segmented options={CHART_TYPES} value={chartType} onChange={setChartType} />
-      </div>
-      <Card className="overflow-hidden">
-        <CardHeader className="p-5">
-          <CardTitle className="text-sm font-semibold">
-            {metric === "prints"
-              ? t("Completed jobs in selected period")
-              : uiText("{metric} over time", { metric: localizedMetricLabel })}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="px-5 pb-5">
-          {metric === "cost" && currency === null ? (
-            <p role="status" className="py-12 text-center text-sm text-muted-foreground">
-              {t("stats.costUnavailable")}
+    <Card className="min-w-0 overflow-hidden">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 border-b p-4">
+        <CardTitle className="text-sm font-semibold">
+          {metric === "prints"
+            ? t("Completed jobs in selected period")
+            : uiText("{metric} over time", { metric: localizedMetricLabel })}
+        </CardTitle>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex items-center gap-2 text-xs text-foreground">
+            {t("Metric")}
+            <select
+              value={metric}
+              onChange={(event) => {
+                const selected = METRICS.find((option) => option.id === event.target.value);
+                if (selected) setMetric(selected.id);
+              }}
+              className={`${inputClasses} h-9 w-auto`}
+            >
+              {METRICS.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Segmented options={CHART_TYPES} value={chartType} onChange={setChartType} />
+        </div>
+      </CardHeader>
+      <CardContent className="px-3 pb-3 pt-4 sm:px-4">
+        {metric === "cost" && currency === null ? (
+          <p role="status" className="py-12 text-center text-sm text-muted-foreground">
+            {t("stats.costUnavailable")}
+          </p>
+        ) : (
+          <ResponsiveContainer width="100%" height={280}>
+            {chartType === "area" ? (
+              <AreaChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="metricFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={ACCENT} stopOpacity={0.3} />
+                    <stop offset="100%" stopColor={ACCENT} stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                {grid}
+                {xAxis}
+                {yAxis}
+                {tooltip(CURSOR_LINE)}
+                <Area
+                  isAnimationActive={false}
+                  type="monotone"
+                  dataKey="value"
+                  stroke={ACCENT}
+                  strokeWidth={2}
+                  fill="url(#metricFill)"
+                  activeDot={{ r: 4, fill: "var(--card)", stroke: ACCENT, strokeWidth: 2 }}
+                />
+              </AreaChart>
+            ) : chartType === "line" ? (
+              <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                {grid}
+                {xAxis}
+                {yAxis}
+                {tooltip(CURSOR_LINE)}
+                <Line
+                  isAnimationActive={false}
+                  type="monotone"
+                  dataKey="value"
+                  stroke={ACCENT}
+                  strokeWidth={2}
+                  dot={false}
+                  activeDot={{ r: 4, fill: "var(--card)", stroke: ACCENT, strokeWidth: 2 }}
+                />
+              </LineChart>
+            ) : (
+              <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                {grid}
+                {xAxis}
+                {yAxis}
+                {tooltip(CURSOR_FILL)}
+                <Bar dataKey="value" fill={ACCENT} maxBarSize={28} isAnimationActive={false} />
+              </BarChart>
+            )}
+          </ResponsiveContainer>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function OutcomePanels({ stats, visible }: { stats: PrintStatisticsRead; visible: Set<WidgetId> }) {
+  const { failed, cancelled } = stats.outcomes;
+  const completed = stats.total_prints;
+  const decided = completed + failed;
+  const settled = decided + cancelled;
+  const coverage = stats.data_coverage;
+  const outcomes = [
+    { label: uiText("Completed"), count: completed, color: "bg-chart-blue" },
+    { label: uiText("Failed"), count: failed, color: "bg-chart-violet" },
+    { label: uiText("Cancelled"), count: cancelled, color: "bg-chart-cyan" },
+  ];
+  const sources = [
+    [uiText("Recorded print time"), coverage.recorded_time],
+    [uiText("Slicer time estimate"), coverage.slicer_time],
+    [uiText("Recorded filament weight"), coverage.recorded_filament],
+    [uiText("Slicer filament estimate"), coverage.slicer_filament],
+    [uiText("Known filament cost"), coverage.known_cost],
+  ] as const;
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      {visible.has("outcomes") && (
+        <Card className="min-w-0">
+          <CardHeader className="border-b p-4">
+            <CardTitle className="text-sm">{uiText("Print outcomes")}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4 p-4">
+            <dl className="grid grid-cols-2 gap-3">
+              <div>
+                <dt className="text-xs text-muted-foreground">{uiText("Success rate")}</dt>
+                <dd className="text-2xl font-semibold tabular-nums">
+                  {decided > 0
+                    ? formatNumber(completed / decided, {
+                        style: "percent",
+                        maximumFractionDigits: 1,
+                      })
+                    : "—"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">{uiText("Finished jobs")}</dt>
+                <dd className="text-2xl font-semibold tabular-nums">{formatNumber(settled)}</dd>
+              </div>
+            </dl>
+            <div className="flex h-2 overflow-hidden bg-muted" aria-hidden="true">
+              {outcomes
+                .filter(({ count }) => count > 0)
+                .map(({ label, color, count }) => (
+                  <div key={label} className={color} style={{ flex: count }} />
+                ))}
+            </div>
+            <dl className="grid grid-cols-3 gap-2 text-xs">
+              {outcomes.map(({ label, color, count }) => (
+                <div key={label} className="min-w-0">
+                  <dt className="flex items-center gap-1.5 break-words text-muted-foreground">
+                    <span className={`size-2 shrink-0 ${color}`} aria-hidden="true" />
+                    {label}
+                  </dt>
+                  <dd className="mt-1 font-mono tabular-nums">{formatNumber(count)}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="text-xs text-muted-foreground">
+              {uiText("Success rate uses completed and failed jobs.")}
             </p>
-          ) : (
-            <ResponsiveContainer width="100%" height={260}>
-              {chartType === "area" ? (
-                <AreaChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="metricFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={ACCENT} stopOpacity={0.3} />
-                      <stop offset="100%" stopColor={ACCENT} stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  {grid}
-                  {xAxis}
-                  {yAxis}
-                  {tooltip(CURSOR_LINE)}
-                  <Area
-                    type="monotone"
-                    dataKey="value"
-                    stroke={ACCENT}
-                    strokeWidth={2}
-                    fill="url(#metricFill)"
-                    activeDot={{ r: 4, fill: "var(--card)", stroke: ACCENT, strokeWidth: 2 }}
-                  />
-                </AreaChart>
-              ) : chartType === "line" ? (
-                <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                  {grid}
-                  {xAxis}
-                  {yAxis}
-                  {tooltip(CURSOR_LINE)}
-                  <Line
-                    type="monotone"
-                    dataKey="value"
-                    stroke={ACCENT}
-                    strokeWidth={2}
-                    dot={false}
-                    activeDot={{ r: 4, fill: "var(--card)", stroke: ACCENT, strokeWidth: 2 }}
-                  />
-                </LineChart>
-              ) : (
-                <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                  {grid}
-                  {xAxis}
-                  {yAxis}
-                  {tooltip(CURSOR_FILL)}
-                  <Bar dataKey="value" fill="var(--secondary)" maxBarSize={28} />
-                </BarChart>
-              )}
-            </ResponsiveContainer>
-          )}
-        </CardContent>
-      </Card>
-    </>
+          </CardContent>
+        </Card>
+      )}
+      {visible.has("failures") && (
+        <RankingCard
+          title={uiText("Failures by printer")}
+          valueLabel={uiText("Failed jobs")}
+          tone="violet"
+          data={stats.printer_failures.map((printer) => ({
+            name: printer.name ?? uiText("Unassigned / manual"),
+            value: printer.failed,
+            detail: uiText("{count} completed", { count: formatNumber(printer.completed) }),
+          }))}
+          formatValue={formatNumber}
+        />
+      )}
+      {visible.has("coverage") && (
+        <Card className="min-w-0">
+          <CardHeader className="border-b p-4">
+            <CardTitle className="text-sm">{uiText("Print data coverage")}</CardTitle>
+          </CardHeader>
+          <CardContent className="p-4">
+            <dl className="grid gap-3 text-xs">
+              {sources.map(([label, count]) => (
+                <div key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+                  <dt>{label}</dt>
+                  <dd className="font-mono tabular-nums">
+                    {uiText("{known} of {total}", {
+                      known: formatNumber(count),
+                      total: formatNumber(completed),
+                    })}
+                  </dd>
+                  <dd aria-hidden="true" className="col-span-2 h-1.5 overflow-hidden bg-muted">
+                    <span
+                      className="block h-full origin-left bg-chart-cyan rtl:origin-right"
+                      style={{ transform: `scaleX(${completed > 0 ? count / completed : 0})` }}
+                    />
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </CardContent>
+        </Card>
+      )}
+      {visible.has("printer-filaments") && (
+        <RankingCard
+          title={uiText("Filament by printer")}
+          valueLabel={uiText("Filament weight")}
+          data={stats.printer_filaments.map((row) => ({
+            name: filamentLabel(row),
+            value: row.total_g,
+            detail: row.printer_name ?? uiText("Unassigned / manual"),
+          }))}
+          formatValue={formatFilament}
+          tone="cyan"
+        />
+      )}
+    </div>
   );
 }
 
@@ -521,37 +677,40 @@ function StatsContent({
   currency,
   visibleWidgets,
   section,
-  period,
-  onPeriodChange,
 }: {
   stats: PrintStatisticsRead;
   currency: string | null;
   visibleWidgets: Set<WidgetId>;
   section: "overview" | "rankings";
-  period: StatsPeriod;
-  onPeriodChange: (period: StatsPeriod) => void;
 }) {
   useUiLocale();
   const { locale, t } = useI18n();
+  const panels =
+    section === "overview" && PANEL_IDS.some((id) => visibleWidgets.has(id)) ? (
+      <OutcomePanels stats={stats} visible={visibleWidgets} />
+    ) : null;
   if (stats.total_prints === 0) {
     return (
-      <Card className="animate-panel-in">
-        <CardContent className="flex flex-col items-center justify-center gap-2 py-16 text-center">
-          <BarChart3 className="h-8 w-8 text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">
-            {translateUiText(locale, "No completed prints in this period.")}
-          </p>
-          <p className="max-w-md text-sm text-muted-foreground">
-            {translateUiText(
-              locale,
-              "Statistics use completed print jobs. Review the selected period or manage your printers.",
-            )}
-          </p>
-          <Button variant="outline" className="mt-2" asChild>
-            <Link href="/printers">{translateUiText(locale, "Manage printers")}</Link>
-          </Button>
-        </CardContent>
-      </Card>
+      <div className="space-y-4">
+        {panels}
+        <Card className="animate-panel-in">
+          <CardContent className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+            <BarChart3 className="h-8 w-8 text-muted-foreground" />
+            <p className="text-sm text-muted-foreground">
+              {translateUiText(locale, "No completed prints in this period.")}
+            </p>
+            <p className="max-w-md text-sm text-muted-foreground">
+              {translateUiText(
+                locale,
+                "Material and time totals use completed jobs. Review the selected period or manage your printers.",
+              )}
+            </p>
+            <Button variant="outline" className="mt-2" asChild>
+              <Link href="/printers">{translateUiText(locale, "Manage printers")}</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
     );
   }
 
@@ -566,7 +725,7 @@ function StatsContent({
   const modelData = stats.top_models.map((m) => ({ name: m.name, value: m.print_count }));
   const printerData = stats.top_printers.map((p) => ({
     name: p.name,
-    value: Math.round(p.print_time_s / 3600),
+    value: p.print_time_s,
   }));
   const collectionRanking = collectionData.map((c) => ({ name: c.name, value: c.prints }));
   const periodDays = stats.start_at
@@ -578,95 +737,109 @@ function StatsContent({
   const weeklyFilament =
     stats.total_filament_g == null ? null : (stats.total_filament_g / periodDays) * 7;
 
+  const rankingCards = [
+    {
+      id: "models",
+      card: (
+        <RankingCard
+          title={uiText("Most printed models")}
+          data={modelData}
+          valueLabel={uiText("Prints")}
+          formatValue={(value) => `${value}×`}
+        />
+      ),
+    },
+    {
+      id: "printers",
+      card: (
+        <RankingCard
+          title={uiText("Printer workload")}
+          data={printerData}
+          valueLabel={uiText("Print time")}
+          tone="cyan"
+          formatValue={formatDuration}
+        />
+      ),
+    },
+    {
+      id: "filaments",
+      card: (
+        <RankingCard
+          title={uiText("Filament usage")}
+          data={filamentData}
+          valueLabel={uiText("Filament weight")}
+          tone="violet"
+          formatValue={formatFilament}
+        />
+      ),
+    },
+    {
+      id: "collections",
+      card: (
+        <RankingCard
+          title={uiText("Top collections")}
+          data={collectionRanking}
+          valueLabel={uiText("Prints")}
+          formatValue={(value) => `${value}×`}
+        />
+      ),
+    },
+  ] satisfies { id: RankingId; card: React.ReactNode }[];
+  const rankings = rankingCards.filter(({ id }) => visibleWidgets.has(id));
+  const [previewRanking, ...remainingRankings] = rankings;
+
   return (
     <div className="space-y-6 animate-panel-in">
-      <div hidden={section !== "overview"} className="space-y-6">
-        <div className="space-y-5 border-b border-border pb-5">
-          <div className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-3">
-            <MetricCard
-              label={uiText("Total cost")}
-              value={
-                currency === null
-                  ? t("stats.costUnavailable")
-                  : formatCurrency(stats.total_cost, currency)
-              }
-            />
-            <MetricCard
-              label={uiText("Print time")}
-              value={formatDuration(stats.total_print_time_s)}
-            />
-            <MetricCard
-              label={uiText("Filament used")}
-              value={formatFilament(stats.total_filament_g)}
-            />
-          </div>
-          <div className="flex flex-wrap gap-x-8 gap-y-2 text-xs text-muted-foreground">
-            <span>
-              {uiText("Prints")}{" "}
-              <strong className="ml-1 font-semibold text-foreground">{stats.total_prints}</strong>
-            </span>
-            <span>
-              {uiText("Avg / print")}{" "}
-              <strong className="ml-1 font-semibold text-foreground">
-                {formatFilament(stats.avg_filament_g)}
-              </strong>
-            </span>
-            <span>
-              {uiText("7-day forecast")}{" "}
-              <strong className="ml-1 font-semibold text-foreground">
-                {formatFilament(weeklyFilament)}
-              </strong>
-            </span>
-          </div>
+      <div hidden={section !== "overview"} className="space-y-4">
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-3 2xl:grid-cols-6">
+          <MetricCard
+            label={uiText("Total cost")}
+            value={
+              currency === null
+                ? t("stats.costUnavailable")
+                : formatCurrency(stats.total_cost, currency)
+            }
+          />
+          <MetricCard
+            label={uiText("Print time")}
+            value={formatDuration(stats.total_print_time_s)}
+          />
+          <MetricCard
+            label={uiText("Filament used")}
+            value={formatFilament(stats.total_filament_g)}
+          />
+          <MetricCard label={uiText("Completed prints")} value={formatNumber(stats.total_prints)} />
+          <MetricCard label={uiText("Avg / print")} value={formatFilament(stats.avg_filament_g)} />
+          <MetricCard label={uiText("7-day forecast")} value={formatFilament(weeklyFilament)} />
         </div>
 
-        <TimeSeriesCard
-          stats={stats}
-          currency={currency}
-          period={period}
-          onPeriodChange={onPeriodChange}
-        />
-
-        <p className="-mt-3 text-xs text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {translateUiText(locale, "7-day forecast uses selected period’s daily filament average.")}
         </p>
+
+        <div
+          className={
+            previewRanking ? "grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" : undefined
+          }
+        >
+          <TimeSeriesCard stats={stats} currency={currency} />
+          {section === "overview" && previewRanking?.card}
+        </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        {visibleWidgets.has("models") && (
-          <RankingCard
-            title={uiText("Most printed models")}
-            data={modelData}
-            valueLabel="Prints"
-            formatValue={(value) => `${value}×`}
-          />
-        )}
-        {visibleWidgets.has("printers") && (
-          <RankingCard
-            title={uiText("Printer workload")}
-            data={printerData}
-            valueLabel="Print hours"
-            tone="cyan"
-            formatValue={(value) => `${value}h`}
-          />
-        )}
-        {visibleWidgets.has("filaments") && (
-          <RankingCard
-            title={uiText("Filament usage")}
-            data={filamentData}
-            valueLabel="Filament weight"
-            tone="violet"
-            formatValue={formatFilament}
-          />
-        )}
-        {visibleWidgets.has("collections") && (
-          <RankingCard
-            title={uiText("Top collections")}
-            data={collectionRanking}
-            valueLabel="Prints"
-            formatValue={(value) => `${value}×`}
-          />
-        )}
+      {panels}
+      <div
+        className={
+          section === "rankings"
+            ? "grid gap-4 lg:grid-cols-2"
+            : "grid gap-4 lg:grid-cols-2 2xl:grid-cols-3"
+        }
+      >
+        {(section === "rankings" ? rankings : remainingRankings).map(({ id, card }) => (
+          <div key={id} className="min-w-0">
+            {card}
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -677,8 +850,28 @@ export default function StatisticsPage() {
   const { locale, t } = useI18n();
   const { user } = useAuth();
   const [period, setPeriod] = useState<StatsPeriod>("30d");
-  const [section, setSection] = useState<"overview" | "rankings">("overview");
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const [legacySection, setLegacySection] = useState<"overview" | "rankings" | "printer-history">(
+    "overview",
+  );
+  const urlTab = params.get("tab");
+  const section = urlTab === "series" || (urlTab === "insights" && user) ? urlTab : legacySection;
+  const showReports = section === "overview" || section === "rankings";
+  function setSection(next: typeof section) {
+    const target = new URLSearchParams(params);
+    if (next === "series" || next === "insights") target.set("tab", next);
+    else {
+      target.delete("tab");
+      setLegacySection(next);
+    }
+    router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
+  }
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const focusFirstWidget = useCallback((button: HTMLButtonElement | null) => {
+    button?.focus({ preventScroll: true });
+  }, []);
   const [visibleWidgets, setVisibleWidgets] = useState<Set<WidgetId>>(loadVisibleWidgets);
   const { data, error, isLoading, isError, refetch } = usePrintStatistics(period);
   const denied = error instanceof ApiError && [401, 403, 404].includes(error.status);
@@ -704,97 +897,104 @@ export default function StatisticsPage() {
           "Cost, filament and print activity from completed jobs",
         )}
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <DropdownMenu
-              portal
-              open={customizeOpen}
-              onOpenChange={setCustomizeOpen}
-              role="dialog"
-              trigger={
-                <Button
-                  data-menu-trigger
-                  variant="outline"
-                  size="xs"
-                  aria-haspopup="dialog"
-                  aria-expanded={customizeOpen}
-                  onClick={() => setCustomizeOpen((open) => !open)}
-                >
-                  <Settings2 className="h-3.5 w-3.5" />
-                  {translateUiText(locale, "Customize")}
-                </Button>
-              }
-              contentClassName="w-64 rounded-md border border-border bg-popover p-2 text-popover-foreground shadow-md"
-            >
-              <p className="px-2 pb-2 text-xs font-semibold">
-                {translateUiText(locale, "Visible ranking charts")}
-              </p>
-              {WIDGETS.map((widget) => (
-                <label
-                  key={widget.id}
-                  className="flex cursor-action items-center gap-2 rounded px-2 py-2 text-sm hover:bg-popover-hover"
-                >
-                  <input
-                    type="checkbox"
-                    checked={visibleWidgets.has(widget.id)}
-                    onChange={() => toggleWidget(widget.id)}
-                    className="h-4 w-4 accent-primary"
-                  />
-                  {translateUiText(locale, widget.label)}
-                </label>
-              ))}
-            </DropdownMenu>
+          <div className="flex flex-wrap items-center gap-3">
+            {section !== "insights" && <PeriodSelector period={period} onChange={setPeriod} />}
+            {section !== "printer-history" && section !== "insights" && (
+              <DropdownMenu
+                portal
+                open={customizeOpen}
+                onOpenChange={setCustomizeOpen}
+                role="dialog"
+                aria-label={uiText("Visible statistics panels")}
+                trigger={
+                  <Button
+                    data-menu-trigger
+                    variant="outline"
+                    size="xs"
+                    aria-haspopup="dialog"
+                    aria-expanded={customizeOpen}
+                    onClick={() => setCustomizeOpen((open) => !open)}
+                  >
+                    <Settings2 className="h-3.5 w-3.5" />
+                    {translateUiText(locale, "Customize")}
+                  </Button>
+                }
+                contentClassName="w-64 border border-border bg-popover p-2 text-popover-foreground shadow-md"
+              >
+                <p className="px-2 pb-2 text-xs font-semibold">
+                  {uiText("Visible statistics panels")}
+                </p>
+                {WIDGETS.map((widget, index) => (
+                  <label
+                    key={widget.id}
+                    className="flex cursor-action items-center gap-2 rounded px-2 py-2 text-sm hover:bg-popover-hover"
+                  >
+                    <Checkbox
+                      ref={customizeOpen && index === 0 ? focusFirstWidget : undefined}
+                      checked={visibleWidgets.has(widget.id)}
+                      onChange={() => toggleWidget(widget.id)}
+                      className="shrink-0"
+                    />
+                    {translateUiText(locale, widget.label)}
+                  </label>
+                ))}
+              </DropdownMenu>
+            )}
           </div>
         }
       />
 
       <TabBar
+        variant="framed"
         tabs={[
           { key: "overview", label: t("Overview") },
           { key: "rankings", label: t("Rankings") },
+          { key: "series", label: t("stats.series") },
+          ...(user ? [{ key: "insights" as const, label: uiText("Insights") }] : []),
+          ...(user?.is_superuser
+            ? [{ key: "printer-history" as const, label: uiText("Printer history") }]
+            : []),
         ]}
         active={section}
         onChange={setSection}
-        className="gap-6 border-b border-border"
-        tabClassName="px-0 py-3 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        activeTabClassName="font-semibold text-foreground"
       />
 
-      {(!data || data.total_prints === 0 || section === "rankings") && (
-        <PeriodSelector period={period} onChange={setPeriod} />
-      )}
-
       {user?.is_superuser && config.isError && (
-        <div role="alert" className="flex items-center gap-2 text-sm">
-          <p>{t("settings.configLoadFailed")}</p>
-          <Button variant="outline" onClick={() => void config.refetch()}>
-            {t("Retry")}
-          </Button>
-        </div>
+        <ErrorState
+          message={t("settings.configLoadFailed")}
+          retryLabel={t("Retry")}
+          onRetry={() => void config.refetch()}
+        />
       )}
-      {isLoading && (
+      {section === "printer-history" && user?.is_superuser && (
+        <PrinterPrintHistory period={period} currency={currency} />
+      )}
+      {section === "series" && <StatisticsSeries stats={data} />}
+      {section === "insights" && <PrintInsights standalone />}
+      {showReports && isLoading && (
         <div className="animate-panel-in py-16 text-center text-sm text-muted-foreground">
           {translateUiText(locale, "Loading statistics…")}
         </div>
       )}
-      {isError && (
+      {showReports && isError && (
         <Card className="animate-panel-in">
-          <CardContent className="py-12 text-center text-sm text-destructive">
-            <p>{translateUiText(locale, "Failed to load statistics.")}</p>
-            <Button variant="outline" onClick={() => void refetch()}>
-              {uiText("Retry")}
-            </Button>
-          </CardContent>
+          <ErrorState
+            layout="block"
+            message={translateUiText(locale, "Failed to load statistics.")}
+            retryLabel={uiText("Retry")}
+            onRetry={() => void refetch()}
+          />
         </Card>
       )}
-      {data && !denied && (
-        <StatsContent
-          stats={data}
-          currency={currency}
-          visibleWidgets={visibleWidgets}
-          section={section}
-          period={period}
-          onPeriodChange={setPeriod}
-        />
+      {section !== "series" && section !== "insights" && data && !denied && (
+        <div hidden={section === "printer-history"}>
+          <StatsContent
+            stats={data}
+            currency={currency}
+            visibleWidgets={visibleWidgets}
+            section={section === "printer-history" ? "overview" : section}
+          />
+        </div>
       )}
     </PageContainer>
   );

@@ -42,7 +42,8 @@ Keep release evidence and manual validation records private under `reports/`.
       `## X.Y.Z`, restore an empty `## Unreleased`, and verify the entry matches
       the condensed in-app changelog (format in
       [conventions.md](../../deliver-printstash/references/conventions.md)).
-- [ ] Run focused local checks for the release-only metadata changes. The
+- [ ] Run `python3 scripts/verify-release-version.py vX.Y.Z` from the repository
+      root and run focused local checks for the release-only metadata changes. The
       merged commit's `CI` result covers the regular PR gate; `Deep CI` below
       covers full suites and coverage without repeating them locally.
 - [ ] Browser extension, when changed: run affected local tests and browser
@@ -52,7 +53,8 @@ Keep release evidence and manual validation records private under `reports/`.
       app boots (self-hosters upgrade from old releases; CI has a
       migration-upgrade job, but run it locally for schema-heavy releases).
 - [ ] Compose smoke: `docker compose up` →
-      `/api/v1/health` returns the new version.
+      `/api/v1/health` reports liveness. As a superuser, check the
+      `version` field at `/api/v1/health/details` against the release.
 - [ ] If the release touches a provider: add a Hardware Validation Log row in
       `docs/provider-support.md` from a real smoke test, or carry the
       "needs real-world hardware validation" note in
@@ -67,8 +69,9 @@ Keep release evidence and manual validation records private under `reports/`.
 
 - [ ] If a release-metadata PR was required, merge it to `main`; then update the
       local `main` and verify its HEAD contains the version triple and changelog.
-- [ ] Run `Deep CI` manually on that exact `main` commit after all metadata
-      changes have merged. Wait for a green result. The release workflow checks
+- [ ] Verify `Deep CI` on that exact `main` commit after all metadata changes
+      have merged. Start it only when the user explicitly requests Deep CI.
+      Wait for a green result. The release workflow checks
       both `CI` and `Deep CI` for the tag's exact SHA and will stop on an absent,
       failed or running result; it does not re-run the suites.
 - [ ] Tag that exact `main` commit:

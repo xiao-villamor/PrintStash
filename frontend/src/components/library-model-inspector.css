@@ -6,36 +6,41 @@
   bottom: 12px;
   width: var(--workbench-sidebar-width);
   border: 1px solid var(--border);
+  border-radius: var(--radius-popover);
   box-shadow: 0 16px 40px var(--dialog-shadow);
   background: var(--card);
   color: var(--foreground);
   font-size: 13px;
   line-height: 1.4;
 }
+.library-model-inspector:not([hidden]) {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
 .library-inspector-scroll {
-  height: 100%;
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
   overflow-y: auto;
   overflow-anchor: none;
+  overscroll-behavior-y: contain;
 }
 .library-inspector-header {
-  position: sticky;
-  top: 0;
-  z-index: 2;
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 52px;
-  padding: 0 12px 0 16px;
+  min-height: 52px;
+  padding: 8px 12px 8px 16px;
   border-bottom: 1px solid var(--border);
-  background: var(--card);
 }
 .library-inspector-header h2 {
   flex: 1;
   min-width: 0;
   margin: 0;
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font-size: 16px;
   font-weight: 600;
   outline: none;
@@ -73,46 +78,32 @@
   font-weight: 400;
 }
 .library-model-inspector :is(button, .library-inspector-header a) {
-  border-radius: 0;
+  border-radius: var(--radius);
 }
 .library-inspector-tabs {
   display: flex;
   gap: 4px;
   margin: 8px 0;
 }
-.library-inspector-tabs button,
-.library-inspector-preview [role="radio"] {
+.library-inspector-tabs button {
   padding-inline: 10px;
   color: var(--muted-foreground);
   transition: none;
 }
-.library-inspector-tabs button:active,
-.library-inspector-preview [role="radio"]:active {
+.library-inspector-tabs button:active {
   scale: none;
 }
-.library-inspector-tabs button[aria-selected="true"],
-.library-inspector-preview [aria-checked="true"] {
-  background: var(--muted);
-  color: var(--foreground);
-}
-.library-inspector-control-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-}
-.library-inspector-control-row select {
-  flex: 1;
+.library-inspector-tabs button[aria-selected="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
 }
 .library-inspector-workspace select {
   width: 100%;
   min-width: 0;
-  height: 32px;
-  border: 1px solid var(--input);
-  padding: 0 6px;
-  background: var(--card);
+  height: 36px;
+  padding: 0 8px;
   color: var(--foreground);
-  font-size: 12px;
+  font-size: 13px;
 }
 .library-inspector-properties > div {
   display: grid;
@@ -121,17 +112,35 @@
   align-items: baseline;
   padding: 8px 0;
 }
-.library-inspector-properties > .library-inspector-revision {
-  align-items: center;
+.library-inspector-print-summary {
+  display: grid;
+  gap: 4px;
+  padding-block: 8px 12px;
 }
-.library-inspector-revision dd {
+.library-inspector-revision {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
+  gap: 4px 12px;
 }
-.library-inspector-properties dt,
-.library-inspector-control-row > span {
+.library-inspector-revision select {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.library-inspector-revision h4 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  font-weight: 600;
+}
+.library-inspector-recommended {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.library-inspector-properties dt {
   color: var(--muted-foreground);
 }
 .library-inspector-properties dd {
@@ -144,12 +153,32 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-top: 12px;
 }
-.library-inspector-results > span,
+.library-inspector-results {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.library-inspector-printer {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  font-weight: 500;
+}
 .library-inspector-caption {
   color: var(--muted-foreground);
   font-size: 12px;
+}
+.library-inspector-delivery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.library-inspector-delivery button {
+  min-height: 36px;
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.2;
 }
 .library-inspector-actions {
   display: grid;
@@ -172,6 +201,7 @@
   min-height: 32px;
   resize: vertical;
   border: 1px solid var(--input);
+  border-radius: var(--radius);
   padding: 6px 8px;
   background: var(--card);
   font-size: 13px;
@@ -222,49 +252,7 @@
   width: 100%;
   overflow: hidden;
   border: 1px solid var(--border);
-}
-.library-inspector-preview > div:not([role="radiogroup"]) {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-/* The compact toolpath layout stays inside the resizable preview frame. */
-.library-inspector-preview > div.toolpath-layout {
-  padding-top: 2.75rem;
-}
-.library-inspector-preview .toolpath-workspace {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) minmax(0, 42%);
-  height: 100%;
-  min-height: 0;
-}
-.library-inspector-preview .toolpath-viewport {
-  min-height: 0;
-}
-.library-inspector-preview .toolpath-sidebar {
-  contain: size;
-  overflow-y: auto;
-  border-left: 0;
-  border-top: 1px solid var(--border);
-}
-.library-inspector-preview > [role="radiogroup"] {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  z-index: 1;
-  display: flex;
-  gap: 2px;
-  background: var(--card);
-}
-.library-inspector-section summary {
-  list-style: none;
-}
-.library-inspector-section summary::-webkit-details-marker {
-  display: none;
-}
-.library-inspector-section[open] > summary > svg {
-  transform: rotate(90deg);
+  border-radius: var(--radius-popover);
 }
 .library-inspector-files {
   list-style: none;
@@ -285,6 +273,7 @@
   width: 34px;
   height: 22px;
   border: 1px solid var(--border);
+  border-radius: var(--radius);
   background: var(--muted);
   font: 500 12px var(--font-mono);
 }
@@ -313,7 +302,7 @@
   }
 }
 
-.library-model-inspector :is(textarea, select, summary):focus-visible {
+.library-model-inspector :is(textarea, summary):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
@@ -344,7 +333,8 @@
 }
 
 /* Docked: the library reserves the inspector's column, so the grid reflows to
-   fewer columns instead of disappearing under the panel. Not animated. */
+   fewer columns instead of disappearing under the panel. The padding commits at
+   before the slide. The inspector and grid keep that width at rest. */
 @media (min-width: 1024px) {
   main[data-inspector-layout] {
     --library-inspector-inset: 12px;
@@ -365,4 +355,117 @@
 }
 .library-inspector-section .library-inspector-properties dd {
   font-size: 12px;
+}
+
+/* The recommended revision's key figures, labelled, in one row. */
+.library-inspector-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  gap: 8px 12px;
+  margin: 4px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.library-inspector-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.library-inspector-stats dt {
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+}
+.library-inspector-stats dd {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+/* Groups share the surface radius of menus and dialogs: the preview, the revision block, the origin
+   facts and the collapsible sections each read as one rounded surface. */
+.library-inspector-preview {
+  overflow: hidden;
+  border-radius: var(--radius-popover);
+}
+.library-inspector-workspace {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-popover);
+  background: var(--card);
+}
+.library-inspector-origin,
+details.library-inspector-section {
+  margin-top: 10px;
+  padding-block: 0;
+  padding-inline: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-popover);
+}
+details.library-inspector-section > summary {
+  min-height: 42px;
+}
+.library-inspector-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.library-inspector-tabs button[aria-selected="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.library-inspector-eyebrow {
+  margin: 0 0 4px;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+/* The block's head: its label on the left, the revision on the right. */
+.library-inspector-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.library-inspector-block-head .library-inspector-eyebrow {
+  margin: 0;
+}
+.library-inspector-block-head select {
+  width: auto;
+  max-width: 60%;
+  height: 32px;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.library-inspector-rev-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  font: 500 12px/1 var(--font-mono);
+}
+.library-inspector-workspace .library-inspector-print-summary {
+  padding-block: 0 14px;
+}
+.library-inspector-workspace .library-inspector-stats {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.library-inspector-workspace .library-inspector-delivery {
+  flex-wrap: nowrap;
+  margin-top: 4px;
+}
+.library-inspector-workspace .library-inspector-delivery button {
+  white-space: nowrap;
 }

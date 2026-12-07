@@ -17,4 +17,4 @@ else
   PY=(uv run python)
 fi
 
-exec "${PY[@]}" -m tests.fakes.mock_printer --port "$PORT" --print-seconds 3
+exec "${PY[@]}" -m tests.fakes.mock_printer --port "$PORT" --print-seconds "${PLAYWRIGHT_MOCK_PRINT_SECONDS:-3}"

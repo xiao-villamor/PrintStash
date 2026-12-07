@@ -1,5 +1,6 @@
 "use client";
 
+import { ReadFailure } from "@/components/read-failure";
 import type { EditingBase } from "@/types/editing";
 
 import { PageFailure } from "@/components/page-failure";
@@ -12,18 +13,21 @@ import { useUiLocale } from "@/lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  History,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  Layers,
+  type LucideIcon,
   Boxes,
   CheckSquare,
   Square,
   ArrowDown,
   ArrowUp,
   FileText,
-  Plus,
   Trash2,
-  Upload,
 } from "lucide-react";
 
+import { Chip } from "@/components/ui/chip";
 import { Modal } from "@/components/ui/modal";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
@@ -66,7 +70,12 @@ import { queryKeys } from "@/lib/query-client";
 
 import "./library-items.css";
 import { Count, Cover } from "@/components/multipart-model-presentation";
-import { multipartError } from "@/lib/multipart-model-presentation";
+import {
+  multipartError,
+  partReadiness,
+  printablePartCount,
+  type PartReadiness,
+} from "@/lib/multipart-model-presentation";
 
 function modelLabel(model: MultipartModelCandidate, unavailable: string): string {
   return model.available && model.name ? model.name : unavailable;
@@ -98,6 +107,8 @@ function ModelPicker({
     data: candidates = [],
     isLoading,
     isError,
+    error: candidatesError,
+    isFetching: candidatesFetching,
     refetch,
   } = useMultipartModelCandidates(aggregateId, query, {
     enabled: open,
@@ -184,12 +195,12 @@ function ModelPicker({
             </Button>
           ))}
           {children.isError && (
-            <div role="alert" className="py-2 text-xs">
-              <p>{t("multipart.collectionsError")}</p>
-              <Button variant="outline" size="xs" onClick={() => void children.refetch()}>
-                {t("multipart.retry")}
-              </Button>
-            </div>
+            <ReadFailure
+              title={t("multipart.collectionsError")}
+              error={children.error}
+              onRetry={() => void children.refetch()}
+              retrying={children.isFetching}
+            />
           )}
           {folders.map((folder) => (
             <Button
@@ -220,12 +231,12 @@ function ModelPicker({
             </p>
           )}
           {isError && (
-            <div role="alert" className="space-y-2 py-8 text-sm">
-              <p>{t("multipart.candidatesError")}</p>
-              <Button variant="outline" size="sm" onClick={() => void refetch()}>
-                {t("multipart.retry")}
-              </Button>
-            </div>
+            <ReadFailure
+              title={t("multipart.candidatesError")}
+              error={candidatesError}
+              onRetry={() => void refetch()}
+              retrying={candidatesFetching}
+            />
           )}
           {!isLoading && !isError && candidates.length === 0 && (
             <p className="py-8 text-sm text-muted-foreground">{t("multipart.noCandidates")}</p>
@@ -265,7 +276,7 @@ function ModelPicker({
                           <Square className="h-5 w-5" />
                         )}
                       </span>
-                      <span className="h-10 w-10 shrink-0 overflow-hidden border border-border">
+                      <span className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-border">
                         <Cover src={candidate.thumbnail_url} alt="" />
                       </span>
                       <span className="min-w-0 flex-1">
@@ -338,7 +349,7 @@ function MemberRow({ model }: { model: MultipartModelCandidate }) {
   const legacyLabel = model.available ? model.legacy_label : null;
   const content = (
     <div className="flex min-w-0 items-center gap-3">
-      <span className="library-preview h-14 w-14 shrink-0 overflow-hidden border border-border">
+      <span className="library-preview h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-border">
         <Cover src={model.thumbnail_url} alt="" />
       </span>
       <span className="min-w-0">
@@ -381,6 +392,31 @@ function MemberRow({ model }: { model: MultipartModelCandidate }) {
   );
 }
 
+const READINESS_BADGE = {
+  ready: { key: "multipart.readiness.ready", Icon: CircleCheck, tone: "success" },
+  "choose-variant": {
+    key: "multipart.readiness.chooseVariant",
+    Icon: Layers,
+    tone: "warning",
+  },
+  "no-gcode": { key: "multipart.readiness.noGcode", Icon: CircleDashed, tone: "warning" },
+  unavailable: { key: "multipart.readiness.unavailable", Icon: CircleX, tone: "destructive" },
+} as const satisfies Record<
+  PartReadiness,
+  { key: string; Icon: LucideIcon; tone: "success" | "warning" | "destructive" }
+>;
+
+/** A part's readiness as the shared chip, tinted by how much attention it needs. */
+function PartReadinessBadge({ readiness }: { readiness: PartReadiness }) {
+  const { t } = useI18n();
+  const { key, Icon, tone } = READINESS_BADGE[readiness];
+  return (
+    <Chip tone={tone} icon={<Icon />}>
+      {t(key)}
+    </Chip>
+  );
+}
+
 function MultipartOverview({
   model,
   onAddFirst,
@@ -412,15 +448,84 @@ function MultipartOverview({
   const cover = model.cover_thumbnail_url ?? coverMember?.thumbnail_url ?? null;
 
   return (
-    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 pb-24 sm:px-6 md:pb-6">
+    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-4 py-5 pb-24 sm:px-6 md:pb-6">
       {model.description && (
         <p className="mb-5 whitespace-pre-wrap break-words text-sm text-muted-foreground">
           {model.description}
         </p>
       )}
+      <section
+        aria-label={t("multipart.detailsHeading")}
+        className="mb-4 flex min-w-0 flex-wrap gap-5 rounded-lg border border-border bg-card p-5"
+      >
+        <div
+          className="library-preview relative h-40 w-full shrink-0 overflow-hidden rounded-lg border border-border sm:w-64"
+          title={
+            model.cover_image_uploaded
+              ? t("multipart.uploadedCover")
+              : model.cover_image_url
+                ? t("multipart.customCover")
+                : coverMember
+                  ? modelLabel(coverMember, t("multipart.unavailable"))
+                  : model.name
+          }
+        >
+          <Cover src={cover} alt={model.name} />
+        </div>
+        <div className="flex min-w-0 flex-1 basis-64 flex-col justify-between gap-4">
+          <dl className="flex flex-wrap gap-x-8 gap-y-3">
+            <div>
+              <dt className="text-xs capitalize text-muted-foreground">
+                {t("multipart.parts", { count: "" }).trim()}
+              </dt>
+              <dd className="mt-1 text-xl font-semibold">{model.part_count}</dd>
+            </div>
+            <div>
+              <dt className="text-xs capitalize text-muted-foreground">
+                {t("multipart.pieces", { count: "" }).trim()}
+              </dt>
+              <dd className="mt-1 text-xl font-semibold">
+                {model.parts.reduce((total, part) => total + part.quantity, 0)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted-foreground">{uiText("Models")}</dt>
+              <dd className="mt-1 text-xl font-semibold">{model.model_count}</dd>
+            </div>
+          </dl>
+          {model.parts.length > 0 && (
+            <div className="max-w-sm">
+              <div className="mb-2 flex justify-between text-xs text-muted-foreground">
+                <span>{t("multipart.readyToPrint")}</span>
+                <span className="text-foreground">
+                  {t("multipart.readyOf", {
+                    ready: String(printablePartCount(model.parts)),
+                    total: String(model.parts.length),
+                  })}
+                </span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label={t("multipart.readyToPrint")}
+                aria-valuemin={0}
+                aria-valuemax={model.parts.length}
+                aria-valuenow={printablePartCount(model.parts)}
+                className="h-1.5 bg-muted"
+              >
+                <div
+                  className="h-full bg-primary"
+                  style={{
+                    width: `${(printablePartCount(model.parts) / model.parts.length) * 100}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
       <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         <section
-          className="min-w-0 overflow-hidden border border-border bg-card"
+          className="min-w-0 overflow-hidden rounded-lg border border-border bg-card"
           aria-labelledby="multipart-overview-parts"
         >
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
@@ -448,7 +553,7 @@ function MultipartOverview({
               action={
                 onAddFirst ? (
                   <Button type="button" size="sm" onClick={onAddFirst}>
-                    <Plus className="h-4 w-4" /> {t("multipart.addFirst")}
+                    {t("multipart.addFirst")}
                   </Button>
                 ) : undefined
               }
@@ -475,6 +580,9 @@ function MultipartOverview({
                     <span className="text-xs text-muted-foreground">
                       {part.models.length > 1 ? t("multipart.variants") : ""}
                     </span>
+                    <span className="ml-auto">
+                      <PartReadinessBadge readiness={partReadiness(part)} />
+                    </span>
                   </div>
                   <div className="space-y-3 pl-8">
                     {part.models.map((member) => (
@@ -493,50 +601,8 @@ function MultipartOverview({
         </section>
 
         <aside className="min-w-0 space-y-4">
-          <section className="overflow-hidden border border-border bg-card">
-            <div
-              className="library-preview relative h-[200px] border-b border-border"
-              title={
-                model.cover_image_uploaded
-                  ? t("multipart.uploadedCover")
-                  : model.cover_image_url
-                    ? t("multipart.customCover")
-                    : coverMember
-                      ? modelLabel(coverMember, t("multipart.unavailable"))
-                      : model.name
-              }
-            >
-              <Cover src={cover} alt={model.name} />
-            </div>
+          <section className="overflow-hidden rounded-lg border border-border bg-card">
             <dl className="grid grid-cols-2 gap-x-5 gap-y-3 px-5 py-4 text-xs">
-              <div>
-                <dt className="capitalize text-muted-foreground">
-                  {t("multipart.parts", { count: "" }).trim()}
-                </dt>
-                <dd className="mt-1 text-sm">
-                  <Count
-                    count={model.part_count}
-                    one={t("multipart.part")}
-                    many={t("multipart.parts")}
-                  />{" "}
-                  ·{" "}
-                  <Count
-                    count={model.parts.reduce((total, part) => total + part.quantity, 0)}
-                    one={t("multipart.piece")}
-                    many={t("multipart.pieces")}
-                  />
-                </dd>
-              </div>
-              <div>
-                <dt className="capitalize text-muted-foreground">{uiText("Models")}</dt>
-                <dd className="mt-1 text-sm">
-                  <Count
-                    count={model.model_count}
-                    one={t("multipart.model")}
-                    many={t("multipart.models")}
-                  />
-                </dd>
-              </div>
               <div>
                 <dt className="text-muted-foreground">{t("multipart.collectionLabel")}</dt>
                 <dd className="mt-1 text-sm">
@@ -549,7 +615,7 @@ function MultipartOverview({
               </div>
             </dl>
           </section>
-          <section className="border border-border bg-card">
+          <section className="rounded-lg border border-border bg-card">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-4">
               <h2 className="text-sm font-semibold">{t("multipart.guidesHeading")}</h2>
               {onUploadGuide && (
@@ -566,7 +632,7 @@ function MultipartOverview({
                   <input
                     ref={guideInput}
                     type="file"
-                    accept=".pdf,.md,.markdown,.txt,.png,.jpg,.jpeg,.gif,.webp"
+                    accept={GUIDE_FILE_TYPES}
                     className="hidden"
                     onChange={(event) => {
                       const file = event.target.files?.[0];
@@ -602,16 +668,14 @@ function MultipartOverview({
               </ul>
             )}
           </section>
-          <section className="flex items-center justify-between gap-3 border border-border bg-card p-5">
+          <section className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card p-5">
             <h2 className="text-sm font-semibold">{t("build.title")}</h2>
             <Button asChild variant="outline" size="sm">
-              <Link href="/builds">
-                <History className="h-4 w-4" /> {t("build.history")}
-              </Link>
+              <Link href="/builds">{t("build.history")}</Link>
             </Button>
           </section>
           {onDelete && (
-            <section className="space-y-2 border border-border bg-card p-5">
+            <section className="space-y-2 rounded-lg border border-border bg-card p-5">
               <h2 className="text-sm font-semibold">{t("multipart.delete")}</h2>
               <p className="text-xs text-muted-foreground">{t("multipart.deleteDescription")}</p>
               <Button
@@ -621,7 +685,7 @@ function MultipartOverview({
                 disabled={deleteBusy}
                 onClick={onDelete}
               >
-                <Trash2 className="h-4 w-4" /> {t("multipart.deleteConfirm")}
+                {t("multipart.deleteConfirm")}
               </Button>
             </section>
           )}
@@ -666,8 +730,11 @@ function PartEditorRow({
         <span className="mb-2 flex h-6 w-6 shrink-0 items-center justify-center bg-muted text-xs font-semibold text-foreground">
           {index + 1}
         </span>
-        <div className="min-w-0 flex-1">
-          <label htmlFor={`multipart-part-${part.id}`} className="text-xs text-muted-foreground">
+        <div className="min-w-0 flex-1 space-y-1">
+          <label
+            htmlFor={`multipart-part-${part.id}`}
+            className="block text-xs leading-4 text-muted-foreground"
+          >
             {t("multipart.partName")}
           </label>
           <Input
@@ -675,19 +742,24 @@ function PartEditorRow({
             value={part.name}
             onChange={(event) => onName(event.target.value)}
             placeholder={t("multipart.partNamePlaceholder")}
-            className="mt-1"
           />
         </div>
-        <label className="col-start-2 space-y-1 text-xs text-muted-foreground sm:col-start-3 sm:row-start-1">
-          {t("build.quantity")}
+        <div className="col-start-2 min-w-0 space-y-1 sm:col-start-3 sm:row-start-1">
+          <label
+            htmlFor={`multipart-part-${part.id}-quantity`}
+            className="block text-xs leading-4 text-muted-foreground"
+          >
+            {t("build.quantity")}
+          </label>
           <Input
+            id={`multipart-part-${part.id}-quantity`}
             type="number"
             min={1}
             max={10000}
             value={part.quantity}
             onChange={(event) => onQuantity(Number(event.target.value))}
           />
-        </label>
+        </div>
         <div className="col-start-2 flex items-center gap-1 sm:col-start-4 sm:row-start-1">
           <Button
             type="button"
@@ -713,7 +785,7 @@ function PartEditorRow({
           </Button>
           <Button
             type="button"
-            variant="ghost"
+            variant="danger"
             size="sm"
             onClick={onRemovePart}
             aria-label={`${t("multipart.removePart")}: ${index + 1}`}
@@ -732,7 +804,7 @@ function PartEditorRow({
             <MemberRow model={model} />
             <Button
               type="button"
-              variant="ghost"
+              variant="danger"
               size="sm"
               onClick={() => onRemoveModel(model.choice_id, model.id)}
               aria-label={`${t("multipart.removeModel")}: ${model.available ? modelLabel(model, t("multipart.unavailable")) : t("multipart.unavailable")}`}
@@ -763,6 +835,8 @@ export function MultipartModelDetailPage() {
   return <MultipartDetail key={params.id} id={Number(params.id)} />;
 }
 
+const GUIDE_FILE_TYPES = ".pdf,.md,.markdown,.txt,.png,.jpg,.jpeg,.gif,.webp,.mp4,.mov";
+
 type CoverIntent = { kind: "upload"; file: File } | { kind: "remove" };
 
 function MultipartDetail({ id }: { id: number }) {
@@ -776,6 +850,7 @@ function MultipartDetail({ id }: { id: number }) {
   const {
     data: serverModel,
     isLoading,
+    isFetching,
     error,
     refetch,
   } = useMultipartModel(Number.isFinite(id) ? id : null);
@@ -896,7 +971,9 @@ function MultipartDetail({ id }: { id: number }) {
     setGuideBusy(true);
     setSaveError(null);
     try {
-      const guide = await uploadDocument(file, model.collection_id, undefined, model.id);
+      const guide = await uploadDocument(file, model.collection_id, undefined, {
+        multipartModelId: model.id,
+      });
       if (!isCurrent()) return;
       const add = (base: MultipartModelRead) => ({
         ...base,
@@ -1219,11 +1296,13 @@ function MultipartDetail({ id }: { id: number }) {
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       {error && !denied && (
-        <div role="alert" className="border-b border-border bg-muted px-4 py-3">
-          <p>{t("multipart.detailError")}</p>
-          <Button variant="outline" onClick={() => void refetch()}>
-            {uiText("Retry")}
-          </Button>
+        <div className="px-4">
+          <ReadFailure
+            title={t("multipart.detailLoadError")}
+            error={error}
+            onRetry={() => void refetch()}
+            retrying={isFetching}
+          />
         </div>
       )}
       {editProblem && (
@@ -1303,7 +1382,7 @@ function MultipartDetail({ id }: { id: number }) {
         description={t("multipart.deleteDescription")}
         confirmLabel={t("multipart.deleteConfirm")}
       />
-      <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 bg-background px-4 pb-2 pt-6 sm:px-6">
+      <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 bg-background px-4 pb-2 pt-6 sm:ps-6 sm:pe-8.5">
         <div className="flex w-full min-w-0 items-center gap-3 sm:w-auto sm:flex-1 sm:gap-4">
           <div className="min-w-0">
             <h1 className="break-words text-2xl font-semibold leading-tight text-foreground">
@@ -1368,9 +1447,9 @@ function MultipartDetail({ id }: { id: number }) {
         )}
       </header>
       {isEditing ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 pb-24 sm:px-6 md:pb-6">
+        <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-4 py-5 pb-24 sm:px-6 md:pb-6">
           <div className="grid min-w-0 items-start gap-5">
-            <section className="min-w-0 overflow-hidden border border-border bg-card [&>fieldset]:border-x-0 [&>fieldset]:border-t-0">
+            <section className="min-w-0 overflow-hidden rounded-lg border border-border bg-card [&>fieldset]:border-x-0 [&>fieldset]:border-t-0">
               <div className="border-b border-border px-5 py-4">
                 <div>
                   <h2 className="text-sm font-semibold">{t("multipart.contents")}</h2>
@@ -1488,7 +1567,7 @@ function MultipartDetail({ id }: { id: number }) {
                         aria-haspopup="dialog"
                         aria-expanded={collectionPickerOpen}
                         aria-label={t("multipart.collectionLabel")}
-                        className="h-10 w-full rounded-md border border-input bg-background px-3 text-left text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                        className="h-10 w-full rounded-md border border-input bg-field-surface px-3 text-left text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                       >
                         {model.collection_label || t("multipart.vaultOnly")}
                       </button>
@@ -1524,7 +1603,7 @@ function MultipartDetail({ id }: { id: number }) {
                     onChange={(event) => setDraft({ ...model, description: event.target.value })}
                     disabled={!canEdit}
                     rows={3}
-                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                    className="w-full rounded-md border border-input bg-field-surface px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                   />
                 </label>
                 <div className="space-y-3">
@@ -1543,7 +1622,6 @@ function MultipartDetail({ id }: { id: number }) {
                       disabled={!canEdit || busy || coverBusy || editProblem !== null}
                       loading={coverBusy}
                     >
-                      <Upload className="h-4 w-4" />
                       {model.cover_image_uploaded
                         ? t("multipart.replaceCover")
                         : t("multipart.uploadCover")}
@@ -1557,7 +1635,7 @@ function MultipartDetail({ id }: { id: number }) {
                         disabled={!canEdit || busy || coverBusy || editProblem !== null}
                         aria-label={t("multipart.removeUploadedCover")}
                       >
-                        <Trash2 className="h-4 w-4" /> {t("multipart.removeCover")}
+                        {t("multipart.removeCover")}
                       </Button>
                     )}
                     <input
@@ -1623,12 +1701,12 @@ function MultipartDetail({ id }: { id: number }) {
                     disabled={!canEdit || guideBusy}
                     loading={guideBusy}
                   >
-                    <Upload className="h-4 w-4" /> {t("multipart.uploadGuide")}
+                    {t("multipart.uploadGuide")}
                   </Button>
                   <input
                     ref={guideInput}
                     type="file"
-                    accept=".pdf,.md,.markdown,.txt,.png,.jpg,.jpeg,.gif,.webp"
+                    accept={GUIDE_FILE_TYPES}
                     className="hidden"
                     onChange={(event) => {
                       const file = event.target.files?.[0];

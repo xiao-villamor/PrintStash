@@ -137,6 +137,60 @@ describe("MultipartModelDetailPage", () => {
     );
   });
 
+  it("summarises readiness for every part plus the set total", async () => {
+    renderApp(<MultipartModelDetailPage />, {
+      at: "/multipart-models/7",
+      routePath: "/multipart-models/:id",
+      routes: {
+        "GET /api/v1/multipart-models/7": json(
+          aMultipart({
+            part_count: 4,
+            model_count: 5,
+            parts: [
+              { id: 1, name: "Base", sort_order: 0, quantity: 1, models: [model] },
+              {
+                id: 2,
+                name: "Lid",
+                sort_order: 1,
+                quantity: 2,
+                models: [
+                  { ...model, id: 20, choice_id: 201, name: "Lid", gcode_revision_count: 0 },
+                ],
+              },
+              { id: 3, name: "Handle", sort_order: 2, quantity: 1, models: [model, alternative] },
+              {
+                id: 4,
+                name: "Gone",
+                sort_order: 3,
+                quantity: 1,
+                models: [{ ...model, id: 30, choice_id: 301, available: false }],
+              },
+            ],
+          }),
+        ),
+      },
+    });
+    await screen.findByRole("heading", { name: "Pieces to print" });
+    expect(screen.getByText("Ready")).toHaveAttribute("data-tone", "success");
+    expect(screen.getByText("No G-code")).toHaveAttribute("data-tone", "warning");
+    expect(screen.getByText("Choose variant")).toHaveAttribute("data-tone", "warning");
+    expect(screen.getByText("Unavailable")).toHaveAttribute("data-tone", "destructive");
+    const progress = screen.getByRole("progressbar", { name: "Ready to print" });
+    expect(progress).toHaveAttribute("aria-valuenow", "2");
+    expect(progress).toHaveAttribute("aria-valuemax", "4");
+    expect(screen.getByText("2 of 4 parts")).toBeVisible();
+  });
+
+  it("shows no readiness progress for a set without parts", async () => {
+    renderApp(<MultipartModelDetailPage />, {
+      at: "/multipart-models/7",
+      routePath: "/multipart-models/:id",
+      routes: { "GET /api/v1/multipart-models/7": json(aMultipart()) },
+    });
+    await screen.findByRole("heading", { name: "Pieces to print" });
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
   it("keeps the detail available after deletion fails", async () => {
     const user = userEvent.setup();
     renderApp(<MultipartModelDetailPage />, {
@@ -525,14 +579,14 @@ describe("MultipartModelDetailPage", () => {
     expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("");
   });
 
-  it("shows vault only when no collection is assigned", async () => {
+  it("shows no collection when no collection is assigned", async () => {
     renderApp(<MultipartModelDetailPage />, {
       at: "/multipart-models/7",
       routePath: "/multipart-models/:id",
       routes: { "GET /api/v1/multipart-models/7": json(aMultipart()) },
     });
 
-    expect(await screen.findByText("Vault only")).toBeVisible();
+    expect(await screen.findByText("No collection")).toBeVisible();
   });
 
   it("returns to the originating unified-library view after deleting the set", async () => {
@@ -750,7 +804,11 @@ describe("MultipartModelDetailPage", () => {
     );
   });
 
-  it("uploads a guide directly from the overview", async () => {
+  it.each([
+    ["assembly.pdf", "application/pdf", "pdf"],
+    ["assembly.mp4", "video/mp4", "other"],
+    ["assembly.mov", "video/quicktime", "other"],
+  ])("uploads %s as a guide from the overview", async (filename, mimeType, kind) => {
     const user = userEvent.setup();
     renderApp(<MultipartModelDetailPage />, {
       at: "/multipart-models/7",
@@ -762,11 +820,12 @@ describe("MultipartModelDetailPage", () => {
           edit_epoch: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           edit_version: 1,
           name: "Assembly",
-          kind: "pdf",
+          kind,
           collection: null,
           collection_id: null,
           multipart_model_id: 7,
-          filename: "assembly.pdf",
+          model_id: null,
+          filename,
           effective_role: "admin",
           updated_at: "2026-01-02T00:00:00Z",
           body: null,
@@ -777,7 +836,7 @@ describe("MultipartModelDetailPage", () => {
     expect(await screen.findByRole("button", { name: "Upload guide" })).toBeEnabled();
     const input = document.querySelector<HTMLInputElement>('input[type="file"][accept^=".pdf"]');
     expect(input).not.toBeNull();
-    await user.upload(input!, new File(["pdf"], "assembly.pdf", { type: "application/pdf" }));
+    await user.upload(input!, new File(["guide"], filename, { type: mimeType }));
     expect(await screen.findByRole("link", { name: "Assembly" })).toHaveAttribute(
       "href",
       "/documents/44",
@@ -795,6 +854,7 @@ describe("MultipartModelDetailPage", () => {
       collection: null,
       collection_id: null,
       multipart_model_id: 7,
+      model_id: null,
       filename: "assembly.pdf",
       effective_role: "admin" as const,
       updated_at: "2026-01-02T00:00:00Z",
@@ -1036,7 +1096,7 @@ describe("MultipartModelDetailPage", () => {
     await waitFor(() => expect(requestsWithMethod("PUT")).toHaveLength(1));
     expect(JSON.parse(requestsWithMethod("PUT")[0].body).cover_image_url).toBe(coverImageUrl);
     expect(await screen.findByTitle("Custom cover image")).toBeVisible();
-    expect(screen.getByRole("img", { name: "Desk organiser" })).toHaveAttribute(
+    expect(await screen.findByRole("img", { name: "Desk organiser" })).toHaveAttribute(
       "src",
       coverImageUrl,
     );
@@ -1597,7 +1657,7 @@ describe("ModelPicker", () => {
     });
 
     await user.click(await screen.findByRole("button", { name: "Add a part" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load models. Try again.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load models.");
     route({ "GET /api/v1/multipart-models/7/candidates": json([model]) });
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
@@ -1724,6 +1784,17 @@ describe("MultipartModelCard editing", () => {
       edit_epoch: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       edit_version: 9,
     });
+  });
+});
+
+describe("MultipartModelCard size", () => {
+  it("lets its body take the height of its content, like a plain Model card", () => {
+    renderApp(<MultipartModelCard item={aMultipart({ part_count: 2, model_count: 2 })} />);
+
+    // A fixed minimum here made every set taller than the Models beside it.
+    const body = screen.getByRole("heading", { name: "Desk organiser" }).parentElement;
+    expect(body).not.toBeNull();
+    expect([...(body?.classList ?? [])].filter((name) => name.startsWith("min-h-"))).toEqual([]);
   });
 });
 

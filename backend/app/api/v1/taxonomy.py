@@ -23,17 +23,22 @@ from fastapi import (
 from fastapi import (
     File as FileParam,
 )
-from printstash_core.files import slugify
 from sqlalchemy import func
 from sqlalchemy import select as sa_select
-from sqlmodel import Session, delete, select
+from sqlmodel import Session, col, delete, select
 
 from app.api.artifact_responses import serve_stored_file
 from app.api.command_actor import CommandActor, command_session, require_command_writer
 from app.api.command_execution import bounded_command
 from app.core.config import settings
 from app.core.http import get_or_404
-from app.core.security import require_auth, require_user
+from app.core.security import (
+    ApiKeyOperation,
+    allow_scoped_api_key,
+    require_auth,
+    require_superuser,
+    require_user,
+)
 from app.core.time import utcnow
 from app.db.models import (
     Collection,
@@ -51,8 +56,15 @@ from app.db.models import (
 from app.db.projections import content_changed
 from app.db.scopes import live
 from app.db.session import get_session
+from app.modules.derivatives import repair
 from app.modules.identity import rbac
-from app.modules.library import collection_tree, library_search, taxonomy, trash
+from app.modules.library import (
+    collection_covers,
+    collection_tree,
+    library_search,
+    taxonomy,
+    trash,
+)
 from app.modules.storage.storage_backend.contracts import StorageCollisionError
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import (
@@ -60,12 +72,19 @@ from app.modules.storage.storage_ownership import (
     adopt_publication,
     prepare_bytes,
 )
+from app.schemas.collection_covers import (
+    AutomaticCover,
+    CollectionCover,
+    ImageCover,
+    ModelsCover,
+)
 from app.schemas.models import (
     CollectionCreate,
     CollectionImageUpload,
     CollectionLookupRead,
     CollectionMove,
     CollectionPage,
+    CollectionPermissionBulkGrant,
     CollectionPermissionRead,
     CollectionPermissionUpdate,
     CollectionRead,
@@ -114,6 +133,7 @@ def _collection_read(
         ),
         tags=tags.get(collection.id or 0, []),
         has_readme=bool(collection.readme),
+        has_custom_cover=collection.cover_selection is not None,
     )
 
 
@@ -161,6 +181,7 @@ def list_collection_children(
     response_model=CollectionLookupRead,
     summary="Find a collection by path or id, with its visible ancestors",
 )
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def lookup_collection(
     path: Optional[str] = Query(None, min_length=1, max_length=512),
     collection_id: Optional[int] = Query(None, alias="id", ge=1),
@@ -183,6 +204,7 @@ def lookup_collection(
     response_model=CollectionPage,
     summary="Search collections by name, at a minimum role",
 )
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def search_collections(
     q: str = Query("", max_length=128),
     min_role: CollectionRole = Query(CollectionRole.VIEW),
@@ -227,6 +249,7 @@ def list_collections(
             Collection.parent_id,
             # Only whether a readme exists; the text can be large.
             func.coalesce(func.length(Collection.readme), 0) > 0,
+            col(Collection.cover_selection).is_not(None),
         )
         .where(Collection.id.in_(visible))  # type: ignore[union-attr]
         .order_by(Collection.path)
@@ -239,10 +262,10 @@ def list_collections(
         ).all()
     )
     totals = taxonomy.subtree_totals(
-        {path: direct_counts.get(cid, 0) for cid, _, _, path, _, _ in rows}
+        {path: direct_counts.get(cid, 0) for cid, _, _, path, _, _, _ in rows}
     )
     roles = rbac.effective_roles_for_paths(
-        session, current_user, ((cid, path) for cid, _, _, path, _, _ in rows)
+        session, current_user, ((cid, path) for cid, _, _, path, _, _, _ in rows)
     )
     tags_by_collection = collection_tree.collection_tags(session, visible)
     return [
@@ -256,8 +279,9 @@ def list_collections(
             effective_role=roles[cid],
             tags=tags_by_collection.get(cid, []),
             has_readme=has_readme,
+            has_custom_cover=has_custom_cover,
         )
-        for cid, name, slug, path, parent_id, has_readme in rows
+        for cid, name, slug, path, parent_id, has_readme, has_custom_cover in rows
     ]
 
 
@@ -290,15 +314,15 @@ def create_collection(
             model_count=_collection_model_count(session, collection.path, current_user),
         )
 
-    slug = slugify(name)
+    slug = taxonomy.collection_slug(name)
     parent_id = payload.parent_id
-    path = slug
+    path = taxonomy.collection_child_path(None, slug)
     if parent_id is not None:
         parent = get_or_404(session, Collection, payload.parent_id, "parent_not_found")
         rbac.require_collection_role(
             session, current_user, parent.id, CollectionRole.ADMIN
         )
-        path = f"{parent.path}/{slug}"
+        path = taxonomy.collection_child_path(parent.path, slug)
     elif not current_user.is_superuser:
         raise HTTPException(status_code=403, detail="root_collection_admin_required")
 
@@ -356,7 +380,7 @@ def move_collection(
     new_name = payload.name.strip() if payload.name is not None else col.name
     if not new_name:
         raise HTTPException(status_code=422, detail="collection_name_required")
-    new_slug = slugify(new_name)
+    new_slug = taxonomy.collection_slug(new_name)
     if new_parent_id is not None:
         parent = get_or_404(session, Collection, new_parent_id, "parent_not_found")
         if moving:
@@ -365,7 +389,7 @@ def move_collection(
             )
         if parent.path == col.path or parent.path.startswith(col.path + "/"):
             raise HTTPException(status_code=400, detail="circular_reference")
-        new_path = f"{parent.path}/{new_slug}"
+        new_path = taxonomy.collection_child_path(parent.path, new_slug)
     else:
         if moving and not current_user.is_superuser:
             raise HTTPException(
@@ -395,7 +419,9 @@ def move_collection(
         select(Collection).where(Collection.path.startswith(old_prefix + "/"))  # type: ignore[union-attr]
     ).all()
     for desc in descendants:
-        desc.path = new_path + desc.path[len(old_prefix) :]
+        desc.path = taxonomy.collection_child_path(
+            new_path, desc.path[len(old_prefix) + 1 :]
+        )
         session.add(desc)
 
     col.parent_id = new_parent_id
@@ -453,6 +479,87 @@ def replace_collection_tags(
 
 
 @router.get(
+    "/collections/{collection_id}/cover",
+    response_model=CollectionCover,
+    summary="Read a collection's cover selection",
+)
+def get_collection_cover(
+    collection_id: int,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> CollectionCover:
+    collection = get_or_404(session, Collection, collection_id, "collection_not_found")
+    rbac.require_collection_role(
+        session, current_user, collection_id, CollectionRole.EDIT
+    )
+    return collection_covers.read_cover(
+        session, current_user, collection.path, collection.cover_selection
+    )
+
+
+@router.put(
+    "/collections/{collection_id}/cover",
+    response_model=CollectionCover,
+    dependencies=[Depends(require_auth)],
+    summary="Set a collection's cover selection",
+)
+def set_collection_cover(
+    collection_id: int,
+    payload: CollectionCover,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> CollectionCover:
+    collection = get_or_404(session, Collection, collection_id, "collection_not_found")
+    rbac.require_collection_role(
+        session, current_user, collection_id, CollectionRole.EDIT
+    )
+    if isinstance(payload, ImageCover):
+        backend = get_backend()
+        if not backend.exists(
+            backend.collection_image_key(collection_id, payload.filename)
+        ):
+            raise HTTPException(status_code=404, detail="image_not_found")
+    if isinstance(
+        payload, ModelsCover
+    ) and payload.model_ids != collection_covers.eligible_model_ids(
+        session, current_user, collection.path, payload.model_ids
+    ):
+        raise HTTPException(
+            status_code=422, detail="collection_cover_models_unavailable"
+        )
+
+    selection = None if isinstance(payload, AutomaticCover) else payload.model_dump()
+    if selection != collection.cover_selection:
+        collection.cover_selection = selection
+        collection.updated_by = current_user.id
+        session.add(collection)
+        content_changed(session, "collection", [collection_id])
+        session.commit()
+    return payload
+
+
+@router.post(
+    "/collections/{collection_id}/thumbnails/regenerate",
+    status_code=202,
+    dependencies=[Depends(require_auth)],
+    summary="Recreate model thumbnails in this collection",
+)
+def regenerate_collection_thumbnails(
+    collection_id: int,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> dict[str, int]:
+    if not session.exec(
+        select(Collection.id).where(Collection.id == collection_id, live(Collection))
+    ).first():
+        raise HTTPException(status_code=404, detail="collection_not_found")
+    rbac.require_collection_role(
+        session, current_user, collection_id, CollectionRole.EDIT
+    )
+    return {"queued": repair.request_collection_thumbnails(session, collection_id)}
+
+
+@router.get(
     "/collections/{collection_id}/readme",
     response_model=CollectionReadmeRead,
     summary="Get a collection's markdown landing page",
@@ -495,7 +602,7 @@ def set_collection_readme(
     "/collections/{collection_id}/images",
     response_model=CollectionImageUpload,
     status_code=status.HTTP_201_CREATED,
-    summary="Upload an image for a collection's readme",
+    summary="Upload an image for a collection",
 )
 @bounded_command
 def upload_collection_image(
@@ -554,12 +661,14 @@ def upload_collection_image(
             if candidate is not None and abandon_publication(session, candidate):
                 backend.rollback_create(candidate.receipt)
             raise
-        return CollectionImageUpload(url=f"/api/v1/collections/{col.id}/images/{name}")
+        return CollectionImageUpload(
+            url=collection_covers.image_url(collection_id, name)
+        )
 
 
 @router.get(
     "/collections/{collection_id}/images/{name}",
-    summary="Serve an image embedded in a collection's readme",
+    summary="Serve a collection image",
 )
 def get_collection_image(
     collection_id: int,
@@ -735,7 +844,7 @@ def create_tag(
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
 ) -> TagRead:
-    slug = slugify(payload.name)
+    slug = taxonomy.tag_slug(payload.name)
     if session.exec(select(Tag).where(Tag.slug == slug)).first():
         raise HTTPException(status_code=409, detail="tag_already_exists")
 
@@ -799,6 +908,7 @@ def list_collection_permissions(
             collection_id=permission.collection_id,
             role=permission.role,
             inherited=False,
+            include_descendants=permission.include_descendants,
         )
         for permission, user in rows
     ]
@@ -833,9 +943,12 @@ def upsert_collection_permission(
             collection_id=collection_id,
             user_id=user_id,
             role=payload.role,
+            include_descendants=payload.include_descendants,
         )
     else:
         permission.role = payload.role
+        if "include_descendants" in payload.model_fields_set:
+            permission.include_descendants = payload.include_descendants
         permission.updated_at = utcnow()
     session.add(permission)
     session.commit()
@@ -845,7 +958,28 @@ def upsert_collection_permission(
         collection_id=collection_id,
         role=permission.role,
         inherited=False,
+        include_descendants=permission.include_descendants,
     )
+
+
+@router.put(
+    "/collections/permissions/all/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    summary="Grant a role on all live collection trees",
+)
+def grant_all_collection_permissions(
+    user_id: int,
+    payload: CollectionPermissionBulkGrant,
+    _: User = Depends(require_superuser),
+    _auth: None = Depends(require_auth),
+    session: Session = Depends(get_session),
+) -> Response:
+    target = get_or_404(session, User, user_id, "user_not_found")
+    if target.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="user_not_found")
+    rbac.grant_all_collection_trees(session, user_id, payload.role)
+    return Response(status_code=204)
 
 
 @router.delete(

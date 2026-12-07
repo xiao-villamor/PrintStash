@@ -22,6 +22,22 @@ import { aModel, aModelListItem, aMultipartModel } from "../../src/test-support/
 
 useMockApi();
 
+async function notifyVisibleLibrary(page: Page, observedChange: () => boolean): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        if (observedChange()) return true;
+        // A visibility notification can coalesce with the startup revision read.
+        await page.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
+        );
+        return observedChange();
+      },
+      { timeout: 5_000 },
+    )
+    .toBe(true);
+}
+
 test.describe("vault route", () => {
   test("preserves range selection across a page append", async ({ page }) => {
     const models = Array.from({ length: 4 }, (_, index) =>
@@ -114,11 +130,13 @@ test.describe("vault route", () => {
   test("applies a change to a single-page library by itself", async ({ page }) => {
     const browseRequests: string[] = [];
     let changed = false;
-    await page.route("**/api/v1/models/browse/revision", (route) =>
-      route.fulfill({
+    let observedChange = false;
+    await page.route("**/api/v1/models/browse/revision", (route) => {
+      observedChange = changed;
+      return route.fulfill({
         json: { browse_revision: changed ? "r2" : "r1", authorization_revision: "a1" },
-      }),
-    );
+      });
+    });
     await page.route("**/api/v1/models/browse?**", (route) => {
       browseRequests.push(route.request().url());
       return route.fulfill({
@@ -143,13 +161,7 @@ test.describe("vault route", () => {
     await expect(page.getByText("Original bracket", { exact: true })).toBeVisible();
     const initialReads = browseRequests.length;
     changed = true;
-    const authorityRead = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/v1/models/browse/revision",
-    );
-    await page.evaluate(() =>
-      document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
-    );
-    await authorityRead;
+    await notifyVisibleLibrary(page, () => observedChange);
 
     await expect(page.getByText("Current bracket", { exact: true })).toBeVisible();
     await expect(
@@ -163,13 +175,15 @@ test.describe("vault route", () => {
   test("a Model added to the open view eases in while the others stay put", async ({ page }) => {
     await recordAnimationStarts(page);
     let changed = false;
+    let observedChange = false;
     const existing = aModelListItem({ id: 1, name: "Existing bracket", thumbnail_url: null });
     const added = aModelListItem({ id: 2, name: "Added bracket", thumbnail_url: null });
-    await page.route("**/api/v1/models/browse/revision", (route) =>
-      route.fulfill({
+    await page.route("**/api/v1/models/browse/revision", (route) => {
+      observedChange = changed;
+      return route.fulfill({
         json: { browse_revision: changed ? "r2" : "r1", authorization_revision: "a1" },
-      }),
-    );
+      });
+    });
     await page.route("**/api/v1/models/browse?**", (route) =>
       route.fulfill({
         json: {
@@ -187,16 +201,17 @@ test.describe("vault route", () => {
     await page.goto("/");
     await expect(page.getByText("Existing bracket", { exact: true })).toBeVisible();
     changed = true;
-    await page.evaluate(() =>
-      document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
-    );
+    await notifyVisibleLibrary(page, () => observedChange);
 
     const arrival = page.locator("article", { hasText: "Added bracket" });
     await expect(arrival).toBeVisible();
     await expect
       .poll(async () =>
         (await animationStarts(page))
-          .filter((start) => start.name === "card-arrive")
+          .filter(
+            (start) =>
+              start.name === "fade-in" && start.target.split(" ").includes("animate-card-arrive"),
+          )
           .map((start) => start.text),
       )
       .toEqual([expect.stringContaining("Added bracket")]);
@@ -397,7 +412,9 @@ test.describe("vault route", () => {
       if (url.pathname === "/api/v1/models/browse") views.push(url.searchParams.get("view") ?? "");
     });
     await page.goto("/?type=multipart&sort=name-asc");
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await page
       .getByRole("main")
       .getByRole("button", { name: /maraio/ })
@@ -405,7 +422,9 @@ test.describe("vault route", () => {
     await expect(page.getByRole("heading", { name: "maraio" })).toBeVisible();
     await expect(page).toHaveURL((url) => url.searchParams.get("type") === "multipart");
     await page.goBack();
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await expect(page).toHaveURL(
       (url) => !url.searchParams.has("c") && url.searchParams.get("type") === "multipart",
     );
@@ -419,7 +438,9 @@ test.describe("vault route", () => {
       .getByRole("navigation", { name: "Navigation", exact: true })
       .getByRole("link", { name: "PrintStash", exact: true })
       .click();
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
 
     await page
       .getByRole("main")
@@ -430,20 +451,24 @@ test.describe("vault route", () => {
 
     await page.goBack();
     await expect(page).toHaveURL(/\/\?type=all&sort=date-desc$/);
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
 
     await page.goBack();
     await expect(page).toHaveURL(/\/settings$/);
   });
 
-  test("vault display choice survives reload", async ({ page }) => {
+  test("keeps the gallery More menu focused on its actions", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Display" }).click();
-    await page.getByRole("menuitem", { name: "List View" }).click();
-    await expect(page.getByText("Thumb", { exact: true })).toBeVisible();
-    await page.reload();
-    await expect(page.getByText("Thumb", { exact: true })).toBeVisible();
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem", { name: "Similar models" })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Documents" })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "New multipart set" })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Display" })).toHaveCount(0);
+    await expect(menu.getByRole("menuitem", { name: /Saved views/ })).toHaveCount(0);
+    await expect(menu.getByRole("menuitemcheckbox", { name: "Favorites" })).toHaveCount(0);
   });
 
   test("vault sort requests one globally sorted cursor page", async ({ page }) => {
@@ -457,7 +482,6 @@ test.describe("vault route", () => {
       page.getByRole("main").getByRole("link", { name: "skadis_kitchen-roll_screw", exact: true }),
     ).toBeVisible();
 
-    await page.getByRole("button", { name: "Sort models" }).click();
     await Promise.all([
       page.waitForRequest((request) => {
         const url = new URL(request.url());
@@ -466,7 +490,7 @@ test.describe("vault route", () => {
           url.searchParams.get("sort") === "success-desc"
         );
       }),
-      page.getByRole("menuitemradio", { name: "Best success rate" }).click(),
+      page.getByRole("combobox", { name: "Sort models" }).selectOption("success-desc"),
     ]);
     await expect(
       page.getByRole("main").getByRole("link", { name: "skadis_kitchen-roll_screw", exact: true }),
@@ -487,13 +511,15 @@ test.describe("vault route", () => {
     });
 
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await expect.poll(() => roots.length).toBeGreaterThan(0);
     expect(roots.every((url) => url.searchParams.get("limit") === "50")).toBe(true);
-    await expect(page.getByRole("dialog", { name: "Collections", exact: true })).toBeHidden();
+    await expect(page.getByRole("dialog", { name: "Library", exact: true })).toBeHidden();
     const restoredReads = roots.length;
     await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "Collections", exact: true })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Library", exact: true })).toBeVisible();
     await page.waitForTimeout(200);
     expect(roots).toHaveLength(restoredReads);
   });
@@ -546,8 +572,14 @@ test.describe("vault route on a phone-width viewport", () => {
   test("names the collection it is showing", async ({ page }) => {
     await gotoMobileVault(page);
 
-    await expect(page.getByRole("heading", { name: "All Models" })).toBeVisible();
-    await expect(page.getByText(/^\d+ items? shown$/)).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
+    await expect(
+      page
+        .locator(".library-collection-meta")
+        .getByText(/^\d+ (?:models?|items?)$/, { exact: true }),
+    ).toBeVisible();
   });
 
   test("offers exactly one Upload button", async ({ page }) => {
@@ -572,7 +604,7 @@ test.describe("vault route on a phone-width viewport", () => {
   test("keeps the three bar controls on one row of equal height", async ({ page }) => {
     await gotoMobileVault(page);
     const filters = page.getByRole("button", { name: "Filters", exact: true });
-    const sort = page.getByRole("button", { name: "Sort models", exact: true });
+    const sort = page.getByRole("combobox", { name: "Sort models", exact: true });
     const more = mobileMore(page);
 
     await expectTouchTarget(filters);
@@ -608,17 +640,16 @@ test.describe("vault route on a phone-width viewport", () => {
     await gotoMobileVault(page);
 
     await expect(page.getByRole("button", { name: "Filters", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Sort models", exact: true })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Sort models", exact: true })).toBeVisible();
   });
 
   test("reports the sort it applied from the toolbar", async ({ page }) => {
     await gotoMobileVault(page);
-    const sort = page.getByRole("button", { name: "Sort models", exact: true });
+    const sort = page.getByRole("combobox", { name: "Sort models", exact: true });
 
-    await sort.click();
-    await page.getByRole("menuitemradio", { name: "Best success rate" }).click();
+    await sort.selectOption("success-desc");
 
-    await expect(sort).toContainText("Best success rate");
+    await expect(sort).toHaveValue("success-desc");
   });
 
   test("keeps remaining secondary actions in the More menu", async ({ page }) => {
@@ -626,48 +657,13 @@ test.describe("vault route on a phone-width viewport", () => {
 
     const menu = await openMobileMore(page);
 
-    await expect(menu.getByRole("menuitemcheckbox", { name: "Favorites" })).toBeVisible();
-    await expect(menu.getByRole("menuitem", { name: /Saved views/ })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Documents" })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: /Saved views/ })).toHaveCount(0);
     await expect(menu.getByRole("menuitemcheckbox", { name: "Select" })).toHaveCount(0);
-    await expect(menu.getByRole("menuitem", { name: "Display" })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Display" })).toHaveCount(0);
     if (process.env.PRINTSTASH_CAPTURE_UI) {
       await page.screenshot({ path: "/tmp/printstash-all-models-360-more.png", fullPage: true });
     }
-  });
-
-  test("reports a toggle as off before it is used", async ({ page }) => {
-    // A checkbox with no checked state is one a screen reader cannot report, and
-    // the menu closes after each use — so its state is the only memory of it.
-    await gotoMobileVault(page);
-
-    const menu = await openMobileMore(page);
-
-    await expect(menu.getByRole("menuitemcheckbox", { name: "Favorites" })).toHaveAttribute(
-      "aria-checked",
-      "false",
-    );
-  });
-
-  test("filters to favourites from the menu", async ({ page }) => {
-    await gotoMobileVault(page);
-    const menu = await openMobileMore(page);
-
-    await menu.getByRole("menuitemcheckbox", { name: "Favorites" }).click();
-
-    await expect(page).toHaveURL(/[?&]favorites=true/);
-  });
-
-  test("reports the favourites toggle as on afterwards", async ({ page }) => {
-    await gotoMobileVault(page);
-    const menu = await openMobileMore(page);
-    await menu.getByRole("menuitemcheckbox", { name: "Favorites" }).click();
-
-    await openMobileMore(page);
-
-    await expect(page.getByRole("menuitemcheckbox", { name: "Favorites" })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
   });
 
   test("offers a way out of keyboard selection mode", async ({ page }) => {
@@ -680,92 +676,5 @@ test.describe("vault route on a phone-width viewport", () => {
     await expect(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await expect(page.getByRole("button", { name: "Done", exact: true })).toHaveCount(0);
-  });
-
-  test("switches the display from the menu", async ({ page }) => {
-    await gotoMobileVault(page);
-    const menu = await openMobileMore(page);
-
-    await menu.getByRole("menuitem", { name: "Display" }).click();
-    await page.getByRole("menuitem", { name: "List View" }).click();
-
-    await expect(page.getByText("Thumb", { exact: true })).toBeVisible();
-  });
-
-  test.describe("the saved-views picker opened from the menu", () => {
-    test.beforeEach(async ({ page }) => {
-      await page.route("**/api/v1/saved-views", async (route) => {
-        await route.fulfill({
-          contentType: "application/json",
-          body: JSON.stringify([
-            {
-              id: 7,
-              name: "Ready to print",
-              filters: {
-                library_view: "all",
-                collection: null,
-                direct: true,
-                tag: [],
-                q: "skadis",
-                printer_id: null,
-                printer_presence: null,
-                favorites: false,
-              },
-              created_at: "2026-06-04T00:24:22.000000",
-              updated_at: "2026-06-04T00:24:22.000000",
-            },
-          ]),
-        });
-      });
-    });
-
-    test("opens focused on its search field", async ({ page }) => {
-      await gotoMobileVault(page);
-      const menu = await openMobileMore(page);
-
-      await menu.getByRole("menuitem", { name: /Saved views/ }).click();
-
-      await expect(page.getByRole("dialog")).toBeVisible();
-      await expect(page.getByRole("textbox", { name: "Find a saved view" })).toBeFocused();
-    });
-
-    test("keeps the arrow keys inside itself", async ({ page }) => {
-      // The menu behind it also answers to arrows; letting them through moves a
-      // selection the user cannot see.
-      await gotoMobileVault(page);
-      const menu = await openMobileMore(page);
-      await menu.getByRole("menuitem", { name: /Saved views/ }).click();
-      const search = page.getByRole("textbox", { name: "Find a saved view" });
-
-      await search.press("ArrowDown");
-
-      await expect(search).toBeFocused();
-    });
-
-    test("returns focus to the item that opened it", async ({ page }) => {
-      // Escape from a nested dialog otherwise drops focus to the document, and a
-      // keyboard user has to tab in from the top of the page again.
-      await gotoMobileVault(page);
-      const menu = await openMobileMore(page);
-      const savedViews = menu.getByRole("menuitem", { name: /Saved views/ });
-      await savedViews.click();
-
-      await page.getByRole("textbox", { name: "Find a saved view" }).press("Escape");
-
-      await expect(page.getByRole("dialog")).toBeHidden();
-      await expect(savedViews).toBeFocused();
-    });
-
-    test("applies the view the user chose", async ({ page }) => {
-      await gotoMobileVault(page);
-      const menu = await openMobileMore(page);
-      await menu.getByRole("menuitem", { name: /Saved views/ }).click();
-      const dialog = page.getByRole("dialog");
-
-      await dialog.getByRole("button", { name: "Ready to print", exact: true }).click();
-
-      await expect(page).toHaveURL(/[?&]q=skadis/);
-      await expect(dialog).toBeHidden();
-    });
   });
 });

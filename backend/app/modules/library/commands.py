@@ -80,9 +80,6 @@ def _require_model_role(
     return model
 
 
-def _collection_path_for(raw_path: str) -> str:
-    segments = [taxonomy.slugify(s.strip()) for s in raw_path.split("/") if s.strip()]
-    return "/".join(segments)
 
 
 def star_model(
@@ -272,7 +269,7 @@ def batch_move_models(
 
         existing_dest: Optional[Collection] = None
         if not dest_is_root:
-            collection_path = _collection_path_for(payload.collection)
+            collection_path = taxonomy.collection_path_for(payload.collection)
             existing_dest = session.exec(
                 select(Collection).where(
                     Collection.path == collection_path, live(Collection)
@@ -286,6 +283,11 @@ def batch_move_models(
                 _require_collection_role(
                     session, current_user, existing_dest.id, CollectionRole.EDIT
                 )
+
+        if payload.expected_collection_id is not None and (
+            existing_dest is None or existing_dest.id != payload.expected_collection_id
+        ):
+            raise OperationError("batch_destination_changed", kind=ErrorKind.CONFLICT)
 
         editable = _require_all_editable_models(
             session, current_user, payload.model_ids
@@ -373,7 +375,7 @@ def batch_tag_models(
             name = raw.strip()
             if not name:
                 continue
-            slug = taxonomy.slugify(name)
+            slug = taxonomy.tag_slug(name)
             tag = session.exec(select(Tag).where(Tag.slug == slug, live(Tag))).first()
             if tag is not None and tag.id is not None:
                 remove_tag_ids.append(tag.id)
@@ -508,7 +510,7 @@ def update_model(
                     )
                 m.collection_id = None
             else:
-                collection_path = _collection_path_for(payload.collection)
+                collection_path = taxonomy.collection_path_for(payload.collection)
                 cat = session.exec(
                     select(Collection).where(
                         Collection.path == collection_path, live(Collection)

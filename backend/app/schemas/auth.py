@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+
+from app.db.models.types import ApiKeyAccess
 
 
 class LoginRequest(BaseModel):
@@ -82,12 +84,30 @@ class ApiKeyRead(BaseModel):
     prefix: str
     created_at: datetime
     last_used_at: Optional[datetime] = None
+    access: ApiKeyAccess
+    expires_at: Optional[AwareDatetime]
+
+    @field_validator("expires_at", mode="before")
+    @classmethod
+    def load_utc_expiry(cls, value: object) -> object:
+        if isinstance(value, datetime) and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
 
 
 class ApiKeyCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(default="Programmatic access", min_length=1, max_length=128)
+    access: ApiKeyAccess = ApiKeyAccess.ACCOUNT
+    expires_at: AwareDatetime | None = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def require_future_expiry(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value <= datetime.now(timezone.utc):
+            raise ValueError("API key expiry must be in the future")
+        return value
 
 
 class ApiKeyCreateResponse(ApiKeyRead):

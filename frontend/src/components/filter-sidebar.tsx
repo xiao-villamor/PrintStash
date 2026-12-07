@@ -8,10 +8,12 @@ import {
 } from "@/lib/use-outliner-restoration";
 
 import { useCollectionsPane } from "@/lib/collections-pane-context";
+import { OUTLINER_KEYBOARD_ROW } from "@/lib/keyboard-commands";
 import { TreeCount } from "@/components/tree-count";
 import { captureModelDrag, type ModelDrag } from "@/lib/model-dnd";
 import { knownUiText } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
+import { toast } from "@/lib/toast";
 import { useUiLocale } from "@/lib/i18n";
 import type { StartupOutcome } from "@/lib/library-startup-context";
 import { useLibraryStartup } from "@/lib/library-startup-context";
@@ -26,10 +28,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "@/lib/navigation";
 import { Link } from "@/lib/link";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { CollectionNodeRead, OutlinerModelRead, PrinterRead, TagRead } from "@/types";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ancestorPaths } from "@/lib/collection-tree";
 import {
@@ -56,15 +60,18 @@ import {
   FolderPlus,
   FolderTree,
   ListTree,
+  LoaderCircle,
   ChevronsUp,
-  Printer,
   Search,
   Trash2,
   X,
+  RefreshCw,
 } from "lucide-react";
+import { Printer3D } from "@/components/ui/printer-3d";
 import {
   DndContext,
   DragEndEvent,
+  DragOverlay,
   DragStartEvent,
   MouseSensor,
   pointerWithin,
@@ -72,6 +79,7 @@ import {
   useDroppable,
   useSensor,
   useSensors,
+  type UniqueIdentifier,
 } from "@dnd-kit/core";
 
 import type { LibraryViewMode } from "@/features/library/url";
@@ -82,14 +90,30 @@ const LIBRARY_VIEWS: LibraryViewMode[] = ["all", "multipart"];
 
 type DragPayload =
   | { type: "model"; model: OutlinerModelRead }
+  | { type: "multipart"; multipart: OutlinerModelRead }
   | { type: "collection"; collection: CollectionNodeRead };
 
 /** Data every collection drop target in this sidebar registers with dnd-kit. */
 interface CollectionDropData {
-  /** Destination collection, or null for the "All Models" root. */
+  /** Destination collection, or null for the "Library" root. */
   collectionPath: string | null;
   collectionId: number | null;
-  collectionParentId?: number | null;
+  name: string;
+}
+
+type PendingTreeMove = { name: string; target: CollectionDropData };
+
+const DROP_TARGET = "bg-primary-soft text-foreground ring-1 ring-inset ring-ring";
+
+function canDropOn(source: DragPayload, target: CollectionDropData): boolean {
+  if (source.type === "model") return source.model.collection !== target.collectionPath;
+  if (source.type === "multipart") return source.multipart.collection !== target.collectionPath;
+  const { id, parent_id, path } = source.collection;
+  return (
+    target.collectionId !== id &&
+    target.collectionId !== parent_id &&
+    !target.collectionPath?.startsWith(`${path}/`)
+  );
 }
 
 /**
@@ -114,14 +138,21 @@ function collectionDropTarget(event: DragEndEvent): CollectionDropData | null {
   const data = event.over?.data.current;
   if (data === undefined || !("collectionPath" in data)) return null;
   // SAFETY: `collectionPath` is registered by exactly two `useDroppable` calls
-  // in this file — a collection row and the "All Models" root — and both build
+  // in this file — a collection row and the "Library" root — and both build
   // their `data` with `satisfies CollectionDropData`.
   return data as CollectionDropData;
 }
 
 const ALL_EXPANDED_KEY = "ps-filter-all-expanded";
 
-/** Is the "All Models" group expanded? Open unless this session closed it. */
+const compactTreeDirections = new Map([
+  ["w", "ArrowUp"],
+  ["a", "ArrowLeft"],
+  ["s", "ArrowDown"],
+  ["d", "ArrowRight"],
+]);
+
+/** Is the "Library" group expanded? Open unless this session closed it. */
 function readAllModelsExpanded(): boolean {
   try {
     return sessionStorage.getItem(ALL_EXPANDED_KEY) !== "false";
@@ -133,11 +164,13 @@ function readAllModelsExpanded(): boolean {
 function DraggableModelLeaf({
   model,
   isDraggingThisModel,
+  moving,
   enabled,
   onOpen,
 }: {
   model: OutlinerModelRead;
   isDraggingThisModel: boolean;
+  moving: boolean;
   enabled: boolean;
   onOpen?: FilterSidebarProps["onModelOpen"];
 }) {
@@ -146,22 +179,22 @@ function DraggableModelLeaf({
   const router = useRouter();
   const { attributes, listeners, setNodeRef } = useDraggable({
     id: `model-${model.id}`,
-    disabled: !enabled,
+    disabled: !enabled || moving,
     data: { type: "model", model } satisfies DragPayload,
   });
 
-  // No transform: Blender-style — source stays put (dimmed), only target highlights.
   return (
     <Localized>
       <div
         ref={setNodeRef}
         {...listeners}
-        {...attributes}
+        {...(enabled && !moving ? attributes : undefined)}
         onClick={(event) => {
           if (event.detail <= 1) onOpen?.(model, event.currentTarget);
         }}
         onDoubleClick={() => router.push(`/models/${model.id}`)}
         role="treeitem"
+        aria-busy={moving || undefined}
         aria-level={(model.collection?.split("/").length ?? 0) + 1}
         tabIndex={0}
         onKeyDown={(event) => {
@@ -170,13 +203,13 @@ function DraggableModelLeaf({
             else router.push(`/models/${model.id}`);
           }
         }}
-        className={`flex items-center gap-2 rounded pl-7 pr-2 py-1 text-xs select-none hover:bg-muted transition-colors ${enabled ? "cursor-grab active:cursor-grabbing" : "cursor-action"} ${
+        className={`flex min-h-8 items-center gap-2 rounded pl-7 pr-2 py-1 text-xs select-none hover:bg-muted transition-colors ${moving ? "cursor-wait" : enabled ? "cursor-grab active:cursor-grabbing" : "cursor-action"} ${
           isDraggingThisModel ? "opacity-30 pointer-events-none" : "text-muted-foreground"
         }`}
         aria-label={model.name}
         data-outliner-entry={`/models/${model.id}`}
       >
-        <Box className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground/40" />
+        <Box aria-hidden className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate" title={model.name}>
           {model.name}
         </span>
@@ -185,22 +218,43 @@ function DraggableModelLeaf({
   );
 }
 
-function MultipartLeaf({ multipart }: { multipart: OutlinerModelRead }) {
+function MultipartLeaf({
+  multipart,
+  isDraggingThisSet,
+  moving,
+  enabled,
+}: {
+  multipart: OutlinerModelRead;
+  isDraggingThisSet: boolean;
+  moving: boolean;
+  enabled: boolean;
+}) {
   "use memo";
   const { t: uiText } = useI18n();
   const router = useRouter();
+  const { attributes, listeners, setNodeRef } = useDraggable({
+    id: `multipart-${multipart.id}`,
+    disabled: !enabled || moving,
+    data: { type: "multipart", multipart } satisfies DragPayload,
+  });
 
   return (
     <Localized>
       <div
+        ref={setNodeRef}
+        {...listeners}
+        {...(enabled && !moving ? attributes : undefined)}
         onDoubleClick={() => router.push(`/multipart-models/${multipart.id}`)}
         role="treeitem"
+        aria-busy={moving || undefined}
         aria-level={(multipart.collection?.split("/").length ?? 0) + 1}
         tabIndex={0}
         onKeyDown={(event) => {
           if (event.key === "Enter") router.push(`/multipart-models/${multipart.id}`);
         }}
-        className="flex cursor-action select-none items-center gap-2 rounded pl-7 pr-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted"
+        className={`flex select-none items-center gap-2 rounded pl-7 pr-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted ${moving ? "cursor-wait" : enabled ? "cursor-grab active:cursor-grabbing" : "cursor-action"} ${
+          isDraggingThisSet ? "pointer-events-none opacity-30" : ""
+        }`}
         title={uiText("{value1} · Multipart set", { value1: String(multipart.name) })}
         data-outliner-entry={`/multipart-models/${multipart.id}`}
       >
@@ -214,11 +268,13 @@ function MultipartLeaf({ multipart }: { multipart: OutlinerModelRead }) {
 function OutlinerLeaves({
   entries,
   dragging,
+  pendingMoves,
   dragEnabled,
   onModelOpen,
 }: {
   entries: OutlinerEntry[];
   dragging: DragPayload | null;
+  pendingMoves: ReadonlyMap<UniqueIdentifier, PendingTreeMove>;
   dragEnabled: boolean;
   onModelOpen?: FilterSidebarProps["onModelOpen"];
 }) {
@@ -228,12 +284,19 @@ function OutlinerLeaves({
       <DraggableModelLeaf
         key={`model-${entry.id}`}
         model={entry}
+        moving={pendingMoves.has(`model-${entry.id}`)}
         enabled={dragEnabled}
         onOpen={onModelOpen}
         isDraggingThisModel={dragging?.type === "model" && dragging.model.id === entry.id}
       />
     ) : (
-      <MultipartLeaf key={`multipart-${entry.id}`} multipart={entry} />
+      <MultipartLeaf
+        key={`multipart-${entry.id}`}
+        multipart={entry}
+        moving={pendingMoves.has(`multipart-${entry.id}`)}
+        enabled={dragEnabled}
+        isDraggingThisSet={dragging?.type === "multipart" && dragging.multipart.id === entry.id}
+      />
     ),
   );
 }
@@ -280,12 +343,15 @@ interface TreeContext {
   onIntent?: (path: string | null) => void;
   onModelOpen?: FilterSidebarProps["onModelOpen"];
   expanded: Set<string>;
+  expand: (path: string) => void;
   toggle: (path: string) => void;
   params: OutlinerParams;
   restoring: boolean;
   report: (key: string, status: StartupOutcome | null) => void;
   revealNodes: CollectionNodeRead[];
   dragging: DragPayload | null;
+  pendingMoves: ReadonlyMap<UniqueIdentifier, PendingTreeMove>;
+  pendingDestinations: ReadonlySet<number | null>;
   onDelete?: (id: number, recursive: boolean) => void;
 }
 
@@ -319,13 +385,14 @@ function PageControls({
       <div role="status" className="py-1 text-xs text-muted-foreground">
         {uiText("Could not load this list.")}
         <Button
-          variant="ghost"
+          variant="outline"
           size="sm"
           disabled={query.isFetchingNextPage}
           onClick={() =>
             void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())
           }
         >
+          <RefreshCw className="h-4 w-4" aria-hidden />
           {uiText("Retry")}
         </Button>
       </div>
@@ -372,6 +439,7 @@ function EntryLevel({ collectionId, ctx }: { collectionId: number | null; ctx: T
       <OutlinerLeaves
         entries={entries}
         dragging={ctx.dragging}
+        pendingMoves={ctx.pendingMoves}
         dragEnabled={ctx.dragEnabled}
         onModelOpen={ctx.onModelOpen}
       />
@@ -458,7 +526,11 @@ function SearchResults({
   const query = useOutlinerSearch({ ...ctx.params, q: text });
   useTreeReadiness(ctx, "search", query.isError ? "failed" : query.isPending ? "pending" : "ready");
   const matches = query.data?.pages.flatMap((page) => page.items) ?? [];
-  function locate(path: string | null) {
+  function locate(path: string | null, keyboardOpener?: HTMLButtonElement) {
+    keyboardOpener
+      ?.closest("aside")
+      ?.querySelector<HTMLInputElement>("[data-tree-filter]")
+      ?.focus({ preventScroll: true });
     ctx.onSelect(path);
     clear();
   }
@@ -470,8 +542,10 @@ function SearchResults({
             variant="ghost"
             size="sm"
             className="max-w-full justify-start"
-            onClick={() => {
-              if (entry.kind === "collection") locate(entry.collection);
+            data-outliner-match
+            onClick={(event) => {
+              if (entry.kind === "collection")
+                locate(entry.collection, event.detail === 0 ? event.currentTarget : undefined);
               else
                 router.push(
                   entry.kind === "model" ? `/models/${entry.id}` : `/multipart-models/${entry.id}`,
@@ -492,9 +566,11 @@ function SearchResults({
             size="sm"
             className="max-w-full text-muted-foreground"
             title={uiText("Open location")}
-            onClick={() => locate(entry.collection)}
+            onClick={(event) =>
+              locate(entry.collection, event.detail === 0 ? event.currentTarget : undefined)
+            }
           >
-            <span className="truncate">{entry.collection_label ?? uiText("All Models")}</span>
+            <span className="truncate">{entry.collection_label ?? uiText("Library")}</span>
           </Button>
         </div>
       ))}
@@ -522,7 +598,12 @@ function CollectionTreeRow({
   "use memo";
   const { t: uiText } = useI18n();
   const [confirming, setConfirming] = useState(false);
-  const { selected, onSelect, onIntent, expanded, toggle, dragging, onDelete } = ctx;
+  const { selected, onSelect, onIntent, expanded, expand, toggle, dragging, onDelete } = ctx;
+  const dragId = `collection-drag-${node.id}`;
+  const moving = ctx.pendingMoves.has(dragId);
+  const receiving = ctx.pendingDestinations.has(node.id);
+  const target = { collectionPath: node.path, collectionId: node.id, name: node.name };
+  const canDrop = dragging !== null && canDropOn(dragging, target);
 
   const {
     attributes,
@@ -530,47 +611,24 @@ function CollectionTreeRow({
     setNodeRef: setDragRef,
     isDragging,
   } = useDraggable({
-    id: `collection-drag-${node.id}`,
-    disabled: !ctx.dragEnabled,
+    id: dragId,
+    disabled: !ctx.dragEnabled || moving,
     data: { type: "collection", collection: node } satisfies DragPayload,
   });
 
   const { setNodeRef: setDropRef, isOver } = useDroppable({
     id: `collection-drop-${node.id}`,
-    disabled: !ctx.dragEnabled,
-    data: {
-      collectionPath: node.path,
-      collectionId: node.id,
-      collectionParentId: node.parent_id,
-    } satisfies CollectionDropData,
+    disabled: !ctx.dragEnabled || (dragging !== null && !canDrop),
+    data: target satisfies CollectionDropData,
   });
 
-  const rowRef = (el: HTMLDivElement | null) => {
-    setDragRef(el);
-    setDropRef(el);
-  };
-
-  const expandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (isOver && dragging !== null) {
-      expandTimerRef.current = setTimeout(() => {
-        if (!expanded.has(node.path)) toggle(node.path);
-      }, 500);
-    } else {
-      if (expandTimerRef.current) clearTimeout(expandTimerRef.current);
-    }
-    return () => {
-      if (expandTimerRef.current) clearTimeout(expandTimerRef.current);
-    };
-  }, [isOver, dragging]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const isDraggingCollection = dragging?.type === "collection";
-  const isSelf = isDraggingCollection && dragging.collection.id === node.id;
-  const isDescendantOfDragged =
-    isDraggingCollection && node.path.startsWith(dragging.collection.path + "/");
-  const canDrop = !isSelf && !isDescendantOfDragged;
-
   const isOpen = expanded.has(node.path);
+  const dropActive = isOver && canDrop;
+  useEffect(() => {
+    if (!dropActive || isOpen) return;
+    const timer = setTimeout(() => expand(node.path), 500);
+    return () => clearTimeout(timer);
+  }, [dropActive, expand, isOpen, node.path]);
   const isSelected = selected === node.path;
   const hasNestedItems = node.visible_child_count > 0 || node.direct_entry_count > 0;
   const descCount = node.descendant_count;
@@ -584,8 +642,8 @@ function CollectionTreeRow({
         data-tree-node={node.path}
       >
         {confirming ? (
-          <div className="my-0.5 rounded border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-2 py-1.5">
-            <p className="text-2xs font-medium text-red-700 dark:text-red-400 truncate mb-0.5">
+          <div className="my-0.5 rounded border border-destructive/30 bg-destructive/10 px-2 py-1.5">
+            <p className="text-2xs font-medium text-destructive truncate mb-0.5">
               {uiText("Delete “{value1}”?", { value1: String(node.name ?? "") })}
             </p>
             {hasContent && (
@@ -602,7 +660,7 @@ function CollectionTreeRow({
             <p className="text-3xs text-muted-foreground mb-1.5 leading-snug">
               {hasContent
                 ? uiText(
-                    "Folders cannot be restored. Their models can be restored from Trash to All Models.",
+                    "Folders cannot be restored. Their models can be restored from Trash to the Library root.",
                   )
                 : uiText("This folder cannot be restored.")}
             </p>
@@ -620,7 +678,7 @@ function CollectionTreeRow({
                   onDelete?.(node.id, hasContent);
                   setConfirming(false);
                 }}
-                className="flex-1 rounded px-1.5 py-0.5 text-3xs font-medium bg-red-600 hover:bg-red-700 text-white transition-colors"
+                className="flex-1 rounded px-1.5 py-0.5 text-3xs font-medium bg-destructive-action text-destructive-action-foreground hover:bg-destructive-action-hover transition-colors"
               >
                 {uiText("Delete")}
               </button>
@@ -628,11 +686,12 @@ function CollectionTreeRow({
           </div>
         ) : (
           <div
-            ref={rowRef}
+            ref={setDropRef}
             data-current={isSelected || undefined}
+            data-drop-active={dropActive || undefined}
             className={`collection-tree-row group/row relative flex min-w-0 items-center gap-1 rounded px-2 py-1 transition-colors ${
-              isOver && dragging !== null && canDrop
-                ? "z-10 bg-accent"
+              dropActive || receiving
+                ? DROP_TARGET
                 : isSelected
                   ? "text-accent-foreground bg-accent"
                   : "text-foreground hover:bg-muted"
@@ -652,13 +711,16 @@ function CollectionTreeRow({
                 data-tree-toggle
               >
                 <ChevronRight
-                  className={`h-3 w-3 transition-transform ${isOpen ? "rotate-90" : ""}`}
+                  aria-hidden
+                  className={`h-4 w-4 transition-transform ${isOpen ? "rotate-90" : ""}`}
                 />
               </button>
             ) : (
               <span className="inline-block w-6 flex-shrink-0" />
             )}
             <button
+              ref={setDragRef}
+              {...listeners}
               type="button"
               onPointerDown={(e) => e.stopPropagation()}
               onPointerEnter={() => onIntent?.(node.path)}
@@ -666,62 +728,40 @@ function CollectionTreeRow({
               onPointerLeave={() => onIntent?.(null)}
               onBlur={() => onIntent?.(null)}
               onClick={() => onSelect(node.path, node.id)}
-              className="flex min-h-7 flex-1 min-w-0 items-center gap-1.5 text-left text-sm font-medium truncate focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className={`flex min-h-7 flex-1 min-w-0 items-center gap-1.5 text-left text-sm font-medium truncate ${moving ? "cursor-wait" : ctx.dragEnabled ? "cursor-grab active:cursor-grabbing" : ""}`}
               aria-description={`${node.display_path} · ${uiText("counts.items", { count: node.subtree_entry_count })}`}
               data-outliner-collection={node.path}
-              {...attributes}
+              {...(ctx.dragEnabled && !moving ? attributes : undefined)}
               role="treeitem"
+              aria-busy={moving || receiving || undefined}
               aria-selected={isSelected}
               aria-expanded={hasNestedItems ? isOpen : undefined}
               aria-level={node.path.split("/").length}
             >
               {isOpen || isSelected ? (
-                <FolderOpen className="h-3.5 w-3.5 flex-shrink-0 text-primary" />
+                <FolderOpen aria-hidden className="h-4 w-4 flex-shrink-0 text-primary" />
               ) : (
-                <Folder className="h-3.5 w-3.5 flex-shrink-0" />
+                <Folder aria-hidden className="h-4 w-4 flex-shrink-0" />
               )}
               <span className="min-w-0 truncate" title={node.display_path}>
                 {node.name}
               </span>
             </button>
-            <span className="relative flex-shrink-0">
-              <span
-                className={`absolute right-full top-1/2 -translate-y-1/2 mr-1 flex items-center rounded invisible group-hover/row:visible group-focus-within/row:visible ${isSelected ? "bg-accent" : "bg-sidebar"}`}
+            {(moving || receiving) && (
+              <LoaderCircle aria-hidden className="size-4 shrink-0 animate-spin" />
+            )}
+            {onDelete && !moving && !receiving && (
+              <button
+                type="button"
+                onClick={() => setConfirming(true)}
+                className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-colors hover:bg-muted hover:text-destructive focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/row:opacity-100"
+                title={uiText("Delete collection")}
+                aria-label={uiText("Delete collection")}
               >
-                {ctx.dragEnabled && (
-                  <span
-                    {...listeners}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    className="p-0.5 text-muted-foreground/30 hover:text-muted-foreground cursor-grab active:cursor-grabbing flex-shrink-0"
-                    title={uiText("Drag to reorder")}
-                  >
-                    <svg className="h-2.5 w-2.5" fill="currentColor" viewBox="0 0 16 16">
-                      <circle cx="5" cy="4" r="1.2" />
-                      <circle cx="11" cy="4" r="1.2" />
-                      <circle cx="5" cy="8" r="1.2" />
-                      <circle cx="11" cy="8" r="1.2" />
-                      <circle cx="5" cy="12" r="1.2" />
-                      <circle cx="11" cy="12" r="1.2" />
-                    </svg>
-                  </span>
-                )}
-                {onDelete && (
-                  <button
-                    type="button"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setConfirming(true);
-                    }}
-                    className="p-0.5 text-muted-foreground/30 hover:text-red-500 flex-shrink-0 rounded transition-colors"
-                    title={uiText("Delete collection")}
-                  >
-                    <Trash2 className="h-2.5 w-2.5" />
-                  </button>
-                )}
-              </span>
-              <TreeCount value={node.subtree_entry_count} stale={stale} />
-            </span>
+                <Trash2 aria-hidden className="size-3.5" />
+              </button>
+            )}
+            <TreeCount value={node.subtree_entry_count} stale={stale} />
           </div>
         )}
         {isOpen && hasNestedItems && !confirming && (
@@ -755,38 +795,50 @@ function DroppableAllModels({
   ctx: TreeContext;
 }) {
   useUiLocale();
+  const target = { collectionPath: null, collectionId: null, name: uiText("Library") };
+  const canDrop = ctx.dragging !== null && canDropOn(ctx.dragging, target);
+  const receiving = ctx.pendingDestinations.has(null);
   const { setNodeRef, isOver } = useDroppable({
     id: "collection-root",
-    disabled: !ctx.dragEnabled,
-    data: { collectionPath: null, collectionId: null } satisfies CollectionDropData,
+    disabled: !ctx.dragEnabled || (ctx.dragging !== null && !canDrop),
+    data: target satisfies CollectionDropData,
   });
+  const dropActive = isOver && canDrop;
   return (
     <>
       <div
         ref={setNodeRef}
-        className={`flex items-center rounded ${isOver || selected ? "bg-accent text-accent-foreground" : "text-foreground"}`}
+        className={`collection-tree-row flex min-h-8 items-center gap-1 rounded px-2 ${dropActive || receiving ? DROP_TARGET : selected ? "bg-accent text-accent-foreground" : "text-foreground hover:bg-muted"}`}
+        data-drop-active={dropActive || undefined}
       >
         {(count > 0 || hasCollections) && (
           <Button
             variant="ghost"
-            size="sm"
+            size="icon-sm"
+            className="size-6 shrink-0"
             aria-label={isExpanded ? uiText("Collapse") : uiText("Expand")}
             aria-expanded={isExpanded}
             onClick={onToggleExpand}
+            data-tree-toggle
           >
-            <ChevronRight className={`h-3 w-3 ${isExpanded ? "rotate-90" : ""}`} />
+            <ChevronRight aria-hidden className={`size-4 ${isExpanded ? "rotate-90" : ""}`} />
           </Button>
         )}
-        <Button variant="ghost" size="sm" aria-label={uiText("All Models")} onClick={onClick}>
-          <FolderOpen className="h-4 w-4" />
-          {uiText("All Models")}
+        <Button
+          variant="ghost"
+          size="xs"
+          className="min-w-0 flex-1 justify-start px-0 text-sm hover:bg-transparent"
+          aria-label={target.name}
+          aria-current={selected ? "page" : undefined}
+          aria-busy={receiving || undefined}
+          onClick={onClick}
+          data-outliner-root
+        >
+          <FolderOpen aria-hidden className="size-4 shrink-0" />
+          <span className="truncate">{target.name}</span>
         </Button>
+        {receiving && <LoaderCircle aria-hidden className="mr-1 size-4 shrink-0 animate-spin" />}
       </div>
-      {isExpanded && count > 0 && (
-        <div className="ml-5 border-l border-border pl-4 min-w-0">
-          {ctx.showModels && <EntryLevel collectionId={null} ctx={ctx} />}
-        </div>
-      )}
     </>
   );
 }
@@ -809,6 +861,7 @@ export function FilterSidebarContent({
   onPrinterPresenceChange,
   onCreateCollection,
   onMoveModel,
+  onMoveMultipart,
   onMoveCollection,
   onDeleteCollection,
   loading,
@@ -838,11 +891,7 @@ export function FilterSidebarContent({
     let focused: HTMLElement | null = null;
     function updateStops() {
       if (!content) return;
-      const rows = [
-        ...content.querySelectorAll<HTMLElement>(
-          "[data-outliner-collection], [data-outliner-entry]",
-        ),
-      ];
+      const rows = [...content.querySelectorAll<HTMLElement>(OUTLINER_KEYBOARD_ROW)];
       const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const current =
         rows.find((row) => row === active) ??
@@ -853,9 +902,7 @@ export function FilterSidebarContent({
     }
     function focus(event: FocusEvent) {
       if (event.target instanceof HTMLElement)
-        focused = event.target.closest<HTMLElement>(
-          "[data-outliner-collection], [data-outliner-entry]",
-        );
+        focused = event.target.closest<HTMLElement>(OUTLINER_KEYBOARD_ROW);
       updateStops();
     }
     updateStops();
@@ -903,12 +950,12 @@ export function FilterSidebarContent({
     );
   });
   const [allModelsExpanded, setAllModelsExpanded] = useState(readAllModelsExpanded);
-  const levelsVisible = collectionsOnly || allModelsExpanded;
+  const levelsVisible = allModelsExpanded;
   const [collapsedAt, setCollapsedAt] = useState(collapseVersion);
   if (collapsedAt !== collapseVersion) {
     setCollapsedAt(collapseVersion);
     setExpanded(new Set());
-    setAllModelsExpanded(false);
+    if (!collectionsOnly) setAllModelsExpanded(false);
   }
   const {
     restore,
@@ -996,6 +1043,12 @@ export function FilterSidebarContent({
   const [showAllTags, setShowAllTags] = useState(false);
   const [printerExpanded, setPrinterExpanded] = useState(false);
   const [dragging, setDragging] = useState<DragPayload | null>(null);
+  const [pendingMoves, setPendingMoves] = useState<ReadonlyMap<UniqueIdentifier, PendingTreeMove>>(
+    () => new Map(),
+  );
+  const pendingDestinations = new Set(
+    [...pendingMoves.values()].map(({ target }) => target.collectionId),
+  );
 
   const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }));
 
@@ -1068,6 +1121,9 @@ export function FilterSidebarContent({
       return next;
     });
   }
+  const expand = useCallback((path: string) => {
+    setExpanded((previous) => (previous.has(path) ? previous : new Set([...previous, path])));
+  }, []);
 
   const modelDrag = useRef<ModelDrag | null>(null);
   function handleDragStart(event: DragStartEvent) {
@@ -1076,30 +1132,40 @@ export function FilterSidebarContent({
     setDragging(payload);
   }
 
-  function handleDragEnd(event: DragEndEvent) {
+  async function handleDragEnd(event: DragEndEvent) {
     setDragging(null);
-    const payload = activeDragPayload(event);
+    const payload = dragging ?? activeDragPayload(event);
     const source = modelDrag.current;
     modelDrag.current = null;
     const target = collectionDropTarget(event);
-    if (!payload || !target) return;
+    const dragId = event.active.id;
+    if (!payload || !target || !canDropOn(payload, target) || pendingMoves.has(dragId)) return;
+    if (payload.type === "model" && (!source || source.collection === target.collectionPath))
+      return;
 
-    const targetCollectionPath = target.collectionPath;
-    const targetCollectionId = target.collectionId;
-
-    if (payload.type === "model") {
-      if (!source || targetCollectionPath === source.collection) return;
-      onMoveModel?.(source, targetCollectionPath);
-    } else if (payload.type === "collection") {
-      const col = payload.collection;
-      if (targetCollectionId === col.id) return;
-      if (targetCollectionPath !== null && targetCollectionPath.startsWith(col.path + "/")) return;
-      // Drop on "All Models" → move to root (parent_id = null)
-      // Drop on a collection → nest inside it (parent_id = that collection's id)
-      const newParentId = targetCollectionId ?? null;
-      if (newParentId === col.parent_id) return;
-      onMoveCollection?.(col.id, newParentId);
+    const name =
+      payload.type === "model"
+        ? payload.model.name
+        : payload.type === "multipart"
+          ? payload.multipart.name
+          : payload.collection.name;
+    setPendingMoves((previous) => new Map(previous).set(dragId, { name, target }));
+    if (target.collectionPath) expand(target.collectionPath);
+    else setAllModelsExpanded(true);
+    try {
+      if (payload.type === "model" && source) await onMoveModel?.(source, target.collectionPath);
+      else if (payload.type === "multipart")
+        await onMoveMultipart?.(payload.multipart, target.collectionId);
+      else if (payload.type === "collection")
+        await onMoveCollection?.(payload.collection.id, target.collectionId);
+    } catch (error) {
+      toast.error(error);
     }
+    setPendingMoves((previous) => {
+      const next = new Map(previous);
+      next.delete(dragId);
+      return next;
+    });
   }
 
   const treeContext: TreeContext = {
@@ -1110,12 +1176,15 @@ export function FilterSidebarContent({
     onIntent: onCollectionIntent,
     onModelOpen,
     expanded,
+    expand,
     toggle: toggleExpanded,
     params,
     restoring,
     report,
     revealNodes,
     dragging,
+    pendingMoves,
+    pendingDestinations,
     onDelete: onDeleteCollection,
   };
 
@@ -1134,12 +1203,12 @@ export function FilterSidebarContent({
     s === "printing"
       ? "bg-primary"
       : s === "ready"
-        ? "bg-green-500"
+        ? "bg-success"
         : s === "paused"
-          ? "bg-amber-500"
+          ? "bg-warning"
           : s === "error"
-            ? "bg-red-500"
-            : "bg-slate-400";
+            ? "bg-destructive"
+            : "bg-muted-foreground";
 
   const statusLabel = (status: string) =>
     knownUiText(status.charAt(0).toUpperCase() + status.slice(1), locale);
@@ -1148,11 +1217,11 @@ export function FilterSidebarContent({
     s === "printing"
       ? "text-primary"
       : s === "error"
-        ? "text-red-500"
+        ? "text-destructive"
         : s === "ready"
-          ? "text-green-500"
+          ? "text-success"
           : s === "paused"
-            ? "text-amber-500"
+            ? "text-warning"
             : "text-muted-foreground";
 
   return (
@@ -1161,7 +1230,7 @@ export function FilterSidebarContent({
         sensors={navigationOnly ? [] : sensors}
         collisionDetection={pointerWithin}
         onDragStart={handleDragStart}
-        onDragEnd={handleDragEnd}
+        onDragEnd={(event) => void handleDragEnd(event)}
         onDragCancel={() => {
           modelDrag.current = null;
           setDragging(null);
@@ -1180,37 +1249,47 @@ export function FilterSidebarContent({
             )
               return;
             const target = event.target instanceof HTMLElement ? event.target : null;
-            const row = target?.closest<HTMLElement>(
-              "[data-outliner-collection], [data-outliner-entry]",
-            );
+            const row = target?.closest<HTMLElement>(OUTLINER_KEYBOARD_ROW);
             if (!row || !contentRef.current) return;
-            const rows = [
-              ...contentRef.current.querySelectorAll<HTMLElement>(
-                "[data-outliner-collection], [data-outliner-entry]",
+            const key = compactTreeDirections.get(event.key.toLowerCase()) ?? event.key;
+            const matches = row.hasAttribute("data-outliner-match");
+            const rows = Array.from(
+              contentRef.current.querySelectorAll<HTMLElement>(
+                matches ? "[data-outliner-match]" : OUTLINER_KEYBOARD_ROW,
               ),
-            ];
+            );
             const index = rows.indexOf(row);
             const node = row.closest<HTMLElement>("[data-tree-node]");
-            const toggle = node?.querySelector<HTMLButtonElement>("[data-tree-toggle]");
+            const root = rows.find((entry) => entry.hasAttribute("data-outliner-root"));
+            const toggle = row.parentElement?.querySelector<HTMLButtonElement>(
+              ":scope > [data-tree-toggle]",
+            );
             let next: HTMLElement | undefined | null;
-            if (event.key === "ArrowDown") next = rows[Math.min(index + 1, rows.length - 1)];
-            else if (event.key === "ArrowUp") next = rows[Math.max(index - 1, 0)];
-            else if (event.key === "Home") next = rows[0];
-            else if (event.key === "End") next = rows.at(-1);
-            else if (event.key === "ArrowRight") {
-              if (!row.dataset.outlinerCollection) return;
+            if (key === "ArrowDown") next = rows[Math.min(index + 1, rows.length - 1)];
+            else if (key === "ArrowUp") {
+              next =
+                index === 0 && matches
+                  ? row.closest("aside")?.querySelector<HTMLElement>("[data-tree-filter]")
+                  : rows[Math.max(index - 1, 0)];
+            } else if (key === "Home") next = rows[0];
+            else if (key === "End") next = rows.at(-1);
+            else if (key === "ArrowRight") {
               if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
-              else if (node?.contains(rows[index + 1] ?? null)) next = rows[index + 1];
-            } else if (event.key === "ArrowLeft") {
-              if (!row.dataset.outlinerCollection)
-                next = node?.querySelector<HTMLElement>("[data-outliner-collection]");
-              else if (toggle?.getAttribute("aria-expanded") === "true") toggle.click();
-              else
-                next = node?.parentElement
-                  ?.closest("[data-tree-node]")
-                  ?.querySelector<HTMLElement>("[data-outliner-collection]");
+              else if (
+                row === root ||
+                (row.dataset.outlinerCollection && node?.contains(rows[index + 1] ?? null))
+              )
+                next = rows[index + 1];
+            } else if (key === "ArrowLeft") {
+              if (toggle?.getAttribute("aria-expanded") === "true") toggle.click();
+              else if (row !== root) {
+                const parent = row.dataset.outlinerCollection
+                  ? node?.parentElement?.closest("[data-tree-node]")
+                  : node;
+                next = parent?.querySelector<HTMLElement>("[data-outliner-collection]") ?? root;
+              }
             } else if (
-              event.key === "F2" &&
+              key === "F2" &&
               !navigationOnly &&
               row.dataset.outlinerCollection === selectedCollection
             ) {
@@ -1253,7 +1332,7 @@ export function FilterSidebarContent({
             {!collectionsOnly && (
               <div className="flex items-center justify-between mb-2 pl-2 pr-1">
                 <h3 className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
-                  {t("Collections")}
+                  {t("Library")}
                 </h3>
                 <button
                   onClick={onCreateCollection}
@@ -1280,8 +1359,20 @@ export function FilterSidebarContent({
               <div
                 className="min-w-0 space-y-0.5 pr-2"
                 role={outlinerQ === "" ? "tree" : undefined}
-                aria-label={uiText("Collections")}
+                aria-label={uiText("Library")}
               >
+                <DroppableAllModels
+                  selected={selectedCollection === null}
+                  onClick={() => {
+                    if (outlinerQ) onClearOutlinerFilter?.();
+                    onCollectionChange(null);
+                  }}
+                  isExpanded={allModelsExpanded}
+                  onToggleExpand={() => setAllModelsExpanded((value) => !value)}
+                  count={roots.data?.pages[0]?.parent_direct_entry_count ?? 0}
+                  hasCollections={roots.data?.pages.some((page) => page.items.length > 0) ?? false}
+                  ctx={treeContext}
+                />
                 {outlinerQ !== "" ? (
                   searchText !== outlinerQ ? (
                     <Skeleton className="h-5 w-full" />
@@ -1298,7 +1389,7 @@ export function FilterSidebarContent({
                       <div role="status" className="py-1 text-xs text-muted-foreground">
                         {t("Could not load this list.")}
                         <Button
-                          variant="ghost"
+                          variant="outline"
                           size="sm"
                           disabled={restore.isFetching}
                           onClick={() => void restore.refetch()}
@@ -1306,19 +1397,6 @@ export function FilterSidebarContent({
                           {t("Retry")}
                         </Button>
                       </div>
-                    )}
-                    {!collectionsOnly && (
-                      <DroppableAllModels
-                        selected={selectedCollection === null}
-                        onClick={() => onCollectionChange(null)}
-                        isExpanded={allModelsExpanded}
-                        onToggleExpand={() => setAllModelsExpanded((v) => !v)}
-                        count={roots.data?.pages[0]?.parent_direct_entry_count ?? 0}
-                        hasCollections={
-                          roots.data?.pages.some((page) => page.items.length > 0) ?? false
-                        }
-                        ctx={treeContext}
-                      />
                     )}
                     {!levelsVisible && roots.isError && (
                       <PageControls
@@ -1330,8 +1408,7 @@ export function FilterSidebarContent({
                     {levelsVisible && (
                       <div className="collection-tree-root ml-1 border-l border-border pl-1 min-w-0">
                         <CollectionLevel parentId={null} ctx={treeContext} />
-                        {collectionsOnly &&
-                          treeModelsVisible &&
+                        {treeModelsVisible &&
                           (roots.data?.pages[0]?.parent_direct_entry_count ?? 0) > 0 && (
                             <EntryLevel collectionId={null} ctx={treeContext} />
                           )}
@@ -1465,7 +1542,7 @@ export function FilterSidebarContent({
                       }`}
                     >
                       <Folder className="h-4 w-4 mr-2 text-primary" />
-                      {t("Vault only")}
+                      {t("Not on a printer")}
                     </button>
                   </div>
                 </section>
@@ -1482,7 +1559,7 @@ export function FilterSidebarContent({
                   </h3>
                   <div className="relative mb-2">
                     <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
-                    <input
+                    <Input
                       type="text"
                       placeholder={t("Filter tags...")}
                       value={tagFilter}
@@ -1490,7 +1567,7 @@ export function FilterSidebarContent({
                         setTagFilter(e.target.value);
                         setShowAllTags(false);
                       }}
-                      className="w-full pl-7 pr-2 py-1.5 text-sm border border-border rounded bg-muted text-foreground font-mono placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring focus:border-primary transition-colors"
+                      className="pl-7 pr-2 font-mono"
                     />
                     {tagFilter && (
                       <button
@@ -1547,6 +1624,46 @@ export function FilterSidebarContent({
             </div>
           )}
         </div>
+        <div
+          role="status"
+          className={
+            pendingMoves.size > 0
+              ? "shrink-0 space-y-1 border-t border-border px-3 py-2 text-xs text-muted-foreground"
+              : "sr-only"
+          }
+        >
+          {[...pendingMoves.entries()].map(([id, { name, target }]) => (
+            <p key={id} className="break-words">
+              {t("Moving {value1} to {value2}…", { value1: name, value2: target.name })}
+            </p>
+          ))}
+        </div>
+        {createPortal(
+          <DragOverlay dropAnimation={null} className="pointer-events-none">
+            {dragging && (
+              <div
+                aria-hidden
+                className="flex w-fit max-w-64 translate-x-3 translate-y-8 items-center gap-2 rounded-md border border-ring bg-popover px-2.5 py-1.5 text-sm text-popover-foreground shadow-lg"
+              >
+                {dragging.type === "collection" ? (
+                  <Folder className="size-4 shrink-0" />
+                ) : dragging.type === "multipart" ? (
+                  <Boxes className="size-4 shrink-0" />
+                ) : (
+                  <Box className="size-4 shrink-0" />
+                )}
+                <span className="truncate">
+                  {dragging.type === "collection"
+                    ? dragging.collection.name
+                    : dragging.type === "multipart"
+                      ? dragging.multipart.name
+                      : dragging.model.name}
+                </span>
+              </div>
+            )}
+          </DragOverlay>,
+          document.body,
+        )}
       </DndContext>
     </Localized>
   );
@@ -1575,8 +1692,12 @@ export interface FilterSidebarProps {
   onPrinterChange: (printerId: number | null) => void;
   onPrinterPresenceChange: (presence: "any" | "none" | null) => void;
   onCreateCollection: () => void;
-  onMoveModel?: (source: ModelDrag, targetCollection: string | null) => void;
-  onMoveCollection?: (collectionId: number, newParentId: number | null) => void;
+  onMoveModel?: (source: ModelDrag, targetCollection: string | null) => void | Promise<void>;
+  onMoveMultipart?: (
+    multipart: OutlinerModelRead,
+    targetCollectionId: number | null,
+  ) => void | Promise<void>;
+  onMoveCollection?: (collectionId: number, newParentId: number | null) => void | Promise<void>;
   onDeleteCollection?: (id: number, recursive: boolean) => void;
   canViewPrinters?: boolean;
   canManageLibrary?: boolean;
@@ -1669,7 +1790,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
   return (
     <Localized>
       <aside
-        aria-label={props.collectionsOnly ? uiText("Collections") : undefined}
+        aria-label={props.collectionsOnly ? uiText("Library") : undefined}
         style={{ width: sidebarWidth }}
         className={`${props.collectionsOnly ? "collections-sidebar " : ""}${pane ? "" : "bg-sidebar border-r border-border "} flex min-h-0 flex-col shrink-0 hidden md:flex relative`}
       >
@@ -1679,13 +1800,13 @@ export function FilterSidebar(props: FilterSidebarProps) {
             className="flex h-12 w-full shrink-0 items-center justify-between gap-2 pl-4 pr-2"
           >
             <h2 className="shrink-0 whitespace-nowrap font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
-              {uiText("Collections")}
+              {uiText("Library")}
             </h2>
             <div className="flex shrink-0 items-center">
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7"
+                className="w-7"
                 aria-label={uiText("New collection")}
                 onClick={props.onCreateCollection}
               >
@@ -1694,7 +1815,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7"
+                className="w-7"
                 aria-label={uiText(
                   treeModelsVisible ? "Hide models in tree" : "Show models in tree",
                 )}
@@ -1711,7 +1832,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7"
+                className="w-7"
                 aria-label={uiText("Collapse")}
                 onClick={() => setCollapseVersion((version) => version + 1)}
               >
@@ -1729,9 +1850,12 @@ export function FilterSidebar(props: FilterSidebarProps) {
             <span className="absolute inset-y-0 left-0 pl-2 flex items-center text-muted-foreground">
               <Search className="h-3.5 w-3.5" />
             </span>
-            <input
+            <Input
               data-tree-filter
-              className={`block w-full min-w-0 pl-7 pr-6 border border-border rounded text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring ${props.collectionsOnly ? "h-[34px] bg-card text-xs" : "py-1.5 text-sm bg-muted"}`}
+              aria-label={
+                props.collectionsOnly ? uiText("Filter collections") : uiText("Filter outliner...")
+              }
+              className={`pl-7 pr-6 ${props.collectionsOnly ? "h-8 text-xs" : ""}`}
               placeholder={
                 props.collectionsOnly ? uiText("Filter collections") : uiText("Filter outliner...")
               }
@@ -1740,6 +1864,24 @@ export function FilterSidebar(props: FilterSidebarProps) {
               onChange={(e) => setOutlinerFilter(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Escape") setOutlinerFilter("");
+                if (
+                  e.nativeEvent.isComposing ||
+                  e.ctrlKey ||
+                  e.metaKey ||
+                  e.altKey ||
+                  e.shiftKey ||
+                  (e.key !== "ArrowDown" && e.key !== "ArrowUp")
+                )
+                  return;
+                const rows = e.currentTarget
+                  .closest("aside")
+                  ?.querySelectorAll<HTMLElement>(
+                    outlinerFilter.trim() ? "[data-outliner-match]" : OUTLINER_KEYBOARD_ROW,
+                  );
+                const next = rows?.[e.key === "ArrowDown" ? 0 : rows.length - 1];
+                if (!next) return;
+                e.preventDefault();
+                next.focus();
               }}
             />
             {outlinerFilter && (
@@ -1778,7 +1920,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
                     className: "w-full justify-start",
                   })}
                 >
-                  <Printer className="h-4 w-4 shrink-0" />
+                  <Printer3D className="h-4 w-4 shrink-0" />
                   {uiText("nav.printers")}
                 </Link>
               )}
@@ -1818,7 +1960,7 @@ export function FilterSidebar(props: FilterSidebarProps) {
             event.preventDefault();
             setSidebarWidth(Math.min(520, Math.max(minimumWidth, width)));
           }}
-          className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-primary/50 transition-colors z-50"
+          className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-primary/50 transition-colors z-dropdown focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
       </aside>
     </Localized>

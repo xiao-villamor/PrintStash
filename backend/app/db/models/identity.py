@@ -1,8 +1,9 @@
 """Actors, credentials, resource permissions, browser pairing and share grants."""
 
-from datetime import datetime
+from enum import StrEnum
 from typing import ClassVar, Optional
 
+from pydantic import NaiveDatetime
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -12,16 +13,18 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    true,
 )
 from sqlalchemy.orm import Mapped, column_property
 from sqlmodel import Field, select
 
 from app.core.time import utcnow
 from app.db.encrypted import EncryptedText
+from app.db.enum_columns import EnumText, enum_check
 
 from .base import SQLModel
 from .library import LibraryRevision
-from .types import CaptureProvider, CollectionRole, PrinterRole
+from .types import ApiKeyAccess, CaptureProvider, CollectionRole, PrinterRole
 
 
 class CollectionPermission(SQLModel, table=True):
@@ -38,9 +41,12 @@ class CollectionPermission(SQLModel, table=True):
     user_id: int = Field(foreign_key="users.id", index=True)
     collection_id: int = Field(foreign_key="collections.id", index=True)
     role: CollectionRole = Field(index=True)
+    include_descendants: bool = Field(
+        default=True, sa_column=Column(Boolean, nullable=False, server_default=true())
+    )
 
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class PrinterPermission(SQLModel, table=True):
@@ -57,8 +63,8 @@ class PrinterPermission(SQLModel, table=True):
     user_id: int = Field(foreign_key="users.id", index=True)
     printer_id: int = Field(foreign_key="printers.id", index=True)
     role: PrinterRole = Field(index=True)
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class User(SQLModel, table=True):
@@ -85,10 +91,10 @@ class User(SQLModel, table=True):
         sa_column=Column(Boolean, nullable=False, server_default="0", index=True),
     )
 
-    deleted_at: Optional[datetime] = Field(default=None, index=True)
+    deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     deleted_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class RefreshToken(SQLModel, table=True):
@@ -97,23 +103,31 @@ class RefreshToken(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     user_id: int = Field(foreign_key="users.id", index=True)
     token_hash: str = Field(max_length=64, unique=True, index=True)
-    expires_at: datetime = Field(index=True)
+    expires_at: NaiveDatetime = Field(index=True)
     revoked: bool = Field(default=False, index=True)
-    created_at: datetime = Field(default_factory=utcnow)
-    revoked_at: Optional[datetime] = None
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    revoked_at: Optional[NaiveDatetime] = None
 
 
 class ApiKey(SQLModel, table=True):
     __tablename__ = "api_keys"
+    __table_args__ = (enum_check("access", ApiKeyAccess),)
 
     id: Optional[int] = Field(default=None, primary_key=True)
     user_id: int = Field(foreign_key="users.id", index=True)
     name: str = Field(default="Programmatic access", max_length=128)
     key_hash: str = Field(max_length=64, unique=True, index=True)
     prefix: str = Field(max_length=16, index=True)
-    created_at: datetime = Field(default_factory=utcnow)
-    last_used_at: Optional[datetime] = None
-    revoked_at: Optional[datetime] = Field(default=None, index=True)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    last_used_at: Optional[NaiveDatetime] = None
+    access: ApiKeyAccess = Field(
+        default=ApiKeyAccess.ACCOUNT,
+        sa_column=Column(
+            EnumText(ApiKeyAccess), nullable=False, server_default="account"
+        ),
+    )
+    expires_at: Optional[NaiveDatetime] = None
+    revoked_at: Optional[NaiveDatetime] = Field(default=None, index=True)
 
 
 class ProviderConnection(SQLModel, table=True):
@@ -147,9 +161,9 @@ class ProviderConnection(SQLModel, table=True):
     credential_secret: Optional[str] = Field(
         default=None, sa_column=Column(EncryptedText(), nullable=True)
     )
-    token_expires_at: Optional[datetime] = Field(default=None)
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    token_expires_at: Optional[NaiveDatetime] = Field(default=None)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class ProviderOAuthState(SQLModel, table=True):
@@ -167,9 +181,9 @@ class ProviderOAuthState(SQLModel, table=True):
     provider: CaptureProvider = Field(sa_column=Column(String(32), nullable=False))
     state_hash: str = Field(max_length=64, unique=True, index=True)
     redirect_uri: str = Field(max_length=2048)
-    expires_at: datetime = Field(index=True)
-    used_at: Optional[datetime] = Field(default=None, index=True)
-    created_at: datetime = Field(default_factory=utcnow)
+    expires_at: NaiveDatetime = Field(index=True)
+    used_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class BrowserPairingCode(SQLModel, table=True):
@@ -185,10 +199,10 @@ class BrowserPairingCode(SQLModel, table=True):
         )
     )
     code_hash: str = Field(max_length=64, unique=True, index=True)
-    expires_at: datetime = Field(index=True)
-    used_at: Optional[datetime] = Field(default=None, index=True)
+    expires_at: NaiveDatetime = Field(index=True)
+    used_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     attempts: int = Field(default=0)
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class BrowserDevice(SQLModel, table=True):
@@ -212,9 +226,9 @@ class BrowserDevice(SQLModel, table=True):
     )
     name: str = Field(max_length=128)
     credential_hash: str = Field(max_length=64, unique=True, index=True)
-    created_at: datetime = Field(default_factory=utcnow)
-    last_used_at: Optional[datetime] = Field(default=None)
-    revoked_at: Optional[datetime] = Field(default=None, index=True)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    last_used_at: Optional[NaiveDatetime] = Field(default=None)
+    revoked_at: Optional[NaiveDatetime] = Field(default=None, index=True)
 
 
 BrowserDevice.database_epoch = column_property(
@@ -236,8 +250,8 @@ class ShareLink(SQLModel, table=True):
     model_id: int = Field(foreign_key="models.id", index=True)
     token_hash: str = Field(max_length=64, unique=True, index=True)
 
-    expires_at: datetime = Field(index=True)
-    revoked_at: Optional[datetime] = Field(default=None, index=True)
+    expires_at: NaiveDatetime = Field(index=True)
+    revoked_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     # When false, the public viewer can render the model but not download the
     # original source files (a tessellated mesh is still served for viewing).
     allow_download: bool = Field(default=False)
@@ -247,4 +261,27 @@ class ShareLink(SQLModel, table=True):
     access_count: int = Field(default=0)
 
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class McpOAuthKind(StrEnum):
+    CLIENT = "client"
+    CONSENT = "consent"
+    CODE = "code"
+    ACCESS = "access"
+    REFRESH = "refresh"
+
+
+class McpOAuthRecord(SQLModel, table=True):
+    """Clients and one-time OAuth grants. Credential keys are SHA-256 digests."""
+
+    __tablename__ = "mcp_oauth_records"
+    __table_args__ = (enum_check("kind", McpOAuthKind),)
+
+    key: str = Field(primary_key=True, max_length=64)
+    kind: McpOAuthKind = Field(sa_column=Column(EnumText(McpOAuthKind), nullable=False))
+    payload: str = Field(sa_column=Column(EncryptedText(), nullable=False))
+    expires_at: int | None = Field(
+        default=None, sa_column=Column(BigInteger, index=True)
+    )
+    grant_id: str | None = Field(default=None, max_length=64, index=True)

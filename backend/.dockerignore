@@ -13,3 +13,4 @@ unified/
 *.sqlite-*
 .env
 *.egg-info/
+rust/target/

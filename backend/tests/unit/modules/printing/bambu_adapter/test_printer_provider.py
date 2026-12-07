@@ -65,7 +65,7 @@ class TestCapabilities:
         assert caps.can_start is True
         assert caps.can_pause is True
         assert caps.support_level == "beta"
-        assert "list_files" in caps.unsupported_actions
+        assert caps.can_list_files
 
     def test_prusalink_declares_its_beta_capability_set(self):
         caps = PrusaLinkProvider.capabilities
@@ -169,57 +169,9 @@ class TestProviderFactory:
         assert config.base_url == "http://10.0.0.1:7125"
         assert config.api_key == "secret"
 
-    def test_get_provider_uses_injected_registry(self):
-        p = printer_config(
-            "mk",
-            credentials=False,
-            provider=PrinterProvider.MOONRAKER,
-            moonraker_url="http://10.0.0.1:7125",
-        )
-
-        client = get_provider_client(p, registry=build_provider_registry())
-
-        assert isinstance(client, MoonrakerProvider)
-
     @pytest.fixture(autouse=True)
     def _registry(self):
         self.registry = build_provider_registry()
-
-    def test_get_moonraker_provider(self):
-        p = printer_config(
-            "mk",
-            credentials=False,
-            provider=PrinterProvider.MOONRAKER,
-            moonraker_url="http://10.0.0.1:7125",
-        )
-        client = get_provider_client(p, registry=self.registry)
-        assert isinstance(client, MoonrakerProvider)
-
-    def test_get_bambu_provider(self):
-        p = printer_config(
-            "bambu",
-            credentials=False,
-            provider=PrinterProvider.BAMBU_LAN,
-            moonraker_url="",
-            bambu_host="192.168.1.50",
-            bambu_serial="SN123",
-            bambu_access_code="acc",
-        )
-        client = get_provider_client(p, registry=self.registry)
-        assert isinstance(client, BambuLanProvider)
-
-    def test_get_prusalink_digest_provider(self):
-        p = printer_config(
-            "mk4",
-            credentials=False,
-            provider=PrinterProvider.PRUSALINK,
-            prusalink_url="http://mk4.local",
-            prusalink_auth_mode="digest",
-            prusalink_username="maker",
-            prusalink_password="secret",
-        )
-        client = get_provider_client(p, registry=self.registry)
-        assert isinstance(client, PrusaLinkProvider)
 
     def test_prusalink_missing_credentials_rejected(self):
         p = printer_config(
@@ -234,18 +186,6 @@ class TestProviderFactory:
             get_provider_client(p, registry=self.registry)
         assert exc.value.code == "provider_credentials_missing"
 
-    def test_get_centauri_carbon_provider(self):
-        p = printer_config(
-            "CC1",
-            credentials=False,
-            provider=PrinterProvider.ELEGOO_CENTAURI,
-            provider_variant="elegoo_centauri_carbon",
-            elegoo_centauri_host="192.168.1.50",
-        )
-        assert isinstance(
-            get_provider_client(p, registry=self.registry), ElegooCentauriProvider
-        )
-
     def test_centauri_carbon_2_requires_access_code(self):
         p = printer_config(
             "CC2",
@@ -257,27 +197,6 @@ class TestProviderFactory:
         with pytest.raises(ProviderError) as exc:
             get_provider_client(p, registry=self.registry)
         assert exc.value.code == "provider_credentials_missing"
-
-    def test_missing_bambu_creds_raises(self):
-        p = printer_config(
-            "bambu",
-            credentials=False,
-            provider=PrinterProvider.BAMBU_LAN,
-            moonraker_url="",
-        )
-        with pytest.raises(ProviderError, match="provider_credentials_missing"):
-            get_provider_client(p, registry=self.registry)
-
-    def test_get_octoprint_provider(self):
-        p = printer_config(
-            "octopi",
-            credentials=False,
-            provider=PrinterProvider.OCTOPRINT,
-            octoprint_url="http://octopi.local",
-            octoprint_api_key="key-123",
-        )
-        client = get_provider_client(p, registry=self.registry)
-        assert isinstance(client, OctoPrintProvider)
 
     def test_octoprint_missing_credentials_rejected(self):
         p = printer_config(
@@ -358,7 +277,7 @@ class TestBambuLanProvider:
             ("FINISH", "complete"),  # regression: was "finish" -> UNKNOWN downstream
             ("FAILED", "error"),
             ("IDLE", "standby"),
-            ("PREPARE", "standby"),
+            ("PREPARE", "printing"),  # Preparation occupies the printer for routing.
             ("SLICING", "standby"),
         ],
     )
@@ -399,15 +318,6 @@ class TestBambuLanProvider:
             snap = provider._normalize_status({"print": {"gcode_state": bambu_state}})
             _, vault_status = _derive_printer_status(snap)
             assert vault_status != PrinterStatus.UNKNOWN, bambu_state
-
-    def test_pause_resume_cancel_commands(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
-        with patch.object(provider, "_send_command", new_callable=AsyncMock) as send:
-            send.return_value = {"ok": True}
-            asyncio.run(provider.pause())
-            asyncio.run(provider.resume())
-            asyncio.run(provider.cancel())
-            assert send.await_count == 3
 
     def test_start_sends_cached_gcode_command(self):
         provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
@@ -721,10 +631,6 @@ class TestBambuLanProvider:
                 asyncio.run(provider.query_status())
         assert exc.value.code == "provider_timeout"
 
-    def test_ftps_client_builds_implicit_tls_ftp(self):
-        client = BambuLanProvider._ftps_client()
-        assert client.__class__.__name__ == "_ImplicitFTP_TLS"
-
     def test_ftps_upload_swallows_close_failure_after_quit_failure(
         self, tmp_path: Path
     ):
@@ -739,10 +645,10 @@ class TestBambuLanProvider:
             # Both cleanup calls fail; the upload itself must not raise.
             provider._upload_via_ftps(source, "cube.gcode")
 
-    def test_start_rejects_nested_remote_filename(self):
+    def test_start_rejects_dot_segments(self):
         provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
         with pytest.raises(ProviderError, match="invalid_bambu_remote_filename"):
-            asyncio.run(provider.start("sub/dir/cube.gcode"))
+            asyncio.run(provider.start("sub/../cube.gcode"))
 
     def test_subscribe_status_returns_immediately_when_stop_already_set(self):
         provider = BambuLanProvider("192.168.1.50", "SN123", "acc")

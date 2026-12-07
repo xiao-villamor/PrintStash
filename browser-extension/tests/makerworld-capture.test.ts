@@ -399,6 +399,35 @@ describe("MakerWorld MAIN-world seams", () => {
     });
   });
 
+  it("keeps all packages when a profile name starts with a greater-than comparison", async () => {
+    const sourceItemId = "2764687";
+    const name = ">14h, 460g, Variable Schichthöhe";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        response({
+          id: 2764687,
+          defaultInstanceId: 3069924,
+          instances: [
+            { id: 3069924, title: "Pick your size" },
+            { id: 4221296, title: name },
+          ],
+        }),
+      ),
+    );
+    const result = await requestMakerWorldMetadataInMainWorld({
+      endpoint: "https://makerworld.com/api/v1/design-service/design/2764687",
+      sourceItemId,
+      fixtureVersion: MAKERWORLD_METADATA_FIXTURE_VERSION,
+      maxResponseBytes: MAKERWORLD_MAX_RESPONSE_BYTES,
+    });
+
+    expect(validateMakerWorldMetadataDto(result.metadata, sourceItemId).files).toMatchObject([
+      { id: "3069924" },
+      { id: "4221296", profile: { name } },
+    ]);
+  });
+
   it("rejects an actual streamed metadata body above the response limit", async () => {
     const chunk = new Uint8Array(MAKERWORLD_MAX_RESPONSE_BYTES);
     const fetchImpl = vi.fn(

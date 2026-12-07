@@ -25,6 +25,11 @@ def _enable_feature(session: Session) -> None:
     runtime_config.set_external_libraries_enabled(session, True)
 
 
+def _writeback_library(session: Session, root: Path, **overrides: object):
+    """A mounted source with write-back on: its marker is in *root*."""
+    return build_external_library(session, root, writeback_enabled=True, **overrides)
+
+
 class TestExternalRootBinding:
     def test_creates_marker_without_hardlinks(self, tmp_path, monkeypatch):
         def unsupported(*args, **kwargs):
@@ -49,25 +54,16 @@ class TestExternalRootBinding:
         root.mkdir()
         source = root / "model.stl"
         source.write_bytes(b"original-mesh")
-        original = source.stat()
-        parent_fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        pinned = external_library._PinnedFile(
-            path=str(source),
-            name=source.name,
-            parent_fd=parent_fd,
-            size=original.st_size,
-            mtime=original.st_mtime,
-            device=original.st_dev,
-            inode=original.st_ino,
-        )
+        snapshot = external_library._walk_pinned(root)
+        pinned = snapshot.files[str(source)]
         source.write_bytes(b"replacement-mesh-is-different")
 
         try:
             with pytest.raises(source_root_binding.ExternalRootBindingError) as caught:
-                with external_library._open_pinned_file(pinned):
+                with external_library._open_pinned_file(snapshot, pinned):
                     raise AssertionError("changed source reached thumbnail processing")
         finally:
-            os.close(parent_fd)
+            snapshot.close()
 
         assert caught.value.state == "mismatch"
         assert str(caught.value) == "external_file_changed"
@@ -78,7 +74,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(
+        library = _writeback_library(
             db_session, root, root_identity=None, name="orphan-marker"
         )
         marker = {
@@ -133,7 +129,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(
+        library = _writeback_library(
             db_session, root, root_identity=None, name="unreadable-marker"
         )
 
@@ -153,7 +149,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(db_session, root, name="invalid-encoding")
+        library = _writeback_library(db_session, root, name="invalid-encoding")
 
         def fail(_root: Path) -> dict[str, object]:
             raise UnicodeError("invalid marker encoding")
@@ -201,7 +197,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(db_session, root, name="bound-failure")
+        library = _writeback_library(db_session, root, name="bound-failure")
 
         def fail(_root: Path) -> dict[str, object]:
             raise failure
@@ -216,7 +212,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(db_session, root, name="invalid-token")
+        library = _writeback_library(db_session, root, name="invalid-token")
         library.root_identity = "short"
         db_session.add(library)
         db_session.commit()
@@ -235,7 +231,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(db_session, root, name="unreadable-root")
+        library = _writeback_library(db_session, root, name="unreadable-root")
         monkeypatch.setattr(external_library.os, "access", lambda *_args: False)
 
         assert source_root_binding.root_binding_state(library) == (
@@ -252,7 +248,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(db_session, root, name="nonobject-marker")
+        library = _writeback_library(db_session, root, name="nonobject-marker")
         monkeypatch.setattr(source_root_binding, "_read_root_marker", lambda _root: [])
 
         assert source_root_binding.root_binding_state(library) == (
@@ -266,7 +262,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(db_session, root, name="oversized-marker")
+        library = _writeback_library(db_session, root, name="oversized-marker")
         marker = root / root_markers.ROOT_MARKER_FILENAME
         marker.write_bytes(b"x" * 4097)
 
@@ -294,7 +290,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(
+        library = _writeback_library(
             db_session, root, root_identity=None, name="enrollment-failure"
         )
 
@@ -318,7 +314,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(
+        library = _writeback_library(
             db_session, root, root_identity=None, name="concurrent-marker"
         )
         monkeypatch.setattr(source_root_binding, "_create_marker", lambda *_args: False)
@@ -367,7 +363,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         drop_gcode(root, "new.gcode")
-        library = build_external_library(
+        library = _writeback_library(
             db_session, root, root_identity=None, name="legacy"
         )
 
@@ -388,7 +384,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         source = drop_gcode(root, "known.gcode")
-        library = build_external_library(db_session, root, name="nas")
+        library = _writeback_library(db_session, root, name="nas")
         first = external_library.scan_library(library.id)
         assert first["added"] == 1
         indexed = db_session.exec(
@@ -418,7 +414,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(db_session, root, name="nas")
+        library = _writeback_library(db_session, root, name="nas")
         marker = root / root_markers.ROOT_MARKER_FILENAME
         payload = json.loads(marker.read_text(encoding="utf-8"))
         payload["root_identity"] = "z" * 64
@@ -435,7 +431,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(db_session, root, name="nas")
+        library = _writeback_library(db_session, root, name="nas")
         marker = root / root_markers.ROOT_MARKER_FILENAME
         target = tmp_path / "foreign-marker"
         target.write_bytes(marker.read_bytes())
@@ -453,17 +449,18 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         drop_gcode(root, "new.gcode")
-        library = build_external_library(db_session, root, name="nas")
-        original_walk = external_library._walk
+        library = _writeback_library(db_session, root, name="nas")
+        original_walk = external_library._walk_pinned
 
-        def swap_then_walk(scan_root):  # type: ignore[no-untyped-def]
+        def walk_then_swap(*args, **kwargs):  # type: ignore[no-untyped-def]
+            snapshot = original_walk(*args, **kwargs)
             marker = root / root_markers.ROOT_MARKER_FILENAME
             payload = json.loads(marker.read_text(encoding="utf-8"))
             payload["root_identity"] = "d" * 64
             marker.write_text(json.dumps(payload), encoding="utf-8")
-            return original_walk(scan_root)
+            return snapshot
 
-        monkeypatch.setattr(external_library, "_walk", swap_then_walk)
+        monkeypatch.setattr(external_library, "_walk_pinned", walk_then_swap)
 
         result = external_library.scan_library(library.id)
 
@@ -482,7 +479,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(
+        library = _writeback_library(
             db_session, root, root_identity=None, name="legacy"
         )
 
@@ -504,7 +501,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(
+        library = _writeback_library(
             db_session, root, root_identity=None, name="orphaned-enrollment"
         )
         marker = {
@@ -529,7 +526,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(db_session, root, name="nas")
+        library = _writeback_library(db_session, root, name="nas")
         old_identity = library.root_identity
         (root / root_markers.ROOT_MARKER_FILENAME).unlink()
 
@@ -545,7 +542,7 @@ class TestExternalRootBinding:
         root = tmp_path / "nas"
         root.mkdir()
         drop_gcode(root, "stable.gcode")
-        library = build_external_library(db_session, root, name="nas")
+        library = _writeback_library(db_session, root, name="nas")
         assert external_library.scan_library(library.id)["added"] == 1
         original = tmp_path / "original-mount"
         root.rename(original)
@@ -577,9 +574,7 @@ class TestExternalRootBinding:
             "root_identity": "c" * 64,
         }
         marker.write_text(json.dumps(original), encoding="utf-8")
-        library = build_external_library(
-            db_session, root, root_identity=None, name="adopt"
-        )
+        library = _writeback_library(db_session, root, root_identity=None, name="adopt")
 
         try:
             source_root_binding.enroll_external_root(db_session, library)
@@ -598,7 +593,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(
+        library = _writeback_library(
             db_session, root, root_identity=None, name="legacy"
         )
         model = build_model(db_session, name="new")
@@ -642,7 +637,8 @@ class TestExternalRootBinding:
     ) -> None:
         _enable_feature(db_session)
         model = build_model(db_session, name="linked")
-        library = build_external_library(db_session, tmp_path / "linked", name="linked")
+        (tmp_path / "linked").mkdir()
+        library = _writeback_library(db_session, tmp_path / "linked", name="linked")
         build_file(
             db_session,
             model,
@@ -682,7 +678,7 @@ class TestExternalRootBinding:
         _enable_feature(db_session)
         root = tmp_path / "nas"
         root.mkdir()
-        library = build_external_library(
+        library = _writeback_library(
             db_session, root, root_identity=None, name="legacy"
         )
 

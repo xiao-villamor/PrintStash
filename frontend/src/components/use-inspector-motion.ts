@@ -1,7 +1,15 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-import { criticalSpring } from "@/lib/critical-spring";
-import { cssTimeSeconds } from "@/lib/css-time";
+import { dockMotion } from "@/components/use-collections-pane-motion";
+
+/** Capture the grid before Details changes the workspace width. */
+export const INSPECTOR_WILL_MOVE_EVENT = "printstash:inspector-will-move";
+
+export class InspectorWillMoveEvent extends Event {
+  constructor(readonly direction: "opening" | "closing") {
+    super(INSPECTOR_WILL_MOVE_EVENT);
+  }
+}
 
 export const LIBRARY_INSPECTOR_MIN_WIDTH = 320;
 export const LIBRARY_INSPECTOR_MAX_WIDTH = 800;
@@ -13,8 +21,9 @@ export function clampInspectorWidth(width: number, maxWidth: number) {
 const POSITION_SETTLED = 0.001;
 const VELOCITY_SETTLED = 0.03;
 
-/** A compositor spring keeps moving while the 3D preview initializes. Presence
- * follows completion, and reversals inherit the presentation and its velocity. */
+/** Compositor keyframes keep moving while the 3D preview initializes. Presence
+ * follows completion, and reversals inherit the presentation and its velocity.
+ * The dock and its card reflow share their timing. */
 export function useInspectorMotion(open: boolean, onSettled?: () => void) {
   const panel = useRef<HTMLElement>(null);
   const position = useRef(1);
@@ -53,9 +62,7 @@ export function useInspectorMotion(open: boolean, onSettled?: () => void) {
       return;
     }
 
-    const tokens = getComputedStyle(element);
-    const response = cssTimeSeconds(tokens.getPropertyValue("--duration-fast"));
-    const spring = criticalSpring(position.current, velocity.current, target, response);
+    const spring = dockMotion(element, position.current, velocity.current, target);
     paint();
     element.style.willChange = "transform";
     animation = element.animate(
@@ -71,7 +78,7 @@ export function useInspectorMotion(open: boolean, onSettled?: () => void) {
       reduced.removeEventListener("change", onPreference);
       if (animation && !settled) {
         // Read presentation before canceling; the analytical velocity comes from
-        // the same spring timeline, not a new zero-velocity entrance.
+        // the same timeline, not a new zero-velocity entrance.
         // element.animate above uses the document timeline, whose time is ms.
         const elapsed = Number(animation.currentTime ?? 0) / 1000;
         velocity.current = spring.sample(elapsed).velocity;

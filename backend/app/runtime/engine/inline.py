@@ -310,12 +310,3 @@ class InlineJobEngine(JobEngine):
                 return ran
             ran += 1
         raise RuntimeError("inline_engine_did_not_quiesce")
-
-    def interrupt_everything(self) -> None:
-        """Simulate a crash: every active execution vanishes from the engine."""
-        for execution_id in [
-            execution_id
-            for execution_id, execution in self.executions.items()
-            if execution.status in _ACTIVE
-        ]:
-            del self.executions[execution_id]

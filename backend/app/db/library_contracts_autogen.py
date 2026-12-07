@@ -4,7 +4,12 @@ from alembic.autogenerate import comparators, renderers
 from alembic.operations import ops
 from sqlalchemy import inspect
 
-from app.db import library_authorization_v2, library_browse_v2, library_browse_v3
+from app.db import (
+    library_authorization_v2,
+    library_browse_v2,
+    library_browse_v3,
+    library_browse_v4,
+)
 
 
 class LibraryContractsOp(ops.MigrateOperation):
@@ -51,6 +56,17 @@ class LibraryIndexProgressOp(ops.MigrateOperation):
         return LibraryIndexProgressOp(not self.install)
 
 
+class LibrarySourceMarkersOp(ops.MigrateOperation):
+    def __init__(self, install: bool = True):
+        self.install = install
+
+    def to_diff_tuple(self):
+        return ("library_browse_v4", self.install)
+
+    def reverse(self):
+        return LibrarySourceMarkersOp(not self.install)
+
+
 @comparators.dispatch_for("schema")
 def compare_library_contracts(context, upgrade_ops, schemas):
     if context.connection is None:
@@ -60,6 +76,7 @@ def compare_library_contracts(context, upgrade_ops, schemas):
         upgrade_ops.ops.append(LibraryAuthorizationOp())
         upgrade_ops.ops.append(LibraryBrowseOp())
         upgrade_ops.ops.append(LibraryIndexProgressOp())
+        upgrade_ops.ops.append(LibrarySourceMarkersOp())
     else:
         if not library_authorization_v2.installed(context.connection):
             upgrade_ops.ops.append(LibraryAuthorizationOp())
@@ -67,6 +84,8 @@ def compare_library_contracts(context, upgrade_ops, schemas):
             upgrade_ops.ops.append(LibraryBrowseOp())
         if not library_browse_v3.installed(context.connection):
             upgrade_ops.ops.append(LibraryIndexProgressOp())
+        if not library_browse_v4.installed(context.connection):
+            upgrade_ops.ops.append(LibrarySourceMarkersOp())
 
 
 @renderers.dispatch_for(LibraryContractsOp)
@@ -95,3 +114,10 @@ def render_library_index_progress(context, operation):
     context.imports.add("from app.db import library_browse_v3")
     command = "install" if operation.install else "uninstall"
     return f"library_browse_v3.{command}(op.get_bind())"
+
+
+@renderers.dispatch_for(LibrarySourceMarkersOp)
+def render_library_source_markers(context, operation):
+    context.imports.add("from app.db import library_browse_v4")
+    command = "install" if operation.install else "uninstall"
+    return f"library_browse_v4.{command}(op.get_bind())"

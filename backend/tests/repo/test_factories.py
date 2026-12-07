@@ -55,6 +55,7 @@ from app.db.models import (
     PrintJobState,
 )
 from app.db.scopes import live, trashed
+from app.modules.identity.rbac import accessible_collection_ids
 from app.modules.library import taxonomy
 from app.modules.library.model_views.projections import metadata_read
 from tests import factories
@@ -256,6 +257,22 @@ class TestBuildModel:
         model = factories.build_model(db_session, collection=collection)
 
         assert model.collection_id == collection.id
+
+
+class TestGrantCollectionRole:
+    def test_direct_only_collection_grant_factory_limits_access(
+        self,
+        db_session: Session,
+    ) -> None:
+        target = factories.build_user(db_session)
+        root = factories.build_collection(db_session, "Projects")
+        factories.build_collection(db_session, "Parts", parent=root)
+
+        factories.grant_collection_role(
+            db_session, target, root, include_descendants=False
+        )
+
+        assert accessible_collection_ids(db_session, target) == {root.id}
 
 
 class TestBuildFile:
@@ -562,6 +579,29 @@ class TestCaptureManifests:
         assert source["provider"]
         assert source["canonical_url"]
         assert source["source_item_id"]
+
+
+class TestBuildInboxItem:
+    def test_retains_capture_recovery_identity(self, db_session: Session) -> None:
+        user = factories.build_user(db_session)
+
+        item = factories.build_inbox_item(
+            db_session,
+            user,
+            capture_request_key="test-request",
+            source_identity_key="a" * 64,
+        )
+
+        assert item.capture_request_key == "test-request"
+        assert item.source_identity_key == "a" * 64
+
+    def test_preserves_legacy_missing_identity(self, db_session: Session) -> None:
+        user = factories.build_user(db_session)
+
+        item = factories.build_inbox_item(db_session, user)
+
+        assert item.capture_request_key is None
+        assert item.source_identity_key is None
 
 
 class TestBuildCaptureSlot:

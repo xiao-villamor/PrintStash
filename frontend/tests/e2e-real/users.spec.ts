@@ -16,25 +16,30 @@ test.describe("users and access", () => {
     await page.getByRole("button", { name: "Create user", exact: true }).click();
     await page.getByLabel("Username").fill(username);
     await page.getByLabel("Initial password").fill("initpass123");
+    await page.getByLabel("Confirm password", { exact: true }).fill("initpass123");
     await page.getByRole("button", { name: "Create", exact: true }).click();
 
-    const row = () => page.getByRole("group", { name: `User: ${username}`, exact: true });
-    await expect(row()).toBeVisible();
+    const row = page.getByRole("group", { name: `User: ${username}`, exact: true });
+    await expect(row).toBeVisible();
+    async function chooseUserAction(name: string) {
+      await row.getByRole("button", { name: `More actions for ${username}`, exact: true }).click();
+      await page.getByRole("menuitem", { name, exact: true }).click();
+    }
 
     // Promote to admin and back.
-    await row().getByRole("button", { name: "Make admin" }).click();
-    await expect(row().getByText("Admin", { exact: true })).toBeVisible();
-    await row().getByRole("button", { name: "Remove admin" }).click();
-    await expect(row().getByText("Admin", { exact: true })).toHaveCount(0);
+    await chooseUserAction("Make admin");
+    await expect(row.getByText("Admin", { exact: true })).toBeVisible();
+    await chooseUserAction("Remove admin");
+    await expect(row.getByText("Admin", { exact: true })).toHaveCount(0);
 
     // Disable and re-enable.
-    await row().getByRole("button", { name: "Disable" }).click();
-    await expect(row().getByText("Disabled", { exact: true })).toBeVisible();
-    await row().getByRole("button", { name: "Enable" }).click();
-    await expect(row().getByText("Disabled", { exact: true })).toHaveCount(0);
+    await chooseUserAction("Disable");
+    await expect(row.getByText("Disabled", { exact: true })).toBeVisible();
+    await chooseUserAction("Enable");
+    await expect(row.getByText("Disabled", { exact: true })).toHaveCount(0);
 
     // Reset the password; the new one then authenticates against the real backend.
-    await row().getByRole("button", { name: "Reset password", exact: true }).click();
+    await row.getByRole("button", { name: "Reset password", exact: true }).click();
     const reset = page.getByRole("dialog", { name: "Reset password", exact: true });
     await reset.getByLabel("New password").fill("newpass4567");
     await reset.getByRole("button", { name: "Reset password", exact: true }).click();

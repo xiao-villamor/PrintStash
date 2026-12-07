@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import os
 import re
 import shutil
@@ -18,7 +19,7 @@ _CHUNK_SIZE = 1024 * 1024
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 
-class _Digest(Protocol):
+class StreamDigest(Protocol):
     def update(self, data: bytes, /) -> object:
         """Add bytes to the digest state."""
 
@@ -61,12 +62,45 @@ def slugify(name: str) -> str:
     return slug or "model"
 
 
-def ensure_unique_slug(base: str, exists: Callable[[str], bool]) -> str:
-    """Append ``-2``, ``-3``, and so on until a slug is available."""
-    candidate = base
+_SLUG_DIGEST_LENGTH = 8
+
+
+def bounded_slug(slug: str, max_length: int) -> str:
+    """Fit *slug* into *max_length* characters, keeping distinct slugs distinct.
+
+    A slug that fits is returned unchanged. A longer one keeps its leading
+    characters and ends in a digest of the whole slug, so two long names that
+    share a prefix still get different slugs, and the same name always gets
+    the same one.
+    """
+    if max_length <= _SLUG_DIGEST_LENGTH + 1:
+        raise ValueError("slug_limit_below_digest")
+    if len(slug) <= max_length:
+        return slug
+    digest = hashlib.sha256(slug.encode("ascii")).hexdigest()[:_SLUG_DIGEST_LENGTH]
+    head = slug[: max_length - _SLUG_DIGEST_LENGTH - 1].rstrip("-")
+    return f"{head}-{digest}"
+
+
+def ensure_unique_slug(
+    base: str, exists: Callable[[str], bool], *, max_length: int | None = None
+) -> str:
+    """Append ``-2``, ``-3``, and so on until a slug is available.
+
+    With *max_length*, every candidate fits: the base is shortened by
+    :func:`bounded_slug` to leave room for its suffix.
+    """
+
+    def fit(slug: str, reserve: int) -> str:
+        if max_length is None:
+            return slug
+        return bounded_slug(slug, max_length - reserve)
+
+    candidate = fit(base, 0)
     suffix = 2
     while exists(candidate):
-        candidate = f"{base}-{suffix}"
+        tail = f"-{suffix}"
+        candidate = f"{fit(base, len(tail))}{tail}"
         suffix += 1
     return candidate
 
@@ -76,7 +110,8 @@ def stream_to_path(
     dest: Path,
     *,
     max_bytes: int | None = None,
-    digest: _Digest | None = None,
+    digest: StreamDigest | None = None,
+    on_linked: Callable[[os.stat_result], None] | None = None,
     on_chunk: Callable[[], None] | None = None,
 ) -> int:
     """Stream ``src`` to a new private staging path and return bytes written.
@@ -87,6 +122,9 @@ def stream_to_path(
     until this function returns. A failed copy leaves an uncertain destination
     for operator review; it never unlinks a possible raced replacement.
     When supplied, ``digest`` observes the input stream exactly once.
+    ``on_linked`` receives the final identity of the written inode after a
+    successful same-inode publication, including the ctime after temp cleanup.
+    Copy publication leaves the caller without this identity proof.
     ``on_chunk`` runs before each source read and once before publication.
     Its exceptions propagate unchanged; the private temp is cleaned on unwind.
     """
@@ -94,6 +132,7 @@ def stream_to_path(
     bytes_written = 0
     fd, temp_name = tempfile.mkstemp(prefix=".printstash-stage-", dir=dest.parent)
     temp = Path(temp_name)
+    written_identity: os.stat_result | None = None
     try:
         with os.fdopen(fd, "wb") as out:
             while True:
@@ -110,10 +149,11 @@ def stream_to_path(
                     digest.update(chunk)
             out.flush()
             os.fsync(out.fileno())
+            if on_linked is not None:
+                written_identity = os.fstat(out.fileno())
         if on_chunk is not None:
             on_chunk()
-        publish_staged_file(temp, dest)
-        return bytes_written
+        publication = publish_staged_file(temp, dest)
     finally:
         try:
             temp.unlink(missing_ok=True)
@@ -121,6 +161,23 @@ def stream_to_path(
             # An uncertain private temp is safer than turning a successfully
             # published staging file into a reported failure.
             pass
+    if written_identity is not None and publication is PublicationStrategy.LINK:
+        published = dest.lstat()
+        if (
+            published.st_dev,
+            published.st_ino,
+            published.st_size,
+            published.st_mtime_ns,
+        ) != (
+            written_identity.st_dev,
+            written_identity.st_ino,
+            written_identity.st_size,
+            written_identity.st_mtime_ns,
+        ):
+            raise OSError(errno.EIO, "published staging file changed")
+        assert on_linked is not None
+        on_linked(published)
+    return bytes_written
 
 
 class PublicationStrategy(StrEnum):

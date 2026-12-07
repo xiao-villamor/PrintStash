@@ -7,25 +7,19 @@
  * whether their model is missing or the page is broken.
  */
 import { test, expect } from "./helpers";
-import { createCollectionViaVault, modelCard, uploadGcodeModel, uploadModel } from "./util";
+import { createCollectionViaVault, ingestModelFixture, modelCard, uploadGcodeModel } from "./util";
 
 test.describe("vault", () => {
-  test("search filters the library; list/grid toggle keeps the model visible", async ({ page }) => {
+  test("opens gallery cards after restoring a legacy list preference", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("ps-vault-view", "list"));
     const name = `e2e-vault-${Date.now()}`;
     await uploadGcodeModel(page, name);
 
-    // Search narrows the grid to the matching model and reflects in the URL.
-    await page.getByRole("searchbox", { name: "Search models" }).fill(name);
-    await expect(page).toHaveURL(/[?&]q=/);
+    await page.reload();
     await expect(modelCard(page, name)).toBeVisible();
 
-    // List / grid toggle (title-labelled buttons) both keep the result.
-    await page.getByRole("button", { name: "Display" }).click();
-    await page.getByRole("menuitem", { name: "List View" }).click();
-    await expect(modelCard(page, name)).toBeVisible();
-    await page.getByRole("button", { name: "Display" }).click();
-    await page.getByRole("menuitem", { name: "Grid View" }).click();
-    await expect(modelCard(page, name)).toBeVisible();
+    await expect(page.getByRole("main")).toHaveAttribute("data-inspector-layout", "grid");
+    await expect(page.getByRole("button", { name: "List View" })).toHaveCount(0);
   });
 
   test("the toolbar stays reachable on a phone-width viewport", async ({ page }) => {
@@ -42,7 +36,7 @@ test.describe("vault", () => {
     await expect(heading).toBeVisible();
     await expect(page.getByRole("button", { name: "Filters", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Sort models", exact: true })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Sort models", exact: true })).toBeVisible();
     const more = page.getByRole("main").getByRole("button", { name: "More", exact: true });
     await expect(more).toBeVisible();
     if (process.env.PRINTSTASH_CAPTURE_UI) {
@@ -52,16 +46,11 @@ test.describe("vault", () => {
     await more.click();
 
     const menu = page.getByRole("menu").last();
-    await expect(menu.getByRole("menuitemcheckbox", { name: "Favorites" })).toBeVisible();
-    await expect(menu.getByRole("menuitem", { name: /Saved views/ })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Documents" })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: /Saved views/ })).toHaveCount(0);
     await expect(menu.getByRole("menuitemcheckbox", { name: "Select" })).toHaveCount(0);
-    await expect(menu.getByRole("menuitem", { name: "Display" })).toBeVisible();
-    await menu.getByRole("menuitem", { name: "Display" }).click();
-    await page.getByRole("menuitem", { name: "List View" }).click();
-    await expect(more).toBeVisible();
-    await expect
-      .poll(() => page.evaluate(() => localStorage.getItem("ps-vault-view")))
-      .toBe("list");
+    await expect(menu.getByRole("menuitem", { name: "Display" })).toHaveCount(0);
+    await expect(menu.getByRole("menuitem", { name: "New multipart set" })).toBeVisible();
     // Neither the heading nor the document may scroll sideways: a horizontal
     // scrollbar on a phone hides the controls to the right of it.
     expect(await heading.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
@@ -78,15 +67,15 @@ test.describe("vault", () => {
     const tagged = `e2e-tagged-${stamp}`;
     const plain = `e2e-plain-${stamp}`;
 
-    await uploadModel(page, tagged, { tag });
-    await uploadGcodeModel(page, plain);
+    await ingestModelFixture(page, tagged, "stl", { tag });
+    await ingestModelFixture(page, plain, "gcode");
 
     // Select a tag in the filter picker; only tagged Models remain.
     await page.goto("/");
     await page.getByRole("button", { name: "Filters", exact: true }).click();
     await page.getByRole("button", { name: "Tags", exact: true }).click();
     const tagChoice = page
-      .getByRole("dialog", { name: "Tags", exact: true })
+      .getByRole("dialog", { name: "Filter Models", exact: true })
       .getByRole("checkbox", { name: tag, exact: true });
     await tagChoice.click();
     // Selection commits through the router before the controlled checkbox updates.
@@ -98,7 +87,10 @@ test.describe("vault", () => {
   test("an unmatched search term yields the empty state", async ({ page }) => {
     await uploadGcodeModel(page, `e2e-model-${Date.now()}`);
     await page.goto("/");
-    await page.getByRole("searchbox", { name: "Search models" }).fill(`unmatched${Date.now()}`);
+    await page.getByRole("link", { name: "Search", exact: true }).click();
+    const search = page.getByRole("searchbox", { name: "Search library", exact: true });
+    await search.fill(`unmatched${Date.now()}`);
+    await search.press("Enter");
     await expect(page).toHaveURL(/[?&]q=/);
     await expect(page.getByText("No models found", { exact: true })).toBeVisible();
     await expect(page.locator('a[href^="/models/"]')).toHaveCount(0);

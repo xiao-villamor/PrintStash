@@ -39,7 +39,7 @@ def bind_provider_builder(builder) -> None:
     _provider_builder = builder
 
 
-def _builder():
+def provider_builder():
     if _provider_builder is not None:
         return _provider_builder
     from functools import partial
@@ -99,7 +99,7 @@ def _drain(ctx: JobContext) -> None:
 
     stranded = reconcile_stranded_dispatches()
     dispatched = run_async(
-        drain_dispatch_queue(_builder(), budget_seconds=SLICE_SECONDS)
+        drain_dispatch_queue(provider_builder(), budget_seconds=SLICE_SECONDS)
     )
     if dispatched == 0:
         mark_idle(JobKind.PRINTING_DISPATCH, seconds=IDLE_SECONDS)

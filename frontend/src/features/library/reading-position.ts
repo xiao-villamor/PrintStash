@@ -15,6 +15,12 @@ export function libraryReadingSelector(key?: string): string {
   const escaped = CSS.escape(key);
   return `[data-library-entry="${escaped}"], [data-library-anchor="${escaped}"]`;
 }
+
+export function libraryEntryControl(card: HTMLElement): HTMLElement | null {
+  const entry = card.querySelector<HTMLElement>(libraryReadingSelector());
+  if (entry?.matches("a[href], [tabindex='0']")) return entry;
+  return entry?.querySelector<HTMLButtonElement>("button:not([disabled])") ?? null;
+}
 function readingKey(node: HTMLElement | undefined): string | undefined {
   return node?.dataset.libraryEntry ?? node?.dataset.libraryAnchor;
 }
@@ -364,9 +370,10 @@ export function useLibraryReadingPosition(
       return;
     const list = listRef.current;
     const capture = (event: Event) => {
-      if (event.type === "click") preparedDeparture.current = null;
+      const captureAnchor = event.type !== "scroll";
+      if (captureAnchor) preparedDeparture.current = null;
       capturePosition(
-        event.type === "click",
+        captureAnchor,
         event.target instanceof Element
           ? (event.target.closest<HTMLElement>(libraryReadingSelector()) ??
               event.target
@@ -378,9 +385,12 @@ export function useLibraryReadingPosition(
     };
     main.addEventListener("scroll", capture, true);
     main.addEventListener("click", capture, true);
+    // The portaled card menu can remove the current entry without a click in main.
+    main.addEventListener("contextmenu", capture, true);
     return () => {
       main.removeEventListener("scroll", capture, true);
       main.removeEventListener("click", capture, true);
+      main.removeEventListener("contextmenu", capture, true);
       // History traversal has no entry click to capture an anchor. Record the
       // visible entry before leaving: a revision notice can change the raw
       // offset without changing where the reader is. Retain the containers

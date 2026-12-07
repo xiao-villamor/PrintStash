@@ -16,7 +16,7 @@
  * their own. It is a subscription rather than a snapshot, so it must be
  * installed before the navigation it is watching.
  */
-import { test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import type { Server } from "node:http";
 
 import { resetMockApiState, startMockApi } from "./mock-api";
@@ -29,6 +29,17 @@ declare global {
 }
 
 export const apiPort = Number(process.env.PLAYWRIGHT_API_PORT ?? 4210);
+
+export async function captureFixtureForReview(page: Page): Promise<void> {
+  await page.goto("/inbox");
+  await page.getByRole("button", { name: "Add URL", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Add URL", exact: true });
+  await dialog
+    .getByRole("textbox", { name: "Source URL", exact: true })
+    .fill("https://www.printables.com/model/41-capture-bracket");
+  await dialog.getByRole("button", { name: "Capture for review", exact: true }).click();
+  await expect(page).toHaveURL(/\/inbox\/41$/);
+}
 
 /** Start the mock API for the file, reset its state per test, seed an auth'd user. */
 export function useMockApi(): void {

@@ -112,7 +112,9 @@ test.describe("production PWA cache contracts", () => {
           .getEntriesByType("navigation")
           .some((entry) => entry instanceof PerformanceNavigationTiming && entry.type === "reload"),
     );
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     expect(documents).toBe(2);
   });
 
@@ -188,7 +190,9 @@ test.describe("production PWA cache contracts", () => {
 
   test("reuses an HTTP-cached bundle without Cache Storage", async ({ page, context }) => {
     await openControlledApplication(page);
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     const asset = await page.locator('script[type="module"][src^="/assets/"]').getAttribute("src");
     if (!asset) throw new Error("Missing production bundle");
     // Warm this exact request through the active worker before testing reuse.
@@ -251,8 +255,8 @@ test.describe("production PWA cache contracts", () => {
 
 test.describe("production locale delivery", () => {
   for (const { locale, other, heading } of [
-    { locale: "en", other: "es", heading: "All Models" },
-    { locale: "es", other: "en", heading: "Todos los modelos" },
+    { locale: "en", other: "es", heading: "Library" },
+    { locale: "es", other: "en", heading: "Biblioteca" },
   ] as const) {
     test(`fetches only the ${locale} catalog to start in ${locale}`, async ({ page }) => {
       const catalogs: string[] = [];
@@ -263,7 +267,9 @@ test.describe("production locale delivery", () => {
       await page.addInitScript((value) => localStorage.setItem("printstash.locale", value), locale);
 
       await page.goto("/");
-      await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: heading, level: 1, exact: true }),
+      ).toBeVisible();
       await page.waitForLoadState("networkidle");
 
       expect(catalogs).toContain(locale);

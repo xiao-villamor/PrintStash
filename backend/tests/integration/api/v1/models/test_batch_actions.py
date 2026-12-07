@@ -124,6 +124,29 @@ class TestBatchMove:
         assert db_session.get(Model, one.id).collection_id == dest.id
         assert db_session.get(Model, two.id).collection_id == dest.id
 
+    def test_rejects_a_replaced_preview_destination(
+        self, client, auth_headers, db_session, collection_named, model_in
+    ) -> None:
+        source = collection_named("Source")
+        previous = collection_named("Previous")
+        collection_named("Destination")
+        model = model_in("Bracket", source.id)
+
+        response = client.post(
+            "/api/v1/models/batch/move",
+            headers=auth_headers,
+            json={
+                "model_ids": [model.id],
+                "collection": "Destination",
+                "expected_collection_id": previous.id,
+            },
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "batch_destination_changed"
+        db_session.refresh(model)
+        assert model.collection_id == source.id
+
     def test_reports_what_it_moved(
         self,
         client: TestClient,

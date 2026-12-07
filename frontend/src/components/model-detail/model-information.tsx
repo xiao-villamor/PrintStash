@@ -1,168 +1,117 @@
-import { Fragment, useId, useLayoutEffect, useRef, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { InspectorSection, PropertyList, PropertyRow, SoftCard } from "./inspector-section";
+import { useLocation } from "@tanstack/react-router";
+import { AlignLeft, CalendarDays, ChevronRight, Folder, Tag } from "lucide-react";
+import { Link } from "@/lib/link";
+import type { EditingBase } from "@/types/editing";
+import { ModelTagsField } from "./model-tags-field";
 import { Button } from "@/components/ui/button";
-import { meshGeometryFacts, type useMeshGeometryMeasurement } from "./use-mesh-geometry-facts";
 import { currentLocale, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
-import type { FileRead, ModelRead } from "@/types";
-import { safeHttpUrl } from "./source-url";
+import type { ModelRead, TagRead } from "@/types";
+import { ModelDescription } from "./model-description";
+import { getModelDescription } from "./presentation";
 
-/** Model facts stay beside its source preview, independently of the inspected G-code. */
-export function ModelInformation({
-  model,
-  sourceFile,
-  measurement = "unavailable",
-  canEdit,
-  onEdit,
-  onTags,
-  onFiles,
-  onRevisions,
-}: {
-  model: ModelRead;
-  sourceFile: FileRead | null;
-  measurement?: ReturnType<typeof useMeshGeometryMeasurement>;
-  canEdit: boolean;
-  onEdit: () => void;
-  onTags: () => void;
-  onFiles: () => void;
-  onRevisions: () => void;
-}) {
-  useUiLocale();
-  const sourceUrl = model.source_url ? safeHttpUrl(model.source_url) : null;
-  const geometry = meshGeometryFacts(sourceFile, measurement);
-  const gcodeCount = model.files.filter((file) => file.file_type === "gcode").length;
-  return (
-    <section className="model-information" aria-label={uiText("About this model")}>
-      <div className="model-information-about">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold">{uiText("About this model")}</h2>
-          {canEdit && (
-            <Button size="sm" variant="ghost" onClick={onEdit}>
-              {uiText("Edit details")}
-            </Button>
-          )}
-        </div>
-        {model.description && (
-          <ModelDescription key={model.description} description={model.description} />
-        )}
-        <dl className="model-information-facts">
-          {sourceUrl && (
-            <>
-              <dt>{uiText("Source")}</dt>
-              <dd>
-                <a
-                  href={sourceUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-foreground underline-offset-4 hover:underline"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                  {uiText("Source model")}
-                </a>
-              </dd>
-            </>
-          )}
-          {model.collection_label && (
-            <>
-              <dt>{uiText("Collection")}</dt>
-              <dd className="wrap-anywhere">{model.collection_label}</dd>
-            </>
-          )}
-          <dt>{uiText("Tags")}</dt>
-          <dd className="flex flex-wrap items-center gap-1">
-            {!canEdit && model.tags.length === 0 && uiText("None")}
-            {model.tags.map((tag) => (
-              <span className="bg-muted px-1.5 py-0.5 text-xs" key={tag}>
-                {tag}
-              </span>
-            ))}
-            {canEdit && (
-              <Button
-                size="xs"
-                variant="outline"
-                aria-label={
-                  model.tags.length
-                    ? uiText("Edit tags for {value1}", { value1: model.name })
-                    : uiText("Add tags to {value1}", { value1: model.name })
-                }
-                onClick={onTags}
-              >
-                {model.tags.length ? uiText("Edit tags") : uiText("Add tags")}
-              </Button>
-            )}
-          </dd>
-          <dt>{uiText("Files")}</dt>
-          <dd className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <button type="button" className="detail-file-link" onClick={onFiles}>
-              {uiText("Source files")} ({model.files.length - gcodeCount})
-            </button>
-            <button type="button" className="detail-file-link" onClick={onRevisions}>
-              {uiText("G-code revisions")} ({gcodeCount})
-            </button>
-          </dd>
-          <dt>{uiText("Created")}</dt>
-          <dd>{new Date(model.created_at).toLocaleDateString(currentLocale())}</dd>
-        </dl>
-      </div>
-      {sourceFile && (
-        <div className="model-information-geometry">
-          <h2 className="text-sm font-semibold">{uiText("Whole source geometry")}</h2>
-          {geometry.emptyMessage ? (
-            <p className="mt-2 text-sm text-muted-foreground">{geometry.emptyMessage}</p>
-          ) : (
-            <dl className="model-information-facts">
-              {geometry.facts.map(([label, value]) => (
-                <Fragment key={label}>
-                  <dt>{label}</dt>
-                  <dd>{value}</dd>
-                </Fragment>
-              ))}
-            </dl>
-          )}
-        </div>
-      )}
-    </section>
-  );
+/** Display segments for a collection path; a parent repeated by its child adds nothing. */
+function collectionDisplaySegments(label: string): string[] {
+  return label
+    .split("/")
+    .filter((name, index, names) => index === names.length - 1 || name !== names[index + 1]);
 }
 
-function ModelDescription({ description }: { description: string }) {
-  const id = useId();
-  const content = useRef<HTMLParagraphElement>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [overflows, setOverflows] = useState(false);
-  useLayoutEffect(() => {
-    const element = content.current;
-    if (!element) return;
-    const measure = () => {
-      const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
-      setOverflows(element.scrollHeight > lineHeight * 4 + 1);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [description]);
+/** Model facts in Overview describe the Model independently of the inspected Revision. */
+export function ModelInformation({
+  model,
+  canEdit,
+  tagSuggestions,
+  onTagsSaved,
+  onEditDetails,
+}: {
+  model: ModelRead;
+  canEdit: boolean;
+  tagSuggestions: TagRead[];
+  onTagsSaved: (tags: string[], base: EditingBase) => void;
+  onEditDetails?: () => void;
+}) {
+  useUiLocale();
+  const location = useLocation();
+  const segments = model.collection_label ? collectionDisplaySegments(model.collection_label) : [];
+  const description = getModelDescription(model);
   return (
-    <div className="mt-2">
-      <p
-        id={id}
-        ref={content}
-        className={`whitespace-pre-wrap wrap-anywhere text-sm leading-5 text-muted-foreground ${expanded ? "" : "line-clamp-4"}`}
-      >
-        {description}
-      </p>
-      {overflows && (
-        <Button
-          size="sm"
-          variant="ghost"
-          className="mt-1"
-          aria-controls={id}
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {uiText(expanded ? "Show less" : "Show more")}
-        </Button>
-      )}
-    </div>
+    <InspectorSection
+      title={uiText("Model details")}
+      actions={
+        onEditDetails && (
+          <Button type="button" variant="ghost" size="xs" onClick={onEditDetails}>
+            {uiText("Edit details")}
+          </Button>
+        )
+      }
+    >
+      <SoftCard>
+        <PropertyList>
+          <PropertyRow
+            label={uiText("Description")}
+            icon={<AlignLeft />}
+            layout={description ? "stacked" : "inline"}
+          >
+            {description ? (
+              <ModelDescription description={description} className="max-w-prose" />
+            ) : onEditDetails ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="-my-1 -ms-2 h-auto min-h-7 px-2 text-sm text-muted-foreground"
+                onClick={onEditDetails}
+              >
+                {uiText("modelDetail.addDescription")}
+              </Button>
+            ) : (
+              <span className="text-muted-foreground">{uiText("None")}</span>
+            )}
+          </PropertyRow>
+          {model.collection && model.collection_label && (
+            <PropertyRow label={uiText("Collection")} icon={<Folder />}>
+              <Link
+                href={`/?c=${encodeURIComponent(model.collection)}`}
+                state={location.state}
+                aria-label={segments.join(" / ")}
+                title={segments.join(" / ")}
+                className="inline-flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1.5 rounded-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
+                {segments.map((name, index) => (
+                  <span
+                    key={`${index}:${name}`}
+                    className="flex min-w-0 items-baseline gap-1.5 text-muted-foreground last:text-foreground"
+                  >
+                    {index > 0 && (
+                      <ChevronRight
+                        aria-hidden="true"
+                        className="mt-1 size-3 shrink-0 self-start"
+                      />
+                    )}
+                    <span className="min-w-0 wrap-anywhere">{name}</span>
+                  </span>
+                ))}
+              </Link>
+            </PropertyRow>
+          )}
+          <PropertyRow label={uiText("Created")} icon={<CalendarDays />}>
+            {new Date(model.created_at).toLocaleDateString(currentLocale(), {
+              dateStyle: "medium",
+            })}
+          </PropertyRow>
+          <PropertyRow label={uiText("Tags")} icon={<Tag />}>
+            <ModelTagsField
+              key={model.id}
+              model={model}
+              suggestions={tagSuggestions}
+              canEdit={canEdit}
+              onSaved={onTagsSaved}
+            />
+          </PropertyRow>
+        </PropertyList>
+      </SoftCard>
+    </InspectorSection>
   );
 }

@@ -1,7 +1,8 @@
 import { useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { SettingsSwitch } from "@/components/settings-card";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
+import { SettingsCard } from "@/components/settings-card";
 import { Input } from "@/components/ui/input";
 import { Localized } from "@/components/ui/localized";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -181,16 +182,13 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
 
   return (
     <Localized>
-      <Card>
-        <CardHeader className="border-b border-border">
-          <CardTitle>{uiText("Remote file cache")}</CardTitle>
-          <CardDescription>
-            {uiText(
-              "Reuse verified remote files for previews, printing, and downloads. Original files remain in Vault storage.",
-            )}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5 pt-5">
+      <SettingsCard
+        title={uiText("Remote file cache")}
+        description={uiText(
+          "Reuse verified remote files for previews, printing, and downloads. Original files remain in Vault storage.",
+        )}
+      >
+        <div className="space-y-4 py-4">
           {(failed || denied) && (
             <div role="alert" className="space-y-2">
               <p>{uiText("Cache settings could not be loaded.")}</p>
@@ -200,6 +198,7 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                 disabled={owner.busy}
                 onClick={() => void owner.query.refetch()}
               >
+                <RefreshCw className="h-4 w-4" aria-hidden />
                 {uiText("Retry")}
               </Button>
             </div>
@@ -294,17 +293,17 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                 void perform("save");
               }}
             >
-              <label className="flex min-h-11 items-center gap-3 font-medium">
-                <Checkbox
+              <div className="flex min-h-11 items-center justify-between gap-3 font-medium">
+                <span>{uiText("Enable remote Artifact cache")}</span>
+                <SettingsSwitch
                   checked={policy.enabled}
                   disabled={busy}
-                  ariaLabel={uiText("Enable remote Artifact cache")}
+                  label={uiText("Enable remote Artifact cache")}
                   onChange={(checked) =>
                     setValue({ ...value, policy: { ...policy, enabled: checked === true } })
                   }
                 />
-                <span>{uiText("Enable remote Artifact cache")}</span>
-              </label>
+              </div>
               <p className="text-sm tabular-nums text-muted-foreground">
                 {readableCacheSize(usage.bytes ?? 0)} {uiText("cached")} · {usage.entries ?? 0}{" "}
                 {uiText("files")}
@@ -317,6 +316,7 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
               </p>
               <div className="border-t border-border pt-4">
                 <TabBar
+                  variant="framed"
                   tabs={[
                     { key: "overview", label: uiText("Overview") },
                     { key: "limits", label: uiText("Cache limits") },
@@ -324,10 +324,6 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                   ]}
                   active={detailView}
                   onChange={setDetailView}
-                  className="inline-flex rounded-md bg-muted/40 p-1"
-                  tabClassName="rounded-sm px-3 py-2 text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  activeTabClassName="bg-accent text-accent-foreground"
-                  showIndicator={false}
                 />
               </div>
               {detailView === "overview" && (
@@ -515,7 +511,7 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                 <Button
                   size="sm"
                   type="button"
-                  variant="outline"
+                  variant="danger"
                   disabled={busy}
                   onClick={() => void perform("clear")}
                 >
@@ -529,8 +525,8 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
               </p>
             </form>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </SettingsCard>
     </Localized>
   );
 }

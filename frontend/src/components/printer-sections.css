@@ -1,0 +1,86 @@
+.printer-sections-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+.printer-sections-panel {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-popover);
+  overflow: hidden;
+  background: var(--card);
+}
+.printer-sections-panel > header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.printer-sections-panel > header h2 {
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+.printer-sections-body {
+  padding: 16px 20px;
+}
+.printer-sections-panel > .printer-reference-surface {
+  border: 0;
+  padding: 16px 20px;
+}
+.printer-sections-panel > [role="alert"] {
+  padding: 16px 20px;
+}
+.printer-check-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: 0.8125rem;
+}
+.printer-check-table :is(th, td) {
+  text-align: start;
+  padding: 12px 20px;
+  vertical-align: middle;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.printer-check-table thead {
+  background: color-mix(in srgb, var(--foreground) 3%, transparent);
+  color: var(--muted-foreground);
+}
+.printer-check-table tbody th {
+  font-weight: 550;
+}
+@media (min-width: 1024px) {
+  .printer-sections-split {
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  }
+  .printer-sections-split:has(> :only-child) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.printer-service-subhead {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 0.8125rem;
+}
+.printer-service-subhead h3 {
+  font-weight: 600;
+}
+.printer-service-subhead p {
+  margin: 6px 0 10px;
+  color: var(--muted-foreground);
+}
+.printer-sections-panel .printer-materials-nozzle {
+  grid-template-columns: minmax(0, 1fr) minmax(70px, 115px);
+  padding: 0 0 12px;
+}
+
+.printer-sections-panel .printer-materials-reference > .printer-desk-section {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}

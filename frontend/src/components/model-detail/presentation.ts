@@ -3,7 +3,14 @@ import { uiText, knownUiText } from "@/lib/locale";
  * Presentation maps and derived-row builders shared by the model-detail tabs.
  */
 
-import { FilePlate, FileRead, FileRevisionStatus, MetadataRead, PrintJobState } from "@/types";
+import {
+  FilePlate,
+  FileRead,
+  FileRevisionStatus,
+  MetadataRead,
+  type ModelRead,
+  PrintJobState,
+} from "@/types";
 import {
   formatCost,
   formatDuration,
@@ -19,55 +26,73 @@ export type TabKey =
   | "overview"
   | "source"
   | "settings"
+  | "costing"
   | "revisions"
   | "files"
+  | "documentation"
   | "history"
   | "similar";
 
-export const TABS: { key: TabKey; label: string }[] = [
-  {
-    key: "overview",
-    get label() {
+// URLs keep their existing tab keys. Secondary destinations live within their parent tab.
+export const DETAIL_SECTIONS = [
+  "overview",
+  "files",
+  "documentation",
+  "revisions",
+  "settings",
+  "costing",
+  "history",
+  "source",
+  "similar",
+] as const satisfies readonly TabKey[];
+
+export function modelDetailSectionLabel(section: TabKey) {
+  switch (section) {
+    case "overview":
       return uiText("Overview");
-    },
-  },
-  {
-    key: "source",
-    get label() {
-      return uiText("Source info");
-    },
-  },
-  {
-    key: "settings",
-    get label() {
-      return uiText("Print settings");
-    },
-  },
-  {
-    key: "revisions",
-    get label() {
-      return uiText("Revisions");
-    },
-  },
-  {
-    key: "files",
-    get label() {
+    case "files":
       return uiText("Files");
-    },
-  },
-  {
-    key: "history",
-    get label() {
-      return uiText("History");
-    },
-  },
-  {
-    key: "similar",
-    get label() {
+    case "documentation":
+      return uiText("modelDetail.documentation");
+    case "revisions":
+      return uiText("modelDetail.print");
+    case "history":
+      return uiText("modelDetail.activity");
+    case "settings":
+      return uiText("Print settings");
+    case "costing":
+      return uiText("Cost estimate");
+    case "source":
+      return uiText("Source and license");
+    case "similar":
       return uiText("similarity.tab");
-    },
-  },
-];
+  }
+}
+
+export function modelDetailParent(section: TabKey) {
+  switch (section) {
+    case "settings":
+    case "costing":
+      return "revisions";
+    case "source":
+    case "similar":
+      return "overview";
+    default:
+      return section;
+  }
+}
+
+const PROVIDER_NAMES = new Map([
+  ["makerworld", "MakerWorld"],
+  ["printables", "Printables"],
+  ["thingiverse", "Thingiverse"],
+  ["thangs", "Thangs"],
+  ["cults3d", "Cults3D"],
+]);
+
+export function sourceProviderName(provider: string) {
+  return PROVIDER_NAMES.get(provider) ?? provider;
+}
 
 export function normalizeRecommendedGcodeFiles<
   T extends Pick<FileRead, "id" | "file_type" | "version" | "is_recommended">,
@@ -90,21 +115,6 @@ const REVISION_STATUS_LABELS = {
   archived: "Archived",
 } satisfies Record<FileRevisionStatus, string>;
 
-export function revisionStatusClass(status: FileRevisionStatus | null): string {
-  switch (status) {
-    case "known_good":
-      return "bg-emerald-500/15 text-emerald-600 border-emerald-500/30";
-    case "needs_test":
-      return "bg-amber-500/15 text-amber-600 border-amber-500/30";
-    case "failed":
-      return "border-destructive/30 bg-destructive/10 text-destructive";
-    case "archived":
-      return "border-border bg-muted text-muted-foreground";
-    default:
-      return "border-border bg-muted text-muted-foreground";
-  }
-}
-
 export function slicerDisplayName(meta: MetadataRead | null | undefined) {
   const name = meta?.slicer_name?.trim();
   const version = meta?.slicer_version?.trim();
@@ -114,10 +124,6 @@ export function slicerDisplayName(meta: MetadataRead | null | undefined) {
 
 export function revisionStatusLabel(status: FileRevisionStatus | null): string {
   return knownUiText(status ? REVISION_STATUS_LABELS[status] : "Unmarked");
-}
-
-export function headerStatusLabel(status: FileRevisionStatus | null): string {
-  return status === "known_good" ? uiText("Printed OK") : revisionStatusLabel(status);
 }
 
 export type PrintJobTone = "success" | "error" | "progress";
@@ -172,17 +178,6 @@ export const PRINT_JOB_PRESENTATION = {
     tone: "error",
   },
 } satisfies Record<PrintJobState, { label: string; tone: PrintJobTone }>;
-
-export function printJobToneClass(tone: PrintJobTone): string {
-  switch (tone) {
-    case "success":
-      return "bg-emerald-500/15 text-emerald-600 border-emerald-500/30";
-    case "error":
-      return "border-destructive/30 bg-destructive/10 text-destructive";
-    default:
-      return "bg-amber-500/15 text-amber-600 border-amber-500/30";
-  }
-}
 
 export type PrintSettingRow = {
   label: string;
@@ -360,4 +355,12 @@ export function buildPrintSettingRows(
 /** Plate numbers as the slicer labels its plates: 01, 02, … */
 export function plateLabel(plate: FilePlate): string {
   return String(plate.number).padStart(2, "0");
+}
+
+/** Show only descriptions that add information beyond the Model name. */
+export function getModelDescription(model: Pick<ModelRead, "description" | "name">): string | null {
+  const text = model.description?.trim();
+  return text && text.toLocaleLowerCase() !== model.name.trim().toLocaleLowerCase()
+    ? model.description
+    : null;
 }

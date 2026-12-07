@@ -45,9 +45,12 @@ Read all applicable rows before planning, editing, or reviewing the surface.
 | Entity identity, editable payload, row mapping, transaction, multi-record write, or external effect | [Identity and writes](references/identity-writes.md) |
 | Schema, migration, stored enum, relationships, SQLite or PostgreSQL behavior | [Database](references/database.md) and [Identity and writes](references/identity-writes.md) |
 | Lookup, predicate, read projection, cursor, batching, or sorting | [Reads and ordering](references/reads-ordering.md) |
+| Feature access patterns, new filters, database-backed jobs, or scale regressions | [Database performance and scale tests](references/database-performance.md) |
 | Error translation, reconciliation failure, diagnostics, events, or metrics | [Failures and observability](references/failures-observability.md) |
 | Jobs, Work Sources, lanes, Derivatives, or recipe versions | [Background work](references/background-work.md) and [Identity and writes](references/identity-writes.md#work-across-commits) |
 | Storage ownership, cleanup, backup, or migration | [Storage data safety](../../../docs/storage-data-safety.md) and the owning capability |
+| Storage transports: a new remote storage service, OpenDAL bump, or provider catalogue | [Storage transports](references/storage-transports.md) |
+| Artifact uploads, delivery, previews, external libraries, or compute | The corresponding [operator guide](../../../docs/README.md) for the behavior and the [backend reference](references/backend.md) for its owner |
 | Printer protocols, capabilities, work status, or emulators | [Providers](references/providers.md) |
 | Pending Imports, provenance, URL capture, or provider connections | [Capture engineering](../capture-engineering/SKILL.md) |
 | API requests, responses, errors, or events consumed by the UI | [Frontend-backend integration](../frontend-backend-integration/SKILL.md) |

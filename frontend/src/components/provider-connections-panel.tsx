@@ -1,10 +1,12 @@
 "use client";
 
-import { SettingsGroupHead } from "@/components/settings-card";
-import { currentLocale } from "@/lib/locale";
+import { ImportReadiness } from "./import-readiness";
+
+import { SettingsCard } from "@/components/settings-card";
+import { currentLocale, uiText } from "@/lib/locale";
 
 import { useEffect, useRef, useState } from "react";
-import { CloudUpload, ExternalLink } from "lucide-react";
+import { Copy } from "lucide-react";
 
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Modal } from "@/components/ui/modal";
@@ -20,6 +22,7 @@ import {
   renameBrowserDevice,
   revokeBrowserDevice,
 } from "@/lib/api";
+import { toast } from "@/lib/toast";
 import { useQuery } from "@tanstack/react-query";
 import {
   browserDevicesOptions,
@@ -213,6 +216,7 @@ export function ProviderConnectionsPanel({
     <div className="space-y-3">
       <p role="alert">{t("settings.providerConnections.loadFailed")}</p>
       <Button
+        variant="outline"
         size="sm"
         onClick={() => {
           void connectionsQuery.refetch();
@@ -234,20 +238,87 @@ export function ProviderConnectionsPanel({
   return (
     <div className="space-y-3">
       {loadFailure}
-      <fieldset disabled={busy !== null || Boolean(loadError)} className="min-w-0">
-        <section
-          aria-labelledby="provider-connections-title"
-          className="overflow-hidden rounded border border-border bg-card"
+      <fieldset disabled={busy !== null || Boolean(loadError)} className="min-w-0 space-y-6">
+        <SettingsCard
+          title={t("settings.pairedBrowsers.title")}
+          description={t("settings.pairedBrowsers.description")}
+          action={
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void createPairing()}
+              loading={busy === "pairing"}
+            >
+              {t("settings.pairedBrowsers.createCode")}
+            </Button>
+          }
         >
-          <SettingsGroupHead
-            icon={CloudUpload}
-            level={2}
-            id="provider-connections-title"
-            title={t("settings.providerConnections.title")}
-            description={t("settings.providerConnections.description")}
-            className="settings-card-head--flush"
-          />
-          <div className="space-y-0 px-4 pb-4 sm:pl-16 sm:pr-5">
+          <div className="space-y-4 py-3">
+            {pairing && (
+              <div className="rounded-lg border border-border bg-card p-3" role="status">
+                <p className="text-xs text-muted-foreground">
+                  {t("settings.pairedBrowsers.codeHelp")}
+                </p>
+                <div className="mt-2 flex items-center gap-2">
+                  <code className="block min-w-0 flex-1 select-all break-all rounded-md border border-border bg-background px-3 py-2 font-mono text-sm text-foreground">
+                    {pairing.code}
+                  </code>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(pairing.code).then(
+                        () => toast.success(uiText("Copied")),
+                        () => toast.error(uiText("Could not copy.")),
+                      );
+                    }}
+                  >
+                    <Copy className="h-4 w-4" aria-hidden />
+                    {uiText("Copy")}
+                  </Button>
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {t("settings.pairedBrowsers.expiresAt", {
+                    expiresAt: formatDate(pairing.expires_at),
+                  })}
+                </p>
+              </div>
+            )}
+            {devices.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t("settings.pairedBrowsers.empty")}</p>
+            ) : (
+              <div>
+                {devices.map((device) => (
+                  <BrowserDeviceRow
+                    key={device.id}
+                    device={device}
+                    busy={busy}
+                    onSave={saveDeviceName}
+                    onReview={reviewDevice}
+                    onRevoke={(device) => {
+                      setError("");
+                      setRevokeTarget(device);
+                    }}
+                    labels={{
+                      name: t("settings.pairedBrowsers.name", { name: device.name }),
+                      rename: t("settings.pairedBrowsers.rename", { name: device.name }),
+                      save: t("settings.pairedBrowsers.saveName"),
+                      revoke: t("settings.pairedBrowsers.revoke", { name: device.name }),
+                      revoked: t("settings.pairedBrowsers.revoked"),
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        </SettingsCard>
+
+        <SettingsCard
+          title={t("settings.providerConnections.title")}
+          description={t("settings.providerConnections.description")}
+        >
+          <div className="space-y-0 py-1">
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}
@@ -355,74 +426,7 @@ export function ProviderConnectionsPanel({
               </Modal>
             </div>
           </div>
-        </section>
-
-        <section
-          aria-labelledby="paired-browsers-title"
-          className="overflow-hidden rounded border border-border bg-card"
-        >
-          <SettingsGroupHead
-            icon={ExternalLink}
-            level={2}
-            id="paired-browsers-title"
-            title={t("settings.pairedBrowsers.title")}
-            description={t("settings.pairedBrowsers.description")}
-            action={
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void createPairing()}
-                loading={busy === "pairing"}
-              >
-                {t("settings.pairedBrowsers.createCode")}
-              </Button>
-            }
-            className="settings-card-head--flush"
-          />
-          <div className="space-y-4 px-4 pb-4 sm:pl-16 sm:pr-5">
-            {pairing && (
-              <div className="border border-border bg-card p-3" role="status">
-                <p className="text-xs text-muted-foreground">
-                  {t("settings.pairedBrowsers.codeHelp")}
-                </p>
-                <code className="mt-2 block select-all break-all border border-border bg-background px-3 py-2 font-mono text-sm text-foreground">
-                  {pairing.code}
-                </code>
-                <p className="mt-2 text-xs text-muted-foreground">
-                  {t("settings.pairedBrowsers.expiresAt", {
-                    expiresAt: formatDate(pairing.expires_at),
-                  })}
-                </p>
-              </div>
-            )}
-            {devices.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{t("settings.pairedBrowsers.empty")}</p>
-            ) : (
-              <div>
-                {devices.map((device) => (
-                  <BrowserDeviceRow
-                    key={device.id}
-                    device={device}
-                    busy={busy}
-                    onSave={saveDeviceName}
-                    onReview={reviewDevice}
-                    onRevoke={(device) => {
-                      setError("");
-                      setRevokeTarget(device);
-                    }}
-                    labels={{
-                      name: t("settings.pairedBrowsers.name", { name: device.name }),
-                      rename: t("settings.pairedBrowsers.rename", { name: device.name }),
-                      save: t("settings.pairedBrowsers.saveName"),
-                      revoke: t("settings.pairedBrowsers.revoke", { name: device.name }),
-                      revoked: t("settings.pairedBrowsers.revoked"),
-                    }}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
+        </SettingsCard>
 
         <ConfirmModal
           open={disconnectTarget !== null}
@@ -447,6 +451,11 @@ export function ProviderConnectionsPanel({
           busy={busy?.startsWith("revoke-") ?? false}
         />
       </fieldset>
+      <ImportReadiness
+        devices={devices}
+        connections={connections}
+        checkedAt={Math.min(devicesQuery.dataUpdatedAt, connectionsQuery.dataUpdatedAt)}
+      />
     </div>
   );
 }

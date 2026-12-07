@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { CalendarClock, History } from "lucide-react";
-import { SettingsCard } from "@/components/settings-card";
+import {} from "lucide-react";
+import { SettingsCard, SettingsSwitch } from "@/components/settings-card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
+import { Input, inputClasses } from "@/components/ui/input";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   auditHistoryOptions,
@@ -101,24 +101,23 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
     <form
       id={`audit-policy-${policy.mode}`}
       aria-label={`${title} ${t("auditSchedule.schedule")}`}
-      className="min-w-0 rounded-md border border-border p-4 sm:p-5"
+      className="min-w-0 border-b border-border py-4 last:border-b-0"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
       }}
     >
       <fieldset disabled={busy || review.phase !== "idle"}>
-        <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
+        <div className="flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <h4 className="text-base font-semibold">{title}</h4>
+            <h4 className="text-sm font-semibold">{title}</h4>
+            <p className="text-sm text-muted-foreground">{t("auditSchedule.runAutomatically")}</p>
           </div>
-          <label className="flex items-center gap-2 text-sm font-medium">
-            <Checkbox
-              checked={policy.enabled}
-              onChange={(enabled) => setPolicy({ ...policy, enabled })}
-            />
-            {t("auditSchedule.runAutomatically")}
-          </label>
+          <SettingsSwitch
+            checked={policy.enabled}
+            onChange={(enabled) => setPolicy({ ...policy, enabled })}
+            label={`${title} ${t("auditSchedule.runAutomatically")}`}
+          />
         </div>
         {policy.enabled ? (
           <div className="mt-5 space-y-4">
@@ -128,7 +127,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
                 <label className="space-y-1 text-sm">
                   {t("auditSchedule.cadence")}
                   <select
-                    className="w-full rounded-md border border-input bg-background p-2"
+                    className={inputClasses}
                     value={policy.cadence}
                     onChange={(event) =>
                       setPolicy({
@@ -145,7 +144,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
                   <label className="space-y-1 text-sm">
                     {t("auditSchedule.weekday")}
                     <select
-                      className="w-full rounded-md border border-input bg-background p-2"
+                      className={inputClasses}
                       value={policy.weekday}
                       onChange={(event) =>
                         setPolicy({ ...policy, weekday: Number(event.target.value) })
@@ -215,18 +214,17 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
                 {t("auditSchedule.fullCost")}
               </label>
             )}
-            <details className="border-t border-border pt-3">
-              <summary className="cursor-action text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                {t("auditSchedule.advanced")}
-              </summary>
+            <section className="border-t border-border pt-3">
+              <h4 className="text-sm font-medium text-foreground">{t("auditSchedule.advanced")}</h4>
               <div className="mt-4 space-y-3">
-                <label className="flex items-center gap-2 text-sm">
-                  <Checkbox
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span>{t("auditSchedule.paused")}</span>
+                  <SettingsSwitch
+                    label={t("auditSchedule.paused")}
                     checked={policy.paused}
                     onChange={(paused) => setPolicy({ ...policy, paused })}
                   />
-                  {t("auditSchedule.paused")}
-                </label>
+                </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="space-y-1 text-sm">
                     {t("auditSchedule.jitter")}
@@ -255,7 +253,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
                   <label className="space-y-1 text-sm">
                     {t("auditSchedule.notifications")}
                     <select
-                      className="w-full rounded-md border border-input bg-background p-2"
+                      className={inputClasses}
                       value={policy.notification_threshold ?? "warning"}
                       onChange={(event) => {
                         const value = event.target.value;
@@ -353,7 +351,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
                   </p>
                 )}
               </div>
-            </details>
+            </section>
             {(initial.next_due_at || initial.last_success_at) && (
               <p className="text-xs text-muted-foreground">
                 {initial.next_due_at &&
@@ -461,82 +459,63 @@ export function AuditSchedulePanel() {
   if (commands.retired) return null;
   return (
     <>
-      <SettingsCard
-        icon={CalendarClock}
-        title={t("auditSchedule.title")}
-        description={t("auditSchedule.description")}
-      >
-        <div className="settings-section-body grid gap-4 lg:grid-cols-2">
-          {error && policies && !denied && (
-            <div role="alert">
-              <p>{t("auditSchedule.loadFailed")}</p>
-              <Button size="sm" onClick={() => void policiesQuery.refetch()}>
-                {t("auditSchedule.retry")}
-              </Button>
-            </div>
-          )}
-          {(error && !policies) || denied ? (
-            <div role="alert" className="space-y-3">
+      <SettingsCard title={t("auditSchedule.title")} description={t("auditSchedule.description")}>
+        <div className="divide-y-0">
+          {error && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 py-3">
               <p>{t("auditSchedule.loadFailed")}</p>
               <Button size="sm" variant="outline" onClick={() => void policiesQuery.refetch()}>
                 {t("auditSchedule.retry")}
               </Button>
             </div>
-          ) : !policies ? (
-            <p role="status">{t("auditSchedule.loading")}</p>
-          ) : (
-            policies.map((policy) => (
-              <PolicyForm key={policy.mode} initial={policy} blocked={error} />
-            ))
           )}
+          {!denied &&
+            policies?.map((policy) => (
+              <PolicyForm key={policy.mode} initial={policy} blocked={error} />
+            ))}
+          {!error && !policies && <p role="status">{t("auditSchedule.loading")}</p>}
         </div>
       </SettingsCard>
-      {(historyError || history.length > 0) && (
-        <SettingsCard icon={History} title={t("auditSchedule.recent")}>
+      {!historyError && history.length > 0 && (
+        <SettingsCard title={t("auditSchedule.recent")}>
           <div className="settings-section-body">
-            {historyError ? (
-              <p role="alert" className="text-sm">
-                {t("auditSchedule.historyLoadFailed")}
-              </p>
-            ) : (
-              <ul className="divide-y divide-border">
-                {history.map((run) => {
-                  const issueCount = run.critical_count + run.warning_count + run.info_count;
-                  const status = {
-                    completed: t("auditSchedule.statusCompleted"),
-                    running: t("auditSchedule.statusRunning"),
-                    pending: t("auditSchedule.statusPending"),
-                    failed: t("auditSchedule.statusFailed"),
-                    cancelled: t("auditSchedule.statusCancelled"),
-                  }[run.state];
-                  return (
-                    <li
-                      key={run.id}
-                      className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"
-                    >
-                      <div>
-                        <p className="font-medium">
-                          {t(run.mode === "quick" ? "auditSchedule.quick" : "auditSchedule.full")}
-                          {" · "}
-                          {status}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {shownDate(run.finished_at ?? run.created_at)} ·{" "}
-                          {run.trigger === "scheduled"
-                            ? t("auditSchedule.scheduled")
-                            : t("auditSchedule.manual")}
-                        </p>
-                      </div>
-                      <span className="settings-status">
-                        {issueCount
-                          ? t("auditSchedule.issuesFound", { count: issueCount })
-                          : t("auditSchedule.noIssues")}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+            <ul className="divide-y divide-border">
+              {history.map((run) => {
+                const issueCount = run.critical_count + run.warning_count + run.info_count;
+                const status = {
+                  completed: t("auditSchedule.statusCompleted"),
+                  running: t("auditSchedule.statusRunning"),
+                  pending: t("auditSchedule.statusPending"),
+                  failed: t("auditSchedule.statusFailed"),
+                  cancelled: t("auditSchedule.statusCancelled"),
+                }[run.state];
+                return (
+                  <li
+                    key={run.id}
+                    className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"
+                  >
+                    <div>
+                      <p className="font-medium">
+                        {t(run.mode === "quick" ? "auditSchedule.quick" : "auditSchedule.full")}
+                        {" · "}
+                        {status}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {shownDate(run.finished_at ?? run.created_at)} ·{" "}
+                        {run.trigger === "scheduled"
+                          ? t("auditSchedule.scheduled")
+                          : t("auditSchedule.manual")}
+                      </p>
+                    </div>
+                    <span className="settings-status">
+                      {issueCount
+                        ? t("auditSchedule.issuesFound", { count: issueCount })
+                        : t("auditSchedule.noIssues")}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         </SettingsCard>
       )}

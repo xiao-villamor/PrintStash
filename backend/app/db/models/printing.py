@@ -1,10 +1,11 @@
 """Printers, materials, print history and multipart manufacturing records."""
 
-from datetime import datetime
 from typing import ClassVar, Optional
 from uuid import uuid4
 
+from pydantic import NaiveDatetime
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -21,11 +22,13 @@ from sqlmodel import Field, select
 
 from app.core.time import utcnow
 from app.db.encrypted import EncryptedText
+from app.db.enum_columns import EnumText, enum_check
 
 from .base import SQLModel
 from .library import LibraryRevision
 from .types import (
     CompatibilityPolicy,
+    FailureCategory,
     JobPriority,
     MaterialSlotState,
     MaterialSource,
@@ -66,8 +69,8 @@ class FilamentProfile(SQLModel, table=True):
     density_g_cm3: Optional[float] = None
     diameter_mm: Optional[float] = None
 
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class PrinterProfile(SQLModel, table=True):
@@ -88,9 +91,32 @@ class PrinterProfile(SQLModel, table=True):
     slicer_name: Optional[str] = Field(default=None, max_length=64, index=True)
     nozzle_diameter_mm: Optional[float] = None
     notes: Optional[str] = None
+    expenses: Optional[dict[str, float]] = Field(
+        default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
+    )
 
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class PricingTemplate(SQLModel, table=True):
+    __tablename__ = "pricing_templates"
+    __table_args__ = (
+        CheckConstraint(
+            "margin_percent >= 0 AND margin_percent <= 99.99",
+            name="margin_percent_range",
+        ),
+        CheckConstraint(
+            "tax_percent >= 0 AND tax_percent <= 100", name="tax_percent_range"
+        ),
+    )
+
+    id: str = Field(
+        default_factory=lambda: uuid4().hex, primary_key=True, max_length=32
+    )
+    name: str = Field(unique=True, max_length=200)
+    margin_percent: float
+    tax_percent: float
 
 
 for _profile in (FilamentProfile, PrinterProfile):
@@ -161,6 +187,9 @@ class Printer(SQLModel, table=True):
     # precedence is model_name, falling back to detected_model.
     model_name: Optional[str] = Field(default=None, max_length=128)
     detected_model: Optional[str] = Field(default=None, max_length=128)
+    cost_profile_id: int | None = Field(
+        default=None, foreign_key="printer_profiles.id", ondelete="SET NULL", index=True
+    )
     notes: Optional[str] = None
     group: Optional[str] = Field(default=None, max_length=128, index=True)
     is_default: bool = Field(
@@ -172,7 +201,7 @@ class Printer(SQLModel, table=True):
         sa_column=Column(Boolean, nullable=False, server_default="0", index=True),
     )
     drain_reason: Optional[str] = Field(default=None, max_length=512)
-    drain_updated_at: Optional[datetime] = None
+    drain_updated_at: Optional[NaiveDatetime] = None
     provider_material_sync_enabled: bool = Field(
         default=True,
         sa_column=Column(Boolean, nullable=False, server_default="1"),
@@ -184,15 +213,15 @@ class Printer(SQLModel, table=True):
 
     # Cached liveness info (refreshed by the live-state worker).
     status: PrinterStatus = Field(default=PrinterStatus.UNKNOWN, index=True)
-    last_seen_at: Optional[datetime] = None
+    last_seen_at: Optional[NaiveDatetime] = None
     last_error: Optional[str] = Field(default=None, max_length=512)
 
-    deleted_at: Optional[datetime] = Field(default=None, index=True)
+    deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     deleted_by: Optional[int] = Field(default=None, foreign_key="users.id")
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
     updated_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 # Read the settings version and database history together, without per-row queries.
@@ -220,11 +249,11 @@ class PrinterTool(SQLModel, table=True):
             SAEnum(MaterialSource), nullable=False, server_default="MANUAL"
         ),
     )
-    observed_at: Optional[datetime] = None
+    observed_at: Optional[NaiveDatetime] = None
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
     updated_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class PrinterMaterialSlot(SQLModel, table=True):
@@ -258,17 +287,22 @@ class PrinterMaterialSlot(SQLModel, table=True):
             SAEnum(MaterialSource), nullable=False, server_default="MANUAL"
         ),
     )
-    material_type: Optional[str] = Field(default=None, max_length=64)
-    material_brand: Optional[str] = Field(default=None, max_length=128)
+    # Reported by the printer or Spoolman as free text; display only.
+    material_type: Optional[str] = Field(
+        default=None, sa_column=Column(Text, nullable=True)
+    )
+    material_brand: Optional[str] = Field(
+        default=None, sa_column=Column(Text, nullable=True)
+    )
     color_hex: Optional[str] = Field(default=None, max_length=16)
     spool_id: Optional[int] = Field(default=None, index=True)
     spool_name: Optional[str] = Field(default=None, max_length=256)
     spool_filament_id: Optional[int] = Field(default=None, index=True)
-    observed_at: Optional[datetime] = Field(default=None, index=True)
+    observed_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
     updated_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class PrintBatch(SQLModel, table=True):
@@ -303,31 +337,77 @@ class PrintBatch(SQLModel, table=True):
     )
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
     updated_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+ACTIVE_PRINT_STATES = (
+    PrintJobState.QUEUED,
+    PrintJobState.UPLOADING,
+    PrintJobState.STARTED,
+    PrintJobState.PRINTING,
+    PrintJobState.PAUSED,
+)
+# SQLModel persists this enum by name. SQLite needs the same literal predicate
+# in the partial index and the reader to exclude completed history up front.
+ACTIVE_PRINT_STATE_PREDICATE = text(
+    "state IN (" + ", ".join(f"'{state.name}'" for state in ACTIVE_PRINT_STATES) + ")"
+)
 
 
 class PrintJob(SQLModel, table=True):
     __tablename__ = "print_jobs"
     __table_args__ = (
+        Index("ix_print_jobs_printer_history", "printer_id", "created_at"),
+        Index("ix_print_jobs_model_history", "model_id", "created_at"),
+        Index(
+            "ix_print_jobs_fleet_history",
+            "finished_at",
+            "created_at",
+            "id",
+            sqlite_where=text("deleted_at IS NULL"),
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_print_jobs_printer_finished",
+            "printer_id",
+            "finished_at",
+            "created_at",
+            "id",
+            sqlite_where=text("deleted_at IS NULL"),
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_print_jobs_active_queue",
+            "deleted_at",
+            "printer_id",
+            sqlite_where=ACTIVE_PRINT_STATE_PREDICATE,
+            postgresql_where=ACTIVE_PRINT_STATE_PREDICATE,
+        ),
+        Index(
+            "ix_print_jobs_deleted_history",
+            "deleted_at",
+            sqlite_where=text("deleted_at IS NOT NULL"),
+            postgresql_where=text("deleted_at IS NOT NULL"),
+        ),
         UniqueConstraint("batch_id", "copy_index", name="uq_print_jobs_batch_copy"),
+        Index("uq_print_jobs_enqueue_request_key", "enqueue_request_key", unique=True),
     )
 
     id: Optional[int] = Field(default=None, primary_key=True)
     # Null when the job was logged against an ad-hoc printer that isn't
     # registered in the vault; `printer_name` then carries the free-text label.
-    printer_id: Optional[int] = Field(
-        default=None, foreign_key="printers.id", index=True
-    )
+    printer_id: Optional[int] = Field(default=None, foreign_key="printers.id")
     printer_name: Optional[str] = Field(default=None, max_length=128)
     file_id: int = Field(foreign_key="files.id", index=True)
-    model_id: int = Field(foreign_key="models.id", index=True)
+    model_id: int = Field(foreign_key="models.id")
     batch_id: Optional[int] = Field(
         default=None, foreign_key="print_batches.id", index=True
     )
     copy_index: Optional[int] = None
 
-    remote_filename: str = Field(max_length=512)  # filename as uploaded to Moonraker
+    # As uploaded, or as a printer reported a job it started itself.
+    remote_filename: str = Field(max_length=4096)
     state: PrintJobState = Field(default=PrintJobState.QUEUED, index=True)
     progress: float = Field(default=0.0)  # 0.0–1.0
     error: Optional[str] = Field(default=None, max_length=1024)
@@ -358,7 +438,7 @@ class PrintJob(SQLModel, table=True):
         ),
     )
     material_override_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    material_override_at: Optional[datetime] = None
+    material_override_at: Optional[NaiveDatetime] = None
     operator_gate_state: OperatorGateState = Field(
         default=OperatorGateState.NOT_REQUIRED,
         sa_column=Column(
@@ -369,10 +449,10 @@ class PrintJob(SQLModel, table=True):
         ),
     )
     operator_decided_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    operator_decided_at: Optional[datetime] = None
+    operator_decided_at: Optional[NaiveDatetime] = None
     provider_job_id: Optional[str] = Field(default=None, max_length=255, index=True)
     blocked_reason: Optional[str] = Field(default=None, max_length=255)
-    dispatch_claimed_at: Optional[datetime] = Field(default=None, index=True)
+    dispatch_claimed_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     dispatch_attempts: int = Field(
         default=0, sa_column=Column(Integer, nullable=False, server_default="0")
     )
@@ -383,6 +463,8 @@ class PrintJob(SQLModel, table=True):
     requested_by: Optional[int] = Field(
         default=None, foreign_key="users.id", index=True
     )
+    enqueue_request_key: str | None = Field(default=None, max_length=64)
+    enqueue_request_fingerprint: str | None = Field(default=None, max_length=64)
 
     # Distinguishes vault-initiated jobs from those detected on the printer.
     source: str = Field(default="vault", max_length=16)  # "vault" or "external"
@@ -412,7 +494,7 @@ class PrintJob(SQLModel, table=True):
     # Rows absorbed by the Bambu identity repair remain for audit/rollback and
     # are excluded by the live() scope. The survivor is intentionally the
     # earliest row in the identity group.
-    dedupe_absorbed_at: Optional[datetime] = Field(default=None, index=True)
+    dedupe_absorbed_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     dedupe_survivor_id: Optional[int] = Field(default=None, index=True)
 
     # Measured outcome, captured from Moonraker when the print finishes.
@@ -429,6 +511,12 @@ class PrintJob(SQLModel, table=True):
     # COMPLETED; backfilled for pre-existing rows by migration 175be54ef975.
     cost: Optional[float] = None
     filament_g_effective: Optional[float] = None
+    production_rates: dict | None = Field(
+        default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
+    )
+    production_cost: dict | None = Field(
+        default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
+    )
 
     # Spoolman spool this print consumed, selected when starting/logging the
     # job. A soft reference (Spoolman owns the spool table) — not an FK. The
@@ -442,14 +530,28 @@ class PrintJob(SQLModel, table=True):
     # without a live Spoolman call at the finishing tick.
     spool_filament_id: Optional[int] = Field(default=None, index=True)
 
-    deleted_at: Optional[datetime] = Field(default=None, index=True)
+    deleted_at: Optional[NaiveDatetime] = Field(default=None)
     deleted_by: Optional[int] = Field(default=None, foreign_key="users.id")
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
     updated_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    started_at: Optional[NaiveDatetime] = None
+    finished_at: Optional[NaiveDatetime] = None
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class PrintFailure(SQLModel, table=True):
+    """One explicit failure classification for a print job."""
+
+    __tablename__ = "print_failures"
+    __table_args__ = (enum_check("category", FailureCategory),)
+
+    job_id: int = Field(
+        primary_key=True, foreign_key="print_jobs.id", ondelete="CASCADE"
+    )
+    category: FailureCategory = Field(
+        sa_column=Column(EnumText(FailureCategory), nullable=False)
+    )
 
 
 class PrinterMaintenanceWindow(SQLModel, table=True):
@@ -457,15 +559,15 @@ class PrinterMaintenanceWindow(SQLModel, table=True):
 
     id: Optional[int] = Field(default=None, primary_key=True)
     printer_id: int = Field(foreign_key="printers.id", index=True)
-    starts_at: datetime = Field(index=True)
-    ends_at: datetime = Field(index=True)
+    starts_at: NaiveDatetime = Field(index=True)
+    ends_at: NaiveDatetime = Field(index=True)
     reason: Optional[str] = Field(default=None, max_length=512)
-    deleted_at: Optional[datetime] = Field(default=None, index=True)
+    deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     deleted_by: Optional[int] = Field(default=None, foreign_key="users.id")
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
     updated_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class PrinterMaintenanceLog(SQLModel, table=True):
@@ -473,17 +575,17 @@ class PrinterMaintenanceLog(SQLModel, table=True):
 
     id: Optional[int] = Field(default=None, primary_key=True)
     printer_id: int = Field(foreign_key="printers.id", index=True)
-    performed_at: datetime = Field(default_factory=utcnow, index=True)
+    performed_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
     category: str = Field(max_length=64, index=True)
     note: str = Field(max_length=4096)
     counter_value: Optional[float] = None
     counter_unit: Optional[str] = Field(default=None, max_length=32)
-    deleted_at: Optional[datetime] = Field(default=None, index=True)
+    deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     deleted_by: Optional[int] = Field(default=None, foreign_key="users.id")
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
     updated_by: Optional[int] = Field(default=None, foreign_key="users.id")
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class PrinterFile(SQLModel, table=True):
@@ -494,15 +596,17 @@ class PrinterFile(SQLModel, table=True):
     file_id: Optional[int] = Field(default=None, foreign_key="files.id", index=True)
 
     plate_index: int | None = None
-    remote_filename: str = Field(max_length=512)
+    # A printer reports its own folder tree (Moonraker lists subdirectories),
+    # bounded only by the printer's PATH_MAX.
+    remote_filename: str = Field(max_length=4096)
     size_bytes: Optional[int] = None
     sha256: Optional[str] = Field(default=None, max_length=64, index=True)
     matched_by: str = Field(default="external", max_length=32, index=True)
-    modified_at: Optional[datetime] = None
-    last_seen_at: datetime = Field(default_factory=utcnow, index=True)
-    missing_since: Optional[datetime] = Field(default=None, index=True)
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    modified_at: Optional[NaiveDatetime] = None
+    last_seen_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
+    missing_since: Optional[NaiveDatetime] = Field(default=None, index=True)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class MultipartBuild(SQLModel, table=True):
@@ -520,12 +624,12 @@ class MultipartBuild(SQLModel, table=True):
     name: str = Field(max_length=255)
     object_quantity: int = Field(default=1)
     version: int = Field(default=0)
-    archived_at: datetime | None = Field(default=None)
+    archived_at: NaiveDatetime | None = Field(default=None)
     created_by: int | None = Field(
         default=None, foreign_key="users.id", ondelete="SET NULL"
     )
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class MultipartBuildPart(SQLModel, table=True):
@@ -543,8 +647,8 @@ class MultipartBuildPart(SQLModel, table=True):
     selected_model_id: int | None = Field(default=None)
     selected_choice_id: int | None = Field(default=None)
     revision_id: int | None = Field(default=None)
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class MultipartBuildAttempt(SQLModel, table=True):
@@ -568,9 +672,9 @@ class MultipartBuildAttempt(SQLModel, table=True):
     confirmed_by: int | None = Field(
         default=None, foreign_key="users.id", ondelete="SET NULL"
     )
-    confirmed_at: datetime | None = Field(default=None)
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    confirmed_at: NaiveDatetime | None = Field(default=None)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class MultipartBuildConfirmation(SQLModel, table=True):
@@ -589,4 +693,4 @@ class MultipartBuildConfirmation(SQLModel, table=True):
     idempotency_key: str = Field(max_length=128)
     requested_version: int
     valid_units: int
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)

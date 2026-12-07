@@ -101,7 +101,21 @@ def available(*, render: bool = False) -> bool:
             (root / "qualification.json").is_file()
             or (render and settings.compute_render_policy == "preview")
         )
+        and (not render or _gpu_supersample())
         and importlib.util.find_spec("wgpu") is not None
+    )
+
+
+def _gpu_supersample() -> bool:
+    """GPU renders reproduce only the profile's own supersampling (2x).
+
+    Other configured factors render on the CPU, which honours them exactly.
+    """
+    from printstash_core.mesh.preview_profile import ThumbnailSupersample
+
+    return (
+        ThumbnailSupersample(settings.model_thumbnail_supersample)
+        is ThumbnailSupersample.X2
     )
 
 

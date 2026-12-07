@@ -159,7 +159,7 @@ class TestHealth:
     def test_discloses_safe_liveness_storage_metadata(self, client: TestClient) -> None:
         body = client.get("/api/v1/health").json()
 
-        assert set(body) == {"status", "name", "storage"}
+        assert set(body) == {"status", "name", "storage", "capture_import_intent"}
         assert set(body["storage"]) == {
             "provider",
             "capabilities",
@@ -188,12 +188,38 @@ class TestHealthDetails:
             "distributed_coordination": False,
         }
 
+    @pytest.mark.parametrize(
+        ("url", "role", "reason"),
+        [
+            ("clickhouse://legacy.invalid/printstash", "all", "legacy_configuration"),
+            ("duckdb:///analytics.duckdb", "api", "unsupported_topology"),
+        ],
+    )
+    def test_reports_why_analytics_is_paused(
+        self, client, auth_headers, monkeypatch, url, role, reason
+    ):
+        from pydantic import SecretStr
+
+        from app.core.config import ProcessRole, _overlay
+
+        monkeypatch.setitem(_overlay, "analytics_url", SecretStr(url))
+        monkeypatch.setitem(_overlay, "process_role", ProcessRole(role))
+
+        response = client.get("/api/v1/health/details", headers=auth_headers)
+
+        assert response.json()["components"]["analytics"] == {
+            "ok": True,
+            "available": False,
+            "reason": reason,
+        }
+
     def test_reports_every_component(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
         body = client.get("/api/v1/health/details", headers=auth_headers).json()
 
         assert set(body["components"]) == {
+            "analytics",
             "database",
             "storage",
             "capacity",

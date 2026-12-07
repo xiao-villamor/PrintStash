@@ -4,9 +4,11 @@ import pytest
 from sqlmodel import Session
 
 from app.core.errors import OperationError
+from app.db.models import LibrarySourceKind
+from app.modules.administration.runtime_config import set_external_libraries_enabled
 from app.modules.library.model_views.detail import detail, provenance_detail
 from tests._statements import StatementLog
-from tests.factories import build_model
+from tests.factories import build_external_library, build_file, build_model
 from tests.factories.provenance import build_cover, build_provenance_source
 
 
@@ -171,3 +173,91 @@ class TestFileHashes:
         model = make_model(collection=make_collection())
         make_file(model)
         assert detail(db_session, model.id, make_user()) is None
+
+
+class TestLibrarySource:
+    """Where a new revision of a Model goes, so the upload dialog can say it."""
+
+    @pytest.fixture
+    def admin(self, make_user):
+        return make_user(superuser=True)
+
+    def _indexed_model(self, session: Session, library):
+        model = build_model(session)
+        build_file(
+            session,
+            model,
+            filename="part.stl",
+            external=True,
+            external_library_id=library.id,
+        )
+        return model
+
+    def test_a_vault_model_has_no_library_source(self, db_session: Session, admin):
+        set_external_libraries_enabled(db_session, True)
+        model = build_model(db_session)
+        build_file(db_session, model, filename="part.stl")
+
+        result = detail(db_session, model.id, admin)
+
+        assert result is not None
+        assert result.library_source is None
+
+    def test_a_read_only_source_is_named(self, db_session: Session, admin, tmp_path):
+        set_external_libraries_enabled(db_session, True)
+        (tmp_path / "share").mkdir()
+        library = build_external_library(db_session, tmp_path / "share", name="NAS")
+        model = self._indexed_model(db_session, library)
+
+        result = detail(db_session, model.id, admin)
+
+        assert result is not None
+        assert result.library_source is not None
+        assert (
+            result.library_source.name,
+            result.library_source.writeback_enabled,
+        ) == (
+            "NAS",
+            False,
+        )
+
+    def test_a_write_back_source_is_reported(
+        self, db_session: Session, admin, tmp_path
+    ):
+        set_external_libraries_enabled(db_session, True)
+        (tmp_path / "share").mkdir()
+        library = build_external_library(
+            db_session, tmp_path / "share", writeback_enabled=True
+        )
+        model = self._indexed_model(db_session, library)
+
+        result = detail(db_session, model.id, admin)
+
+        assert result is not None
+        assert result.library_source is not None
+        assert result.library_source.writeback_enabled is True
+
+    def test_a_remote_source_is_read_only(self, db_session: Session, admin):
+        set_external_libraries_enabled(db_session, True)
+        library = build_external_library(
+            db_session, "source://1", source_kind=LibrarySourceKind.S3
+        )
+        model = self._indexed_model(db_session, library)
+
+        result = detail(db_session, model.id, admin)
+
+        assert result is not None
+        assert result.library_source is not None
+        assert result.library_source.writeback_enabled is False
+
+    def test_disabled_sources_report_none(self, db_session: Session, admin, tmp_path):
+        # With Library sources off every new file goes to the vault anyway.
+        (tmp_path / "share").mkdir()
+        library = build_external_library(db_session, tmp_path / "share")
+        model = self._indexed_model(db_session, library)
+        set_external_libraries_enabled(db_session, False)
+
+        result = detail(db_session, model.id, admin)
+
+        assert result is not None
+        assert result.library_source is None

@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO, Iterator
+from typing import TYPE_CHECKING, BinaryIO, Callable, Iterator
 
 if TYPE_CHECKING:
     import numpy as np
@@ -321,24 +321,65 @@ def iter_stl_blocks(
             if stream.read(1):
                 raise InvalidSTL("content after binary records")
         else:
-            stream.seek(0)
-            batch: list[tuple[tuple[float, float, float], ...]] = []
-            parsed = 0
-            for facet in _iter_ascii_facets(stream, limits):
-                parsed += 1
-                if parsed > limits.max_triangles:
-                    raise STLBudgetExceeded("triangle budget")
-                batch.append(facet)
-                if len(batch) == limits.chunk_triangles:
-                    yield np.asarray(batch, dtype=np.float64)
-                    batch.clear()
-            if batch:
-                yield np.asarray(batch, dtype=np.float64)
+            from app.modules.media.native_stl import ascii_blocks
+
+            native = ascii_blocks(stream, limits, _native_failure)
+            if native is not None:
+                yield from native
+            else:
+                yield from _python_ascii_blocks(stream, limits)
         check_deadline(limits)
         if before != _identity(os.fstat(stream.fileno())) or before != _identity(
             path.stat()
         ):
             raise STLSourceChanged("source changed while reading")
+
+
+_NATIVE_FAILURES: dict[int, Callable[[], Exception]] = {
+    -1: lambda: OSError("native STL read failed"),
+    -2: lambda: STLBudgetExceeded("deadline"),
+    -3: lambda: STLBudgetExceeded("line budget"),
+    -4: lambda: STLBudgetExceeded("source budget"),
+    -5: lambda: STLBudgetExceeded("line too long"),
+    -6: lambda: InvalidSTL("non-ascii input"),
+    -7: lambda: InvalidSTL("content after endsolid"),
+    -8: lambda: InvalidSTL("invalid facet normal"),
+    -9: lambda: InvalidSTL("unexpected ASCII STL token"),
+    -10: lambda: InvalidSTL("missing outer loop"),
+    -11: lambda: InvalidSTL("invalid vertex"),
+    -12: lambda: InvalidSTL("missing endloop"),
+    -13: lambda: InvalidSTL("missing endfacet"),
+    -14: lambda: InvalidSTL("truncated ASCII STL"),
+    -15: lambda: InvalidSTL("invalid number"),
+    -16: lambda: InvalidSTL("non-finite coordinate"),
+    -17: lambda: STLBudgetExceeded("triangle budget"),
+}
+
+
+def _native_failure(code: int) -> Exception:
+    """The Python reader's exception for a native ASCII failure code."""
+    return _NATIVE_FAILURES[code]()
+
+
+def _python_ascii_blocks(
+    stream: BinaryIO, limits: STLReadLimits
+) -> Iterator[NDArray[np.float64]]:
+    """The reference ASCII reader: bounded float64 facet blocks of ``stream``."""
+    import numpy as np
+
+    stream.seek(0)
+    batch: list[tuple[tuple[float, float, float], ...]] = []
+    parsed = 0
+    for facet in _iter_ascii_facets(stream, limits):
+        parsed += 1
+        if parsed > limits.max_triangles:
+            raise STLBudgetExceeded("triangle budget")
+        batch.append(facet)
+        if len(batch) == limits.chunk_triangles:
+            yield np.asarray(batch, dtype=np.float64)
+            batch.clear()
+    if batch:
+        yield np.asarray(batch, dtype=np.float64)
 
 
 def scan_stl(

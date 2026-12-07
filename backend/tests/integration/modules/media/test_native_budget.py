@@ -800,6 +800,7 @@ class TestCallerProfiles:
             work,
             on_chunk=None,
             amount=None,
+            stl_cover=False,
         ):
             # Other formats keep the estimate: no claim is imposed on it.
             assert amount is None
@@ -1268,3 +1269,126 @@ class TestPlanSources:
         )
 
         assert result.image is not None
+
+
+class TestStreamingCoverBudget:
+    @pytest.mark.parametrize(
+        "count,size_delta,work,stl_cover,pool_mib,expected_mib",
+        [
+            pytest.param(2_000_001, 0, THUMBNAIL_WORK, True, 2048, 640, id="streaming"),
+            pytest.param(2_000_000, 0, THUMBNAIL_WORK, True, 2048, 2048, id="at-cap"),
+            pytest.param(
+                2_000_001, -1, THUMBNAIL_WORK, True, 2048, 2048, id="truncated"
+            ),
+            pytest.param(
+                2_000_001, 0, THUMBNAIL_WORK, False, 2048, 2048, id="other-consumer"
+            ),
+            pytest.param(2_000_001, 0, THUMBNAIL_WORK, True, 512, 512, id="small-pool"),
+            pytest.param(
+                2_000_001,
+                0,
+                native_budget.GeometryWork(),
+                True,
+                2048,
+                2048,
+                id="geometry",
+            ),
+            pytest.param(
+                2_000_001,
+                0,
+                native_budget.AnalysisWork(THUMBNAIL_WORK),
+                True,
+                2048,
+                2048,
+                id="analysis",
+            ),
+            pytest.param(
+                2_000_001,
+                0,
+                native_budget.RasterWork(641, 480, 1, native_budget.RasterCodec.WEBP),
+                True,
+                2048,
+                2048,
+                id="wide",
+            ),
+            pytest.param(
+                2_000_001,
+                0,
+                native_budget.RasterWork(640, 481, 1, native_budget.RasterCodec.WEBP),
+                True,
+                2048,
+                2048,
+                id="tall",
+            ),
+            pytest.param(
+                2_000_001,
+                0,
+                native_budget.RasterWork(640, 480, 2, native_budget.RasterCodec.WEBP),
+                True,
+                2048,
+                2048,
+                id="multiple-frames",
+            ),
+            pytest.param(
+                2_000_001,
+                0,
+                native_budget.RasterWork(640, 480, 1, native_budget.RasterCodec.PNG),
+                True,
+                2048,
+                2048,
+                id="png",
+            ),
+        ],
+    )
+    def test_limits_reduced_admission_to_qualified_streaming_covers(
+        self,
+        tmp_path,
+        monkeypatch,
+        count,
+        size_delta,
+        work,
+        stl_cover,
+        pool_mib,
+        expected_mib,
+    ):
+        from app.core.config import _overlay
+
+        monkeypatch.setitem(_overlay, "mesh_max_render_triangles", 2_000_000)
+        source = tmp_path / "large.stl"
+        with source.open("wb") as stream:
+            stream.write(bytes(80) + count.to_bytes(4, "little"))
+            stream.truncate(84 + 50 * count + size_delta)
+        pool = Resources(2, pool_mib * 1024**2)
+
+        budget = native_budget.plan_sources(
+            pool,
+            (native_budget.MeshSource(source, "stl"),),
+            work=work,
+            stl_cover=stl_cover,
+        )
+
+        assert budget == native_budget.NativeBudget(
+            Resources(1, expected_mib * 1024**2), pool.bytes
+        )
+
+    def test_publishes_streaming_cover_with_reduced_admission(
+        self, monkeypatch, caplog
+    ):
+        from app.core.config import _overlay
+        from app.modules.media import mesh_isolation, native_process
+        from app.modules.media.mesh_contracts import ThumbnailRequest, ThumbnailStrategy
+
+        source = Path(__file__).resolve().parents[5] / "testdata/benchy/3dbenchy.stl"
+        pool = Resources(2, 2 * 1024**3)
+        monkeypatch.setattr(native_process, "native_capacity", lambda: pool)
+        monkeypatch.setitem(_overlay, "compute_mode", "cpu")
+        monkeypatch.setitem(_overlay, "mesh_max_render_triangles", 100_000)
+
+        with caplog.at_level(logging.INFO):
+            result = mesh_isolation.generate(
+                ThumbnailRequest(source, width=640, height=480, output_format="WEBP")
+            )
+
+        assert [row["requested_bytes"] for row in _estimates(caplog)] == [640 * 1024**2]
+        assert result.image is not None
+        assert result.strategy is ThumbnailStrategy.STREAMING

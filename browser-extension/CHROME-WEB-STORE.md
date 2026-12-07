@@ -8,11 +8,11 @@ La interfaz y los textos de la ficha están en inglés.
 
 En GitHub, abre **Actions → CI**, elige una ejecución y descarga
 `printstash-browser-extension-<version>-chrome.zip` desde **Artifacts**.
-El job **Browser extension** lo publica cuando pasan sus comprobaciones y lo
-conserva durante 30 días. El archivo descargado es el ZIP de la extensión, listo
-para subir a Chrome Web Store. Para generarlo a demanda, usa **Run workflow**
-sobre `main`. También se genera en PRs, cambios en `main` y ejecuciones de CI
-nocturnas o de release.
+El job **Browser extension** instala el ZIP en Chrome y prueba el emparejamiento,
+las pestañas no compatibles, la carga manual desde Printables y la captura de
+MakerWorld con instalaciones limpias de PrintStash v0.15.1 y v0.16.0. Si ambas
+pruebas pasan, publica durante 30 días el mismo ZIP para subir a Chrome Web
+Store. Para generarlo a demanda, usa **Run workflow** sobre `main`.
 
 Para generarlo en tu equipo:
 
@@ -20,13 +20,18 @@ Para generarlo en tu equipo:
 cd browser-extension
 pnpm install --frozen-lockfile
 pnpm package:chrome
+pnpm test:store-capture
 ```
 
 El comando comprueba formato, lint, tipos, las pruebas de comportamiento y los
 builds de Chrome, Firefox y Edge. Después genera el ZIP de Chrome y comprueba
 su contenido real: manifiesto en la raíz, permisos, páginas, dependencias e iconos.
+`test:store-capture` requiere Docker, Chrome, una versión de ChromeDriver
+compatible, curl, jq y unzip. La prueba simula las respuestas de los sitios externos
+y usa servidores PrintStash reales para el emparejamiento, la transferencia y
+la comprobación del registro guardado en Pending Imports.
 
-Sube **`.output/printstash-browser-extension-0.14.0-chrome.zip`**. El nombre
+Sube **`.output/printstash-browser-extension-0.14.2-chrome.zip`**. El nombre
 incorpora la versión de `package.json`. No subas el repositorio, el directorio
 contenedor, un CRX ni el ZIP de código fuente. No se incluyen credenciales,
 dependencias de desarrollo, mapas de código ni imágenes promocionales.
@@ -96,12 +101,12 @@ web pages into the Pending Imports inbox of the user's own PrintStash server.
 
 Justificaciones para los permisos declarados:
 
-| Campo            | Texto para la tienda                                                                                                                                                                                                                                                                                                                                                            |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| activeTab        | Identifies the current page when the user opens the importer and gives temporary access to that page for the requested capture. The extension does not monitor browsing in the background.                                                                                                                                                                                      |
-| scripting        | Runs bundled extraction functions on the active supported model page to obtain allowlisted source metadata and file choices during a user-requested capture. No remotely hosted code is loaded or evaluated.                                                                                                                                                                    |
-| storage          | Saves the configured PrintStash URL and browser device credential locally. The optional legacy setup saves a username and named API key. One-time pairing codes are not retained.                                                                                                                                                                                               |
-| Host permissions | Loopback access connects to a PrintStash server on the user's own computer. Optional HTTP/HTTPS host access is needed because self-hosted PrintStash servers can use arbitrary hostnames, LAN addresses and ports. The extension requests specific server and provider hosts when needed for pairing or selected-file transfer; all-site access is not granted at installation. |
+| Campo            | Texto para la tienda                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| activeTab        | Identifies the current page when the user opens the importer and gives temporary access to that page for the requested capture. The extension does not monitor browsing in the background.                                                                                                                                                                                                                                                                                             |
+| scripting        | Runs bundled extraction functions on the active supported model page to obtain allowlisted source metadata and file choices during a user-requested capture. No remotely hosted code is loaded or evaluated.                                                                                                                                                                                                                                                                           |
+| storage          | Saves the configured PrintStash URL and browser device credential locally. The optional legacy setup saves a username and named API key. One-time pairing codes are not retained.                                                                                                                                                                                                                                                                                                      |
+| Host permissions | Loopback access connects to a PrintStash server on the user's own computer. Optional HTTP/HTTPS host access is needed because self-hosted PrintStash servers can use arbitrary hostnames, LAN addresses and ports. The extension requests the specific server host when pairing, together with the supported marketplace hosts when the user leaves **Allow supported marketplaces** on, or a marketplace's hosts at its first import; all-site access is not granted at installation. |
 
 **Remote code:** No. Los scripts ejecutados se incluyen en el ZIP. Las respuestas
 de los proveedores son datos y archivos, no código ejecutable descargado.

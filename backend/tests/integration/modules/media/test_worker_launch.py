@@ -152,10 +152,11 @@ class TestLaunch:
 
         assert (identity["pid"], identity["session"]) == (worker.pid, worker.pid)
 
+    @pytest.mark.parametrize("module", ["trimesh", "PIL.WebPImagePlugin"])
     def test_a_forked_worker_starts_with_the_libraries_loaded(
-        self, forkable_probe
+        self, forkable_probe, module: str
     ) -> None:
-        assert _reply(_launch("loaded", "trimesh")) == "True\n"
+        assert _reply(_launch("loaded", module)) == "True\n"
 
     def test_a_forked_worker_runs_under_its_hard_ceiling(self, forkable_probe) -> None:
         assert int(_reply(_launch("native", budget=2048 * MB))) == 2048 * MB

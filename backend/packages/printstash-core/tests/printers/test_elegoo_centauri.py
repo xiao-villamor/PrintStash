@@ -620,6 +620,32 @@ class TestSubscribeStatus:
 
         assert connection.closed is True
 
+    @pytest.mark.asyncio
+    async def test_reports_a_silent_watch_after_receiving_status(
+        self, monkeypatch
+    ) -> None:
+        class SilentConnection(FakeConnection):
+            async def watch(self):
+                yield self.current_status
+                await asyncio.Event().wait()
+
+        monkeypatch.setattr(elegoo_module, "_STATUS_UPDATE_TIMEOUT", 0.01)
+        connection = SilentConnection(_status(6))
+        received = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            received.append(status)
+
+        async with asyncio.timeout(1):
+            with pytest.raises(
+                ElegooCentauriError, match="status stream timed out"
+            ) as error:
+                await make_client(connection).subscribe_status(on_status)
+
+        assert error.value.code == "provider_transport_error"
+        assert [status["print_stats"]["state"] for status in received] == ["paused"]
+        assert connection.closed is True
+
 
 class TestSubscribeSnapshots:
     @pytest.mark.asyncio

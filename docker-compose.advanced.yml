@@ -176,17 +176,25 @@ services:
       VAULT_OIDC_DISPLAY_NAME: ${VAULT_OIDC_DISPLAY_NAME:-Single sign-on}
       VAULT_OIDC_REDIRECT_URI: ${VAULT_OIDC_REDIRECT_URI:-}
       VAULT_OIDC_ALLOW_INSECURE_HTTP: ${VAULT_OIDC_ALLOW_INSECURE_HTTP:-false}
+      VAULT_MCP_PUBLIC_URL: ${VAULT_MCP_PUBLIC_URL:-}
 
       # --- Imports and capacity ---
       # Per-file cap. Raising it? Also raise VAULT_MAX_REQUEST_MB (frontend) to
       # at least this value + 16.
       VAULT_MAX_UPLOAD_MB: ${VAULT_MAX_UPLOAD_MB:-512}
-      VAULT_PORTABLE_MANIFEST_MAX_MB: ${VAULT_PORTABLE_MANIFEST_MAX_MB:-128}
       VAULT_STAGING_MAX_PENDING: ${VAULT_STAGING_MAX_PENDING:-32}
       VAULT_STAGING_MAX_ACTIVE_PER_USER: ${VAULT_STAGING_MAX_ACTIVE_PER_USER:-4}
       VAULT_STAGING_MAX_GB: ${VAULT_STAGING_MAX_GB:-4}
       VAULT_STAGING_MIN_FREE_GB: ${VAULT_STAGING_MIN_FREE_GB:-1}
-      VAULT_MEDIA_WORKER_TIMEOUT_SECONDS: ${VAULT_MEDIA_WORKER_TIMEOUT_SECONDS:-180}
+      # Archive imports open archives inside the upload up to this many layers
+      # (the upload is layer 1). Entry and size limits cover every layer.
+      VAULT_MAX_ARCHIVE_ENTRIES: ${VAULT_MAX_ARCHIVE_ENTRIES:-500}
+      VAULT_MAX_ARCHIVE_ENTRY_MB: ${VAULT_MAX_ARCHIVE_ENTRY_MB:-512}
+      VAULT_MAX_ARCHIVE_UNCOMPRESSED_MB: ${VAULT_MAX_ARCHIVE_UNCOMPRESSED_MB:-2048}
+      VAULT_MAX_ARCHIVE_DEPTH: ${VAULT_MAX_ARCHIVE_DEPTH:-32}
+      VAULT_MAX_ARCHIVE_PATH_BYTES: ${VAULT_MAX_ARCHIVE_PATH_BYTES:-1024}
+      VAULT_MAX_ARCHIVE_LAYERS: ${VAULT_MAX_ARCHIVE_LAYERS:-3}
+      VAULT_MAX_ARCHIVE_COMPRESSION_RATIO: ${VAULT_MAX_ARCHIVE_COMPRESSION_RATIO:-200}
 
       # --- Background work ---
       # SQLite queue wake-ups; published images carry the required DBOS patch.
@@ -198,6 +206,10 @@ services:
       VAULT_PROCESS_ROLE: ${VAULT_PROCESS_ROLE:-all}
       VAULT_API_RUNS_JOBS: ${VAULT_API_RUNS_JOBS:-true}
       VAULT_SHARED_STORAGE: ${VAULT_SHARED_STORAGE:-false}
+      # Analytics uses a local DuckDB file in the unified process. Leave empty with workers.
+      VAULT_ANALYTICS_URL: ${VAULT_ANALYTICS_URL:-}
+      VAULT_ANALYTICS_TELEMETRY_ENABLED: ${VAULT_ANALYTICS_TELEMETRY_ENABLED:-false}
+      VAULT_ANALYTICS_TELEMETRY_RETENTION: ${VAULT_ANALYTICS_TELEMETRY_RETENTION:-${VAULT_ANALYTICS_TELEMETRY_RETENTION_DAYS:-90}d}
       # Native mesh slots across processes sharing the local data root (unset:
       # one per two usable CPUs, 1 to 4; fractional quotas round up). Memory
       # admission can hold back large models. Settings → Background work

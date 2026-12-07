@@ -249,6 +249,46 @@ class TestComputeDesired:
         db_session.refresh(lib)
         assert lib.fs_kind is not None  # detect_fs_kind's result got persisted
 
+    def test_compute_desired_watches_a_read_only_source_without_a_marker(
+        self, db_session: Session, tmp_path: Path
+    ) -> None:
+        _enable_external_libraries(db_session)
+        lib = build_external_library(
+            db_session, tmp_path, watch_mode=ExternalLibraryWatchMode.EVENTS
+        )
+
+        desired = lw.LibraryWatcher()._compute_desired()  # noqa: SLF001
+
+        assert lib.id in desired
+
+    def test_compute_desired_skips_a_missing_read_only_root(
+        self, db_session: Session, tmp_path: Path
+    ) -> None:
+        _enable_external_libraries(db_session)
+        build_external_library(
+            db_session,
+            tmp_path / "unmounted",
+            watch_mode=ExternalLibraryWatchMode.EVENTS,
+        )
+
+        assert lw.LibraryWatcher()._compute_desired() == {}  # noqa: SLF001
+
+    def test_compute_desired_skips_writeback_without_its_marker(
+        self, db_session: Session, tmp_path: Path
+    ) -> None:
+        from app.modules.storage import root_markers
+
+        _enable_external_libraries(db_session)
+        build_external_library(
+            db_session,
+            tmp_path,
+            watch_mode=ExternalLibraryWatchMode.EVENTS,
+            writeback_enabled=True,
+        )
+        (tmp_path / root_markers.ROOT_MARKER_FILENAME).unlink()
+
+        assert lw.LibraryWatcher()._compute_desired() == {}  # noqa: SLF001
+
     def test_compute_desired_excludes_watch_mode_off(
         self, db_session: Session, tmp_path: Path
     ) -> None:
@@ -365,10 +405,10 @@ def _record_requests(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """Record the scans the watcher asks the scan owner for, without scanning."""
     requested: list[int] = []
 
-    def request_scan(_session: Session, library_id: int, **_kwargs: object) -> None:
+    def request_scan(library_id: int) -> None:
         requested.append(library_id)
 
-    monkeypatch.setattr(lw.external_library, "request_scan", request_scan)
+    monkeypatch.setattr(lw.LibraryWatcher, "_request_scan", staticmethod(request_scan))
     return requested
 
 
@@ -398,8 +438,13 @@ class TestDebouncedScan:
         from app.db.session import get_session_factory
 
         with get_session_factory().scoped_session() as session:
+            _enable_external_libraries(session)
             library = build_external_library(
-                session, tmp_path / "nas", name="nas", scanning=True
+                session,
+                tmp_path / "nas",
+                name="nas",
+                scanning=True,
+                watch_mode=ExternalLibraryWatchMode.EVENTS,
             )
             library_id = library.id
         assert library_id is not None
@@ -415,6 +460,23 @@ class TestDebouncedScan:
         with get_session_factory().scoped_session() as session:
             refreshed = session.get(ExternalLibrary, library_id)
             assert refreshed is not None and refreshed.scan_requested_at is not None
+
+    def test_discards_a_stale_watcher_request_when_watching_is_off(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        _enable_external_libraries(db_session)
+        library = build_external_library(
+            db_session,
+            tmp_path,
+            watch_mode=ExternalLibraryWatchMode.OFF,
+            scan_schedule="",
+        )
+        assert library.id is not None
+
+        lw.LibraryWatcher._request_scan(library.id)  # noqa: SLF001
+
+        db_session.refresh(library)
+        assert library.scan_requested_at is None
 
     def test_real_file_create_triggers_a_scheduled_scan(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

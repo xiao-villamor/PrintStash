@@ -126,6 +126,7 @@ function renderDetail(
       routes: {
         "GET /api/v1/models/1": json(model),
         "GET /api/v1/models/1/print-jobs": json([]),
+        "GET /api/v1/models/1/related-profiles": json({ items: [], has_more: false }),
         "GET /api/v1/models/1/artifact-outcomes": json([]),
         "GET /api/v1/models/1/printer-files": json([]),
         "GET /api/v1/models/1/provenance": json({ edit_version: 1, sources: [] }),
@@ -142,7 +143,7 @@ function renderDetail(
   );
 }
 
-/** Open the header's actions menu, which is where every write action lives. */
+/** Open the header's actions menu. */
 async function openActions(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByText("Benchy");
   await user.pointer({ target: screen.getByRole("heading", { level: 1 }), keys: "[MouseRight]" });
@@ -150,9 +151,10 @@ async function openActions(user: ReturnType<typeof userEvent.setup>) {
 
 /** Open the metadata drawer while the Model page remains visible. */
 async function openEdit(user: ReturnType<typeof userEvent.setup>) {
-  await openActions(user);
-  await user.click(screen.getByRole("menuitem", { name: /Edit details/ }));
-  await screen.findByRole("textbox", { name: "Name (required)" });
+  await user.click(
+    await within(screen.getByRole("banner")).findByRole("button", { name: "Edit details" }),
+  );
+  await screen.findByRole("textbox", { name: "Name" });
 }
 
 beforeEach(() => {
@@ -231,7 +233,7 @@ describe("ModelDetail", () => {
       expect(screen.getByRole("textbox", { name: "Model name" })).toHaveFocus();
       expect(screen.getByRole("button", { name: "Add tags to Benchy" })).toBeVisible();
       expect(screen.getByRole("button", { name: "Add Benchy to favorites" })).toBeVisible();
-      expect(screen.getByRole("button", { name: "Share" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "More model actions" })).toBeVisible();
       expect(screen.queryByPlaceholderText("Add a description…")).not.toBeInTheDocument();
     });
 
@@ -266,8 +268,8 @@ describe("ModelDetail", () => {
       await user.clear(screen.getByRole("textbox", { name: "Model name" }));
       await user.keyboard("{Enter}");
 
-      expect(screen.queryByRole("textbox", { name: "Model name" })).toBeNull();
-      expect(screen.getByRole("heading", { name: "Benchy", level: 1 })).toBeVisible();
+      expect(screen.getByText("Enter a name.")).toHaveAttribute("role", "alert");
+      expect(screen.getByRole("textbox", { name: "Model name" })).toBeVisible();
       expect(app.requestsWithMethod("PATCH")).toHaveLength(0);
     });
 
@@ -366,11 +368,9 @@ describe("ModelDetail", () => {
       await user.dblClick(screen.getByRole("textbox", { name: "Model name" }));
       expect(screen.getByRole("textbox", { name: "Model name" })).toHaveValue("Saved title");
       expect(screen.getByRole("textbox", { name: "Model name" })).toHaveAttribute("readonly");
-      await user.pointer({
-        target: screen.getByRole("banner"),
-        keys: "[MouseRight]",
-      });
-      await user.click(screen.getByRole("menuitem", { name: "Edit details" }));
+      await user.click(
+        within(screen.getByRole("banner")).getByRole("button", { name: "Edit details" }),
+      );
       expect(screen.getByRole("textbox", { name: "Model name" })).toHaveAttribute("readonly");
       expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
       await act(async () => {
@@ -500,6 +500,21 @@ describe("ModelDetail", () => {
     expect(screen.queryByText("10×20×30 mm")).not.toBeInTheDocument();
   });
 
+  it("keeps file details usable when the 3D preview request fails", async () => {
+    const user = userEvent.setup();
+    renderDetail({
+      model: aModel({ files: [aFile({ original_filename: "example.stl" })] }),
+      routes: { "GET /api/v1/files/10/stl": json({ detail: "server_error" }, 500) },
+    });
+    const preview = screen.getByRole("region", { name: "Preview" });
+    await within(preview).findByRole("alert", { name: "Failed to load 3D preview" });
+
+    await user.click(screen.getByRole("tab", { name: /^Files/ }));
+
+    const panel = await screen.findByRole("tabpanel", { name: "Files" });
+    expect(within(panel).getByText("example.stl")).toBeVisible();
+  });
+
   it("omits mesh camera controls without a mesh", async () => {
     renderDetail({ model: aModel({ files: [] }) });
     await screen.findByRole("heading", { name: "Benchy" });
@@ -533,8 +548,8 @@ describe("ModelDetail", () => {
         },
       });
       await openEdit(user);
-      await user.clear(screen.getByRole("textbox", { name: "Name (required)" }));
-      await user.type(screen.getByRole("textbox", { name: "Name (required)" }), "My draft");
+      await user.clear(screen.getByRole("textbox", { name: "Name" }));
+      await user.type(screen.getByRole("textbox", { name: "Name" }), "My draft");
 
       act(() =>
         client.setQueryData(
@@ -549,7 +564,7 @@ describe("ModelDetail", () => {
       await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       expect(headers).toEqual(['"model-1-eaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-v1"']);
-      expect(screen.getByRole("textbox", { name: "Name (required)" })).toHaveValue("My draft");
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("My draft");
     });
 
     it("keeps a confirmed edit after an older read finishes", async () => {
@@ -565,8 +580,8 @@ describe("ModelDetail", () => {
         },
       });
       await openEdit(user);
-      await user.clear(screen.getByRole("textbox", { name: "Name (required)" }));
-      await user.type(screen.getByRole("textbox", { name: "Name (required)" }), "Confirmed edit");
+      await user.clear(screen.getByRole("textbox", { name: "Name" }));
+      await user.type(screen.getByRole("textbox", { name: "Name" }), "Confirmed edit");
       void client.invalidateQueries({ queryKey: queryKeys.model(1) });
       await waitFor(() =>
         expect(requests().some((r) => r.url === "/api/v1/models/1" && r.method === "GET")).toBe(
@@ -592,7 +607,8 @@ describe("ModelDetail", () => {
         model: aModel({ collection: "parts/brackets", collection_label: "Parts/Brackets" }),
       });
 
-      expect(await screen.findByText("Parts/Brackets")).toBeVisible();
+      const path = await screen.findByRole("link", { name: "Parts / Brackets" });
+      expect(path).toHaveAttribute("href", "/?c=parts%2Fbrackets");
       expect(
         requests().filter(
           (call) => new URL(call.url, "http://test").pathname === "/api/v1/collections",
@@ -630,7 +646,7 @@ describe("ModelDetail", () => {
       expect(screen.queryByText(/Large 3D preview/)).not.toBeInTheDocument();
     });
 
-    it("shows resin print facts on Overview", async () => {
+    it("shows resin print facts in Print settings", async () => {
       renderDetail({
         model: aModel({
           files: [
@@ -642,6 +658,8 @@ describe("ModelDetail", () => {
           ],
         }),
       });
+      await userEvent.click(await screen.findByRole("tab", { name: /^Print/ }));
+      await userEvent.click(await screen.findByRole("button", { name: "Print settings" }));
       expect(await screen.findByText("2.5 ml", { exact: true })).toBeVisible();
       expect(screen.getByText("120", { exact: true })).toBeVisible();
       expect(screen.getByText("2.5 s", { exact: true })).toBeVisible();
@@ -779,7 +797,7 @@ describe("ModelDetail", () => {
         }),
       });
 
-      expect(await screen.findByRole("tab", { name: /Revisions\s*1/ })).toBeInTheDocument();
+      expect(await screen.findByRole("tab", { name: /Print\s*1/ })).toBeInTheDocument();
     });
   });
 
@@ -794,13 +812,14 @@ describe("ModelDetail", () => {
       expect(screen.getByLabelText("Current detail location")).toHaveTextContent(
         "return=%2F%3Fc%3Dparts&tab=files",
       );
-      await userEvent.click(screen.getByRole("tab", { name: /Similar/ }));
+      await openActions(userEvent.setup());
+      await userEvent.click(screen.getByRole("menuitem", { name: "Similar models" }));
       expect(screen.getByLabelText("Registered library origin")).toHaveTextContent("/?c=parts");
     });
     it("restores the Similar tab from a comparison return URL", async () => {
       renderDetail({ at: "/models/1?tab=similar&return_entry=library-position" });
 
-      expect(await screen.findByRole("tab", { name: /Similar/ })).toHaveAttribute(
+      expect(await screen.findByRole("tab", { name: "Overview" })).toHaveAttribute(
         "aria-selected",
         "true",
       );
@@ -809,12 +828,16 @@ describe("ModelDetail", () => {
 
     it("preserves the library return context while selecting a tab", async () => {
       renderDetail({ at: "/models/1?return_entry=library-position&collection=parts" });
-      await userEvent.click(await screen.findByRole("tab", { name: /Similar/ }));
+      await openActions(userEvent.setup());
+      await userEvent.click(screen.getByRole("menuitem", { name: "Similar models" }));
 
       expect(screen.getByLabelText("Current detail location")).toHaveTextContent(
         "/models/1?return_entry=library-position&collection=parts&tab=similar",
       );
-      expect(screen.getByRole("tab", { name: /Similar/ })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
     });
 
     it("restores the tab when browser history changes the current model URL", async () => {
@@ -824,7 +847,10 @@ describe("ModelDetail", () => {
       expect(screen.getByRole("tab", { name: /Files/ })).toHaveAttribute("aria-selected", "true");
 
       await userEvent.click(screen.getByRole("button", { name: "Previous detail" }));
-      expect(screen.getByRole("tab", { name: /Similar/ })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
     });
 
     it("uses Overview for an unsupported tab URL", async () => {
@@ -873,13 +899,37 @@ describe("ModelDetail", () => {
           ],
         }),
       });
-      await user.click(await screen.findByRole("tab", { name: /Print settings/ }));
+      await user.click(await screen.findByRole("tab", { name: /^Print/ }));
+      await user.click(await screen.findByRole("button", { name: /^Print settings$/ }));
       await user.click(await screen.findByRole("button", { name: "Compare" }));
       await user.click(await screen.findByRole("button", { name: "Back to print settings" }));
       await waitFor(() => expect(screen.getByRole("button", { name: "Compare" })).toHaveFocus());
-      expect(screen.getByRole("tab", { name: /Print settings/ })).toHaveAttribute(
-        "aria-selected",
-        "true",
+      expect(screen.getByRole("button", { name: /^Print settings$/ })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+    });
+
+    it("returns focus to Files after comparing two source Artifacts", async () => {
+      const user = userEvent.setup();
+      renderDetail({
+        at: "/models/1?tab=files",
+        model: aModel({
+          files: [
+            aFile({ id: 21, file_type: "stl", original_filename: "first.stl" }),
+            aFile({ id: 22, file_type: "stl", original_filename: "second.stl", version: 2 }),
+          ],
+        }),
+      });
+      const compare = await screen.findByRole("button", {
+        name: /^Compare source files$/,
+      });
+      await user.click(compare);
+      expect(screen.getByRole("tab", { name: /^Files/ })).toHaveAttribute("aria-selected", "true");
+      expect(await screen.findByRole("heading", { name: /^Compare source files$/ })).toBeVisible();
+      await user.click(screen.getByRole("button", { name: /^Back to files$/ }));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: /^Compare source files$/ })).toHaveFocus(),
       );
     });
 
@@ -898,11 +948,12 @@ describe("ModelDetail", () => {
       renderDetail();
       await screen.findByText("Benchy");
 
-      await user.click(screen.getByRole("tab", { name: /Print settings/ }));
+      await user.click(screen.getByRole("tab", { name: /^Print/ }));
+      await user.click(screen.getByRole("button", { name: /^Print settings$/ }));
 
-      expect(screen.getByRole("tab", { name: /Print settings/ })).toHaveAttribute(
-        "aria-selected",
-        "true",
+      expect(screen.getByRole("button", { name: /^Print settings$/ })).toHaveAttribute(
+        "aria-current",
+        "page",
       );
     });
 
@@ -924,14 +975,14 @@ describe("ModelDetail", () => {
     it("offers it to someone who can see printers", async () => {
       renderDetail();
 
-      expect(await screen.findByRole("tab", { name: /History/ })).toBeInTheDocument();
+      expect(await screen.findByRole("tab", { name: /Activity/ })).toBeInTheDocument();
     });
 
     it("withholds it from someone who cannot", async () => {
       renderDetail({ auth: memberSession() });
 
       await screen.findByText("Benchy");
-      expect(screen.queryByRole("tab", { name: /History/ })).toBeNull();
+      expect(screen.queryByRole("tab", { name: /Activity/ })).toBeNull();
     });
 
     it("asks for no print history on that user's behalf", async () => {
@@ -985,8 +1036,8 @@ describe("ModelDetail", () => {
         },
       });
       await openEdit(user);
-      await user.clear(screen.getByRole("textbox", { name: "Name (required)" }));
-      await user.type(screen.getByRole("textbox", { name: "Name (required)" }), "My draft");
+      await user.clear(screen.getByRole("textbox", { name: "Name" }));
+      await user.type(screen.getByRole("textbox", { name: "Name" }), "My draft");
 
       await user.click(screen.getByRole("button", { name: "Save changes" }));
 
@@ -995,7 +1046,7 @@ describe("ModelDetail", () => {
           "This item changed elsewhere. Your draft has been kept. Review the latest version before saving again.",
         ),
       ).toBeVisible();
-      expect(screen.getByRole("textbox", { name: "Name (required)" })).toHaveValue("My draft");
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("My draft");
       expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
       await user.click(screen.getByRole("button", { name: "Review latest version" }));
       expect(await screen.findByRole("dialog", { name: "Latest saved version" })).toHaveTextContent(
@@ -1019,8 +1070,8 @@ describe("ModelDetail", () => {
         },
       });
       await openEdit(user);
-      await user.clear(screen.getByRole("textbox", { name: "Name (required)" }));
-      await user.type(screen.getByRole("textbox", { name: "Name (required)" }), "My draft");
+      await user.clear(screen.getByRole("textbox", { name: "Name" }));
+      await user.type(screen.getByRole("textbox", { name: "Name" }), "My draft");
       await user.click(screen.getByRole("button", { name: "Save changes" }));
       await user.click(await screen.findByRole("button", { name: "Review latest version" }));
       await screen.findByRole("dialog", { name: "Latest saved version" });
@@ -1060,7 +1111,7 @@ describe("ModelDetail", () => {
 
       await user.click(screen.getByRole("button", { name: "Use latest version" }));
 
-      expect(screen.getByRole("textbox", { name: "Name (required)" })).toHaveValue("Other editor");
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Other editor");
       expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
       expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
     });
@@ -1080,7 +1131,7 @@ describe("ModelDetail", () => {
 
       await user.click(screen.getByRole("button", { name: "Keep my draft" }));
 
-      expect(screen.getByRole("textbox", { name: "Name (required)" })).toHaveValue("Benchy");
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Benchy");
       expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
     });
 
@@ -1104,7 +1155,7 @@ describe("ModelDetail", () => {
           screen.queryByRole("dialog", { name: "Latest saved version" }),
         ).not.toBeInTheDocument(),
       );
-      expect(screen.getByRole("textbox", { name: "Name (required)" })).toHaveValue("Benchy");
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Benchy");
       expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
       expect(app.requestsWithMethod("PATCH")).toHaveLength(2);
     });
@@ -1128,7 +1179,7 @@ describe("ModelDetail", () => {
       expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
     });
 
-    it("offers direct tag editing in the header", async () => {
+    it("offers direct tag editing in the overview", async () => {
       renderDetail();
 
       expect(await screen.findByRole("button", { name: "Add tags to Benchy" })).toBeVisible();
@@ -1138,7 +1189,7 @@ describe("ModelDetail", () => {
       renderDetail();
 
       await screen.findByText("Benchy");
-      expect(screen.getByRole("tab", { name: /Print settings/ })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: /^Print/ })).toBeInTheDocument();
     });
 
     it("keeps a view-only user out of destructive actions", async () => {
@@ -1153,11 +1204,9 @@ describe("ModelDetail", () => {
       // does not retype.
       const user = userEvent.setup();
       renderDetail();
-      await openActions(user);
+      await openEdit(user);
 
-      await user.click(screen.getByRole("menuitem", { name: /Edit details/ }));
-
-      expect(screen.getByRole("textbox", { name: "Name (required)" })).toHaveValue("Benchy");
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Benchy");
     });
 
     it("saves the name the user typed", async () => {
@@ -1166,7 +1215,7 @@ describe("ModelDetail", () => {
         routes: { "PATCH /api/v1/models/1": json(aModel({ name: "Benchy v2", edit_version: 2 })) },
       });
       await openEdit(user);
-      const name = screen.getByRole("textbox", { name: "Name (required)" });
+      const name = screen.getByRole("textbox", { name: "Name" });
       await user.clear(name);
       await user.type(name, "Benchy v2");
 
@@ -1184,12 +1233,9 @@ describe("ModelDetail", () => {
       const { requestsWithMethod } = renderDetail();
       await openEdit(user);
 
-      await user.clear(screen.getByRole("textbox", { name: "Name (required)" }));
+      await user.clear(screen.getByRole("textbox", { name: "Name" }));
 
-      expect(screen.getByRole("textbox", { name: "Name (required)" })).toHaveAttribute(
-        "aria-invalid",
-        "true",
-      );
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveAttribute("aria-invalid", "true");
       expect(screen.getByText("Model name is required.")).toBeVisible();
       expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
       expect(requestsWithMethod("PATCH")).toHaveLength(0);
@@ -1203,7 +1249,7 @@ describe("ModelDetail", () => {
         routes: { "PATCH /api/v1/models/1": json(aModel({ name: "Benchy v2", edit_version: 2 })) },
       });
       await openEdit(user);
-      const name = screen.getByRole("textbox", { name: "Name (required)" });
+      const name = screen.getByRole("textbox", { name: "Name" });
       await user.clear(name);
       await user.type(name, "Benchy v2");
 
@@ -1269,7 +1315,7 @@ describe("ModelDetail", () => {
           ),
         ).toBeVisible();
         expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-        expect(screen.getByRole("textbox", { name: "Name (required)" })).toHaveValue("Benchy");
+        expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Benchy");
         expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
       },
     );
@@ -1291,7 +1337,7 @@ describe("ModelDetail", () => {
       );
 
       expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-      expect(screen.getByRole("textbox", { name: "Name (required)" })).toHaveValue("Benchy");
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Benchy");
       expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
     });
 
@@ -1304,8 +1350,8 @@ describe("ModelDetail", () => {
         },
       });
       await openEdit(user);
-      await user.clear(screen.getByRole("textbox", { name: "Name (required)" }));
-      await user.type(screen.getByRole("textbox", { name: "Name (required)" }), "Saved draft");
+      await user.clear(screen.getByRole("textbox", { name: "Name" }));
+      await user.type(screen.getByRole("textbox", { name: "Name" }), "Saved draft");
       await user.click(screen.getByRole("button", { name: "Save changes" }));
       await user.click(await screen.findByRole("button", { name: "Review latest version" }));
       await screen.findByRole("dialog", { name: "Latest saved version" });
@@ -1318,7 +1364,7 @@ describe("ModelDetail", () => {
         edit_epoch: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         edit_version: 7,
       });
-      expect(screen.getByRole("textbox", { name: "Name (required)" })).toHaveValue("Saved draft");
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Saved draft");
     });
 
     it("clears a source URL the user emptied", async () => {
@@ -1385,7 +1431,7 @@ describe("ModelDetail", () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderDetail();
       await openEdit(user);
-      const name = screen.getByRole("textbox", { name: "Name (required)" });
+      const name = screen.getByRole("textbox", { name: "Name" });
       await user.clear(name);
       await user.type(name, "Something else");
 
@@ -1404,7 +1450,7 @@ describe("ModelDetail", () => {
 
       await user.click(screen.getByRole("button", { name: "Save changes" }));
 
-      expect(await screen.findByRole("textbox", { name: "Name (required)" })).toBeInTheDocument();
+      expect(await screen.findByRole("textbox", { name: "Name" })).toBeInTheDocument();
     });
   });
 
@@ -1507,8 +1553,7 @@ describe("ModelDetail", () => {
       const user = userEvent.setup();
       renderDetail();
       await openActions(user);
-
-      await user.click(screen.getByRole("menuitem", { name: /Share/ }));
+      await user.click(await screen.findByRole("menuitem", { name: "Share" }));
 
       expect(await screen.findByRole("dialog")).toBeInTheDocument();
     });
@@ -1516,11 +1561,10 @@ describe("ModelDetail", () => {
     it("offers no sharing to a view-only user", async () => {
       // A share link hands the model to anybody holding it, which is more than
       // the viewer's own grant.
-      const user = userEvent.setup();
       renderDetail({ model: aModel({ effective_role: "view" }), auth: memberSession() });
-      await openActions(user);
 
-      expect(screen.getByRole("menuitem", { name: /Share/ })).toBeDisabled();
+      await openActions(userEvent.setup());
+      expect(await screen.findByRole("menuitem", { name: "Share" })).toBeDisabled();
     });
   });
   describe("resizing the details panel", () => {
@@ -1634,14 +1678,14 @@ describe("ModelDetail", () => {
       const user = userEvent.setup();
       renderDetail();
       await openEdit(user);
-      fireEvent.keyDown(screen.getByRole("textbox", { name: "Name (required)" }), {
+      fireEvent.keyDown(screen.getByRole("textbox", { name: "Name" }), {
         key: "b",
         code: "KeyB",
         ctrlKey: true,
         altKey: true,
       });
       expect(screen.getByTestId("model-detail-sidebar")).toBeVisible();
-      expect(screen.getByRole("textbox", { name: "Name (required)" })).toBeVisible();
+      expect(screen.getByRole("textbox", { name: "Name" })).toBeVisible();
     });
   });
 
@@ -1654,7 +1698,7 @@ describe("ModelDetail", () => {
         }),
       });
       await screen.findByText("Benchy");
-      await user.click(screen.getByRole("tab", { name: /Revisions/ }));
+      await user.click(screen.getByRole("tab", { name: /Print/ }));
 
       await user.click(await screen.findByRole("button", { name: "Add revision" }));
 
@@ -1673,7 +1717,7 @@ describe("ModelDetail", () => {
         auth: memberSession(),
       });
       await screen.findByText("Benchy");
-      await user.click(screen.getByRole("tab", { name: /Revisions/ }));
+      await user.click(screen.getByRole("tab", { name: /Print/ }));
 
       await user.click(await screen.findByRole("button", { name: "Add revision" }));
 
@@ -1690,6 +1734,6 @@ describe("ModelDetail file hashes", () => {
     const hashes = await screen.findByRole("article");
     expect(within(hashes).queryByTitle("a".repeat(64), { exact: true })).not.toBeInTheDocument();
     await user.click(within(hashes).getByRole("button", { name: "Actions for cube.stl" }));
-    expect(await screen.findByRole("menuitem", { name: "Copy SHA-256" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Copy SHA-256" })).toBeVisible();
   });
 });

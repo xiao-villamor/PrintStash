@@ -45,6 +45,7 @@ from printstash_core.mesh import rasterizer, render_mesh_thumbnail
 from printstash_core.mesh.preview_profile import (
     RASTERIZER_RECIPE,
     PreviewAppearance,
+    ThumbnailSupersample,
     appearance_scope,
 )
 from printstash_core.mesh.rasterizer import (
@@ -731,6 +732,46 @@ class TestFrontRotationForThinAxis:
         assert (rotation @ np.array([0.0, 0.0, 1.0]))[1] > 0.8
 
 
+class TestFirstTriangleIndices:
+    def test_keeps_first_indices_after_key_collisions(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tri = np.arange(27, dtype=np.float32).reshape(3, 3, 3)[[2, 0, 2, 1, 0, 1, 2]]
+        monkeypatch.setattr(
+            rasterizer,
+            "_triangle_keys",
+            lambda rows: np.zeros(len(rows), dtype=np.uint64),
+        )
+
+        first = rasterizer._first_triangle_indices(tri)
+
+        np.testing.assert_array_equal(first, [0, 1, 3])
+
+    @pytest.mark.parametrize(
+        ("word_dtype", "float_dtype", "nan_bits"),
+        [
+            pytest.param(np.uint32, np.float32, 0x7FC00001, id="float32"),
+            pytest.param(np.uint64, np.float64, 0x7FF8000000000001, id="float64"),
+        ],
+    )
+    def test_deduplicates_nan_rows_by_payload(
+        self, word_dtype: Any, float_dtype: Any, nan_bits: int
+    ) -> None:
+        words = np.zeros((4, 3, 3), dtype=word_dtype)
+        words[:, 0, 2] = [nan_bits, nan_bits + 1, nan_bits, nan_bits + 1]
+
+        first = rasterizer._first_triangle_indices(words.view(float_dtype))
+
+        np.testing.assert_array_equal(first, [0, 1])
+
+    def test_keeps_first_indices_for_other_float_widths(self) -> None:
+        tri = np.arange(18, dtype=np.float16).reshape(2, 3, 3)[[1, 0, 1, 0]]
+
+        first = rasterizer._first_triangle_indices(tri)
+
+        np.testing.assert_array_equal(first, [0, 1])
+
+
 class TestRasteriseTriangles:
     def paint(
         self,
@@ -770,6 +811,16 @@ class TestRasteriseTriangles:
 
         assert actual_work == expected_work
         np.testing.assert_array_equal(actual, expected)
+
+    def test_keeps_triangles_with_different_zero_sign_bits(self) -> None:
+        tri = np.array([[[2.0, 2.0, 0.0], [12.0, 2.0, 0.0], [2.0, 12.0, 0.0]]])
+        single_work, _ = self.paint(tri)
+        signed = tri.copy()
+        signed[0, 0, 2] = -0.0
+
+        actual_work, _ = self.paint(np.concatenate([tri, signed, tri, signed]))
+
+        assert actual_work == single_work * 2
 
     def test_preserves_duplicate_work_under_a_raster_budget(self) -> None:
         tri = np.array([[[2.0, 2.0, 0.0], [12.0, 2.0, 0.0], [2.0, 12.0, 0.0]]])
@@ -1737,3 +1788,78 @@ class TestPostprocessRgba:
         assert (result.width, result.height) == (size, size)
         assert len(result.rgba) == size * size * 4
         assert set(result.rgba[3::4]) == {0}
+
+
+class TestSupersample:
+    """Studio covers honour the chosen supersampling at the same output size."""
+
+    @staticmethod
+    def render(**options: Any) -> bytes:
+        webp = render_mesh_thumbnail(
+            box_mesh(),
+            "box.stl",
+            width=320,
+            height=240,
+            output_format="WEBP",
+            **options,
+        )
+        assert webp is not None
+        return webp
+
+    def test_two_times_matches_the_default_bytes(self) -> None:
+        assert self.render(supersample=ThumbnailSupersample.X2) == self.render()
+
+    @pytest.mark.parametrize(
+        "supersample", [ThumbnailSupersample.X1, ThumbnailSupersample.X1_5]
+    )
+    def test_lower_factors_resample_edges_at_the_same_output_size(
+        self, supersample: ThumbnailSupersample
+    ) -> None:
+        webp = self.render(supersample=supersample)
+
+        with Image.open(io.BytesIO(webp)) as decoded:
+            assert decoded.size == (320, 240)
+            alpha = np.asarray(decoded.convert("RGBA"))[..., 3]
+        assert alpha.max() == 255 and alpha.min() == 0
+        assert webp != self.render()
+
+    def test_rasterises_at_the_chosen_size(self) -> None:
+        sizes: list[tuple[int, int]] = []
+
+        def recording(img, zbuf, tri, normals, shade, base_color, width, height):
+            sizes.append((width, height))
+            return rasterizer._rasterise_triangles(
+                img, zbuf, tri, normals, shade, base_color, width, height
+            )
+
+        self.render(
+            supersample=ThumbnailSupersample.X1_5, rasterise_triangles=recording
+        )
+
+        assert sizes and set(sizes) == {(480, 360)}
+
+    def test_refuses_a_factor_for_matte_renders(self) -> None:
+        logger = RecordingLogger()
+
+        assert (
+            render_mesh_thumbnail(
+                box_mesh(),
+                "box.stl",
+                width=320,
+                height=240,
+                matte=True,
+                logger=logger,
+                supersample=ThumbnailSupersample.X1_5,
+            )
+            is None
+        )
+        assert any("render_thumbnail failed" in warning for warning in logger.warnings)
+
+    def test_postprocess_downsamples_a_fractional_factor(self) -> None:
+        from printstash_core.mesh.rasterizer import postprocess_rgba
+
+        rgba = bytes([100, 150, 200, 255]) * (480 * 360)
+        result = postprocess_rgba(rgba, 320, 240, supersample=ThumbnailSupersample.X1_5)
+
+        assert (result.width, result.height) == (320, 240)
+        assert len(result.rgba) == 320 * 240 * 4

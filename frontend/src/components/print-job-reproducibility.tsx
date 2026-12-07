@@ -4,7 +4,7 @@ import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { lazy, Suspense, useState, type ComponentType } from "react";
-import { Download, Eye, ExternalLink, FileWarning, Loader2 } from "lucide-react";
+import { ExternalLink, FileWarning, Loader2 } from "lucide-react";
 
 import { downloadAuthenticatedFile } from "@/lib/api/request";
 import { useOptionalI18n } from "@/lib/i18n";
@@ -146,12 +146,14 @@ export function PrintJobReproducibility({
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
-          <p className="font-mono text-2xs font-semibold text-foreground">{artifactName}</p>
-          <p className="font-mono text-3xs text-muted-foreground">{copy.description}</p>
+          <p className="wrap-anywhere font-mono text-xs font-medium text-foreground">
+            {artifactName}
+          </p>
+          <p className="text-xs text-muted-foreground">{copy.description}</p>
         </div>
         <span
           className={cn(
-            "shrink-0 rounded border px-1.5 py-0.5 font-mono text-3xs uppercase tracking-wider",
+            "shrink-0 rounded border px-1.5 py-0.5 text-xs font-medium",
             copy.className,
           )}
           data-testid="reproducibility-level"
@@ -223,7 +225,6 @@ export function PrintJobReproducibility({
               onClick={() => void downloadArtifact()}
               aria-label={uiText("Download archived artifact")}
             >
-              <Download className="h-3.5 w-3.5" aria-hidden />
               {uiText("Download archived artifact")}
             </Button>
           )}
@@ -245,7 +246,6 @@ export function PrintJobReproducibility({
               onClick={() => setToolpathPreviewOpen(true)}
               aria-label={previewToolpathLabel}
             >
-              <Eye className="h-3.5 w-3.5" aria-hidden />
               {previewToolpathLabel}
             </Button>
           )}

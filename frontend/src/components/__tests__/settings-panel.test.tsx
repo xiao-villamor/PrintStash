@@ -119,6 +119,7 @@ function renderSettings(options: RenderAppOptions = {}) {
       }),
       "GET /api/v1/config": json(VAULT_CONFIG),
       "GET /api/v1/auth/api-keys": json([]),
+      "GET /api/v1/config/mcp": json({ url: null }),
       "GET /api/v1/admin/users": json([]),
       ...collectionTreeRoutes([aCollection({ id: 5, name: "Parts" })]),
       "GET /api/v1/printers": json([]),
@@ -157,6 +158,21 @@ async function openPasswordReset() {
 }
 
 beforeEach(() => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      readonly root = null;
+      readonly rootMargin = "0px";
+      readonly scrollMargin = "0px";
+      readonly thresholds = [0];
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    },
+  );
   window.localStorage.clear();
 });
 
@@ -193,6 +209,7 @@ describe("SettingsPanel", () => {
       "spoolman",
       "design",
       "previews",
+      "pricing",
       "gpu",
       "about",
     ])("opens the %s section from the URL", async (section) => {
@@ -215,9 +232,9 @@ describe("SettingsPanel", () => {
       renderSettings();
       const nav = await screen.findByRole("navigation", { name: "Settings sections" });
 
-      await user.click(within(nav).getByRole("button", { name: /Trash/ }));
+      await user.click(within(nav).getByRole("button", { name: "Appearance" }));
 
-      expect(await screen.findByText("Deleted models and multipart sets")).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: "Appearance" })).toBeVisible();
     });
   });
 
@@ -407,6 +424,7 @@ describe("SettingsPanel", () => {
       await user.paste("maker");
       await user.click(screen.getByLabelText("Initial password"));
       await user.paste("Password123");
+      await user.type(screen.getByLabelText("Confirm password"), "Password123");
 
       await user.click(screen.getByRole("button", { name: "Create" }));
 
@@ -427,10 +445,11 @@ describe("SettingsPanel", () => {
       await openCreateUser();
       await user.click(screen.getByLabelText("Username"));
       await user.paste("maker");
-      await user.click(screen.getByLabelText("Email"));
+      await user.click(screen.getByLabelText(/^Email\s*\(optional\)/));
       await user.paste("maker@example.test");
       await user.click(screen.getByLabelText("Initial password"));
       await user.paste("Password123");
+      await user.type(screen.getByLabelText("Confirm password"), "Password123");
 
       await user.click(screen.getByRole("button", { name: "Create" }));
 
@@ -453,8 +472,40 @@ describe("SettingsPanel", () => {
 
       await user.click(screen.getByLabelText("Initial password"));
       await user.paste("short");
+      await user.type(screen.getByLabelText("Confirm password"), "short");
+      await user.click(screen.getByRole("button", { name: "Create" }));
 
-      expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+      expect(screen.getByRole("dialog", { name: "Create user" })).toBeVisible();
+      expect(screen.queryByText("Passwords do not match.")).toBeNull();
+    });
+
+    it("blocks a password confirmation that does not match", async () => {
+      renderSettings({ at: "/settings?section=access" });
+      await openCreateUser();
+      await userEvent.type(screen.getByLabelText("Username"), "maker");
+      await userEvent.type(screen.getByLabelText("Initial password"), "Password123");
+      await userEvent.type(screen.getByLabelText("Confirm password"), "Password124");
+
+      expect(screen.getByText("Passwords do not match.")).toBeVisible();
+      expect(screen.getByLabelText("Confirm password")).toBeInvalid();
+    });
+
+    it("keeps the account when deletion fails", async () => {
+      const user = userEvent.setup();
+      renderSettings({
+        at: "/settings?section=access",
+        routes: {
+          "GET /api/v1/admin/users": json([aUser()]),
+          "DELETE /api/v1/admin/users/2?remove=true": json({ detail: "unavailable" }, 503),
+        },
+      });
+      await user.click(await screen.findByRole("button", { name: "More actions for maker" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Delete user…" }));
+      const dialog = screen.getByRole("dialog", { name: "Delete user" });
+      await user.click(within(dialog).getByRole("button", { name: "Delete user" }));
+
+      expect(await within(dialog).findByRole("alert")).toBeVisible();
+      expect(dialog).toBeVisible();
     });
 
     it("lists the users already in the vault", async () => {
@@ -500,7 +551,8 @@ describe("SettingsPanel", () => {
         },
       });
 
-      await user.click(await screen.findByRole("button", { name: "Make admin" }));
+      await user.click(await screen.findByRole("button", { name: "More actions for maker" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Make admin" }));
 
       await waitFor(() =>
         expect(JSON.parse(requestsWithMethod("PATCH").at(-1)?.body ?? "{}")).toMatchObject({
@@ -521,7 +573,8 @@ describe("SettingsPanel", () => {
         },
       });
 
-      await user.click(await screen.findByRole("button", { name: "Disable" }));
+      await user.click(await screen.findByRole("button", { name: "More actions for maker" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Disable" }));
 
       await waitFor(() =>
         expect(
@@ -535,12 +588,13 @@ describe("SettingsPanel", () => {
       const { requestsWithMethod } = renderSettings({
         at: "/settings?section=access",
         routes: {
-          "GET /api/v1/admin/users": json([aUser({ id: 2, is_active: false })]),
+          "GET /api/v1/admin/users": json([aUser({ id: 2, username: "maker", is_active: false })]),
           "PATCH /api/v1/admin/users/2": json(aUser({ id: 2 })),
         },
       });
 
-      await user.click(await screen.findByRole("button", { name: "Enable" }));
+      await user.click(await screen.findByRole("button", { name: "More actions for maker" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Enable" }));
 
       await waitFor(() =>
         expect(JSON.parse(requestsWithMethod("PATCH").at(-1)?.body ?? "{}")).toMatchObject({
@@ -559,7 +613,7 @@ describe("SettingsPanel", () => {
         },
       });
       await openPasswordReset();
-      await user.type(await screen.findByPlaceholderText("New password"), "Password123");
+      await user.type(await screen.findByLabelText("New password"), "Password123");
 
       await user.click(
         within(screen.getByRole("dialog", { name: "Reset password" })).getByRole("button", {
@@ -582,7 +636,7 @@ describe("SettingsPanel", () => {
       });
 
       await openPasswordReset();
-      await user.type(await screen.findByPlaceholderText("New password"), "short");
+      await user.type(await screen.findByLabelText("New password"), "short");
 
       expect(
         within(screen.getByRole("dialog", { name: "Reset password" })).getByRole("button", {
@@ -926,6 +980,9 @@ describe("SettingsPanel", () => {
       });
 
       await user.click(await screen.findByRole("button", { name: "Revoke API key" }));
+      expect(requestsWithMethod("DELETE")).toEqual([]);
+      const dialog = await screen.findByRole("dialog", { name: "Revoke this API key?" });
+      await user.click(within(dialog).getByRole("button", { name: "Revoke API key" }));
 
       await waitFor(() =>
         expect(
@@ -2278,12 +2335,11 @@ describe("SettingsPanel", () => {
   });
 
   describe("retention configuration editing", () => {
-    it("returns from the Trash workspace to Settings", async () => {
-      const user = userEvent.setup();
-      renderSettings({ at: "/settings?section=trash" });
+    it("opens the standalone workspace from the legacy Trash settings link", async () => {
+      renderSettings({ at: "/settings?section=trash&view=settings" });
       expect(await screen.findByRole("heading", { name: "Trash" })).toBeVisible();
-      await user.click(screen.getByRole("button", { name: "Settings" }));
-      expect(await screen.findByRole("navigation", { name: "Settings sections" })).toBeVisible();
+      expect(screen.getByRole("form", { name: "Trash retention" })).toBeVisible();
+      expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
     });
     it("keeps retention editing unavailable to members", async () => {
       const app = renderSettings({ at: "/settings?section=trash", auth: memberSession() });
@@ -2299,6 +2355,15 @@ describe("SettingsPanel", () => {
       ).toHaveLength(0);
       expect(screen.getByRole("button", { name: "Save retention" })).toBeDisabled();
       expect(app.requestsWithMethod("PUT")).toHaveLength(0);
+    });
+    it("explains a negative retention below the field", async () => {
+      renderSettings({ at: "/settings?section=trash" });
+      const input = await screen.findByLabelText("Keep deleted items for");
+      await waitFor(() => expect(input).toBeEnabled());
+      await userEvent.clear(input);
+      await userEvent.type(input, "-5");
+      expect(await screen.findByRole("alert")).toHaveTextContent("Enter a whole number of days");
+      expect(input).toBeInvalid();
     });
     it("retries a failed trash configuration read", async () => {
       let reads = 0;
@@ -2467,7 +2532,7 @@ describe("SettingsPanel", () => {
         ),
       );
       expect(requestsWithMethod("DELETE")).toHaveLength(0);
-      expect(await screen.findByText("GC plan #12 · preview")).toBeVisible();
+      expect(await screen.findByText("Preview ready")).toBeVisible();
     });
 
     it("recovers a preview claimed after the trash section loaded", async () => {
@@ -2487,7 +2552,7 @@ describe("SettingsPanel", () => {
       await user.click(await screen.findByRole("button", { name: /Review expired/ }));
       await user.click(screen.getByRole("button", { name: "Create preview" }));
 
-      expect(await screen.findByText("GC plan #12 · preview")).toBeVisible();
+      expect(await screen.findByText("Preview ready")).toBeVisible();
       expect(screen.getByRole("button", { name: /Review expired/ })).toBeDisabled();
       expect(requestsWithMethod("DELETE")).toHaveLength(0);
     });
@@ -2505,7 +2570,7 @@ describe("SettingsPanel", () => {
       expect(
         await screen.findByText("This request could not be completed. Try again."),
       ).toBeVisible();
-      expect(screen.queryByText("GC plan #12 · preview")).not.toBeInTheDocument();
+      expect(screen.queryByText("Preview ready")).not.toBeInTheDocument();
     });
 
     it("aborts an active preview without issuing a destructive transition", async () => {
@@ -2526,7 +2591,7 @@ describe("SettingsPanel", () => {
         ),
       );
       expect(requestsWithMethod("DELETE")).toHaveLength(0);
-      expect(await screen.findByText("GC plan #12 · aborted")).toBeVisible();
+      expect(await screen.findByText("Review dismissed")).toBeVisible();
     });
 
     it("restores a model out of the trash", async () => {
@@ -2653,6 +2718,44 @@ describe("SettingsPanel", () => {
       expect(await screen.findByText("Trash is empty.")).toBeVisible();
     });
 
+    it("omits live thumbnails from trashed Model rows", async () => {
+      const thumbnail = "/api/v1/files/8/thumbnail";
+      const app = renderSettings({
+        at: "/settings?section=trash",
+        routes: {
+          "GET /api/v1/models/trash": json([{ ...TRASHED_MODEL, thumbnail_url: thumbnail }]),
+        },
+      });
+
+      expect(await screen.findByText(TRASHED_MODEL.name)).toBeVisible();
+
+      expect(app.requestsWithMethod("GET").map((request) => request.url)).not.toContain(thumbnail);
+      expect(
+        screen
+          .getByRole("region", { name: "Deleted models and multipart sets" })
+          .querySelector("img"),
+      ).toBeNull();
+    });
+
+    it("shows how long each trashed item has left", async () => {
+      const day = 86_400_000;
+      const inDays = (days: number) => new Date(Date.now() + days * day).toISOString();
+      renderSettings({
+        at: "/settings?section=trash",
+        routes: {
+          "GET /api/v1/models/trash": json([
+            { ...TRASHED_MODEL, id: 7, name: "Soon gone", expires_at: inDays(1.5) },
+            { ...TRASHED_MODEL, id: 8, name: "Later gone", expires_at: inDays(20.5) },
+            { ...TRASHED_MODEL, id: 9, name: "Overdue", expires_at: inDays(-2) },
+          ]),
+        },
+      });
+
+      expect(await screen.findByText("2 days left")).toBeVisible();
+      expect(screen.getByText("21 days left")).toBeVisible();
+      expect(screen.getByText("Expired")).toBeVisible();
+    });
+
     it("offers no bulk action until a model is ticked", async () => {
       renderSettings({
         at: "/settings?section=trash",
@@ -2710,7 +2813,7 @@ describe("SettingsPanel", () => {
         name: "Verify backup and quarantine",
       });
       expect(approve).toBeDisabled();
-      await user.click(screen.getByLabelText("Confirm GC plan digest"));
+      await user.click(screen.getByLabelText("Cleanup approval code"));
       await user.paste(GC_PLAN.digest);
       expect(approve).toBeEnabled();
       await user.click(approve);
@@ -2855,6 +2958,46 @@ describe("SettingsPanel", () => {
     });
   });
 
+  describe("default pricing", () => {
+    it("saves the entered rates as vault defaults", async () => {
+      const user = userEvent.setup();
+      const rates = { margin_percent: 18.5, tax_percent: 7.25 };
+      const app = renderSettings({
+        at: "/settings?section=pricing",
+        routes: {
+          "PUT /api/v1/config": json({ ...VAULT_CONFIG, edit_version: 2, pricing_defaults: rates }),
+          "GET /api/v1/pricing-templates": json([]),
+        },
+      });
+      const form = within(await screen.findByRole("form", { name: "Default pricing" }));
+      const margin = form.getByLabelText("Default profit margin (%)");
+      const tax = form.getByLabelText("Default sales tax (%)");
+      await waitFor(() => expect(margin).toBeEnabled());
+      await user.clear(margin);
+      await user.type(margin, "18.5");
+      await user.clear(tax);
+      await user.type(tax, "7.25");
+      await user.click(form.getByRole("button", { name: "Save default pricing" }));
+
+      await waitFor(() => {
+        const [write] = app.requestsWithMethod("PUT");
+        expect(JSON.parse(write.body ?? "{}")).toEqual({ pricing_defaults: rates });
+      });
+      await waitFor(() =>
+        expect(form.getByRole("button", { name: "Save default pricing" })).toBeDisabled(),
+      );
+      expect(margin).toHaveValue(18.5);
+      expect(tax).toHaveValue(7.25);
+    });
+
+    it("hides vault pricing settings from members", async () => {
+      renderSettings({ at: "/settings?section=pricing", auth: memberSession() });
+      const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+      expect(within(nav).queryByRole("button", { name: "Pricing" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("form", { name: "Default pricing" })).not.toBeInTheDocument();
+    });
+  });
+
   describe("GPU settings", () => {
     it("opens GPU settings from section navigation", async () => {
       const user = userEvent.setup();
@@ -2863,15 +3006,15 @@ describe("SettingsPanel", () => {
 
       await user.click(within(nav).getByRole("button", { name: "GPU & rendering" }));
 
-      expect(await screen.findByRole("combobox", { name: "Mesh renderer" })).toHaveValue("webgl");
+      expect(await screen.findByRole("radio", { name: /WebGL compatibility/ })).toBeChecked();
     });
 
     it("saves the renderer choice from the GPU section", async () => {
       const user = userEvent.setup();
       renderSettings({ at: "/settings?section=gpu" });
-      const choice = await screen.findByRole("combobox", { name: "Mesh renderer" });
+      const choice = await screen.findByRole("radio", { name: /WebGPU · experimental/ });
 
-      await user.selectOptions(choice, "webgpu");
+      await user.click(choice);
 
       expect(readPreviewPreferences().meshRenderer).toBe("webgpu");
     });
@@ -2884,10 +3027,11 @@ describe("SettingsPanel", () => {
       expect(await screen.findByLabelText("Preview quality")).toBeInTheDocument();
     });
 
-    it("offers the screenshot resolution choices", async () => {
+    it("keeps capture resolution out of interactive preview preferences", async () => {
       renderSettings({ at: "/settings?section=previews" });
 
-      expect(await screen.findByLabelText("Screenshot resolution")).toBeInTheDocument();
+      await screen.findByLabelText("Preview quality");
+      expect(screen.queryByLabelText("Screenshot resolution")).not.toBeInTheDocument();
     });
 
     it("offers the model image quality choices", async () => {
@@ -3214,42 +3358,43 @@ describe("SettingsPanel", () => {
       expect(toggle).not.toBeChecked();
     });
 
-    it.each(["single", "oblique", "oblique-poles"] as const)(
-      "saves preview mode %s",
-      async (mode) => {
-        const enabled = mode !== "single";
-        const poles = mode === "oblique-poles";
-        const user = userEvent.setup();
-        const app = renderSettings({
-          at: "/settings?section=previews",
-          routes: {
-            "GET /api/v1/config": json({ ...VAULT_CONFIG, derivatives_previews_enabled: !enabled }),
-            "PUT /api/v1/config": json({
-              ...VAULT_CONFIG,
-              edit_version: 2,
-              derivatives_previews_enabled: enabled,
-              derivatives_previews_include_poles: poles,
-            }),
-          },
-        });
-        const toggle = await screen.findByRole("combobox", { name: "Multi-angle previews" });
-        await waitFor(() => expect(toggle).toBeEnabled());
-
-        await user.selectOptions(toggle, mode);
-
-        await waitFor(() =>
-          expect(app.client.getQueryData(queryKeys.vaultConfig)).toMatchObject({
+    it.each([
+      { mode: "single", label: "One thumbnail" },
+      { mode: "oblique", label: "Angle views" },
+      { mode: "oblique-poles", label: "Angle views + top and bottom" },
+    ])("saves preview mode $mode", async ({ mode, label }) => {
+      const enabled = mode !== "single";
+      const poles = mode === "oblique-poles";
+      const user = userEvent.setup();
+      const app = renderSettings({
+        at: "/settings?section=previews",
+        routes: {
+          "GET /api/v1/config": json({ ...VAULT_CONFIG, derivatives_previews_enabled: !enabled }),
+          "PUT /api/v1/config": json({
+            ...VAULT_CONFIG,
+            edit_version: 2,
             derivatives_previews_enabled: enabled,
             derivatives_previews_include_poles: poles,
           }),
-        );
-        expect(JSON.parse(app.requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toEqual({
+        },
+      });
+      const toggle = await screen.findByRole("radio", { name: label });
+      await waitFor(() => expect(toggle).toBeEnabled());
+
+      await user.click(toggle);
+
+      await waitFor(() =>
+        expect(app.client.getQueryData(queryKeys.vaultConfig)).toMatchObject({
           derivatives_previews_enabled: enabled,
           derivatives_previews_include_poles: poles,
-        });
-        expect(toggle).toHaveValue(mode);
-      },
-    );
+        }),
+      );
+      expect(JSON.parse(app.requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toEqual({
+        derivatives_previews_enabled: enabled,
+        derivatives_previews_include_poles: poles,
+      });
+      expect(toggle).toBeChecked();
+    });
 
     it("restores the saved generation setting after a refused write", async () => {
       renderSettings({
@@ -3259,12 +3404,12 @@ describe("SettingsPanel", () => {
           "PUT /api/v1/config": json({ detail: "forbidden" }, 403),
         },
       });
-      const toggle = await screen.findByRole("combobox", { name: "Multi-angle previews" });
+      const toggle = await screen.findByRole("radio", { name: "One thumbnail" });
       await waitFor(() => expect(toggle).toBeEnabled());
 
-      await userEvent.selectOptions(toggle, "single");
+      await userEvent.click(toggle);
 
-      await waitFor(() => expect(toggle).toHaveValue("oblique"));
+      await waitFor(() => expect(screen.getByRole("radio", { name: "Angle views" })).toBeChecked());
     });
 
     it("requires review when the generation setting changed elsewhere", async () => {
@@ -3275,16 +3420,16 @@ describe("SettingsPanel", () => {
           "PUT /api/v1/config": json({ detail: "edit_conflict" }, 412),
         },
       });
-      const toggle = await screen.findByRole("combobox", { name: "Multi-angle previews" });
+      const toggle = await screen.findByRole("radio", { name: "One thumbnail" });
       await waitFor(() => expect(toggle).toBeEnabled());
 
-      await userEvent.selectOptions(toggle, "single");
+      await userEvent.click(toggle);
       await userEvent.click(await screen.findByRole("button", { name: "Review latest version" }));
 
       const latest = await screen.findByRole("region", { name: "Latest saved version" });
       expect(within(latest).getByText("Angle views")).toBeVisible();
       expect(toggle).toBeDisabled();
-      expect(toggle).toHaveValue("single");
+      expect(toggle).toBeChecked();
       expect(app.requestsWithMethod("PUT")).toHaveLength(1);
     });
 
@@ -3294,7 +3439,7 @@ describe("SettingsPanel", () => {
         routes: { "GET /api/v1/config": json({ detail: "forbidden" }, 403) },
       });
 
-      expect(await screen.findByRole("combobox", { name: "Multi-angle previews" })).toBeDisabled();
+      expect(await screen.findByRole("radio", { name: "One thumbnail" })).toBeDisabled();
     });
 
     it("saves the model image width", async () => {
@@ -3310,9 +3455,9 @@ describe("SettingsPanel", () => {
         },
       });
 
-      const choice = await screen.findByLabelText("Model image quality");
+      const choice = await screen.findByRole("radio", { name: /High · 1280/ });
       await waitFor(() => expect(choice).toBeEnabled());
-      await user.selectOptions(choice, "1280");
+      await user.click(choice);
 
       await waitFor(() =>
         expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toMatchObject({
@@ -3327,11 +3472,74 @@ describe("SettingsPanel", () => {
         at: "/settings?section=previews",
         routes: { "PUT /api/v1/config": json({ detail: "forbidden" }, 403) },
       });
-      const select = await screen.findByLabelText("Model image quality");
+      const high = await screen.findByRole("radio", { name: /High · 1280/ });
+      await waitFor(() => expect(high).toBeEnabled());
 
-      await user.selectOptions(select, "1280");
+      await user.click(high);
 
-      await waitFor(() => expect(select).toHaveValue("640"));
+      await waitFor(() =>
+        expect(screen.getByRole("radio", { name: /Standard · 640/ })).toBeChecked(),
+      );
+    });
+
+    it("shows the saved supersampling", async () => {
+      renderSettings({ at: "/settings?section=previews" });
+
+      const group = await screen.findByRole("radiogroup", { name: "Supersampling" });
+      await waitFor(() => expect(within(group).getByRole("radio", { name: "2×" })).toBeChecked());
+      expect(within(group).getByRole("radio", { name: "1.5×" })).not.toBeChecked();
+    });
+
+    it("saves the supersampling for new images", async () => {
+      const user = userEvent.setup();
+      const { requestsWithMethod } = renderSettings({
+        at: "/settings?section=previews",
+        routes: {
+          "PUT /api/v1/config": json({
+            ...VAULT_CONFIG,
+            edit_version: 2,
+            model_thumbnail_supersample: "1.5x",
+          }),
+        },
+      });
+
+      const choice = await screen.findByRole("radio", { name: "1.5×" });
+      await waitFor(() => expect(choice).toBeEnabled());
+      await user.click(choice);
+
+      await waitFor(() =>
+        expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toEqual(
+          expect.objectContaining({ model_thumbnail_supersample: "1.5x" }),
+        ),
+      );
+      await waitFor(() => expect(screen.getByRole("radio", { name: "1.5×" })).toBeChecked());
+    });
+
+    it("puts the supersampling back when the server refuses", async () => {
+      const user = userEvent.setup();
+      renderSettings({
+        at: "/settings?section=previews",
+        routes: { "PUT /api/v1/config": json({ detail: "forbidden" }, 403) },
+      });
+      const fast = await screen.findByRole("radio", { name: "1×" });
+      await waitFor(() => expect(fast).toBeEnabled());
+
+      await user.click(fast);
+
+      await waitFor(() => expect(screen.getByRole("radio", { name: "2×" })).toBeChecked());
+    });
+
+    it("locks supersampling without a readable configuration", async () => {
+      renderSettings({
+        at: "/settings?section=previews",
+        routes: { "GET /api/v1/config": json({ detail: "forbidden" }, 403) },
+      });
+
+      const group = await screen.findByRole("radiogroup", { name: "Supersampling" });
+      for (const option of within(group).getAllByRole("radio")) {
+        expect(option).toBeDisabled();
+        expect(option).not.toBeChecked();
+      }
     });
 
     it("queues a rebuild of the images already generated", async () => {
@@ -3403,7 +3611,9 @@ describe("SettingsPanel", () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderSettings({ at: "/settings?section=previews" });
 
-      await user.selectOptions(await screen.findByLabelText("Preview quality"), "detail");
+      await user.click(await screen.findByRole("radio", { name: /High detail · 2×/ }));
+
+      expect(readPreviewPreferences().previewQuality).toBe("detail");
 
       expect(requestsWithMethod("PUT")).toHaveLength(0);
     });
@@ -3491,7 +3701,7 @@ describe("SettingsPanel", () => {
       // lives in this browser and shows nowhere else.
       const user = userEvent.setup();
       renderSettings({ at: "/settings?section=design" });
-      await screen.findByText("Model card metrics");
+      await screen.findByRole("heading", { name: "Model card metrics" });
 
       await user.selectOptions(screen.getByRole("combobox", { name: "Metric 1" }), "material");
 
@@ -3504,7 +3714,7 @@ describe("SettingsPanel", () => {
       // metric already in use elsewhere is offered as taken rather than as free.
       renderSettings({ at: "/settings?section=design" });
 
-      await screen.findByText("Model card metrics");
+      await screen.findByRole("heading", { name: "Model card metrics" });
       const second = screen.getByRole("combobox", { name: "Metric 2" });
       const first = screen.getByRole("combobox", { name: "Metric 1" });
       const taken = within(second).getByRole("option", {
@@ -3520,7 +3730,7 @@ describe("SettingsPanel", () => {
       const events: string[] = [];
       window.addEventListener("storage", (event) => events.push(String(event.key)));
       renderSettings({ at: "/settings?section=design" });
-      await screen.findByText("Model card metrics");
+      await screen.findByRole("heading", { name: "Model card metrics" });
 
       await user.selectOptions(screen.getByRole("combobox", { name: "Metric 1" }), "material");
 
@@ -3530,13 +3740,15 @@ describe("SettingsPanel", () => {
     it("puts the metrics back to the defaults", async () => {
       const user = userEvent.setup();
       renderSettings({ at: "/settings?section=design" });
-      await screen.findByText("Model card metrics");
+      await screen.findByRole("heading", { name: "Model card metrics" });
       await user.selectOptions(screen.getByRole("combobox", { name: "Metric 1" }), "material");
 
       await user.click(screen.getByRole("button", { name: "Reset metrics" }));
 
       expect(await screen.findByText("Card metrics reset.")).toBeInTheDocument();
-      expect(screen.getByRole("combobox", { name: "Metric 1" })).not.toHaveValue("material");
+      const first = screen.getByRole("combobox", { name: "Metric 1" });
+      expect(first).toHaveValue("print_time");
+      expect(first).toHaveAccessibleDescription("1h 24m");
     });
   });
 
@@ -3546,7 +3758,7 @@ describe("SettingsPanel", () => {
       // three anybody actually reads.
       const user = userEvent.setup();
       renderSettings({ at: "/settings?section=design" });
-      await screen.findByText("Model metadata");
+      await screen.findByRole("heading", { name: "Model metadata" });
 
       await user.click(screen.getByRole("checkbox", { name: "Infill", checked: true }));
 
@@ -3564,7 +3776,7 @@ describe("SettingsPanel", () => {
     it("turns every field on at once", async () => {
       const user = userEvent.setup();
       renderSettings({ at: "/settings?section=design" });
-      await screen.findByText("Model metadata");
+      await screen.findByRole("heading", { name: "Model metadata" });
 
       await user.click(screen.getByRole("button", { name: "Show all" }));
 
@@ -3574,7 +3786,7 @@ describe("SettingsPanel", () => {
     it("turns every field off at once", async () => {
       const user = userEvent.setup();
       renderSettings({ at: "/settings?section=design" });
-      await screen.findByText("Model metadata");
+      await screen.findByRole("heading", { name: "Model metadata" });
 
       await user.click(screen.getByRole("button", { name: "Hide all" }));
 
@@ -3584,7 +3796,7 @@ describe("SettingsPanel", () => {
     it("puts the fields back to the defaults", async () => {
       const user = userEvent.setup();
       renderSettings({ at: "/settings?section=design" });
-      await screen.findByText("Model metadata");
+      await screen.findByRole("heading", { name: "Model metadata" });
       await user.click(screen.getByRole("button", { name: "Hide all" }));
 
       await user.click(screen.getAllByRole("button", { name: "Reset" }).at(-1)!);
@@ -3621,7 +3833,7 @@ describe("Settings account recovery", () => {
   });
   it("retires an owned extension handoff with its private session", async () => {
     const app = renderSettings({
-      at: "/settings?section=access",
+      at: "/settings?section=imports",
       routes: { "POST /api/v1/auth/api-keys": json(MINTED_KEY) },
     });
     await userEvent.click(await screen.findByRole("button", { name: "Set up extension" }));
@@ -3646,7 +3858,7 @@ describe("Settings account intent", () => {
       return store.call(this, key, value);
     });
     const app = renderSettings({
-      at: "/settings?section=access",
+      at: "/settings?section=imports",
       routes: {
         "POST /api/v1/auth/api-keys": json(MINTED_KEY),
       },
@@ -3670,9 +3882,12 @@ describe("Settings account intent", () => {
     fireEvent.change(screen.getByLabelText("Initial password"), {
       target: { value: "FakePassword123" },
     });
+    fireEvent.change(screen.getByLabelText("Confirm password"), {
+      target: { value: "FakePassword123" },
+    });
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(
-      await screen.findByText("This request could not be completed. Try again."),
+      await screen.findByText("The server had a problem. Try again in a moment."),
     ).toBeVisible();
     expect(username).toHaveValue("retry-maker");
     expect(screen.getByLabelText("Initial password")).toHaveValue("FakePassword123");
@@ -3734,6 +3949,9 @@ describe("Settings account draft lifetime", () => {
     fireEvent.change(screen.getByLabelText("Initial password"), {
       target: { value: "FakePassword123" },
     });
+    fireEvent.change(screen.getByLabelText("Confirm password"), {
+      target: { value: "FakePassword123" },
+    });
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
     fireEvent.change(username, { target: { value: "next-maker" } });
@@ -3759,7 +3977,7 @@ describe("Settings account draft lifetime", () => {
       },
     });
     await openPasswordReset();
-    const field = await screen.findByPlaceholderText("New password");
+    const field = await screen.findByLabelText("New password");
     fireEvent.change(field, { target: { value: "OldFakePassword123" } });
     await userEvent.click(
       within(screen.getByRole("dialog", { name: "Reset password" })).getByRole("button", {
@@ -3775,7 +3993,7 @@ describe("Settings account draft lifetime", () => {
       expect(screen.queryByRole("dialog", { name: "Reset password" })).not.toBeInTheDocument(),
     );
     await openPasswordReset();
-    expect(await screen.findByPlaceholderText("New password")).toHaveValue("NextFakePassword123");
+    expect(await screen.findByLabelText("New password")).toHaveValue("NextFakePassword123");
     expect(JSON.parse(app.requestsWithMethod("POST")[0].body).password).toBe("OldFakePassword123");
   });
   it("dismisses the one-time key receipt without revoking its key", async () => {
@@ -3955,7 +4173,10 @@ describe("Settings resource access recovery", () => {
     expect(within(card).getByLabelText("User")).toHaveValue("3");
     expect(within(card).getByLabelText("Role")).toHaveValue("admin");
     expect(app.requestsWithMethod("PUT")[0].url).toBe("/api/v1/collections/5/permissions/2");
-    expect(JSON.parse(app.requestsWithMethod("PUT")[0].body)).toEqual({ role: "edit" });
+    expect(JSON.parse(app.requestsWithMethod("PUT")[0].body)).toEqual({
+      role: "edit",
+      include_descendants: true,
+    });
     expect(
       app.requestsWithMethod("GET").filter((call) => call.url.endsWith("/permissions")),
     ).toHaveLength(1);
@@ -3980,7 +4201,7 @@ describe("Settings resource access recovery", () => {
     await userEvent.selectOptions(within(card).getByLabelText("Role"), "edit");
     await userEvent.click(within(card).getByRole("button", { name: "Grant" }));
     expect(
-      await screen.findByText("This request could not be completed. Try again."),
+      await screen.findByText("The server had a problem. Try again in a moment."),
     ).toBeVisible();
     expect(within(card).getByLabelText("User")).toHaveValue("2");
     expect(within(card).getByLabelText("Role")).toHaveValue("edit");
@@ -4095,12 +4316,15 @@ describe("Settings remote configuration recovery", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Configuration could not be loaded.",
     );
-    const name = section === "design" ? "Display currency" : "Model image quality";
-    expect(screen.getByLabelText(name)).toBeDisabled();
+    const control =
+      section === "design"
+        ? screen.getByLabelText("Display currency")
+        : screen.getByRole("radio", { name: /High · 1280/ });
+    expect(control).toBeDisabled();
     expect(app.requestsWithMethod("PUT")).toHaveLength(0);
     app.route({ "GET /api/v1/config": json(VAULT_CONFIG) });
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(screen.getByLabelText(name)).toBeEnabled());
+    await waitFor(() => expect(control).toBeEnabled());
   });
   it("shows the acknowledged normalized currency instead of the sent choice", async () => {
     const app = renderSettings({

@@ -19,6 +19,8 @@ function AuthImage({ src, alt }: { src?: string; alt?: string }) {
 
 const components = {
   img: AuthImage,
+  // The page owns the only h1; a "# Title" in the body becomes a section heading.
+  h1: ({ children }: { children?: React.ReactNode }) => <h2>{children}</h2>,
   a: ({ href, children }: { href?: string; children?: React.ReactNode }) => (
     <a href={href} target="_blank" rel="noopener noreferrer nofollow">
       {children}

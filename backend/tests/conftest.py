@@ -56,7 +56,7 @@ from app.db.session import (  # noqa: E402
     override_session_factory,
 )
 from app.modules.printing.printer_hub import PrinterHub  # noqa: E402
-from tests import containers  # noqa: E402
+from tests import _column_lengths, containers  # noqa: E402
 from tests._statements import StatementLog  # noqa: E402
 
 _TIER_MARKERS = {"contract": "contract", "e2e": "e2e"}
@@ -168,6 +168,10 @@ settings._frozen.jwt_secret = "printstash-test-jwt-secret-0123456789abcdef"  # 4
 TEST_DATA_DIR = Path(__file__).parent / "fixtures"
 TEST_DATA_DIR.mkdir(exist_ok=True)
 
+# SQLite ignores VARCHAR lengths and PostgreSQL enforces them (#633). Every
+# SQLite engine in the run refuses a write PostgreSQL would reject.
+_column_lengths.install()
+
 TEST_DB_URL = "sqlite:///:memory:"
 _test_engine = create_engine(
     TEST_DB_URL,
@@ -273,7 +277,10 @@ def _truncate_all(engine: Engine = _test_engine) -> None:
             for name in managed_names(conn):
                 if re.fullmatch(r"(?:vec|code)_gen_[1-9][0-9]*", name):
                     conn.exec_driver_sql(f"DROP TABLE {name}")
-            for table in _all_table_names():
+            # Deleting PrintJobs fires the same capture trigger as a real purge.
+            for table in sorted(
+                _all_table_names(), key=lambda name: name == "analytics_changes"
+            ):
                 conn.exec_driver_sql(f"DELETE FROM {table}")
         finally:
             conn.exec_driver_sql("PRAGMA foreign_keys=ON")

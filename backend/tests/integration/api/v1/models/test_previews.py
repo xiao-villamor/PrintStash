@@ -70,6 +70,7 @@ class TestPreviewReads:
         assert previews["kind"] == "artifact"
         assert previews["published"]["manifest_url"] == root
         assert previews["file_id"] == file.id
+        assert client.get(root, headers=auth_headers).json()["file_id"] == file.id
 
     @pytest.mark.parametrize("suffix", ["", "/orbit-0"])
     def test_denies_unauthenticated_reads(self, client, gallery, suffix):
@@ -149,6 +150,9 @@ class TestPreviewReads:
         detail = client.get(f"/api/v1/share/{created.json()['token']}").json()
         url = detail["previews"]["published"]["views"][0]["url"]
         assert url.startswith(f"/api/v1/share/{created.json()['token']}/previews/")
+        manifest = client.get(detail["previews"]["published"]["manifest_url"])
+        assert manifest.status_code == 200
+        assert manifest.json()["file_id"] == gallery[1].id
         response = client.get(url)
         assert response.status_code == 200
         assert response.content == images[0]

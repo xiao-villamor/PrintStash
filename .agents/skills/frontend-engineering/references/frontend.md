@@ -1,6 +1,7 @@
 # Frontend
 
-Vite + React + TS in `frontend/src/{pages,components,lib,types}`.
+Vite + React + TypeScript. App features live in `frontend/src/features/`,
+routes in `frontend/src/routes/`, and shared packages in `frontend/packages/`.
 **`DESIGN.md` is binding** — read it before adding or restyling anything; this
 file only routes and adds the checklist.
 
@@ -25,7 +26,7 @@ harness and the relevant browser flow before reporting the change complete.
 - [ ] Semantic tokens only: `bg-primary` + `text-primary-foreground` pairs,
       `ring-ring`, named radius/type/z scales. No `[var(--…)]`, no
       `text-white` on primary, no `rounded-[6px]`, no `z-[60]`.
-- [ ] Motion: only `ease-out`/`ease-in-out` + `duration-press|fast|slow`.
+- [ ] Motion: use the named curves in `DESIGN.md` (`ease-out`, `ease-in-out`, `ease-settle`) + `duration-press|fast|slow`.
       The zero-counts are load-bearing: no `transition-all`, no `ease-in`, no
       raw durations/cubic-beziers, nothing over 300ms, route navigation never
       animates. `duration-200` is a finding — it's `duration-fast`.
@@ -38,6 +39,27 @@ harness and the relevant browser flow before reporting the change complete.
       features as available.
 
 ## Prototype fidelity
+
+Use the [PrintStash design skill](../../printstash-design/SKILL.md) for design
+work and visual feedback.
+
+For a redesign, write down the operator's next decision before moving controls.
+Use the Mobbin MCP only when the user explicitly asks to use Mobbin for the
+current task. Translate relevant reference patterns into the PrintStash
+components and tokens in `DESIGN.md`.
+
+Use the Impeccable layout and clarify passes when requested, then check the
+render for hierarchy, spacing, keyboard focus, long labels, and read and write
+states. A detector can catch mechanical issues. The actual browser walkthrough
+checks whether a person can finish the task. Use the [UI capture workflow](../../ui-capture/SKILL.md) for the walkthrough.
+
+In catalog and settings flows, place the selected record's name and actions
+together. Keep the value that drives the next decision prominent and put
+infrequent technical detail behind a disclosure. When a selectable record
+lacks setup data, name the missing input alongside the choice and link to the
+place that can resolve it.
+Let a short catalog list end with its last record. Use the inspector's space
+for data that explains the main value or connects the record to its real usage.
 
 When implementing a supplied prototype or correcting a visual mismatch:
 

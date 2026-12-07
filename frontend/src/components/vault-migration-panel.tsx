@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, ArrowRightLeft, RefreshCw } from "lucide-react";
-import { Card } from "@/components/ui/card";
+import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, inputClasses } from "@/components/ui/input";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
@@ -327,22 +326,8 @@ export function VaultMigrationPanel() {
 
   return (
     <Localized>
-      <Card
-        id="vault-migration"
-        role="region"
-        aria-label={t("migration.title")}
-        className="overflow-hidden"
-      >
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b px-4 py-4 sm:px-5">
-          <div className="flex min-w-0 items-start gap-3">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted">
-              <ArrowRightLeft className="h-4 w-4" aria-hidden />
-            </div>
-            <div>
-              <h3 className="text-sm font-semibold">{t("migration.title")}</h3>
-              <p className="mt-1 text-xs text-muted-foreground">{t("migration.description")}</p>
-            </div>
-          </div>
+      <section id="vault-migration" aria-label={t("migration.title")}>
+        <div className="flex justify-end border-b border-border py-2">
           <Button
             variant="ghost"
             size="sm"
@@ -350,12 +335,11 @@ export function VaultMigrationPanel() {
             onClick={() => void refresh()}
             aria-label={t("migration.reload")}
           >
-            <RefreshCw className="h-4 w-4" aria-hidden />
             {t("migration.reload")}
           </Button>
         </div>
         {loading ? (
-          <div role="status" aria-label={t("migration.loading")} className="space-y-4 p-4 sm:p-5">
+          <div role="status" aria-label={t("migration.loading")} className="space-y-4 py-4">
             <Skeleton className="h-5 w-40" />
             <div className="grid gap-2 sm:grid-cols-2">
               {[0, 1, 2, 3].map((item) => (
@@ -403,7 +387,7 @@ export function VaultMigrationPanel() {
               </div>
             )}
             {denied || (history.isError && !history.data) ? null : !run ? (
-              <div className="space-y-5 p-4 sm:p-5">
+              <div className="space-y-5 py-4">
                 <h4 className="text-sm font-semibold">{t("migration.destination")}</h4>
                 <StorageProviderPicker
                   providers={providers}
@@ -418,10 +402,10 @@ export function VaultMigrationPanel() {
                     setValues((current) => ({ ...(current ?? values), [name]: value }))
                   }
                 />
-                <details className="border-t pt-4">
-                  <summary className="cursor-action text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <section className="border-t pt-4">
+                  <h4 className="text-sm font-medium text-foreground">
                     {t("migration.policy")} · {t("similarity.advanced")}
-                  </summary>
+                  </h4>
                   <fieldset className="mt-3 space-y-3">
                     <div className="grid gap-3 sm:grid-cols-3">
                       <label className="space-y-1 text-xs">
@@ -459,7 +443,7 @@ export function VaultMigrationPanel() {
                     </div>
                     <p className="text-xs text-muted-foreground">{t("migration.policyHelp")}</p>
                   </fieldset>
-                </details>
+                </section>
                 {backupPicker}
                 <p className="text-xs text-muted-foreground">{t("migration.preflightHelp")}</p>
                 <Button
@@ -492,7 +476,7 @@ export function VaultMigrationPanel() {
                     </p>
                   </div>
                 </div>
-                <div className="space-y-3 p-4 sm:p-5" aria-live="polite">
+                <div className="space-y-3 py-4" aria-live="polite">
                   <h4 className="text-sm font-semibold">
                     {t(run.recovery_required ? "migration.recovery" : labels[run.state])}
                   </h4>
@@ -601,10 +585,10 @@ export function VaultMigrationPanel() {
                     </p>
                   ))}
                   {run.phase_history.length > 0 && (
-                    <details className="text-xs">
-                      <summary className="cursor-action font-medium">
+                    <section className="text-xs">
+                      <h4 className="text-sm font-medium text-foreground">
                         {t("migration.timeline")}
-                      </summary>
+                      </h4>
                       <ol className="mt-2 space-y-1">
                         {run.phase_history.map((phase, index) => (
                           <li key={`${phase.phase}:${phase.at}:${index}`}>
@@ -615,13 +599,13 @@ export function VaultMigrationPanel() {
                           </li>
                         ))}
                       </ol>
-                    </details>
+                    </section>
                   )}
                   {report?.id === run.id && report.resource_kind_totals.length > 0 && (
-                    <details className="text-xs">
-                      <summary className="cursor-action font-medium">
+                    <section className="text-xs">
+                      <h4 className="text-sm font-medium text-foreground">
                         {t("migration.resourceKinds")}
-                      </summary>
+                      </h4>
                       <ul className="mt-2 space-y-1">
                         {report.resource_kind_totals.map((kind) => (
                           <li key={kind.resource_type}>
@@ -633,7 +617,7 @@ export function VaultMigrationPanel() {
                           </li>
                         ))}
                       </ul>
-                    </details>
+                    </section>
                   )}
                   {report?.id === run.id && report.recent_failures.length > 0 && (
                     <div role="alert" className="text-sm text-destructive">
@@ -737,7 +721,12 @@ export function VaultMigrationPanel() {
                         </p>
                       )}
                       {run.retryable && run.failed_objects > 0 && (
-                        <Button size="sm" disabled={running} onClick={() => void act("retry")}>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={running}
+                          onClick={() => void act("retry")}
+                        >
                           {t("migration.retry")}
                         </Button>
                       )}
@@ -936,6 +925,9 @@ export function VaultMigrationPanel() {
         )}
         <ConfirmModal
           open={confirmation !== null && !denied}
+          variant={
+            confirmation === "source" || confirmation === "discard" ? "destructive" : "default"
+          }
           onClose={() => {
             if (!busy) setConfirmation(null);
           }}
@@ -984,7 +976,7 @@ export function VaultMigrationPanel() {
                     : "migration.discard",
           )}
         />
-      </Card>
+      </section>
     </Localized>
   );
 }

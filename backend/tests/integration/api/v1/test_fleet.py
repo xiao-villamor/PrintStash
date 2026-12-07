@@ -33,6 +33,8 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlmodel import Session, select
@@ -40,6 +42,7 @@ from sqlmodel import Session, select
 from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
+    FileRevisionStatus,
     FileType,
     JobKind,
     Model,
@@ -55,10 +58,13 @@ from app.db.models import (
 )
 from app.modules.identity.auth import create_access_token
 from app.modules.printing import fleet
+from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import PrinterProviderClient
+from tests._statements import StatementLog
 from tests.factories import (
     a_gcode_artifact,
     build_collection,
+    build_filament_profile,
     build_file,
     build_material_requirement,
     build_material_slot,
@@ -66,11 +72,14 @@ from tests.factories import (
     build_model,
     build_print_job,
     build_printer,
+    build_printer_profile,
     build_printer_tool,
     build_user,
     grant_collection_role,
+    grant_printer_role,
     printer_config,
 )
+from tests.factories.protocols import HeadersFor, MakePrinter, MakeUser
 
 
 def _provider_builder(provider: PrinterProviderClient):
@@ -506,6 +515,35 @@ class TestListQueueJobs:
             "rbac-1.gcode",
         ]
 
+    def test_queue_reads_artifact_types_by_batch(
+        self,
+        client,
+        auth_headers,
+        make_print_job,
+        make_file,
+        make_model,
+        make_printer,
+        sql_statements,
+    ):
+        printer = make_printer()
+        model = make_model()
+        counts = []
+        for i in range(24):
+            artifact = make_file(model)
+            state = PrintJobState.COMPLETED if i % 4 == 0 else PrintJobState.QUEUED
+            make_print_job(artifact, printer=printer, state=state)
+            if i in (3, 23):
+                params = {"history_limit": 1, "history_offset": 1}
+                client.get("/api/v1/fleet/queue", headers=auth_headers, params=params)
+                with sql_statements.recording():
+                    response = client.get(
+                        "/api/v1/fleet/queue", headers=auth_headers, params=params
+                    )
+                assert response.status_code == 200
+                assert len(response.json()) == (3 if i == 3 else 19)
+                counts.append(sql_statements.count)
+        assert counts[0] == counts[1]
+
 
 class TestQueueScheduler:
     """The loop that actually sends a queued job to a printer."""
@@ -561,6 +599,37 @@ class TestQueueScheduler:
         assert job["dispatch_attempts"] == 1
         provider.upload.assert_awaited_once()
         provider.start.assert_awaited_once()
+
+    def test_a_second_job_waits_for_the_dispatched_run_to_finish(
+        self,
+        db_session: Session,
+    ) -> None:
+        from app.core.time import utcnow
+        from app.modules.printing.printer_jobs import _claim_next_sync
+
+        printer = build_printer(db_session, status=PrinterStatus.READY)
+        artifact = a_gcode_artifact(db_session, "Spare parts")
+        current = build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            dispatch_claimed_at=utcnow(),
+            state=PrintJobState.STARTED,
+        )
+        waiting = build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            routing_strategy="manual",
+            state=PrintJobState.QUEUED,
+        )
+        assert _claim_next_sync() is None
+        db_session.refresh(waiting)
+        assert waiting.state == PrintJobState.QUEUED
+        current.state = PrintJobState.COMPLETED
+        db_session.add(current)
+        db_session.commit()
+        assert _claim_next_sync() == waiting.id
 
     def test_scheduler_rechecks_drain_before_dispatch(
         self,
@@ -1895,6 +1964,215 @@ class TestPrinter:
 
 
 class TestFleet:
+    def test_unassigned_queue_is_visible_to_admins_before_printer_registration(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+    ) -> None:
+        artifact = a_gcode_artifact(db_session, "First farm job")
+        job = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={"file_id": artifact.id, "strategy": "least_busy"},
+        )
+        assert job.status_code == 201
+        queue = client.get("/api/v1/fleet/queue", headers=auth_headers).json()
+        assert [(row["id"], row["blocked_reason"]) for row in queue] == [
+            (job.json()["id"], "no_eligible_printer")
+        ]
+        summary = client.get("/api/v1/fleet/summary", headers=auth_headers).json()
+        assert (
+            summary["total_printers"],
+            summary["queued_jobs"],
+            summary["attention_jobs"],
+        ) == (0, 1, 1)
+
+    def test_printer_view_grant_excludes_unassigned_work(
+        self,
+        client: TestClient,
+        db_session: Session,
+        make_user: MakeUser,
+        headers_for: HeadersFor,
+    ) -> None:
+        viewer = make_user()
+        printer = build_printer(db_session)
+        grant_printer_role(db_session, viewer, printer, PrinterRole.VIEW)
+        artifact = a_gcode_artifact(db_session, "Scoped queue")
+        assigned = build_print_job(db_session, artifact, printer=printer)
+        build_print_job(db_session, artifact, blocked_reason="no_eligible_printer")
+        headers = headers_for(viewer, scope="read")
+        jobs = client.get("/api/v1/fleet/queue", headers=headers).json()
+        assert [job["id"] for job in jobs] == [assigned.id]
+        totals = client.get("/api/v1/fleet/summary", headers=headers).json()
+        assert (totals["queued_jobs"], totals["attention_jobs"]) == (1, 0)
+
+    def test_summary_names_a_live_print_from_the_granted_printer_cache(
+        self,
+        app: FastAPI,
+        client: TestClient,
+        db_session: Session,
+        make_printer: MakePrinter,
+        make_user: MakeUser,
+        headers_for: HeadersFor,
+    ) -> None:
+        visible = make_printer("Granted", status=PrinterStatus.PRINTING)
+        hidden = make_printer("Private", status=PrinterStatus.PRINTING)
+        assert visible.id is not None and hidden.id is not None
+        viewer = make_user()
+        grant_printer_role(db_session, viewer, visible, PrinterRole.VIEW)
+        hub: PrinterHub = app.state.printer_hub
+        hub.snapshots[visible.id] = {
+            "print_stats": {
+                "state": "printing",
+                "filename": "Calibration/bed.gcode",
+                "remaining_minutes": 3,
+            },
+            "virtual_sdcard": {"progress": 0.45},
+        }
+        hub.snapshots[hidden.id] = {
+            "print_stats": {"state": "printing", "filename": "private.gcode"}
+        }
+
+        response = client.get(
+            "/api/v1/fleet/summary", headers=headers_for(viewer, scope="read")
+        )
+
+        assert response.status_code == 200, response.text
+        rows = response.json()["printers"]
+        assert [row["printer_id"] for row in rows] == [visible.id]
+        assert rows[0]["current_job_name"] == "Calibration/bed.gcode"
+        assert rows[0]["current_job_id"] is None
+        assert rows[0]["progress"] == 0.45
+        assert rows[0]["remaining_minutes"] == 3
+
+    def test_summary_projects_only_granted_printer_readings_from_the_cache(
+        self,
+        app: FastAPI,
+        client: TestClient,
+        db_session: Session,
+        make_printer: MakePrinter,
+        make_user: MakeUser,
+        headers_for: HeadersFor,
+        sql_statements: StatementLog,
+    ) -> None:
+        visible = make_printer("Granted printer")
+        hidden = make_printer("Private printer")
+        assert visible.id is not None and hidden.id is not None
+        viewer = make_user()
+        grant_printer_role(db_session, viewer, visible, PrinterRole.VIEW)
+        headers = headers_for(viewer, scope="read")
+        hub: PrinterHub = app.state.printer_hub
+        hub.snapshots[visible.id] = {
+            "extruder": {"temperature": 72.5, "target": 0},
+            "heater_bed": {"temperature": 0, "target": 60},
+            "fan": {"speed": 0},
+            "print_stats": {"filename": "private-provider-file.gcode"},
+        }
+        hub.snapshots[hidden.id] = {"extruder": {"temperature": 257}}
+
+        with sql_statements.recording():
+            response = client.get("/api/v1/fleet/summary", headers=headers)
+
+        assert response.status_code == 200, response.text
+        rows = response.json()["printers"]
+        assert [row["printer_id"] for row in rows] == [visible.id]
+        assert rows[0]["telemetry"] == {
+            "nozzle_c": 72.5,
+            "bed_c": 0.0,
+            "part_fan_speed": 0.0,
+        }
+        assert "private-provider-file.gcode" not in response.text
+        assert all(
+            query.sql.startswith("SELECT") for query in sql_statements.statements
+        )
+
+        hub.snapshots[visible.id]["fan"]["speed"] = 0.6
+        refreshed = client.get("/api/v1/fleet/summary", headers=headers)
+        assert refreshed.json()["printers"][0]["telemetry"]["part_fan_speed"] == 0.6
+
+    def test_summary_omits_unavailable_readings(
+        self,
+        app: FastAPI,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        make_printer: MakePrinter,
+    ) -> None:
+        sparse = make_printer("Sparse")
+        offline = make_printer("Offline", status=PrinterStatus.OFFLINE)
+        shutdown = make_printer("Shutdown")
+        no_readings = make_printer("No sensor data")
+        uncached = make_printer("Uncached")
+        assert sparse.id is not None and offline.id is not None
+        assert shutdown.id is not None and no_readings.id is not None
+        hub: PrinterHub = app.state.printer_hub
+        hub.snapshots[sparse.id] = {
+            "extruder": {"target": 210},
+            "heater_bed": {"temperature": 45},
+            "fan": {"speed": -0.1},
+        }
+        hub.snapshots[offline.id] = {"extruder": {"temperature": 25}}
+        hub.snapshots[shutdown.id] = {
+            "webhooks": {"state": "shutdown"},
+            "extruder": {"temperature": 35},
+        }
+        hub.snapshots[no_readings.id] = {
+            "extruder": {"temperature": float("nan")},
+            "heater_bed": {"temperature": False},
+        }
+
+        response = client.get("/api/v1/fleet/summary", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert {
+            row["printer_id"]: row["telemetry"] for row in response.json()["printers"]
+        } == {
+            sparse.id: {"nozzle_c": None, "bed_c": 45.0, "part_fan_speed": None},
+            offline.id: None,
+            shutdown.id: None,
+            no_readings.id: None,
+            uncached.id: None,
+        }
+
+    def test_summary_preserves_the_identity_of_each_loaded_slot(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        printer = build_printer(db_session)
+        build_material_slot(db_session, printer, slot_key="red", color_hex="#D42C2C")
+        build_material_slot(
+            db_session,
+            printer,
+            slot_key="duplicate",
+            label="Right · rear",
+            material_type="PETG",
+            material_brand="Prusament",
+            spool_filament_id=34,
+            color_hex="#D42C2C",
+        )
+        build_material_slot(
+            db_session, printer, slot_key="empty", color_hex="#333333", state="empty"
+        )
+        build_material_slot(db_session, printer, slot_key="colorless")
+
+        response = client.get("/api/v1/fleet/summary", headers=auth_headers)
+
+        assert response.status_code == 200
+        slots = response.json()["printers"][0]["loaded_material_slots"]
+        assert {
+            row["slot_key"]: (
+                row["label"],
+                row["material_type"],
+                row["material_brand"],
+                row["spool_filament_id"],
+                row["color_hex"],
+            )
+            for row in slots
+        } == {
+            "red": ("red", "PLA", None, None, "#D42C2C"),
+            "duplicate": ("Right · rear", "PETG", "Prusament", 34, "#D42C2C"),
+            "colorless": ("colorless", "PLA", None, None, None),
+        }
+
     def test_summarises_every_state_that_makes_a_printer_unavailable(
         self,
         client: TestClient,
@@ -1970,8 +2248,11 @@ class TestFleet:
                 "name": "Summary",
                 "status": "ready",
                 "progress": None,
+                "remaining_minutes": None,
                 "group": None,
                 "loaded_slots": [],
+                "loaded_material_slots": [],
+                "telemetry": None,
                 "nozzle_diameter_mm": None,
                 "current_job_id": None,
                 "current_job_name": None,
@@ -2215,3 +2496,133 @@ class TestOperatorDecision:
         # A double-click, or two operators disagreeing. Letting the second answer
         # win would silently undo a hold somebody made deliberately.
         assert response.status_code == 409, response.text
+
+
+@pytest.fixture
+def configured_printer(db_session):
+    profile = build_printer_profile(
+        db_session,
+        expenses={
+            "acquisition_cost": 500,
+            "lifetime_hours": 1000,
+            "lifetime_maintenance": 100,
+            "power_watts": 200,
+            "electricity_per_kwh": 0.25,
+            "extra_per_hour": 1,
+        },
+    )
+    printer = build_printer(db_session, cost_profile_id=profile.id)
+    build_printer_tool(db_session, printer)
+    build_material_slot(db_session, printer, tool_key="tool0")
+    return printer
+
+
+class TestGetPrintOptions:
+    def test_requires_sign_in(self, client):
+        response = client.get(
+            "/api/v1/fleet/models/1/print-options", params={"printer_id": 1}
+        )
+        assert response.status_code == 401
+
+    @pytest.mark.parametrize(
+        ("collection_role", "printer_role"),
+        [
+            (CollectionRole.EDIT, PrinterRole.VIEW),
+            (CollectionRole.VIEW, PrinterRole.PRINT),
+        ],
+    )
+    def test_requires_access_to_print_the_model(
+        self, client, db_session, configured_printer, collection_role, printer_role
+    ):
+        member = build_user(db_session, superuser=False)
+        collection = build_collection(db_session)
+        model = build_model(db_session, collection=collection)
+        grant_collection_role(db_session, member, collection, collection_role)
+        grant_printer_role(db_session, member, configured_printer, printer_role)
+        bearer = create_access_token(
+            member.id, member.username, "read", auth_version=member.auth_version
+        )
+
+        response = client.get(
+            f"/api/v1/fleet/models/{model.id}/print-options",
+            params={"printer_id": configured_printer.id},
+            headers={"Authorization": f"Bearer {bearer}"},
+        )
+        assert response.status_code == 403
+
+    def test_combines_machine_time_with_profile_material_cost(
+        self, client, auth_headers, db_session, configured_printer
+    ):
+        model = build_model(db_session)
+        artifact = build_file(
+            db_session,
+            model,
+            filename="affordable.gcode",
+            status=FileRevisionStatus.KNOWN_GOOD,
+            metadata={
+                "material_type": "PLA",
+                "filament_weight_g": 100,
+                "filament_cost": 9,
+                "estimated_time_s": 3600,
+                "nozzle_diameter_mm": 0.4,
+            },
+        )
+        build_material_requirement(db_session, artifact)
+        build_filament_profile(db_session, name="PLA", cost_per_kg=10)
+
+        response = client.get(
+            f"/api/v1/fleet/models/{model.id}/print-options",
+            params={
+                "printer_id": configured_printer.id,
+                "cost_basis": "machine_and_material",
+            },
+            headers=auth_headers,
+        )
+        assert response.status_code == 200, response.text
+        (option,) = response.json()["options"]
+        assert option["file_id"] == artifact.id
+        assert option["material_source"] == "filament_profile"
+        assert option["estimated_cost_per_run"] == 2.65
+
+    @pytest.mark.parametrize(
+        ("status", "trashed", "nozzle", "cost", "excluded"),
+        [
+            (FileRevisionStatus.FAILED, False, 0.4, 1, None),
+            (FileRevisionStatus.NEEDS_TEST, False, 0.4, 1, None),
+            (FileRevisionStatus.KNOWN_GOOD, True, 0.4, 1, None),
+            (FileRevisionStatus.KNOWN_GOOD, False, 0.6, 1, "compatibility_mismatch"),
+            (FileRevisionStatus.KNOWN_GOOD, False, None, 1, "compatibility_unknown"),
+            (FileRevisionStatus.KNOWN_GOOD, False, 0.4, None, "cost_unknown"),
+        ],
+    )
+    def test_excludes_revisions_missing_printability_or_cost_evidence(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        configured_printer,
+        status,
+        trashed,
+        nozzle,
+        cost,
+        excluded,
+    ):
+        model = build_model(db_session)
+        artifact = build_file(
+            db_session,
+            model,
+            filename="candidate.gcode",
+            status=status,
+            trashed=trashed,
+            metadata={"filament_cost": cost, "nozzle_diameter_mm": nozzle},
+        )
+        build_material_requirement(db_session, artifact)
+
+        response = client.get(
+            f"/api/v1/fleet/models/{model.id}/print-options",
+            params={"printer_id": configured_printer.id},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["options"] == []
+        assert response.json()["excluded"] == ({excluded: 1} if excluded else {})

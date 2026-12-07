@@ -20,10 +20,12 @@ test.describe("outliner pagination", () => {
     try {
       await page.goto("/");
       const sidebar = page.locator("aside");
-      const root = sidebar.getByRole("button", { name: seeded.root.name, exact: true });
-      await root.locator("..").getByRole("button", { name: "Expand", exact: true }).click();
-      const folder = sidebar.getByRole("button", { name: seeded.folder.name, exact: true });
-      await folder.locator("..").getByRole("button", { name: "Expand", exact: true }).click();
+      await sidebar
+        .getByRole("button", { name: `Expand ${seeded.root.name}`, exact: true })
+        .click();
+      await sidebar
+        .getByRole("button", { name: `Expand ${seeded.folder.name}`, exact: true })
+        .click();
       const more = sidebar.getByRole("button", { name: "Show more models" });
       for (let i = 0; i < 10; i++) {
         await expect(more).toHaveAttribute("aria-disabled", "false");
@@ -36,11 +38,15 @@ test.describe("outliner pagination", () => {
         ]);
         if (i < 9) await expect(more).toHaveAttribute("aria-disabled", "false");
       }
-      const target = sidebar.getByRole("button", { name: seeded.target.name, exact: true });
+      const target = sidebar.getByRole("treeitem", { name: seeded.target.name, exact: true });
       await expect(target).toBeVisible();
       await expect(more).toBeHidden();
       await target.press("Enter");
-      await expect(page).toHaveURL(new RegExp(`/models/${seeded.target.id}$`));
+      await page
+        .locator("#model-drawer")
+        .getByRole("link", { name: "Open page", exact: true })
+        .click();
+      await expect(page).toHaveURL((url) => url.pathname === `/models/${seeded.target.id}`);
 
       await page.goto("/");
       await expect(target).toHaveCount(0);
@@ -54,7 +60,7 @@ test.describe("outliner pagination", () => {
         ]);
         if (i < 9) await expect(more).toHaveAttribute("aria-disabled", "false");
       }
-      const destination = sidebar.getByRole("button", {
+      const destination = sidebar.getByRole("treeitem", {
         name: seeded.destination.name,
         exact: true,
       });
@@ -119,7 +125,9 @@ test.describe("outliner pagination", () => {
         .toBe(seeded.destination.path);
 
       // Search finds the relocated model even though its destination has never opened.
-      await sidebar.getByPlaceholder("Filter outliner...").fill(seeded.target.name);
+      await sidebar
+        .getByRole("textbox", { name: "Filter collections", exact: true })
+        .fill(seeded.target.name);
       await expect(
         sidebar.getByRole("button", { name: seeded.target.name, exact: true }),
       ).toBeVisible();

@@ -29,7 +29,7 @@ test.describe("G-code layer controls", () => {
         await expect(page.getByRole("button", { name: "Fit to view" })).toBeEnabled({
           timeout: 30_000,
         });
-        await page.getByRole("button", { name: "Layers", exact: true }).click();
+        await page.getByRole("button", { name: "G-code", exact: true }).click();
         const slider = page.getByRole("slider", { name: "Current layer" });
         await expect(slider).toBeVisible({ timeout: 30_000 });
         await expect(slider).toHaveAttribute("max", "30");
@@ -43,9 +43,9 @@ test.describe("G-code layer controls", () => {
           const bounds = await slider.boundingBox();
           expect(bounds).not.toBeNull();
           const point = {
-            x: bounds!.x + bounds!.width / 2,
+            x: bounds!.x + bounds!.height / 2 + (bounds!.width - bounds!.height) * fraction,
             // Native range thumbs stop half their width before either endpoint.
-            y: bounds!.y + bounds!.width / 2 + (bounds!.height - bounds!.width) * (1 - fraction),
+            y: bounds!.y + bounds!.height / 2,
           };
           expect(
             await slider.evaluate(

@@ -32,16 +32,19 @@ import pytest
 
 from printstash_core.printers.contracts import PrinterClient
 from printstash_core.printers.models import (
+    MachineControlConflict,
+    MachineControlError,
     MoonrakerConfig,
+    MotionAxis,
     OctoPrintConfig,
     PrinterSnapshot,
+    TuningControl,
 )
 from printstash_core.printers.moonraker import (
     SUBSCRIPTIONS,
     MoonrakerClient,
     MoonrakerError,
     MoonrakerFactory,
-    _default_websocket_connector,
 )
 from printstash_core.printers.registry import ProviderError
 
@@ -55,6 +58,197 @@ def _client(handler: Any, *, api_key: str | None = API_KEY) -> MoonrakerClient:
         MoonrakerConfig(BASE_URL, api_key),
         http_client_factory=lambda: httpx.AsyncClient(transport=transport),
     )
+
+
+class TestBedMeshMeasurement:
+    @pytest.mark.asyncio
+    async def test_measurement_holds_controller_lock_until_grid_is_read(self) -> None:
+        reading_grid = asyncio.Event()
+        release_grid = asyncio.Event()
+        scripts: list[str] = []
+
+        async def handle(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST":
+                scripts.append(request.url.params["script"])
+                return httpx.Response(200, json={"result": "ok"})
+            if list(request.url.params) == ["bed_mesh"]:
+                reading_grid.set()
+                await release_grid.wait()
+                return httpx.Response(
+                    200, json={"result": {"status": {"bed_mesh": {}}}}
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "result": {
+                        "status": {
+                            "print_stats": {"state": "standby"},
+                            "webhooks": {"state": "ready"},
+                            "idle_timeout": {"state": "Ready"},
+                            "toolhead": {"homed_axes": "xyz"},
+                            "bed_mesh": {"probed_matrix": [[]]},
+                            "probe": {"last_query": False, "last_z_result": 0},
+                            "configfile": {"settings": {"bed_mesh": {}, "bltouch": {}}},
+                            "gcode": {"commands": {"BED_MESH_CALIBRATE": {}}},
+                        }
+                    }
+                },
+            )
+
+        first, second = _client(handle), _client(handle)
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(first.measure_bed())
+            try:
+                async with asyncio.timeout(1):
+                    await reading_grid.wait()
+                with pytest.raises(MachineControlError, match="printer_not_idle"):
+                    await second.measure_bed()
+            finally:
+                release_grid.set()
+        assert scripts == ["BED_MESH_CALIBRATE"]
+        await first.aclose()
+        await second.aclose()
+
+
+@pytest.fixture
+def bed_status():
+    return {
+        "print_stats": {"state": "standby"},
+        "webhooks": {"state": "ready"},
+        "idle_timeout": {"state": "Ready"},
+        "toolhead": {"homed_axes": "xyz"},
+        "bed_mesh": {"probed_matrix": [[0.01, 0.02], [0.02, 0.03]]},
+        "probe": {"last_query": False},
+        "configfile": {"settings": {"bed_mesh": {}}},
+        "gcode": {"commands": {"BED_MESH_CALIBRATE": {}}},
+    }
+
+
+class TestBedMeasurementSupported:
+    @pytest.mark.parametrize(
+        ("object_name", "value", "supported"),
+        [
+            ("manual_probe", {"is_active": False}, True),
+            ("bed_mesh", {}, False),
+            ("probe", None, False),
+            ("probe", {}, False),
+            ("configfile", None, False),
+            ("configfile", {"settings": {}}, False),
+            (
+                "configfile",
+                {"settings": {"bed_mesh": {}, "gcode_macro BED_MESH_CALIBRATE": {}}},
+                False,
+            ),
+            ("gcode", None, False),
+            ("gcode", {"commands": {}}, False),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_requires_automatic_probe_capability(
+        self, bed_status, object_name, value, supported
+    ):
+        bed_status[object_name] = value
+        client = _client(
+            lambda _: httpx.Response(200, json={"result": {"status": bed_status}})
+        )
+        try:
+            result = await client.bed_measurement_supported()
+        finally:
+            await client.aclose()
+        assert result is supported
+
+    @pytest.mark.asyncio
+    async def test_rejects_a_malformed_capability_response(self):
+        client = _client(lambda _: httpx.Response(200, json={"result": []}))
+        try:
+            with pytest.raises(MoonrakerError, match="invalid bed measurement status"):
+                await client.bed_measurement_supported()
+        finally:
+            await client.aclose()
+
+
+class TestMeasureBed:
+    @pytest.mark.parametrize(
+        ("object_name", "value", "reason"),
+        [
+            (
+                "toolhead",
+                {"homed_axes": "xy"},
+                MachineControlConflict.BED_AXES_NOT_HOMED,
+            ),
+            ("toolhead", {}, MachineControlConflict.BED_AXES_NOT_HOMED),
+            ("probe", {}, MachineControlConflict.BED_MEASUREMENT_UNSUPPORTED),
+            ("manual_probe", {"is_active": True}, MachineControlConflict.BUSY),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_refuses_a_probe_without_safe_preconditions(
+        self, bed_status, object_name, value, reason
+    ):
+        bed_status[object_name] = value
+
+        def handle(request):
+            assert request.method == "GET"
+            return httpx.Response(200, json={"result": {"status": bed_status}})
+
+        client = _client(handle)
+        try:
+            with pytest.raises(MachineControlError) as error:
+                await client.measure_bed()
+        finally:
+            await client.aclose()
+        assert error.value.reason is reason
+
+    @pytest.mark.parametrize(
+        ("receipts", "reason"),
+        [
+            ([httpx.Response(503)], "printer_offline"),
+            ([httpx.Response(502)], "bed_measurement_unknown"),
+            ([httpx.Response(200, text="OK")], "bed_measurement_unknown"),
+            (
+                [httpx.Response(200, json={"result": "ok"}), httpx.Response(503)],
+                "bed_measurement_mesh_unavailable",
+            ),
+        ],
+        ids=["initial-status", "command-failure", "ambiguous-receipt", "grid-read"],
+    )
+    @pytest.mark.asyncio
+    async def test_distinguishes_the_stage_that_failed(
+        self, bed_status, receipts, reason
+    ):
+        def handle(request):
+            if "toolhead" in request.url.params and reason != "printer_offline":
+                return httpx.Response(200, json={"result": {"status": bed_status}})
+            return next(responses)
+
+        responses = iter(receipts)
+        client = _client(handle)
+        try:
+            with pytest.raises(ProviderError) as error:
+                await client.measure_bed()
+        finally:
+            await client.aclose()
+        assert error.value.code == reason
+
+    @pytest.mark.asyncio
+    async def test_returns_the_completed_grid(self, bed_status):
+        bed_status["manual_probe"] = {"is_active": False}
+        grid = {"result": {"status": {"bed_mesh": bed_status["bed_mesh"]}}}
+
+        def handle(request):
+            if request.method == "POST":
+                assert request.url.params["script"] == "BED_MESH_CALIBRATE"
+                return httpx.Response(200, json={"result": "ok"})
+            if "toolhead" in request.url.params:
+                return httpx.Response(200, json={"result": {"status": bed_status}})
+            return httpx.Response(200, json=grid)
+
+        client = _client(handle)
+        try:
+            response = await client.measure_bed()
+        finally:
+            await client.aclose()
+        assert response == grid
 
 
 class _FakeWebSocket:
@@ -99,15 +293,6 @@ def _identify_ok(request_id: int = 1) -> dict[str, Any]:
 
 def _subscribe_result(request_id: int, status: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request_id, "result": {"status": status}}
-
-
-class TestDefaultWebsocketConnector:
-    def test_builds_a_connection_without_opening_one(self) -> None:
-        # `websockets.connect` is lazy: it only dials on `__aenter__`, which is
-        # what makes it substitutable in every test below.
-        connector = _default_websocket_connector("ws://printer.local:7125/websocket")
-
-        assert hasattr(connector, "__aenter__")
 
 
 class TestHeaders:
@@ -215,6 +400,18 @@ class TestRequest:
 
 
 class TestQueryStatus:
+    @pytest.mark.parametrize("body", [b"null", b"[]", b'"ok"'])
+    @pytest.mark.asyncio
+    async def test_rejects_non_object_json_before_reading_status(
+        self, body: bytes
+    ) -> None:
+        client = _client(lambda _request: httpx.Response(200, content=body))
+        try:
+            with pytest.raises(MoonrakerError, match="expected a JSON object"):
+                await client.query_status()
+        finally:
+            await client.aclose()
+
     @pytest.mark.asyncio
     async def test_asks_for_every_subscribed_object(self) -> None:
         seen: list[httpx.URL] = []
@@ -232,6 +429,27 @@ class TestQueryStatus:
             await client.aclose()
 
         assert set(seen[0].params) == set(SUBSCRIPTIONS)
+        assert seen[0].params["fan"] == "speed"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "fan", [{}, {"fan": {"speed": None}}, {"fan": {"speed": 0}}]
+    )
+    async def test_query_accepts_optional_fan(self, fan: dict[str, Any]) -> None:
+        snapshot = {"print_stats": {"state": "standby"}, **fan}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/server/spoolman/spool_id":
+                return httpx.Response(404)
+            return httpx.Response(200, json={"result": {"status": snapshot}})
+
+        client = _client(handler)
+        try:
+            result = await client.query_status()
+        finally:
+            await client.aclose()
+
+        assert {key: result["result"]["status"][key] for key in snapshot} == snapshot
 
     @pytest.mark.asyncio
     async def test_reports_the_active_spool_as_a_loaded_material_slot(self) -> None:
@@ -521,6 +739,373 @@ class TestPrintActions:
             == "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=0"
         )
 
+    @pytest.mark.parametrize(
+        "body",
+        [
+            b"[]",
+            b"<html>Bad gateway</html>",
+            b'{"error": "failed"}',
+            b'{"result": null}',
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_rejects_malformed_gcode_receipt(self, body: bytes) -> None:
+        client = _client(lambda _request: httpx.Response(200, content=body))
+        try:
+            with pytest.raises(
+                MoonrakerError, match="expected a JSON object|no G-code receipt"
+            ):
+                await client.run_gcode("G28")
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_accepts_bare_ok_gcode_receipt(self) -> None:
+        client = _client(lambda _request: httpx.Response(200, text="OK"))
+        try:
+            assert await client.run_gcode("G28") == {"raw": "OK"}
+        finally:
+            await client.aclose()
+
+
+@pytest.fixture
+def controller():
+    """Expose the controller's wire status and capture commands it receives."""
+    status = {
+        "print_stats": {"state": "standby"},
+        "webhooks": {"state": "ready"},
+        "idle_timeout": {"state": "Ready"},
+        "toolhead": {
+            "homed_axes": "xyz",
+            "position": [20, 30, 40],
+            "axis_minimum": [0, 0, 0],
+            "axis_maximum": [200, 200, 200],
+            "extruder": "extruder",
+        },
+        "gcode_move": {
+            "gcode_position": [10, 20, 30, 40],
+            "absolute_coordinates": True,
+            "absolute_extrude": True,
+            "extrude_factor": 0.5,
+            "speed_factor": 1,
+        },
+        "extruder": {"can_extrude": True},
+        "fan": {"speed": 0.5},
+    }
+    commands: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"result": {"status": status}})
+        commands.append(request.url.params["script"])
+        return httpx.Response(200, json={"result": "ok"})
+
+    return _client(handle), status, commands
+
+
+class TestHome:
+    @pytest.mark.asyncio
+    async def test_homes_selected_axes(self, controller):
+        client, _, commands = controller
+        try:
+            await client.home((MotionAxis.X, MotionAxis.Z))
+        finally:
+            await client.aclose()
+        assert commands == ["G28 X Z"]
+
+    @pytest.mark.parametrize(
+        ("object_name", "status", "reason"),
+        [
+            ("webhooks", {"state": "shutdown"}, MachineControlConflict.NOT_READY),
+            ("print_stats", {"state": "error"}, MachineControlConflict.UNAVAILABLE),
+            ("print_stats", {"state": "printing"}, MachineControlConflict.BUSY),
+            ("idle_timeout", {"state": "Printing"}, MachineControlConflict.BUSY),
+            ("idle_timeout", None, MachineControlConflict.UNAVAILABLE),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_refuses_when_idle_motion_is_unavailable(
+        self, controller, object_name, status, reason
+    ):
+        client, report, commands = controller
+        report[object_name] = status
+        try:
+            with pytest.raises(MachineControlError) as error:
+                await client.home((MotionAxis.X,))
+        finally:
+            await client.aclose()
+        assert error.value.reason is reason
+        assert commands == []
+
+    @pytest.mark.asyncio
+    async def test_refuses_a_malformed_state_envelope(self):
+        client = _client(lambda _: httpx.Response(200, json={"result": {"status": []}}))
+        try:
+            with pytest.raises(
+                MachineControlError, match="machine_control_unavailable"
+            ):
+                await client.home((MotionAxis.X,))
+        finally:
+            await client.aclose()
+
+
+class TestJog:
+    @pytest.mark.parametrize(
+        ("absolute", "script"), [(True, "G1 X12"), (False, "G1 X2")]
+    )
+    @pytest.mark.asyncio
+    async def test_moves_in_the_current_coordinate_mode(
+        self, controller, absolute, script
+    ):
+        client, status, commands = controller
+        status["gcode_move"]["absolute_coordinates"] = absolute
+        try:
+            await client.jog(MotionAxis.X, 2)
+        finally:
+            await client.aclose()
+        assert commands == [script]
+
+    @pytest.mark.asyncio
+    async def test_defers_bounds_to_the_controller_when_neither_limit_is_reported(
+        self, controller
+    ):
+        client, status, commands = controller
+        del status["toolhead"]["axis_minimum"]
+        del status["toolhead"]["axis_maximum"]
+        try:
+            await client.jog(MotionAxis.X, -2)
+        finally:
+            await client.aclose()
+        assert commands == ["G1 X8"]
+
+    @pytest.mark.parametrize(
+        ("object_name", "field", "value", "reason"),
+        [
+            ("toolhead", "homed_axes", None, MachineControlConflict.UNAVAILABLE),
+            ("toolhead", "homed_axes", "yz", MachineControlConflict.AXIS_NOT_HOMED),
+            ("toolhead", "axis_minimum", [], MachineControlConflict.UNAVAILABLE),
+            (
+                "toolhead",
+                "position",
+                [199, 30, 40],
+                MachineControlConflict.OUT_OF_BOUNDS,
+            ),
+            (
+                "gcode_move",
+                "absolute_coordinates",
+                None,
+                MachineControlConflict.UNAVAILABLE,
+            ),
+            ("gcode_move", "gcode_position", None, MachineControlConflict.UNAVAILABLE),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_rejects_an_unsafe_move(
+        self, controller, object_name, field, value, reason
+    ):
+        client, status, commands = controller
+        status[object_name][field] = value
+        try:
+            with pytest.raises(MachineControlError) as error:
+                await client.jog(MotionAxis.X, 2)
+        finally:
+            await client.aclose()
+        assert error.value.reason is reason
+        assert commands == []
+
+    @pytest.mark.parametrize("distance", [0, 11])
+    @pytest.mark.asyncio
+    async def test_rejects_distance_outside_the_jog_limit(self, controller, distance):
+        client, _, commands = controller
+        try:
+            with pytest.raises(ValueError, match="Jog distance"):
+                await client.jog(MotionAxis.X, distance)
+        finally:
+            await client.aclose()
+        assert commands == []
+
+
+class TestExtrude:
+    @pytest.mark.parametrize(
+        ("absolute_coordinates", "absolute_extrude", "script"),
+        [(True, True, "G1 E44"), (True, False, "G1 E4"), (False, True, "G1 E4")],
+    )
+    @pytest.mark.asyncio
+    async def test_compensates_for_the_current_flow_multiplier(
+        self, controller, absolute_coordinates, absolute_extrude, script
+    ):
+        client, status, commands = controller
+        status["gcode_move"].update(
+            absolute_coordinates=absolute_coordinates,
+            absolute_extrude=absolute_extrude,
+        )
+        try:
+            await client.extrude(2)
+        finally:
+            await client.aclose()
+        assert commands == [script]
+
+    @pytest.mark.parametrize(
+        ("object_name", "field", "value", "reason"),
+        [
+            ("toolhead", "extruder", "extruder1", MachineControlConflict.UNAVAILABLE),
+            ("extruder", "can_extrude", None, MachineControlConflict.UNAVAILABLE),
+            ("extruder", "can_extrude", False, MachineControlConflict.COLD_EXTRUDER),
+            (
+                "gcode_move",
+                "absolute_coordinates",
+                None,
+                MachineControlConflict.UNAVAILABLE,
+            ),
+            (
+                "gcode_move",
+                "absolute_extrude",
+                None,
+                MachineControlConflict.UNAVAILABLE,
+            ),
+            ("gcode_move", "extrude_factor", None, MachineControlConflict.UNAVAILABLE),
+            ("gcode_move", "extrude_factor", 0, MachineControlConflict.UNAVAILABLE),
+            (
+                "gcode_move",
+                "extrude_factor",
+                1e-310,
+                MachineControlConflict.UNAVAILABLE,
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_refuses_when_extrusion_is_unsafe(
+        self, controller, object_name, field, value, reason
+    ):
+        client, status, commands = controller
+        status[object_name][field] = value
+        try:
+            with pytest.raises(MachineControlError) as error:
+                await client.extrude(2)
+        finally:
+            await client.aclose()
+        assert error.value.reason is reason
+        assert commands == []
+
+    @pytest.mark.asyncio
+    async def test_enforces_the_extrusion_limit(self, controller):
+        client, _, commands = controller
+        try:
+            with pytest.raises(ValueError, match="Extrusion distance"):
+                await client.extrude(51)
+        finally:
+            await client.aclose()
+        assert commands == []
+
+
+class TestTune:
+    @pytest.mark.parametrize(
+        ("control", "percent", "script"),
+        [
+            (TuningControl.FAN, 50, "M106 S127.5"),
+            (TuningControl.SPEED, 110, "M220 S110"),
+            (TuningControl.FLOW, 90, "M221 S90"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_applies_an_override_during_a_print(
+        self, controller, control, percent, script
+    ):
+        client, status, commands = controller
+        status["print_stats"]["state"] = "printing"
+        try:
+            await client.tune(control, percent)
+        finally:
+            await client.aclose()
+        assert commands == [script]
+
+    @pytest.mark.parametrize(
+        ("control", "object_name", "field", "value", "reason"),
+        [
+            (
+                TuningControl.FAN,
+                "fan",
+                "speed",
+                None,
+                MachineControlConflict.FAN_UNAVAILABLE,
+            ),
+            (
+                TuningControl.FAN,
+                "fan",
+                "speed",
+                2,
+                MachineControlConflict.FAN_UNAVAILABLE,
+            ),
+            (
+                TuningControl.SPEED,
+                "gcode_move",
+                "speed_factor",
+                None,
+                MachineControlConflict.UNAVAILABLE,
+            ),
+            (
+                TuningControl.FLOW,
+                "gcode_move",
+                "extrude_factor",
+                0,
+                MachineControlConflict.UNAVAILABLE,
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_requires_telemetry_for_the_requested_override(
+        self, controller, control, object_name, field, value, reason
+    ):
+        client, status, commands = controller
+        status[object_name][field] = value
+        try:
+            with pytest.raises(MachineControlError) as error:
+                await client.tune(control, 80)
+        finally:
+            await client.aclose()
+        assert error.value.reason is reason
+        assert commands == []
+
+    @pytest.mark.parametrize(
+        ("control", "percent"), [(TuningControl.FAN, 101), (TuningControl.SPEED, 49)]
+    )
+    @pytest.mark.asyncio
+    async def test_rejects_an_override_outside_its_range(
+        self, controller, control, percent
+    ):
+        client, _, commands = controller
+        try:
+            with pytest.raises(ValueError, match="percentage"):
+                await client.tune(control, percent)
+        finally:
+            await client.aclose()
+        assert commands == []
+
+
+class TestMaintenanceReads:
+    @pytest.mark.parametrize(
+        ("method", "endpoint"),
+        [
+            ("console_history", "/server/gcode_store?count=100"),
+            ("printer_objects", "/printer/objects/list"),
+            ("temperature_store", "/server/temperature_store"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_requests_the_provider_read(self, method, endpoint):
+        seen = []
+
+        def handle(request):
+            seen.append((request.method, request.url.raw_path.decode()))
+            return httpx.Response(200, json={"result": []})
+
+        client = _client(handle)
+        try:
+            await getattr(client, method)()
+        finally:
+            await client.aclose()
+        assert seen == [("GET", endpoint)]
+
 
 class TestGetPrintHistory:
     @pytest.mark.asyncio
@@ -596,6 +1181,8 @@ class TestSubscribe:
 
         assert websocket.sent[0]["method"] == "printer.objects.subscribe"
         assert websocket.sent[0]["params"] == {"objects": SUBSCRIPTIONS}
+        assert websocket.sent[0]["params"]["objects"]["fan"] == ["speed"]
+        assert websocket.sent[0]["params"]["objects"]["idle_timeout"] == ["state"]
 
     @pytest.mark.asyncio
     async def test_identifies_itself_before_subscribing_when_a_key_is_set(self) -> None:
@@ -951,6 +1538,28 @@ class TestSubscribeSnapshots:
         await client.aclose()
 
         assert seen == [{"print_stats": {}}]
+
+    @pytest.mark.asyncio
+    async def test_status_subscription_surfaces_disconnect_to_its_owner(self) -> None:
+        status = {"extruder": {"temperature": 72}}
+        websocket = _FakeWebSocket(
+            [_subscribe_result(1, status), OSError("connection reset by peer")]
+        )
+        client = MoonrakerClient(
+            MoonrakerConfig(BASE_URL, None), websocket_connector=_connector(websocket)
+        )
+        seen: list[dict[str, Any]] = []
+
+        async def on_status(patch: dict[str, Any]) -> None:
+            seen.append(patch)
+
+        try:
+            async with asyncio.timeout(2):
+                with pytest.raises(MoonrakerError, match="websocket disconnected"):
+                    await client.subscribe_status(on_status, stop_event=asyncio.Event())
+        finally:
+            await client.aclose()
+        assert seen == [status]
 
 
 class TestMoonrakerFactory:

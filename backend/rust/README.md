@@ -1,0 +1,82 @@
+# PrintStash native kernels
+
+This crate builds `printstash_native`, the optional CPU kernels the image
+installs as `printstash_native.abi3.so` (CPython 3.11+), and keeps the STL,
+topology and ZIP prototypes that are not part of the application.
+
+| Feature | Contents |
+| --- | --- |
+| default | The ASCII STL reader, cover spans and depth, ordered normals, the floor grid and the preview shader |
+| `python` | The PyO3 module over the default kernels; the image builds `--features python` |
+| `prototypes` | The C entry points `stl_weld`, `stl_group_corners`, `stl_edge_roots`, `stl_face_frame`, `stl_cover_visibility` and `stl_depth_boxes`, `indexed_binary_stl`, and the PyO3 ZIP pilots `visit_zip_fixture` and `verify_zip_selection` |
+
+| Python entry point | Operation |
+| --- | --- |
+| `AsciiStlReader` | ASCII STL reader over an owned descriptor; same grammar, limits and deadline as the Python reader |
+| `floor_grid_candidates` | Per-pixel studio floor-grid pass; `hypot`/`pow` stay in NumPy on the compact candidates |
+| `cover_spans` | Candidate spans of a face block inside its clipped bounds |
+| `cover_depth_normals` | One cover depth call, then hits ordered by pixel with interpolated unit normals |
+| `cover_depth_shade`, `preview_shade` | The same, shaded with the studio preview shader into the frame |
+
+`app/modules/media/native_render.py` and `native_stl.py` adapt the kernels to
+the `printstash_core` callbacks and load them only when the module's `ABI`
+matches. Covers stay byte-identical: the floor grid evaluates its per-axis
+vectors with the reference NumPy expressions, and native shading is used only
+after a load-time comparison with NumPy on the running CPU (OpenBLAS `@` and
+`pow` vary by CPU); otherwise NumPy shades.
+
+The kernels validate the buffers they are given. A buffer that does not
+describe its frame or faces raises `ValueError`, and any panic becomes a
+`RuntimeError`, so a failure reaches the Job as an ordinary exception. The
+ASCII reader takes ownership of an already-open file descriptor.
+
+CI (`Native kernels` in `.github/workflows/ci.yml`) runs these with the
+toolchain of the image's `native-builder` stage. From `backend/rust`:
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets --features python,prototypes -- -D warnings
+cargo test --locked --features prototypes
+cargo build --locked --release --features python,prototypes --lib
+python3 tests/smoke_python.py target/release/libprintstash_native.so
+cargo build --locked --release --features python --lib
+# NumPy, Pillow, trimesh and printstash_core (the backend environment):
+(cd .. && uv run python rust/tests/render_parity.py rust/target/release/libprintstash_native.so)
+```
+
+## ZIP selection measurements
+
+Use [the campaign template](psbench-zip.example.toml) with the private psbench
+checkout. Pin the corpus and the runtime images with `psbench lock`. Smoke
+each image on a separate fixture before running the corpus once per variant.
+The first comparison isolates the shared ZIP reader. The second compares that
+reader with the same reader plus SHA-256 during staging. Both campaigns use
+strict outcome validation. Retained baselines may be referenced by report path
+when their corpus and image match.
+
+Use the time from the Prepare click to the last ready thumbnail from
+`psbench analyze --debug-extras` on each accepted report run. Record incomplete
+or failed thumbnails, host load, and the locked image revision with the
+timing. Keep diagnostic timings and private corpus data in the benchmark data
+directory. Install and start the unified image for UI timing.
+
+Before comparing direct indexed STL loading, establish the reference with the
+same accumulated native kernels. Check the original facet order and winding,
+the exact first coordinate representative of each weld key, and the inverse
+mapping. Cover rendering still needs the original positions when distinct
+coordinates share a measurement weld key. Compare encoded WebP, decoded
+pixels, and metadata before drawing conclusions from time or memory.
+
+`verify_zip_selection` is a read-only PyO3 pilot for a selection already
+checked by Python's archive policy and local-header validation. It verifies
+DEFLATE member identities, CRCs, byte limits and SHA-256, with a Python
+cancellation checkpoint before each read. The server still owns scratch
+windows and Artifact publication.
+
+To compare direct indexed decoding with the existing weld on exact binary
+STL inputs, use `cargo run --locked --release --features prototypes --example compare_indexed_stl --
+<binary-stl> ...`. Each CSV row reports the input ordinal, elapsed nanoseconds
+for materializing then welding, elapsed nanoseconds for direct indexing,
+source corner count, unique position count and exact corner override count.
+The comparison checks the welded vertices, index order and reconstructed
+source positions bit for bit.

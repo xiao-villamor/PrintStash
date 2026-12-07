@@ -44,6 +44,17 @@ function renderShortcuts({ modal = false }: { modal?: boolean } = {}) {
       <Controls />
       <CollectionsPaneHost />
       <LibraryCollectionsPane>
+        <button type="button" data-outliner-root>
+          Library
+        </button>
+        <button
+          type="button"
+          role="treeitem"
+          data-outliner-collection="other"
+          aria-selected="false"
+        >
+          Other folder
+        </button>
         <button type="button" role="treeitem" data-outliner-collection="parts" aria-selected="true">
           Parts
         </button>
@@ -76,11 +87,16 @@ describe("KeyboardShortcuts", () => {
     renderShortcuts();
     await userEvent.keyboard("?");
     const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
-    for (const name of ["Find and move around", "Models", "Print results"])
+    for (const name of ["Find and move around", "In the find bar", "Models", "Print results"])
       expect(within(dialog).getByRole("heading", { name })).toBeVisible();
     for (const name of [
       "Search panel",
+      "Find in collection",
       "Collections panel",
+      "Next match",
+      "Previous match",
+      "Close the find bar",
+      "Open the actions menu",
       "Show or hide the sidebar",
       "Show or hide details",
       "Move in the collection tree",
@@ -103,7 +119,7 @@ describe("KeyboardShortcuts", () => {
       expect(screen.getByRole("searchbox", { name: "Search library" })).toHaveFocus(),
     );
   });
-  it("focuses the collection tree rather than its filter", async () => {
+  it("focuses the selected folder when opening Collections", async () => {
     renderShortcuts();
     screen.getByRole("textbox", { name: "Global search" }).focus();
     command("KeyE", { key: "E", ctrlKey: true, shiftKey: true });
@@ -170,6 +186,9 @@ describe("KeyboardShortcuts", () => {
     expect(calls).toBe(0);
     expect(undoLastChange()).toBe(true);
     await waitFor(() => expect(calls).toBe(1));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument(),
+    );
   });
   it("toggles help with question mark", async () => {
     renderShortcuts();

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from sqlmodel import Session, select
+from sqlalchemy import func
+from sqlmodel import Session, col, select
 
 from app.db.models import (
     FilamentProfile,
@@ -12,6 +13,7 @@ from app.db.models import (
     Metadata,
 )
 from app.db.scopes import live
+from app.schemas.plates import GcodePlateMetadata
 
 
 def _normalise_profile_key(value: str | None) -> str | None:
@@ -59,14 +61,26 @@ def filament_cost_for_job(
     When a Spoolman spool was selected, its synced FilamentProfile gives the
     exact cost; otherwise fall back to the fuzzy metadata match.
     """
-    if grams is not None and spool_filament_id is not None:
+    if grams is None:
+        return None
+    rate = filament_rate_for_job(profiles, metadata, spool_filament_id)
+    return round(grams * rate / 1000, 4) if rate is not None else None
+
+
+def filament_rate_for_job(
+    profiles: list[FilamentProfile],
+    metadata: Metadata | GcodePlateMetadata | None,
+    spool_filament_id: int | None,
+) -> float | None:
+    if spool_filament_id is not None:
         for profile in profiles:
             if (
                 profile.spoolman_filament_id == spool_filament_id
                 and profile.cost_per_kg is not None
             ):
-                return round(grams * profile.cost_per_kg / 1000, 4)
-    return filament_cost_for_grams(profiles, metadata, grams)
+                return profile.cost_per_kg
+    profile = match_cost_profile(profiles, metadata) if metadata is not None else None
+    return profile.cost_per_kg if profile is not None else None
 
 
 def _matching_filament_profile_by_fields(
@@ -103,7 +117,7 @@ def _matching_filament_profile_by_fields(
 
 def match_cost_profile(
     profiles: list[FilamentProfile],
-    metadata: Metadata,
+    metadata: Metadata | GcodePlateMetadata,
 ) -> FilamentProfile | None:
     return _matching_filament_profile_by_fields(
         profiles, metadata.material_brand, metadata.material_type
@@ -114,23 +128,24 @@ def filament_profile_usage(session: Session) -> dict[int, int]:
     """Live-file count per filament profile id, using the same brand/type
     matching that drives cost estimates.
 
-    Selects only the two matched columns instead of hydrating full Metadata
-    rows — this scans every live file's metadata, so the row stays as thin as
-    the matching logic allows.
+    Group identical raw keys before applying the Python matching rules.
     """
     profiles = cost_profiles(session)
+    if not profiles:
+        return {}
     counts: dict[int, int] = defaultdict(int)
     rows = session.exec(
-        select(Metadata.material_brand, Metadata.material_type)
+        select(Metadata.material_brand, Metadata.material_type, func.count())
         .join(File, File.id == Metadata.file_id)
         .where(live(File))
+        .group_by(col(Metadata.material_brand), col(Metadata.material_type))
     ).all()
-    for material_brand, material_type in rows:
+    for material_brand, material_type, count in rows:
         profile = _matching_filament_profile_by_fields(
             profiles, material_brand, material_type
         )
         if profile is not None and profile.id is not None:
-            counts[profile.id] += 1
+            counts[profile.id] += count
     return dict(counts)
 
 
@@ -141,13 +156,16 @@ def printer_profile_usage(session: Session) -> dict[int, int]:
     from app.db.models import PrinterProfile
 
     profiles = list(session.exec(select(PrinterProfile)).all())
+    if not profiles:
+        return {}
     counts: dict[int, int] = defaultdict(int)
     rows = session.exec(
-        select(Metadata.printer_model)
+        select(Metadata.printer_model, func.count())
         .join(File, File.id == Metadata.file_id)
         .where(live(File))
+        .group_by(col(Metadata.printer_model))
     ).all()
-    for printer_model in rows:
+    for printer_model, count in rows:
         key = _normalise_profile_key(printer_model)
         if key is None:
             continue
@@ -157,6 +175,6 @@ def printer_profile_usage(session: Session) -> dict[int, int]:
                 _normalise_profile_key(profile.printer_model),
             ):
                 if profile.id is not None:
-                    counts[profile.id] += 1
+                    counts[profile.id] += count
                 break
     return dict(counts)

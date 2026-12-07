@@ -9,7 +9,7 @@ from typing import Optional
 
 from printstash_core.mesh.measurements import encode_volume
 from pydantic import ValidationError
-from sqlalchemy import bindparam, case, func, text
+from sqlalchemy import Select, bindparam, case, func, text
 from sqlmodel import Session, select
 
 from app.core.time import ensure_utc
@@ -32,6 +32,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.modules.derivatives.kinds import MESH_TYPES
 from app.modules.derivatives.sliced_reads import meshless_archives
 from app.modules.identity import rbac
 from app.modules.library import collection_tree
@@ -93,8 +94,10 @@ def metadata_read(
     return MetadataRead(**data)
 
 
-def _file_tag_names(session: Session, file_ids: list[int]) -> dict[int, list[str]]:
-    if not file_ids:
+def _file_tag_names(
+    session: Session, file_ids: list[int] | Select
+) -> dict[int, list[str]]:
+    if isinstance(file_ids, list) and not file_ids:
         return {}
     result: dict[int, list[str]] = defaultdict(list)
     rows = session.exec(
@@ -236,19 +239,7 @@ def _list_related_queries():
         .outerjoin(Metadata, Metadata.file_id == File.id)  # type: ignore[arg-type]
         .where(
             File.model_id.in_(bindparam("model_ids", expanding=True)),  # type: ignore[union-attr]
-            File.file_type.in_(  # type: ignore[attr-defined]
-                [
-                    FileType.STL,
-                    FileType.THREE_MF,
-                    FileType.OBJ,
-                    FileType.GLB,
-                    FileType.PLY,
-                    FileType.GLTF,
-                    FileType.THREE_DM,
-                    FileType.FBX,
-                    FileType.STEP,
-                ]
-            ),
+            File.file_type.in_(MESH_TYPES),  # type: ignore[attr-defined]
             live(File),
         )
         .order_by(File.model_id.asc(), File.version.desc()),

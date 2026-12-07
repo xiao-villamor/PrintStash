@@ -182,7 +182,7 @@ describe("Audit schedules", () => {
     expect(within(form).queryByLabelText("Frequency")).not.toBeInTheDocument();
     expect(within(form).queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
 
-    await user.click(within(form).getByRole("checkbox", { name: "Run automatically" }));
+    await user.click(within(form).getByRole("switch", { name: "Quick check Run automatically" }));
     expect(within(form).getByLabelText("Frequency")).toBeVisible();
     expect(within(form).getByLabelText("Day of week")).toHaveValue("6");
     expect(within(form).getByRole("option", { name: "Sunday" })).toBeInTheDocument();
@@ -201,7 +201,7 @@ describe("Audit schedules", () => {
       },
     });
     const form = await screen.findByRole("form", { name: "Quick check schedule" });
-    await user.click(within(form).getByRole("checkbox", { name: "Run automatically" }));
+    await user.click(within(form).getByRole("switch", { name: "Quick check Run automatically" }));
     await user.click(within(form).getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(view.requestsWithMethod("PUT")[0]?.body).toContain('"enabled":true'),
@@ -220,7 +220,7 @@ describe("Audit schedules", () => {
       },
     });
     const form = await screen.findByRole("form", { name: "Quick check schedule" });
-    await user.click(within(form).getByRole("checkbox", { name: "Run automatically" }));
+    await user.click(within(form).getByRole("switch", { name: "Quick check Run automatically" }));
     await user.selectOptions(within(form).getByLabelText("Frequency"), "monthly");
     await user.click(within(form).getByText("Advanced settings"));
     await user.selectOptions(
@@ -252,7 +252,7 @@ describe("Audit schedules", () => {
     });
     const form = await screen.findByRole("form", { name: "Quick check schedule" });
     await user.click(within(form).getByText("Advanced settings"));
-    await user.click(within(form).getByRole("checkbox", { name: "Paused" }));
+    await user.click(within(form).getByRole("switch", { name: "Paused" }));
     await user.click(within(form).getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(view.requestsWithMethod("PUT")[0]?.body).toContain('"paused":true'));
   });
@@ -272,7 +272,7 @@ describe("Audit schedules", () => {
 
   it("shows a recoverable loading failure", async () => {
     renderApp(<AuditSchedulePanel />);
-    expect(await screen.findByText("Could not load audit schedules.")).toBeVisible();
+    expect(await screen.findByText("Automatic checks could not be loaded.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 
@@ -284,7 +284,7 @@ describe("Audit schedules", () => {
       },
     });
     expect(await screen.findByRole("form", { name: "Quick check schedule" })).toBeVisible();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Check history could not be loaded");
+    expect(screen.queryByRole("heading", { name: "Recent checks" })).not.toBeInTheDocument();
   });
 
   it("shows the full-check cost acknowledgement without opening advanced settings", async () => {
@@ -310,7 +310,7 @@ describe("Audit schedules", () => {
       },
     });
     const form = await screen.findByRole("form", { name: "Quick check schedule" });
-    await user.click(within(form).getByRole("checkbox", { name: "Run automatically" }));
+    await user.click(within(form).getByRole("switch", { name: "Quick check Run automatically" }));
     await user.click(within(form).getByRole("button", { name: "Save changes" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not save audit schedule");
     expect(within(form).getByRole("button", { name: "Save changes" })).toBeEnabled();

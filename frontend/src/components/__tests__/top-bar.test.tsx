@@ -123,10 +123,11 @@ describe("TopBar", () => {
         seed: [[queryKeys.model(1), aModel({ name: "Garden bracket", collection })]],
       });
 
-      expect(
-        within(screen.getByRole("navigation", { name: "Breadcrumbs" })).getByText("Garden bracket"),
-      ).toBeVisible();
-      const link = screen.getByRole("link", { name: "Back" });
+      const breadcrumb = within(screen.getByRole("navigation", { name: "Breadcrumbs" }));
+      expect(breadcrumb.getByText("Garden bracket")).toBeVisible();
+      expect(breadcrumb.getAllByRole("link")).toHaveLength(1);
+      const link = breadcrumb.getByRole("link", { name: "Back" });
+      expect(link).toHaveTextContent("Library");
       const target = new URL(link.getAttribute("href") ?? "", "http://test");
       expect(target.pathname).toBe("/");
       expect(target.searchParams.get("c")).toBe(expected);
@@ -223,10 +224,18 @@ describe("TopBar", () => {
         },
       );
 
-      await waitFor(() => expect(screen.getByRole("button", { name: "Upload" })).toBeEnabled());
-      expect(
-        app.requests().filter((request) => request.url.includes("/collections/search")),
-      ).toHaveLength(1);
+      await waitFor(() =>
+        expect(
+          app.requests().filter((request) => request.url.includes("/collections/search")),
+        ).toHaveLength(1),
+      );
+      expect(app.requests().filter((r) => r.url.includes("/collections/search"))).toHaveLength(1);
+    });
+
+    it("leaves Upload to the Library header on the Library itself", () => {
+      renderTopBar({ at: "/", auth: memberSession() });
+
+      expect(screen.queryByRole("button", { name: "Upload" })).not.toBeInTheDocument();
     });
   });
 
@@ -264,26 +273,23 @@ describe("TopBar", () => {
   });
 
   describe("home link", () => {
-    it("returns to the vault root by default", () => {
-      renderTopBar({ at: "/settings" });
+    it("returns to the Library from Getting started", async () => {
+      const user = userEvent.setup();
+      renderTopBar({ at: "/getting-started" });
 
-      expect(
-        within(screen.getByRole("navigation", { name: "Breadcrumbs" })).getByRole("link", {
-          name: "PrintStash",
-        }),
-      ).toHaveAttribute("href", "/");
+      const breadcrumb = within(screen.getByRole("navigation", { name: "Breadcrumbs" }));
+      await user.click(breadcrumb.getByRole("link", { name: "Library" }));
+      expect(screen.getByTestId("location")).toHaveTextContent(/^\/$/);
     });
 
     it("returns to the collection the user was last in", () => {
-      // The logo is the way back to browsing, so dropping the remembered folder
-      // means every trip through settings costs the user their place.
       localStorage.setItem("printstash.last.collection", "Calibration/Boats");
 
       renderTopBar({ at: "/settings" });
 
       expect(
         within(screen.getByRole("navigation", { name: "Breadcrumbs" })).getByRole("link", {
-          name: "PrintStash",
+          name: "Library",
         }),
       ).toHaveAttribute("href", "/?c=Calibration%2FBoats");
     });
@@ -297,6 +303,20 @@ describe("TopBar", () => {
       await user.click(screen.getByRole("button", { name: "Notifications" }));
 
       expect(screen.getByRole("dialog")).toBeInTheDocument();
+    });
+
+    it("closes the task list when focus leaves it", async () => {
+      const user = userEvent.setup();
+      renderTopBar();
+      await user.click(screen.getByRole("button", { name: "Notifications" }));
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+      const outside = document.createElement("button");
+      document.body.append(outside);
+      outside.focus();
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      outside.remove();
     });
   });
 });

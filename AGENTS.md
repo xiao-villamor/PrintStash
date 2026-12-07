@@ -48,6 +48,7 @@ Rows are cumulative. Revisit the relevant routes if the scope grows.
 | Module placement, dependency boundaries, or a shared package | [codebase-architecture](.agents/skills/codebase-architecture/SKILL.md) |
 | Backend, configuration, database, Jobs, or printer providers | [backend-engineering](.agents/skills/backend-engineering/SKILL.md) and its matching references |
 | React, UI, routing, or motion | [frontend-engineering](.agents/skills/frontend-engineering/SKILL.md), plus [ui-capture](.agents/skills/ui-capture/SKILL.md) for visual and motion checks |
+| UI design, visual feedback, or accessibility review | [printstash-design](.agents/skills/printstash-design/SKILL.md) |
 | API, events, or server-backed reads and writes | [frontend-backend-integration](.agents/skills/frontend-backend-integration/SKILL.md) |
 | Pending Imports, URL capture, provenance, provider connections, or browser extension | [capture-engineering](.agents/skills/capture-engineering/SKILL.md) |
 | Design, write, change, delete, or audit tests | [create-tests](.agents/skills/create-tests/SKILL.md), including its mandatory coverage matrix |
@@ -125,9 +126,12 @@ fixes with a failing regression. Include the [coverage matrix](.agents/skills/cr
 in the response and PR when writing, changing, deleting, or auditing tests.
 
 CI definitions live in [`.github/workflows/`](.github/workflows/). `PR gate`
-is required. Use [run-tests](.agents/skills/run-tests/SKILL.md) for local
-scope, the backend Deep CI handoff gate, and exact-commit verification.
-Backend, core, and frontend coverage floors measure branches in Deep CI.
+is required. Deep CI runs only on explicit manual dispatch; start it only when
+the user explicitly requests Deep CI. Image publication requires a successful
+Deep CI run on the exact release SHA before tagging. Use
+[run-tests](.agents/skills/run-tests/SKILL.md) for local scope and exact-commit
+verification. Backend, core, and frontend coverage floors measure branches in
+Deep CI.
 
 Keep plans, audit notes, measurements, benchmarks, review ledgers, and
 validation reports under ignored `reports/`. Never publish or quote them.

@@ -45,6 +45,8 @@ function renderView(options: RenderAppOptions & { initialModel?: ModelRead | nul
   return renderApp(<ModelDetailClientView id={1} initialModel={initialModel} />, {
     routes: {
       "GET /api/v1/models/1/print-jobs": json([]),
+      "GET /api/v1/models/1/related-profiles": json({ items: [], has_more: false }),
+      "GET /api/v1/models/1/provenance": json({ edit_version: 1, sources: [] }),
       "GET /api/v1/models/1/printer-files": json([]),
       "GET /api/v1/printers": json([]),
       "GET /api/v1/collections": json([]),
@@ -129,9 +131,25 @@ describe("ModelDetailClientView", () => {
     });
 
     expect(screen.getByText("Benchy")).toBeVisible();
-    const error = await screen.findByText("Couldn’t load this model");
+    const title = await screen.findByRole("heading", { name: "Couldn’t load this model" });
+    const alert = within(title.closest('[role="alert"]')!);
+    expect(alert.getByText("The server had a problem. Try again in a moment.")).toBeVisible();
+  });
+
+  it("confines a background Model failure to the Preview region", async () => {
+    const { client } = renderView({
+      initialModel: aModel(),
+      routes: { "GET /api/v1/models/1": json({ detail: "boom" }, 500) },
+    });
+    await screen.findByText("Benchy");
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.model(1), exact: true });
+    });
+
+    const preview = screen.getByRole("region", { name: "Preview" });
     expect(
-      within(error.closest('[role="alert"]')!).getByRole("button", { name: "Retry" }),
+      await within(preview).findByRole("alert", { name: "Couldn’t load this model" }),
     ).toBeVisible();
   });
 
@@ -235,10 +253,11 @@ describe("ModelDetailClientView", () => {
       expect(screen.queryByRole("link", { name: /Sign in/ })).not.toBeInTheDocument();
     });
 
-    it("invites a retry for a server error", async () => {
+    it("explains a server error in the page alert", async () => {
       renderView({ routes: { "GET /api/v1/models/1": json({ detail: "boom" }, 500) } });
 
-      expect(await screen.findByText("Couldn’t load this model")).toBeInTheDocument();
+      const alert = within(await screen.findByRole("alert", { name: "Couldn’t load this model" }));
+      expect(alert.getByText("The server had a problem. Try again in a moment.")).toBeVisible();
     });
   });
 });

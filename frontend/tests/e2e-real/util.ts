@@ -1,6 +1,7 @@
 import {
   expect,
   type APIResponse,
+  type Locator,
   type Page,
   type Response,
   type TestInfo,
@@ -18,6 +19,18 @@ export async function collapseNavigationSidebar(page: Page): Promise<void> {
   if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator("#collections-pane")).toHaveCSS("width", "0px");
+}
+
+/** Reveal a collection card that may be outside the initial strip. */
+export async function revealCollectionCard(page: Page, path: string): Promise<Locator> {
+  const shelf = page.getByRole("main").getByRole("region", { name: "Library", exact: true });
+  await settleLibraryRead(page, shelf);
+  const card = shelf.locator(`[data-collection-path="${path}"]`);
+  const more = shelf.getByRole("button", { name: /^\d+ more$/ });
+  await expect(card.or(more).first()).toBeVisible();
+  if (!(await card.isVisible())) await more.click();
+  await expect(card).toBeVisible();
+  return card;
 }
 
 /** Read original embedded settings verbatim; never synthesize missing print metadata. */
@@ -305,11 +318,6 @@ export async function seedExpiredStaging(): Promise<{ itemId: number; path: stri
   return JSON.parse(stdout);
 }
 
-/** Library commands are visible beside Filters at every viewport width. */
-export async function openLibraryTools(page: Page): Promise<void> {
-  await expect(page.getByRole("group", { name: "Library tools", exact: true })).toBeVisible();
-}
-
 /** Toolbar actions use native button semantics on every viewport. */
 export function libraryTool(page: Page, name: "New collection") {
   return page.getByRole("main").getByRole("button", { name, exact: true });
@@ -382,10 +390,8 @@ export async function openModelPage(page: Page, name: string): Promise<void> {
   await expect(page).toHaveURL(/\/models\/\d+(?:\?|$)/);
 }
 
-// Share/Edit details/Delete model live behind the "Model actions" dropdown on
-// the model detail page. Opens it and returns the named menu item locator
-// (still closed/disabled-checkable — call .click() to also close the menu).
-export function modelActionItem(page: Page, name: "Share" | "Edit details" | "Delete model") {
+// The detail header exposes editing directly, with other actions in its menu.
+export function modelActionItem(page: Page, name: "Share" | "Delete model") {
   return page.getByRole("menuitem", { name, exact: true });
 }
 
@@ -393,7 +399,11 @@ export async function clickModelAction(
   page: Page,
   name: "Share" | "Edit details" | "Delete model",
 ): Promise<void> {
-  await page.getByRole("heading", { level: 1 }).click({ button: "right" });
+  if (name === "Edit details") {
+    await page.getByRole("button", { name, description: name, exact: true }).click();
+    return;
+  }
+  await page.getByRole("button", { name: "More model actions", exact: true }).click();
   await modelActionItem(page, name).click();
 }
 
@@ -414,11 +424,11 @@ export async function createCollectionViaVault(
       }),
     );
   }
-  await openLibraryTools(page);
   await libraryTool(page, "New collection").click();
   const input = page
     .getByRole("dialog", { name: "New collection", exact: true })
-    .getByRole("textbox", { name: "Name", exact: true });
+    .getByRole("textbox", { name: "Name", exact: true })
+    .or(page.getByRole("textbox", { name: "Collection name", exact: true }));
   await input.fill(name);
   await input.press("Enter");
   await expect(input).toBeHidden();
@@ -438,6 +448,47 @@ type UploadOpts = {
   meshFile?: FixtureUpload;
   gcodeFile?: FixtureUpload;
 };
+
+type IngestFixtureMultipart = {
+  file: FixtureUpload;
+  model_name: string;
+  tags?: string;
+  collection?: string;
+};
+
+/** Prepare a single-file Model for tests whose browser flow begins after import. */
+export async function ingestModelFixture(
+  page: Page,
+  name: string,
+  artifact: "stl" | "gcode",
+  options: { tag?: string; collection?: string } = {},
+): Promise<void> {
+  const isMesh = artifact === "stl";
+  const multipart: IngestFixtureMultipart = {
+    file: {
+      name: `${name}.${artifact}`,
+      mimeType: isMesh ? "model/stl" : "text/plain",
+      buffer: Buffer.from(isMesh ? stlFor(name) : gcodeFor(name)),
+    },
+    model_name: name,
+  };
+  if (options.tag !== undefined) multipart.tags = options.tag;
+  if (options.collection !== undefined) multipart.collection = options.collection;
+  const accepted = await page.request.post(`/api/v1/ingest/${isMesh ? "model" : "orca"}`, {
+    multipart,
+  });
+  await completedJob(page, accepted);
+}
+
+export async function selectUploadCollection(page: Page, dialog: Locator, collection: string) {
+  await dialog.getByRole("button", { name: "Collection", exact: true }).click();
+  // Search paginated results by leaf name, then select the full displayed path.
+  await page
+    .getByRole("textbox", { name: "Find destination", exact: true })
+    .fill(collection.slice(collection.lastIndexOf("/") + 1));
+  const path = collection.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await page.getByRole("option", { name: new RegExp(`^${path} \\(\\d+\\)$`) }).click();
+}
 
 // Upload a model through the real upload flow and wait for async ingestion to
 // surface it. With a collection it lands inside that collection, not at root.
@@ -470,17 +521,7 @@ export async function uploadModel(page: Page, name: string, opts: UploadOpts = {
   }
   await dialog.getByLabel("Model name").fill(name);
 
-  if (collection) {
-    await dialog.getByRole("button", { name: "Collection" }).click();
-    // Destination results are paginated. Search by the leaf name before selecting
-    // the full displayed path, including when earlier flows created other folders.
-    await page
-      .getByRole("textbox", { name: "Find destination", exact: true })
-      .fill(collection.slice(collection.lastIndexOf("/") + 1));
-    // Anchor the path before its count so a parent's nested folders cannot
-    // match while the debounced search still shows the previous results.
-    await page.getByRole("option", { name: new RegExp(collection + " \\(\\d+\\)$") }).click();
-  }
+  if (collection) await selectUploadCollection(page, dialog, collection);
   if (tag) {
     const tagInput = dialog.getByPlaceholder("Add tags");
     await tagInput.fill(tag);
@@ -488,7 +529,7 @@ export async function uploadModel(page: Page, name: string, opts: UploadOpts = {
     await expect(dialog.getByRole("button", { name: `Remove ${tag}`, exact: true })).toBeVisible();
   }
 
-  await page.getByRole("button", { name: /upload to vault/i }).click();
+  await page.getByRole("button", { name: /upload to library/i }).click();
   await expect(dialog).toHaveCount(0);
 
   if (mesh || gcode) {

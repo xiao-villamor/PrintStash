@@ -7,6 +7,7 @@ import { useUiLocale } from "@/lib/i18n";
 import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { Modal } from "@/components/ui/modal";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
 import "./printer-detail-content.css";
 
 import { usePrinterMaterials } from "@/features/printers/materials";
@@ -15,11 +16,11 @@ import { useSpoolmanStatus, useSpools } from "@/lib/queries";
 import { toast } from "@/lib/toast";
 import type { MaterialSlotRead, PrinterMaterialStateRead, PrinterRead } from "@/types";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Input, inputClasses } from "@/components/ui/input";
+import { MachineMaterials } from "@/components/printer-machine";
 import { Skeleton } from "@/components/ui/skeleton";
 
-const selectClassName =
-  "h-10 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-disabled disabled:opacity-50";
+const selectClassName = inputClasses;
 
 /** Whether a manual feed is loaded with filament, known empty, or unreported. */
 type SlotState = "loaded" | "empty" | "unknown";
@@ -59,18 +60,29 @@ function slotStateLabel(state: SlotState): string {
 export function PrinterMaterials({
   printer,
   actionsHost,
+  inWorkspace = false,
 }: {
   printer: PrinterRead;
   actionsHost?: HTMLDivElement | null;
+  inWorkspace?: boolean;
 }) {
-  return <MaterialEditor key={printer.id} printer={printer} actionsHost={actionsHost} />;
+  return (
+    <MaterialEditor
+      key={printer.id}
+      printer={printer}
+      actionsHost={actionsHost}
+      inWorkspace={inWorkspace}
+    />
+  );
 }
 function MaterialEditor({
   printer,
   actionsHost,
+  inWorkspace = false,
 }: {
   printer: PrinterRead;
   actionsHost?: HTMLDivElement | null;
+  inWorkspace?: boolean;
 }) {
   useUiLocale();
   const nozzleId = useId();
@@ -194,7 +206,9 @@ function MaterialEditor({
     return (
       <div role="alert" className="space-y-3">
         <p>{uiText("materials.loadFailed")}</p>
-        <Button onClick={() => void owner.query.refetch()}>{uiText("Retry")}</Button>
+        <Button variant="outline" onClick={() => void owner.query.refetch()}>
+          {uiText("Retry")}
+        </Button>
       </div>
     );
   if (!state)
@@ -280,14 +294,12 @@ function MaterialEditor({
   }
   return (
     <div className="printer-reference-surface printer-materials-reference">
-      {actionsHost ? (
-        createPortal(actions, actionsHost)
-      ) : (
-        <div className="flex justify-end">{actions}</div>
-      )}
+      {actionsHost
+        ? createPortal(actions, actionsHost)
+        : !inWorkspace && <div className="flex justify-end">{actions}</div>}
       {!editing && !loadedTarget && reviewContent}
       <div className="printer-materials-nozzle">
-        <label htmlFor={nozzleId} className="space-y-2 text-[13px] font-medium text-foreground">
+        <label htmlFor={nozzleId} className="space-y-2 text-field font-medium text-foreground">
           {uiText("Tool 0 nozzle diameter (mm)")}
           {state.tools.some((tool) => tool.tool_key === "tool0" && tool.source !== "manual") && (
             <span className="block text-xs font-normal leading-relaxed text-muted-foreground">
@@ -299,7 +311,7 @@ function MaterialEditor({
         </label>
         <Input
           id={nozzleId}
-          className="h-[34px] text-[13px]"
+          className="text-field"
           type="number"
           min="0.1"
           max="5"
@@ -310,29 +322,72 @@ function MaterialEditor({
           placeholder={uiText("Unknown")}
         />
       </div>
+      {inWorkspace &&
+        (owner.query.data ?? state).tools.some((tool) => tool.tool_key !== "tool0") && (
+          <dl className="printer-machine-facts">
+            {(owner.query.data ?? state).tools
+              .filter((tool) => tool.tool_key !== "tool0")
+              .map((tool) => (
+                <div key={`${tool.tool_key}:${tool.label}`}>
+                  <dt>{tool.label}</dt>
+                  <dd>
+                    {!tool.stale && tool.nozzle_diameter_mm !== null
+                      ? uiText("{value1} mm", { value1: tool.nozzle_diameter_mm })
+                      : uiText("Unknown")}
+                  </dd>
+                </div>
+              ))}
+          </dl>
+        )}
+      {inWorkspace && providerSlots.some((slot) => slot.source === "bambu_ams") && (
+        <MachineMaterials
+          setup={{
+            slots: providerSlots.filter((slot) => slot.source === "bambu_ams"),
+            nozzle: undefined,
+            isPending: false,
+            isError: false,
+          }}
+          reportsMaterials
+          heading={uiText("Provider state")}
+        />
+      )}
       <div className="printer-reference-list">
-        {providerSlots.map((slot) => (
-          <div key={`${slot.source}-${slot.slot_key}`} className="printer-reference-row">
-            <div>
-              <h3>{slot.label}</h3>
-              <p>
-                {sourceLabel(slot)} ·{" "}
-                {slot.state === "loaded"
-                  ? [slot.material_brand, slot.material_type].filter(Boolean).join(" · ") ||
-                    uiText("Unknown")
-                  : slotStateLabel(slot.state)}
-                {slot.state === "loaded" ? ` · ${slotStateLabel(slot.state)}` : ""}
-                {slot.observed_at
-                  ? ` · ${new Date(slot.observed_at).toLocaleString(currentLocale())}`
-                  : ""}
-              </p>
+        {providerSlots
+          .filter((slot) => !inWorkspace || slot.source !== "bambu_ams")
+          .map((slot) => (
+            <div key={`${slot.source}-${slot.slot_key}`} className="printer-reference-row">
+              <div>
+                <h3>{slot.label}</h3>
+                <p>
+                  {sourceLabel(slot)} ·{" "}
+                  {slot.state === "loaded"
+                    ? [slot.material_brand, slot.material_type].filter(Boolean).join(" · ") ||
+                      uiText("Unknown")
+                    : slotStateLabel(slot.state)}
+                  {slot.state === "loaded" ? ` · ${slotStateLabel(slot.state)}` : ""}
+                  {slot.observed_at
+                    ? ` · ${new Date(slot.observed_at).toLocaleString(currentLocale())}`
+                    : ""}
+                </p>
+              </div>
             </div>
-          </div>
-        ))}
-        {slots.map((slot) => (
-          <div key={slot.slot_key} className="printer-reference-row">
+          ))}
+        {slots.map((slot, index) => (
+          <div key={`${slot.slot_key}:${index}`} className="printer-reference-row">
             <div>
-              <h3>{slot.label}</h3>
+              <h3 className="flex items-center gap-2">
+                {inWorkspace &&
+                  slot.state === "loaded" &&
+                  slot.color_hex &&
+                  /^#[\da-f]{6}$/i.test(slot.color_hex) && (
+                    <span
+                      aria-hidden="true"
+                      className="size-3 rounded-md border border-border"
+                      style={{ backgroundColor: slot.color_hex }}
+                    />
+                  )}
+                {slot.label}
+              </h3>
               <p>
                 {uiText("Manual feed")} · {slotStateLabel(slot.state)}
                 {slot.material_type ? ` · ${slot.material_type}` : ""}
@@ -363,7 +418,7 @@ function MaterialEditor({
               )}
               <Button
                 size="xs"
-                variant="ghost"
+                variant="danger"
                 disabled={disabled}
                 onClick={() =>
                   setSlots((current) => current.filter((row) => row.slot_key !== slot.slot_key))
@@ -385,6 +440,7 @@ function MaterialEditor({
           "Selecting a tracked spool does not mark it loaded; use “Set as loaded” explicitly.",
         )}
       </p>
+      {inWorkspace && <div className="flex justify-end border-t border-border pt-3">{actions}</div>}
       <Modal
         open={editing !== null}
         onClose={() => {
@@ -418,7 +474,7 @@ function MaterialEditor({
             {reviewContent}
             <fieldset className="space-y-4 border-t border-border pt-4">
               <legend className="pr-3 text-sm font-semibold">{uiText("Feed state")}</legend>
-              <label className="block space-y-2 text-[13px] font-medium">
+              <label className="block space-y-2 text-field font-medium">
                 {uiText("Feed label")}
                 <Input
                   value={editing.label}
@@ -426,7 +482,7 @@ function MaterialEditor({
                   onChange={(event) => setEditing({ ...editing, label: event.target.value })}
                 />
               </label>
-              <label className="block space-y-2 text-[13px] font-medium">
+              <label className="block space-y-2 text-field font-medium">
                 {uiText("State")}
                 <select
                   className={selectClassName}
@@ -445,7 +501,7 @@ function MaterialEditor({
             <fieldset className="space-y-4 border-t border-border pt-4">
               <legend className="pr-3 text-sm font-semibold">{uiText("Material")}</legend>
               <div className="grid gap-4 sm:grid-cols-2">
-                <label className="block space-y-2 text-[13px] font-medium">
+                <label className="block space-y-2 text-field font-medium">
                   {uiText("Material type")}
                   <Input
                     value={editing.material_type}
@@ -455,7 +511,7 @@ function MaterialEditor({
                     }
                   />
                 </label>
-                <label className="block space-y-2 text-[13px] font-medium">
+                <label className="block space-y-2 text-field font-medium">
                   {uiText("Brand")}
                   <Input
                     value={editing.material_brand}
@@ -465,9 +521,9 @@ function MaterialEditor({
                     }
                   />
                 </label>
-                <label className="block space-y-2 text-[13px] font-medium">
+                <label className="block space-y-2 text-field font-medium">
                   {uiText("Color")}
-                  <div className="flex h-10 items-center gap-3 border border-input bg-card px-3">
+                  <div className="flex h-10 items-center gap-3 rounded-md border border-input bg-field-surface px-3">
                     <input
                       type="color"
                       aria-label={uiText("Color")}
@@ -483,7 +539,7 @@ function MaterialEditor({
                   </div>
                 </label>
                 {spoolmanEnabled && (
-                  <label className="block space-y-2 text-[13px] font-medium">
+                  <label className="block space-y-2 text-field font-medium">
                     {uiText("Tracked spool")}
                     <select
                       className={selectClassName}
@@ -512,31 +568,20 @@ function MaterialEditor({
           </div>
         )}
       </Modal>
-      <Modal
+      <ConfirmModal
         open={loadedTarget !== null}
-        onClose={() => {
-          if (!busy) setLoadedTarget(null);
+        onClose={() => setLoadedTarget(null)}
+        onConfirm={() => {
+          if (loadedTarget) persistSlot(loadedTarget);
         }}
+        variant="default"
+        busy={busy}
+        confirmDisabled={disabled}
         title={uiText("Set {value1} as loaded?", { value1: loadedTarget?.label ?? "" })}
         description={uiText(
           "This updates manually recorded material state. It does not change material physically loaded in the printer.",
         )}
-        footer={
-          <>
-            <Button variant="outline" disabled={busy} onClick={() => setLoadedTarget(null)}>
-              {uiText("Cancel")}
-            </Button>
-            <Button
-              loading={busy}
-              disabled={disabled}
-              onClick={() => {
-                if (loadedTarget) persistSlot(loadedTarget);
-              }}
-            >
-              {uiText("Confirm loaded feed")}
-            </Button>
-          </>
-        }
+        confirmLabel={uiText("Confirm loaded feed")}
       >
         {reviewContent}
         <dl className="printer-reference-facts">
@@ -553,7 +598,7 @@ function MaterialEditor({
             <dd>{loadedTarget?.material_type || uiText("Unknown")}</dd>
           </div>
         </dl>
-      </Modal>
+      </ConfirmModal>
     </div>
   );
 }

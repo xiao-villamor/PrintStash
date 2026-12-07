@@ -1,4 +1,4 @@
-"""TAR, 7z and RAR archives become the stored ZIP the review flow reads.
+"""TAR, 7z, RAR and inner ZIP archives become the stored ZIP the review flow reads.
 
 The review lists entry ids from that ZIP and the later selection rewrites the
 archive again, so the output must be byte-identical every time. The rewrite is
@@ -17,7 +17,13 @@ from printstash_core.files.archives import ArchiveLimits, ArchivePolicyError
 
 from app.modules.ingestion import archive_formats
 from app.modules.ingestion.archive_formats import ArchiveFormat
-from tests.factories.content import rar_bytes, seven_zip_bytes, tar_bytes, zip_bytes
+from tests.factories.content import (
+    encrypted_zip_bytes,
+    rar_bytes,
+    seven_zip_bytes,
+    tar_bytes,
+    zip_bytes,
+)
 
 LIMITS = ArchiveLimits(
     max_entries=10,
@@ -39,6 +45,8 @@ def _build(archive: ArchiveFormat, entries: dict[str, bytes]) -> bytes:
         return tar_bytes(entries)
     if archive is ArchiveFormat.SEVEN_ZIP:
         return seven_zip_bytes(entries)
+    if archive is ArchiveFormat.ZIP:
+        return zip_bytes(entries)
     return rar_bytes(entries)
 
 
@@ -52,7 +60,12 @@ def _transcode(tmp_path: Path, archive: ArchiveFormat, data: bytes, name="out.zi
     return target
 
 
-FORMATS = [ArchiveFormat.TAR, ArchiveFormat.SEVEN_ZIP, ArchiveFormat.RAR]
+FORMATS = [
+    ArchiveFormat.TAR,
+    ArchiveFormat.SEVEN_ZIP,
+    ArchiveFormat.RAR,
+    ArchiveFormat.ZIP,
+]
 
 
 class TestFormatNames:
@@ -573,7 +586,7 @@ class TestSevenZipMembers:
     def test_refuses_an_encrypted_archive(self, tmp_path) -> None:
         data = seven_zip_bytes({"a.stl": b"x"}, password="secret")
 
-        with pytest.raises(ArchivePolicyError, match="archive_invalid"):
+        with pytest.raises(ArchivePolicyError, match="archive_encrypted"):
             _transcode(tmp_path, ArchiveFormat.SEVEN_ZIP, data)
 
     def test_refuses_bytes_that_are_not_a_7z(self, tmp_path) -> None:
@@ -600,6 +613,76 @@ class TestSevenZipMembers:
 
         with zipfile.ZipFile(out) as result:
             assert {name: result.read(name) for name in result.namelist()} == entries
+
+
+class TestZipMembers:
+    def test_refuses_an_encrypted_member(self, tmp_path) -> None:
+        data = encrypted_zip_bytes({"a.stl": b"solid"})
+
+        with pytest.raises(ArchivePolicyError, match="archive_encrypted"):
+            _transcode(tmp_path, ArchiveFormat.ZIP, data)
+
+    def test_drops_a_symbolic_link(self, tmp_path) -> None:
+        import io
+        import stat
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("a.stl", b"solid")
+            link = zipfile.ZipInfo("secret.stl")
+            link.external_attr = (stat.S_IFLNK | 0o777) << 16
+            archive.writestr(link, "/etc/passwd")
+
+        target = _transcode(tmp_path, ArchiveFormat.ZIP, buffer.getvalue())
+
+        with zipfile.ZipFile(target) as output:
+            assert output.namelist() == ["a.stl"]
+
+    def test_refuses_a_member_that_fails_its_checksum(self, tmp_path) -> None:
+        data = bytearray(zip_bytes({"a.stl": b"solid original"}, compress=False))
+        data[data.find(b"original")] = ord("O")
+
+        with pytest.raises(ArchivePolicyError, match="archive_invalid"):
+            _transcode(tmp_path, ArchiveFormat.ZIP, bytes(data))
+
+    def test_refuses_a_central_directory_over_its_limit(self, tmp_path) -> None:
+        source = tmp_path / "source.zip"
+        source.write_bytes(zip_bytes({f"{index}.stl": b"s" for index in range(5)}))
+        limits = ArchiveLimits(
+            max_entries=10,
+            max_entry_bytes=1000,
+            max_total_bytes=1500,
+            max_central_directory_bytes=64,
+            max_path_bytes=64,
+            max_depth=3,
+        )
+
+        with pytest.raises(ArchivePolicyError, match="archive_too_large"):
+            archive_formats.plan_zip(
+                source,
+                ArchiveFormat.ZIP,
+                limits=limits,
+                keep=lambda _name: True,
+                on_chunk=lambda: None,
+            )
+
+
+class TestPlanZip:
+    @pytest.mark.parametrize("archive", FORMATS, ids=lambda archive: archive.value)
+    def test_plans_the_kept_files_with_their_inflated_bytes(
+        self, tmp_path, archive
+    ) -> None:
+        source = tmp_path / "source"
+        source.write_bytes(_build(archive, ENTRIES))
+
+        plan = archive_formats.plan_zip(
+            source, archive, limits=LIMITS, keep=_keep, on_chunk=lambda: None
+        )
+
+        assert (plan.files, plan.inflated_bytes) == (
+            2,
+            len(b"solid a") + len(b"PK-3mf"),
+        )
 
 
 class TestRarMembers:

@@ -11,7 +11,7 @@ from sqlalchemy.engine.url import make_url
 from sqlmodel import select
 
 from app.core.config import settings
-from app.core.security import require_superuser
+from app.core.security import allow_mcp_administration, require_superuser
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     ArtifactUploadSession,
@@ -413,6 +413,7 @@ def _spoolman_probe() -> dict:
 )
 def health_details() -> dict:
     from app.modules.administration.vault_audit_policy import health as audit_health
+    from app.modules.analytics.health import projection_health
     from app.modules.storage.migration_progress import health as migration_health
 
     try:
@@ -425,6 +426,11 @@ def health_details() -> dict:
             migrations = migration_health(session)
     except Exception:
         migrations = {"ok": False, "error": "migration_health_unavailable"}
+    try:
+        with get_session_factory().scoped_session() as session:
+            analytics = projection_health(session)
+    except Exception:
+        analytics = {"ok": False, "available": False, "reason": "probe_failed"}
     out = {
         "status": "ok",
         "name": settings.app_name,
@@ -439,6 +445,7 @@ def health_details() -> dict:
     components = {
         "vault_audits": audits,
         "vault_migration": migrations,
+        "analytics": analytics,
         "database": _database_probe(),
         "storage": _storage_probe(),
         "capacity": _capacity_probe(),
@@ -465,6 +472,7 @@ def health() -> dict:
     return {
         "status": "ok",
         "name": settings.app_name,
+        "capture_import_intent": True,
         "storage": {
             "provider": storage.get("provider"),
             "capabilities": storage.get("capabilities", {}),
@@ -480,5 +488,6 @@ def health() -> dict:
     dependencies=[Depends(require_superuser)],
     summary="Check for a newer PrintStash release",
 )
+@allow_mcp_administration
 async def latest_release(refresh: bool = False) -> dict:
     return await get_release_status(settings.app_version, force=refresh)

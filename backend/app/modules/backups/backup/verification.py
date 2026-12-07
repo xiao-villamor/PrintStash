@@ -95,7 +95,7 @@ def verify_backup(
                     parsed = (
                         json.loads(stream.read().decode("utf-8")) if stream else None
                     )
-                except (ValueError, UnicodeDecodeError):
+                except ValueError, UnicodeDecodeError:
                     parsed = None
                 if isinstance(parsed, dict):
                     manifest = parsed
@@ -151,6 +151,10 @@ def verify_backup(
                     findings.append(
                         {"code": "backup_manifest_invalid", "member": "manifest.json"}
                     )
+                try:
+                    _archive_format_module._verify_telemetry_member(tar, manifest)
+                except RuntimeError:
+                    findings.append({"code": "backup_telemetry_invalid"})
                 expected_entries = manifest.get("files")
                 if not isinstance(expected_entries, list):
                     findings.append(
@@ -262,7 +266,7 @@ def verify_backup(
                                     "member": "file_count",
                                 }
                             )
-    except (tarfile.TarError, OSError, EOFError):
+    except tarfile.TarError, OSError, EOFError:
         findings.append({"code": "backup_manifest_invalid", "member": "archive"})
 
     manifest_version = str(manifest.get("version")) if manifest else None

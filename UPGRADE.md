@@ -1,5 +1,87 @@
 # PrintStash Upgrade Guide
 
+## Switching from ClickHouse to DuckDB
+
+This applies to installations that ran a development build with ClickHouse
+analytics. A retained ClickHouse URL pauses the analytics projection and
+telemetry sampling. The vault and Statistics stay available through the
+transactional SQLite or PostgreSQL database. The health details report
+`legacy_configuration` until the URL is changed.
+
+1. Before replacing the old build, use its Backups screen to create and verify
+   a full PrintStash backup while ClickHouse is still reachable. If telemetry
+   was collected, check the ZIP for `printer-telemetry.jsonl`. Keep the backup,
+   the old build and the ClickHouse volume until you have verified recovery.
+   Raw printer readings can only be recovered from the old ledger or a backup
+   containing it.
+2. Quiesce writes when taking the final backup if you plan to restore it to the
+   production vault. Stop all old API and worker processes. Remove the
+   ClickHouse Compose profile, `VAULT_ANALYTICS_READ_URL` and the old service
+   credentials from the new deployment. Keep the existing transactional
+   database and vault volume.
+3. For one unified process, set `VAULT_PROCESS_ROLE=all`,
+   `VAULT_API_RUNS_JOBS=true` and
+   `VAULT_ANALYTICS_URL=duckdb:///analytics/prints.duckdb`. Use one API server
+   process with a private DuckDB file. From source, install the `analytics`
+   extra. The reconciler rebuilds the print facts, dimensions and monthly
+   totals from the transactional vault, including frozen costs. An existing
+   DuckDB installation may also rebuild its projection after the upgrade, while
+   keeping its telemetry ledger.
+4. To recover the archived readings, restore the verified PrintStash backup on
+   the unified DuckDB deployment. The restore recovers the raw ledger and
+   rebuilds temperature rollups. A full restore also returns the vault to the
+   backup's point in time. Use a separate unified vault to recover or inspect
+   historical readings if the production vault has newer writes. Check the
+   readings for a known printer and time range before removing the old service
+   or volume. Set the intended telemetry retention before resuming sampling,
+   so the normal retention job keeps the historical period you need.
+
+Keep `VAULT_ANALYTICS_URL` empty on split API and worker deployments. With a
+DuckDB URL present, those roles report `unsupported_topology` and continue
+running the transactional vault. Keep any telemetry-bearing backup for restore
+on a unified deployment, since restoring it requires a DuckDB destination.
+
+## 0.16.0 notes
+
+Before installing 0.16.0, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
+for the published release. See the [changelog](CHANGELOG.md#0160) for the full scope.
+
+- Verify a backup of the application database, managed files, configuration, and
+  secrets. Back up files indexed from Library sources separately and keep the
+  previous image.
+- Stop all API and worker processes before changing the image, then restart
+  them together on the same version.
+- Startup applies application database migrations and upgrades the DBOS engine
+  schema to 3.7.0. Queued work resumes from the application database.
+- For rollback, stop every process and restore the pre-upgrade backup. A DBOS
+  3.3.0 process may be unable to read the upgraded engine database. See the
+  [DBOS rollback note](CHANGELOG.md#0160) before restarting the earlier image.
+
+For an upgrade to the previous release, use the [0.15.1 notes](#0151-notes).
+
+### Intermittent DBOS error on restart
+
+After upgrading a SQLite installation from 0.14.0 to 0.16.0, a restart can log
+`reconciler nudge failed` with `KeyError: <LaneName.RECONCILE: 'reconcile'>`
+while DBOS is starting. The server can finish starting after this error.
+Check `/api/v1/health`, then confirm that pending work progresses in Tasks.
+If the server stays unhealthy or work stalls, keep the full startup log when
+reporting the issue.
+
+## Upgrading with legacy background jobs
+
+When upgrading from 0.13 or earlier to a build with the fix for issue #656,
+PrintStash preserves jobs recorded with the old `generic` kind as upload
+history. The container applies the repair on startup. For source installs,
+run `uv run python -m app.db.migrate` from `backend/`. The
+[0.14.0 volume-layout instructions](#0140-one-data-volume) still apply.
+
+If an earlier attempt failed with `ck_jobs_kind_values` or a retry reports
+that `_alembic_tmp_artifact_derivatives` already exists, stop all API and
+worker processes. Restore the pre-upgrade database from your verified backup
+before starting the fixed build. If the failed attempt also changed the
+managed files, restore those from the same backup.
+
 ## 0.15.1 notes
 
 [PrintStash v0.15.1](https://github.com/xiao-villamor/PrintStash/releases/tag/v0.15.1)
@@ -92,7 +174,7 @@ derivative recipe; SQLite remains the default and existing data stays in place.
 Source installations of the application and shared core require Python 3.14 or
 newer. Recreate the backend virtual environment with Python 3.14 and run
 `uv sync --all-groups` before restarting API and worker processes. Development,
-CI and official images use Python 3.14.8; image installations need no host Python
+CI and official images use Python 3.14.10; image installations need no host Python
 upgrade. Earlier Python runtimes are no longer supported.
 
 <a id="unreleased-derivative-scheduling"></a>

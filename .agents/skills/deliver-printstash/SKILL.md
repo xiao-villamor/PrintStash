@@ -23,8 +23,8 @@ workflow delivers through an open PR. Merging requires separate authorization.
 4. Confirm the remote head matches the delivered commit. Verify `PR gate`
    succeeds for that head and resolve failed required checks. For a fork PR
    with an Actions approval requirement, report which run awaits a maintainer.
-   If backend changes require Deep CI, verify its backend partitions and
-   combined coverage gate for the same head per [run-tests](../run-tests/SKILL.md).
+   When the user explicitly requested Deep CI, verify its backend partitions
+   and combined coverage gate for the same head per [run-tests](../run-tests/SKILL.md).
 
 Report the PR URL, head SHA, and verified check result. Keep private evidence
 under `reports/`.

@@ -1,10 +1,10 @@
 "use client";
 
 import { uiText } from "@/lib/locale";
-import { useUiLocale } from "@/lib/i18n";
+import { useI18n, useUiLocale } from "@/lib/i18n";
 
 import { useId, useMemo, useState } from "react";
-import { FolderInput, Pencil, Plus, Tag, Trash2, X } from "lucide-react";
+import { Boxes, FolderInput, Pencil, Plus, Tag, Trash2, X } from "lucide-react";
 import { CollectionNodeRead, TagRead } from "@/types";
 import { CollectionPicker } from "@/components/collection-picker";
 import { FormField } from "@/components/ui/form-field";
@@ -31,7 +31,7 @@ export function BatchToolbar({
   onRenameCollections,
   onApplyTags,
   onDeleteSelection,
-  onClear,
+  onGroupAsMultipart,
 }: {
   modelCount: number;
   multipartCount?: number;
@@ -45,9 +45,11 @@ export function BatchToolbar({
   onRenameCollections: (names: Record<number, string>) => void;
   onApplyTags: (add: string[], remove: string[]) => void;
   onDeleteSelection: () => void;
-  onClear: () => void;
+  /** Offered for a plain selection of models; opens the multipart dialog with them. */
+  onGroupAsMultipart?: () => void;
 }) {
   useUiLocale();
+  const { t } = useI18n();
   const [moveOpen, setMoveOpen] = useState(false);
   const [tagOpen, setTagOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -60,7 +62,7 @@ export function BatchToolbar({
 
   return (
     <>
-      <div className="fixed inset-x-0 bottom-20 z-50 md:bottom-4 flex justify-center px-4 pointer-events-none">
+      <div className="fixed inset-x-0 bottom-20 z-dropdown md:bottom-4 flex justify-center px-4 pointer-events-none">
         <div
           data-state={state}
           className="pointer-events-auto flex items-center gap-2 rounded-full border border-border bg-background/95 px-3 py-2 shadow-lg backdrop-blur transition-[opacity,transform] duration-fast ease-out data-[state=closed]:translate-y-2 data-[state=closed]:opacity-0 motion-reduce:data-[state=closed]:translate-y-0"
@@ -91,6 +93,20 @@ export function BatchToolbar({
               {uiText("Tag")}
             </button>
           )}
+          {multipartCount === 0 &&
+            modelCount > 0 &&
+            selectedCollections.length === 0 &&
+            onGroupAsMultipart && (
+              <button
+                type="button"
+                onClick={onGroupAsMultipart}
+                disabled={busy}
+                className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted transition-colors disabled:opacity-50"
+              >
+                <Boxes className="h-4 w-4 text-muted-foreground" />
+                {t("multipart.groupSelection")}
+              </button>
+            )}
           {multipartCount === 0 && selectedCollections.length > 0 && (
             <button
               type="button"
@@ -102,6 +118,7 @@ export function BatchToolbar({
               {uiText(" Rename")}
             </button>
           )}
+          <div className="h-5 w-px bg-border" />
           <button
             type="button"
             onClick={() => setDeleteOpen(true)}
@@ -110,16 +127,6 @@ export function BatchToolbar({
           >
             <Trash2 className="h-4 w-4" />
             {uiText("Delete")}
-          </button>
-          <div className="h-5 w-px bg-border" />
-          <button
-            type="button"
-            onClick={onClear}
-            disabled={busy}
-            className="rounded-full p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-50"
-            aria-label={uiText("Clear selection")}
-          >
-            <X className="h-4 w-4" />
           </button>
         </div>
       </div>
@@ -179,7 +186,7 @@ export function BatchToolbar({
               )
             : selectedCollections.length
               ? uiText(
-                  "Folders cannot be restored. Their models can be restored from Trash to All Models.",
+                  "Folders cannot be restored. Their models can be restored from Trash to the Library root.",
                 )
               : uiText("They move to trash and can be restored until purged.")
         }
@@ -223,11 +230,17 @@ function MoveDialog({
       className="max-w-md"
       footer={
         <>
+          {target === null && (
+            <p id="move-here-reason" className="mr-auto self-center text-xs text-muted-foreground">
+              {uiText("Choose a destination collection.")}
+            </p>
+          )}
           <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
             {uiText("Cancel")}
           </Button>
           <Button
             type="button"
+            aria-describedby={target === null ? "move-here-reason" : undefined}
             onClick={() => {
               if (target === null) return;
               onConfirm(target.path, target.id);
@@ -350,6 +363,11 @@ function TagDialog({
       className="max-w-md"
       footer={
         <>
+          {add.length === 0 && remove.length === 0 && (
+            <p id="tag-apply-reason" className="mr-auto self-center text-xs text-muted-foreground">
+              {uiText("Choose a tag to add or remove.")}
+            </p>
+          )}
           <Button
             variant="outline"
             type="button"
@@ -367,6 +385,9 @@ function TagDialog({
               onConfirm(add, remove);
               reset();
             }}
+            aria-describedby={
+              add.length === 0 && remove.length === 0 ? "tag-apply-reason" : undefined
+            }
             disabled={busy || (add.length === 0 && remove.length === 0)}
           >
             {uiText("Apply")}
@@ -467,7 +488,7 @@ function ChipEditor({
           <div
             id={nav.listboxId}
             role="listbox"
-            className="pop-in absolute left-0 right-0 top-full mt-1 z-dropdown bg-background border border-border rounded shadow-lg py-1 max-h-40 overflow-y-auto"
+            className="pop-in absolute left-0 right-0 top-full mt-1 z-dropdown bg-popover border border-border rounded-lg shadow-lg py-1 max-h-40 overflow-y-auto"
           >
             {filtered.map((t, i) => (
               <button

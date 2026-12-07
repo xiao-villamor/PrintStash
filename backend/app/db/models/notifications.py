@@ -1,9 +1,9 @@
 """Notification channels and their recorded delivery outcomes."""
 
-from datetime import datetime
 from typing import ClassVar, Optional
 from uuid import uuid4
 
+from pydantic import NaiveDatetime
 from sqlalchemy import (
     BigInteger,
     Column,
@@ -14,6 +14,7 @@ from sqlmodel import Field, select
 
 from app.core.time import utcnow
 from app.db.encrypted import EncryptedText
+from app.db.enum_columns import EnumText, enum_check
 
 from .base import SQLModel
 from .library import LibraryRevision
@@ -56,15 +57,15 @@ class NotificationChannel(SQLModel, table=True):
     # Visible "last notification" status surfaced in the UI.
     last_status: Optional[str] = Field(default=None, max_length=16)
     last_error: Optional[str] = Field(default=None, max_length=1024)
-    last_delivered_at: Optional[datetime] = Field(default=None)
+    last_delivered_at: Optional[NaiveDatetime] = Field(default=None)
 
     # Circuit breaker: consecutive permanently-failed deliveries. Reset to 0 on
     # any success; once it crosses the threshold the channel is auto-disabled so
     # a dead endpoint stops generating failures for every event.
     consecutive_failures: int = Field(default=0)
 
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 NotificationChannel.database_epoch = column_property(
@@ -86,10 +87,13 @@ class NotificationDelivery(SQLModel, table=True):
     """
 
     __tablename__ = "notification_deliveries"
+    __table_args__ = (enum_check("event_type", NotificationEventType),)
 
     id: Optional[int] = Field(default=None, primary_key=True)
     channel_id: int = Field(foreign_key="notification_channels.id", index=True)
-    event_type: NotificationEventType = Field(index=True)
+    event_type: NotificationEventType = Field(
+        sa_column=Column(EnumText(NotificationEventType), nullable=False, index=True)
+    )
     printer_id: Optional[int] = Field(
         default=None, foreign_key="printers.id", index=True
     )
@@ -104,8 +108,8 @@ class NotificationDelivery(SQLModel, table=True):
     )
     attempts: int = Field(default=0)
     last_error: Optional[str] = Field(default=None, max_length=1024)
-    next_retry_at: datetime = Field(default_factory=utcnow, index=True)
-    delivered_at: Optional[datetime] = Field(default=None)
+    next_retry_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
+    delivered_at: Optional[NaiveDatetime] = Field(default=None)
 
-    created_at: datetime = Field(default_factory=utcnow, index=True)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)

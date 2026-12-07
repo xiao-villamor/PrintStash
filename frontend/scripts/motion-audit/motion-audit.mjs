@@ -48,12 +48,13 @@ const { values: args } = parseArgs({
 /** Elements whose motion is audited. Cards and skeleton cards carry data-library-key. */
 const TRACKED = [
   ["[data-library-key]", (el) => el.getAttribute("data-library-key")],
-  [".collections-pane-shell", () => "pane"],
   [".library-model-toolbar-wrap", () => "toolbar"],
   ["main h1", () => "title"],
   ["main h2", (el, i) => `heading:${i}`],
   ["main button[aria-expanded]", (el, i) => `disclosure:${i}`],
   ["main [role=status]", (el, i) => `status:${i}`],
+  [".library-model-inspector", () => "inspector"],
+  ["[role=dialog]", (el, i) => `dialog:${i}`],
 ];
 
 const THRESHOLDS = {
@@ -65,12 +66,21 @@ const THRESHOLDS = {
   longFrameMs: 50,
   burstGapMs: 60, // stillness between two motion bursts that makes them "sequential"
   mismatchPx: 2,
+  // A glide longer than this whose first frame covers more than abruptFraction
+  // of its travel reads as a jump, not a glide.
+  abruptMinPx: 40,
+  abruptFraction: 0.35,
+  // A dialog that takes longer than this from the click to be visible is slow.
+  dialogReadyMs: 300,
+  // Allow a couple of frames for a 200 ms desktop pane animation to paint.
+  sidebarTravelMs: 250,
 };
 
 /** Injected sampler. Runs in the page; records until stop() resolves. */
 function installSampler(tracked) {
   const selectors = tracked.map(([selector, key]) => [selector, new Function(`return (${key})`)()]);
   const main = () => document.querySelector("main");
+  const sidebar = () => document.getElementById("collections-pane");
   const effectiveOpacity = (element) => {
     let opacity = 1;
     for (let node = element; node && node !== document.documentElement; node = node.parentElement) {
@@ -210,7 +220,14 @@ function installSampler(tracked) {
               (row) =>
                 `${row.closest("[data-library-renderer]")?.parentElement?.className?.slice(0, 40) ?? "grid"}: content ${row.scrollWidth}px in ${row.clientWidth}px (${row.style.gridTemplateColumns})`,
             );
-    frames.push({ t: now - started, elements, overflow });
+    frames.push({
+      t: now - started,
+      elements,
+      overflow,
+      sidebarWidth: sidebar()?.offsetWidth,
+      workspaceLeft: main()?.getBoundingClientRect().left,
+      workspaceScroll: main()?.scrollTop,
+    });
     requestAnimationFrame(sample);
   };
   requestAnimationFrame(sample);
@@ -226,6 +243,10 @@ function installSampler(tracked) {
 function analyse({ frames, longFrames, shifts }, label) {
   const findings = [];
   const add = (kind, t, detail) => findings.push({ kind, t: Math.round(t), detail });
+  const sidebar =
+    label === "sidebar-close" || label === "sidebar-open"
+      ? measureSidebarTravel(frames, label === "sidebar-open", add)
+      : null;
   // Dropped frames: rAF gaps. The first frame after the gesture often includes the click itself.
   for (let i = 1; i < frames.length; i++) {
     const dt = frames[i].t - frames[i - 1].t;
@@ -332,6 +353,51 @@ function analyse({ frames, longFrames, shifts }, label) {
       }
     }
   }
+  // Abrupt glides: an element that travels far but covers most of the way in
+  // its first moving frame. Teleports are caught above; this catches curves
+  // that front-load the motion so it reads as a jump.
+  for (const key of keys) {
+    const trace = frames.map((f) => f.elements[key] ?? null);
+    let start = null;
+    for (let i = 1; i <= trace.length; i++) {
+      const prev = trace[i - 1];
+      const cur = trace[i];
+      const moving = prev && cur && Math.hypot(cur.x - prev.x, cur.y - prev.y) > THRESHOLDS.stillPx;
+      if (moving && start === null) start = i - 1;
+      if (!moving && start !== null) {
+        const from = trace[start];
+        const to = trace[i - 1];
+        const second = trace[start + 1];
+        if (!from || !to || !second) {
+          start = null;
+          continue;
+        }
+        const travel = Math.hypot(to.x - from.x, to.y - from.y);
+        const first = Math.hypot(second.x - from.x, second.y - from.y);
+        if (travel > THRESHOLDS.abruptMinPx && first / travel > THRESHOLDS.abruptFraction)
+          add(
+            "abrupt-glide",
+            frames[start + 1].t,
+            `${key} covers ${Math.round((first / travel) * 100)}% of ${Math.round(travel)} px in its first frame (${Math.round(frames[i - 1].t - frames[start].t)} ms total)`,
+          );
+        start = null;
+      }
+    }
+  }
+  // Dialog timing: from the gesture to the first frame a dialog is visible,
+  // and to the frame it reaches full opacity.
+  const dialogShown = frames.find((f) =>
+    Object.entries(f.elements).some(([k, e]) => k.startsWith("dialog") && e.o > 0.05),
+  )?.t;
+  const dialogOpaque = frames.find((f) =>
+    Object.entries(f.elements).some(([k, e]) => k.startsWith("dialog") && e.o > 0.99),
+  )?.t;
+  if (dialogShown !== undefined && dialogShown > THRESHOLDS.dialogReadyMs)
+    add(
+      "slow-dialog",
+      dialogShown,
+      `dialog first visible ${Math.round(dialogShown)} ms after the gesture`,
+    );
   // Rest invariants on the last frame: nothing the user can see is cut by a
   // horizontal clip, and no grid holds more columns than its width.
   const rest = frames.at(-1);
@@ -429,10 +495,89 @@ function analyse({ frames, longFrames, shifts }, label) {
     medianFrameMs: Math.round((dts[Math.floor(dts.length / 2)] ?? 0) * 10) / 10,
     p95FrameMs: Math.round((dts[Math.floor(dts.length * 0.95)] ?? 0) * 10) / 10,
     motionSettledMs: Math.round(bursts.at(-1)?.end ?? 0),
+    sidebar,
     phases: phases(frames),
+    dialog:
+      dialogShown === undefined
+        ? null
+        : {
+            shown: Math.round(dialogShown),
+            opaque: dialogOpaque === undefined ? null : Math.round(dialogOpaque),
+          },
     bursts,
     findings: dedupe(findings),
   };
+}
+
+function measureSidebarTravel(frames, opening, add) {
+  const from = frames[0]?.sidebarWidth;
+  const to = frames.at(-1)?.sidebarWidth;
+  if (
+    from === undefined ||
+    to === undefined ||
+    (opening ? to - from : from - to) <= THRESHOLDS.stillPx
+  ) {
+    add(
+      "sidebar-not-toggled",
+      0,
+      `expected pane to ${opening ? "open" : "close"}, width ${from} → ${to}px`,
+    );
+    return null;
+  }
+  const first = frames.findIndex(
+    (frame) => Math.abs(frame.sidebarWidth - from) > THRESHOLDS.stillPx,
+  );
+  const last = frames.find((frame) => Math.abs(frame.sidebarWidth - to) <= THRESHOLDS.stillPx);
+  const travelMs = Math.round(last.t - frames[first - 1].t);
+  if (travelMs > THRESHOLDS.sidebarTravelMs)
+    add("slow-sidebar", last.t, `${travelMs} ms to settle the pane width`);
+  const movingFrames = frames.slice(first, frames.indexOf(last));
+  const anchor = frames[first - 1];
+  const firstTravel = Math.abs(frames[first].workspaceLeft - anchor.workspaceLeft);
+  if (
+    firstTravel > THRESHOLDS.abruptMinPx &&
+    firstTravel > Math.abs(to - from) * THRESHOLDS.abruptFraction
+  )
+    add(
+      "workspace-snaps",
+      frames[first].t,
+      `workspace moves ${Math.round(firstTravel)} px in its first frame`,
+    );
+  const final = frames.at(-1);
+  if (anchor.workspaceScroll === 0 && final.workspaceScroll > THRESHOLDS.stillPx)
+    add(
+      "workspace-scroll-jump",
+      final.t,
+      `workspace scroll changes from 0 to ${final.workspaceScroll} px`,
+    );
+  for (const frame of frames.slice(first, frames.indexOf(last) + 1)) {
+    const panelTravel = frame.sidebarWidth - anchor.sidebarWidth;
+    const workspaceTravel = frame.workspaceLeft - anchor.workspaceLeft;
+    if (Math.abs(panelTravel - workspaceTravel) > THRESHOLDS.mismatchPx)
+      add(
+        "workspace-out-of-sync",
+        frame.t,
+        `pane ${Math.round(panelTravel)} px; workspace ${Math.round(workspaceTravel)} px`,
+      );
+  }
+  const initialFrame = movingFrames[0];
+  for (const { t, elements, workspaceLeft } of movingFrames.slice(1)) {
+    const workspaceTravel = workspaceLeft - initialFrame.workspaceLeft;
+    for (const [key, card] of Object.entries(elements)) {
+      if (!key.startsWith("/models") && !key.startsWith("collection:")) continue;
+      const initial = initialFrame.elements[key];
+      if (!initial || initial.area === 0 || card.area === 0) continue;
+      const change = Math.max(
+        Math.abs(card.x - initial.x - workspaceTravel),
+        Math.abs(initial.y - card.y),
+        Math.abs(initial.w - card.w),
+        Math.abs(initial.h - card.h),
+      );
+      if (change > THRESHOLDS.mismatchPx)
+        add("card-moves-with-sidebar", t, `${key} shifts ${Math.round(change)} px`);
+    }
+  }
+  return { from, to, travelMs };
 }
 
 /** When each stage of the Model grid became visible: placeholder, cards with
@@ -461,6 +606,25 @@ function phases(frames) {
     medianImage: r(times[Math.floor(times.length / 2)]),
     lastImage: r(times.at(-1)),
     visibleCards: visible.size,
+  };
+}
+
+/** Requests made because of the gesture: count, bytes, and the critical path. */
+function summariseNetwork(network = []) {
+  const byType = {};
+  for (const r of network) {
+    byType[r.type] ??= { count: 0, bytes: 0 };
+    byType[r.type].count++;
+    byType[r.type].bytes += r.size;
+  }
+  const slowest = [...network].sort((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 5);
+  return {
+    requests: network.length,
+    lastEndMs: network.reduce((m, r) => Math.max(m, r.end), 0),
+    byType,
+    slowest: slowest.map(
+      (r) => `${r.path} ${r.end - r.start} ms (${Math.round(r.size / 1024)} KB)`,
+    ),
   };
 }
 
@@ -522,6 +686,22 @@ async function record(page, cdp, name, gesture, settleMs = 1500) {
   page.on("requestfinished", (r) => inflight.delete(r));
   page.on("requestfailed", (r) => inflight.delete(r));
   const shots = [];
+  const network = [];
+  let networkStart = null;
+  const started = new Map();
+  page.on("request", (r) => networkStart !== null && started.set(r, Date.now() - networkStart));
+  page.on("requestfinished", async (r) => {
+    if (!started.has(r)) return;
+    const size = (await r.sizes().catch(() => null))?.responseBodySize ?? 0;
+    const url = new URL(r.url());
+    network.push({
+      path: url.pathname + (url.search.length > 60 ? url.search.slice(0, 60) + "…" : url.search),
+      type: r.resourceType(),
+      start: started.get(r),
+      end: Date.now() - networkStart,
+      size,
+    });
+  });
   let t0 = null;
   const onFrame = async ({ data, metadata, sessionId }) => {
     const t = metadata.timestamp * 1000;
@@ -530,7 +710,7 @@ async function record(page, cdp, name, gesture, settleMs = 1500) {
     await cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
   };
   cdp.on("Page.screencastFrame", onFrame);
-  if (args.cache === "cold" && (name === "load" || name === "folder")) {
+  if (args.cache === "cold" && (name === "load" || name === "folder" || name === "upload-open")) {
     await cdp.send("Network.enable");
     await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
   }
@@ -543,6 +723,7 @@ async function record(page, cdp, name, gesture, settleMs = 1500) {
       TRACKED.map(([s, k]) => [s, k.toString()]),
     );
   const wallStart = Date.now();
+  networkStart = wallStart;
   await plan.gesture();
   // Data scenarios settle when Model cards exist outside any placeholder and
   // no browse request is in flight; then the tail is recorded too.
@@ -567,7 +748,19 @@ async function record(page, cdp, name, gesture, settleMs = 1500) {
   cdp.off("Page.screencastFrame", onFrame);
   // Screencast timestamps are wall-clock seconds; align them to the gesture.
   const aligned = shots.map((s) => ({ ...s, t: s.t - wallStart })).filter((s) => s.t > -100);
-  return { trace, shots: aligned, name };
+  return { trace: { ...trace, network }, shots: aligned, name };
+}
+
+async function prepareSidebar(page, open) {
+  const toggle = page.getByRole("button", { name: "Toggle sidebar", exact: true });
+  if ((await toggle.getAttribute("aria-expanded")) !== String(open)) await toggle.click();
+  await page.waitForFunction((expected) => {
+    const pane = document.getElementById("collections-pane");
+    return (
+      pane?.dataset.open === String(expected) && !("paneMoving" in document.documentElement.dataset)
+    );
+  }, open);
+  return () => toggle.click();
 }
 
 const scenarios = {
@@ -576,13 +769,28 @@ const scenarios = {
     return async () => {};
   },
   async "sidebar-close"(page) {
-    return () => page.locator('button[aria-label="Toggle sidebar"]').click();
+    return prepareSidebar(page, true);
   },
   async "sidebar-open"(page) {
-    // Precondition: closed pane. Close it without recording first.
-    await page.locator('button[aria-label="Toggle sidebar"]').click();
+    return prepareSidebar(page, false);
+  },
+  async "inspector-open"(page) {
+    return () => page.locator('button[aria-label="Show or hide details"]').click();
+  },
+  async "inspector-close"(page) {
+    await page.locator('button[aria-label="Show or hide details"]').click();
     await page.waitForTimeout(1200);
-    return () => page.locator('button[aria-label="Toggle sidebar"]').click();
+    return () => page.locator('button[aria-label="Show or hide details"]').click();
+  },
+  async "upload-open"(page) {
+    // Cold: the first Upload in a session, so its code and reads are not cached.
+    return () => page.getByRole("button", { name: "Upload", exact: true }).click();
+  },
+  async "upload-close"(page) {
+    await page.getByRole("button", { name: "Upload", exact: true }).click();
+    await page.getByRole("dialog").waitFor();
+    await page.waitForTimeout(1200);
+    return () => page.getByRole("dialog").getByRole("button", { name: "Close" }).first().click();
   },
   async load(page, { latency }) {
     // A cold, slow read: the skeleton must appear, then hand over to the cards in place.
@@ -627,6 +835,7 @@ for (const name of args.scenario.split(",")) {
   const settle = 1500;
   const { trace, shots } = await record(page, cdp, name, gesture, settle);
   const result = analyse(trace, name);
+  result.network = summariseNetwork(trace.network);
   const dir = path.join(outRoot, name);
   // A previous run's frames in the same folder would mix two recordings.
   await rm(dir, { recursive: true, force: true });
@@ -661,6 +870,19 @@ for (const r of summary) {
   if (ph.cardsShown !== null)
     lines.push(
       `phases: skeleton ${ph.skeletonShown ?? "—"} ms → cards ${ph.cardsShown} ms → images first ${ph.firstImage} / median ${ph.medianImage} / last ${ph.lastImage} ms (${ph.visibleCards} on screen)`,
+    );
+  if (r.dialog)
+    lines.push(`dialog: visible ${r.dialog.shown} ms · opaque ${r.dialog.opaque ?? "never"} ms`);
+  if (r.sidebar)
+    lines.push(`sidebar: ${r.sidebar.from} → ${r.sidebar.to} px in ${r.sidebar.travelMs} ms`);
+  if (r.network?.requests)
+    lines.push(
+      `network: ${r.network.requests} requests, done ${r.network.lastEndMs} ms · ${Object.entries(
+        r.network.byType,
+      )
+        .map(([t, v]) => `${t} ${v.count} (${Math.round(v.bytes / 1024)} KB)`)
+        .join(", ")}`,
+      ...r.network.slowest.map((x) => `  - ${x}`),
     );
   if (!r.findings.length) lines.push("- no findings");
   for (const f of r.findings)

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { test, expect } from "./helpers";
-import { stlFor } from "./util";
+import { clickModelAction, stlFor } from "./util";
 import type { InboxItem, ModelRead, ModelProvenanceRead } from "../../src/types";
 
 test.describe("Model cover controls", () => {
@@ -87,6 +87,7 @@ test.describe("Model cover controls", () => {
       });
 
       // ── Source image ──
+      await clickModelAction(page, "Edit details");
       await page.getByRole("button", { name: "Edit cover", exact: true }).click();
       const editor = page.getByRole("dialog", { name: "Model cover", exact: true });
       await editor.getByRole("button", { name: "Use image from printables" }).click();
@@ -123,6 +124,7 @@ test.describe("Model cover controls", () => {
         socket.on("framereceived", (frame) => frames.push(String(frame.payload))),
       );
       await page.reload();
+      await clickModelAction(page, "Edit details");
       await expect(page.getByRole("button", { name: "Edit cover", exact: true })).toBeVisible();
       const regenerated = await page.request.post(
         "/api/v1/admin/work/derivatives/thumbnail/regenerate",
@@ -150,14 +152,20 @@ test.describe("Model cover controls", () => {
       expect(after.thumbnail_url).toBe(chosen.thumbnail_url);
       expect(await (await page.request.get(after.thumbnail_url!)).body()).toEqual(chosenBytes);
 
-      // ── Reset reveals the regenerated automatic thumbnail ──
+      // ── Reset restores the latest automatic thumbnail ──
       await page.getByRole("button", { name: "Edit cover", exact: true }).click();
       await editor.getByRole("button", { name: "Reset to automatic" }).click();
       await expect(editor).toHaveCount(0);
       await page.reload();
       const reset: ModelRead = await (await page.request.get(path)).json();
       expect(reset.has_custom_cover).toBe(false);
-      expect(reset.thumbnail_url).toMatch(/^\/api\/v1\/files\/\d+\/thumbnail/);
+      expect(new URL(reset.thumbnail_url!, page.url()).pathname).toMatch(
+        /^\/api\/v1\/files\/\d+\/thumbnail$/,
+      );
+      const automatic = await page.request.get(reset.thumbnail_url!);
+      expect(automatic.ok()).toBe(true);
+      expect(automatic.headers()["content-type"]).toMatch(/^image\//);
+      expect(await automatic.body()).not.toEqual(chosenBytes);
     } finally {
       if (modelId !== null) await page.request.delete(`/api/v1/models/${modelId}`);
       await page.request.delete(`/api/v1/inbox/${itemId}`);

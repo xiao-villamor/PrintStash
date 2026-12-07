@@ -41,18 +41,20 @@ MESH_THUMBNAIL_RECIPE = 24
 THREE_MF_GEOMETRY_RECIPE = 15
 # 21 selects embedded covers by default and records picture availability.
 THREE_MF_THUMBNAIL_RECIPE = 29
-THREE_MF_VIEWER_STL_RECIPE = 5
-# STEP is tessellated at 0.05 mm linear deflection.
-STEP_GEOMETRY_RECIPE = 13
+THREE_MF_VIEWER_STL_RECIPE = 6
+# STEP is tessellated with OCCT 8 at 0.05 mm linear deflection.
+STEP_GEOMETRY_RECIPE = 14
 # Keep this above the shared thumbnail recipe so a shared row cannot satisfy
 # the STEP-specific producer, even after a shared recipe bump.
-STEP_THUMBNAIL_RECIPE = 25
-STEP_VIEWER_STL_RECIPE = 4
+STEP_THUMBNAIL_RECIPE = 26
+STEP_VIEWER_STL_RECIPE = 5
 GCODE_METADATA_RECIPE = 11
 GCODE_THUMBNAIL_RECIPE = 8
 TOOLPATH_RECIPE = 1
 VIEWER_STL_RECIPE = 3
 PLATES_RECIPE = 1
+PROJECT_PROFILE_RECIPE = 1
+PREVIEWS_RECIPE = 3
 # Includes orbit and full-size cover views.
 PREVIEWS_RECIPE = 10
 VIEWER_TYPES = (
@@ -143,6 +145,15 @@ def _is_binary_gcode(file: File) -> bool:
 
 
 GROUPS: tuple[DerivativeGroup, ...] = (
+    DerivativeGroup(
+        definition=JobKind.DERIVATIVES_PROJECT_PROFILE,
+        recipes={DerivativeKind.PROJECT_PROFILE: PROJECT_PROFILE_RECIPE},
+        label="3MF project settings",
+        applies=lambda: and_(_real(), col(File.file_type) == FileType.THREE_MF),
+        applies_to=lambda file: (
+            file.sha256 != SENTINEL_FILE_HASH and file.file_type == FileType.THREE_MF
+        ),
+    ),
     DerivativeGroup(
         definition=JobKind.DERIVATIVES_PREVIEWS,
         recipes={DerivativeKind.PREVIEWS: PREVIEWS_RECIPE},
@@ -276,3 +287,14 @@ def definitions_for_kind(kind: DerivativeKind) -> list[JobKind]:
 
 def all_definitions() -> tuple[JobKind, ...]:
     return tuple(_BY_DEFINITION)
+
+
+def subject_key(file_id: int) -> str:
+    return f"file/{file_id}"
+
+
+def file_id_of(subject: str) -> int:
+    prefix, _, value = subject.partition("/")
+    if prefix != "file" or not value.isdigit():
+        raise ValueError(f"not_a_derivative_subject:{subject}")
+    return int(value)

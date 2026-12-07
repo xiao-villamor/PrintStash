@@ -390,6 +390,7 @@ export function aModelPrintJob(
     gcode_revision_number: 1,
     revision_label: null,
     material_type: null,
+    failure_category: null,
     filament_used_g: null,
     actual_duration_s: null,
     filament_cost: null,
@@ -643,6 +644,8 @@ export function anExternalLibrary(override?: Partial<ExternalLibrary>): External
     binding_state: "bound",
     binding_reason: null,
     root_enrollable: false,
+    pending_removal_count: null,
+    approved_removal_count: null,
     collection_mode: "mirror",
     target_collection_id: null,
     last_scanned_at: null,
@@ -887,7 +890,9 @@ export function aVaultConfig(
     auto_mark_known_good: true,
     external_libraries_enabled: false,
     currency: "USD",
+    pricing_defaults: { margin_percent: 0, tax_percent: 0 },
     model_thumbnail_width: 640,
+    model_thumbnail_supersample: "2x",
     oidc_enabled: false,
     oidc_issuer_url: "",
     oidc_client_id: "",
@@ -1170,7 +1175,32 @@ export function aModelFacets(override: Partial<ModelFacetsRead> = {}): ModelFace
   };
 }
 
+/** Saved project facts with no inferred print measurements. */
+export function aProjectProfile(
+  override?: Partial<import("@/lib/queries/project-profile").ProjectProfile>,
+): import("@/lib/queries/project-profile").ProjectProfile {
+  return {
+    name: null,
+    printer: null,
+    materials: [],
+    nozzle_diameters_mm: [],
+    layer_height_mm: null,
+    wall_loops: null,
+    infill_percent: null,
+    plates: [],
+    ...override,
+  };
+}
+
 /** A settled image preparation census, including enabled producers only. */
 export function aPreviewActivity(override?: Partial<PreviewActivity>): PreviewActivity {
-  return { total: 0, completed: 0, remaining: 0, skipped: 0, failed: 0, ...override };
+  return {
+    total: 0,
+    completed: 0,
+    remaining: 0,
+    skipped: 0,
+    failed: 0,
+    latest_failure: null,
+    ...override,
+  };
 }

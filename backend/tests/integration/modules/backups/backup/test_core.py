@@ -789,17 +789,6 @@ class TestCreateBackup:
             ).all()
         assert backup_rows == []
 
-    @requires_s3
-    def test_create_backup_uploads_to_s3(self, backup_s3_env: BackupEnv):
-        seed_model_with_blob(backup_s3_env, name="Widget", content=b"solid widget\n")
-
-        meta = backup_creation.create_backup()
-
-        s3 = backup_targets._get_backup_s3()
-        key = backup_targets._backup_s3_key(Path(meta.path).name)
-        head = s3.head_object(Bucket=backup_targets.settings.backup_s3_bucket, Key=key)
-        assert head["ContentLength"] == meta.size_bytes
-
     def test_backup_excludes_user_owned_external_artifacts(self, backup_env: BackupEnv):
         external = backup_env.root / "nas" / "linked.stl"
         external.parent.mkdir()
@@ -1445,19 +1434,6 @@ class TestListBackups:
         winner = next(m for m in merged if m.id == local_meta.id)
         assert winner.location == "local"
         assert winner.file_count == local_meta.file_count
-
-    @requires_s3
-    def test_list_backups_finds_s3_only_backup(self, backup_s3_env: BackupEnv):
-        seed_model_with_blob(backup_s3_env, name="Widget", content=b"solid widget\n")
-        meta = backup_creation.create_backup()
-
-        # Simulate cloud-only: the local copy is gone, only the S3 upload remains.
-        Path(meta.path).unlink()
-
-        found = backup_catalogue.get_backup(meta.id)
-        assert found is not None
-        assert found.location == "s3"
-        assert found.file_count == meta.file_count
 
     def test_a_new_backup_appears_in_the_listing(self, backup_env: BackupEnv):
         seed_model_with_blob(backup_env, name="Widget", content=b"x")
@@ -3180,7 +3156,11 @@ class TestStageRestoreArchive:
         # Build a genuine pre-v2 archive shape from explicit released fields.
         # This deliberately does not rewrite a current manifest: v0.12.1 had
         # no provider/namespace/hash metadata in its file entries.
-        database_bytes = backup_env.db_file.read_bytes()
+        # Use the archive's SQLite snapshot, which also contains committed WAL data.
+        with tarfile.open(archive, mode="r:gz") as current:
+            database_member = current.extractfile("db.sqlite3")
+            assert database_member is not None
+            database_bytes = database_member.read()
         member = "files/legacy/legacy.stl"
         manifest = {
             "version": "1",

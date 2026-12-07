@@ -6,24 +6,39 @@
  * edit form — so the flow asks first, and this test is what keeps it asking.
  */
 import { test, expect } from "./helpers";
-import { openModelPage, clickModelAction, modelCard, uploadModel } from "./util";
+import {
+  openModelPage,
+  clickModelAction,
+  ingestModelFixture,
+  modelCard,
+  uploadModel,
+} from "./util";
 
 test.describe("tags", () => {
-  test("assigns a newly created tag from the model card", async ({ page }) => {
+  test("assigns a newly created tag from the model overview", async ({ page }) => {
     const tag = `e2e-quick-tag-${Date.now()}`;
     const model = `e2e-quick-tagged-${Date.now()}`;
 
-    await uploadModel(page, model);
-    await modelCard(page, model).click({ button: "right" });
-    await page.getByRole("menuitem", { name: `Add tags to ${model}` }).click();
+    await ingestModelFixture(page, model, "stl");
+    await page.goto("/");
+    await openModelPage(page, model);
+    const addTag = page.getByRole("button", { name: `Add tags to ${model}` });
+    await expect(addTag).toHaveCSS("border-top-style", "dotted");
+    await addTag.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Edit Model tags" });
-    await dialog.getByLabel("Find or create tag").fill(tag);
-    await dialog.getByRole("option", { name: /Create tag/ }).click();
-    await dialog.getByRole("button", { name: "Save tags" }).click();
+    const search = dialog.getByRole("combobox", { name: "Find or create tag" });
+    await expect(search).toBeFocused();
+    await search.fill(tag);
+    await search.press("Enter");
+    await expect(dialog.getByRole("status")).toHaveText("Saved");
+    await search.press("Escape");
+    await expect(dialog).toBeHidden();
 
-    await modelCard(page, model).click({ button: "right" });
-    await page.getByRole("menuitem", { name: `Edit tags for ${model}` }).click();
-    await expect(dialog.getByRole("button", { name: `Remove ${tag}` })).toBeVisible();
+    await page.reload();
+    await expect(
+      page.getByRole("region", { name: "Model details" }).getByText(tag, { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: `Edit tags for ${model}` })).toBeVisible();
   });
 
   test("reviews a conflicting quick-tag draft before replacing current tags", async ({ page }) => {
@@ -96,7 +111,10 @@ test.describe("tags", () => {
     const deleted = page.waitForResponse(
       (response) => /\/tags\/\d+$/.test(response.url()) && response.request().method() === "DELETE",
     );
-    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await page
+      .getByRole("dialog", { name: "Delete tag?" })
+      .getByRole("button", { name: "Delete", exact: true })
+      .click();
     expect((await deleted).ok()).toBe(true);
     await expect(del).toHaveCount(0);
     const persisted = await (await page.request.get(`/api/v1/models/${id}`)).json();

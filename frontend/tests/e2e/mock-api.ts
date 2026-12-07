@@ -9,7 +9,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Duplex } from "node:stream";
 import type { SubjectCaption } from "../../src/types/captions";
 import type { SearchStatus } from "../../src/types/search";
-import type { ModelProvenanceRead, ModelSourceCoverRead } from "../../src/types/provenance";
+import type {
+  ModelProvenancePatch,
+  ModelProvenanceRead,
+  ModelSourceCoverRead,
+} from "../../src/types/provenance";
 import type { ManualPrintJobCreate, MetadataRead, ModelPrintJobRead } from "../../src/types/models";
 
 const now = "2026-06-04T00:24:22.000000";
@@ -280,6 +284,7 @@ const modelList = [
 
 // Mutable server state a test can flip before navigating (workers: 1, serial).
 let inboxCollectionId: number | null = null;
+let creatorOverride: string | null = null;
 let fleetJobState: "paused" | "failed" = "paused";
 let manualPrintRecords: ModelPrintJobRead[] = [];
 let nextManualPrintId = 4;
@@ -291,7 +296,6 @@ const state = {
   apiKeySequence: 0,
   inboxCaptured: false,
   inboxImported: false,
-  sourceOverride: false,
   sourceEditVersion: 1,
   sourceCover: true,
   browserDeviceRevoked: false,
@@ -490,7 +494,7 @@ export function resetMockApiState(): void {
   state.inboxCaptured = false;
   state.inboxImported = false;
   inboxCollectionId = null;
-  state.sourceOverride = false;
+  creatorOverride = null;
   state.sourceEditVersion = 1;
   state.sourceCover = true;
   state.browserDeviceRevoked = false;
@@ -515,7 +519,16 @@ function gcPlan() {
     quarantine_until: planState === "quarantined" ? "2099-06-11T00:24:22Z" : null,
     backup_id: planState === "quarantined" ? "backup-verified" : null,
     last_error: null,
-    items: [],
+    items: [
+      {
+        id: 1,
+        resource_kind: "model",
+        resource_id: 91,
+        key_count: 4,
+        size_bytes: 1572864,
+        deleted_at_snapshot: now,
+      },
+    ],
   };
 }
 
@@ -687,12 +700,12 @@ function provenance(): ModelProvenanceRead & { schema_version: 2 } {
             field_name: "creator_name",
             captured_value: "Fixture maker",
             captured_origin: "confirmed",
-            user_value: state.sourceOverride ? "Corrected maker" : null,
-            user_override_set: state.sourceOverride,
-            effective_value: state.sourceOverride ? "Corrected maker" : "Fixture maker",
-            effective_origin: state.sourceOverride ? "user" : "confirmed",
+            user_value: creatorOverride,
+            user_override_set: creatorOverride !== null,
+            effective_value: creatorOverride ?? "Fixture maker",
+            effective_origin: creatorOverride !== null ? "user" : "confirmed",
             captured_at: now,
-            user_updated_at: state.sourceOverride ? now : null,
+            user_updated_at: creatorOverride === null ? null : now,
           },
           {
             field_name: "license_text",
@@ -825,9 +838,12 @@ const externalLibrary = {
   watch_mode: "auto",
   fs_kind: "network",
   watch_active: false,
+  writeback_enabled: true,
   binding_state: "bound",
   binding_reason: null,
   root_enrollable: false,
+  pending_removal_count: null,
+  approved_removal_count: null,
   collection_mode: "mirror",
   target_collection_id: null,
   last_scanned_at: now,
@@ -1249,10 +1265,18 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
   if (url.pathname === "/api/v1/inbox/batch" && req.method === "POST") {
-    drainRequest(req, () => {
-      state.inboxCaptured = false;
-      state.inboxImported = false;
-      sendJson(res, []);
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body);
+      if (payload.action === "import" && payload.use_default_destination === true) {
+        state.inboxImported = true;
+        sendJson(res, [importedInboxItem()]);
+      } else {
+        state.inboxCaptured = false;
+        state.inboxImported = false;
+        sendJson(res, []);
+      }
     });
     return;
   }
@@ -1295,6 +1319,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     drainRequest(req, () => sendJson(res, importedInboxItem()));
     return;
   }
+  if (/^\/api\/v1\/models\/\d+\/related-profiles$/.test(url.pathname)) {
+    sendJson(res, { items: [], has_more: false });
+    return;
+  }
   if (url.pathname === "/api/v1/models/1/provenance") {
     res.setHeader(
       "ETag",
@@ -1304,9 +1332,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
   if (url.pathname === "/api/v1/models/1/provenance/8" && req.method === "PATCH") {
-    drainRequest(req, () => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
       if (!claimSourceEdit(req, res)) return;
-      state.sourceOverride = !state.sourceOverride;
+      const patch: ModelProvenancePatch = JSON.parse(body);
+      if (patch.clear_overrides.includes("creator_name")) creatorOverride = null;
+      else if (patch.overrides.creator_name !== undefined)
+        creatorOverride = patch.overrides.creator_name;
       sendJson(res, provenance());
     });
     return;
@@ -1536,6 +1569,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     ]);
     return;
   }
+  if (url.pathname === "/api/v1/models/1/artifact-outcomes" && req.method === "GET") {
+    sendJson(res, []);
+    return;
+  }
   if (url.pathname === "/api/v1/models/1/print-jobs") {
     if (req.method === "POST") {
       let body = "";
@@ -1634,6 +1671,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
                           : "completed",
           material_type: null,
           error: payload.error ?? null,
+          failure_category: jobState === "failed" ? (payload.failure_category ?? "unknown") : null,
           filament_used_g: null,
           actual_duration_s: null,
           filament_cost: null,
@@ -1807,6 +1845,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, printerProfiles);
     return;
   }
+  // Printer and Model pages ask for print insights; the mock vault has none.
+  if (
+    url.pathname === "/api/v1/analytics/insights" ||
+    url.pathname === "/api/v1/analytics/insights/duration"
+  ) {
+    sendJson(res, []);
+    return;
+  }
   if (url.pathname === "/api/v1/printers") {
     sendJson(res, [printer]);
     return;
@@ -1876,6 +1922,35 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, printer);
     return;
   }
+  if (url.pathname === "/api/v1/printers/3/heater-history") {
+    sendJson(res, { sample_interval_ms: 1000, extruder: [], heater_bed: [] });
+    return;
+  }
+  if (
+    req.method === "GET" &&
+    (url.pathname === "/api/v1/printers/3/console" || url.pathname === "/api/v1/printers/3/macros")
+  ) {
+    sendJson(res, []);
+    return;
+  }
+  if (url.pathname === "/api/v1/printers/3/bed-mesh/measurement" && req.method === "GET") {
+    sendJson(res, { supported: false });
+    return;
+  }
+  if (url.pathname === "/api/v1/printers/3/bed-mesh") {
+    sendJson(res, { state: "unconfigured" });
+    return;
+  }
+  if (url.pathname === "/api/v1/printers/3/material-state") {
+    sendJson(res, {
+      printer_id: printer.id,
+      updated_at: printer.updated_at,
+      provider_sync_enabled: printer.provider_material_sync_enabled,
+      tools: [],
+      slots: [],
+    });
+    return;
+  }
   if (url.pathname === "/api/v1/printers/3/config") {
     sendJson(res, {
       printer_id: printer.id,
@@ -1883,6 +1958,21 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       printer_info: {},
       moonraker_config: {},
       klipper_config: {},
+    });
+    return;
+  }
+  if (url.pathname === "/api/v1/printers/3/config/files" && req.method === "GET") {
+    sendJson(res, {
+      files: [{ path: "printer.cfg", size_bytes: 32, modified: 1700000000, writable: false }],
+    });
+    return;
+  }
+  if (url.pathname === "/api/v1/printers/3/config/file" && req.method === "GET") {
+    sendJson(res, {
+      path: "printer.cfg",
+      content: "[printer]\nkinematics: cartesian\n",
+      revision: "70c8eea2a5f90a6d5abd8b8329deb76f45fc898cec5c3a11f628f21aee0dedcb",
+      writable: false,
     });
     return;
   }
@@ -2190,6 +2280,15 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       started_at: now,
       finished_at: now,
     });
+    return;
+  }
+  if (url.pathname === "/api/v1/config/mcp" && req.method === "GET") {
+    sendJson(res, { url: null });
+    return;
+  }
+
+  if (url.pathname === "/api/v1/config/preview-look" && req.method === "GET") {
+    sendJson(res, { preview_look: configuration.preview_look });
     return;
   }
   if (url.pathname === "/api/v1/config") {

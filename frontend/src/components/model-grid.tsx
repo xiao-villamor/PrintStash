@@ -3,15 +3,18 @@
 import { LibraryStatusFilters } from "@/components/library-status-filters";
 import { CollectionHeaderTags } from "@/components/collection-header-tags";
 import "./library-header.css";
-import { LibraryCollectionGroup } from "@/components/library-collection-group";
+import { LibraryEmptyCollection } from "@/components/library-empty-collection";
+import { LibraryFilterControl } from "@/components/library-filter-control";
+import { LibraryFindBar } from "@/components/library-find-bar";
 import { LibraryCollectionsRegion } from "@/components/library-collections-region";
+import { ModelGalleryDrag } from "@/components/model-gallery-drag";
+import { NewCollectionCard, type CollectionCreateOutcome } from "@/components/new-collection-card";
 
 import { arrivingKeys, entryKeys } from "@/lib/library-arrivals";
 import { FOLDER_ENTRANCE_MS } from "@/lib/folder-transition";
 import { useEntranceWindow } from "@/lib/entrance-window";
-import { useContentReveal } from "@/lib/use-content-reveal";
 import { DURATION } from "@/lib/overlay";
-import { deleteLibraryMultipart } from "@/features/library/multipart";
+import { deleteLibraryMultipart, moveLibraryMultipart } from "@/features/library/multipart";
 import { useLibraryNavigationReads } from "@/features/library/navigation-reads";
 import {
   collectionIdentity,
@@ -24,17 +27,17 @@ import { useTaxonomyCommands } from "@/features/library/taxonomy";
 import { LibraryBatchRecovery } from "@/components/library-batch-recovery";
 
 import {
+  libraryEntryControl,
   libraryReadingSelector,
   useLibraryReadingPosition,
   type LibraryReadingRenderer,
 } from "@/features/library/reading-position";
 import { LibraryItems, type LibraryInspectorDock } from "@/components/library-items";
 import {
+  InspectorWillMoveEvent,
   LIBRARY_INSPECTOR_MAX_WIDTH,
   LIBRARY_INSPECTOR_MIN_WIDTH,
 } from "@/components/use-inspector-motion";
-import { PANE_MOVING_EVENT, PANE_SETTLED_EVENT } from "@/components/use-collections-pane-motion";
-import { LibraryItemLink } from "@/features/library/navigation";
 import { useModelOpenIntent } from "@/features/library/model-detail";
 import { useLibraryEntry, type LibraryEntry } from "@/features/library/navigation-state";
 import {
@@ -76,6 +79,7 @@ import {
   isTypingTarget,
   keyboardOverlayOpen,
   modalOverlayOpen,
+  OUTLINER_KEYBOARD_ROW,
 } from "@/lib/keyboard-commands";
 import { uiText, type MessageKey } from "@/lib/locale";
 import { getErrorMessage, parseApiError, userMessage } from "@/lib/errors";
@@ -95,6 +99,7 @@ import {
   useMemo,
   useState,
   useRef,
+  startTransition,
   type CSSProperties,
   type ReactNode,
 } from "react";
@@ -119,28 +124,36 @@ import { ModelCard } from "@/components/model-card";
 import { LibraryModelInspector } from "@/components/library-model-inspector";
 import { InlineTitleEditor } from "@/components/inline-title-editor";
 import { CollectionOverviewCard } from "@/components/collection-overview";
+import {
+  CollectionCoverEditor,
+  type CollectionCardAction,
+} from "@/components/collection-card-editor";
 import { CollectionBreadcrumbs } from "@/components/collection-breadcrumbs";
-import { useModelDropTarget } from "@/lib/use-model-drop-target";
 import { DeferredDialog } from "@/components/deferred-dialog";
 import { lazyImport } from "@/lib/lazy-component";
 import { useModelMoves } from "@/features/library/moves";
 import { ModelMoveReview } from "@/components/model-move-review";
-import { MODEL_DND_MIME, captureModelDrag, type ModelDrag } from "@/lib/model-dnd";
-import { Checkbox } from "@/components/ui/checkbox";
+import type { ModelDrag } from "@/lib/model-dnd";
 import { CollectionReadme } from "@/components/collection-readme";
 import { useCollectionReadmeRenderer } from "@/components/use-collection-readme-renderer";
 import { MultipartModelTagsDialog } from "@/components/multipart-model-tags-dialog";
 import { MultipartModelCard } from "@/components/multipart-model-card";
-import { useCollectionsPane } from "@/lib/collections-pane-context";
+import { useCollectionsPaneOpen, useHasCollectionsPane } from "@/lib/collections-pane-context";
+import { subscribeUploadRequests } from "@/lib/upload-requests";
 import { LibraryCollectionsPane, LibraryBreadcrumbs } from "@/components/collections-pane";
 import { FilterSidebar } from "@/components/filter-sidebar";
-import { readLibraryLocation, type LibraryViewMode } from "@/features/library/url";
+import {
+  libraryDestinationHref,
+  readLibraryLocation,
+  type LibraryViewMode,
+} from "@/features/library/url";
 import { MobileFilterDrawer } from "@/components/mobile-filter-drawer";
 import { StructuredFilters } from "@/components/structured-filters";
-import { LibraryFilterPicker, type LibraryFilterField } from "@/components/library-filter-picker";
+import type { LibraryFilterField } from "@/components/library-filter-picker";
 import type { UploadMode } from "@/components/upload-modal";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FormField } from "@/components/ui/form-field";
@@ -152,28 +165,20 @@ import { translateUiText } from "@/lib/locale";
 import { useI18n } from "@/lib/i18n";
 import { useMobileFilterDrawer } from "@/lib/mobile-filter-context";
 import {
-  Grid,
-  LayoutGrid,
-  List,
-  FileText,
   X,
-  Printer,
   Folder,
-  ChevronRight,
   Plus,
   Star,
-  ArrowUpDown,
-  Rows3,
   History,
   Check,
   ChevronDown,
   MoreHorizontal,
   ListChecks,
-  SlidersHorizontal,
   ScanSearch,
-  Search,
   FolderTree,
+  FolderPlus,
   Boxes,
+  Upload,
 } from "lucide-react";
 import {
   listCollectionChildren,
@@ -203,10 +208,7 @@ import { toast } from "@/lib/toast";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuth } from "@/lib/auth-context";
 import { Link } from "@/lib/link";
-import { displayModelName } from "@/lib/display-name";
-import { timeAgo } from "@/lib/format";
 import { rememberLastCollection, readLastView, rememberLastView } from "@/lib/last-collection";
-import { ProtectedThumbnail } from "@/components/protected-thumbnail";
 import {
   LibraryCardFill,
   LibraryCardDetailsPlaceholder,
@@ -235,7 +237,6 @@ const BatchToolbar = lazyImport(() =>
 );
 
 type SortKey = ModelSort;
-type ViewMode = "grid" | "list";
 type LibraryItem =
   | { kind: "model"; value: ModelListItem }
   | { kind: "multipart"; value: MultipartModelListItem };
@@ -307,111 +308,52 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   },
 ];
 
-type MenuTriggerSize = "xs" | "sm";
-type MenuTriggerVariant = "outline" | "ghost";
-
-/** Narrows the current folder (and everything below it) by name, without leaving it. */
-function FolderSearch({
-  value,
-  onCommit,
-  placeholder,
-}: {
-  value: string;
-  onCommit: (value: string) => void;
-  placeholder: string;
-}) {
-  const [draft, setDraft] = useState(value);
-  const [committed, setCommitted] = useState(value);
-  // Navigation (back, a cleared filter chip) replaces the URL value; follow it.
-  if (value !== committed) {
-    setCommitted(value);
-    setDraft(value);
-  }
-  useEffect(() => {
-    if (draft.trim() === value.trim()) return;
-    const timer = window.setTimeout(() => onCommit(draft), 150);
-    return () => window.clearTimeout(timer);
-  }, [draft, value, onCommit]);
-  return (
-    <label className="library-folder-search relative flex min-w-0 items-center">
-      <Search
-        aria-hidden
-        className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground"
-      />
-      <input
-        type="search"
-        data-library-search
-        value={draft}
-        aria-label={placeholder}
-        placeholder={placeholder}
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") onCommit(draft);
-          if (event.key === "Escape" && draft) {
-            event.preventDefault();
-            setDraft("");
-            onCommit("");
-          }
-        }}
-        className="h-8 w-full min-w-0 border border-input bg-card pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      />
-      <kbd className="pointer-events-none absolute right-2 font-mono text-xs text-muted-foreground">
-        /
-      </kbd>
-    </label>
-  );
-}
-
-const COMPACT_COLLECTION_HEIGHT = 60;
+const COMPACT_COLLECTION_HEIGHT = 84;
+const COLLECTION_NAME_LIMIT = 100;
 
 /**
  * One row of collections above the models, expandable per folder. It owns its
- * column count, so a pane animation that changes the row size re-renders this
- * strip only, never the whole library mid-motion.
+ * column count, so a width change re-renders this strip only.
  */
 function CollectionStrip({
   total,
   overview,
+  hasCreateCard = false,
   resetKey,
   children,
 }: {
   total: number;
   overview: boolean;
+  hasCreateCard?: boolean;
   resetKey: string;
   children: (
-    limit: number | null,
-    onColumns: (columns: number) => void,
-    extraColumns: number,
+    singleRow: boolean,
+    onColumns: (columns: number, rowWidth: number) => void,
+    visibleCount: number,
   ) => ReactNode;
 }) {
   useUiLocale();
   const [expandedFor, setExpandedFor] = useState<string | null>(null);
-  const [rowSize, setRowSize] = useState(4);
-  const expanded = expandedFor === resetKey;
-  // While the pane moves, the row already holds its resting column count (the
-  // grid switches at the start of the motion). One more collection stays
-  // rendered beyond the row's clipped edge: closing, the moving edge uncovers
-  // it; opening, the narrowing row slides the leaving one out under the edge.
-  const [extra, setExtra] = useState(0);
-  useEffect(() => {
-    const moving = () => setExtra(1);
-    const settled = () => setExtra(0);
-    window.addEventListener(PANE_MOVING_EVENT, moving);
-    window.addEventListener(PANE_SETTLED_EVENT, settled);
-    return () => {
-      window.removeEventListener(PANE_MOVING_EVENT, moving);
-      window.removeEventListener(PANE_SETTLED_EVENT, settled);
-    };
+  const [{ columns: rowSize, width: rowWidth }, setRowFit] = useState({ columns: 4, width: 0 });
+  const updateRowFit = useCallback((columns: number, width: number) => {
+    setRowFit((previous) =>
+      previous.columns === columns && previous.width === width ? previous : { columns, width },
+    );
   }, []);
+  const expanded = expandedFor === resetKey;
   // How many collections the resting row leaves out, so "N more" fades in or
   // out together with the pane motion rather than after it.
-  const hidden = Math.max(0, total - rowSize);
+  const visibleInRow = hasCreateCard ? Math.max(1, rowSize - 1) : rowSize;
+  const hidden = Math.max(0, total - visibleInRow);
   return (
     <>
       {!overview && (
-        <div className="mb-1 flex min-h-5 items-center justify-between gap-3">
+        <div
+          className="mb-2.5 flex min-h-6 items-center justify-between gap-3"
+          style={rowWidth > 0 ? { maxWidth: rowWidth } : undefined}
+        >
           <h2 className="text-xs font-medium text-foreground">
-            {uiText("Collections")} <span className="font-mono font-normal">{total}</span>
+            {uiText("Library")} <span className="font-mono font-normal">{total}</span>
           </h2>
           {/* Always mounted: when every collection fits (e.g. the pane closed)
               it fades out in place instead of popping in and out at rest. */}
@@ -423,7 +365,7 @@ function CollectionStrip({
             aria-hidden={!expanded && hidden === 0 ? true : undefined}
             tabIndex={!expanded && hidden === 0 ? -1 : undefined}
             onClick={() => setExpandedFor(expanded ? null : resetKey)}
-            className={`h-5 transition-opacity duration-press ease-out ${!expanded && hidden === 0 ? "pointer-events-none opacity-0" : "opacity-100"}`}
+            className={`h-6 transition-opacity duration-press ease-out ${!expanded && hidden === 0 ? "pointer-events-none opacity-0" : "opacity-100"}`}
           >
             {expanded
               ? uiText("Show fewer")
@@ -433,256 +375,16 @@ function CollectionStrip({
         </div>
       )}
       {children(
-        overview || expanded ? null : rowSize + extra,
-        setRowSize,
-        overview || expanded ? 0 : extra,
+        !overview && !expanded && (!hasCreateCard || rowSize > 1),
+        updateRowFit,
+        overview || expanded ? total : visibleInRow,
       )}
     </>
   );
 }
 
-interface SortMenuProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  sortKey: SortKey;
-  onSelect: (sortKey: SortKey) => void;
-  labelFor: (value: string) => string;
-  triggerSize: MenuTriggerSize;
-  triggerVariant?: MenuTriggerVariant;
-  triggerRole?: "menuitem";
-  triggerClassName?: string;
-  wrapperClassName?: string;
-}
-
-function SortMenu({
-  open,
-  onOpenChange,
-  sortKey,
-  onSelect,
-  labelFor,
-  triggerSize,
-  triggerVariant = "outline",
-  triggerRole,
-  triggerClassName,
-  wrapperClassName,
-}: SortMenuProps) {
-  useUiLocale();
-  return (
-    <DropdownMenu
-      open={open}
-      onOpenChange={onOpenChange}
-      align="end"
-      className={wrapperClassName}
-      trigger={
-        <Button
-          type="button"
-          variant={triggerVariant}
-          size={triggerSize}
-          role={triggerRole}
-          data-menu-trigger
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-label={labelFor("Sort models")}
-          onClick={() => onOpenChange(!open)}
-          className={cn(triggerClassName)}
-        >
-          <ArrowUpDown className="h-3.5 w-3.5 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">
-            {labelFor(SORT_OPTIONS.find((option) => option.value === sortKey)?.label ?? "Newest")}
-          </span>
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        </Button>
-      }
-      contentClassName="w-52 rounded border border-border bg-popover p-1 text-popover-foreground shadow-lg"
-    >
-      {SORT_OPTIONS.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          role="menuitemradio"
-          aria-checked={sortKey === option.value}
-          onClick={() => {
-            onSelect(option.value);
-            onOpenChange(false);
-          }}
-          className={`flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs transition-colors hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${sortKey === option.value ? "bg-accent text-accent-foreground" : ""}`}
-        >
-          <span className="flex-1">{labelFor(option.label)}</span>
-          {sortKey === option.value && <Check className="h-3.5 w-3.5" />}
-        </button>
-      ))}
-    </DropdownMenu>
-  );
-}
-
-interface PrinterMenuProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  value: string;
-  options: { value: string; label: string }[];
-  onSelect: (value: string) => void;
-  onIntent: () => void;
-}
-
-/** Same menu as Sort, so both toolbar choices open the same way (below, end-aligned). */
-function PrinterMenu({ open, onOpenChange, value, options, onSelect, onIntent }: PrinterMenuProps) {
-  useUiLocale();
-  const current = options.find((option) => option.value === value) ?? options[0];
-  return (
-    <DropdownMenu
-      open={open}
-      onOpenChange={onOpenChange}
-      align="end"
-      trigger={
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          data-menu-trigger
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-label={uiText("Printer")}
-          onFocus={onIntent}
-          onPointerDown={onIntent}
-          onClick={() => onOpenChange(!open)}
-          className="library-toolbar-printer h-8 w-36 max-w-full"
-        >
-          <Printer className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="min-w-0 flex-1 truncate text-left">{current?.label}</span>
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        </Button>
-      }
-      contentClassName="w-52 rounded border border-border bg-popover p-1 text-popover-foreground shadow-lg"
-    >
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          role="menuitemradio"
-          aria-checked={value === option.value}
-          onClick={() => {
-            onSelect(option.value);
-            onOpenChange(false);
-          }}
-          className={`flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs transition-colors hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${value === option.value ? "bg-accent text-accent-foreground" : ""}`}
-        >
-          <span className="min-w-0 flex-1 truncate">{option.label}</span>
-          {value === option.value && <Check className="h-3.5 w-3.5" />}
-        </button>
-      ))}
-    </DropdownMenu>
-  );
-}
-
-interface DisplayMenuProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  viewMode: ViewMode;
-  compact: boolean;
-  onSelectMode: (mode: ViewMode) => void;
-  onSelectDensity: (compact: boolean) => void;
-  labelFor: (value: string) => string;
-  triggerSize: MenuTriggerSize;
-  triggerVariant?: MenuTriggerVariant;
-  triggerRole?: "menuitem";
-  triggerClassName?: string;
-  onSelectComplete?: () => void;
-}
-
-function DisplayMenu({
-  open,
-  onOpenChange,
-  viewMode,
-  compact,
-  onSelectMode,
-  onSelectDensity,
-  labelFor,
-  triggerSize,
-  triggerVariant = "outline",
-  triggerRole,
-  triggerClassName,
-  onSelectComplete,
-}: DisplayMenuProps) {
-  useUiLocale();
-  return (
-    <DropdownMenu
-      open={open}
-      onOpenChange={onOpenChange}
-      align="end"
-      trigger={
-        <Button
-          type="button"
-          variant={triggerVariant}
-          size={triggerSize}
-          role={triggerRole}
-          data-menu-trigger
-          aria-haspopup="menu"
-          aria-expanded={open}
-          onClick={() => onOpenChange(!open)}
-          className={cn(triggerClassName)}
-        >
-          <Rows3 className="h-3.5 w-3.5 shrink-0" />
-          <span className="min-w-0 flex-1 truncate text-left">{labelFor("Display")}</span>
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        </Button>
-      }
-      contentClassName="w-48 rounded border border-border bg-popover p-1 text-popover-foreground shadow-lg"
-    >
-      <p className="px-2.5 py-1.5 font-mono text-3xs uppercase tracking-wider text-muted-foreground">
-        {labelFor("Layout")}
-      </p>
-      {(
-        [
-          ["grid", "Grid", Grid],
-          ["list", "List", List],
-        ] as const
-      ).map(([mode, label, Icon]) => (
-        <button
-          key={mode}
-          type="button"
-          role="menuitem"
-          aria-label={uiText("{value1} View", { value1: String(labelFor(label)) })}
-          onClick={() => {
-            onSelectMode(mode);
-            onOpenChange(false);
-            onSelectComplete?.();
-          }}
-          className={`flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs transition-colors hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${viewMode === mode ? "bg-accent text-accent-foreground" : ""}`}
-        >
-          <Icon className="h-3.5 w-3.5" />
-          <span className="flex-1">{labelFor(label)}</span>
-          {viewMode === mode && <Check className="h-3.5 w-3.5" />}
-        </button>
-      ))}
-      <p className="mt-1 border-t border-border px-2.5 py-1.5 font-mono text-3xs uppercase tracking-wider text-muted-foreground">
-        {labelFor("Density")}
-      </p>
-      {(
-        [
-          [false, "Comfortable"],
-          [true, "Compact"],
-        ] as const
-      ).map(([isCompact, label]) => (
-        <button
-          key={label}
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onSelectDensity(isCompact);
-            onOpenChange(false);
-            onSelectComplete?.();
-          }}
-          className={`flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs transition-colors hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${compact === isCompact ? "bg-accent text-accent-foreground" : ""}`}
-        >
-          <span className="flex-1">{labelFor(label)}</span>
-          {compact === isCompact && <Check className="h-3.5 w-3.5" />}
-        </button>
-      ))}
-    </DropdownMenu>
-  );
-}
-
 const LIBRARY_VIEW_KEY = "ps-vault-library-view";
+const NO_LIST_SCROLL = { current: null };
 
 function readVaultPreference(key: string): string | null {
   if (!("window" in globalThis)) return null;
@@ -719,7 +421,8 @@ function storedInspectorWidth() {
   }
 }
 
-type InspectorIntent = { id: number; open: boolean };
+type InspectorFocusTarget = "details" | "collections";
+type InspectorIntent = { id: number; open: boolean; focusTarget: InspectorFocusTarget };
 const libraryInspectorIntents = new Map<string, InspectorIntent>();
 
 export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
@@ -727,7 +430,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const { locale, t } = useI18n();
   const ui = useCallback((value: string) => translateUiText(locale, value), [locale]);
   const router = useRouter();
-  const pane = useCollectionsPane();
+  const hasCollectionsPane = useHasCollectionsPane();
   const { savedViewsHost, setSavedViewsAvailable } = useNavigationShell();
   const searchParams = useSearchParams();
   const auth = useRequireAuth();
@@ -743,6 +446,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     renameCollection,
     deleteCollection,
     replaceCollectionTags,
+    regenerateThumbnails,
   } = useTaxonomyCommands();
   const startup = useLibraryStartup();
   const settleStartup = startup.settle;
@@ -823,9 +527,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
         },
       }
     : { status: savedViewsOwner.query.isPending ? ("loading" as const) : ("ready" as const) };
-  const [viewMode, setViewMode] = useState<ViewMode>(() =>
-    readVaultPreference("ps-vault-view") === "list" ? "list" : "grid",
-  );
   // Measure the loading cards before the first browse request. Keep this size
   // with the mounted view so resizing cannot replace its accepted cursors.
   const [pageSize, setPageSize] = useState<number | null>(null);
@@ -872,6 +573,8 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     canonicalParams.set("cid", String(destinationCollection.id));
   }
   const canonicalLibraryHref = `/?${canonicalParams}`;
+  // Dialog parameters stay in the URL but never change what the Library shows.
+  const destinationHref = libraryDestinationHref(canonicalLibraryHref);
   const currentLocationHref = searchParams.size ? `/?${searchParams}` : "/";
   useEffect(() => {
     if (currentLocationHref !== canonicalLibraryHref) router.replace(canonicalLibraryHref);
@@ -883,21 +586,22 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     )
       localStorage.setItem(LIBRARY_VIEW_KEY, "all");
   }, [initialLibraryPreferences.view]);
-  const [sortOpen, setSortOpen] = useState(false);
-  const [displayOpen, setDisplayOpen] = useState(false);
-  const [printerMenuOpen, setPrinterMenuOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const toolbarMenuOpener = useRef<HTMLElement | null>(null);
-  const filtersOpener = useRef<HTMLButtonElement>(null);
-  const [filtersExpanded, setFiltersExpanded] = useState<boolean | null>(null);
+  const [filterPickerRevision, setFilterPickerRevision] = useState(0);
   // Documents still need the collection snapshot, but have no
   // Model placeholder to measure. Keep their existing bounded browse read.
   if (pageSize === null && docView === "docs") setPageSize(UNMEASURED_PAGE_SIZE);
-  const [compact, setCompact] = useState(
-    () => readVaultPreference("ps-vault-density") === "compact",
-  );
+  const [compact] = useState(() => readVaultPreference("ps-vault-density") === "compact");
   const [recentFoldersOpen, setRecentFoldersOpen] = useState(false);
-  const [multipartCreateOpen, setMultipartCreateOpen] = useState(false);
+  const [multipartDraft, setMultipartDraft] = useState<{
+    open: boolean;
+    intent: number;
+    collection: CollectionNodeRead | null;
+    models: ModelListItem[];
+    returnTo: string;
+  } | null>(null);
+  // Models handed to the dialog when it opens from the selection bar.
   const [uploadOpen, setUploadOpen] = useState(false);
   const [tagTarget, setTagTarget] = useState<ModelListItem | null>(null);
   const [tagDialogOpen, setTagDialogOpen] = useState(false);
@@ -971,12 +675,18 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     }
     const result = classifyDrop(files);
     if (!result) return;
-    setDropPreload({ ...result, items: bulkItems });
+    setDropPreload({
+      ...result,
+      mode: bulkItems?.some((item) => item.relPath !== "") ? "bulk" : result.mode,
+      items: bulkItems,
+    });
     setDropCollection(collPath);
     setUploadOpen(true);
   }
 
   const collectionFormId = useId();
+  const collectionNameId = useId();
+  const [collectionNameError, setCollectionNameError] = useState<string | null>(null);
   const [isCreatingCollection, setIsCreatingCollection] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState("");
   const createCollectionRequested = searchParams.get("newCollection") === "1";
@@ -1078,15 +788,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     router.replace(`/?${params}`);
   }
 
-  function setFolderQuery(next: string) {
-    const params = new URLSearchParams(searchParams.toString());
-    const value = next.trim();
-    if (value) params.set("q", value);
-    else params.delete("q");
-    const qs = params.toString();
-    router.replace(qs ? `/?${qs}` : "/");
-  }
-
   function setStructuredFilter(key: LibraryFilterField, values: string[]) {
     const params = new URLSearchParams(searchParams.toString());
     params.delete(key);
@@ -1131,7 +832,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
 
   const applySavedView = useCallback(
     (view: SavedViewRead) => {
-      setFiltersExpanded(null);
+      setFilterPickerRevision((revision) => revision + 1);
       setActiveSavedViewId(view.id);
       setSelectedIds(new Set());
       setSelectedMultipartRows(new Map());
@@ -1290,7 +991,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     modelQuery.data !== undefined &&
     !modelQuery.isPlaceholderData;
 
-  const entry = useLibraryEntry(canonicalLibraryHref, projectionReady);
+  const entry = useLibraryEntry(destinationHref, projectionReady);
   const [refreshState, setRefreshState] = useState<LibraryRefreshState | null>(null);
   const refreshScope = useRef({ entry, sequence: 0 });
   useLayoutEffect(() => {
@@ -1384,7 +1085,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     (lookupStatus === 403 ||
       lookupStatus === 404 ||
       settledSnapshot === null ||
-      settledSnapshot.entry.href !== canonicalLibraryHref);
+      settledSnapshot.entry.href !== destinationHref);
   if (unavailableCollection && settledSnapshot !== null) setSettledSnapshot(null);
   if (nextSnapshot !== null && nextSnapshot !== settledSnapshot) setSettledSnapshot(nextSnapshot);
   const snapshot =
@@ -1394,7 +1095,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const displayedCollection = snapshot?.collection ?? null;
   // Each displayed destination owns the real cards' entrance, including cached visits.
   const displayedPath = snapshot === null ? null : (displayedCollection?.path ?? "");
-  const cardIdentity = `${snapshot?.entry.href ?? ""}:${viewMode}:${snapshot?.items.length ? "populated" : "empty"}`;
+  const cardIdentity = `${snapshot?.entry.href ?? ""}:${snapshot?.items.length ? "populated" : "empty"}`;
   const cardEntrance = useEntranceWindow(cardIdentity, snapshot ? true : null, FOLDER_ENTRANCE_MS);
   const onAuthorityRetired = useCallback(() => {
     const session = getSessionVersion();
@@ -1520,6 +1221,50 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     item.kind === "multipart" ? [item.value] : [],
   );
   const visibleCollections = snapshot?.collections ?? [];
+  const [collectionCardTarget, setCollectionCardTarget] = useState<{
+    entry: LibraryEntry;
+    id: number;
+    action: CollectionCardAction;
+  } | null>(null);
+  const canManageCollectionCards = auth.isAuthenticated && !authority.authorizationChanged;
+  function canManageCard(collection: CollectionRead, action: CollectionCardAction) {
+    return (
+      canManageCollectionCards &&
+      (!!user?.is_superuser ||
+        collection.effective_role === "admin" ||
+        (action === "cover" && collection.effective_role === "edit"))
+    );
+  }
+  const thumbnailRequests = useRef(new Map<number, number>());
+  async function regenerateCardThumbnails(collection: CollectionRead) {
+    const session = getSessionVersion();
+    if (
+      !canManageCard(collection, "cover") ||
+      thumbnailRequests.current.get(collection.id) === session
+    )
+      return;
+    thumbnailRequests.current.set(collection.id, session);
+    try {
+      const { queued } = await regenerateThumbnails(collection.id);
+      if (session === getSessionVersion()) {
+        if (queued > 0) toast.success(uiText("collection.thumbnailsQueued", { count: queued }));
+        else toast.info(uiText("collection.noThumbnailsQueued"));
+      }
+    } catch (error) {
+      if (session === getSessionVersion()) toast.error(error);
+    } finally {
+      if (thumbnailRequests.current.get(collection.id) === session)
+        thumbnailRequests.current.delete(collection.id);
+    }
+  }
+  const managedCollection =
+    collectionCardTarget?.entry === entry
+      ? visibleCollections.find(
+          (collection) =>
+            collection.id === collectionCardTarget.id &&
+            canManageCard(collection, collectionCardTarget.action),
+        )
+      : undefined;
   const breadcrumbs = snapshot?.breadcrumbs ?? [];
   const selectedName = snapshot?.collection?.name ?? null;
   const canRenameCollection =
@@ -1706,26 +1451,82 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   // into view, or a reflowed row) keeps its place.
   const arriving = useEntranceWindow(arrival, arrival.arriving, DURATION.fast) ?? NO_ARRIVALS;
 
-  // Lists reveal together; grid cards reveal on their actual mount or destination
-  // change, so virtual rows cannot consume the entrance before showing content.
   const modelsContent = useRef<HTMLDivElement>(null);
-  const libraryReveal = useContentReveal(`${snapshot?.entry.href ?? ""}:${viewMode}`, {
-    enabled: snapshot !== null && docView === "models" && viewMode === "list",
-    animateOnEnable: true,
-  });
 
   useEffect(() => {
     if (browseReady) settleStartup("cards", "ready");
     else if (error !== null) settleStartup("cards", "failed");
   }, [browseReady, error, settleStartup]);
   const startupContent = useRef<HTMLElement>(null);
-  const listContent = useRef<HTMLDivElement>(null);
   const readingRenderers = useRef(new Map<string, LibraryReadingRenderer>());
+  const [findOpen, setFindOpen] = useState(false);
+  const findHighlight = useRef<HTMLElement | null>(null);
+  const findFrame = useRef(0);
+  const findOpener = useRef<HTMLElement | null>(null);
+  // Bring one find match into view and ring it. The list is virtual, so a match
+  // far down is first scrolled into existence and then located.
+  const revealFound = useCallback((id: number | null) => {
+    cancelAnimationFrame(findFrame.current);
+    findHighlight.current?.classList.remove("library-find-current");
+    findHighlight.current = null;
+    if (id === null) return;
+    const key = `/models/${id}`;
+    let attempts = 0;
+    function reveal() {
+      const anchor = startupContent.current?.querySelector<HTMLElement>(
+        libraryReadingSelector(key),
+      );
+      const card = anchor?.closest<HTMLElement>("[data-library-key]") ?? anchor;
+      if (card) {
+        card.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+        // The ring belongs on the rounded card, not on the grid cell around it.
+        const ringed = card.matches(".library-model-card")
+          ? card
+          : (card.querySelector<HTMLElement>(".library-model-card") ?? card);
+        ringed.classList.add("library-find-current");
+        findHighlight.current = ringed;
+        return;
+      }
+      attempts += 1;
+      if (attempts > 60) return;
+      readingRenderers.current.get("models")?.reveal(key);
+      findFrame.current = requestAnimationFrame(reveal);
+    }
+    reveal();
+  }, []);
+  useEffect(() => {
+    function keydown(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.key.toLowerCase() !== "f" ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.shiftKey ||
+        event.altKey ||
+        modalOverlayOpen()
+      )
+        return;
+      event.preventDefault();
+      setFindOpen((open) => {
+        // Remember where focus was so closing the bar gives it back there,
+        // rather than ringing the whole collection.
+        if (!open)
+          findOpener.current =
+            document.activeElement instanceof HTMLElement &&
+            document.activeElement !== document.body
+              ? document.activeElement
+              : null;
+        return true;
+      });
+    }
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, []);
   const reading = useLibraryReadingPosition(
     snapshot?.entry,
-    viewMode,
+    "grid",
     startupContent,
-    listContent,
+    NO_LIST_SCROLL,
     snapshot !== null && docView === "models" && !authority.authorizationChanged,
     {
       ready: browseReady,
@@ -1796,18 +1597,14 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       refreshForAuthority.current = null;
     };
   });
-  const modelMoves = useModelMoves(entry, refresh);
+  const modelMoves = useModelMoves(entry, async () => {
+    await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: queryKeys.outliner })]);
+  });
 
   // Multi-select for batch actions. The selected set is view-independent so it
   // survives load-more and search; backend per-model RBAC makes cross-collection
   // selections safe. We clear it when navigating folders (see below) so a hidden
   // off-screen selection doesn't linger.
-
-  function toggleStructuredFilters(event: React.MouseEvent<HTMLButtonElement>) {
-    filtersOpener.current = event.currentTarget;
-    startup.request("filters");
-    setFiltersExpanded((current) => !current);
-  }
 
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchRecovery, setBatchRecovery] = useState<{
@@ -1853,66 +1650,60 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   useLayoutEffect(() => {
     selectionOrder.current = sortedModels;
   }, [sortedModels]);
-  const groupedModels = useRef(new Map<number, ModelListItem[]>());
-  const recordGroupedModels = useCallback((id: number, models: ModelListItem[] | null) => {
-    if (models) groupedModels.current.set(id, models);
-    else groupedModels.current.delete(id);
-  }, []);
-  function toggleSelect(id: number, range = false) {
-    // Capture this gesture once; React may replay the state updater.
-    const sortedModels = Array.from(
-      new Map(
-        [...selectionOrder.current, ...Array.from(groupedModels.current.values()).flat()].map(
-          (model) => [model.id, model],
-        ),
-      ).values(),
-    );
-    const clicked = sortedModels.find((model) => model.id === id);
-    const selection = clicked
-      ? modelSelection(clicked, selectedIds, selectedCollectionRows.values())
-      : ({ kind: "none" } as const);
-    if (selection.kind === "implied") {
-      lastSelectedModelId.current = id;
-      const remaining = new Map(selectedCollectionRows);
-      for (const collection of selection.collections) remaining.delete(collection.id);
-      setSelectedCollectionRows(remaining);
-      const explicit = new Set(selectedIds);
-      explicit.delete(id);
-      for (const model of sortedModels) {
-        if (
-          model.id !== id &&
-          modelSelection(model, selectedIds, selection.collections).kind === "implied" &&
-          modelSelection(model, selectedIds, remaining.values()).kind !== "implied"
-        ) {
-          explicit.add(model.id);
-          selectedModelSnapshot.current.set(model.id, model);
+  const toggleSelect = useCallback(
+    (id: number, range = false) => {
+      // Capture this gesture once; React may replay the state updater.
+      const sortedModels = Array.from(
+        new Map(selectionOrder.current.map((model) => [model.id, model])).values(),
+      );
+      const clicked = sortedModels.find((model) => model.id === id);
+      const selection = clicked
+        ? modelSelection(clicked, selectedIds, selectedCollectionRows.values())
+        : ({ kind: "none" } as const);
+      if (selection.kind === "implied") {
+        lastSelectedModelId.current = id;
+        const remaining = new Map(selectedCollectionRows);
+        for (const collection of selection.collections) remaining.delete(collection.id);
+        setSelectedCollectionRows(remaining);
+        const explicit = new Set(selectedIds);
+        explicit.delete(id);
+        for (const model of sortedModels) {
+          if (
+            model.id !== id &&
+            modelSelection(model, selectedIds, selection.collections).kind === "implied" &&
+            modelSelection(model, selectedIds, remaining.values()).kind !== "implied"
+          ) {
+            explicit.add(model.id);
+            selectedModelSnapshot.current.set(model.id, model);
+          }
         }
+        setSelectedIds(explicit);
+        return;
       }
-      setSelectedIds(explicit);
-      return;
-    }
-    const anchor = lastSelectedModelId.current;
-    const selectingRange = range && anchor !== null;
-    const from = selectingRange ? sortedModels.findIndex((model) => model.id === anchor) : -1;
-    const to = sortedModels.findIndex((model) => model.id === id);
-    const rangeModels =
-      from >= 0 && to >= 0 ? sortedModels.slice(Math.min(from, to), Math.max(from, to) + 1) : [];
-    lastSelectedModelId.current = id;
-    const explicitRange = rangeModels.filter(
-      (model) =>
-        modelSelection(model, selectedIds, selectedCollectionRows.values()).kind !== "implied",
-    );
-    for (const model of explicitRange) selectedModelSnapshot.current.set(model.id, model);
-    if (clicked) selectedModelSnapshot.current.set(id, clicked);
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (selectingRange && rangeModels.length > 0)
-        explicitRange.forEach((model) => next.add(model.id));
-      else if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
+      const anchor = lastSelectedModelId.current;
+      const selectingRange = range && anchor !== null;
+      const from = selectingRange ? sortedModels.findIndex((model) => model.id === anchor) : -1;
+      const to = sortedModels.findIndex((model) => model.id === id);
+      const rangeModels =
+        from >= 0 && to >= 0 ? sortedModels.slice(Math.min(from, to), Math.max(from, to) + 1) : [];
+      lastSelectedModelId.current = id;
+      const explicitRange = rangeModels.filter(
+        (model) =>
+          modelSelection(model, selectedIds, selectedCollectionRows.values()).kind !== "implied",
+      );
+      for (const model of explicitRange) selectedModelSnapshot.current.set(model.id, model);
+      if (clicked) selectedModelSnapshot.current.set(id, clicked);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (selectingRange && rangeModels.length > 0)
+          explicitRange.forEach((model) => next.add(model.id));
+        else if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    },
+    [selectedIds, selectedCollectionRows],
+  );
 
   const lastSelectedMultipartId = useRef<number | null>(null);
   function toggleMultipartSelect(id: number, range = false) {
@@ -2391,8 +2182,9 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     docView === "models" &&
     !searchQuery &&
     (visibleCollections.length > 0 || reservedCollections > 0);
+  const SubfolderScopeIcon = includeSubfolders ? Check : FolderTree;
   // Links belong to the displayed result even while another destination loads.
-  const currentLibraryHref = snapshot?.entry.href ?? canonicalLibraryHref;
+  const currentLibraryHref = snapshot?.entry.href ?? destinationHref;
   const inspectorScope = `${entry.session}:${entry.key}:${currentLibraryHref}`;
   const [inspectorState, setInspectorState] = useState<{
     scope: string;
@@ -2425,37 +2217,36 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     setInspectorDock((previous) =>
       previous?.width === dock?.width &&
       previous?.paddingOffset === dock?.paddingOffset &&
-      previous?.custom === dock?.custom &&
       previous?.maxWidth === dock?.maxWidth
         ? previous
         : dock,
     );
   }, []);
-  const [inspectorMotion, setInspectorMotion] = useState<{
-    open: boolean;
-    locked: { dock: LibraryInspectorDock | null } | null;
-  }>({ open: inspectorOpen, locked: inspectorOpen ? { dock: null } : null });
-  const appliedDock = inspectorMotion.locked ? inspectorMotion.locked.dock : inspectorDock;
-  if (inspectorMotion.open !== inspectorOpen) {
-    // The spring's travel is relative to its width. Hold the current width
-    // through the entrance, exit, or a reversal, then apply the latest fit.
-    setInspectorMotion({ open: inspectorOpen, locked: { dock: appliedDock } });
-  }
+  const [inspectorMotion, setInspectorMotion] = useState({
+    open: inspectorOpen,
+    moving: inspectorOpen,
+  });
+  if (inspectorMotion.open !== inspectorOpen)
+    setInspectorMotion({ open: inspectorOpen, moving: true });
   const settleInspectorDock = useCallback(() => {
-    setInspectorMotion((motion) => (motion.locked ? { ...motion, locked: null } : motion));
+    setInspectorMotion((motion) => (motion.moving ? { ...motion, moving: false } : motion));
   }, []);
+  // Publish the fitted dock before the pane slides. Settling enables the
+  // controls and viewer without applying another grid width.
   const inspectorDockStyle: CSSProperties & {
     "--library-inspector-width"?: string;
     "--library-inspector-padding-offset"?: string;
-  } = appliedDock
+  } = inspectorDock
     ? {
-        "--library-inspector-width": `${appliedDock.width}px`,
-        "--library-inspector-padding-offset": `${appliedDock.paddingOffset}px`,
+        "--library-inspector-width": `${inspectorDock.width}px`,
+        "--library-inspector-padding-offset": `${inspectorDock.paddingOffset}px`,
       }
     : {};
-  const inspectorKeyboardOpener = useRef<HTMLElement | null>(null);
+  const inspectorOpener = useRef<HTMLElement | null>(null);
   const setInspector = useCallback(
     (intent: InspectorIntent) => {
+      if (intent.open !== (libraryInspectorIntents.get(inspectorScope)?.open ?? false))
+        window.dispatchEvent(new InspectorWillMoveEvent(intent.open ? "opening" : "closing"));
       libraryInspectorIntents.set(inspectorScope, intent);
       while (libraryInspectorIntents.size > 20)
         libraryInspectorIntents.delete(libraryInspectorIntents.keys().next().value!);
@@ -2464,10 +2255,9 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     [inspectorScope],
   );
   const inspectModel = useCallback(
-    (id: number, opener: HTMLElement | null) => {
-      // Capture focus modality before the drawer moves focus to its title.
-      inspectorKeyboardOpener.current = opener?.matches(":focus-visible") ? opener : null;
-      setInspector({ id, open: true });
+    (id: number, opener: HTMLElement | null, focusTarget: InspectorFocusTarget = "details") => {
+      inspectorOpener.current = opener;
+      setInspector({ id, open: true, focusTarget });
     },
     [setInspector],
   );
@@ -2480,6 +2270,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   } | null>(null);
   const [treeFocus, setTreeFocus] = useState<{ id: number; entryKey: string } | null>(null);
   function openTreeModel(model: OutlinerModelRead, opener: HTMLElement) {
+    opener.focus({ preventScroll: true });
     if (
       docView === "models" &&
       libraryView === "all" &&
@@ -2530,7 +2321,15 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       }
       if (card) {
         card.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
-        inspectModel(id, localTreeReveal?.opener ?? anchor ?? null);
+        const originalOpener = localTreeReveal?.opener;
+        const treeOpener = originalOpener?.isConnected
+          ? originalOpener
+          : document.querySelector<HTMLElement>(
+              `[data-collections-pane][data-open="true"] [data-outliner-entry="${CSS.escape(key)}"]`,
+            );
+        if (treeOpener && document.activeElement === document.body)
+          treeOpener.focus({ preventScroll: true });
+        inspectModel(id, treeOpener ?? anchor ?? null, "collections");
         setTreeFocus({ id, entryKey: entry.key });
       }
       finish();
@@ -2556,7 +2355,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       treeFocus?.entryKey !== entry.key ||
       treeFocus?.id !== inspectorIntent?.id ||
       !inspectorOpen ||
-      inspectorMotion.locked !== null
+      inspectorMotion.moving
     )
       return;
     const key = `/models/${treeFocus.id}`;
@@ -2585,16 +2384,35 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       window.clearTimeout(highlightTimer);
       highlighted?.classList.remove("library-tree-spotlight");
     };
-  }, [entry.key, inspectorIntent?.id, inspectorMotion.locked, inspectorOpen, treeFocus]);
+  }, [entry.key, inspectorIntent?.id, inspectorMotion.moving, inspectorOpen, treeFocus]);
 
   const closeInspector = useCallback(() => {
     if (inspectorIntent) setInspector({ ...inspectorIntent, open: false });
     requestAnimationFrame(() => {
-      const opener = inspectorKeyboardOpener.current;
-      if (opener?.isConnected) opener.focus({ preventScroll: true });
-      else startupContent.current?.focus({ preventScroll: true });
+      if (libraryInspectorIntents.get(inspectorScope)?.open) return;
+      if (document.activeElement?.closest(`${OUTLINER_KEYBOARD_ROW}, [data-shell-panel-search]`))
+        return;
+      const opener = inspectorOpener.current;
+      const main = startupContent.current;
+      if (
+        opener?.isConnected &&
+        opener !== document.body &&
+        opener !== main &&
+        !opener.closest("[inert]") &&
+        opener.getClientRects().length > 0
+      ) {
+        opener.focus({ preventScroll: true });
+        return;
+      }
+      // Reflow can replace a card's DOM node while the inspector is open.
+      const card = inspectorIntent
+        ? main?.querySelector<HTMLElement>(libraryReadingSelector(`/models/${inspectorIntent.id}`))
+        : null;
+      const control =
+        card ?? document.querySelector<HTMLButtonElement>('button[aria-controls="model-drawer"]');
+      control?.focus({ preventScroll: true });
     });
-  }, [inspectorIntent, setInspector]);
+  }, [inspectorIntent, inspectorScope, setInspector]);
   const toggleInspector = useCallback(() => {
     if (!inspectorAvailable) return;
     if (inspectorOpen) closeInspector();
@@ -2602,7 +2420,11 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       const id = inspectorIntent?.id ?? visibleModels[0]?.id;
       if (id !== undefined) {
         const opener = document.activeElement;
-        inspectModel(id, opener instanceof HTMLElement ? opener : null);
+        inspectModel(
+          id,
+          opener instanceof HTMLElement ? opener : null,
+          opener?.closest(OUTLINER_KEYBOARD_ROW) ? "collections" : "details",
+        );
       }
     }
   }, [
@@ -2657,6 +2479,30 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
         return;
       }
       if (keyboardOverlayOpen() || isTypingTarget(event.target)) return;
+      if (
+        event.key.toLowerCase() === "g" &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
+        const results = startupContent.current;
+        if (!results) return;
+        const bounds = results.getBoundingClientRect();
+        const controls = Array.from(results.querySelectorAll<HTMLElement>("[data-library-key]"))
+          .map(libraryEntryControl)
+          .filter((control) => control !== null);
+        const firstVisible = controls.find((control) => {
+          const rect = control.getBoundingClientRect();
+          return rect.height > 0 && rect.top < bounds.bottom && rect.bottom > bounds.top;
+        });
+        const target = firstVisible ?? controls[0];
+        if (target) {
+          event.preventDefault();
+          target.focus();
+        }
+        return;
+      }
       if (
         event.key.toLowerCase() === "s" &&
         !event.ctrlKey &&
@@ -2741,6 +2587,22 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const uploadDefaultCollection =
     user?.is_superuser || canWriteCollection(selectedCollectionRow) ? selectedCollection : null;
   const showUpload = uploadOpen || (uploadRequested && canUploadToVault);
+  useEffect(
+    () =>
+      subscribeUploadRequests(() => {
+        setDropPreload(null);
+        setDropCollection(null);
+        setUploadOpen(true);
+      }),
+    [],
+  );
+  // Warm the dialog's code once the Library is usable, so the first Upload
+  // does not wait for its download.
+  useEffect(() => {
+    if (!browseReady || !canUploadToVault) return;
+    const id = window.setTimeout(() => void loadUploadModal(), 1500);
+    return () => window.clearTimeout(id);
+  }, [browseReady, canUploadToVault]);
   function closeUpload() {
     setUploadOpen(false);
     if (uploadRequested) {
@@ -2774,35 +2636,77 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     router,
   ]);
 
-  async function handleCreateCollection() {
-    const name = newCollectionName.trim();
-    if (!name) return;
+  async function saveNewCollection(name: string, inline = false): Promise<CollectionCreateOutcome> {
     if (!auth.isAuthenticated) {
       auth.showAuthRequiredToast();
-      return;
+      return { status: "reported" };
     }
     if (!canAdminSelectedCollection) {
       toast.warning(uiText("Admin access required"));
-      return;
+      return { status: "reported" };
     }
     // Until the open folder has loaded, a new folder would land at the root.
-    if (selectedCollection !== null && selectedCollectionRow === null) return;
+    if (selectedCollection !== null && selectedCollectionRow === null)
+      return { status: "reported" };
     try {
       await createCollection({ name, parent_id: selectedCollectionRow?.id ?? null });
-      setNewCollectionName("");
-      setIsCreatingCollection(false);
       toast.success(uiText('Collection "{value1}" created', { value1: String(name) }));
+      return { status: "saved" };
     } catch (e: any) {
+      if (inline && parseApiError(e).status === 409) {
+        return {
+          status: "invalid",
+          message: uiText('A collection named "{value1}" already exists here.', {
+            value1: String(name),
+          }),
+        };
+      }
       toast.error(e);
+      return { status: "reported" };
     }
   }
 
-  function handleMoveModel(source: ModelDrag, targetCollection: string | null) {
+  async function handleCreateCollection() {
+    const name = newCollectionName.trim();
+    if (!name) {
+      setCollectionNameError(uiText("Enter a collection name."));
+      return;
+    }
+    setCollectionNameError(null);
+    const saved = await saveNewCollection(name, true);
+    if (saved.status === "invalid") {
+      setCollectionNameError(saved.message);
+      return;
+    }
+    if (saved.status === "saved") {
+      setNewCollectionName("");
+      setIsCreatingCollection(false);
+    }
+  }
+
+  async function handleMoveModel(source: ModelDrag, targetCollection: string | null) {
     if (!auth.isAuthenticated) {
       auth.showAuthRequiredToast();
       return;
     }
-    void modelMoves.move(source, targetCollection);
+    await modelMoves.move(source, targetCollection);
+  }
+
+  async function handleMoveMultipart(
+    multipart: OutlinerModelRead,
+    targetCollectionId: number | null,
+  ) {
+    if (!auth.isAuthenticated) {
+      auth.showAuthRequiredToast();
+      return;
+    }
+    const session = getSessionVersion();
+    try {
+      await moveLibraryMultipart(queryClient, multipart, targetCollectionId, session);
+      toast.success(uiText("Moved"));
+    } catch (error) {
+      if (session === getSessionVersion()) toast.error(error);
+    }
   }
 
   async function handleMoveCollection(collectionId: number, newParentId: number | null) {
@@ -2813,7 +2717,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     try {
       await moveCollection(collectionId, newParentId);
       toast.success(uiText("Moved"));
-      refresh();
     } catch (e: any) {
       toast.error(e);
     }
@@ -2868,16 +2771,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     params.set("sort", value);
     router.replace(`/?${params}`);
     localStorage.setItem("ps-vault-sort", value);
-  }
-
-  function selectViewMode(mode: ViewMode) {
-    setViewMode(mode);
-    localStorage.setItem("ps-vault-view", mode);
-  }
-
-  function selectDensity(isCompact: boolean) {
-    setCompact(isCompact);
-    localStorage.setItem("ps-vault-density", isCompact ? "compact" : "comfortable");
   }
 
   function clearSearch() {
@@ -2941,7 +2834,8 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     }
     if (selectedPrinterPresence !== null) {
       items.push({
-        label: selectedPrinterPresence === "none" ? uiText("Vault only") : uiText("On a printer"),
+        label:
+          selectedPrinterPresence === "none" ? uiText("Not on a printer") : uiText("On a printer"),
         onRemove: () => setSelectedPrinterPresence(null),
       });
     }
@@ -3036,7 +2930,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       <Button
         variant="ghost"
         size="xs"
-        className="h-8 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+        className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
         aria-pressed={selectMode}
         aria-label={uiText("Select")}
         onClick={() => (selectMode ? clearSelection() : setKeyboardSelection(true))}
@@ -3061,10 +2955,41 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       }
       onClick={handleOpenCreateCollection}
     >
-      <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <FolderPlus className="h-4 w-4" aria-hidden />
       {uiText("New collection")}
     </Button>
   );
+  function openMultipartDraft(models: ModelListItem[] = []) {
+    // The draft belongs to this opening, even while the background lookup is unsettled.
+    setMultipartDraft((previous) => ({
+      open: true,
+      intent: (previous?.intent ?? 0) + 1,
+      collection: selectedCollectionRow,
+      models,
+      returnTo: currentLibraryHref,
+    }));
+  }
+
+  function closeMultipartDraft() {
+    setMultipartDraft((draft) => (draft ? { ...draft, open: false } : null));
+  }
+
+  const canCreateMultipart =
+    auth.isAuthenticated &&
+    docView === "models" &&
+    (!!user?.is_superuser || canWriteCollection(selectedCollectionRow));
+  const newMultipartButton = canCreateMultipart ? (
+    <Button
+      variant="outline"
+      size="xs"
+      className="shrink-0 @3xl/library:h-8"
+      onClick={() => openMultipartDraft()}
+    >
+      <Boxes className="h-4 w-4" aria-hidden />
+      {t("multipart.new")}
+    </Button>
+  ) : null;
+  const showNewCollectionCard = canCreateCollection && !loading && visibleCollections.length > 0;
 
   const libraryMoreActions = (
     <>
@@ -3095,150 +3020,39 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           disabled={!user?.is_superuser && !canWriteCollection(selectedCollectionRow)}
           onClick={() => {
             setMoreOpen(false);
-            setMultipartCreateOpen(true);
+            openMultipartDraft();
           }}
         >
           <Plus className="h-4 w-4" aria-hidden />
           {t("multipart.new")}
         </Button>
       )}
-      {auth.isAuthenticated && (
-        <>
-          <button
-            type="button"
-            role="menuitemcheckbox"
-            aria-checked={favoritesOnly}
-            onClick={() => {
-              toggleFavorites();
-              setMoreOpen(false);
-            }}
-            className={`flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-sm transition-colors hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${favoritesOnly ? "bg-accent text-accent-foreground" : ""}`}
-          >
-            <Star className={`h-4 w-4 ${favoritesOnly ? "fill-current" : ""}`} />
-            <span className="flex-1">{uiText("Favorites")}</span>
-            {favoritesOnly && <Check className="h-3.5 w-3.5" />}
-          </button>
-          <SavedViewSelector
-            key={savedViewsOwner.session}
-            readState={savedViewReadState}
-            views={savedViews}
-            activeId={activeSavedViewId}
-            modified={savedViewModified}
-            onSelect={(view) => {
-              applySavedView(view);
-              setMoreOpen(false);
-            }}
-            onCreate={() => {
-              setMoreOpen(false);
-              openSaveView();
-            }}
-            onUpdate={(view) =>
-              manageSavedView(
-                {
-                  kind: "update",
-                  id: view.id,
-                  payload: { filters: currentFilters },
-                },
-                "savedView.updateSuccess",
-              )
-            }
-            onRename={(view, name) =>
-              manageSavedView(
-                { kind: "update", id: view.id, payload: { name } },
-                "savedView.renameSuccess",
-              )
-            }
-            onDuplicate={(view) =>
-              manageSavedView(
-                {
-                  kind: "create",
-                  name: duplicateViewName(view.name),
-                  filters: effectiveLibraryView(view.filters, canViewPrinters),
-                },
-                "savedView.duplicateSuccess",
-              )
-            }
-            onDelete={(view) =>
-              manageSavedView({ kind: "delete", id: view.id }, "savedView.deleteSuccess")
-            }
-            triggerClassName="max-w-none w-full justify-start px-2.5 py-2 text-sm"
-            triggerRole="menuitem"
-            triggerSize="sm"
-            triggerVariant="ghost"
-          />
-        </>
-      )}
-      <DisplayMenu
-        open={displayOpen}
-        onOpenChange={setDisplayOpen}
-        viewMode={viewMode}
-        compact={compact}
-        onSelectMode={selectViewMode}
-        onSelectDensity={selectDensity}
-        labelFor={ui}
-        triggerSize="sm"
-        triggerVariant="ghost"
-        triggerRole="menuitem"
-        triggerClassName="w-full justify-start"
-        onSelectComplete={() => setMoreOpen(false)}
-      />
     </>
   );
 
   function filterControl(className: string) {
     return (
-      <DropdownMenu
-        open={!!filtersExpanded}
-        onOpenChange={(open) => setFiltersExpanded(open)}
-        portal
-        align="start"
-        role="dialog"
-        aria-label={uiText("Filter Models")}
+      <LibraryFilterControl
+        key={filterPickerRevision}
         className={className}
-        contentClassName="w-[352px] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-lg"
-        trigger={
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            data-menu-trigger
-            onClick={toggleStructuredFilters}
-            aria-label={uiText("Filters")}
-            aria-haspopup="dialog"
-            aria-expanded={!!filtersExpanded}
-            aria-controls="library-filter-panel"
-            className="h-8 w-full gap-2 aria-expanded:bg-accent aria-expanded:text-accent-foreground"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="library-toolbar-filter-label">{uiText("Filters")}</span>
-            {activeFilterItems.length > Number(!!query.trim()) && (
-              <span className="text-xs tabular-nums text-muted-foreground">
-                {activeFilterItems.length - Number(!!query.trim())}
-              </span>
-            )}
-          </Button>
-        }
-      >
-        <LibraryFilterPicker
-          filters={currentFilters}
-          facets={facetQuery.data}
-          tags={tags}
-          printers={printers}
-          canViewPrinters={canViewPrinters}
-          loading={facetQuery.isLoading || tagsQuery.isLoading}
-          error={facetQuery.isError || tagsQuery.isError}
-          onRetry={() => {
-            void facetQuery.refetch();
-            void tagsQuery.refetch();
-          }}
-          onChange={setStructuredFilter}
-          onReset={() => clearAllFilters(true)}
-          onClose={() => {
-            setFiltersExpanded(false);
-            filtersOpener.current?.focus();
-          }}
-        />
-      </DropdownMenu>
+        activeCount={activeFilterItems.length - Number(!!query.trim())}
+        onOpen={() => {
+          if (!filtersEnabled) startTransition(() => requestStartup("filters"));
+        }}
+        filters={currentFilters}
+        facets={facetQuery.data}
+        tags={tags}
+        printers={printers}
+        canViewPrinters={canViewPrinters}
+        loading={!filtersEnabled || facetQuery.isLoading || tagsQuery.isLoading}
+        error={facetQuery.isError || tagsQuery.isError}
+        onRetry={() => {
+          void facetQuery.refetch();
+          void tagsQuery.refetch();
+        }}
+        onChange={setStructuredFilter}
+        onReset={() => clearAllFilters(true)}
+      />
     );
   }
 
@@ -3324,88 +3138,30 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                 aria-label={uiText("Include subfolders")}
                 disabled={loading}
                 onClick={() => setModelScope(includeSubfolders ? "here" : "all")}
-                className="h-8 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                className="aria-pressed:bg-accent aria-pressed:text-accent-foreground aria-pressed:hover:bg-muted dark:hover:bg-surface-container-highest dark:aria-pressed:bg-surface-bright dark:aria-pressed:hover:bg-surface-bright"
               >
-                <FolderTree className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <SubfolderScopeIcon className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="library-toolbar-label">{uiText("Include subfolders")}</span>
               </Button>
             )}
             {filterControl("shrink-0")}
-            {canViewPrinters && (
-              <div className="min-w-0 max-w-full">
-                <PrinterMenu
-                  open={printerMenuOpen}
-                  onOpenChange={setPrinterMenuOpen}
-                  value={
-                    selectedPrinterId !== null
-                      ? String(selectedPrinterId)
-                      : (selectedPrinterPresence ?? "")
-                  }
-                  options={[
-                    { value: "", label: uiText("Any printer") },
-                    { value: "any", label: uiText("On a printer") },
-                    { value: "none", label: uiText("Vault only") },
-                    ...printers.map((printer) => ({
-                      value: String(printer.id),
-                      label: printer.name,
-                    })),
-                  ]}
-                  onIntent={() => startup.request("filters")}
-                  onSelect={(value) => {
-                    if (value === "any" || value === "none") setSelectedPrinterPresence(value);
-                    else setSelectedPrinterId(value ? Number(value) : null);
-                  }}
-                />
-              </div>
-            )}
           </div>
           <div className="library-display-controls ml-auto flex min-w-0 flex-wrap items-center gap-2">
-            {docView === "models" && (
-              <FolderSearch
-                value={query}
-                onCommit={setFolderQuery}
-                placeholder={
-                  selectedName
-                    ? uiText("Search in {value1}", { value1: selectedName })
-                    : uiText("Search models")
-                }
-              />
-            )}
-            {libraryActions}
-            <SortMenu
-              open={sortOpen}
-              onOpenChange={setSortOpen}
-              sortKey={sortKey}
-              onSelect={selectSort}
-              labelFor={ui}
-              triggerSize="xs"
-              triggerClassName="library-toolbar-sort h-8 w-32 max-w-full"
-              wrapperClassName="min-w-0 max-w-full"
-            />
-            <div className="flex items-center bg-muted/50">
-              {(["grid", "list"] as const).map((mode) => (
-                <Button
-                  key={mode}
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={uiText("{value1} View", {
-                    value1: ui(mode === "grid" ? "Grid" : "List"),
-                  })}
-                  aria-pressed={viewMode === mode}
-                  onClick={() => selectViewMode(mode)}
-                  className={
-                    viewMode === mode ? "bg-accent text-accent-foreground" : "text-muted-foreground"
-                  }
-                >
-                  {mode === "grid" ? (
-                    <LayoutGrid className="h-3.5 w-3.5" />
-                  ) : (
-                    <List className="h-3.5 w-3.5" />
-                  )}
-                </Button>
+            <select
+              aria-label={uiText("Sort models")}
+              className="library-toolbar-sort h-8 w-32 max-w-full px-2 text-xs text-foreground"
+              value={sortKey}
+              onChange={(event) => {
+                const option = SORT_OPTIONS.find((item) => item.value === event.target.value);
+                if (option) selectSort(option.value);
+              }}
+            >
+              {SORT_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {ui(option.label)}
+                </option>
               ))}
-            </div>
+            </select>
             <Button
               type="button"
               variant="ghost"
@@ -3429,43 +3185,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     </DropdownMenu>
   );
 
-  const childGroups =
-    displayedCollection && !includeSubfolders && libraryView === "all" && user
-      ? visibleCollections
-          .filter((collection) => collection.model_count > 0)
-          .map((collection) => (
-            <LibraryCollectionGroup
-              key={collection.id}
-              collection={collection}
-              userId={user.id}
-              href={collectionHref(collection.path, collection.id)}
-              sort={sortKey}
-              compact={compact}
-              scrollRef={startupContent}
-              onOpen={(child) => handleCollectionChange(child.path, child.id)}
-              onLoaded={recordGroupedModels}
-              renderModel={(model) => (
-                <ModelCard
-                  model={model}
-                  origin={snapshot?.entry}
-                  selectable={selectMode}
-                  selected={
-                    modelSelection(model, selectedIds, selectedCollectionRows.values()).kind !==
-                    "none"
-                  }
-                  onToggleSelect={auth.isAuthenticated ? toggleSelect : undefined}
-                  draggable={canUploadToVault && !selectMode}
-                  onEditTags={openTagEditor}
-                  onIntent={warmModel}
-                  onInspect={inspectModel}
-                  inspected={inspectorOpen && inspectorIntent?.id === model.id}
-                />
-              )}
-            />
-          ))
-      : null;
-
-  return (
+  const layout = (
     <Localized>
       <>
         <ModelMoveReview moves={modelMoves} />
@@ -3548,19 +3268,22 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
             initialMode={dropPreload?.mode}
           />
         </DeferredDialog>
-        <DeferredDialog
-          open={multipartCreateOpen}
-          title={t("multipart.new")}
-          onClose={() => setMultipartCreateOpen(false)}
-        >
-          <NewMultipartModelModal
-            key={selectedCollectionRow?.id ?? "vault"}
-            open={multipartCreateOpen}
-            onClose={() => setMultipartCreateOpen(false)}
-            collection={selectedCollectionRow ?? null}
-            returnTo={currentLibraryHref}
-          />
-        </DeferredDialog>
+        {multipartDraft && (
+          <DeferredDialog
+            open={multipartDraft.open}
+            title={t("multipart.new")}
+            onClose={closeMultipartDraft}
+          >
+            <NewMultipartModelModal
+              key={multipartDraft.intent}
+              open={multipartDraft.open}
+              initialModels={multipartDraft.models}
+              onClose={closeMultipartDraft}
+              collection={multipartDraft.collection}
+              returnTo={multipartDraft.returnTo}
+            />
+          </DeferredDialog>
+        )}
         <MobileFilterDrawer
           outlinerFilters={baseFilters}
           open={filterDrawerOpen}
@@ -3605,7 +3328,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
         {/* Stitch layout: filter sidebar + main content */}
         <LibraryCollectionsPane>
           <FilterSidebar
-            collectionsOnly={pane !== null}
+            collectionsOnly={hasCollectionsPane}
             filtersOpen={false}
             outlinerFilters={baseFilters}
             tags={tags}
@@ -3623,6 +3346,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
             onPrinterPresenceChange={setSelectedPrinterPresence}
             onCreateCollection={handleOpenCreateCollection}
             onMoveModel={handleMoveModel}
+            onMoveMultipart={handleMoveMultipart}
             onMoveCollection={handleMoveCollection}
             onDeleteCollection={handleDeleteCollection}
             canViewPrinters={canViewPrinters}
@@ -3636,7 +3360,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                     aria-pressed={favoritesOnly}
                     onClick={toggleFavorites}
                     className={cn(
-                      "h-8 w-full justify-start px-3 text-sm",
+                      " w-full justify-start px-3 text-sm",
                       favoritesOnly && "bg-accent text-accent-foreground",
                     )}
                   >
@@ -3653,16 +3377,28 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
         </LibraryCollectionsPane>
         {savedViewsHost && auth.isAuthenticated && createPortal(savedViewControl(), savedViewsHost)}
 
+        {findOpen && docView === "models" && (
+          <LibraryFindBar
+            models={visibleModels}
+            onReveal={revealFound}
+            onClose={() => {
+              setFindOpen(false);
+              const opener = findOpener.current;
+              findOpener.current = null;
+              if (opener?.isConnected && opener !== startupContent.current)
+                opener.focus({ preventScroll: true });
+            }}
+          />
+        )}
         <main
           ref={startupContent}
           tabIndex={-1}
           aria-busy={reading.status === "restoring"}
           data-inspector-open={inspectorOpen || undefined}
-          data-inspector-grid={(docView === "models" && viewMode === "grid") || undefined}
-          data-inspector-layout={docView === "models" ? viewMode : undefined}
-          data-inspector-compact-dock={
-            (viewMode === "grid" && compact && !!appliedDock) || undefined
-          }
+          data-inspector-moving={inspectorMotion.moving || undefined}
+          data-inspector-grid={docView === "models" || undefined}
+          data-inspector-layout={docView === "models" ? "grid" : undefined}
+          data-inspector-compact-dock={(compact && !!inspectorDock) || undefined}
           style={inspectorDockStyle}
           className="@container/library relative flex min-w-0 flex-1 flex-col overflow-y-auto bg-background pb-24 md:pb-0"
           onDragEnter={onMainDragEnter}
@@ -3683,7 +3419,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                     <button
                       type="button"
                       onClick={selectAllVisible}
-                      className="font-medium text-primary hover:underline"
+                      className="inline-flex min-h-6 items-center font-medium text-primary hover:underline"
                     >
                       {uiText("Select all on screen (")}
                       {sortedModels.length +
@@ -3695,7 +3431,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                       type="button"
                       onClick={() => void selectAllMatching()}
                       disabled={selectingAll}
-                      className="font-medium text-primary hover:underline disabled:opacity-50"
+                      className="inline-flex min-h-6 items-center font-medium text-primary hover:underline disabled:opacity-50"
                     >
                       {selectingAll ? uiText("Selecting…") : uiText("library.selectAllMatching")}
                     </button>
@@ -3704,20 +3440,11 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                 <Button size="xs" variant="outline" onClick={clearSelection}>
                   {uiText("Done")}
                 </Button>
-                {selectionCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={clearSelection}
-                    className="font-medium text-muted-foreground hover:text-foreground"
-                  >
-                    {uiText("Clear")}
-                  </button>
-                )}
               </div>
             </div>
           )}
           {isDragging && canUploadToVault && (
-            <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center border-2 border-dashed border-primary bg-primary/5">
+            <div className="pointer-events-none absolute inset-0 z-floating flex items-center justify-center border-2 border-dashed border-primary bg-primary/5">
               <span className="bg-background border border-border rounded px-4 py-2 font-mono text-xs uppercase tracking-widest shadow">
                 {uiText("Drop to upload")}
               </span>
@@ -3748,7 +3475,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                       <span className="hidden @xl/trail:inline">{ui("Recent")}</span>
                     </Button>
                   }
-                  contentClassName="w-64 max-w-[calc(100vw-2rem)] rounded border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+                  contentClassName="w-64 max-w-[calc(100vw-2rem)] border border-border bg-popover p-1 text-popover-foreground shadow-lg"
                 >
                   <p className="px-2.5 py-1.5 font-mono text-3xs uppercase tracking-wider text-muted-foreground">
                     {uiText("Recent folders")}
@@ -3792,14 +3519,14 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           {/* The pane owns breakpoints: an open outliner also consumes horizontal room. */}
           <div className="library-collection-header px-4 sm:px-6">
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-1">
-              <div className="library-collection-identity min-w-0 flex-1">
+              <div className="library-collection-identity min-w-0 flex-[1_1_100%] @2xl/library:flex-1">
                 <InlineTitleEditor
                   fieldLabel={uiText("inbox.collectionName")}
-                  maxLength={100}
+                  maxLength={COLLECTION_NAME_LIMIT}
                   title={
                     unavailableCollection
                       ? uiText("library.collectionUnavailable")
-                      : (selectedName ?? uiText("All Models"))
+                      : (selectedName ?? uiText("Library"))
                   }
                   canEdit={canRenameCollection}
                   open={collectionRename !== null}
@@ -3861,25 +3588,25 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                   )}
                 </div>
               </div>
-              {newCollectionButton}
-              {!pane && (
-                <Button
-                  onClick={() => {
-                    setDropPreload(null);
-                    setDropCollection(null);
-                    setUploadOpen(true);
-                  }}
-                  disabled={!canUploadToVault}
-                  title={
-                    canUploadToVault
-                      ? uiText("Upload artifacts")
-                      : uiText("Sign in and get edit access to upload")
-                  }
-                  className="shrink-0 @3xl/library:h-8 @3xl/library:text-xs"
-                >
-                  {uiText("Upload")}
-                </Button>
-              )}
+              {!showNewCollectionCard && newCollectionButton}
+              {newMultipartButton}
+              <Button
+                onClick={() => {
+                  setDropPreload(null);
+                  setDropCollection(null);
+                  setUploadOpen(true);
+                }}
+                disabled={!canUploadToVault}
+                title={
+                  canUploadToVault
+                    ? uiText("Upload artifacts")
+                    : uiText("Sign in and get edit access to upload")
+                }
+                className="shrink-0 @3xl/library:h-8 @3xl/library:text-xs"
+              >
+                <Upload className="h-4 w-4" aria-hidden />
+                {uiText("Upload")}
+              </Button>
             </div>
           </div>
 
@@ -3925,6 +3652,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                   onClick={() => {
                     setIsCreatingCollection(false);
                     setNewCollectionName("");
+                    setCollectionNameError(null);
                   }}
                 >
                   {uiText("Cancel")}
@@ -3932,9 +3660,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                 <Button
                   type="submit"
                   form={collectionFormId}
-                  disabled={
-                    !newCollectionName.trim() || !auth.isAuthenticated || !canCreateCollection
-                  }
+                  disabled={!auth.isAuthenticated || !canCreateCollection}
                 >
                   {uiText("Create collection")}
                 </Button>
@@ -3943,16 +3669,28 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           >
             <form
               id={collectionFormId}
+              noValidate
               onSubmit={(event) => {
                 event.preventDefault();
-                handleCreateCollection();
+                void handleCreateCollection();
               }}
             >
-              <FormField label={uiText("Name")}>
+              <FormField
+                label={uiText("Name")}
+                htmlFor={collectionNameId}
+                error={collectionNameError}
+                errorId={`${collectionNameId}-error`}
+              >
                 <Input
+                  id={collectionNameId}
                   autoFocus
                   value={newCollectionName}
-                  onChange={(event) => setNewCollectionName(event.target.value)}
+                  aria-invalid={collectionNameError ? true : undefined}
+                  aria-describedby={collectionNameError ? `${collectionNameId}-error` : undefined}
+                  onChange={(event) => {
+                    setNewCollectionName(event.target.value);
+                    setCollectionNameError(null);
+                  }}
                   disabled={!auth.isAuthenticated}
                   maxLength={100}
                 />
@@ -3995,10 +3733,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
               />
             </Suspense>
           ) : (
-            <div
-              ref={libraryReveal}
-              className="library-content-reveal flex-1 flex flex-col bg-background"
-            >
+            <div className="library-content-reveal flex-1 flex flex-col bg-background">
               {reading.status === "reset" && (
                 <p
                   role="status"
@@ -4024,48 +3759,43 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                 </div>
               )}
               {error && (
-                <div
-                  role="alert"
-                  className="mx-4 mt-4 flex items-center justify-between gap-3 border border-destructive/40 bg-destructive/10 p-3 text-sm sm:mx-6"
-                >
-                  <p className="min-w-0 break-words text-foreground">
-                    {unavailableCollection ? (
+                <ErrorState
+                  className="mx-4 mt-4 sm:mx-6"
+                  message={
+                    unavailableCollection ? (
                       uiText("library.collectionUnavailableHelp")
                     ) : (
                       <>
                         {uiText("Could not load Models.")}{" "}
                         <span className="text-muted-foreground">{error}</span>
                       </>
-                    )}
-                  </p>
-                  {unavailableCollection && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="shrink-0"
-                      onClick={() => handleCollectionChange(null)}
-                    >
-                      {uiText("aiSearch.backToLibrary")}
-                    </Button>
-                  )}
-                  {(currentRefresh ||
-                    (!unavailableCollection &&
-                      modelReadError &&
-                      !modelQuery.isFetchNextPageError)) && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="shrink-0"
-                      disabled={currentRefresh?.status === "pending" || modelQuery.isFetching}
-                      onClick={() => {
-                        if (currentRefresh) void (snapshot ? reading.refresh(refresh) : refresh());
-                        else void modelQuery.refetch();
-                      }}
-                    >
-                      {uiText("Retry")}
-                    </Button>
-                  )}
-                </div>
+                    )
+                  }
+                  actions={
+                    unavailableCollection ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0"
+                        onClick={() => handleCollectionChange(null)}
+                      >
+                        {uiText("aiSearch.backToLibrary")}
+                      </Button>
+                    ) : undefined
+                  }
+                  retryLabel={uiText("Retry")}
+                  retrying={currentRefresh?.status === "pending" || modelQuery.isFetching}
+                  onRetry={
+                    currentRefresh ||
+                    (!unavailableCollection && modelReadError && !modelQuery.isFetchNextPageError)
+                      ? () => {
+                          if (currentRefresh)
+                            void (snapshot ? reading.refresh(refresh) : refresh());
+                          else void modelQuery.refetch();
+                        }
+                      : undefined
+                  }
+                />
               )}
 
               {collectionOverview && (
@@ -4076,13 +3806,10 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
 
               <LibraryCollectionsRegion
                 followingContent={modelsContent}
-                present={
-                  viewMode === "grid" &&
-                  (reservedCollections > 0 || (!loading && visibleCollections.length > 0))
-                }
-                enabled={snapshot !== null && viewMode === "grid" && !collectionOverview}
+                present={reservedCollections > 0 || (!loading && visibleCollections.length > 0)}
+                enabled={snapshot !== null && !collectionOverview}
               >
-                {viewMode === "grid" && reservedCollections > 0 && (
+                {reservedCollections > 0 && (
                   <section
                     className="library-subcollections library-loading-placeholder mx-4 sm:mx-6"
                     aria-hidden
@@ -4092,12 +3819,9 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                       overview={false}
                       resetKey={selectedCollection ?? ""}
                     >
-                      {(limit, onColumns, extraColumns) => (
+                      {(singleRow, onColumns) => (
                         <LibraryItems
-                          items={Array.from(
-                            { length: Math.min(reservedCollections, limit ?? reservedCollections) },
-                            (_, index) => index,
-                          )}
+                          items={Array.from({ length: reservedCollections }, (_, index) => index)}
                           itemKey={(index) => `collection-placeholder:${index}`}
                           renderItem={() => <div className="library-collection-placeholder" />}
                           scrollRef={startupContent}
@@ -4107,58 +3831,109 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                           freezeInspectorTracks={inspectorOpen}
                           compact={compact}
                           estimateSize={COMPACT_COLLECTION_HEIGHT}
-                          minCardWidth={300}
                           virtualize={false}
+                          singleRow={singleRow}
                           onColumnsChange={onColumns}
-                          extraColumns={extraColumns}
                         />
                       )}
                     </CollectionStrip>
                   </section>
                 )}
 
-                {viewMode === "grid" && !loading && visibleCollections.length > 0 && (
+                {!loading && visibleCollections.length > 0 && (
                   <section
                     className={`library-subcollections mx-4 sm:mx-6 ${collectionOverview ? "library-subcollections-overview" : ""}`}
-                    aria-label={uiText("Collections")}
+                    aria-label={uiText("Library")}
                   >
                     <CollectionStrip
                       total={visibleCollections.length}
                       overview={collectionOverview}
+                      hasCreateCard={showNewCollectionCard}
                       resetKey={displayedPath ?? ""}
                     >
-                      {(limit, onColumns, extraColumns) => (
+                      {(singleRow, onColumns, visibleCount) => (
                         <LibraryItems
                           key={`collections:${displayedPath ?? ""}`}
-                          items={
-                            limit === null ? visibleCollections : visibleCollections.slice(0, limit)
+                          items={[
+                            ...visibleCollections.slice(0, visibleCount),
+                            ...(showNewCollectionCard ? ["create" as const] : []),
+                          ]}
+                          itemKey={(collection) =>
+                            collection === "create"
+                              ? "create-collection"
+                              : `collection:${collection.id}`
                           }
-                          itemKey={(collection) => `collection:${collection.id}`}
-                          renderItem={(collection) => (
-                            <LibraryCardFill
-                              identity={cardIdentity}
-                              animateOnMount={cardEntrance !== null}
-                              className="library-collection-reveal"
-                            >
-                              <CollectionOverviewCard
-                                collection={collection}
-                                compact={!collectionOverview}
-                                arriving={arriving.has(`c:${collection.id}`)}
-                                authorizationRevision={snapshot?.authorizationRevision}
-                                onAuthorityRetired={onAuthorityRetired}
-                                previewsReady={browseReady}
-                                previewSource={snapshot?.previewSource}
-                                onSelect={handleCollectionChange}
-                                onIntent={prefetchFolder}
-                                onDropModel={canUploadToVault ? handleMoveModel : undefined}
-                                selectable={selectMode}
-                                selected={selectedCollectionRows.has(collection.id)}
-                                onToggleSelect={
-                                  auth.isAuthenticated ? toggleCollectionSelect : undefined
-                                }
+                          renderItem={(collection) =>
+                            collection === "create" ? (
+                              <NewCollectionCard
+                                maxLength={COLLECTION_NAME_LIMIT}
+                                onCreate={(name) => saveNewCollection(name, true)}
                               />
-                            </LibraryCardFill>
-                          )}
+                            ) : (
+                              <LibraryCardFill
+                                identity={cardIdentity}
+                                animateOnMount={cardEntrance !== null}
+                                className="library-collection-reveal"
+                              >
+                                <CollectionOverviewCard
+                                  collection={collection}
+                                  compact={!collectionOverview}
+                                  arriving={arriving.has(`c:${collection.id}`)}
+                                  authorizationRevision={snapshot?.authorizationRevision}
+                                  onAuthorityRetired={onAuthorityRetired}
+                                  previewsReady={browseReady}
+                                  previewSource={snapshot?.previewSource}
+                                  onSelect={handleCollectionChange}
+                                  onIntent={prefetchFolder}
+                                  onDropModel={canUploadToVault ? handleMoveModel : undefined}
+                                  selectable={selectMode}
+                                  selected={selectedCollectionRows.has(collection.id)}
+                                  onToggleSelect={
+                                    auth.isAuthenticated ? toggleCollectionSelect : undefined
+                                  }
+                                  onRename={
+                                    canManageCard(collection, "rename")
+                                      ? () =>
+                                          setCollectionCardTarget({
+                                            entry,
+                                            id: collection.id,
+                                            action: "rename",
+                                          })
+                                      : undefined
+                                  }
+                                  onEditCover={
+                                    canManageCard(collection, "cover")
+                                      ? () =>
+                                          setCollectionCardTarget({
+                                            entry,
+                                            id: collection.id,
+                                            action: "cover",
+                                          })
+                                      : undefined
+                                  }
+                                  onRegenerateThumbnails={
+                                    canManageCard(collection, "cover")
+                                      ? () => void regenerateCardThumbnails(collection)
+                                      : undefined
+                                  }
+                                  renaming={
+                                    managedCollection?.id === collection.id &&
+                                    collectionCardTarget?.action === "rename"
+                                  }
+                                  onRenameEnd={(saved) => {
+                                    setCollectionCardTarget((target) =>
+                                      target?.entry === entry &&
+                                      target.id === collection.id &&
+                                      target.action === "rename"
+                                        ? null
+                                        : target,
+                                    );
+                                    if (saved) void refresh();
+                                  }}
+                                />
+                              </LibraryCardFill>
+                            )
+                          }
                           scrollRef={startupContent}
                           readingRenderers={readingRenderers}
                           readingId="collections"
@@ -4166,9 +3941,8 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                           freezeInspectorTracks={inspectorOpen}
                           compact={!collectionOverview && compact}
                           estimateSize={collectionOverview ? 266 : COMPACT_COLLECTION_HEIGHT}
-                          minCardWidth={collectionOverview ? undefined : 300}
+                          singleRow={singleRow}
                           onColumnsChange={onColumns}
-                          extraColumns={extraColumns}
                         />
                       )}
                     </CollectionStrip>
@@ -4181,101 +3955,105 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                   <div className="library-model-toolbar-wrap px-4 sm:px-6">{libraryToolbar}</div>
                 )}
 
-                {loading ? (
-                  viewMode === "grid" ? (
-                    <ModelGridSkeleton compact={compact} onCapacityChange={receivePageSize} />
-                  ) : (
-                    <ModelListSkeleton onCapacityChange={receivePageSize} />
-                  )
-                ) : modelsPending ? (
-                  // The folder's collections can arrive before its Models: the
-                  // placeholder holds the Models' place until they replace it.
-                  viewMode === "grid" ? (
-                    <ModelGridSkeleton compact={compact} onCapacityChange={receivePageSize} />
-                  ) : (
-                    <ModelListSkeleton onCapacityChange={receivePageSize} />
-                  )
-                ) : error && snapshot === null ? null : collectionOverview &&
-                  viewMode === "grid" ? null : sortedModels.length === 0 &&
+                {loading || modelsPending ? (
+                  // Hold the Models' space while a folder's collections arrive first.
+                  <ModelGridSkeleton compact={compact} onCapacityChange={receivePageSize} />
+                ) : (error && snapshot === null) ||
+                  collectionOverview ? null : sortedModels.length === 0 &&
                   visibleMultipartModels.length === 0 &&
                   visibleCollections.length === 0 &&
                   !hasMore ? (
-                  <EmptyState
-                    title={uiText(
-                      emptyFavorites
-                        ? "No favorites yet"
-                        : selectedCollection && !hasActiveFilters
-                          ? "library.collectionEmpty"
-                          : "No models found",
-                    )}
-                    description={
-                      emptyFavorites
-                        ? uiText("Star a model or multipart set to see it here.")
-                        : hasActiveFilters
-                          ? uiText("Try clearing some filters.")
-                          : selectedCollection
-                            ? uiText(
-                                canUploadHere
-                                  ? "library.collectionEmptyHelp"
-                                  : "library.collectionReadOnlyEmptyHelp",
-                              )
-                            : uiText(
-                                "Upload a model when you're ready, or skim the wiki first if this is a new install.",
-                              )
-                    }
-                    action={
-                      emptyFavorites ? (
-                        <Button type="button" variant="outline" size="xs" onClick={toggleFavorites}>
-                          {uiText("aiSearch.backToLibrary")}
-                        </Button>
-                      ) : hasActiveFilters ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="xs"
-                          onClick={() => clearAllFilters()}
-                        >
-                          {uiText("Clear all filters")}
-                        </Button>
-                      ) : selectedCollection && !canUploadHere ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleCollectionChange(null)}
-                        >
-                          {uiText("aiSearch.backToLibrary")}
-                        </Button>
-                      ) : (
-                        <div className="flex flex-wrap items-center justify-center gap-2">
-                          <GettingStartedReminder />
+                  selectedCollection && canUploadHere && !emptyFavorites && !hasActiveFilters ? (
+                    <LibraryEmptyCollection
+                      disabled={!canUploadToVault}
+                      onUpload={() => {
+                        setDropPreload({ files: [], mode: "files" });
+                        setUploadOpen(true);
+                      }}
+                    />
+                  ) : (
+                    <EmptyState
+                      title={uiText(
+                        emptyFavorites
+                          ? "No favorites yet"
+                          : selectedCollection && !hasActiveFilters
+                            ? "library.collectionEmpty"
+                            : "No models found",
+                      )}
+                      description={
+                        emptyFavorites
+                          ? uiText("Star a model or multipart set to see it here.")
+                          : hasActiveFilters
+                            ? uiText("Try clearing some filters.")
+                            : selectedCollection
+                              ? uiText(
+                                  canUploadHere
+                                    ? "library.collectionEmptyHelp"
+                                    : "library.collectionReadOnlyEmptyHelp",
+                                )
+                              : uiText(
+                                  "Upload a model when you're ready, or skim the wiki first if this is a new install.",
+                                )
+                      }
+                      action={
+                        emptyFavorites ? (
                           <Button
                             type="button"
-                            size="sm"
-                            disabled={!canUploadToVault}
-                            onClick={() => {
-                              setDropPreload({ files: [], mode: "files" });
-                              setUploadOpen(true);
-                            }}
+                            variant="outline"
+                            size="xs"
+                            onClick={toggleFavorites}
                           >
-                            {uiText("Upload files")}
+                            {uiText("aiSearch.backToLibrary")}
                           </Button>
-                          {canUploadToVault && (
-                            <Button asChild variant="outline" size="sm">
-                              <Link href="/inbox">{uiText("Import from URL")}</Link>
+                        ) : hasActiveFilters ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            onClick={() => clearAllFilters()}
+                          >
+                            {uiText("Clear all filters")}
+                          </Button>
+                        ) : selectedCollection && !canUploadHere ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => handleCollectionChange(null)}
+                          >
+                            {uiText("aiSearch.backToLibrary")}
+                          </Button>
+                        ) : (
+                          <div className="flex flex-wrap items-center justify-center gap-2">
+                            <GettingStartedReminder />
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={!canUploadToVault}
+                              onClick={() => {
+                                setDropPreload({ files: [], mode: "files" });
+                                setUploadOpen(true);
+                              }}
+                            >
+                              {uiText("Upload files")}
                             </Button>
-                          )}
-                          {user?.is_superuser && (
-                            <Button asChild variant="outline" size="sm">
-                              <Link href="/settings">{uiText("Connect folder or NAS")}</Link>
-                            </Button>
-                          )}
-                        </div>
-                      )
-                    }
-                    className="flex-1 py-20"
-                  />
-                ) : viewMode === "grid" ? (
+                            {canUploadToVault && (
+                              <Button asChild variant="outline" size="sm">
+                                <Link href="/inbox">{uiText("Import from URL")}</Link>
+                              </Button>
+                            )}
+                            {user?.is_superuser && (
+                              <Button asChild variant="outline" size="sm">
+                                <Link href="/settings">{uiText("Connect folder or NAS")}</Link>
+                              </Button>
+                            )}
+                          </div>
+                        )
+                      }
+                      className="flex-1 py-20"
+                    />
+                  )
+                ) : (
                   <div
                     // One grid across folders: a Model shown in both (subfolders
                     // included) keeps its card, thumbnail and state instead of
@@ -4346,15 +4124,12 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                       layout="grid"
                       freezeInspectorTracks={inspectorOpen}
                       onInspectorDockChange={receiveInspectorDock}
-                      inspectorDockLocked={inspectorMotion.locked !== null}
                       preferredInspectorWidth={preferredInspectorWidth}
-                      appliedInspectorCustomWidth={appliedDock?.custom}
                       estimateSize={compact ? 290 : 250}
                       compact={compact}
                     />
                     <LoadMore
                       paused={reading.status === "restoring" || !browseReady}
-                      layoutKey={`${viewMode}:${pane?.open ?? true}`}
                       hasMore={snapshot?.moreFolders ?? false}
                       loading={fetchingFolders || currentRefresh !== null}
                       failed={folderPages.isFetchNextPageError}
@@ -4365,132 +4140,11 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                     />
                     <LoadMore
                       paused={reading.status === "restoring" || !browseReady}
-                      layoutKey={`${viewMode}:${pane?.open ?? true}`}
                       hasMore={hasMore && !refreshRequired}
                       loading={loadingMore}
                       failed={modelQuery.isFetchNextPageError}
                       onClick={loadMore}
                     />
-                    {childGroups && childGroups.length > 0 && (
-                      <div className="mt-4 space-y-4">{childGroups}</div>
-                    )}
-                  </div>
-                ) : (
-                  <div
-                    key={`list:${displayedPath ?? ""}`}
-                    ref={listContent}
-                    data-library-list
-                    className="flex-1 overflow-y-auto"
-                  >
-                    <div className="flex flex-col">
-                      <div className="flex items-center gap-3 px-4 py-2 border-b border-border text-xs font-mono text-muted-foreground uppercase tracking-wider bg-muted/50">
-                        {auth.isAuthenticated && <span className="w-5 shrink-0" aria-hidden />}
-                        <span className="w-10 flex-shrink-0">{uiText("Thumb")}</span>
-                        <span className="flex-1">{uiText("Name")}</span>
-                        <span className="w-24 text-right hidden sm:block">
-                          {uiText("Collection")}
-                        </span>
-                        <span className="w-20 text-right">{uiText("Contents")}</span>
-                        <span className="w-24 text-right hidden md:block">{uiText("Updated")}</span>
-                      </div>
-                      <LibraryItems
-                        items={visibleCollections}
-                        itemKey={(collection) => `collection:${collection.id}`}
-                        renderItem={(collection) => (
-                          <CollectionListRow
-                            key={collection.id}
-                            collection={collection}
-                            displayPath={collection.display_path}
-                            onSelect={handleCollectionChange}
-                            onIntent={prefetchFolder}
-                            onDropModel={canUploadToVault ? handleMoveModel : undefined}
-                            selectable={selectMode}
-                            selected={selectedCollectionRows.has(collection.id)}
-                            onToggleSelect={
-                              auth.isAuthenticated ? toggleCollectionSelect : undefined
-                            }
-                          />
-                        )}
-                        scrollRef={startupContent}
-                        readingRenderers={readingRenderers}
-                        readingId="collections"
-                        layout="list"
-                        estimateSize={65}
-                      />
-                      <LoadMore
-                        paused={reading.status === "restoring" || !browseReady}
-                        layoutKey={`${viewMode}:${pane?.open ?? true}`}
-                        hasMore={snapshot?.moreFolders ?? false}
-                        loading={fetchingFolders || currentRefresh !== null}
-                        failed={folderPages.isFetchNextPageError}
-                        onClick={() => {
-                          if (currentRefresh === null) void fetchMoreFolders();
-                        }}
-                        folders
-                      />
-                      <LibraryItems
-                        items={libraryItems}
-                        itemKey={(item) =>
-                          item.kind === "model"
-                            ? `/models/${item.value.id}`
-                            : `/multipart-models/${item.value.id}`
-                        }
-                        renderItem={(item) =>
-                          item.kind === "multipart" ? (
-                            <MultipartModelListRow
-                              key={`multipart-${item.value.id}`}
-                              selectable={selectMode}
-                              selected={selectedMultipartRows.has(item.value.id)}
-                              onToggleSelect={
-                                auth.isAuthenticated ? toggleMultipartSelect : undefined
-                              }
-                              item={item.value}
-                              collectionLabel={item.value.collection_label}
-                              returnTo={currentLibraryHref}
-                              origin={snapshot?.entry}
-                            />
-                          ) : (
-                            <ModelListRow
-                              key={item.value.id}
-                              model={item.value}
-                              origin={snapshot?.entry}
-                              collectionLabel={item.value.collection_label}
-                              selectable={selectMode}
-                              selected={
-                                modelSelection(
-                                  item.value,
-                                  selectedIds,
-                                  selectedCollectionRows.values(),
-                                ).kind !== "none"
-                              }
-                              onToggleSelect={auth.isAuthenticated ? toggleSelect : undefined}
-                              draggable={canUploadToVault && !selectMode}
-                              onInspect={inspectModel}
-                              inspected={inspectorOpen && inspectorIntent?.id === item.value.id}
-                            />
-                          )
-                        }
-                        scrollRef={startupContent}
-                        readingRenderers={readingRenderers}
-                        readingId="models"
-                        layout="list"
-                        freezeInspectorTracks={inspectorOpen}
-                        onInspectorDockChange={receiveInspectorDock}
-                        inspectorDockLocked={inspectorMotion.locked !== null}
-                        preferredInspectorWidth={preferredInspectorWidth}
-                      />
-                    </div>
-                    <LoadMore
-                      paused={reading.status === "restoring" || !browseReady}
-                      layoutKey={`${viewMode}:${pane?.open ?? true}`}
-                      hasMore={hasMore && !refreshRequired}
-                      loading={loadingMore}
-                      failed={modelQuery.isFetchNextPageError}
-                      onClick={loadMore}
-                    />
-                    {childGroups && childGroups.length > 0 && (
-                      <div className="mt-4 space-y-4">{childGroups}</div>
-                    )}
                   </div>
                 )}
               </div>
@@ -4502,14 +4156,17 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
             key={entry.session}
             id={inspectorIntent.id}
             open={inspectorOpen}
+            focusOnOpen={inspectorIntent.focusTarget === "details"}
+            motionLocked={inspectorMotion.moving}
+            summary={visibleModels.find((model) => model.id === inspectorIntent.id)}
             style={inspectorDockStyle}
             onMotionSettled={settleInspectorDock}
             resize={
-              appliedDock && appliedDock.maxWidth >= LIBRARY_INSPECTOR_MIN_WIDTH
+              inspectorDock && inspectorDock.maxWidth >= LIBRARY_INSPECTOR_MIN_WIDTH
                 ? {
-                    current: appliedDock.width,
-                    max: appliedDock.maxWidth,
-                    locked: inspectorMotion.locked !== null,
+                    current: inspectorDock.width,
+                    max: inspectorDock.maxWidth,
+                    locked: inspectorMotion.moving,
                     onResize: chooseInspectorWidth,
                   }
                 : null
@@ -4521,6 +4178,17 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           />
         )}
 
+        {managedCollection && collectionCardTarget?.action === "cover" && (
+          <CollectionCoverEditor
+            key={managedCollection.id}
+            collection={managedCollection}
+            onClose={() => setCollectionCardTarget(null)}
+            onSaved={() => {
+              setCollectionCardTarget(null);
+              void refresh();
+            }}
+          />
+        )}
         {currentBatchRecovery && (
           <LibraryBatchRecovery
             key={currentBatchRecovery.entry.key}
@@ -4551,7 +4219,15 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
               }
               onApplyTags={tagSelection}
               onDeleteSelection={deleteSelection}
-              onClear={clearSelection}
+              onGroupAsMultipart={
+                canCreateMultipart && selectedIdList.length > 0
+                  ? () => {
+                      openMultipartDraft(
+                        visibleModels.filter((model) => selectedIds.has(model.id)),
+                      );
+                    }
+                  : undefined
+              }
             />
           </Suspense>
         )}
@@ -4597,283 +4273,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       </>
     </Localized>
   );
-}
-
-function CollectionListRow({
-  collection,
-  displayPath,
-  onSelect,
-  onIntent,
-  onDropModel,
-  selectable,
-  selected,
-  onToggleSelect,
-}: {
-  collection: CollectionRead;
-  displayPath: string | null;
-  onSelect: (path: string, id: number) => void;
-  /** The user is about to open this folder (hover or focus): warm its data. */
-  onIntent?: (path: string | null) => void;
-  onDropModel?: (source: ModelDrag, path: string) => void;
-  selectable?: boolean;
-  selected?: boolean;
-  onToggleSelect?: (id: number) => void;
-}) {
-  useUiLocale();
-  const { dragOver, handlers } = useModelDropTarget(collection.path, onDropModel);
-  return (
-    <Localized>
-      <div
-        role="button"
-        tabIndex={0}
-        data-collection-path={collection.path}
-        data-library-anchor={`collection:${collection.id}`}
-        onPointerEnter={() => !selectable && onIntent?.(collection.path)}
-        onFocus={() => !selectable && onIntent?.(collection.path)}
-        onPointerLeave={() => onIntent?.(null)}
-        onBlur={() => onIntent?.(null)}
-        onClick={() =>
-          selectable ? onToggleSelect?.(collection.id) : onSelect(collection.path, collection.id)
-        }
-        onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return;
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            if (selectable) onToggleSelect?.(collection.id);
-            else onSelect(collection.path, collection.id);
-          }
-        }}
-        {...handlers}
-        className={`flex items-center gap-2 md:gap-3 px-4 py-3 border-b text-left transition-colors group ${
-          selected
-            ? "border-primary bg-accent"
-            : dragOver
-              ? "border-primary ring-2 ring-inset ring-primary-soft bg-muted"
-              : "border-border hover:bg-muted"
-        }`}
-      >
-        {onToggleSelect && (
-          <Checkbox
-            className="shrink-0"
-            checked={!!selected}
-            onChange={() => onToggleSelect?.(collection.id)}
-            ariaLabel={uiText("Select folder {value1}", { value1: String(collection.name) })}
-          />
-        )}
-        <span className="w-8 h-8 md:w-10 md:h-10 rounded bg-accent flex-shrink-0 border border-primary-soft flex items-center justify-center text-primary">
-          <Folder className="h-4 w-4 md:h-5 md:w-5" />
-        </span>
-        <span className="flex-1 min-w-0">
-          <span className="block text-sm font-medium text-foreground truncate">
-            {collection.name}
-          </span>
-          <span className="block font-mono text-3xs text-muted-foreground truncate">
-            {displayPath}
-          </span>
-        </span>
-        <span className="w-24 text-right text-xs font-mono text-muted-foreground truncate hidden sm:block">
-          {uiText("Folder")}
-        </span>
-        <span className="w-20 text-right text-xs font-mono text-muted-foreground">
-          {collection.model_count}
-        </span>
-        <span className="w-24 hidden md:block" />
-        <span className="w-8 flex justify-center">
-          <ChevronRight className="h-4 w-4 text-muted-foreground/50 opacity-60 group-hover:opacity-100" />
-        </span>
-      </div>
-    </Localized>
-  );
-}
-
-function MultipartModelListRow({
-  selectable,
-  selected,
-  onToggleSelect,
-  item,
-  collectionLabel,
-  returnTo,
-  origin,
-}: {
-  selectable: boolean;
-  selected: boolean;
-  onToggleSelect?: (id: number, range?: boolean) => void;
-  item: MultipartModelListItem;
-  collectionLabel: string | null;
-  returnTo: string;
-  origin?: LibraryEntry;
-}) {
-  useUiLocale();
-  const { t } = useI18n();
-  return (
-    <LibraryItemLink
-      origin={origin}
-      href={`/multipart-models/${item.id}?${new URLSearchParams({ return: returnTo }).toString()}`}
-      aria-label={item.name}
-      onClick={(event) => {
-        if (selectable) {
-          event.preventDefault();
-          onToggleSelect?.(item.id, event.shiftKey);
-        }
-      }}
-      className={cn(
-        "group flex items-center gap-2 border-b border-border px-4 py-3 transition-colors active:bg-muted md:gap-3",
-        selected ? "bg-accent text-accent-foreground" : "hover:bg-muted",
-      )}
-    >
-      {onToggleSelect && (
-        <Checkbox
-          className="shrink-0"
-          checked={selected}
-          onChange={() => onToggleSelect(item.id)}
-          ariaLabel={uiText("Select {value1}", { value1: item.name })}
-        />
-      )}
-      <ProtectedThumbnail
-        path={item.cover_thumbnail_url}
-        alt=""
-        className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded border border-primary/30 bg-muted md:h-10 md:w-10"
-        imageClassName="h-full w-full object-cover"
-        placeholder={<Boxes className="h-4 w-4 text-primary" aria-hidden />}
-      />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium text-foreground">{item.name}</span>
-        <span className="mt-0.5 inline-flex rounded border border-primary/30 bg-card px-1.5 py-px font-mono text-3xs font-semibold uppercase tracking-wider text-primary">
-          {t("multipart.badge")}
-        </span>
-      </span>
-      <span className="hidden w-24 truncate text-right font-mono text-xs text-muted-foreground sm:block">
-        {collectionLabel || "—"}
-      </span>
-      <span className="w-20 text-right font-mono text-xs text-muted-foreground">
-        {item.model_count}
-      </span>
-      <span className="hidden w-24 text-right font-mono text-xs text-muted-foreground md:block">
-        {timeAgo(item.updated_at)}
-      </span>
-    </LibraryItemLink>
-  );
-}
-
-function ModelListRow({
-  model,
-  origin,
-  collectionLabel,
-  selectable = false,
-  selected = false,
-  onToggleSelect,
-  draggable = false,
-  onInspect,
-  inspected = false,
-}: {
-  model: ModelListItem;
-  origin?: LibraryEntry;
-  collectionLabel: string | null;
-  selectable?: boolean;
-  selected?: boolean;
-  onToggleSelect?: (id: number, range?: boolean) => void;
-  draggable?: boolean;
-  onInspect?: (id: number, opener: HTMLElement) => void;
-  inspected?: boolean;
-}) {
-  useUiLocale();
-  const printerPresence = model.printer_presence ?? [];
-  return (
-    <Localized>
-      <LibraryItemLink
-        data-inspected={inspected || undefined}
-        origin={origin}
-        href={`/models/${model.id}`}
-        draggable={draggable}
-        onDragStart={
-          draggable
-            ? (e) => {
-                e.dataTransfer.setData(MODEL_DND_MIME, JSON.stringify(captureModelDrag(model)));
-                e.dataTransfer.effectAllowed = "move";
-              }
-            : undefined
-        }
-        onClick={(e) => {
-          if (selectable) {
-            e.preventDefault();
-            onToggleSelect?.(model.id, e.shiftKey);
-          } else if (
-            onInspect &&
-            e.button === 0 &&
-            !e.metaKey &&
-            !e.ctrlKey &&
-            !e.shiftKey &&
-            !e.altKey
-          ) {
-            e.preventDefault();
-            onInspect(model.id, e.currentTarget);
-          }
-        }}
-        className={`library-model-row flex items-center gap-2 md:gap-3 px-4 py-3 border-b border-border transition-colors duration-press group active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-          draggable ? "cursor-grab active:cursor-grabbing" : ""
-        } ${selected ? "bg-accent" : "hover:bg-muted"}`}
-      >
-        {onToggleSelect && (
-          <Checkbox
-            className="shrink-0"
-            checked={selected}
-            onChange={() => onToggleSelect?.(model.id)}
-            ariaLabel={uiText("Select {value1}", { value1: String(model.name) })}
-          />
-        )}
-        <ProtectedThumbnail
-          path={model.thumbnail_url}
-          alt={model.name}
-          className="w-8 h-8 md:w-10 md:h-10 rounded bg-muted flex-shrink-0 overflow-hidden border border-border"
-          imageClassName="h-full w-full object-cover"
-          placeholder={
-            <div className="flex h-full w-full items-center justify-center">
-              <FileText className="h-4 w-4 text-muted-foreground/50" />
-            </div>
-          }
-        />
-        <div className="flex-1 min-w-0">
-          <p className="text-sm font-medium text-foreground truncate" title={model.name}>
-            {displayModelName(model.name)}
-          </p>
-          {model.tags.length > 0 && (
-            <div className="flex gap-1 mt-0.5">
-              {model.tags.slice(0, 2).map((tag) => (
-                <span
-                  key={tag}
-                  className="bg-accent text-accent-foreground px-1 py-px rounded font-mono text-3xs tracking-wider"
-                >
-                  {tag}
-                </span>
-              ))}
-            </div>
-          )}
-          {printerPresence.length > 0 && (
-            <div className="flex gap-1 mt-1">
-              {printerPresence.slice(0, 2).map((p) => (
-                <span
-                  key={p.printer_id}
-                  className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1 py-px font-mono text-3xs uppercase tracking-wider text-emerald-600"
-                >
-                  <Printer className="h-3 w-3" />
-                  {p.printer_name}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-        <span className="w-24 text-right text-xs font-mono text-muted-foreground truncate hidden sm:block">
-          {collectionLabel || "—"}
-        </span>
-        <span className="w-20 text-right text-xs font-mono text-muted-foreground">
-          {model.file_count}
-        </span>
-        <span className="w-24 text-right text-xs font-mono text-muted-foreground hidden md:block">
-          {timeAgo(model.updated_at)}
-        </span>
-      </LibraryItemLink>
-    </Localized>
-  );
+  return <ModelGalleryDrag onMove={handleMoveModel}>{layout}</ModelGalleryDrag>;
 }
 
 /**
@@ -4887,19 +4287,19 @@ function LoadMore({
   loading,
   failed = false,
   paused = false,
-  layoutKey,
   onClick,
   folders = false,
 }: {
   hasMore: boolean;
   paused?: boolean;
-  layoutKey: string;
   loading: boolean;
   failed?: boolean;
   onClick: () => void;
   folders?: boolean;
 }) {
   useUiLocale();
+  const paneOpen = useCollectionsPaneOpen();
+  const layoutKey = paneOpen ?? true;
   const sentinel = useRef<HTMLDivElement>(null);
   const load = useRef(onClick);
   useLayoutEffect(() => {
@@ -5145,7 +4545,7 @@ export function ModelGridSkeleton({
           virtualize={false}
           renderItem={() => (
             <div
-              className="library-model-card overflow-hidden border border-border bg-card"
+              className="library-model-card flex h-full flex-col overflow-hidden rounded-md border border-border bg-card"
               aria-hidden
             >
               <div className="library-preview">
@@ -5156,34 +4556,6 @@ export function ModelGridSkeleton({
           )}
         />
       )}
-    </div>
-  );
-}
-
-function ModelListSkeleton({
-  onCapacityChange,
-}: {
-  onCapacityChange?: (capacity: number, columns: number) => void;
-}) {
-  useUiLocale();
-  const root = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (root.current) onCapacityChange?.(viewportPageSize(root.current, 1, ":scope > div"), 1);
-  }, [onCapacityChange]);
-  return (
-    <div ref={root} className="flex flex-col">
-      {Array.from({ length: 6 }).map((_, i) => (
-        <div key={i} className="flex items-center gap-3 px-4 py-3 border-b border-border">
-          <Skeleton className="w-10 h-10 rounded flex-shrink-0" />
-          <div className="flex-1 space-y-1">
-            <Skeleton className="h-4 w-1/3" />
-            <Skeleton className="h-3 w-1/4" />
-          </div>
-          <Skeleton className="h-4 w-16 hidden sm:block" />
-          <Skeleton className="h-4 w-8" />
-          <Skeleton className="h-4 w-16 hidden md:block" />
-        </div>
-      ))}
     </div>
   );
 }

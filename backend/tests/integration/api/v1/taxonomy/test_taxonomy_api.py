@@ -388,6 +388,83 @@ class TestMoveCollection:
         assert child.path == "new/kid"
 
 
+class TestCollectionTextLimits:
+    """The collection API accepts what PostgreSQL stores (#633)."""
+
+    def test_creates_a_collection_with_the_longest_accepted_name(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        name = "Seraphine the Tidecaller " * 10
+
+        resp = client.post(
+            "/api/v1/collections", json={"name": name[:255]}, headers=auth_headers
+        )
+
+        assert (resp.status_code, len(resp.json()["slug"])) == (201, 128)
+
+    def test_refuses_a_rename_that_pushes_a_descendant_past_the_path_limit(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        deep = "/".join(f"{index:02d}" + "d" * 120 for index in range(16))
+        parent = taxonomy.resolve_or_create_collection(db_session, "p")
+        taxonomy.resolve_or_create_collection(db_session, f"p/{deep}")
+        assert parent is not None
+
+        resp = client.patch(
+            f"/api/v1/collections/{parent.id}",
+            json={"name": "q" * 100},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["detail"]) == (
+            400,
+            "collection_path_too_long",
+        )
+
+    def test_a_refused_rename_keeps_every_path(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        deep = "/".join(f"{index:02d}" + "d" * 120 for index in range(16))
+        parent = taxonomy.resolve_or_create_collection(db_session, "p")
+        leaf = taxonomy.resolve_or_create_collection(db_session, f"p/{deep}")
+        assert parent is not None and leaf is not None
+        before = leaf.path
+
+        client.patch(
+            f"/api/v1/collections/{parent.id}",
+            json={"name": "q" * 100},
+            headers=auth_headers,
+        )
+
+        db_session.expire_all()
+        assert (parent.path, leaf.path) == ("p", before)
+
+
+class TestTagTextLimits:
+    def test_creates_a_tag_with_the_longest_accepted_name(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        resp = client.post(
+            "/api/v1/tags", json={"name": "t" * 255}, headers=auth_headers
+        )
+
+        assert resp.status_code == 201
+
+    def test_refuses_a_tag_longer_than_its_column_on_a_collection(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        collection = taxonomy.resolve_or_create_collection(db_session, "Tagged")
+        assert collection is not None
+
+        resp = client.put(
+            f"/api/v1/collections/{collection.id}/tags",
+            json={"tags": ["t" * 256]},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["detail"]) == (400, "tag_name_too_long")
+
+
 class TestCollectionReadme:
     def test_a_collection_readme_round_trips(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]

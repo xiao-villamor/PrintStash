@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { aModel, aRevision } from "../../src/test-support/factories";
 import { aSimilarityCandidate, similarityStatus } from "../../src/test-support/similarity";
 import type { MetadataRead } from "../../src/types/models";
+import { selectModelDetailTab } from "../model-detail-navigation";
 import { silhouetteAreaRatio, silhouetteOverlap } from "../similarity-pixels";
 import { collectPageProblems, useMockApi } from "./_setup";
 
@@ -229,7 +230,7 @@ test.describe("Similarity desktop review", () => {
     await page.getByRole("tab", { name: "Analysis settings", exact: true }).click();
     const settings = page.getByRole("form", { name: "Similar models", exact: true });
     await expect(
-      settings.getByRole("checkbox", { name: "Enable similarity analysis" }),
+      settings.getByRole("switch", { name: "Enable similarity analysis" }),
     ).toBeVisible();
     await expect(page.getByRole("link", { name: "Compare", exact: true })).toBeHidden();
     await page.getByRole("tab", { name: "Analysis history", exact: true }).click();
@@ -292,9 +293,7 @@ test.describe("Similarity desktop review", () => {
 
 test.describe("Model detail Similar controls", () => {
   for (const width of [320, 1920]) {
-    test(`matches the other detail sections with no model matches at ${width}px`, async ({
-      page,
-    }) => {
+    test(`keeps an empty Similar models section compact at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 1080 });
       await page.route("**/api/v1/similarity/status", (route) =>
         route.fulfill({ json: similarityStatus() }),
@@ -304,33 +303,14 @@ test.describe("Model detail Similar controls", () => {
       );
       await page.goto("/models/1");
       const pane = page.getByTestId("model-detail-sidebar");
-      await page.getByRole("tab", { name: "Print settings", exact: true }).click();
-      const settingsHeading = pane.getByRole("heading", { name: "Print settings", exact: true });
-      await expect(settingsHeading).toBeVisible();
-      const settingsStyle = await settingsHeading.evaluate((heading) => {
-        const title = getComputedStyle(heading);
-        return {
-          fontSize: title.fontSize,
-          fontWeight: title.fontWeight,
-          color: title.color,
-        };
-      });
-      await page.getByRole("tab", { name: "Similar", exact: true }).click();
-      const heading = pane.getByRole("heading", { name: "Similar models", exact: true });
+      await selectModelDetailTab(page, "Similar");
+      const heading = pane.getByRole("heading", { name: "Similar models", exact: true, level: 2 });
       const frame = pane.getByRole("region", { name: "Model matches", exact: true });
       await expect(heading).toBeVisible();
       const empty = frame.getByText("No candidates to review", { exact: true });
       await expect(empty).toBeVisible();
-      expect(
-        await heading.evaluate((element) => {
-          const style = getComputedStyle(element);
-          return { fontSize: style.fontSize, fontWeight: style.fontWeight, color: style.color };
-        }),
-      ).toEqual({
-        fontSize: settingsStyle.fontSize,
-        fontWeight: settingsStyle.fontWeight,
-        color: settingsStyle.color,
-      });
+      await expect(heading).toHaveCSS("font-size", "16px");
+      await expect(heading).toHaveCSS("font-weight", "600");
       const titleBounds = await heading.boundingBox();
       const frameBounds = await frame.boundingBox();
       expect(titleBounds!.y + titleBounds!.height).toBeLessThanOrEqual(frameBounds!.y);
@@ -351,7 +331,8 @@ test.describe("Model detail Similar controls", () => {
       height: 1080,
       pane: 840,
       locale: "en",
-      tab: "Similar",
+      menu: "More model actions",
+      section: "Similar models",
       states: ["Open", "Confirmed", "Later", "Rejected", "All"],
       filters: "Filters",
       find: "Find similar",
@@ -363,7 +344,8 @@ test.describe("Model detail Similar controls", () => {
       height: 1080,
       pane: 400,
       locale: "es",
-      tab: "Similares",
+      menu: "Más acciones del modelo",
+      section: "Modelos similares",
       states: ["Abrir", "Confirmados", "Más tarde", "Rechazados", "Todos"],
       filters: "Filtros",
       find: "Buscar similares",
@@ -375,7 +357,8 @@ test.describe("Model detail Similar controls", () => {
       height: 844,
       pane: 390,
       locale: "es",
-      tab: "Similares",
+      menu: "Más acciones del modelo",
+      section: "Modelos similares",
       states: ["Abrir", "Confirmados", "Más tarde", "Rechazados", "Todos"],
       filters: "Filtros",
       find: "Buscar similares",
@@ -387,7 +370,8 @@ test.describe("Model detail Similar controls", () => {
       height: 844,
       pane: 320,
       locale: "en",
-      tab: "Similar",
+      menu: "More model actions",
+      section: "Similar models",
       states: ["Open", "Confirmed", "Later", "Rejected", "All"],
       filters: "Filters",
       find: "Find similar",
@@ -420,7 +404,8 @@ test.describe("Model detail Similar controls", () => {
           .poll(async () => (await pane.boundingBox())!.width)
           .toBeLessThanOrEqual(scenario.width);
       }
-      await page.getByRole("tab", { name: scenario.tab, exact: true }).click();
+      await page.getByRole("button", { name: scenario.menu, exact: true }).click();
+      await page.getByRole("menuitem", { name: scenario.section, exact: true }).click();
       const firstState = pane.getByRole("tab", { name: scenario.states[0], exact: true });
       await firstState.scrollIntoViewIfNeeded();
       await page.evaluate(() => document.fonts.ready);

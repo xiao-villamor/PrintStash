@@ -6,10 +6,9 @@ work behind a page is bounded by the page: a fixed number of statements, none
 binding a parameter per collection in the library. Subtree totals still cover
 the whole subtree, counted in one grouped query per page.
 
-Visibility is the RBAC scope as a subquery. A grant reaches every descendant,
-so a collection the caller can see has a subtree the caller can see; the
-"roots" of a non-administrator's tree are the visible collections whose parent
-they cannot see.
+Visibility is the RBAC scope as a subquery. Recursive grants reach descendants.
+The roots of a non-administrator's tree are the visible collections whose
+parents they cannot see.
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ from typing import Any, Iterable, Sequence
 from sqlalchemy import and_, bindparam, func, or_
 from sqlalchemy import select as sa_select
 from sqlalchemy.orm import aliased
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core.errors import ErrorKind, OperationError
@@ -56,6 +55,7 @@ class _Row:
     path: str
     parent_id: int | None
     has_readme: bool
+    has_custom_cover: bool
     sort_name: str
 
 
@@ -68,6 +68,7 @@ def _columns() -> tuple[Any, ...]:
         Collection.parent_id,
         # Only whether a readme exists; the text can be large.
         func.coalesce(func.length(Collection.readme), 0) > 0,
+        col(Collection.cover_selection).is_not(None),
         func.lower(Collection.name),
     )
 
@@ -229,12 +230,11 @@ def _label_ancestry():
         .join(ancestor, ancestor.id == lineage.c.ancestor_id)
         .where(live(ancestor)),
         ancestor.id,
+        select(lineage.c.ancestor_id),
     )
 
 
-def _labels(
-    session: Session, paths: Iterable[str], visible: SelectOfScalar[int]
-) -> dict[str, str]:
+def _labels(session: Session, user: User, paths: Iterable[str]) -> dict[str, str]:
     """Each path's visible ancestry as names, root first: ``Parts/Brackets``.
 
     Follow indexed parent ids from each requested path. Ancestors above what
@@ -244,7 +244,8 @@ def _labels(
     wanted = sorted(set(paths))
     if not wanted:
         return {}
-    statement, ancestor_id = _label_ancestry()
+    statement, ancestor_id, candidates = _label_ancestry()
+    visible = rbac.accessible_candidate_collection_ids_stmt(user, candidates)
     chains: dict[str, list[tuple[str, str]]] = {}
     for path, ancestor_path, name in session.execute(
         statement.where(ancestor_id.in_(visible)), {"label_paths": wanted}
@@ -268,8 +269,8 @@ def collection_labels(
     """
     return _labels(
         session,
+        user,
         (path for path in paths if path is not None),
-        rbac.accessible_collection_ids_stmt(session, user),
     )
 
 
@@ -288,7 +289,7 @@ def _nodes(
         session, user, ((row.id, row.path) for row in rows)
     )
     tags = collection_tags(session, ids) if ids else {}
-    display = _labels(session, (row.path for row in rows), visible)
+    display = _labels(session, user, (row.path for row in rows))
     return [
         CollectionNodeRead(
             id=row.id,
@@ -300,6 +301,7 @@ def _nodes(
             effective_role=roles[row.id],
             tags=tags.get(row.id, []),
             has_readme=row.has_readme,
+            has_custom_cover=row.has_custom_cover,
             child_count=children.get(row.id, 0),
             descendant_count=subtrees[row.path].collections,
             display_path=display[row.path],
@@ -418,13 +420,12 @@ def nodes_for_ids(
     """Project an already bounded page through the canonical collection read model."""
     if not ids:
         return []
-    visible = rbac.accessible_collection_ids_stmt(session, user)
+    candidates = select(col(Collection.id)).where(col(Collection.id).in_(ids))
+    visible = rbac.accessible_candidate_collection_ids_stmt(user, candidates)
     rows = [
         _Row(*row)
         for row in session.execute(
-            sa_select(*_columns()).where(
-                Collection.id.in_(ids), Collection.id.in_(visible)
-            )
+            sa_select(*_columns()).where(col(Collection.id).in_(visible))
         ).all()
     ]
     return _nodes(

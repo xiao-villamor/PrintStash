@@ -61,7 +61,7 @@ from app.db.models import (
 from app.db.projections import content_changed
 from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
-from app.modules.library import part_options
+from app.modules.library import collection_covers, part_options
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
     StorageBackend,
@@ -70,11 +70,11 @@ from app.modules.storage.storage_backend.contracts import (
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
     PreparedOwnedDeletion,
-    enqueue_prepared_owned_deletion,
     enqueue_prevalidated_receipt,
     prepare_owned_key_deletion,
     process_storage_delete_intents,
     record_legacy_blocked_intent,
+    retire_prepared_owned_object,
 )
 from app.modules.storage.storage_ownership import (
     UnsafeStorageDeleteError,
@@ -217,21 +217,6 @@ def _preflight_primary_keys(
             require_owned_key(session, backend, key)
 
 
-def _preflight_primary_files(
-    session: Session, files: Iterable[File], *, allow_unverified: bool = False
-) -> None:
-    """Verify current receipts or reconstruct proof for pre-0.12 Artifacts."""
-    backend = get_backend()
-    rows = [file_row for file_row in files if not file_row.is_external]
-    if not rows:
-        return
-    _verify_destructive_access(backend, list(dict.fromkeys(row.path for row in rows)))
-    for file_row in rows:
-        if allow_unverified:
-            continue
-        _prepare_primary_artifact(session, file_row, allow_unverified=allow_unverified)
-
-
 @dataclass(frozen=True)
 class _VerifiedPurgeDeletion:
     receipt: CreationReceipt
@@ -347,6 +332,9 @@ def prepare_purge_deletions(
                 for cover in covers
                 if cover.id is not None
             )
+            resources.extend(
+                session.exec(select(Document).where(Document.model_id == resource.id))
+            )
         elif isinstance(resource, MultipartModel):
             if resource.cover_filename:
                 keys.append(
@@ -382,6 +370,16 @@ def prepare_purge_deletions(
                 if int(identifier) == resource.id
             )
         elif isinstance(resource, Collection):
+            names = {
+                name
+                for identifier, name in _COLLECTION_IMAGE_RE.findall(
+                    resource.readme or ""
+                )
+                if int(identifier) == resource.id
+            }
+            cover = collection_covers.image_filename(resource)
+            if cover is not None:
+                names.add(cover)
             keys.extend(
                 (
                     backend.collection_image_key(resource.id, name),
@@ -389,10 +387,7 @@ def prepare_purge_deletions(
                     "collection_image",
                     resource.id,
                 )
-                for identifier, name in _COLLECTION_IMAGE_RE.findall(
-                    resource.readme or ""
-                )
-                if int(identifier) == resource.id
+                for name in sorted(names)
             )
         elif isinstance(resource, Printer):
             # Printer inventory names remote files; it owns no Vault bytes.
@@ -463,7 +458,9 @@ def prepare_purge_deletions(
     return prepared
 
 
-def enqueue_purge_deletions(session: Session, prepared: list[PurgeDeletion]) -> None:
+def enqueue_purge_deletions(
+    session: Session, prepared: list[PurgeDeletion]
+) -> tuple[int, ...]:
     """Flush all logical removal before attaching sorted SQL-only retirement."""
     session.flush()
     backend = get_backend()
@@ -473,9 +470,10 @@ def enqueue_purge_deletions(session: Session, prepared: list[PurgeDeletion]) -> 
             return backend.backend_name, backend.namespace_for(value.key), value.key
         return value.receipt.backend, value.receipt.namespace, value.receipt.key
 
+    intent_ids: set[int] = set()
     for value in sorted(prepared, key=key):
         if isinstance(value, _LegacyPurgeDeletion):
-            record_legacy_blocked_intent(
+            intent = record_legacy_blocked_intent(
                 session,
                 backend,
                 key=value.key,
@@ -485,7 +483,7 @@ def enqueue_purge_deletions(session: Session, prepared: list[PurgeDeletion]) -> 
                 resource_id=value.resource_id,
             )
         elif isinstance(value, _VerifiedPurgeDeletion):
-            enqueue_prevalidated_receipt(
+            intent = enqueue_prevalidated_receipt(
                 session,
                 value.receipt,
                 object_kind="legacy_artifact",
@@ -494,12 +492,16 @@ def enqueue_purge_deletions(session: Session, prepared: list[PurgeDeletion]) -> 
                 resource_id=value.resource_id,
             )
         else:
-            enqueue_prepared_owned_deletion(
+            intent = retire_prepared_owned_object(
                 session,
                 value,
                 required_proof=value.resource_kind
                 in {"file", "document", "model_source_cover"},
             )
+        if intent is not None:
+            assert intent.id is not None
+            intent_ids.add(intent.id)
+    return tuple(sorted(intent_ids))
 
 
 def trash_expires_at(
@@ -656,7 +658,7 @@ def hard_delete_multipart(
     *,
     confirm_storage_risk: bool = False,
     prepared_deletions: list[PurgeDeletion] | None = None,
-) -> None:
+) -> tuple[int, ...]:
     """Purge only the grouping and its owned cover; guides detach via their FK."""
     if aggregate.deleted_at is None:
         raise PurgeConflictError("multipart_model_not_in_trash")
@@ -679,7 +681,8 @@ def hard_delete_multipart(
     session.delete(aggregate)
     content_changed(session, "multipart_model", [aggregate.id])
     if own_deletions:
-        enqueue_purge_deletions(session, deletions)
+        return enqueue_purge_deletions(session, deletions)
+    return ()
 
 
 def restore_model(session: Session, model: Model) -> None:
@@ -826,6 +829,12 @@ def hard_delete_printer(session: Session, printer: Printer) -> None:
     session.delete(printer)
 
 
+def _document_has_storage(document: Document) -> bool:
+    return bool(document.filename) or bool(
+        _DOCUMENT_IMAGE_RE.search(document.body or "")
+    )
+
+
 @guarded_destructive_operation
 def hard_delete_document(
     session: Session,
@@ -838,12 +847,9 @@ def hard_delete_document(
     """Permanently remove a Document row and every vault-owned blob."""
     if document.id is None:
         return
-    storage_backed = bool(document.filename) or bool(
-        _DOCUMENT_IMAGE_RE.search(document.body or "")
-    )
     _require_storage_risk(
         operation="purge_document",
-        storage_backed=storage_backed,
+        storage_backed=_document_has_storage(document),
         confirmed=confirm_storage_risk,
     )
     own_deletions = prepared_deletions is None
@@ -881,7 +887,10 @@ def hard_delete_collection(
         return
     _require_storage_risk(
         operation="purge_collection",
-        storage_backed=bool(_COLLECTION_IMAGE_RE.search(collection.readme or "")),
+        storage_backed=bool(
+            _COLLECTION_IMAGE_RE.search(collection.readme or "")
+            or collection_covers.image_filename(collection)
+        ),
         confirmed=confirm_storage_risk,
     )
     own_deletions = prepared_deletions is None
@@ -915,11 +924,14 @@ def hard_delete_model(
     ownership_preflighted: bool = False,
     confirm_storage_risk: bool = False,
     prepared_deletions: list[PurgeDeletion] | None = None,
-) -> None:
+) -> tuple[int, ...]:
     """Permanently remove a model, related DB rows, and stored blobs."""
     if model.id is None:
-        return
+        return ()
     file_rows = session.exec(select(File).where(File.model_id == model.id)).all()
+    documents = session.exec(
+        select(Document).where(Document.model_id == model.id)
+    ).all()
     has_cover = session.exec(
         select(ModelSourceCover.id)
         .join(ModelProvenanceSource)
@@ -930,7 +942,8 @@ def hard_delete_model(
         operation="purge_model",
         storage_backed=bool(file_rows)
         or has_cover is not None
-        or model.cover_filename is not None,
+        or model.cover_filename is not None
+        or any(_document_has_storage(doc) for doc in documents),
         confirmed=confirm_storage_risk,
     )
 
@@ -957,6 +970,13 @@ def hard_delete_model(
             maintain_revision_invariant=False,
             ownership_preflighted=True,
             purge_claimed_by_parent=True,
+            confirm_storage_risk=confirm_storage_risk,
+            prepared_deletions=deletions,
+        )
+    for document in documents:
+        hard_delete_document(
+            session,
+            document,
             confirm_storage_risk=confirm_storage_risk,
             prepared_deletions=deletions,
         )
@@ -1005,7 +1025,8 @@ def hard_delete_model(
     content_changed(session, "model", [model.id])
 
     if own_deletions:
-        enqueue_purge_deletions(session, deletions)
+        return enqueue_purge_deletions(session, deletions)
+    return ()
 
 
 def hard_delete_expired_models(
@@ -1013,9 +1034,9 @@ def hard_delete_expired_models(
     retention_days: int,
     *,
     confirm_storage_risk: bool = False,
-) -> list[int]:
+) -> tuple[list[int], tuple[int, ...]]:
     if retention_days < 0:
-        return []
+        return [], ()
 
     cutoff = utcnow() - timedelta(days=retention_days)
     models = session.exec(
@@ -1036,8 +1057,7 @@ def hard_delete_expired_models(
             confirm_storage_risk=confirm_storage_risk,
             prepared_deletions=prepared,
         )
-    enqueue_purge_deletions(session, prepared)
-    return [int(model_id) for model_id in purged_ids]
+    return purged_ids, enqueue_purge_deletions(session, prepared)
 
 
 def _cleanup_orphan_blobs(session: Session) -> int:
@@ -1136,6 +1156,8 @@ def gc_soft_deleted(
                     "gc skipped unverifiable model", extra={"model_id": model.id}
                 )
         for document in expired_documents:
+            if document.model_id in expired_model_ids:
+                continue
             try:
                 hard_delete_document(
                     session,

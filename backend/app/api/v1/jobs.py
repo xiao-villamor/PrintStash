@@ -22,12 +22,20 @@ from fastapi import (
 from sqlmodel import Session
 from starlette.websockets import WebSocketState
 
-from app.core.security import require_auth, require_user
-from app.db.models import CollectionRole, JobKind, Model, User
+from app.core.security import (
+    ApiKeyOperation,
+    allow_scoped_api_key,
+    get_token_payload,
+    is_library_credential,
+    require_auth,
+    require_user,
+)
+from app.db.models import CollectionRole, JobKind, Model, Printer, PrinterRole, User
 from app.db.session import get_session_factory
 from app.modules.derivatives import records as derivative_records
-from app.modules.identity import rbac, ws_tickets
+from app.modules.identity import printer_rbac, rbac, ws_tickets
 from app.modules.identity.auth import get_user_by_id
+from app.modules.work import events
 from app.modules.work import service as work_service
 from app.modules.work.jobs import jobs
 from app.schemas.jobs import JobStatus
@@ -80,13 +88,20 @@ def _visible(job_id: str, user: User) -> JobStatus:
 
 
 @router.get("/{job_id}", response_model=JobStatus, summary="Get one Job")
+@allow_scoped_api_key(ApiKeyOperation.UPLOAD)
 def get_job(
     job_id: str,
     response: Response,
     current_user: User = Depends(require_user),
+    payload: dict | None = Depends(get_token_payload),
 ) -> JobStatus:
     response.headers["Cache-Control"] = "no-store"
-    return _visible(job_id, current_user)
+    job = _visible(job_id, current_user)
+    if is_library_credential(payload) and (
+        job.kind != JobKind.INGESTION_UPLOAD or job.owner_user_id != current_user.id
+    ):
+        raise HTTPException(status_code=404, detail="job_not_found")
+    return job
 
 
 @router.post(
@@ -148,8 +163,21 @@ def _may_subscribe(session: Session, user: User, channel: str) -> bool:
     """Which channels a user may follow; every other channel is refused."""
     if channel == f"jobs:{user.id}":
         return True
-    if channel == "work:admin":
+    if channel in {"work:admin", events.ANALYTICS_CHANNEL}:
         return user.is_superuser
+    if channel == events.ANALYTICS_INSIGHTS_CHANNEL:
+        # The notice carries no findings. The insight APIs apply their own
+        # printer and model permissions when the client refetches.
+        return True
+    printer_id = channel.removeprefix("telemetry:printer:")
+    if printer_id != channel and printer_id.isascii() and printer_id.isdecimal():
+        if len(printer_id) > 18:
+            return False
+        printer = session.get(Printer, int(printer_id))
+        if printer is None or printer.deleted_at is not None:
+            return False
+        role = printer_rbac.effective_printer_role(session, user, int(printer_id))
+        return printer_rbac.role_allows(role, PrinterRole.VIEW)
     prefix, _, value = channel.partition(":")
     if prefix == "model" and value.isdigit():
         model = session.get(Model, int(value))

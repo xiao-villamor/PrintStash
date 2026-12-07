@@ -10,10 +10,11 @@ import {
   updateAdminUser,
   resetAdminUserPassword,
   deactivateAdminUser,
+  removeAdminUser,
 } from "@/lib/api/auth";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { onAuthChange } from "@/lib/auth-store";
-import type { ApiKeyRead, UserRead, UserCreate, UserUpdate } from "@/types";
+import type { ApiKeyOptions, ApiKeyRead, UserRead, UserCreate, UserUpdate } from "@/types";
 
 export const accountKeys = {
   apiKeys: (userId: number | null) => ["api-keys", userId] as const,
@@ -57,7 +58,12 @@ export interface ApiKeyReceipt {
 }
 export type ApiKeyCommand = AccountGesture &
   (
-    | { kind: "create"; name: string; receiveReceipt: (receipt: ApiKeyReceipt) => void }
+    | {
+        kind: "create";
+        name: string;
+        options?: ApiKeyOptions;
+        receiveReceipt: (receipt: ApiKeyReceipt) => void;
+      }
     | { kind: "revoke"; id: number }
   );
 export function useApiKeyCommand() {
@@ -80,7 +86,7 @@ export function useApiKeyCommand() {
       requireSessionVersion(command.session);
       const key = accountKeys.apiKeys(command.userId);
       if (command.kind === "create") {
-        const result = await createApiKey(command.name);
+        const result = await createApiKey(command.name, command.options);
         requireSessionVersion(command.session);
         await client.cancelQueries({ queryKey: key });
         requireSessionVersion(command.session);
@@ -118,10 +124,11 @@ export type AdminUserCommand = AccountGesture &
     | { kind: "update"; id: number; payload: UserUpdate }
     | { kind: "password"; id: number; password: string }
     | { kind: "deactivate"; id: number }
+    | { kind: "remove"; id: number }
   );
 type AdminPendingCommand =
   | { kind: "create" }
-  | { kind: "update" | "password" | "deactivate"; id: number };
+  | { kind: "update" | "password" | "deactivate" | "remove"; id: number };
 type AdminCommandState =
   | { status: "idle" | "success" }
   | { status: "pending"; command: AdminPendingCommand }
@@ -172,13 +179,19 @@ export function useAdminUserCommand(): AdminCommandOwner {
       await client.cancelQueries({ queryKey: key });
       requireSessionVersion(command.session);
       let row: UserRead | null;
-      if (command.kind === "deactivate") {
-        await deactivateAdminUser(command.id);
+      if (command.kind === "deactivate" || command.kind === "remove") {
+        if (command.kind === "remove") await removeAdminUser(command.id);
+        else await deactivateAdminUser(command.id);
         requireSessionVersion(command.session);
         await client.cancelQueries({ queryKey: key });
         requireSessionVersion(command.session);
-        // DELETE deactivates and returns204, so its updated DTO needs one authoritative read.
-        void client.invalidateQueries({ queryKey: key });
+        if (command.kind === "remove") {
+          client.setQueryData<UserRead[]>(key, (rows) =>
+            rows?.filter((row) => row.id !== command.id),
+          );
+        } else {
+          void client.invalidateQueries({ queryKey: key });
+        }
         row = null;
       } else {
         row =

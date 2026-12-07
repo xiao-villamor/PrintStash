@@ -1,8 +1,6 @@
 name: Deep CI
 
 on:
-  schedule:
-    - cron: "27 4 * * *"
   workflow_dispatch:
     inputs:
       startup_benchmark:
@@ -41,7 +39,7 @@ jobs:
           enable-cache: true
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
       - name: Install corpus factories
         working-directory: backend
         run: uv sync --extra dev --extra full --frozen
@@ -100,7 +98,7 @@ jobs:
           enable-cache: true
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
       - name: Install full native dependencies
         working-directory: backend
         run: uv sync --extra dev --extra full --frozen
@@ -133,7 +131,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.14.8"]
+        python: ["3.14.10"]
         resolution: ["lowest-direct", "highest"]
     defaults:
       run:
@@ -212,7 +210,7 @@ jobs:
             paths: tests/integration/api/test_*.py tests/integration/api/v1/test_*.py
           - suite: integration-api-domains
             lane: full-ordinary
-            paths: tests/integration/api/v1/config tests/integration/api/v1/files tests/integration/api/v1/inbox tests/integration/api/v1/ingest tests/integration/api/v1/models tests/integration/api/v1/printers tests/integration/api/v1/provider_connections tests/integration/api/v1/storage tests/integration/api/v1/taxonomy
+            paths: tests/integration/api/v1/auth tests/integration/api/v1/config tests/integration/api/v1/files tests/integration/api/v1/inbox tests/integration/api/v1/ingest tests/integration/api/v1/models tests/integration/api/v1/printers tests/integration/api/v1/provider_connections tests/integration/api/v1/storage tests/integration/api/v1/taxonomy
           - suite: integration-migrations-a
             lane: full-ordinary
             paths: tests/integration/db/migrations/test_[a-i]*.py
@@ -224,10 +222,10 @@ jobs:
             paths: tests/integration/db/migrations/test_[n-z]*.py
           - suite: integration-platform
             lane: full-ordinary
-            paths: tests/integration/bootstrap tests/integration/core tests/integration/db/test_*.py tests/integration/db/models tests/integration/db/derived_objects tests/integration/main tests/integration/postgres tests/integration/runtime tests/integration/scripts
+            paths: tests/integration/bootstrap tests/integration/core tests/integration/db/test_*.py tests/integration/db/models tests/integration/db/derived_objects tests/integration/main tests/integration/postgres tests/integration/runtime tests/integration/scripts tests/integration/worker
           - suite: integration-domains-a
             lane: full-ordinary
-            paths: tests/integration/modules/administration tests/integration/modules/backups tests/integration/modules/derivatives tests/integration/modules/identity tests/integration/modules/inference tests/integration/modules/ingestion tests/integration/modules/library tests/integration/modules/media
+            paths: tests/integration/modules/administration tests/integration/modules/analytics tests/integration/modules/backups tests/integration/modules/derivatives tests/integration/modules/identity tests/integration/modules/inference tests/integration/modules/ingestion tests/integration/modules/library tests/integration/modules/media
           - suite: integration-domains-b
             lane: full-ordinary
             paths: tests/integration/modules/notifications tests/integration/modules/printing tests/integration/modules/search tests/integration/modules/similarity tests/integration/modules/sources tests/integration/modules/storage tests/integration/modules/work
@@ -248,7 +246,7 @@ jobs:
             markers: postgres
           - suite: services-postgres-platform
             lane: full-resources
-            paths: tests/unit tests/repo tests/integration/bootstrap tests/integration/core tests/integration/db/test_*.py tests/integration/db/models tests/integration/db/derived_objects tests/integration/main tests/integration/postgres tests/integration/runtime tests/integration/scripts
+            paths: tests/unit tests/repo tests/integration/bootstrap tests/integration/core tests/integration/db/test_*.py tests/integration/db/models tests/integration/db/derived_objects tests/integration/main tests/integration/postgres tests/integration/runtime tests/integration/scripts tests/integration/worker
             markers: postgres
           - suite: services-postgres-domains
             lane: full-resources
@@ -289,7 +287,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
       - name: Install backend dependencies
         run: uv sync --extra dev --extra full --frozen
       - name: Prepare PID namespace qualification
@@ -330,7 +328,7 @@ jobs:
           enable-cache: true
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
       - name: Install backend dependencies
         run: uv sync --extra dev --extra full --frozen
       - name: Download every successful shard
@@ -397,7 +395,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
 
       - name: Install backend dependencies
         run: uv sync --extra dev --extra full --frozen
@@ -410,6 +408,71 @@ jobs:
           ./scripts/test.sh scale tests/repo/test_read_scale_budgets.py
           -vv -s --durations=0 -o faulthandler_timeout=120
           -k "${{ matrix.test }} and ${{ matrix.reader }}"
+
+  backend-analytics-scale:
+    name: Analytics at supported scale (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v8.1.0
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14.10"
+      - name: Install backend dependencies
+        run: uv sync --extra dev --extra full --frozen
+      - name: Time analytics at 100,000 prints and one year of telemetry
+        run: ./scripts/test.sh analytics-scale -vv -s --durations=0
+
+  analytics-runtime-images:
+    name: Analytics image (${{ matrix.arch }}, ${{ matrix.variant }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, variant: full, runner: ubuntu-latest }
+          - { arch: amd64, variant: lite, runner: ubuntu-latest }
+          - { arch: arm64, variant: full, runner: ubuntu-24.04-arm }
+          - { arch: arm64, variant: lite, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v8.1.0
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14.10"
+      - name: Install image test clients
+        working-directory: backend
+        run: uv sync --extra dev --frozen
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the native runtime image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          load: true
+          tags: printstash:analytics-smoke
+          build-args: PRINTSTASH_VARIANT=${{ matrix.variant }}
+          cache-from: type=gha,scope=analytics-${{ matrix.variant }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=analytics-${{ matrix.variant }}-${{ matrix.arch }}
+      - name: Verify the embedded projection starts
+        working-directory: backend
+        run: ./scripts/test.sh image --image printstash:analytics-smoke --variant ${{ matrix.variant }} --analytics-only
 
   frontend-coverage:
     name: Frontend branch coverage
@@ -432,9 +495,14 @@ jobs:
       - run: pnpm coverage
 
   browser-mock:
-    name: Mock-API browser suite
+    name: Mock-API browser suite (${{ matrix.partition }})
     # Playwright 1.60 does not support Ubuntu 26.04.
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [1, 2, 3, 4, 5, 6, production-pwa]
     defaults:
       run:
         working-directory: frontend
@@ -450,16 +518,21 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:e2e --fail-on-flaky-tests
+      - name: Run Mock-API browser shard
+        if: matrix.partition != 'production-pwa'
+        env:
+          SHARD: ${{ matrix.partition }}/6
+        run: pnpm test:e2e --shard="$SHARD" --retries=1 --global-timeout=1200000 --fail-on-flaky-tests
       - name: Verify production PWA cache contracts
+        if: matrix.partition == 'production-pwa'
         env:
           PLAYWRIGHT_PRODUCTION_PWA: "1"
-        run: pnpm test:e2e --fail-on-flaky-tests
+        run: pnpm test:e2e --global-timeout=1200000 --fail-on-flaky-tests
       - name: Upload Playwright report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-mock
+          name: playwright-report-mock-${{ matrix.partition }}
           path: |
             frontend/playwright-report/
             frontend/test-results/
@@ -470,22 +543,29 @@ jobs:
     name: Real-backend browser (${{ matrix.suite }}, ${{ matrix.shard }}/${{ matrix.shards }})
     # Playwright 1.60 does not support Ubuntu 26.04.
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
           - suite: main
             shard: 1
-            shards: 4
+            shards: 6
           - suite: main
             shard: 2
-            shards: 4
+            shards: 6
           - suite: main
             shard: 3
-            shards: 4
+            shards: 6
           - suite: main
             shard: 4
-            shards: 4
+            shards: 6
+          - suite: main
+            shard: 5
+            shards: 6
+          - suite: main
+            shard: 6
+            shards: 6
           - suite: onboarding
             shard: 1
             shards: 1
@@ -502,7 +582,7 @@ jobs:
           enable-cache: true
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
       - name: Install backend
         working-directory: backend
         run: uv sync --extra dev --extra full --frozen
@@ -522,6 +602,7 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Run isolated browser suite
         working-directory: frontend
+        timeout-minutes: 35
         env:
           SUITE: ${{ matrix.suite }}
           SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
@@ -529,7 +610,7 @@ jobs:
           case "$SUITE" in
             main)
               export PLAYWRIGHT_EXTERNAL_LIBRARY_ROOT="$(mktemp -d "${RUNNER_TEMP}/printstash-mounted.XXXXXX")"
-              pnpm exec playwright test --config=playwright.real.config.ts --shard="$SHARD" --fail-on-flaky-tests
+              pnpm exec playwright test --config=playwright.real.config.ts --shard="$SHARD" --fail-on-flaky-tests --global-timeout=1800000
               ;;
             onboarding)
               pnpm exec playwright test --config=playwright.onboarding.config.ts --fail-on-flaky-tests
@@ -586,8 +667,8 @@ jobs:
       - name: Install extension dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build Chrome extension and package it for real-browser tests
-        run: pnpm zip:chrome
+      - name: Build Chrome extension for real-browser tests
+        run: pnpm build:chrome
 
       - name: Install backend runtime for capture boundary
         uses: astral-sh/setup-uv@v8.1.0
@@ -597,7 +678,7 @@ jobs:
       - name: Set up Python for capture boundary
         uses: actions/setup-python@v6
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
 
       - name: Install backend dependencies for capture boundary
         working-directory: backend
@@ -698,17 +779,6 @@ jobs:
           name: browser-extension-chromedriver-log
           path: ${{ runner.temp }}/printstash-chromedriver.log
 
-      - name: Upload Chrome Web Store ZIP
-        uses: actions/upload-artifact@v7
-        with:
-          path: browser-extension/.output/printstash-browser-extension-*-chrome.zip
-          # Upload the tested ZIP itself so it can go straight to the store.
-          archive: false
-          # WXT builds into .output; only the ZIP above is included.
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 30
-
   library-startup:
     name: Production library startup (${{ matrix.distribution }})
     # Playwright 1.60 does not support Ubuntu 26.04.
@@ -725,7 +795,7 @@ jobs:
           enable-cache: true
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
       - name: Install real backend and fixture dependencies
         working-directory: backend
         run: uv sync --extra dev --extra full --frozen

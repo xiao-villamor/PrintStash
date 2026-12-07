@@ -55,7 +55,6 @@ import type {
   CollectionLookupRead,
   CollectionPage,
   CollectionRole,
-  Dashboard,
   FleetSummary,
   ListModelsParams,
   ModelPageRead,
@@ -299,31 +298,22 @@ export function usePrinters(options?: {
   });
 }
 
-export function usePrinterDashboard(options?: { enabled?: boolean; refetchInterval?: number }) {
-  const api = useQueryApi();
-  return useQuery<Dashboard>({
-    queryKey: queryKeys.printerDashboard,
-    queryFn: () => api.getDashboard({}),
-    enabled: options?.enabled ?? true,
-    refetchInterval: options?.refetchInterval,
-  });
-}
-
 export function useFleetQueue(options?: { refetchInterval?: number; historyLimit?: number }) {
   const api = useQueryApi();
   const historyLimit = options?.historyLimit ?? 20;
   return useQuery<PrintJobRead[]>({
     queryKey: [...queryKeys.fleetQueue, historyLimit],
-    queryFn: () => api.listFleetQueue(historyLimit),
+    queryFn: ({ signal }) => api.listFleetQueue(historyLimit, 0, { signal }),
     refetchInterval: options?.refetchInterval,
   });
 }
 
-export function useFleetSummary(options?: { refetchInterval?: number }) {
+export function useFleetSummary(options?: { enabled?: boolean; refetchInterval?: number }) {
   const api = useQueryApi();
   return useQuery<FleetSummary>({
     queryKey: queryKeys.fleetSummary,
-    queryFn: api.getFleetSummary,
+    queryFn: ({ signal }) => api.getFleetSummary({ signal }),
+    enabled: options?.enabled ?? true,
     refetchInterval: options?.refetchInterval,
   });
 }

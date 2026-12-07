@@ -1,20 +1,27 @@
 "use client";
-import { WorkbenchSidebarContent } from "@/components/collections-pane";
-import { useCollectionsPane } from "@/lib/collections-pane-context";
+import {
+  SETTINGS_SECTION_LABELS,
+  settingsSection,
+  type SettingsSection,
+} from "@/lib/settings-sections";
+import { SettingsNav, type SettingsNavGroup } from "@/components/settings-nav";
+import { SettingsToc } from "@/components/settings-toc";
+import { CardMetricsEditor, ThemeTiles } from "@/components/settings-appearance-parts";
 
 import { useContentReveal } from "@/lib/use-content-reveal";
 import { StorageConnectionReview } from "@/components/storage-connection-review";
 
 import { captureEditingBase } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
-import type { PreferenceIntent, PreviewMode } from "@/lib/queries/settings-preferences";
+import type { PricingRates } from "@/types/production-costing";
+import type { PreferenceIntent } from "@/lib/queries/settings-preferences";
+import type { PreviewMode, ThumbnailSupersample } from "@/types/config";
 
 import { PreviewAppearanceSettings } from "@/components/preview-appearance-settings";
 import { GettingStartedReminder } from "@/components/getting-started-reminder";
-import { ProtectedThumbnail } from "@/components/protected-thumbnail";
 
 import { knownUiText } from "@/lib/locale";
-import { formatNumber } from "@/lib/format";
+import { formatNumber, parseApiInstant } from "@/lib/format";
 import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { setThemeMode, useThemeMode } from "@/lib/theme";
@@ -79,56 +86,59 @@ import { BackupRunHistory } from "@/components/backup-run-history";
 import { CollectionPicker } from "@/components/collection-picker";
 import {
   Bell,
-  ArrowRightLeft,
   Boxes,
   Check,
   CircleArrowUp,
-  Clock,
   Cloud,
   Database,
   Download,
   Eraser,
-  Eye,
   Gpu,
   Files,
   FolderSync,
-  Coins,
-  FolderTree,
   HardDrive,
   HeartPulse,
   Activity,
-  FileText,
   Info,
   Images,
-  KeyRound,
   Copy,
   Loader2,
   Palette,
-  Printer,
-  Puzzle,
   ShieldCheck,
-  RefreshCw,
   RotateCcw,
+  Save,
   Trash2,
   Search,
   Server,
-  Sun,
-  Tag,
-  UserPlus,
   Users,
+  Clock,
+  CircleDollarSign,
+  Globe,
+  Folder,
+  RefreshCw,
+  ClipboardCheck,
 } from "lucide-react";
+import { Printer3D } from "@/components/ui/printer-3d";
+import { FilamentSpool } from "@/components/ui/filament-spool";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Modal } from "@/components/ui/modal";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { PageHeader } from "@/components/ui/page-header";
+import { Badge } from "@/components/ui/badge";
+import { ErrorState } from "@/components/ui/error-state";
+import { FieldErrors } from "@/components/ui/field-errors";
+import { useFormValidation } from "@/lib/form-validation";
+import { PasswordToggle } from "@/components/ui/password-toggle";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { TabBar } from "@/components/ui/tabs";
-import { inputClasses } from "@/components/ui/input";
+import { FormField } from "@/components/ui/form-field";
+import { Input, inputClasses } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Localized } from "@/components/ui/localized";
 import { translateUiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import { useRouter, useSearchParams } from "@/lib/navigation";
+import { Link } from "@/lib/link";
 import { CURRENCY_OPTIONS } from "@/lib/currency";
 import { ExternalLibrariesPanel } from "@/components/external-libraries-panel";
 import { StorageInventoryPanel } from "@/components/storage-inventory-panel";
@@ -141,9 +151,12 @@ import { MakerWorldConnectCard } from "@/components/makerworld-connect-card";
 import { ProviderConnectionsPanel } from "@/components/provider-connections-panel";
 import { NotificationsPanel } from "@/components/notifications-panel";
 import { SpoolmanConnectCard } from "@/components/spoolman-connect-card";
+import { McpConnectionCard } from "@/components/mcp-connection-card";
 import { OidcSettingsCard } from "@/components/oidc-settings-card";
 import { AiSearchSettings } from "@/components/ai-search-settings";
+import { PricingTemplatePicker } from "@/components/pricing-templates";
 import { MaintenancePanel } from "@/components/maintenance-panel";
+import { TelemetryRetentionSettingsCard } from "@/components/telemetry-retention-settings";
 import { addSampleCollection } from "@/lib/api/config";
 import { BackgroundWorkPanel } from "@/components/background-work-panel";
 import {
@@ -159,7 +172,7 @@ import type {
   UnownedRemoteBackupCandidate,
   UnownedS3BackupCandidate,
 } from "@/lib/api";
-import type { StorageConnection } from "@/types";
+import type { ApiKeyAccess, ApiKeyOptions, StorageConnection } from "@/types";
 import { useAuth } from "@/lib/auth-context";
 import { usePrinters, useVaultStats, useVaultConfig } from "@/lib/queries";
 import {
@@ -170,17 +183,27 @@ import {
   writeMetadataPreferences,
 } from "@/lib/metadata-preferences";
 import {
-  CARD_METRIC_OPTIONS,
   CardMetricId,
-  CardMetrics,
   DEFAULT_CARD_METRICS,
+  cardMetricsInDisplayOrder,
   readCardMetrics,
   writeCardMetrics,
 } from "@/lib/card-metrics";
 import { toast } from "@/lib/toast";
 import { localeDefinitions, SUPPORTED_LOCALES, useI18n, type MessageKey } from "@/lib/i18n";
 import "./settings-panel.css";
-import { SettingsCard, SettingsNotice, SettingsSwitch } from "@/components/settings-card";
+import {
+  SettingsCard,
+  SettingsGroupHead,
+  SettingsEmptyRow,
+  SettingsNotice,
+  SettingsChoiceCards,
+  SettingsStatus,
+  SettingsRowMenu,
+  SettingsScope,
+  SettingsSegmented,
+  SettingsSwitch,
+} from "@/components/settings-card";
 import {
   SETTINGS_BUTTON,
   SETTINGS_BUTTON_DANGER,
@@ -199,7 +222,6 @@ import {
   type PreviewPreferences,
   type PreviewQuality,
   type MeshRendererPreference,
-  type ScreenshotScale,
 } from "@/lib/preview-preferences";
 import {
   prepareBrowserExtensionSetup,
@@ -218,60 +240,40 @@ import type {
   UserUpdate,
 } from "@/types";
 
-type SettingsSection =
-  | "overview"
-  | "access"
-  | "storage"
-  | "backup"
-  | "remote-storage"
-  | "imports"
-  | "maintenance"
-  | "work"
-  | "ai-search"
-  | "libraries"
-  | "notifications"
-  | "sso"
-  | "spoolman"
-  | "design"
-  | "previews"
-  | "gpu"
-  | "trash"
-  | "about";
-
 const SETTINGS_SECTIONS: {
   id: SettingsSection;
   labelKey: MessageKey;
   icon: typeof Server;
 }[] = [
-  { id: "overview", labelKey: "settings.overview", icon: Server },
-  { id: "access", labelKey: "settings.access", icon: Users },
-  { id: "storage", labelKey: "settings.storage", icon: HardDrive },
-  { id: "backup", labelKey: "settings.backup", icon: Database },
-  { id: "remote-storage", labelKey: "settings.remoteStorage", icon: Cloud },
-  { id: "imports", labelKey: "settings.imports", icon: Download },
-  { id: "ai-search", labelKey: "aiSearch.settingsTitle", icon: Search },
-  { id: "maintenance", labelKey: "settings.maintenance", icon: HeartPulse },
-  { id: "work", labelKey: "settings.backgroundWork", icon: Activity },
-  { id: "libraries", labelKey: "settings.libraries", icon: FolderSync },
-  { id: "notifications", labelKey: "settings.notifications", icon: Bell },
-  { id: "sso", labelKey: "settings.sso", icon: ShieldCheck },
-  { id: "spoolman", labelKey: "settings.spoolman", icon: Boxes },
-  { id: "design", labelKey: "settings.design", icon: Palette },
-  { id: "previews", labelKey: "settings.previews", icon: Images },
-  { id: "gpu", labelKey: "settings.gpu", icon: Gpu },
-  { id: "trash", labelKey: "settings.trash", icon: Trash2 },
-  { id: "about", labelKey: "settings.about", icon: Info },
+  { id: "overview", labelKey: SETTINGS_SECTION_LABELS["overview"], icon: Server },
+  { id: "access", labelKey: SETTINGS_SECTION_LABELS["access"], icon: Users },
+  { id: "storage", labelKey: SETTINGS_SECTION_LABELS["storage"], icon: HardDrive },
+  { id: "backup", labelKey: SETTINGS_SECTION_LABELS["backup"], icon: Database },
+  { id: "remote-storage", labelKey: SETTINGS_SECTION_LABELS["remote-storage"], icon: Cloud },
+  { id: "imports", labelKey: SETTINGS_SECTION_LABELS["imports"], icon: Download },
+  { id: "ai-search", labelKey: SETTINGS_SECTION_LABELS["ai-search"], icon: Search },
+  { id: "pricing", labelKey: SETTINGS_SECTION_LABELS.pricing, icon: CircleDollarSign },
+  { id: "maintenance", labelKey: SETTINGS_SECTION_LABELS["maintenance"], icon: HeartPulse },
+  { id: "work", labelKey: SETTINGS_SECTION_LABELS["work"], icon: Activity },
+  { id: "libraries", labelKey: SETTINGS_SECTION_LABELS["libraries"], icon: FolderSync },
+  { id: "notifications", labelKey: SETTINGS_SECTION_LABELS["notifications"], icon: Bell },
+  { id: "sso", labelKey: SETTINGS_SECTION_LABELS["sso"], icon: ShieldCheck },
+  { id: "spoolman", labelKey: SETTINGS_SECTION_LABELS["spoolman"], icon: FilamentSpool },
+  { id: "design", labelKey: SETTINGS_SECTION_LABELS["design"], icon: Palette },
+  { id: "previews", labelKey: SETTINGS_SECTION_LABELS["previews"], icon: Images },
+  { id: "gpu", labelKey: SETTINGS_SECTION_LABELS["gpu"], icon: Gpu },
+  { id: "about", labelKey: SETTINGS_SECTION_LABELS["about"], icon: Info },
 ];
 
 const SETTINGS_GROUPS: { labelKey: MessageKey; ids: SettingsSection[] }[] = [
-  { labelKey: "Global settings", ids: ["overview"] },
   {
-    labelKey: "Library",
-    ids: ["storage", "backup", "remote-storage", "imports", "ai-search", "libraries", "trash"],
+    labelKey: "Vault",
+    ids: ["overview", "access", "storage", "backup", "remote-storage", "maintenance"],
   },
-  { labelKey: "Hardware & integrations", ids: ["spoolman", "notifications"] },
-  { labelKey: "Account", ids: ["access", "sso"] },
-  { labelKey: "System", ids: ["maintenance", "work", "design", "previews", "gpu", "about"] },
+  { labelKey: "Library", ids: ["imports", "libraries", "previews", "ai-search", "pricing"] },
+  { labelKey: "Integrations", ids: ["spoolman", "notifications", "sso"] },
+  { labelKey: "This browser", ids: ["design", "gpu"] },
+  { labelKey: "System", ids: ["work", "about"] },
 ];
 
 const SETTINGS_SUBTITLES = {
@@ -282,6 +284,7 @@ const SETTINGS_SUBTITLES = {
   "remote-storage": "settings.subtitle.remoteStorage",
   imports: "settings.subtitle.imports",
   "ai-search": "settings.subtitle.aiSearch",
+  pricing: "settings.subtitle.pricing",
   maintenance: "settings.subtitle.maintenance",
   work: "settings.subtitle.work",
   libraries: "settings.subtitle.libraries",
@@ -295,15 +298,6 @@ const SETTINGS_SUBTITLES = {
   about: "settings.subtitle.about",
 } satisfies Record<SettingsSection, MessageKey>;
 
-/** True when the `?section=` value names one of the sections we ship. */
-function isSettingsSection(value: string | null): value is SettingsSection {
-  return SETTINGS_SECTIONS.some((section) => section.id === value);
-}
-
-function settingsSection(value: string | null): SettingsSection {
-  return isSettingsSection(value) ? value : "overview";
-}
-
 /**
  * Resolve a `<select>` value back to the literal union it came from. The DOM hands
  * back the option's value as a plain string, so matching it against the option list
@@ -315,6 +309,29 @@ function selectedOption<T extends number | string>(
   value: number | string,
 ): T {
   return options.find((option) => option === value) ?? options[0];
+}
+
+const API_KEY_ACCESS = [
+  "account",
+  "library_read",
+  "library_upload",
+  "library_edit",
+  "library_write",
+] as const satisfies readonly ApiKeyAccess[];
+
+function apiKeyAccessLabel(access: ApiKeyAccess): string {
+  switch (access) {
+    case "account":
+      return uiText("Full account");
+    case "library_read":
+      return uiText("Read library");
+    case "library_upload":
+      return uiText("Read and upload");
+    case "library_edit":
+      return uiText("Read and edit");
+    case "library_write":
+      return uiText("Read, upload and edit");
+  }
 }
 
 const COLLECTION_ROLES = ["view", "edit", "admin"] as const satisfies readonly CollectionRole[];
@@ -334,10 +351,14 @@ const MESH_RENDERERS = [
   "auto",
   "webgpu",
 ] as const satisfies readonly MeshRendererPreference[];
-const SCREENSHOT_SCALES = [1, 2, 3] as const satisfies readonly ScreenshotScale[];
 /** Widths the vault offers; a legacy config value outside this list shows as "Custom". */
 const MODEL_THUMBNAIL_WIDTHS = [320, 640, 1280] as const;
 type ModelThumbnailWidth = (typeof MODEL_THUMBNAIL_WIDTHS)[number];
+const THUMBNAIL_SUPERSAMPLES = [
+  "1x",
+  "1.5x",
+  "2x",
+] as const satisfies readonly ThumbnailSupersample[];
 
 /**
  * What the trash panel is busy with: the typed identity of the single entry being purged, or a
@@ -376,20 +397,42 @@ function formatDate(value: string | null | undefined): string {
     month: "short",
     day: "numeric",
     year: "numeric",
-  }).format(new Date(value));
+  }).format(parseApiInstant(value) ?? new Date(value));
 }
 
 function formatDateTime(value: string): string {
   return new Intl.DateTimeFormat(currentLocale(), {
     dateStyle: "medium",
     timeStyle: "short",
-  }).format(new Date(value));
+  }).format(parseApiInstant(value) ?? new Date(value));
 }
 
 interface RetentionDraft {
   text: string;
   base: EditingBase;
 }
+
+interface PricingDraft {
+  rates: { [Rate in keyof PricingRates]: string };
+  base: EditingBase;
+}
+
+function parsePricingDraft({
+  margin_percent,
+  tax_percent,
+}: PricingDraft["rates"]): PricingRates | null {
+  const margin = Number(margin_percent);
+  const tax = Number(tax_percent);
+  if (
+    !margin_percent.trim() ||
+    !tax_percent.trim() ||
+    !(margin >= 0 && margin <= 99.99) ||
+    !(tax >= 0 && tax <= 100)
+  )
+    return null;
+  return { margin_percent: margin, tax_percent: tax };
+}
+
 function parseTrashRetentionDays(value: string): number | null {
   if (!/^(?:-1|\d+)$/.test(value)) return null;
   const days = Number(value);
@@ -414,8 +457,12 @@ function preferenceLabel(intent: PreferenceIntent): string {
       return uiText("Auto-mark known good on successful print");
     case "currency":
       return uiText("Display currency");
+    case "pricing":
+      return uiText("Default pricing");
     case "thumbnail-width":
       return uiText("Model image quality");
+    case "thumbnail-supersample":
+      return uiText("Supersampling");
     case "backup-retention":
       return uiText("settings.backupRetentionTitle");
     case "trash-retention":
@@ -474,10 +521,11 @@ function useDeadlineReached(deadline: string | null): boolean {
   const [reachedDeadline, setReachedDeadline] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!deadline) return;
+    const instant = parseApiInstant(deadline);
+    if (!deadline || !instant) return;
     let timer: number;
     const poll = () => {
-      const remaining = Date.parse(deadline) - Date.now();
+      const remaining = instant.getTime() - Date.now();
       if (remaining <= 0) {
         setReachedDeadline(deadline);
         return;
@@ -491,8 +539,52 @@ function useDeadlineReached(deadline: string | null): boolean {
   return deadline !== null && reachedDeadline === deadline;
 }
 
+function gcCandidateName(kind: string, id: number): string {
+  switch (kind) {
+    case "model":
+      return uiText("Model #{value1}", { value1: String(id) });
+    case "multipart_model":
+      return uiText("Multipart Model #{value1}", { value1: String(id) });
+    case "file":
+      return uiText("File #{value1}", { value1: String(id) });
+    case "document":
+      return uiText("Document #{value1}", { value1: String(id) });
+    case "collection":
+      return uiText("Collection #{value1}", { value1: String(id) });
+    case "printer":
+      return uiText("Printer #{value1}", { value1: String(id) });
+    default:
+      return uiText("Item #{value1}", { value1: String(id) });
+  }
+}
+
+/** How long a trashed item has left; the last days take the destructive tone. */
+function TrashExpiry({ expiresAt }: { expiresAt: string | null | undefined }) {
+  useUiLocale();
+  const [now] = useState(Date.now);
+  const expiry = parseApiInstant(expiresAt);
+  if (!expiry) return null;
+  const days = Math.ceil((expiry.getTime() - now) / 86_400_000);
+  return (
+    <span
+      className={cn(
+        "mt-1.5 inline-flex h-5.5 items-center gap-1.5 rounded-full bg-foreground/10 px-2.5 text-xs font-medium",
+        days <= 3 ? "text-destructive" : "text-foreground/80",
+      )}
+    >
+      <Clock className="size-3" aria-hidden="true" />
+      {days <= 0
+        ? uiText("Expired")
+        : days === 1
+          ? uiText("1 day left")
+          : uiText("{value1} days left", { value1: formatNumber(days) })}
+    </span>
+  );
+}
+
+const EMPTY_CREATE_USER = { username: "", email: "", password: "", confirmation: "" };
+
 export function SettingsPanel() {
-  const sidebar = useCollectionsPane();
   useUiLocale();
   const { user } = useAuth();
   const [addingSamples, setAddingSamples] = useState(false);
@@ -508,13 +600,12 @@ export function SettingsPanel() {
   // during render; mirroring it into state needed an effect to re-sync on every
   // deep link, back button, and replace.
   const activeSection = settingsSection(searchParams.get("section"));
-  const sectionMotion = useContentReveal<HTMLElement>(activeSection);
-  const settingsTrash = activeSection === "trash" && searchParams.get("view") === "settings";
-  const trashPage = activeSection === "trash" && !settingsTrash;
-  const mobileTabsRef = useRef<HTMLDivElement>(null);
+  const sectionMotion = useContentReveal<HTMLElement>(activeSection, { scroll: "self" });
+  const trashPage = activeSection === "trash";
+  const settingsTabsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const tabs = mobileTabsRef.current?.querySelector<HTMLElement>('[role="tablist"]');
+    const tabs = settingsTabsRef.current?.querySelector<HTMLElement>('[role="tablist"]');
     const selected = tabs?.querySelector<HTMLElement>('[data-active="true"]');
     if (tabs && selected) {
       tabs.scrollLeft = selected.offsetLeft - (tabs.clientWidth - selected.clientWidth) / 2;
@@ -543,7 +634,7 @@ export function SettingsPanel() {
   const [archiveBusy, setArchiveBusy] = useState<"export" | "import" | null>(null);
   const apiKeysQuery = useQuery({
     ...apiKeysOptions(user?.id ?? null),
-    enabled: user !== null && activeSection === "access",
+    enabled: user !== null && (activeSection === "access" || activeSection === "imports"),
   });
   const usersQuery = useQuery({
     ...adminUsersOptions(user?.is_superuser ? user.id : null),
@@ -562,11 +653,24 @@ export function SettingsPanel() {
       ? "create"
       : userCommand.variables.id
     : null;
-  const [createUserDraft, setCreateUserDraft] = useState({ username: "", email: "", password: "" });
+  const [createUserDraft, setCreateUserDraft] = useState(EMPTY_CREATE_USER);
+  const [showNewUserPasswords, setShowNewUserPasswords] = useState(false);
+  const createUserValidation = useFormValidation();
+  const [deleteUserTarget, setDeleteUserTarget] = useState<number | null>(null);
+  const [deleteUserError, setDeleteUserError] = useState<string | null>(null);
   const [createUserOpen, setCreateUserOpen] = useState(false);
   const [passwordTarget, setPasswordTarget] = useState<number | null>(null);
-  const { username: newUsername, email: newUserEmail, password: newUserPassword } = createUserDraft;
+  const {
+    username: newUsername,
+    email: newUserEmail,
+    password: newUserPassword,
+    confirmation,
+  } = createUserDraft;
+  const passwordsMatch = newUserPassword === confirmation;
   const [passwordDrafts, setPasswordDrafts] = useState<Record<number, string>>({});
+  const [grantAllCollections, setGrantAllCollections] = useState(false);
+  const [allCollectionsConfirmOpen, setAllCollectionsConfirmOpen] = useState(false);
+  const [includeDescendantsDraft, setIncludeDescendantsDraft] = useState<boolean | null>(null);
   const [accessCollection, setAccessCollection] = useState<CollectionNodeRead | null>(null);
   const [accessPickerOpen, setAccessPickerOpen] = useState(false);
   const [chosenAccessUserId, setAccessUserId] = useState<number | "">("");
@@ -577,11 +681,11 @@ export function SettingsPanel() {
   const collectionCommand = useCollectionAccessCommand();
   const printerCommand = usePrinterAccessCommand();
   const accessBusy = collectionCommand.isPending
-    ? collectionCommand.variables.kind === "grant"
+    ? collectionCommand.variables.kind !== "revoke"
       ? "save"
       : `${collectionCommand.variables.collectionId}:${collectionCommand.variables.targetUserId}`
     : null;
-  const accessCollectionId = accessCollection?.id ?? null;
+  const accessCollectionId = grantAllCollections ? null : (accessCollection?.id ?? null);
   const accessActorId = user?.is_superuser ? user.id : null;
   const collectionPermissionsQuery = useQuery({
     ...collectionAccessOptions(accessActorId, accessCollectionId),
@@ -591,6 +695,18 @@ export function SettingsPanel() {
     collectionPermissionsQuery.isError && accessDenied(collectionPermissionsQuery.error)
       ? []
       : (collectionPermissionsQuery.data ?? []);
+  const selectedUserPermission = collectionPermissions.find((row) => row.user_id === accessUserId);
+  const includeDescendants =
+    includeDescendantsDraft ?? selectedUserPermission?.include_descendants ?? true;
+  const canGrantCollectionAccess =
+    !usersQuery.isError &&
+    !usersQuery.isPending &&
+    accessUserId !== "" &&
+    accessBusy === null &&
+    (grantAllCollections ||
+      (accessCollection !== null &&
+        !collectionPermissionsQuery.isPending &&
+        !collectionPermissionsQuery.isError));
   const accessPrintersQuery = usePrinters({
     enabled: accessActorId !== null && activeSection === "access",
   });
@@ -627,7 +743,7 @@ export function SettingsPanel() {
       : `${printerCommand.variables.printerId}:${printerCommand.variables.targetUserId}`
     : null;
   const [ownedReceipt, setOwnedReceipt] = useState<
-    (ApiKeyReceipt & { handoff: BrowserExtensionSetup | null }) | null
+    (ApiKeyReceipt & { handoff: BrowserExtensionSetup | null; extension: boolean }) | null
   >(null);
   const receipt =
     user &&
@@ -638,6 +754,8 @@ export function SettingsPanel() {
       : null;
   const newApiKey = receipt?.secret ?? null;
   const [keyName, setKeyName] = useState("Programmatic access");
+  const [keyAccess, setKeyAccess] = useState<ApiKeyAccess>("account");
+  const [keyExpiry, setKeyExpiry] = useState("");
   const keyBusy = keyCommand.isPending;
   const extensionSetupReady = receipt?.handoff !== null && receipt?.handoff !== undefined;
   const accountLive = useRef(true);
@@ -677,10 +795,11 @@ export function SettingsPanel() {
   const [gcDigestConfirmation, setGcDigestConfirmation] = useState("");
   const [trashBusy, setTrashBusy] = useState<TrashOperation | null>(null);
   const [trashRetentionDraft, setTrashRetentionDraft] = useState<RetentionDraft | null>(null);
+  const [pricingDraft, setPricingDraft] = useState<PricingDraft | null>(null);
   const remoteConfig = useVaultConfig({
     enabled:
       !!user?.is_superuser &&
-      ["overview", "design", "previews", "backup", "trash"].includes(activeSection),
+      ["overview", "design", "previews", "backup", "trash", "pricing"].includes(activeSection),
     retry: false,
   });
   const configDenied =
@@ -689,6 +808,18 @@ export function SettingsPanel() {
   const preferenceCommand = useSettingsPreferenceCommand();
   const preferenceIntent = preferenceCommand.intent;
   const preferenceReview = preferenceCommand.state;
+  const pricingRates = pricingDraft?.rates ?? {
+    margin_percent: String(remoteConfigData?.pricing_defaults?.margin_percent ?? 0),
+    tax_percent: String(remoteConfigData?.pricing_defaults?.tax_percent ?? 0),
+  };
+  const parsedPricing = parsePricingDraft(pricingRates);
+  const marginInvalid =
+    pricingRates.margin_percent !== "" &&
+    !(Number(pricingRates.margin_percent) >= 0 && Number(pricingRates.margin_percent) <= 99.99);
+  const taxInvalid =
+    pricingRates.tax_percent !== "" &&
+    !(Number(pricingRates.tax_percent) >= 0 && Number(pricingRates.tax_percent) <= 100);
+  const pricingDisabled = !remoteConfigData || remoteConfig.isError || preferenceCommand.blocked;
   const selectedPreviewMode =
     preferenceIntent?.kind === "multi-angle"
       ? preferenceIntent.value
@@ -712,6 +843,10 @@ export function SettingsPanel() {
     preferenceIntent?.kind === "thumbnail-width"
       ? preferenceIntent.value
       : (remoteConfigData?.model_thumbnail_width ?? 640);
+  const thumbnailSupersample =
+    preferenceIntent?.kind === "thumbnail-supersample"
+      ? preferenceIntent.value
+      : remoteConfigData?.model_thumbnail_supersample;
   const [previewBusy, setPreviewBusy] = useState<"rebuild" | null>(null);
   const [purgeTarget, setPurgeTarget] = useState<TrashRow | null>(null);
   const [trashSelection, setTrashSelection] = useState<ReadonlySet<TrashRowKey>>(() => new Set());
@@ -814,7 +949,10 @@ export function SettingsPanel() {
   useEffect(() => {
     accountLive.current = true;
     const release = onAuthChange(() => {
-      setCreateUserDraft({ username: "", email: "", password: "" });
+      setCreateUserDraft(EMPTY_CREATE_USER);
+      setShowNewUserPasswords(false);
+      setDeleteUserTarget(null);
+      setDeleteUserError(null);
       setCreateUserOpen(false);
       setPasswordDrafts({});
       setPasswordTarget(null);
@@ -822,6 +960,9 @@ export function SettingsPanel() {
       setMigrationOpen(false);
       setOwnedReceipt(null);
       setAccessCollection(null);
+      setGrantAllCollections(false);
+      setAllCollectionsConfirmOpen(false);
+      setIncludeDescendantsDraft(null);
       setAccessPickerOpen(false);
       setAccessUserId("");
       setAccessRole("view");
@@ -850,15 +991,23 @@ export function SettingsPanel() {
   }, []);
   const visibleSettingsSections = SETTINGS_SECTIONS.filter(
     (section) =>
-      !["sso", "maintenance", "work", "ai-search"].includes(section.id) || user?.is_superuser,
+      !["sso", "maintenance", "work", "ai-search", "pricing"].includes(section.id) ||
+      user?.is_superuser,
   );
+
+  const settingsNavGroups: SettingsNavGroup[] = SETTINGS_GROUPS.flatMap((group) => {
+    const sections = group.ids.flatMap((id) => {
+      const section = visibleSettingsSections.find((item) => item.id === id);
+      return section ? [{ id: section.id, label: t(section.labelKey), icon: section.icon }] : [];
+    });
+    return sections.length ? [{ label: uiText(group.labelKey), sections }] : [];
+  });
 
   function changeSection(section: SettingsSection) {
     const params = new URLSearchParams(searchParams.toString());
     if (section === "overview") params.delete("section");
     else params.set("section", section);
-    if (section === "trash") params.set("view", "settings");
-    else params.delete("view");
+    params.delete("view");
     const query = params.toString();
     router.replace(query ? `/settings?${query}` : "/settings");
   }
@@ -945,7 +1094,8 @@ export function SettingsPanel() {
     }
   }
 
-  function settleRetention(intent: PreferenceIntent, receipt: VaultConfigRead) {
+  function settlePreferenceDraft(intent: PreferenceIntent, receipt: VaultConfigRead) {
+    if (intent.kind === "pricing") setPricingDraft(null);
     if (intent.kind !== "backup-retention" && intent.kind !== "trash-retention") return;
     const setter =
       intent.kind === "backup-retention" ? setBackupRetentionDays : setTrashRetentionDraft;
@@ -959,6 +1109,7 @@ export function SettingsPanel() {
     const intent = preferenceCommand.intent;
     if (intent?.kind === "backup-retention") setBackupRetentionDays(null);
     if (intent?.kind === "trash-retention") setTrashRetentionDraft(null);
+    if (intent?.kind === "pricing") setPricingDraft(null);
     preferenceCommand.adopt();
   }
   async function recoverPreference(action: "review" | "retry") {
@@ -984,7 +1135,7 @@ export function SettingsPanel() {
           };
         }
         const receipt = await preferenceCommand.retry(intent);
-        if (accountCurrent(session)) settleRetention(intent, receipt);
+        if (accountCurrent(session)) settlePreferenceDraft(intent, receipt);
       }
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
@@ -1028,6 +1179,29 @@ export function SettingsPanel() {
       if (accountCurrent(session)) toast.error(error);
     }
   }
+
+  function updatePricingDraft(rate: keyof PricingRates, value: string) {
+    if (!remoteConfigData) return;
+    setPricingDraft((previous) => ({
+      rates: { ...(previous?.rates ?? pricingRates), [rate]: value },
+      base: previous?.base ?? captureEditingBase(remoteConfigData),
+    }));
+  }
+
+  async function savePricingDefaults() {
+    if (!pricingDraft || !parsedPricing || pricingDisabled) return;
+    const session = getSessionVersion();
+    try {
+      const intent = { kind: "pricing", value: parsedPricing } as const;
+      const receipt = await preferenceCommand.run(intent, pricingDraft.base);
+      if (accountCurrent(session)) {
+        settlePreferenceDraft(intent, receipt);
+        toast.success(uiText("Default pricing saved."));
+      }
+    } catch (error) {
+      if (accountCurrent(session)) toast.error(error);
+    }
+  }
   function savePreviewPreference(patch: Partial<PreviewPreferences>) {
     const next = { ...previewPreferences, ...patch };
     setPreviewPreferences(next);
@@ -1049,6 +1223,23 @@ export function SettingsPanel() {
       await preferenceCommand.run({ kind: "thumbnail-width", value: next }, remoteConfigData);
       if (accountCurrent(session))
         toast.success(uiText("Model image quality updated for new previews."));
+    } catch (error) {
+      if (accountCurrent(session)) toast.error(error);
+    }
+  }
+  async function saveThumbnailSupersample(next: ThumbnailSupersample) {
+    if (
+      !user?.is_superuser ||
+      !remoteConfigData ||
+      remoteConfig.isError ||
+      backupPolicy.isPending ||
+      preferenceCommand.blocked
+    )
+      return;
+    const session = getSessionVersion();
+    try {
+      await preferenceCommand.run({ kind: "thumbnail-supersample", value: next }, remoteConfigData);
+      if (accountCurrent(session)) toast.success(uiText("Supersampling updated for new previews."));
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
     }
@@ -1168,7 +1359,7 @@ export function SettingsPanel() {
         backupRetentionDraft?.base ?? captureEditingBase(remoteConfigData),
       );
       if (!accountCurrent(session)) return;
-      settleRetention(intent, receipt);
+      settlePreferenceDraft(intent, receipt);
       toast.success(t("settings.backupRetentionSaved"));
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
@@ -1356,14 +1547,18 @@ export function SettingsPanel() {
     const username = user.username;
     let handoffPrepared = false;
     try {
+      const options: ApiKeyOptions = {};
+      if (!extension && keyAccess !== "account") options.access = keyAccess;
+      if (!extension && keyExpiry) options.expires_at = new Date(keyExpiry).toISOString();
       await keyCommand.mutateAsync({
         kind: "create",
         userId: user.id,
         session,
         name: extension ? "Browser extension" : keyName.trim() || "Programmatic access",
+        options,
         receiveReceipt: (result) => {
           if (!accountCurrent(session)) return;
-          setOwnedReceipt({ ...result, handoff: null });
+          setOwnedReceipt({ ...result, handoff: null, extension });
           if (extension) {
             try {
               const handoff = prepareBrowserExtensionSetup(
@@ -1372,7 +1567,7 @@ export function SettingsPanel() {
                 result.secret,
               );
               handoffPrepared = true;
-              setOwnedReceipt({ ...result, handoff });
+              setOwnedReceipt({ ...result, handoff, extension });
             } catch {
               toast.error(t("settings.accountHandoffFailed"));
             }
@@ -1395,6 +1590,7 @@ export function SettingsPanel() {
   function setupBrowserExtension() {
     return issueApiKey(true);
   }
+  const [revokeKeyId, setRevokeKeyId] = useState<number | null>(null);
   async function deleteApiKey(id: number) {
     if (!user || keyBusy || apiKeysQuery.isError || apiKeysQuery.isPending) return;
     const session = getSessionVersion();
@@ -1444,28 +1640,25 @@ export function SettingsPanel() {
   }
 
   async function saveCollectionAccess() {
-    if (
-      !user?.is_superuser ||
-      usersQuery.isError ||
-      usersQuery.isPending ||
-      collectionPermissionsQuery.isError ||
-      collectionPermissionsQuery.isPending ||
-      accessBusy !== null ||
-      !accessUserId ||
-      !accessCollection
-    )
-      return;
+    if (!user?.is_superuser || !canGrantCollectionAccess) return;
     const session = getSessionVersion();
+    const grant = { actorId: user.id, session, targetUserId: accessUserId, role: accessRole };
     try {
-      await collectionCommand.mutateAsync({
-        kind: "grant",
-        actorId: user.id,
-        session,
-        collectionId: accessCollection.id,
-        targetUserId: accessUserId,
-        role: accessRole,
-      });
-      if (accountCurrent(session)) toast.success(uiText("Collection access saved."));
+      if (grantAllCollections) {
+        await collectionCommand.mutateAsync({ ...grant, kind: "grant-all" });
+        if (accountCurrent(session)) {
+          setAllCollectionsConfirmOpen(false);
+          toast.success(uiText("Access granted to all collections."));
+        }
+      } else if (accessCollection !== null) {
+        await collectionCommand.mutateAsync({
+          ...grant,
+          kind: "grant",
+          collectionId: accessCollection.id,
+          includeDescendants,
+        });
+        if (accountCurrent(session)) toast.success(uiText("Collection access saved."));
+      }
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
     }
@@ -1553,8 +1746,8 @@ export function SettingsPanel() {
       return;
     const captured = createUserDraft;
     const username = captured.username.trim();
-    const password = captured.password.trim();
-    if (!username || password.length < 8) return;
+    const password = captured.password;
+    if (username.length < 3 || password.length < 8 || password !== captured.confirmation) return;
     const session = getSessionVersion();
     try {
       await userCommand.mutateAsync({
@@ -1564,10 +1757,9 @@ export function SettingsPanel() {
         payload: { username, password, email: captured.email.trim() || null },
       });
       if (!accountCurrent(session)) return;
-      setCreateUserDraft((current) =>
-        current === captured ? { username: "", email: "", password: "" } : current,
-      );
+      setCreateUserDraft((current) => (current === captured ? EMPTY_CREATE_USER : current));
       setCreateUserOpen(false);
+      setShowNewUserPasswords(false);
       toast.success(uiText("User created."));
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
@@ -1615,6 +1807,27 @@ export function SettingsPanel() {
     }
   }
 
+  async function deleteUser(id: number) {
+    if (!user?.is_superuser || id === user.id || usersBusy !== null || !usersQuery.isSuccess)
+      return;
+    setDeleteUserError(null);
+    const session = getSessionVersion();
+    try {
+      await userCommand.mutateAsync({ kind: "remove", id, userId: user.id, session });
+      if (!accountCurrent(session)) return;
+      setDeleteUserTarget(null);
+      toast.success(uiText("User deleted."));
+    } catch (error) {
+      if (accountCurrent(session)) setDeleteUserError(userMessage(error));
+    }
+  }
+
+  function closeCreateUser() {
+    if (usersBusy === "create") return;
+    setCreateUserOpen(false);
+    setShowNewUserPasswords(false);
+  }
+
   async function confirmRestart() {
     setRestartBusy(true);
     try {
@@ -1648,7 +1861,7 @@ export function SettingsPanel() {
   }
 
   function updateCardMetric(slot: 0 | 1 | 2, id: CardMetricId) {
-    const next: CardMetrics = [cardMetrics[0], cardMetrics[1], cardMetrics[2]];
+    const next = cardMetricsInDisplayOrder(cardMetrics);
     next[slot] = id;
     setCardMetrics(next);
     writeCardMetrics(next);
@@ -1704,7 +1917,7 @@ export function SettingsPanel() {
         trashRetentionDraft?.base ?? captureEditingBase(remoteConfigData),
       );
       if (!accountCurrent(session)) return;
-      settleRetention(intent, receipt);
+      settlePreferenceDraft(intent, receipt);
       toast.success(uiText("Trash retention updated."));
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
@@ -1839,12 +2052,14 @@ export function SettingsPanel() {
       if (!accountCurrent(session)) return;
       if (receipt.kind !== "plan") throw new Error("Expected a GC plan receipt");
       setGcDigestConfirmation("");
-      toast.success(
-        uiText("gc.previewCreated", {
-          value1: String(receipt.plan.resource_count),
-          count: receipt.plan.resource_count,
-        }),
-      );
+      if (receipt.plan.resource_count > 0) {
+        toast.success(
+          uiText("gc.previewCreated", {
+            value1: String(receipt.plan.resource_count),
+            count: receipt.plan.resource_count,
+          }),
+        );
+      }
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
     } finally {
@@ -1853,7 +2068,7 @@ export function SettingsPanel() {
   }
 
   async function approveExpiredGcPlan() {
-    if (!gcPlan || gcRead.isError || trashBusy !== null) return;
+    if (!gcPlan || gcPlan.resource_count === 0 || gcRead.isError || trashBusy !== null) return;
     const session = getSessionVersion();
     setTrashBusy("gc");
     try {
@@ -1881,7 +2096,7 @@ export function SettingsPanel() {
       await trashCommand.run({ kind: "abort", plan: gcPlan, session });
       if (!accountCurrent(session)) return;
       setGcDigestConfirmation("");
-      toast.success(uiText("GC plan aborted. Every candidate remains in the trash."));
+      toast.success(uiText("Cleanup review dismissed. Items remain in Trash."));
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
     } finally {
@@ -1941,7 +2156,7 @@ export function SettingsPanel() {
       },
       value: stats ? `${stats.printer_count}` : "...",
       desc: "Configured devices",
-      icon: Printer,
+      icon: Printer3D,
     },
   ];
 
@@ -1954,8 +2169,6 @@ export function SettingsPanel() {
               return uiText("Vault version");
             },
             value: health ? `${health.name} v${health.version}` : uiText("Loading..."),
-            desc: uiText("API server status and version"),
-            icon: Server,
           },
           {
             get label() {
@@ -1968,8 +2181,6 @@ export function SettingsPanel() {
               : health?.status === "ok"
                 ? uiText("Connected")
                 : uiText("Unknown"),
-            desc: uiText("SQLite by default, Postgres optional"),
-            icon: Database,
             text: true,
           },
         ]
@@ -1983,8 +2194,7 @@ export function SettingsPanel() {
           ? uiText("Local")
           : stats.storage.backend.toUpperCase()
         : "...",
-      desc: stats?.storage.bucket ?? stats?.storage.prefix ?? uiText("Configured vault storage"),
-      icon: HardDrive,
+      detail: stats?.storage.bucket ?? stats?.storage.prefix,
       text: true,
     },
     {
@@ -1992,24 +2202,18 @@ export function SettingsPanel() {
         return uiText("Indexed files");
       },
       value: stats ? formatBytes(stats.indexed_size_bytes) : "...",
-      desc: "Tracked in the database",
-      icon: Files,
     },
     {
       get label() {
         return uiText("Collections");
       },
       value: stats ? `${stats.collection_count}` : "...",
-      desc: "Hierarchical tree entries",
-      icon: FolderTree,
     },
     {
       get label() {
         return uiText("Tags");
       },
       value: stats ? `${stats.tag_count}` : "...",
-      desc: "Flat tag vocabulary size",
-      icon: Tag,
     },
   ];
 
@@ -2029,148 +2233,201 @@ export function SettingsPanel() {
     : null;
 
   const reviewExpiredButton = (
-    <button
+    <Button
       type="button"
+      variant="outline"
+      size="sm"
       onClick={() => setPurgeExpiredOpen(true)}
       disabled={
         !user?.is_superuser ||
         trashBusy === "gc" ||
+        trashRetentionBusy ||
         parsedTrashRetentionDays === null ||
         trashRetentionDays < 0 ||
         gcRead.isError ||
         gcRead.isPending ||
         (gcPlan !== null && ["preview", "quarantined", "finalizing"].includes(gcPlan.state))
       }
-      className={BTN_SECONDARY}
     >
+      <ClipboardCheck className="h-4 w-4" aria-hidden />
       {trashBusy === "gc" ? uiText("Preparing") : uiText("Review expired")}
-    </button>
+    </Button>
   );
 
-  const trashCleanupDetails =
-    activeSection === "trash" ? (
-      <>
-        {trashPurgeResult && (
-          <div
-            role="status"
-            aria-live="polite"
-            className={cn(
-              "border-t border-border px-4 py-3 text-xs sm:px-5",
-              (trashPurgeResult.storage_cleanup_status ?? "completed") === "completed"
-                ? "text-foreground"
-                : "settings-status text-xs",
-            )}
-          >
-            {cleanupStatusMessage(t, trashPurgeResult)}
-          </div>
-        )}
-        {gcPlan && (
-          <div className="border-t border-border px-4 py-4 sm:px-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold text-foreground">
-                  {uiText("GC plan #{value1} · {value2}", {
-                    value1: String(gcPlan.id ?? ""),
-                    value2: String(gcPlan.state ?? ""),
+  const cleanupStates = {
+    preview: "Preview ready",
+    quarantined: "Recovery period",
+    finalizing: "Cleanup in progress",
+    completed: "Cleanup complete",
+    aborted: "Review dismissed",
+    blocked: "Cleanup blocked",
+  } as const satisfies Record<NonNullable<typeof gcPlan>["state"], MessageKey>;
+
+  const trashCleanupDetails = trashPage ? (
+    <>
+      {trashPurgeResult && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={cn(
+            "border-t border-border px-4 py-3 text-xs sm:px-5",
+            (trashPurgeResult.storage_cleanup_status ?? "completed") === "completed"
+              ? "text-foreground"
+              : "settings-status text-xs",
+          )}
+        >
+          {cleanupStatusMessage(t, trashPurgeResult)}
+        </div>
+      )}
+      {gcPlan && (
+        <section
+          aria-label={uiText("Trash cleanup")}
+          className="rounded-lg border border-border bg-card px-4 py-4 sm:px-5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <h2 className="text-sm font-semibold">{uiText("Trash cleanup")}</h2>
+              <p role="status" className="text-sm text-muted-foreground">
+                {gcPlan.state === "preview" && gcPlan.resource_count === 0
+                  ? uiText(
+                      gcPlan.candidate_pool_count === 0
+                        ? "No expired items were found."
+                        : "No expired items fit within the cleanup limits.",
+                    )
+                  : uiText(cleanupStates[gcPlan.state])}
+              </p>
+              {gcPlan.resource_count > 0 && (
+                <p className="text-sm text-muted-foreground">
+                  {uiText("{value1} of {value2} expired items in this batch · {value3}", {
+                    value1: formatNumber(gcPlan.resource_count),
+                    value2: formatNumber(gcPlan.candidate_pool_count),
+                    value3: String(formatBytes(gcPlan.size_bytes)),
                   })}
                 </p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {uiText(
-                    "{value1} of {value2} expired resources · {value3} storage keys · {value4}",
-                    {
-                      value1: String(gcPlan.resource_count ?? ""),
-                      value2: String(gcPlan.candidate_pool_count ?? ""),
-                      value3: String(gcPlan.key_count ?? ""),
-                      value4: String(formatBytes(gcPlan.size_bytes) ?? ""),
-                    },
-                  )}
-                </p>
-              </div>
-              <span className="settings-status">
-                {gcPlan.backup_id ? uiText("backup verified") : uiText("no backup bound")}
-              </span>
+              )}
             </div>
-            <p className="mt-3 text-2xs text-muted-foreground">{uiText("Exact plan digest")}</p>
-            <code className="mt-1 block break-all rounded border border-border bg-background px-2 py-2 text-3xs text-foreground">
-              {gcPlan.digest}
-            </code>
-            {gcPlan.state === "preview" && (
-              <div className="mt-3 space-y-3">
-                <p className="text-xs text-muted-foreground">
+            {gcPlan.resource_count > 0 && (
+              <span className="settings-status">
+                {gcPlan.backup_id
+                  ? uiText("backup verified")
+                  : uiText("Awaiting backup verification")}
+              </span>
+            )}
+          </div>
+          {gcPlan.state === "preview" && gcPlan.resource_count > 0 && (
+            <div className="mt-4 space-y-3">
+              {gcPlan.items.length > 0 && (
+                <ul
+                  aria-label={uiText("Items in this cleanup preview")}
+                  className="max-h-48 divide-y divide-border overflow-auto rounded-md border border-border"
+                >
+                  {gcPlan.items.map((candidate) => {
+                    const row = trashItems.find(
+                      (item) =>
+                        item.id === candidate.resource_id &&
+                        (item.kind === "multipart" ? "multipart_model" : "model") ===
+                          candidate.resource_kind,
+                    );
+                    return (
+                      <li
+                        key={candidate.id}
+                        className="flex justify-between gap-3 px-3 py-2 text-sm"
+                      >
+                        <span className="min-w-0 break-words">
+                          {row?.name ??
+                            gcCandidateName(candidate.resource_kind, candidate.resource_id)}
+                        </span>
+                        <span className="shrink-0 text-muted-foreground">
+                          {formatBytes(candidate.size_bytes)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <div className="space-y-1.5">
+                <label htmlFor="cleanup-approval-code" className="block text-sm font-medium">
+                  {uiText("Cleanup approval code")}
+                </label>
+                <code className="block break-all rounded-md border border-border bg-field-surface px-3 py-2 text-xs">
+                  {gcPlan.digest}
+                </code>
+                <p className="text-sm text-muted-foreground">
                   {uiText(
-                    "Approval is fail-closed: paste the exact digest below. The server will also require verified storage and a recent backup on an independent S3 provider before starting the quarantine.",
+                    "Paste this code to approve the exact list above. PrintStash checks storage and a recent independent S3 backup before starting the recovery period.",
                   )}
                 </p>
                 <input
                   className={INPUT}
-                  aria-label={uiText("Confirm GC plan digest")}
-                  placeholder={uiText("Paste the 64-character digest")}
+                  id="cleanup-approval-code"
+                  placeholder={uiText("Paste the approval code")}
                   value={gcDigestConfirmation}
                   disabled={gcRead.isError || gcRead.isPending || trashBusy === "gc"}
                   onChange={(event) => setGcDigestConfirmation(event.target.value.trim())}
                 />
               </div>
-            )}
-            {gcPlan.state === "quarantined" && gcPlan.quarantine_until && (
-              <p className="mt-3 text-xs text-muted-foreground">
-                {uiText(
-                  "Recovery quarantine ends {value1}. The plan and backup are reverified before final deletion.",
-                  { value1: String(formatDateTime(gcPlan.quarantine_until) ?? "") },
-                )}
-              </p>
-            )}
-            {gcPlan.last_error && (
-              <p className="mt-3 text-xs text-destructive">{gcPlan.last_error}</p>
-            )}
-            <div className="mt-3 flex flex-wrap justify-end gap-2">
-              {gcPlan.state === "preview" && (
-                <button
-                  type="button"
-                  className={BTN_PRIMARY}
-                  disabled={
-                    gcRead.isError ||
-                    gcRead.isPending ||
-                    trashBusy === "gc" ||
-                    gcDigestConfirmation !== gcPlan.digest
-                  }
-                  onClick={approveExpiredGcPlan}
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  {uiText("Verify backup and quarantine")}
-                </button>
-              )}
-              {gcPlan.state === "quarantined" && (
-                <button
-                  type="button"
-                  className={BTN_PRIMARY}
-                  disabled={
-                    gcRead.isError ||
-                    gcRead.isPending ||
-                    trashBusy === "gc" ||
-                    !gcPlan.quarantine_until ||
-                    !gcQuarantineReady
-                  }
-                  onClick={finalizeExpiredGcPlan}
-                >
-                  <Eraser className="h-3.5 w-3.5" />
-                  {uiText("Reverify and finalize")}
-                </button>
-              )}
-              {["preview", "quarantined"].includes(gcPlan.state) && (
-                <button
-                  type="button"
-                  className={BTN_SECONDARY}
-                  disabled={gcRead.isError || gcRead.isPending || trashBusy === "gc"}
-                  onClick={abortExpiredGcPlan}
-                >
-                  {uiText("Abort plan")}
-                </button>
-              )}
             </div>
+          )}
+          {gcPlan.state === "quarantined" && gcPlan.quarantine_until && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              {uiText(
+                "Recovery quarantine ends {value1}. The plan and backup are reverified before final deletion.",
+                { value1: String(formatDateTime(gcPlan.quarantine_until) ?? "") },
+              )}
+            </p>
+          )}
+          {gcPlan.last_error && (
+            <p className="mt-3 text-xs text-destructive">{gcPlan.last_error}</p>
+          )}
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            {gcPlan.state === "preview" && gcPlan.resource_count > 0 && (
+              <button
+                type="button"
+                className={BTN_PRIMARY}
+                disabled={
+                  gcRead.isError ||
+                  gcRead.isPending ||
+                  trashBusy === "gc" ||
+                  gcDigestConfirmation !== gcPlan.digest
+                }
+                onClick={approveExpiredGcPlan}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {uiText("Verify backup and quarantine")}
+              </button>
+            )}
+            {gcPlan.state === "quarantined" && (
+              <button
+                type="button"
+                className={BTN_PRIMARY}
+                disabled={
+                  gcRead.isError ||
+                  gcRead.isPending ||
+                  trashBusy === "gc" ||
+                  !gcPlan.quarantine_until ||
+                  !gcQuarantineReady
+                }
+                onClick={finalizeExpiredGcPlan}
+              >
+                <Eraser className="h-3.5 w-3.5" />
+                {uiText("Reverify and finalize")}
+              </button>
+            )}
+            {["preview", "quarantined"].includes(gcPlan.state) && (
+              <button
+                type="button"
+                className={BTN_SECONDARY}
+                disabled={gcRead.isError || gcRead.isPending || trashBusy === "gc"}
+                onClick={abortExpiredGcPlan}
+              >
+                {uiText(gcPlan.resource_count === 0 ? "Dismiss review" : "Abort plan")}
+              </button>
+            )}
           </div>
-        )}
-      </>
-    ) : null;
+        </section>
+      )}
+    </>
+  ) : null;
 
   const saveTrashRetentionDisabled =
     !user?.is_superuser ||
@@ -2186,22 +2443,28 @@ export function SettingsPanel() {
     activeSection === "trash" ? (
       <form
         aria-label={uiText("Trash retention")}
-        className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-[13px] sm:px-5"
+        className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-4 py-3.5 text-sm sm:px-5"
         onSubmit={(event) => {
           event.preventDefault();
           if (!saveTrashRetentionDisabled) saveTrashRetention();
         }}
       >
-        <Trash2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-        <label htmlFor="trash-retention-days" className="text-foreground">
+        <span className="grid size-8 shrink-0 place-items-center rounded-md bg-foreground/10 text-muted-foreground">
+          <Trash2 className="size-4" aria-hidden />
+        </span>
+        <label htmlFor="trash-retention-days" className="font-medium text-foreground">
           {uiText("Keep deleted items for")}
         </label>
         <input
           id="trash-retention-days"
           type="number"
-          min={0}
+          min={-1}
           inputMode="numeric"
-          aria-describedby="trash-retention-hint"
+          aria-describedby={
+            parsedTrashRetentionDays === null
+              ? "trash-retention-hint trash-retention-error"
+              : "trash-retention-hint"
+          }
           aria-invalid={parsedTrashRetentionDays === null}
           value={trashRetentionText}
           onChange={(event) => {
@@ -2215,12 +2478,19 @@ export function SettingsPanel() {
           disabled={
             !user?.is_superuser || !remoteConfigData || remoteConfig.isError || trashRetentionBusy
           }
-          className={cn(INPUT, "w-20 font-mono")}
+          className={cn(INPUT, "w-20 rounded-md font-mono")}
         />
         <span className="text-foreground">{uiText("days")}</span>
         <span id="trash-retention-hint" className="text-xs text-muted-foreground">
-          {uiText("Soft-deleted models stay restorable until the retention window expires.")}
+          {uiText(
+            "Items become eligible for cleanup after this many days. Use -1 to keep them indefinitely.",
+          )}
         </span>
+        {parsedTrashRetentionDays === null && (
+          <span id="trash-retention-error" role="alert" className="w-full text-xs text-destructive">
+            {uiText("Enter a whole number of days, or -1 to keep items indefinitely.")}
+          </span>
+        )}
         <span className="ml-auto flex gap-2">
           {trashRetentionDraft !== null && (
             <button
@@ -2237,81 +2507,32 @@ export function SettingsPanel() {
             disabled={saveTrashRetentionDisabled || trashRetentionDraft === null}
             className={BTN_PRIMARY}
           >
-            {trashRetentionBusy ? uiText("Saving") : uiText("Save retention")}
+            {trashRetentionBusy ? (
+              uiText("Saving")
+            ) : (
+              <>
+                <Save className="size-3.5" aria-hidden="true" />
+                {uiText("Save retention")}
+              </>
+            )}
           </button>
         </span>
       </form>
     ) : null;
 
-  const trashRetentionCard =
-    activeSection === "trash" ? (
-      <SettingsCard
-        className="border-0"
-        icon={Trash2}
-        title={uiText("Trash retention")}
-        description={uiText(
-          "Soft-deleted models stay restorable until the retention window expires.",
-        )}
-        action={settingsTrash ? reviewExpiredButton : undefined}
-        footer={
-          <button
-            type="button"
-            onClick={saveTrashRetention}
-            disabled={
-              !user?.is_superuser ||
-              !remoteConfigData ||
-              remoteConfig.isError ||
-              preferenceCommand.blocked ||
-              backupPolicy.isPending ||
-              parsedTrashRetentionDays === null
-            }
-            className={BTN_PRIMARY}
-          >
-            {trashRetentionBusy ? uiText("Saving") : uiText("Save retention")}
-          </button>
-        }
-      >
-        <div className="settings-preference-fields px-4 sm:px-5">
-          <label className="settings-preference-row">
-            <span>{uiText("Days")}</span>
-            <input
-              type="number"
-              min={-1}
-              value={trashRetentionText}
-              onChange={(event) => {
-                const text = event.target.value;
-                if (remoteConfigData)
-                  setTrashRetentionDraft((previous) => ({
-                    text,
-                    base: previous?.base ?? captureEditingBase(remoteConfigData),
-                  }));
-              }}
-              disabled={
-                !user?.is_superuser ||
-                !remoteConfigData ||
-                remoteConfig.isError ||
-                trashRetentionBusy
-              }
-              className={INPUT}
-            />
-          </label>
-        </div>
-        {trashCleanupDetails}
-      </SettingsCard>
-    ) : null;
-
   const trashItemsCard =
     activeSection === "trash" ? (
-      <SettingsCard
-        hideHeader={trashPage}
-        className="border-0"
-        icon={Boxes}
-        title={uiText("trash.itemsTitle")}
-        description={uiText("multipart.trashHelp")}
+      <section
+        aria-label={uiText("trash.itemsTitle")}
+        className="overflow-hidden rounded-lg border border-border bg-card"
       >
         {trashItems.length > 0 && (
-          <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3 text-xs text-muted-foreground sm:px-5">
-            <span className="flex items-center gap-3">
+          <div
+            role="group"
+            aria-label={uiText("Trash selection")}
+            className="flex flex-wrap items-center gap-3 border-b border-border bg-muted px-4 py-3 text-sm text-muted-foreground sm:px-5"
+          >
+            <span className="flex items-center gap-3 font-medium text-foreground">
               <Checkbox
                 checked={selectedTrash.length === trashItems.length}
                 onChange={toggleAllTrash}
@@ -2339,6 +2560,7 @@ export function SettingsPanel() {
                   disabled={trashBusy !== null}
                   className={BTN_SECONDARY}
                 >
+                  <RotateCcw className="size-3.5" aria-hidden="true" />
                   {uiText("Restore selected")}
                 </button>
                 <button
@@ -2347,12 +2569,13 @@ export function SettingsPanel() {
                   disabled={trashBusy !== null}
                   className={BTN_DANGER}
                 >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
                   {uiText("Delete selected")}
                 </button>
               </span>
             )}
             {trashItems.some((item) => item.kind === "model") && (
-              <span className="ml-auto font-mono tabular-nums">
+              <span className="ml-auto text-xs tabular-nums">
                 {t("Known model storage: {size}", {
                   size: formatBytes(
                     trashItems.reduce(
@@ -2377,17 +2600,15 @@ export function SettingsPanel() {
               {uiText("settings.trashLoadFailed")}
             </p>
           ) : trashItems.length === 0 ? (
-            <p className="p-4 sm:p-5 text-sm text-muted-foreground">{uiText("Trash is empty.")}</p>
+            <SettingsEmptyRow className="px-5">
+              <strong className="font-medium text-foreground">{uiText("Trash is empty.")}</strong>{" "}
+              {uiText("Deleted models wait here until the retention window ends.")}
+            </SettingsEmptyRow>
           ) : (
             trashItems.map((item) => (
               <div
                 key={trashRowKey(item)}
-                className={cn(
-                  "grid gap-3 p-4 sm:p-5 lg:items-center",
-                  trashPage
-                    ? "grid-cols-[auto_auto_minmax(0,1fr)] lg:grid-cols-[auto_auto_minmax(0,1fr)_auto]"
-                    : "grid-cols-[auto_minmax(0,1fr)] lg:grid-cols-[auto_minmax(0,1fr)_auto]",
-                )}
+                className="grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-3 p-4 sm:p-5 lg:grid-cols-[auto_auto_minmax(0,1fr)_auto]"
               >
                 <Checkbox
                   checked={trashSelection.has(trashRowKey(item))}
@@ -2402,44 +2623,42 @@ export function SettingsPanel() {
                     },
                   )}
                 />
-                {trashPage && (
-                  <ProtectedThumbnail
-                    path={item.kind === "model" ? item.thumbnail_url : null}
-                    alt=""
-                    className="flex h-10 w-10 items-center justify-center bg-muted text-muted-foreground"
-                    imageClassName="h-full w-full object-cover"
-                    placeholder={<Boxes className="h-5 w-5" aria-hidden />}
-                  />
-                )}
+                <div
+                  aria-hidden
+                  className="flex size-12 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground"
+                >
+                  <Boxes className="h-5 w-5" />
+                </div>
                 <div className="min-w-0">
                   <p className="settings-list-title break-words">{item.name}</p>
                   <p className="settings-list-meta">
                     {[
                       item.kind === "multipart"
                         ? uiText("multipart.trashLabel")
-                        : uiText("{value1} files", { value1: String(item.file_count) }),
+                        : uiText("counts.files", { count: item.file_count }),
                       item.kind === "multipart"
                         ? uiText("multipart.partsCount", { count: item.part_count })
                         : formatBytes(item.size_bytes),
-                      uiText("Deleted {value1} · Expires {value2}", {
-                        value1: String(formatDate(item.deleted_at) ?? ""),
-                        value2: String(formatDate(item.expires_at) ?? ""),
-                      }),
+                      item.expires_at
+                        ? uiText("Deleted {value1} · Expires {value2}", {
+                            value1: String(formatDate(item.deleted_at)),
+                            value2: String(formatDate(item.expires_at)),
+                          })
+                        : uiText("Deleted {value1} · No expiry", {
+                            value1: String(formatDate(item.deleted_at)),
+                          }),
                     ].join(" · ")}
                   </p>
+                  <TrashExpiry expiresAt={item.expires_at} />
                 </div>
-                <div
-                  className={cn(
-                    "flex flex-wrap gap-2 lg:col-start-auto lg:justify-end",
-                    trashPage ? "col-start-3" : "col-start-2",
-                  )}
-                >
+                <div className="col-start-3 flex flex-wrap gap-2 lg:col-start-auto lg:justify-end">
                   <button
                     type="button"
                     onClick={() => restoreTrashItem(trashRowKey(item))}
                     disabled={trashBusy !== null}
                     className={BTN_SECONDARY}
                   >
+                    <RotateCcw className="size-3.5" aria-hidden="true" />
                     {uiText("Restore")}
                   </button>
                   <button
@@ -2448,6 +2667,7 @@ export function SettingsPanel() {
                     disabled={trashBusy !== null}
                     className={BTN_DANGER}
                   >
+                    <Trash2 className="size-3.5" aria-hidden="true" />
                     {uiText("Delete")}
                   </button>
                 </div>
@@ -2455,14 +2675,29 @@ export function SettingsPanel() {
             ))
           )}
         </div>
-      </SettingsCard>
+      </section>
     ) : null;
 
   return (
     <Localized>
-      <div className="w-full space-y-6">
+      <div className="settings-frame">
+        <ConfirmModal
+          open={revokeKeyId !== null}
+          onClose={() => setRevokeKeyId(null)}
+          onConfirm={() => {
+            const id = revokeKeyId;
+            setRevokeKeyId(null);
+            if (id !== null) void deleteApiKey(id);
+          }}
+          title={uiText("Revoke this API key?")}
+          description={uiText(
+            "Anything using this key stops working immediately. This cannot be undone.",
+          )}
+          confirmLabel={uiText("Revoke API key")}
+        />
         <ConfirmModal
           open={restartConfirmOpen}
+          variant="default"
           onClose={() => {
             if (!restartBusy) setRestartConfirmOpen(false);
           }}
@@ -2527,12 +2762,13 @@ export function SettingsPanel() {
         />
         <ConfirmModal
           open={purgeExpiredOpen}
+          variant="default"
           onClose={() => setPurgeExpiredOpen(false)}
           onConfirm={createExpiredGcPreview}
           busy={trashBusy === "gc"}
-          title={uiText("Create a safe GC preview?")}
+          title={uiText("Review expired items?")}
           description={uiText(
-            "This only records a bounded candidate plan. It does not delete catalog rows or storage bytes. Approval later requires the exact digest, verified storage, and a recent independent backup.",
+            "Create a list of items whose retention period has ended. Their expiry dates stay the same. Permanent deletion requires separate approval and a verified backup.",
           )}
           confirmLabel={uiText("Create preview")}
         />
@@ -2568,6 +2804,7 @@ export function SettingsPanel() {
         />
         <ConfirmModal
           open={adoptTarget !== null}
+          variant="default"
           onClose={() => {
             if (!adoptingBackup) setAdoptTarget(null);
           }}
@@ -2587,6 +2824,7 @@ export function SettingsPanel() {
         />
         <ConfirmModal
           open={adoptS3Target !== null}
+          variant="default"
           onClose={() => {
             if (!adoptingS3Backup) setAdoptS3Target(null);
           }}
@@ -2606,6 +2844,7 @@ export function SettingsPanel() {
         />
         <ConfirmModal
           open={adoptRemoteTarget !== null}
+          variant="default"
           onClose={() => {
             if (!adoptingRemoteBackup) setAdoptRemoteTarget(null);
           }}
@@ -2625,6 +2864,7 @@ export function SettingsPanel() {
         />
         <ConfirmModal
           open={printerImageWarningOpen}
+          variant="default"
           onClose={() => setPrinterImageWarningOpen(false)}
           onConfirm={() => {
             updatePrinterCardImagePreference(true);
@@ -2638,40 +2878,27 @@ export function SettingsPanel() {
         />
 
         <PageHeader
-          title={trashPage ? t("settings.trash") : t("settings.title")}
+          title={t(
+            activeSection === "overview"
+              ? "settings.title"
+              : SETTINGS_SECTION_LABELS[activeSection],
+          )}
           description={
-            trashPage ? (
-              uiText("Review trashed items by name before restoring or permanently removing them.")
-            ) : (
-              <>
-                {t(
-                  SETTINGS_SECTIONS.find((section) => section.id === activeSection)?.labelKey ??
-                    "settings.overview",
-                )}
-                {" · "}
-                {t(SETTINGS_SUBTITLES[activeSection])}
-              </>
-            )
+            trashPage
+              ? uiText(
+                  "Review trashed items by name before restoring or permanently removing them.",
+                )
+              : t(SETTINGS_SUBTITLES[activeSection])
           }
           actions={
             trashPage ? (
               <>
                 <Button size="sm" variant="outline" onClick={loadTrash} disabled={trashLoading}>
+                  <RefreshCw className="h-4 w-4" aria-hidden />
                   {t("Refresh")}
                 </Button>
-                {reviewExpiredButton}
-                <Button size="sm" variant="outline" onClick={() => changeSection("overview")}>
-                  {t("settings.title")}
-                </Button>
+                {user?.is_superuser && reviewExpiredButton}
               </>
-            ) : settingsTrash ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => router.push("/settings?section=trash")}
-              >
-                {t("Open Trash")}
-              </Button>
             ) : activeSection === "spoolman" ? (
               <div ref={setSpoolmanActionHost} className="flex flex-wrap items-center gap-2" />
             ) : undefined
@@ -2679,13 +2906,7 @@ export function SettingsPanel() {
         />
 
         {!trashPage && (
-          <div
-            ref={mobileTabsRef}
-            className={cn(
-              "border-b border-border pb-3",
-              sidebar ? sidebar.open && sidebar.mode === "settings" && "md:hidden" : "lg:hidden",
-            )}
-          >
+          <div ref={settingsTabsRef} className="border-b border-border pb-3 lg:hidden">
             <TabBar
               tabs={visibleSettingsSections.map((section) => {
                 const Icon = section.icon;
@@ -2711,74 +2932,26 @@ export function SettingsPanel() {
 
         <div
           className={
-            trashPage || sidebar
-              ? ""
-              : "lg:grid lg:grid-cols-[14.375rem_minmax(0,1fr)] lg:items-start lg:gap-5"
+            trashPage
+              ? "settings-layout settings-layout-single flex flex-col"
+              : "settings-layout flex flex-col lg:grid lg:grid-cols-[14.5rem_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-8 xl:grid-cols-[14.5rem_minmax(0,1fr)_10.5rem]"
           }
         >
           {!trashPage && (
-            <WorkbenchSidebarContent>
-              <nav
-                aria-label={uiText("Settings sections")}
-                hidden={sidebar !== null && sidebar.mode !== "settings"}
-                className={cn(
-                  "settings-nav",
-                  sidebar
-                    ? "h-full w-full overflow-y-auto px-3 pb-4"
-                    : "sticky top-0 hidden border border-border bg-card p-3.5 lg:block",
-                )}
-              >
-                {sidebar && (
-                  <h2 className="flex h-12 items-center px-1 font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
-                    {t("settings.title")}
-                  </h2>
-                )}
-                {SETTINGS_GROUPS.map((group) => {
-                  const sections = group.ids.flatMap((id) => {
-                    const section = visibleSettingsSections.find((item) => item.id === id);
-                    return section ? [section] : [];
-                  });
-                  if (!sections.length) return null;
-                  return (
-                    <div
-                      key={group.labelKey}
-                      className="border-b border-border px-1 py-2 last:border-b-0"
-                    >
-                      <p
-                        className={cn(
-                          "px-2 pb-1 font-mono text-2xs font-medium uppercase tracking-wider text-muted-foreground",
-                          group.labelKey === "Global settings" &&
-                            "pb-3 font-sans text-[13px] font-semibold normal-case tracking-normal text-foreground",
-                        )}
-                      >
-                        {uiText(group.labelKey)}
-                      </p>
-                      {sections.map((section) => {
-                        const Icon = section.icon;
-                        const isActive = section.id === activeSection;
-                        return (
-                          <button
-                            key={section.id}
-                            type="button"
-                            aria-current={isActive ? "page" : undefined}
-                            onClick={() => changeSection(section.id)}
-                            className={cn(
-                              "flex h-8 w-full items-center gap-2.5 px-2.5 text-left text-[13px] font-normal transition-[color,background-color,transform] duration-press active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                              isActive
-                                ? "bg-accent text-accent-foreground"
-                                : "text-muted-foreground hover:bg-popover-hover hover:text-foreground",
-                            )}
-                          >
-                            <Icon className="h-4 w-4 shrink-0" />
-                            <span>{t(section.labelKey)}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
-              </nav>
-            </WorkbenchSidebarContent>
+            <SettingsNav
+              groups={settingsNavGroups}
+              active={activeSection}
+              onChange={(id) => changeSection(settingsSection(id))}
+              account={
+                user
+                  ? {
+                      name: user.username,
+                      role: user.is_superuser ? uiText("Administrator") : uiText("Member"),
+                    }
+                  : undefined
+              }
+              onBack={() => router.push("/")}
+            />
           )}
 
           <main ref={sectionMotion} className="settings-main min-w-0">
@@ -2845,20 +3018,18 @@ export function SettingsPanel() {
               )}
 
             {activeSection !== "trash" && user?.is_superuser && healthRead.isError && (
-              <div role="alert" className="flex items-center gap-2 text-sm">
-                <p>{uiText("settings.healthLoadFailed")}</p>
-                <Button size="sm" variant="outline" onClick={() => void healthRead.refetch()}>
-                  {uiText("Retry health check")}
-                </Button>
-              </div>
+              <ErrorState
+                message={uiText("settings.healthLoadFailed")}
+                retryLabel={uiText("Retry health check")}
+                onRetry={() => void healthRead.refetch()}
+              />
             )}
             {activeSection !== "trash" && user?.is_superuser && releaseRead.isError && (
-              <div role="alert" className="flex items-center gap-2 text-sm">
-                <p>{uiText("settings.releaseLoadFailed")}</p>
-                <Button size="sm" variant="outline" onClick={() => void checkForUpdates(true)}>
-                  {uiText("Retry update check")}
-                </Button>
-              </div>
+              <ErrorState
+                message={uiText("settings.releaseLoadFailed")}
+                retryLabel={uiText("Retry update check")}
+                onRetry={() => void checkForUpdates(true)}
+              />
             )}
             {activeSection === "overview" &&
               releaseStatus?.update_available &&
@@ -2866,7 +3037,7 @@ export function SettingsPanel() {
                 <div
                   role="status"
                   aria-live="polite"
-                  className="mb-6 flex flex-col gap-4 border border-border bg-card p-4 sm:flex-row sm:items-center"
+                  className="mb-6 flex flex-col gap-4 rounded-lg border border-border bg-card p-4 sm:flex-row sm:items-center"
                 >
                   <div className="flex min-w-0 flex-1 items-start gap-3">
                     <CircleArrowUp className="mt-0.5 h-4 w-4 shrink-0 text-foreground" />
@@ -2910,12 +3081,32 @@ export function SettingsPanel() {
                   </SettingsNotice>
                 )}
                 <ImportCopyWarning storageHealth={storageHealth} />
-                <div className="overflow-hidden border border-border bg-card">
-                  <div className="grid grid-cols-2 gap-y-4 border-b border-border p-4 sm:p-5 lg:grid-cols-4">
+                {user?.is_superuser &&
+                  !ownedBackupRead.isPending &&
+                  !ownedBackupRead.isError &&
+                  !latestBackup && (
+                    <SettingsNotice
+                      tone="warning"
+                      title={uiText("This Vault has never been backed up")}
+                      action={
+                        <Button size="sm" onClick={() => changeSection("backup")}>
+                          {uiText("Open Backups")}
+                        </Button>
+                      }
+                    >
+                      <p>
+                        {uiText(
+                          "Create a backup before upgrading or moving storage. Automatic backups are off.",
+                        )}
+                      </p>
+                    </SettingsNotice>
+                  )}
+                <div className="space-y-6">
+                  <div className="grid grid-cols-2 gap-y-4 rounded-lg border border-border bg-card p-4 sm:p-5 lg:grid-cols-4">
                     {kpiItems.map((item) => (
                       <div
                         key={item.label}
-                        className="min-w-0 border-l border-border px-4 first:border-l-0 first:pl-0"
+                        className="min-w-0 border-l border-border px-4 first:border-l-0 first:pl-0 max-lg:odd:border-l-0 max-lg:odd:pl-0"
                       >
                         <p className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
                           {item.label}
@@ -2929,14 +3120,13 @@ export function SettingsPanel() {
                     ))}
                   </div>
 
-                  <div className="settings-inline-groups divide-y divide-border">
+                  <div className="settings-overview-pair settings-overview-summary">
                     {user?.is_superuser && (
                       <SettingsCard
-                        icon={ShieldCheck}
                         title={t("Data safety")}
                         description={t("Review backups and file checks for this Vault.")}
-                        action={
-                          <div className="flex flex-wrap gap-2">
+                        footer={
+                          <>
                             <Button
                               variant="outline"
                               size="sm"
@@ -2951,7 +3141,7 @@ export function SettingsPanel() {
                             >
                               {t("settings.maintenance")}
                             </Button>
-                          </div>
+                          </>
                         }
                       >
                         <dl className="settings-safety-rows">
@@ -2963,13 +3153,15 @@ export function SettingsPanel() {
                               </span>
                             </dt>
                             <dd>
-                              {ownedBackupRead.isPending
-                                ? t("Loading…")
-                                : ownedBackupRead.isError
-                                  ? t("Unavailable")
-                                  : latestBackup
-                                    ? formatDateTime(latestBackup.created_at)
-                                    : t("Never")}
+                              {ownedBackupRead.isPending ? (
+                                t("Loading…")
+                              ) : ownedBackupRead.isError ? (
+                                t("Unavailable")
+                              ) : latestBackup ? (
+                                formatDateTime(latestBackup.created_at)
+                              ) : (
+                                <SettingsStatus tone="warning">{t("Never")}</SettingsStatus>
+                              )}
                             </dd>
                           </div>
                           <div>
@@ -3016,44 +3208,11 @@ export function SettingsPanel() {
                         </dl>
                       </SettingsCard>
                     )}
-                    {user?.is_superuser && (
-                      <SettingsCard
-                        icon={Boxes}
-                        title={uiText("Sample collection")}
-                        action={
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            loading={addingSamples}
-                            onClick={async () => {
-                              setAddingSamples(true);
-                              try {
-                                const { job_id } = await addSampleCollection();
-                                toast.success(
-                                  uiText(
-                                    job_id
-                                      ? "Sample collection queued"
-                                      : "Sample collection already exists",
-                                  ),
-                                );
-                              } catch (error) {
-                                toast.error(userMessage(error));
-                              } finally {
-                                setAddingSamples(false);
-                              }
-                            }}
-                          >
-                            {uiText("Add sample collection")}
-                          </Button>
-                        }
-                      />
-                    )}
                     {/* System information */}
                     <SettingsCard
-                      icon={Server}
                       title={uiText("System")}
                       description={uiText("Server status and vault configuration")}
-                      action={
+                      footer={
                         user?.is_superuser && health?.capabilities?.restart ? (
                           <Button
                             type="button"
@@ -3061,48 +3220,41 @@ export function SettingsPanel() {
                             size="sm"
                             onClick={() => setRestartConfirmOpen(true)}
                           >
-                            <RotateCcw className="h-3.5 w-3.5" aria-hidden />
                             {t("settings.restartAction")}
                           </Button>
                         ) : undefined
                       }
                     >
-                      <div className="pb-1 pr-5">
+                      <dl className="settings-overview-facts">
                         {systemItems.map((item) => (
-                          <div key={item.label} className="settings-readonly-row">
-                            <div className="min-w-0">
-                              <p className="text-[13px] font-medium text-foreground">
-                                {item.label}
-                              </p>
-                              <p className="settings-row-hint">{item.desc}</p>
-                            </div>
-                            <span
-                              className={cn(
-                                "text-[13px] text-foreground",
-                                !("text" in item && item.text) && "font-mono",
+                          <div key={item.label}>
+                            <dt className="text-sm font-medium text-foreground">{item.label}</dt>
+                            <dd>
+                              <span
+                                className={cn(
+                                  "text-sm text-foreground",
+                                  !("text" in item && item.text) && "font-mono",
+                                )}
+                              >
+                                {item.value}
+                              </span>
+                              {"detail" in item && item.detail && (
+                                <span className="settings-row-hint mt-1 block">{item.detail}</span>
                               )}
-                            >
-                              {item.value}
-                            </span>
+                            </dd>
                           </div>
                         ))}
-                      </div>
+                      </dl>
                     </SettingsCard>
-
+                  </div>
+                  <div className="settings-overview-pair">
                     <SettingsCard
-                      icon={Download}
                       title={uiText("Library migration")}
                       description={uiText(
                         "Portable archive with models, metadata, print history, and original artifacts",
                       )}
-                    >
-                      <div className="p-4 sm:p-5 space-y-4">
-                        <p className="text-sm text-muted-foreground leading-relaxed">
-                          {uiText(
-                            "Export a versioned archive for migration to another PrintStash installation. Accounts, credentials, settings, and trash are excluded.",
-                          )}
-                        </p>
-                        <div className="flex flex-wrap items-end gap-2">
+                      footer={
+                        <>
                           <button
                             type="button"
                             onClick={() => void exportArchive()}
@@ -3135,23 +3287,22 @@ export function SettingsPanel() {
                               />
                             </label>
                           )}
-                        </div>
-                      </div>
+                        </>
+                      }
+                    >
+                      <p className="py-4 text-sm leading-relaxed text-muted-foreground">
+                        {uiText(
+                          "Export a versioned archive for migration to another PrintStash installation. Accounts, credentials, settings, and trash are excluded.",
+                        )}
+                      </p>
                     </SettingsCard>
 
                     {/* Data export */}
                     <SettingsCard
-                      icon={Download}
                       title={uiText("Data export")}
                       description={uiText("Metadata only — no raw STL/3MF/G-code files")}
-                    >
-                      <div className="p-4 sm:p-5 space-y-4">
-                        <p className="text-sm text-muted-foreground leading-relaxed">
-                          {uiText(
-                            "Download your searchable library context for spreadsheets, audits, migrations, or local AI prompts.",
-                          )}
-                        </p>
-                        <div className="flex flex-wrap gap-2">
+                      footer={
+                        <>
                           <button
                             type="button"
                             onClick={() => exportData("json")}
@@ -3170,10 +3321,48 @@ export function SettingsPanel() {
                             <Download className="h-3.5 w-3.5" />
                             {exporting === "csv" ? uiText("Exporting") : uiText("CSV")}
                           </button>
-                        </div>
-                      </div>
+                        </>
+                      }
+                    >
+                      <p className="py-4 text-sm leading-relaxed text-muted-foreground">
+                        {uiText(
+                          "Download your searchable library context for spreadsheets, audits, migrations, or local AI prompts.",
+                        )}
+                      </p>
                     </SettingsCard>
                   </div>
+                  {user?.is_superuser && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-border px-4 py-3">
+                      <p className="text-sm font-medium text-foreground">
+                        {uiText("Sample collection")}
+                      </p>
+
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        loading={addingSamples}
+                        onClick={async () => {
+                          setAddingSamples(true);
+                          try {
+                            const { job_id } = await addSampleCollection();
+                            toast.success(
+                              uiText(
+                                job_id
+                                  ? "Sample collection queued"
+                                  : "Sample collection already exists",
+                              ),
+                            );
+                          } catch (error) {
+                            toast.error(userMessage(error));
+                          } finally {
+                            setAddingSamples(false);
+                          }
+                        }}
+                      >
+                        {uiText("Add sample collection")}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -3182,11 +3371,8 @@ export function SettingsPanel() {
               <div className="settings-grouped">
                 {user?.is_superuser && (
                   <SettingsCard
-                    icon={Users}
                     title={uiText("Users")}
-                    description={uiText(
-                      "Create users, assign vault admins, disable accounts, and reset passwords.",
-                    )}
+                    description={uiText("Manage accounts, administrator access, and passwords.")}
                     action={
                       <Button
                         size="sm"
@@ -3197,102 +3383,145 @@ export function SettingsPanel() {
                       </Button>
                     }
                   >
-                    <div className="p-4 sm:p-5 space-y-4">
+                    <div className="space-y-4 py-4">
                       <Modal
                         open={createUserOpen}
-                        onClose={() => {
-                          if (usersBusy !== "create") setCreateUserOpen(false);
-                        }}
+                        onClose={closeCreateUser}
                         title={t("Create user")}
+                        description={uiText(
+                          "Choose the credentials this person will use to sign in.",
+                        )}
+                        className="settings-dialog sm:max-w-md"
+                        footer={
+                          <>
+                            <Button
+                              variant="outline"
+                              onClick={closeCreateUser}
+                              disabled={usersBusy === "create"}
+                            >
+                              {t("Cancel")}
+                            </Button>
+                            <Button
+                              type="submit"
+                              form="create-user-form"
+                              loading={usersBusy === "create"}
+                              disabled={usersBusy !== null || !usersQuery.isSuccess}
+                            >
+                              {uiText("Create")}
+                            </Button>
+                          </>
+                        }
                       >
-                        <div className="grid gap-4">
-                          <label className="block space-y-1">
-                            <span className="block text-[13px] font-medium text-foreground">
-                              {uiText("Username")}
-                            </span>
-                            <input
-                              id="new-user-username"
-                              value={newUsername}
-                              onChange={(event) =>
-                                setCreateUserDraft((current) => ({
-                                  ...current,
-                                  username: event.target.value,
-                                }))
+                        <form
+                          id="create-user-form"
+                          className="grid gap-4"
+                          {...createUserValidation.formProps}
+                          onSubmit={(event) =>
+                            createUserValidation.handle(event, () => {
+                              event.preventDefault();
+                              void createUser();
+                            })
+                          }
+                        >
+                          <FieldErrors errors={createUserValidation.errors}>
+                            <FormField htmlFor="new-user-username" label={uiText("Username")}>
+                              <Input
+                                id="new-user-username"
+                                value={newUsername}
+                                onChange={(event) =>
+                                  setCreateUserDraft((current) => ({
+                                    ...current,
+                                    username: event.target.value,
+                                  }))
+                                }
+                                minLength={3}
+                                maxLength={128}
+                                autoComplete="off"
+                                required
+                              />
+                            </FormField>
+                            <FormField htmlFor="new-user-email" label={uiText("Email")} optional>
+                              <Input
+                                id="new-user-email"
+                                value={newUserEmail}
+                                onChange={(event) =>
+                                  setCreateUserDraft((current) => ({
+                                    ...current,
+                                    email: event.target.value,
+                                  }))
+                                }
+                                type="email"
+                                maxLength={255}
+                                autoComplete="off"
+                              />
+                            </FormField>
+                            <FormField
+                              htmlFor="new-user-password"
+                              label={uiText("Initial password")}
+                              hint={uiText("Initial password: at least 8 characters.")}
+                              hintId="new-user-password-help"
+                            >
+                              <div className="relative">
+                                <Input
+                                  id="new-user-password"
+                                  value={newUserPassword}
+                                  onChange={(event) =>
+                                    setCreateUserDraft((current) => ({
+                                      ...current,
+                                      password: event.target.value,
+                                    }))
+                                  }
+                                  className="pe-10"
+                                  type={showNewUserPasswords ? "text" : "password"}
+                                  minLength={8}
+                                  maxLength={256}
+                                  autoComplete="new-password"
+                                  aria-describedby="new-user-password-help"
+                                  required
+                                />
+                                <PasswordToggle
+                                  visible={showNewUserPasswords}
+                                  onToggle={() => setShowNewUserPasswords((visible) => !visible)}
+                                  controls="new-user-password new-user-confirmation"
+                                  label={uiText(
+                                    showNewUserPasswords ? "Hide passwords" : "Show passwords",
+                                  )}
+                                />
+                              </div>
+                            </FormField>
+                            <FormField
+                              htmlFor="new-user-confirmation"
+                              label={uiText("Confirm password")}
+                              errorId="new-user-password-mismatch"
+                              error={
+                                confirmation !== "" && !passwordsMatch
+                                  ? uiText("Passwords do not match.")
+                                  : undefined
                               }
-                              className={INPUT}
-                              maxLength={128}
-                              autoComplete="username"
-                            />
-                          </label>
-                          <label className="block space-y-1">
-                            <span className="block text-[13px] font-medium text-foreground">
-                              {uiText("Email")}
-                            </span>
-                            <input
-                              id="new-user-email"
-                              value={newUserEmail}
-                              onChange={(event) =>
-                                setCreateUserDraft((current) => ({
-                                  ...current,
-                                  email: event.target.value,
-                                }))
-                              }
-                              className={INPUT}
-                              type="email"
-                              maxLength={255}
-                              autoComplete="email"
-                            />
-                          </label>
-                          <label className="block space-y-1">
-                            <span className="block text-[13px] font-medium text-foreground">
-                              {uiText("Initial password")}
-                            </span>
-                            <input
-                              id="new-user-password"
-                              value={newUserPassword}
-                              onChange={(event) =>
-                                setCreateUserDraft((current) => ({
-                                  ...current,
-                                  password: event.target.value,
-                                }))
-                              }
-                              className={INPUT}
-                              type="password"
-                              minLength={8}
-                              maxLength={256}
-                              autoComplete="new-password"
-                              aria-describedby="new-user-password-help"
-                            />
-                          </label>
-                        </div>
-                        <p id="new-user-password-help" className="text-xs text-muted-foreground">
-                          {uiText("Initial password: at least 8 characters.")}
-                        </p>
-                        <div className="mt-5 flex justify-end gap-2">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setCreateUserOpen(false)}
-                            disabled={usersBusy === "create"}
-                          >
-                            {t("Cancel")}
-                          </Button>
-                          <button
-                            type="button"
-                            onClick={createUser}
-                            disabled={
-                              usersBusy !== null ||
-                              usersQuery.isError ||
-                              usersQuery.isPending ||
-                              !newUsername.trim() ||
-                              newUserPassword.trim().length < 8
-                            }
-                            className={BTN_PRIMARY}
-                          >
-                            <UserPlus className="h-3.5 w-3.5" />
-                            {uiText("Create")}
-                          </button>
-                        </div>
+                            >
+                              <Input
+                                id="new-user-confirmation"
+                                value={confirmation}
+                                onChange={(event) =>
+                                  setCreateUserDraft((current) => ({
+                                    ...current,
+                                    confirmation: event.target.value,
+                                  }))
+                                }
+                                type={showNewUserPasswords ? "text" : "password"}
+                                maxLength={256}
+                                autoComplete="new-password"
+                                aria-invalid={confirmation !== "" && !passwordsMatch}
+                                aria-describedby={
+                                  confirmation !== "" && !passwordsMatch
+                                    ? "new-user-password-mismatch"
+                                    : undefined
+                                }
+                                required
+                              />
+                            </FormField>
+                          </FieldErrors>
+                        </form>
                       </Modal>
 
                       <div className="space-y-2">
@@ -3313,117 +3542,181 @@ export function SettingsPanel() {
                         ) : usersQuery.isError && users.length === 0 ? null : users.length === 0 ? (
                           <p className="text-sm text-muted-foreground">{uiText("No users.")}</p>
                         ) : (
-                          users.map((row) => (
+                          <div className="settings-users-table">
                             <div
-                              key={row.id}
-                              role="group"
-                              aria-label={`${uiText("User")}: ${row.username}`}
-                              className="border-b border-border py-3 last:border-b-0"
+                              aria-hidden
+                              data-user-columns
+                              className="items-center pb-3 text-sm text-muted-foreground"
                             >
-                              <div className="flex flex-col gap-3 md:flex-row md:items-center">
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-2">
-                                    <p className="settings-list-title truncate">{row.username}</p>
-                                    {row.is_superuser && (
-                                      <span className="settings-status">{uiText("Admin")}</span>
-                                    )}
-                                    {!row.is_active && (
-                                      <span className="settings-status" data-tone="danger">
-                                        {uiText("Disabled")}
-                                      </span>
-                                    )}
+                              <span>{uiText("User")}</span>
+                              <span>{uiText("Role")}</span>
+                              <span>{uiText("Created")}</span>
+                              <span />
+                            </div>
+                            {users.map((row) => (
+                              <div
+                                key={row.id}
+                                role="group"
+                                aria-label={`${uiText("User")}: ${row.username}`}
+                                data-user-columns
+                                className="border-t border-border py-3"
+                              >
+                                <div data-user-columns className="items-center">
+                                  <div className="flex min-w-0 items-center gap-3">
+                                    <span
+                                      aria-hidden
+                                      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground/10 text-sm font-semibold uppercase"
+                                    >
+                                      {row.username.slice(0, 1)}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <p className="settings-list-title wrap-anywhere">
+                                          {row.username}
+                                        </p>
+                                        {row.id === user?.id && (
+                                          <Badge variant="secondary">{uiText("You")}</Badge>
+                                        )}
+                                      </div>
+                                      <p className="settings-list-meta wrap-anywhere">
+                                        {row.email || uiText("No email")}
+                                      </p>
+                                    </div>
                                   </div>
-                                  <p className="text-xs text-muted-foreground">
-                                    {row.email || uiText("No email")}
-                                    {uiText(" · Created ")}
+                                  <div className="flex items-center gap-2 text-sm">
+                                    <span
+                                      aria-hidden
+                                      className={cn(
+                                        "size-1.5 shrink-0 rounded-full",
+                                        !row.is_active
+                                          ? "bg-destructive"
+                                          : row.is_superuser
+                                            ? "bg-primary"
+                                            : "bg-muted-foreground/50",
+                                      )}
+                                    />
+                                    {!row.is_active
+                                      ? uiText("Disabled")
+                                      : row.is_superuser
+                                        ? uiText("Admin")
+                                        : uiText("Member")}
+                                  </div>
+                                  <p className="text-sm text-muted-foreground">
                                     {formatDate(row.created_at)}
                                   </p>
+                                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        usersBusy !== null ||
+                                        usersQuery.isError ||
+                                        usersQuery.isPending
+                                      }
+                                      onClick={() => setPasswordTarget(row.id)}
+                                      className={BTN_SECONDARY}
+                                    >
+                                      {uiText("Reset password")}
+                                    </button>
+                                    <SettingsRowMenu
+                                      label={uiText("More actions for {value1}", {
+                                        value1: row.username,
+                                      })}
+                                      disabled={
+                                        usersBusy !== null ||
+                                        usersQuery.isError ||
+                                        usersQuery.isPending
+                                      }
+                                      items={[
+                                        {
+                                          label: row.is_superuser
+                                            ? uiText("Remove admin")
+                                            : uiText("Make admin"),
+                                          onSelect: () =>
+                                            patchUser(row.id, { is_superuser: !row.is_superuser }),
+                                        },
+                                        {
+                                          label: row.is_active
+                                            ? uiText("Disable")
+                                            : uiText("Enable"),
+                                          danger: row.is_active,
+                                          onSelect: () =>
+                                            row.is_active
+                                              ? deactivateUser(row.id)
+                                              : patchUser(row.id, { is_active: true }),
+                                        },
+                                        ...(row.id === user.id
+                                          ? []
+                                          : [
+                                              {
+                                                label: uiText("Delete user…"),
+                                                danger: true,
+                                                onSelect: () => {
+                                                  setDeleteUserError(null);
+                                                  setDeleteUserTarget(row.id);
+                                                },
+                                              },
+                                            ]),
+                                      ]}
+                                    />
+                                  </div>
                                 </div>
-                                <div className="flex flex-wrap gap-2">
-                                  <button
-                                    type="button"
-                                    disabled={
-                                      usersBusy !== null ||
-                                      usersQuery.isError ||
-                                      usersQuery.isPending
-                                    }
-                                    onClick={() =>
-                                      patchUser(row.id, { is_superuser: !row.is_superuser })
-                                    }
-                                    className={BTN_SECONDARY}
-                                  >
-                                    {row.is_superuser
-                                      ? uiText("Remove admin")
-                                      : uiText("Make admin")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={
-                                      usersBusy !== null ||
-                                      usersQuery.isError ||
-                                      usersQuery.isPending
-                                    }
-                                    onClick={() => setPasswordTarget(row.id)}
-                                    className={BTN_SECONDARY}
-                                  >
-                                    {uiText("Reset password")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={
-                                      usersBusy !== null ||
-                                      usersQuery.isError ||
-                                      usersQuery.isPending
-                                    }
-                                    onClick={() =>
-                                      row.is_active
-                                        ? deactivateUser(row.id)
-                                        : patchUser(row.id, { is_active: true })
-                                    }
-                                    className={BTN_SECONDARY}
-                                  >
-                                    {row.is_active ? uiText("Disable") : uiText("Enable")}
-                                  </button>
-                                </div>
+                                <ConfirmModal
+                                  open={deleteUserTarget === row.id}
+                                  onClose={() => {
+                                    if (usersBusy !== row.id) setDeleteUserTarget(null);
+                                  }}
+                                  onConfirm={() => void deleteUser(row.id)}
+                                  busy={usersBusy === row.id}
+                                  confirmDisabled={!usersQuery.isSuccess || usersBusy !== null}
+                                  title={uiText("Delete user")}
+                                  description={uiText(
+                                    "{value1} will lose access and disappear from the user list. Their activity history will be kept.",
+                                    { value1: row.username },
+                                  )}
+                                  confirmLabel={uiText("Delete user")}
+                                >
+                                  {deleteUserTarget === row.id && deleteUserError && (
+                                    <p role="alert" className="text-sm text-destructive">
+                                      {deleteUserError}
+                                    </p>
+                                  )}
+                                </ConfirmModal>
+                                <ConfirmModal
+                                  open={passwordTarget === row.id}
+                                  onClose={() => setPasswordTarget(null)}
+                                  onConfirm={() => void resetUserPassword(row.id)}
+                                  variant="default"
+                                  busy={usersBusy === row.id}
+                                  title={uiText("Reset password")}
+                                  description={uiText("Set a new password for {value1}.", {
+                                    value1: row.username,
+                                  })}
+                                  confirmLabel={uiText("Reset password")}
+                                  confirmDisabled={
+                                    usersBusy !== null ||
+                                    usersQuery.isError ||
+                                    usersQuery.isPending ||
+                                    (passwordDrafts[row.id]?.trim().length ?? 0) < 8
+                                  }
+                                >
+                                  <label className="grid gap-2 text-sm font-medium">
+                                    {uiText("New password")}
+                                    <Input
+                                      value={passwordDrafts[row.id] ?? ""}
+                                      onChange={(event) =>
+                                        setPasswordDrafts((current) => ({
+                                          ...current,
+                                          [row.id]: event.target.value,
+                                        }))
+                                      }
+                                      type="password"
+                                      autoComplete="new-password"
+                                    />
+                                  </label>
+                                </ConfirmModal>
                               </div>
-                              <Modal
-                                open={passwordTarget === row.id}
-                                onClose={() => {
-                                  if (usersBusy !== row.id) setPasswordTarget(null);
-                                }}
-                                title={uiText("Reset password")}
-                              >
-                                <div className="grid gap-3">
-                                  <input
-                                    value={passwordDrafts[row.id] ?? ""}
-                                    onChange={(event) =>
-                                      setPasswordDrafts((current) => ({
-                                        ...current,
-                                        [row.id]: event.target.value,
-                                      }))
-                                    }
-                                    className={INPUT}
-                                    type="password"
-                                    placeholder={uiText("New password")}
-                                    aria-label={uiText("New password")}
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => resetUserPassword(row.id)}
-                                    disabled={
-                                      usersBusy !== null ||
-                                      usersQuery.isError ||
-                                      usersQuery.isPending ||
-                                      (passwordDrafts[row.id]?.trim().length ?? 0) < 8
-                                    }
-                                    className={BTN_SECONDARY}
-                                  >
-                                    {uiText("Reset password")}
-                                  </button>
-                                </div>
-                              </Modal>
-                            </div>
-                          ))
+                            ))}
+                          </div>
                         )}
                       </div>
                     </div>
@@ -3432,16 +3725,15 @@ export function SettingsPanel() {
 
                 {user?.is_superuser && (
                   <SettingsCard
-                    icon={FolderTree}
                     title={uiText("Collection access")}
                     description={uiText(
-                      "Assign view, edit, or admin access per user. Child collections inherit parent grants.",
+                      "Assign view, edit, or admin access to collections for a user.",
                     )}
                   >
-                    <div className="p-4 sm:p-5 space-y-4">
+                    <div className="space-y-4 py-4">
                       <div className="settings-access-fields">
                         <label className="settings-preference-row">
-                          <span className="text-[13px] font-medium text-foreground">
+                          <span className="text-field font-medium text-foreground">
                             {uiText("User")}
                           </span>
                           <select
@@ -3449,6 +3741,7 @@ export function SettingsPanel() {
                             disabled={usersQuery.isError || usersQuery.isPending}
                             onChange={(event) => {
                               setAccessUserId(event.target.value ? Number(event.target.value) : "");
+                              setIncludeDescendantsDraft(null);
                             }}
                             className={INPUT}
                           >
@@ -3461,7 +3754,7 @@ export function SettingsPanel() {
                           </select>
                         </label>
                         <div className="settings-preference-row">
-                          <span className="text-[13px] font-medium text-foreground">
+                          <span className="text-field font-medium text-foreground">
                             {uiText("Collection")}
                           </span>
                           <DropdownMenu
@@ -3471,17 +3764,20 @@ export function SettingsPanel() {
                             aria-label={uiText("Collection access")}
                             align="start"
                             portal
-                            contentClassName="w-80 max-w-[90vw] rounded-md border border-border bg-popover p-2 text-popover-foreground shadow-lg"
+                            contentClassName="w-80 max-w-[90vw] border border-border bg-popover p-2 text-popover-foreground shadow-lg"
                             trigger={
                               <button
                                 type="button"
                                 data-menu-trigger
+                                disabled={grantAllCollections}
                                 onClick={() => setAccessPickerOpen((open) => !open)}
                                 aria-haspopup="dialog"
                                 aria-expanded={accessPickerOpen}
-                                className={`${INPUT} w-full text-left`}
+                                className={cn(INPUT, "dropdown-field w-full truncate text-left")}
                               >
-                                {accessCollection?.display_path ?? uiText("Select collection")}
+                                {grantAllCollections
+                                  ? uiText("All collections")
+                                  : (accessCollection?.display_path ?? uiText("Select collection"))}
                               </button>
                             }
                           >
@@ -3491,13 +3787,14 @@ export function SettingsPanel() {
                               emptyLabel={uiText("No collections found.")}
                               onSelect={(collection) => {
                                 setAccessCollection(collection);
+                                setIncludeDescendantsDraft(null);
                                 setAccessPickerOpen(false);
                               }}
                             />
                           </DropdownMenu>
                         </div>
                         <label className="settings-preference-row">
-                          <span className="text-[13px] font-medium text-foreground">
+                          <span className="text-field font-medium text-foreground">
                             {uiText("Role")}
                           </span>
                           <select
@@ -3510,7 +3807,7 @@ export function SettingsPanel() {
                               usersQuery.isError ||
                               usersQuery.isPending ||
                               !accessUserId ||
-                              !accessCollection
+                              (!grantAllCollections && !accessCollection)
                             }
                           >
                             <option value="view">{uiText("View")}</option>
@@ -3520,16 +3817,12 @@ export function SettingsPanel() {
                         </label>
                         <button
                           type="button"
-                          onClick={saveCollectionAccess}
-                          disabled={
-                            usersQuery.isError ||
-                            usersQuery.isPending ||
-                            !accessUserId ||
-                            !accessCollection ||
-                            accessBusy !== null ||
-                            collectionPermissionsQuery.isPending ||
-                            collectionPermissionsQuery.isError
+                          onClick={() =>
+                            grantAllCollections
+                              ? setAllCollectionsConfirmOpen(true)
+                              : void saveCollectionAccess()
                           }
+                          disabled={!canGrantCollectionAccess}
                           className={`${BTN_PRIMARY} settings-access-submit`}
                         >
                           {accessBusy === "save" ? (
@@ -3540,13 +3833,64 @@ export function SettingsPanel() {
                           {uiText("Grant")}
                         </button>
                       </div>
+                      <div className="flex flex-wrap gap-x-6 gap-y-3">
+                        <label className="flex items-center gap-2 text-sm">
+                          <Checkbox
+                            ariaLabel={uiText("Select all collections")}
+                            checked={grantAllCollections}
+                            onChange={setGrantAllCollections}
+                            disabled={accessBusy !== null}
+                          />
+                          {uiText("Select all collections")}
+                        </label>
+                        {!grantAllCollections && (
+                          <label className="flex items-center gap-2 text-sm">
+                            <Checkbox
+                              ariaLabel={uiText("Include sub-collections")}
+                              checked={includeDescendants}
+                              onChange={setIncludeDescendantsDraft}
+                              disabled={
+                                accessBusy !== null ||
+                                !accessCollection ||
+                                collectionPermissionsQuery.isPending ||
+                                collectionPermissionsQuery.isError
+                              }
+                            />
+                            {uiText("Include sub-collections")}
+                          </label>
+                        )}
+                      </div>
+                      <ConfirmModal
+                        open={allCollectionsConfirmOpen}
+                        onClose={() => setAllCollectionsConfirmOpen(false)}
+                        onConfirm={() => void saveCollectionAccess()}
+                        title={uiText("Grant access to all collections?")}
+                        description={uiText(
+                          "This applies the selected role to every current top-level collection and its sub-collections. Existing grants on those top-level collections will be updated.",
+                        )}
+                        variant="default"
+                        confirmLabel={uiText("Grant access")}
+                        confirmDisabled={!canGrantCollectionAccess}
+                        busy={accessBusy === "save"}
+                      />
+                      {(!accessUserId || (!grantAllCollections && !accessCollection)) && (
+                        <p className="settings-row-hint">
+                          {uiText("Choose a user and a collection to grant access.")}
+                        </p>
+                      )}
 
                       <div
                         role="list"
                         aria-label={uiText("Collection access")}
                         className="border-t border-border"
                       >
-                        {!accessCollection ? (
+                        {grantAllCollections ? (
+                          <p className="py-4 text-sm text-muted-foreground">
+                            {uiText(
+                              "All collections includes sub-collections. Select an individual collection to review its grants.",
+                            )}
+                          </p>
+                        ) : !accessCollection ? (
                           <p className="py-4 text-sm text-muted-foreground">
                             {uiText("Select a collection to review grants.")}
                           </p>
@@ -3558,6 +3902,7 @@ export function SettingsPanel() {
                               variant="outline"
                               onClick={() => void collectionPermissionsQuery.refetch()}
                             >
+                              <RefreshCw className="h-4 w-4" aria-hidden />
                               {uiText("Retry")}
                             </Button>
                           </div>
@@ -3593,6 +3938,10 @@ export function SettingsPanel() {
                                   <p className="settings-list-meta">
                                     {accessCollection?.model_count ?? 0}
                                     {uiText(" models")}
+                                    {" · "}
+                                    {row.include_descendants
+                                      ? uiText("Includes sub-collections")
+                                      : uiText("This collection only")}
                                   </p>
                                 </div>
                                 <div>
@@ -3629,16 +3978,15 @@ export function SettingsPanel() {
 
                 {user?.is_superuser && (
                   <SettingsCard
-                    icon={Printer}
                     title={uiText("Printer access")}
                     description={uiText(
                       "Grant access per printer. Roles build from view to print, machine control, and administration.",
                     )}
                   >
-                    <div className="space-y-4 p-4 sm:p-5">
+                    <div className="space-y-4 py-4">
                       <div className="settings-access-fields">
                         <label className="settings-preference-row">
-                          <span className="text-[13px] font-medium text-foreground">
+                          <span className="text-field font-medium text-foreground">
                             {uiText("User")}
                           </span>
                           <select
@@ -3661,7 +4009,7 @@ export function SettingsPanel() {
                           </select>
                         </label>
                         <label className="settings-preference-row">
-                          <span className="text-[13px] font-medium text-foreground">
+                          <span className="text-field font-medium text-foreground">
                             {uiText("Printer")}
                           </span>
                           <select
@@ -3698,7 +4046,10 @@ export function SettingsPanel() {
                         <div className="settings-preference-row">
                           <span>
                             <label htmlFor="printer-access-role">{uiText("Role")}</label>
-                            <span id="printer-access-role-hint" className="settings-row-hint">
+                            <span
+                              id="printer-access-role-hint"
+                              className="settings-row-hint sr-only"
+                            >
                               {uiText(
                                 "View: status and history · Print: send and start jobs · Control: pause, cancel, temperatures, homing, emergency stop · Admin: settings, files, routing, and maintenance",
                               )}
@@ -3754,6 +4105,38 @@ export function SettingsPanel() {
                           {uiText("Save")}
                         </button>
                       </div>
+                      <dl className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                        {[
+                          {
+                            key: "view",
+                            role: uiText("View"),
+                            detail: uiText("Status and history"),
+                          },
+                          {
+                            key: "print",
+                            role: uiText("Print"),
+                            detail: uiText("Send and start jobs"),
+                          },
+                          {
+                            key: "control",
+                            role: uiText("Control"),
+                            detail: uiText("Pause, cancel, temperatures, homing, emergency stop"),
+                          },
+                          {
+                            key: "admin",
+                            role: uiText("Admin"),
+                            detail: uiText("Settings, files, routing, and maintenance"),
+                          },
+                        ].map(({ key, role, detail }) => (
+                          <div
+                            key={key}
+                            className="rounded-md border border-border bg-muted/30 px-3 py-2"
+                          >
+                            <dt className="text-sm font-semibold">{role}</dt>
+                            <dd className="mt-0.5 text-sm text-muted-foreground">{detail}</dd>
+                          </div>
+                        ))}
+                      </dl>
 
                       {accessPrintersQuery.isError && (
                         <div role="alert" className="flex items-center gap-2 text-sm">
@@ -3860,73 +4243,57 @@ export function SettingsPanel() {
                 )}
 
                 <SettingsCard
-                  icon={KeyRound}
                   title={uiText("API keys")}
                   description={uiText(
-                    "Create credentials for scripts and integrations, then exchange them for a JWT at login.",
+                    "Create and revoke credentials for scripts and integrations.",
                   )}
                 >
-                  <div className="p-4 sm:p-5 space-y-4">
+                  <div className="space-y-4 py-4">
                     {!user ? (
                       <p className="text-sm text-muted-foreground">
                         {uiText("Sign in to create API keys.")}
                       </p>
                     ) : (
                       <>
-                        <div className="border border-border p-3">
-                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                            <div className="min-w-0">
-                              <p className="text-sm font-medium text-foreground">
-                                {uiText("Browser importer")}
-                              </p>
-                              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                                {uiText(
-                                  "Create a dedicated key and prepare this vault in the browser extension.",
-                                )}
-                              </p>
-                            </div>
-                            {extensionSetupReady ? (
-                              <span className="settings-status" role="status">
-                                {uiText("Setup prepared")}
-                              </span>
-                            ) : (
-                              <Button
-                                type="button"
-                                size="sm"
-                                onClick={setupBrowserExtension}
-                                loading={keyBusy}
-                                disabled={
-                                  receipt !== null || apiKeysQuery.isError || apiKeysQuery.isPending
-                                }
-                              >
-                                <Puzzle className="h-3.5 w-3.5" />
-                                {uiText("Set up extension")}
-                              </Button>
-                            )}
-                          </div>
-                          {extensionSetupReady && (
-                            <p className="mt-3 text-xs font-medium text-muted-foreground">
-                              {uiText(
-                                "Open the PrintStash extension on this tab to finish the verified connection.",
-                              )}
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-                          <label className="block space-y-1">
-                            <span className="block text-[13px] font-medium text-foreground">
-                              {uiText("Key name")}
-                            </span>
-                            <input
+                        <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+                          <FormField htmlFor="api-key-name" label={uiText("Key name")}>
+                            <Input
                               id="api-key-name"
                               value={keyName}
                               onChange={(event) => setKeyName(event.target.value)}
-                              className={INPUT}
+                              className="max-w-none"
                               maxLength={128}
                             />
-                          </label>
-                          <button
+                          </FormField>
+                          <FormField htmlFor="api-key-access" label={uiText("Permissions")}>
+                            <select
+                              id="api-key-access"
+                              className={cn(INPUT, "max-w-none")}
+                              value={keyAccess}
+                              onChange={(event) =>
+                                setKeyAccess(selectedOption(API_KEY_ACCESS, event.target.value))
+                              }
+                            >
+                              {API_KEY_ACCESS.map((access) => (
+                                <option key={access} value={access}>
+                                  {apiKeyAccessLabel(access)}
+                                </option>
+                              ))}
+                            </select>
+                          </FormField>
+                          <FormField
+                            htmlFor="api-key-expiry"
+                            label={uiText("Expires at (optional)")}
+                          >
+                            <Input
+                              id="api-key-expiry"
+                              type="datetime-local"
+                              value={keyExpiry}
+                              onChange={(event) => setKeyExpiry(event.target.value)}
+                              className="max-w-none"
+                            />
+                          </FormField>
+                          <Button
                             type="button"
                             onClick={generateApiKey}
                             disabled={
@@ -3935,14 +4302,12 @@ export function SettingsPanel() {
                               apiKeysQuery.isError ||
                               apiKeysQuery.isPending
                             }
-                            className={BTN_PRIMARY}
                           >
-                            <KeyRound className="h-3.5 w-3.5" />
                             {uiText("Generate")}
-                          </button>
+                          </Button>
                         </div>
 
-                        {newApiKey && (
+                        {newApiKey && !receipt?.extension && (
                           <div className="border border-primary/40 bg-primary/10 rounded p-3 space-y-2">
                             <p className="text-xs text-muted-foreground">
                               {uiText("Copy this key now. It will only be shown once.")}
@@ -3962,20 +4327,23 @@ export function SettingsPanel() {
                               >
                                 <Copy className="h-4 w-4" />
                               </button>
-                              <button
-                                type="button"
-                                onClick={copyOrcaCommand}
-                                className={BTN_SECONDARY}
-                                title={uiText("Copy OrcaSlicer post-processing command")}
-                              >
-                                <Copy className="h-3.5 w-3.5" />
-                                {uiText("Orca command")}
-                              </button>
+                              {apiKeys.find((key) => key.id === receipt?.keyId)?.access ===
+                                "account" && (
+                                <button
+                                  type="button"
+                                  onClick={copyOrcaCommand}
+                                  className={BTN_SECONDARY}
+                                  title={uiText("Copy OrcaSlicer post-processing command")}
+                                >
+                                  <Copy className="h-3.5 w-3.5" />
+                                  {uiText("Orca command")}
+                                </button>
+                              )}
                             </div>
                           </div>
                         )}
 
-                        <div className="space-y-2">
+                        <div>
                           {apiKeysQuery.isError && (
                             <div role="alert" className="flex items-center gap-2 text-sm">
                               <p>{t("settings.accountKeysFailed")}</p>
@@ -3986,6 +4354,17 @@ export function SettingsPanel() {
                               >
                                 {t("Retry")}
                               </Button>
+                            </div>
+                          )}
+                          {apiKeys.length > 0 && (
+                            <div
+                              aria-hidden
+                              className="grid grid-cols-[minmax(0,1fr)_11rem_7rem_6rem] gap-3 pb-2 text-sm text-muted-foreground"
+                            >
+                              <span>{uiText("Name")}</span>
+                              <span>{uiText("Token")}</span>
+                              <span>{uiText("Last used")}</span>
+                              <span />
                             </div>
                           )}
                           {apiKeysQuery.isPending ? (
@@ -4001,22 +4380,31 @@ export function SettingsPanel() {
                                 key={key.id}
                                 role="group"
                                 aria-label={`${uiText("API key")}: ${key.name}`}
-                                className="flex items-center gap-3 border border-border rounded px-3 py-2"
+                                className="grid grid-cols-[minmax(0,1fr)_11rem_7rem_6rem] items-center gap-3 border-t border-border py-2.5"
                               >
-                                <div className="min-w-0 flex-1">
-                                  <p className="truncate text-sm text-foreground">{key.name}</p>
-                                  <p className="font-mono text-2xs text-muted-foreground">
-                                    {key.prefix}... ·{" "}
-                                    {key.last_used_at ? uiText("Used") : uiText("Never used")}
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-medium text-foreground">
+                                    {key.name}
+                                  </p>
+                                  <p className="text-sm text-muted-foreground">
+                                    {apiKeyAccessLabel(key.access)}
+                                    {key.expires_at &&
+                                      ` · ${uiText("Expires {value1}", { value1: formatDateTime(key.expires_at) })}`}
                                   </p>
                                 </div>
+                                <p className="font-mono text-sm text-muted-foreground">
+                                  {key.prefix}…
+                                </p>
+                                <p className="text-sm text-muted-foreground">
+                                  {key.last_used_at ? uiText("Used") : uiText("Never used")}
+                                </p>
                                 <button
                                   type="button"
-                                  onClick={() => deleteApiKey(key.id)}
+                                  onClick={() => setRevokeKeyId(key.id)}
                                   disabled={
                                     keyBusy || apiKeysQuery.isError || apiKeysQuery.isPending
                                   }
-                                  className={BTN_DANGER}
+                                  className={cn(BTN_DANGER, "justify-self-end")}
                                   aria-label={uiText("Revoke API key")}
                                 >
                                   {uiText("settings.pairedBrowsers.revokeAction")}
@@ -4026,8 +4414,8 @@ export function SettingsPanel() {
                           )}
                         </div>
 
-                        <div className="border border-border p-3">
-                          <p className="text-xs text-muted-foreground leading-relaxed">
+                        <div className="border-t border-border pt-3">
+                          <p className="text-sm text-muted-foreground leading-relaxed">
                             {uiText("Use your username with this API key on")}{" "}
                             <code className="font-mono">/api/v1/auth/login</code>
                             {uiText(
@@ -4041,12 +4429,14 @@ export function SettingsPanel() {
                     )}
                   </div>
                 </SettingsCard>
+                {user && <McpConnectionCard key={user.id} userId={user.id} />}
               </div>
             )}
 
             {activeSection === "storage" && (
-              <div className="settings-storage border border-border bg-card">
+              <div className="settings-storage space-y-5">
                 <TabBar
+                  variant="framed"
                   tabs={[
                     { key: "location", label: t("Location") },
                     ...(user?.is_superuser
@@ -4058,17 +4448,11 @@ export function SettingsPanel() {
                   ]}
                   active={storageTab}
                   onChange={setStorageTab}
-                  className="flex-wrap gap-1 px-5 pt-4"
-                  tabClassName="px-2.5 py-1 text-sm text-muted-foreground hover:bg-muted"
-                  activeTabClassName="bg-accent text-accent-foreground"
-                  showIndicator={false}
                 />
                 <div className="settings-storage-pane" hidden={storageTab !== "location"}>
                   <StorageConfigCard storageHealth={storageHealth} migrationManaged />
                   {user?.is_superuser && (
                     <SettingsCard
-                      className="settings-storage-migration"
-                      icon={ArrowRightLeft}
                       title={t("migration.title")}
                       description={t("migration.description")}
                       action={
@@ -4208,6 +4592,7 @@ export function SettingsPanel() {
                         </Button>
                         <Button
                           size="sm"
+                          variant="outline"
                           disabled={
                             backupPolicyBusy ||
                             backupConnectionCommand.blocked ||
@@ -4228,7 +4613,58 @@ export function SettingsPanel() {
                   </p>
                 )}
                 <SettingsCard
-                  icon={Clock}
+                  title={uiText("Manual backup")}
+                  description={t("settings.backupManualDescription")}
+                  stackActionOnMobile
+                  action={
+                    <div className="flex flex-wrap gap-2">
+                      <label
+                        className={cn(
+                          BTN_SECONDARY,
+                          "cursor-action",
+                          (!user?.is_superuser || uploadingBackup) &&
+                            "pointer-events-none opacity-50",
+                        )}
+                      >
+                        {uploadingBackup && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        {uploadingBackup
+                          ? t("settings.backupUploading")
+                          : t("settings.backupUploadAction")}
+                        <input
+                          type="file"
+                          className="sr-only"
+                          aria-label={t("settings.backupUploadTitle")}
+                          accept=".tar.gz,application/gzip"
+                          disabled={!user?.is_superuser || uploadingBackup}
+                          onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            event.target.value = "";
+                            if (file) void handleBackupUpload(file);
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleBackupNow}
+                        disabled={!user?.is_superuser || backingUp}
+                        className={BTN_PRIMARY}
+                      >
+                        {backingUp ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            {uiText(" Backing up…")}
+                          </>
+                        ) : (
+                          uiText(" Backup now")
+                        )}
+                      </button>
+                    </div>
+                  }
+                >
+                  <p className="settings-footnote pr-5">{t("settings.backupUploadDescription")}</p>
+                </SettingsCard>
+
+                <SettingsCard
                   title={t("settings.backupPolicyTitle")}
                   description={t("settings.backupPolicyDescription")}
                   stackActionOnMobile
@@ -4246,7 +4682,7 @@ export function SettingsPanel() {
                         backupConnectionRead.isError ||
                         !backupConnectionRead.data
                       }
-                      className={BTN_PRIMARY}
+                      className={BTN_SECONDARY}
                     >
                       {backupPolicyBusy ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -4257,7 +4693,7 @@ export function SettingsPanel() {
                     </button>
                   }
                 >
-                  <div className="space-y-5 p-4 sm:p-5">
+                  <div className="space-y-3">
                     <div>
                       <div className="settings-preference-row">
                         <span>
@@ -4424,16 +4860,15 @@ export function SettingsPanel() {
                           </div>
                         ))}
                         {backupConnections.length === 0 ? (
-                          <p className="py-4 text-sm text-muted-foreground">
+                          <SettingsEmptyRow>
                             {t("settings.backupNoRemoteDestinations")}
-                          </p>
+                          </SettingsEmptyRow>
                         ) : null}
                       </div>
                     </div>
                   </div>
                 </SettingsCard>
                 <SettingsCard
-                  icon={RefreshCw}
                   title={t("settings.backupRetentionTitle")}
                   description={t("settings.backupRetentionDescription")}
                   stackActionOnMobile
@@ -4449,7 +4884,7 @@ export function SettingsPanel() {
                         preferenceCommand.blocked ||
                         backupPolicy.isPending
                       }
-                      className={BTN_PRIMARY}
+                      className={BTN_SECONDARY}
                     >
                       {backupRetentionBusy ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -4460,7 +4895,7 @@ export function SettingsPanel() {
                     </button>
                   }
                 >
-                  <div className="p-4 sm:p-5">
+                  <div>
                     <div className="settings-preference-row">
                       <span>
                         <label htmlFor="backup-retention-days">
@@ -4507,63 +4942,11 @@ export function SettingsPanel() {
                     )}
                   </div>
                 </SettingsCard>
-                <SettingsCard
-                  icon={HardDrive}
-                  title={uiText("Manual backup")}
-                  description={t("settings.backupManualDescription")}
-                  stackActionOnMobile
-                  action={
-                    <div className="flex flex-wrap gap-2">
-                      <label
-                        className={cn(
-                          BTN_SECONDARY,
-                          "cursor-action",
-                          (!user?.is_superuser || uploadingBackup) &&
-                            "pointer-events-none opacity-50",
-                        )}
-                      >
-                        {uploadingBackup && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                        {uploadingBackup
-                          ? t("settings.backupUploading")
-                          : t("settings.backupUploadAction")}
-                        <input
-                          type="file"
-                          className="sr-only"
-                          aria-label={t("settings.backupUploadTitle")}
-                          accept=".tar.gz,application/gzip"
-                          disabled={!user?.is_superuser || uploadingBackup}
-                          onChange={(event) => {
-                            const file = event.target.files?.[0];
-                            event.target.value = "";
-                            if (file) void handleBackupUpload(file);
-                          }}
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        onClick={handleBackupNow}
-                        disabled={!user?.is_superuser || backingUp}
-                        className={BTN_PRIMARY}
-                      >
-                        {backingUp ? (
-                          <>
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            {uiText(" Backing up…")}
-                          </>
-                        ) : (
-                          uiText(" Backup now")
-                        )}
-                      </button>
-                    </div>
-                  }
-                >
-                  <p className="settings-footnote pr-5">{t("settings.backupUploadDescription")}</p>
-                </SettingsCard>
+
                 {user?.is_superuser && (
                   <BackupRunHistory onPublished={() => void ownedBackupRead.refetch()} />
                 )}
                 <SettingsCard
-                  icon={RotateCcw}
                   title={uiText("Restore backup")}
                   description={uiText(
                     "Recover the vault database and stored files from a previous backup.",
@@ -4575,7 +4958,11 @@ export function SettingsPanel() {
                       disabled={!user?.is_superuser || backupsLoading}
                       className={BTN_SECONDARY}
                     >
-                      {backupsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      {backupsLoading ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                      ) : (
+                        <RefreshCw className="h-4 w-4" aria-hidden />
+                      )}
                       {uiText("Refresh backups")}
                     </button>
                   }
@@ -4623,7 +5010,7 @@ export function SettingsPanel() {
                             {unownedBackups.map((candidate) => (
                               <div
                                 key={candidate.filename}
-                                className="grid gap-3 border border-border p-3 lg:grid-cols-[1fr_auto] lg:items-center"
+                                className="grid gap-3 rounded-lg border border-border p-3 lg:grid-cols-[1fr_auto] lg:items-center"
                               >
                                 <div className="min-w-0">
                                   <p className="truncate font-mono text-xs text-foreground">
@@ -4663,7 +5050,7 @@ export function SettingsPanel() {
                             {unownedS3Backups.map((candidate) => (
                               <div
                                 key={candidate.source_ref ?? `${candidate.prefix}:${candidate.key}`}
-                                className="grid gap-3 border border-border p-3 lg:grid-cols-[1fr_auto] lg:items-center"
+                                className="grid gap-3 rounded-lg border border-border p-3 lg:grid-cols-[1fr_auto] lg:items-center"
                               >
                                 <div className="min-w-0">
                                   <p className="truncate font-mono text-xs text-foreground">
@@ -4735,7 +5122,7 @@ export function SettingsPanel() {
                             {unownedRemoteBackups.map((candidate) => (
                               <div
                                 key={`${candidate.connection_id}:${candidate.key}`}
-                                className="grid gap-3 border border-border p-3 lg:grid-cols-[1fr_auto] lg:items-center"
+                                className="grid gap-3 rounded-lg border border-border p-3 lg:grid-cols-[1fr_auto] lg:items-center"
                               >
                                 <div className="min-w-0">
                                   <p className="truncate font-mono text-xs text-foreground">
@@ -4940,8 +5327,57 @@ export function SettingsPanel() {
             )}
 
             {activeSection === "remote-storage" && (
-              <div>
+              <div className="settings-grouped">
                 <RemoteStorageConnections disabled={!user?.is_superuser} />
+                <SettingsCard
+                  title={uiText("What you can connect")}
+                  description={uiText(
+                    "Each connection can serve library sources, backup replicas, or both.",
+                  )}
+                >
+                  <ul className="grid gap-3 py-4 sm:grid-cols-2">
+                    {[
+                      {
+                        key: "s3",
+                        Icon: Cloud,
+                        name: uiText("S3-compatible object storage"),
+                        detail: uiText("R2, B2, Wasabi, MinIO, Garage"),
+                      },
+                      {
+                        key: "webdav",
+                        Icon: Globe,
+                        name: uiText("Nextcloud and WebDAV"),
+                        detail: uiText("Any WebDAV server"),
+                      },
+                      {
+                        key: "sftp",
+                        Icon: Server,
+                        name: uiText("NAS over SFTP"),
+                        detail: uiText("Synology, TrueNAS, QNAP, Unraid"),
+                      },
+                      {
+                        key: "drive",
+                        Icon: Folder,
+                        name: uiText("Google Drive"),
+                        detail: uiText("Library sources"),
+                      },
+                    ].map(({ key, Icon, name, detail }) => (
+                      <li
+                        key={key}
+                        className="flex items-start gap-3 rounded-lg border border-border bg-muted/30 p-3"
+                      >
+                        <Icon
+                          className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                          aria-hidden
+                        />
+                        <div>
+                          <p className="text-sm font-semibold">{name}</p>
+                          <p className="text-sm text-muted-foreground">{detail}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </SettingsCard>
               </div>
             )}
 
@@ -4949,12 +5385,185 @@ export function SettingsPanel() {
               <div className="settings-imports">
                 <MakerWorldConnectCard />
                 <ProviderConnectionsPanel />
+                {user && (
+                  <SettingsCard
+                    title={uiText("Browser extension")}
+                    description={uiText(
+                      "Install the extension, prepare a connection here, then open the extension in this tab to finish.",
+                    )}
+                    action={
+                      !extensionSetupReady && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={setupBrowserExtension}
+                          loading={keyBusy}
+                          disabled={
+                            receipt !== null || apiKeysQuery.isError || apiKeysQuery.isPending
+                          }
+                        >
+                          {uiText("Set up extension")}
+                        </Button>
+                      )
+                    }
+                  >
+                    <div
+                      className="space-y-3 py-3"
+                      hidden={!apiKeysQuery.isError && !receipt?.extension}
+                    >
+                      {apiKeysQuery.isError && (
+                        <div role="alert" className="flex items-center gap-2 text-sm">
+                          <p>{t("settings.accountKeysFailed")}</p>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void apiKeysQuery.refetch()}
+                          >
+                            {t("Retry")}
+                          </Button>
+                        </div>
+                      )}
+                      {extensionSetupReady ? (
+                        <div role="status" className="space-y-1">
+                          <span className="settings-status">{uiText("Setup prepared")}</span>
+                          <p className="text-sm text-muted-foreground">
+                            {uiText(
+                              "Open the PrintStash extension on this tab to finish the verified connection.",
+                            )}
+                          </p>
+                        </div>
+                      ) : receipt?.extension && newApiKey ? (
+                        <div className="space-y-2">
+                          <p className="text-xs text-muted-foreground">
+                            {uiText("Copy this key now. It will only be shown once.")}
+                          </p>
+                          <div className="flex items-center gap-2">
+                            <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded bg-muted p-2 text-xs">
+                              {newApiKey}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={copyApiKey}
+                              className={BTN_ICON}
+                              title={uiText("Copy API key")}
+                            >
+                              <Copy className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+                      {receipt?.extension && (
+                        <Button size="sm" variant="ghost" onClick={dismissReceipt}>
+                          {t("settings.accountDismissSecret")}
+                        </Button>
+                      )}
+                    </div>
+                  </SettingsCard>
+                )}
               </div>
             )}
 
             {activeSection === "ai-search" && user?.is_superuser && <AiSearchSettings />}
 
-            {activeSection === "maintenance" && user?.is_superuser && <MaintenancePanel />}
+            {activeSection === "pricing" && user?.is_superuser && (
+              <SettingsCard
+                title={uiText("Default pricing")}
+                action={
+                  <Button asChild variant="outline" size="sm">
+                    <Link href="/profiles?tab=pricing">{uiText("Pricing templates")}</Link>
+                  </Button>
+                }
+              >
+                <form
+                  aria-label={uiText("Default pricing")}
+                  className="space-y-4 p-4"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void savePricingDefaults();
+                  }}
+                >
+                  <fieldset disabled={pricingDisabled} className="grid gap-4 sm:grid-cols-2">
+                    <FormField
+                      label={uiText("Default profit margin (%)")}
+                      hint={uiText("Profit as a share of the price before tax.")}
+                      error={marginInvalid ? uiText("Enter a margin from 0 to 99.99.") : undefined}
+                    >
+                      <Input
+                        type="number"
+                        value={pricingRates.margin_percent}
+                        aria-invalid={marginInvalid || undefined}
+                        onChange={(event) =>
+                          updatePricingDraft("margin_percent", event.target.value)
+                        }
+                        min={0}
+                        max={99.99}
+                        step="any"
+                        required
+                      />
+                    </FormField>
+                    <FormField
+                      label={uiText("Default sales tax (%)")}
+                      hint={uiText("Applied to the price before tax.")}
+                      error={taxInvalid ? uiText("Enter a tax rate from 0 to 100.") : undefined}
+                    >
+                      <Input
+                        type="number"
+                        value={pricingRates.tax_percent}
+                        aria-invalid={taxInvalid || undefined}
+                        onChange={(event) => updatePricingDraft("tax_percent", event.target.value)}
+                        min={0}
+                        max={100}
+                        step="any"
+                        required
+                      />
+                    </FormField>
+                    <PricingTemplatePicker
+                      rates={parsedPricing}
+                      onApply={(rates) => {
+                        if (!remoteConfigData) return;
+                        setPricingDraft((previous) => ({
+                          rates: {
+                            margin_percent: String(rates.margin_percent),
+                            tax_percent: String(rates.tax_percent),
+                          },
+                          base: previous?.base ?? captureEditingBase(remoteConfigData),
+                        }));
+                      }}
+                    />
+                  </fieldset>
+                  <div className="flex justify-end gap-2">
+                    {pricingDraft && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={pricingDisabled}
+                        onClick={() => setPricingDraft(null)}
+                      >
+                        {uiText("Cancel")}
+                      </Button>
+                    )}
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={pricingDisabled || pricingDraft === null || parsedPricing === null}
+                      loading={
+                        preferenceReview.phase === "saving" && preferenceIntent?.kind === "pricing"
+                      }
+                    >
+                      {uiText("Save default pricing")}
+                    </Button>
+                  </div>
+                </form>
+              </SettingsCard>
+            )}
+
+            {activeSection === "maintenance" && user?.is_superuser && (
+              <div className="settings-grouped">
+                <MaintenancePanel />
+                <TelemetryRetentionSettingsCard />
+              </div>
+            )}
 
             {activeSection === "work" && user?.is_superuser && <BackgroundWorkPanel />}
 
@@ -4984,64 +5593,42 @@ export function SettingsPanel() {
             {activeSection === "design" && (
               <div className="settings-grouped">
                 {user?.is_superuser && remoteConfig.isError && (
-                  <div role="alert" className="flex items-center gap-2 text-sm">
-                    <p>{t("settings.configLoadFailed")}</p>
-                    <Button variant="outline" size="sm" onClick={() => void remoteConfig.refetch()}>
-                      {t("Retry")}
-                    </Button>
-                  </div>
+                  <ErrorState
+                    message={t("settings.configLoadFailed")}
+                    retryLabel={t("Retry")}
+                    onRetry={() => void remoteConfig.refetch()}
+                  />
                 )}
                 {user?.is_superuser && remoteConfig.isPending && (
                   <p role="status">{t("Loading…")}</p>
                 )}
 
                 <SettingsCard
-                  icon={Sun}
                   title={t("Theme and language")}
                   description={t("Theme and language apply to this browser.")}
+                  action={<SettingsScope scope="browser" />}
                 >
-                  <div className="settings-preference-fields">
-                    <label className="settings-preference-row">
-                      <span>{t("Theme")}</span>
-                      <select
-                        value={themeMode}
-                        onChange={(event) => {
-                          const value = event.target.value;
-                          if (value === "light" || value === "dark" || value === "system")
-                            setThemeMode(value);
-                        }}
-                        className={inputClasses}
-                      >
-                        <option value="light">{t("Light")}</option>
-                        <option value="dark">{t("Dark")}</option>
-                        <option value="system">{t("System")}</option>
-                      </select>
-                    </label>
-                    <label className="settings-preference-row">
+                  <div className="pt-4">
+                    <div className="pb-4">
+                      <ThemeTiles value={themeMode} onChange={setThemeMode} />
+                    </div>
+                    <div className="settings-preference-row border-t border-border">
                       <span>{t("locale.label")}</span>
-                      <select
+                      <SettingsSegmented
+                        label={t("locale.label")}
                         value={locale}
-                        onChange={(event) => {
-                          const selected = SUPPORTED_LOCALES.find(
-                            (item) => item === event.target.value,
-                          );
-                          if (selected) setLocale(selected);
-                        }}
-                        className={inputClasses}
-                      >
-                        {SUPPORTED_LOCALES.map((option) => (
-                          <option key={option} value={option}>
-                            {localeDefinitions[option].name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        options={SUPPORTED_LOCALES.map((option) => ({
+                          value: option,
+                          label: localeDefinitions[option].name,
+                        }))}
+                        onChange={setLocale}
+                      />
+                    </div>
                   </div>
                 </SettingsCard>
 
                 <SettingsCard
-                  icon={Printer}
-                  title={uiText("Printer cards")}
+                  title={uiText("Printers and prints")}
                   description={uiText(
                     "Choose whether printer cards include a visual. Plain cards remain more compact and information-dense.",
                   )}
@@ -5049,93 +5636,51 @@ export function SettingsPanel() {
                   <div className="settings-preference-fields">
                     <div className="settings-preference-row">
                       <div>
-                        <p className="text-[13px] font-medium text-foreground">
+                        <p className="text-sm font-medium text-foreground">
                           {uiText("Show printer image on printer cards")}
                         </p>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          {uiText("Adds a brand-neutral printer visual above each card.")}
+                        <p className="mt-0.5 text-sm text-muted-foreground">
+                          {uiText("Shows a printer portrait in Fleet and printer details.")}
                         </p>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-label={uiText("Show printer image on printer cards")}
-                          aria-checked={showPrinterCardImage}
-                          onClick={() => {
-                            if (showPrinterCardImage) updatePrinterCardImagePreference(false);
-                            else setPrinterImageWarningOpen(true);
-                          }}
-                          className={`relative inline-flex h-5 w-9 shrink-0 items-center border transition-colors ${
-                            showPrinterCardImage
-                              ? "border-primary bg-primary"
-                              : "border-input bg-muted"
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 bg-primary-foreground transition-transform ${
-                              showPrinterCardImage ? "translate-x-4" : "translate-x-0"
-                            }`}
-                          />
-                        </button>
-                        <span className="text-xs text-foreground">
-                          {showPrinterCardImage ? uiText("On") : uiText("Off")}
-                        </span>
-                      </div>
+                      <SettingsSwitch
+                        checked={showPrinterCardImage}
+                        onChange={(next) => {
+                          if (!next) updatePrinterCardImagePreference(false);
+                          else setPrinterImageWarningOpen(true);
+                        }}
+                        label={uiText("Show printer image on printer cards")}
+                      />
                     </div>
-                  </div>
-                </SettingsCard>
-
-                {/* Print tracking behaviour */}
-                <SettingsCard
-                  icon={Printer}
-                  title={uiText("Print tracking")}
-                  description={uiText(
-                    "Automatically promote a revision to known-good after its first successful print. A manual failed/archived verdict is never overridden.",
-                  )}
-                >
-                  <div className="settings-preference-fields">
                     <div className="settings-preference-row">
-                      <span className="text-[13px] text-foreground">
-                        {uiText("Auto-mark known good on successful print")}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-label={uiText("Auto-mark known good on successful print")}
-                          aria-checked={autoMarkKnownGood}
-                          disabled={
-                            !user?.is_superuser ||
-                            !remoteConfigData ||
-                            remoteConfig.isError ||
-                            preferenceCommand.blocked ||
-                            backupPolicy.isPending
-                          }
-                          onClick={() => saveAutoMarkKnownGood(!autoMarkKnownGood)}
-                          className={`relative inline-flex h-5 w-9 shrink-0 items-center border transition-colors disabled:opacity-50 ${
-                            autoMarkKnownGood
-                              ? "border-primary bg-primary"
-                              : "border-input bg-muted"
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 transform bg-white transition-transform ${
-                              autoMarkKnownGood ? "translate-x-4" : "translate-x-0"
-                            }`}
-                          />
-                        </button>
-                        <span className="text-xs text-foreground">
-                          {autoMarkKnownGood ? uiText("On") : uiText("Off")}
-                        </span>
+                      <div>
+                        <p className="text-sm font-medium text-foreground">
+                          {uiText("Auto-mark known good on successful print")}
+                        </p>
+                        <p className="mt-0.5 text-sm text-muted-foreground">
+                          {uiText(
+                            "Automatically promote a revision to known-good after its first successful print. A manual failed/archived verdict is never overridden.",
+                          )}
+                        </p>
                       </div>
+                      <SettingsSwitch
+                        checked={autoMarkKnownGood}
+                        disabled={
+                          !user?.is_superuser ||
+                          !remoteConfigData ||
+                          remoteConfig.isError ||
+                          preferenceCommand.blocked ||
+                          backupPolicy.isPending
+                        }
+                        onChange={(next) => saveAutoMarkKnownGood(next)}
+                        label={uiText("Auto-mark known good on successful print")}
+                      />
                     </div>
                   </div>
                 </SettingsCard>
 
                 {/* Currency for cost tracking */}
                 <SettingsCard
-                  icon={Coins}
                   title={uiText("Currency")}
                   description={uiText(
                     "Currency used to display cost figures in statistics and filament pricing.",
@@ -5143,7 +5688,7 @@ export function SettingsPanel() {
                 >
                   <div className="settings-preference-fields">
                     <div className="settings-preference-row">
-                      <label htmlFor="display-currency" className="text-[13px] text-foreground">
+                      <label htmlFor="display-currency" className="text-field text-foreground">
                         {uiText("Display currency")}
                       </label>
                       <select
@@ -5170,49 +5715,34 @@ export function SettingsPanel() {
                 </SettingsCard>
 
                 {/* Card metrics picker */}
-                <SettingsCard
-                  icon={Palette}
-                  title={uiText("Model card metrics")}
-                  description={uiText(
-                    "Choose which 3 stats appear on each model card in the grid.",
-                  )}
-                  action={
-                    <button type="button" onClick={resetCardMetrics} className={BTN_SECONDARY}>
-                      {uiText("Reset metrics")}
-                    </button>
-                  }
+                <section
+                  className="settings-card scroll-mt-4"
+                  role="group"
+                  aria-label={uiText("Model card metrics")}
                 >
-                  <div className="settings-preference-fields">
-                    {([0, 1, 2] as const).map((slot) => (
-                      <label key={slot} className="settings-preference-row">
-                        <span>{uiText("Metric {value1}", { value1: String(slot + 1) })}</span>
-                        <select
-                          value={cardMetrics[slot]}
-                          onChange={(event) => {
-                            const option = CARD_METRIC_OPTIONS.find(
-                              (item) => item.id === event.target.value,
-                            );
-                            if (option) updateCardMetric(slot, option.id);
-                          }}
-                          className={INPUT}
-                        >
-                          {CARD_METRIC_OPTIONS.map((opt) => (
-                            <option
-                              key={opt.id}
-                              value={opt.id}
-                              disabled={cardMetrics.some((id, i) => i !== slot && id === opt.id)}
-                            >
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    ))}
-                  </div>
-                </SettingsCard>
+                  <SettingsGroupHead
+                    placement="outside"
+                    title={uiText("Model card metrics")}
+                    description={uiText(
+                      "Select a sample value to change the metric shown on your model cards.",
+                    )}
+                    action={
+                      <button type="button" onClick={resetCardMetrics} className={BTN_SECONDARY}>
+                        {uiText("Reset metrics")}
+                      </button>
+                    }
+                  />
+                  <CardMetricsEditor
+                    metrics={cardMetricsInDisplayOrder(cardMetrics)}
+                    onChange={updateCardMetric}
+                    showPreviewLabel={previewPreferences.showCardPreviewLabel}
+                    onShowPreviewLabelChange={(showCardPreviewLabel) =>
+                      savePreviewPreference({ showCardPreviewLabel })
+                    }
+                  />
+                </section>
 
                 <SettingsCard
-                  icon={Info}
                   title={uiText("Model metadata")}
                   description={uiText("Choose which metadata fields appear on model detail pages.")}
                   action={
@@ -5241,18 +5771,18 @@ export function SettingsPanel() {
                     </>
                   }
                 >
-                  <div className="space-y-2 pb-4 pr-5">
-                    <p className="text-xs text-muted-foreground">
+                  <div className="space-y-3 py-4">
+                    <p className="text-sm text-muted-foreground">
                       {uiText("{value1} of {value2} shown", {
                         value1: String(METADATA_FIELDS.filter((f) => metadataPrefs[f.id]).length),
                         value2: String(METADATA_FIELDS.length),
                       })}
                     </p>
-                    <div className="grid gap-x-6 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                       {METADATA_FIELDS.map((field) => (
                         <label
                           key={field.id}
-                          className="flex h-8 items-center gap-2 text-[13px] text-foreground"
+                          className="flex min-h-9 items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-1.5 text-sm text-foreground"
                         >
                           <Checkbox
                             checked={metadataPrefs[field.id]}
@@ -5272,7 +5802,6 @@ export function SettingsPanel() {
               <div className="settings-grouped">
                 {user?.is_superuser && (
                   <SettingsCard
-                    icon={Gpu}
                     title={t("gpu.server.title")}
                     description={t("gpu.server.description")}
                     action={
@@ -5290,36 +5819,38 @@ export function SettingsPanel() {
                   </SettingsCard>
                 )}
                 <SettingsCard
-                  icon={Gpu}
                   title={uiText("3D rendering")}
                   description={uiText("Choose how 3D models are rendered in this browser.")}
+                  action={<SettingsScope scope="browser" />}
                 >
-                  <div className="settings-preference-fields">
-                    <label className="settings-preference-row">
-                      <span>
-                        {uiText("Mesh renderer")}
-                        <span className="settings-row-hint">
-                          {uiText(
-                            "WebGPU requires HTTPS or localhost. Unavailable devices use WebGL.",
-                          )}
-                        </span>
-                      </span>
-                      <select
-                        aria-label={uiText("Mesh renderer")}
-                        value={previewPreferences.meshRenderer}
-                        onChange={(event) =>
-                          savePreviewPreference({
-                            meshRenderer: selectedOption(MESH_RENDERERS, event.target.value),
-                          })
-                        }
-                        className={INPUT}
-                      >
-                        <option value="webgl">{uiText("WebGL compatibility")}</option>
-                        <option value="auto">{uiText("Automatic · experimental")}</option>
-                        <option value="webgpu">{uiText("WebGPU · experimental")}</option>
-                      </select>
-                    </label>
-                  </div>
+                  <SettingsChoiceCards
+                    label={uiText("Mesh renderer")}
+                    value={previewPreferences.meshRenderer}
+                    onChange={(value) =>
+                      savePreviewPreference({
+                        meshRenderer: selectedOption(MESH_RENDERERS, value),
+                      })
+                    }
+                    options={[
+                      {
+                        value: "webgl",
+                        label: uiText("WebGL compatibility"),
+                        detail: uiText("Works on every supported browser."),
+                      },
+                      {
+                        value: "auto",
+                        label: uiText("Automatic · experimental"),
+                        detail: uiText(
+                          "WebGPU requires HTTPS or localhost. Unavailable devices use WebGL.",
+                        ),
+                      },
+                      {
+                        value: "webgpu",
+                        label: uiText("WebGPU · experimental"),
+                        detail: uiText("Fastest on recent GPUs. Unavailable devices use WebGL."),
+                      },
+                    ]}
+                  />
                 </SettingsCard>
               </div>
             )}
@@ -5327,110 +5858,85 @@ export function SettingsPanel() {
             {activeSection === "previews" && (
               <div className="settings-grouped">
                 {user?.is_superuser && remoteConfig.isError && (
-                  <div role="alert" className="flex items-center gap-2 text-sm">
-                    <p>{t("settings.configLoadFailed")}</p>
-                    <Button variant="outline" size="sm" onClick={() => void remoteConfig.refetch()}>
-                      {t("Retry")}
-                    </Button>
-                  </div>
+                  <ErrorState
+                    message={t("settings.configLoadFailed")}
+                    retryLabel={t("Retry")}
+                    onRetry={() => void remoteConfig.refetch()}
+                  />
                 )}
                 {user?.is_superuser && remoteConfig.isPending && (
                   <p role="status">{t("Loading…")}</p>
                 )}
 
                 <SettingsCard
-                  icon={Eye}
                   title={uiText("Interactive previews")}
                   description={uiText(
                     "Balance sharpness against GPU use in the 3D Model and G-code viewers. This preference is saved in this browser.",
                   )}
+                  action={<SettingsScope scope="browser" />}
                 >
                   <div className="settings-preference-fields">
-                    <label className="settings-preference-row">
+                    <div className="settings-preference-row">
                       <span>
                         {uiText("Preview quality")}
                         <span className="settings-row-hint">
                           {uiText("Performance 1× · Balanced 1.5× · High detail 2×")}
                         </span>
                       </span>
-                      <select
-                        aria-label={uiText("Preview quality")}
+                      <SettingsSegmented
+                        label={uiText("Preview quality")}
                         value={previewPreferences.previewQuality}
-                        onChange={(event) =>
+                        onChange={(value) =>
                           savePreviewPreference({
-                            previewQuality: selectedOption(PREVIEW_QUALITIES, event.target.value),
+                            previewQuality: selectedOption(PREVIEW_QUALITIES, value),
                           })
                         }
-                        className={INPUT}
-                      >
-                        <option value="performance">{uiText("Performance · 1×")}</option>
-                        <option value="balanced">{uiText("Balanced · 1.5×")}</option>
-                        <option value="detail">{uiText("High detail · 2×")}</option>
-                      </select>
-                    </label>
-
-                    <label className="settings-preference-row">
-                      <span>
-                        {uiText("Screenshot resolution")}
-                        <span className="settings-row-hint">
-                          {uiText("Standard 1× · Sharp 2× · Print-ready 3×")}
-                        </span>
-                      </span>
-                      <select
-                        aria-label={uiText("Screenshot resolution")}
-                        value={previewPreferences.screenshotScale}
-                        onChange={(event) =>
-                          savePreviewPreference({
-                            screenshotScale: selectedOption(
-                              SCREENSHOT_SCALES,
-                              Number(event.target.value),
-                            ),
-                          })
-                        }
-                        className={INPUT}
-                      >
-                        <option value={1}>{uiText("Standard · 1×")}</option>
-                        <option value={2}>{uiText("Sharp · 2×")}</option>
-                        <option value={3}>{uiText("Print-ready · 3×")}</option>
-                      </select>
-                    </label>
+                        options={[
+                          { value: "performance", label: uiText("Performance · 1×") },
+                          { value: "balanced", label: uiText("Balanced · 1.5×") },
+                          { value: "detail", label: uiText("High detail · 2×") },
+                        ]}
+                      />
+                    </div>
                   </div>
                 </SettingsCard>
 
                 <SettingsCard
-                  icon={Images}
                   title={uiText("Model preview images")}
                   description={uiText(
                     "Choose the resolution of generated Model card images. Higher settings take longer to render and use more memory and storage.",
                   )}
                   action={
-                    <button
-                      type="button"
-                      onClick={recreateModelImages}
-                      disabled={!user?.is_superuser || previewBusy !== null}
-                      className={BTN_SECONDARY}
-                    >
-                      {previewBusy === "rebuild" && (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      )}
-                      {uiText("Recreate all images")}
-                    </button>
+                    <>
+                      <SettingsScope scope="vault" />
+                      <button
+                        type="button"
+                        onClick={recreateModelImages}
+                        disabled={!user?.is_superuser || previewBusy !== null}
+                        className={BTN_SECONDARY}
+                      >
+                        {previewBusy === "rebuild" && (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        )}
+                        {uiText("Recreate all images")}
+                      </button>
+                    </>
                   }
                 >
                   <div className="settings-preference-fields">
-                    <label className="settings-preference-row">
+                    <div className="settings-preference-row">
                       <span>
                         {uiText("Model image quality")}
                         <span className="settings-row-hint">
                           {uiText("Compact 320 × 240 · Standard 640 × 480 · High 1280 × 960")}
                         </span>
                       </span>
-                      <select
-                        aria-label={uiText("Model image quality")}
-                        value={modelThumbnailWidth}
-                        onChange={(event) =>
+                      <SettingsSegmented
+                        label={uiText("Model image quality")}
+                        value={String(modelThumbnailWidth)}
+                        onChange={(value) =>
                           saveModelThumbnailWidth(
-                            selectedOption(MODEL_THUMBNAIL_WIDTHS, Number(event.target.value)),
+                            selectedOption(MODEL_THUMBNAIL_WIDTHS, Number(value)),
                           )
                         }
                         disabled={
@@ -5441,39 +5947,38 @@ export function SettingsPanel() {
                           preferenceCommand.blocked ||
                           backupPolicy.isPending
                         }
-                        className={INPUT}
-                      >
-                        {modelThumbnailWidth !== 320 &&
+                        options={[
+                          ...(modelThumbnailWidth !== 320 &&
                           modelThumbnailWidth !== 640 &&
-                          modelThumbnailWidth !== 1280 && (
-                            <option value={modelThumbnailWidth}>
-                              {translateUiText(locale, "Custom")} · {modelThumbnailWidth} ×{" "}
-                              {Math.round((modelThumbnailWidth * 3) / 4)}
-                            </option>
-                          )}
-                        <option value={320}>{uiText("Compact · 320 × 240")}</option>
-                        <option value={640}>{uiText("Standard · 640 × 480")}</option>
-                        <option value={1280}>{uiText("High · 1280 × 960")}</option>
-                      </select>
-                    </label>
+                          modelThumbnailWidth !== 1280
+                            ? [
+                                {
+                                  value: String(modelThumbnailWidth),
+                                  label: `${translateUiText(locale, "Custom")} · ${modelThumbnailWidth} × ${Math.round((modelThumbnailWidth * 3) / 4)}`,
+                                },
+                              ]
+                            : []),
+                          { value: "320", label: uiText("Compact · 320 × 240") },
+                          { value: "640", label: uiText("Standard · 640 × 480") },
+                          { value: "1280", label: uiText("High · 1280 × 960") },
+                        ]}
+                      />
+                    </div>
                     <div className="settings-preference-row">
                       <span>
-                        {uiText("Multi-angle previews")}
+                        {uiText("Supersampling")}
                         <span className="settings-row-hint">
                           {uiText(
-                            "Start with one thumbnail for faster imports. Enable four angle views, optionally adding top and bottom. Existing Models update in the background.",
+                            "Smoother edges take longer to render. Applies to Compact and Standard; High always renders at 1×.",
                           )}
                         </span>
                       </span>
-                      <select
-                        className={INPUT}
-                        aria-label={uiText("Multi-angle previews")}
-                        value={selectedPreviewMode}
-                        onChange={(event) => {
-                          const mode = event.target.value;
-                          if (mode === "single" || mode === "oblique" || mode === "oblique-poles")
-                            void saveMultiAnglePreviews(mode);
-                        }}
+                      <SettingsSegmented
+                        label={uiText("Supersampling")}
+                        value={thumbnailSupersample}
+                        onChange={(value) =>
+                          saveThumbnailSupersample(selectedOption(THUMBNAIL_SUPERSAMPLES, value))
+                        }
                         disabled={
                           !user?.is_superuser ||
                           !remoteConfigData ||
@@ -5482,11 +5987,65 @@ export function SettingsPanel() {
                           preferenceCommand.blocked ||
                           backupPolicy.isPending
                         }
+                        options={[
+                          { value: "1x", label: uiText("1×") },
+                          { value: "1.5x", label: uiText("1.5×") },
+                          { value: "2x", label: uiText("2×") },
+                        ]}
+                      />
+                    </div>
+                    <div className="settings-preference-row settings-preference-row--stack">
+                      <span>
+                        {uiText("Multi-angle previews")}
+                        <span className="settings-row-hint">
+                          {uiText(
+                            "Start with one thumbnail for faster imports. Enable four angle views, optionally adding top and bottom. Existing Models update in the background.",
+                          )}
+                        </span>
+                      </span>
+                      <div
+                        role="radiogroup"
+                        aria-label={uiText("Multi-angle previews")}
+                        className="grid w-full gap-2 @min-[36rem]:grid-cols-3"
                       >
-                        <option value="single">{previewModeLabel("single")}</option>
-                        <option value="oblique">{previewModeLabel("oblique")}</option>
-                        <option value="oblique-poles">{previewModeLabel("oblique-poles")}</option>
-                      </select>
+                        {(["single", "oblique", "oblique-poles"] as const).map((mode) => {
+                          const selected = selectedPreviewMode === mode;
+                          return (
+                            <button
+                              key={mode}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              disabled={
+                                !user?.is_superuser ||
+                                !remoteConfigData ||
+                                remoteConfig.isError ||
+                                previewBusy !== null ||
+                                preferenceCommand.blocked ||
+                                backupPolicy.isPending
+                              }
+                              onClick={() => void saveMultiAnglePreviews(mode)}
+                              className={cn(
+                                "flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                                selected
+                                  ? "border-primary bg-primary/10"
+                                  : "border-border bg-muted/30 hover:bg-popover-hover",
+                              )}
+                            >
+                              <span
+                                aria-hidden
+                                className={cn(
+                                  "flex size-4 shrink-0 items-center justify-center rounded-full border",
+                                  selected ? "border-primary" : "border-border",
+                                )}
+                              >
+                                {selected && <span className="size-2 rounded-full bg-primary" />}
+                              </span>
+                              {previewModeLabel(mode)}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                     <div className="settings-preference-row">
                       <span>
@@ -5544,36 +6103,21 @@ export function SettingsPanel() {
                   </div>
                 )}
                 {user?.is_superuser && remoteConfig.isError && (
-                  <div role="alert" className="flex items-center gap-2 text-sm">
-                    <p>{t("settings.configLoadFailed")}</p>
-                    <Button variant="outline" size="sm" onClick={() => void remoteConfig.refetch()}>
-                      {t("Retry")}
-                    </Button>
-                  </div>
+                  <ErrorState
+                    message={t("settings.configLoadFailed")}
+                    retryLabel={t("Retry")}
+                    onRetry={() => void remoteConfig.refetch()}
+                  />
                 )}
-                {trashPage ? (
-                  <>
-                    <div className="overflow-hidden border border-border bg-card">
-                      {trashRetentionBar}
-                      {trashCleanupDetails}
-                    </div>
-                    <div className="overflow-hidden border border-border bg-card">
-                      {trashItemsCard}
-                    </div>
-                  </>
-                ) : (
-                  <div className="settings-inline-groups divide-y divide-border overflow-hidden border border-border bg-card">
-                    {trashRetentionCard}
-                    {trashItemsCard}
-                  </div>
-                )}
+                {trashRetentionBar}
+                {trashCleanupDetails}
+                {trashItemsCard}
               </div>
             )}
 
             {activeSection === "about" && (
               <div className="settings-grouped">
                 <SettingsCard
-                  icon={Info}
                   title={uiText("Version")}
                   description={uiText("Self-hosted asset management for 3D printing workflows.")}
                   action={
@@ -5598,12 +6142,12 @@ export function SettingsPanel() {
                     </div>
                   }
                 >
-                  <div className="pb-2 pr-5">
+                  <div className="pb-2">
                     {releaseStatus?.status === "update_available" &&
                       releaseStatus.latest_version && (
                         <div
                           role="status"
-                          className="mb-2 flex flex-wrap items-center justify-between gap-3 border border-border p-3"
+                          className="my-2 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3"
                         >
                           <div className="flex min-w-0 items-start gap-2">
                             <CircleArrowUp
@@ -5611,7 +6155,7 @@ export function SettingsPanel() {
                               aria-hidden
                             />
                             <div>
-                              <p className="text-[13px] font-semibold text-foreground">
+                              <p className="text-field font-semibold text-foreground">
                                 {uiText("Update available: v")}
                                 {releaseStatus.latest_version}
                               </p>
@@ -5638,7 +6182,7 @@ export function SettingsPanel() {
                       )}
                     <div className="settings-readonly-row">
                       <div>
-                        <p className="text-[13px] font-medium text-foreground">
+                        <p className="text-field font-medium text-foreground">
                           {uiText("Installed")}
                         </p>
                         <p className="settings-row-hint">
@@ -5649,15 +6193,15 @@ export function SettingsPanel() {
                               : uiText("API server status and version")}
                         </p>
                       </div>
-                      <span className="font-mono text-[13px] text-foreground">
+                      <span className="font-mono text-field text-foreground">
                         {health?.version
                           ? uiText("v{value1}", { value1: health.version })
                           : uiText("Loading…")}
                       </span>
                     </div>
                     <div className="settings-readonly-row">
-                      <p className="text-[13px] font-medium text-foreground">{uiText("Source")}</p>
-                      <span className="font-mono text-[13px] text-foreground">
+                      <p className="text-field font-medium text-foreground">{uiText("Source")}</p>
+                      <span className="font-mono text-field text-foreground">
                         {GITHUB_REPO_LABEL}
                       </span>
                     </div>
@@ -5665,20 +6209,19 @@ export function SettingsPanel() {
                 </SettingsCard>
 
                 <SettingsCard
-                  icon={FileText}
                   title={uiText("Latest changes")}
                   description={uiText("What changed in the current release")}
                 >
                   {latestRelease && (
-                    <div className="max-w-[80ch] pb-4 pr-5">
-                      <p className="text-[13px] font-semibold text-foreground">
+                    <div className="max-w-[80ch] py-4">
+                      <p className="text-sm font-semibold text-foreground">
                         {uiText("v{value1}", { value1: String(latestRelease.version ?? "") })}
                         <span className="font-normal text-muted-foreground">
                           {" · "}
                           {knownUiText(latestRelease.date)}
                         </span>
                       </p>
-                      <ul className="mt-2 list-disc space-y-1.5 pl-5 text-[13px] text-foreground marker:text-muted-foreground">
+                      <ul className="mt-2 list-disc space-y-1.5 pl-5 text-field text-foreground marker:text-muted-foreground">
                         {latestRelease.changes.map((change, i) => (
                           <li key={i}>{knownUiText(change)}</li>
                         ))}
@@ -5694,6 +6237,7 @@ export function SettingsPanel() {
               </div>
             )}
           </main>
+          {!trashPage && <SettingsToc scope=".settings-main" section={activeSection} />}
         </div>
       </div>
     </Localized>

@@ -17,6 +17,8 @@ import {
   type MeshComparison,
 } from "@/lib/comparison-camera";
 import { AlertTriangle, Loader2 } from "lucide-react";
+import { ReadFailure } from "@/components/read-failure";
+import { userMessage, type ApiError } from "@/lib/errors";
 
 import { geometryDimensions, trianglesOnPlate } from "@/lib/plate-geometry";
 import { useParsedStl, type ParsedStl } from "@/lib/use-parsed-stl";
@@ -37,6 +39,11 @@ import {
 import { useViewerReadiness } from "@/lib/use-viewer-readiness";
 import { useStlPreview, stlPreviewMessage, type StlPreviewFailure } from "@/lib/use-stl-preview";
 import type { PlateRegion } from "@/types";
+import type { PreviewLook } from "@/types/config";
+import { useQuery } from "@tanstack/react-query";
+import { getPreviewLook } from "@/lib/api/config";
+import { queryKeys } from "@/lib/query-client";
+import { DEFAULT_PREVIEW_LOOK, studioMatcap } from "@/lib/studio-matcap";
 
 export type ViewerDisplayMode = "solid" | "xray" | "wireframe";
 
@@ -80,6 +87,8 @@ export interface STLViewerProps {
   overlay?: { url: string; comparison: MeshComparison };
   /** Show only the geometry over this plate of a multi-plate 3MF. */
   plate?: PlateRegion;
+  /** The generated images' look; read from the library when omitted. */
+  look?: PreviewLook;
 }
 
 // The camera needs both shapes: R3F takes the tuple as a JSX prop, the orbit
@@ -104,7 +113,11 @@ function Mesh({
   onGeometrySize,
   comparison,
   overlay = false,
+  look,
+  color,
 }: {
+  look: PreviewLook;
+  color?: string;
   geometry: THREE.BufferGeometry;
   displayMode: ViewerDisplayMode;
   onSized: (size: THREE.Vector3) => void;
@@ -115,6 +128,14 @@ function Mesh({
 }) {
   useUiLocale();
   const meshRef = useRef<THREE.Mesh>(null);
+  const filamentColor = useMemo(() => {
+    if (!color) return undefined;
+    const material = new THREE.Color(color);
+    // Filament black still reflects light. Lift very dark display colors without
+    // changing the source color or washing out the rest of the palette.
+    const luminance = 0.2126 * material.r + 0.7152 * material.g + 0.0722 * material.b;
+    return material.addScalar(Math.max(0, 0.1 - luminance));
+  }, [color]);
   const geometrySizeRef = useRef(onGeometrySize);
   useEffect(() => {
     geometrySizeRef.current = onGeometrySize;
@@ -153,15 +174,37 @@ function Mesh({
 
   return (
     <mesh ref={meshRef} geometry={geometry} onAfterRender={onRendered}>
-      <meshStandardMaterial
-        color={overlay ? "#497bbd" : "#8a93a6"}
-        roughness={0.45}
-        metalness={0.1}
-        wireframe={displayMode === "wireframe"}
-        transparent={overlay || displayMode === "xray"}
-        opacity={overlay ? 0.42 : displayMode === "xray" ? 0.3 : 1}
-        depthWrite={!overlay && displayMode !== "xray"}
-      />
+      {overlay ? (
+        <meshStandardMaterial
+          color="#497bbd"
+          roughness={0.45}
+          metalness={0.1}
+          wireframe={displayMode === "wireframe"}
+          transparent
+          opacity={0.42}
+          depthWrite={false}
+        />
+      ) : filamentColor ? (
+        <meshStandardMaterial
+          color={filamentColor}
+          roughness={0.75}
+          wireframe={displayMode === "wireframe"}
+          transparent={displayMode === "xray"}
+          opacity={displayMode === "xray" ? 0.3 : 1}
+          depthWrite={displayMode !== "xray"}
+        />
+      ) : (
+        // The card thumbnails' studio shade, keyed by the camera-relative
+        // normal, so the 3D view colours every surface like its thumbnail.
+        <meshMatcapMaterial
+          matcap={studioMatcap(look)}
+          toneMapped={false}
+          wireframe={displayMode === "wireframe"}
+          transparent={displayMode === "xray"}
+          opacity={displayMode === "xray" ? 0.3 : 1}
+          depthWrite={displayMode !== "xray"}
+        />
+      )}
     </mesh>
   );
 }
@@ -184,6 +227,8 @@ function Scene({
   comparison,
   comparisonCamera,
   overlay,
+  look,
+  color,
 }: Required<
   Omit<
     STLViewerProps,
@@ -206,6 +251,7 @@ function Scene({
     onLoadedChange?: (loaded: boolean) => void;
     onGeometrySize?: (size: number) => void;
     screenshotScale: ScreenshotScale;
+    color?: string;
     geometry: THREE.BufferGeometry;
     overlayGeometry: THREE.BufferGeometry | null;
     renderer: MeshRenderer;
@@ -429,13 +475,15 @@ function Scene({
     <>
       <PerspectiveCamera ref={cameraRef} makeDefault position={DEFAULT_CAMERA_POSITION} />
       <ambientLight intensity={0.5} />
-      <hemisphereLight args={["#d4e8ff", "#1a1a2e", 0.4]} />
+      <hemisphereLight args={["#eef3ff", "#7d8798", 0.65]} />
       <directionalLight position={[8, 12, 6]} intensity={1.2} castShadow />
-      <directionalLight position={[-6, -4, -8]} intensity={0.25} />
+      <directionalLight position={[-6, 3, -8]} intensity={0.5} />
       <directionalLight position={[0, -8, 0]} intensity={0.15} color="#8899bb" />
       <>
         <Mesh
           key={url}
+          look={look}
+          color={color}
           geometry={geometry}
           displayMode={displayMode}
           onSized={handleSized}
@@ -445,6 +493,7 @@ function Scene({
         />
         {overlay && overlayGeometry && (
           <Mesh
+            look={look}
             geometry={overlayGeometry}
             displayMode="solid"
             onSized={() => {}}
@@ -640,6 +689,10 @@ function usePlateGeometry(
   return plate ?? parsed.geometry;
 }
 
+function isPreviewRequestError(error: ApiError) {
+  return error.status >= 500 || error.code === "network_unreachable";
+}
+
 export function STLViewer({
   url,
   modelId,
@@ -657,8 +710,17 @@ export function STLViewer({
   comparisonCamera,
   overlay,
   plate,
+  look,
 }: STLViewerProps) {
   useUiLocale();
+  const libraryLook = useQuery({
+    queryKey: queryKeys.previewLook,
+    queryFn: ({ signal }) => getPreviewLook({ signal }),
+    enabled: look === undefined,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const shownLook = look ?? libraryLook.data?.preview_look ?? DEFAULT_PREVIEW_LOOK;
   // Tracking *which* url has loaded, rather than a bare boolean, makes the url
   // swap reset the overlay during render instead of through a reset effect.
   const previewPreferences = usePreviewPreferences();
@@ -683,9 +745,9 @@ export function STLViewer({
     onReadyChange?.(meshLoaded && preview.state === "ready");
   }, [meshLoaded, onReadyChange, preview.state]);
 
-  // Share this existing read with the owning file row; do not probe storage again.
+  // The file row reports Artifact failures. Transient preview reads recover in the viewer.
   const primaryFailure =
-    preview.state === "failed"
+    preview.state === "failed" && !isPreviewRequestError(preview.error)
       ? preview.reason
       : parsed.state === "failed"
         ? "invalid_source"
@@ -702,24 +764,25 @@ export function STLViewer({
         : null;
   if (failure !== null)
     return (
-      <div
-        role="status"
-        className="flex h-full min-w-0 flex-col items-center justify-center gap-2 p-6 text-center text-on-surface-variant"
-      >
-        <AlertTriangle className="h-8 w-8" aria-hidden />
-        <p className="text-sm font-medium text-on-surface">{uiText("Failed to load 3D preview")}</p>
-        <p className="max-w-md break-words text-xs leading-relaxed">
-          {stlPreviewMessage(failure.reason)}
-        </p>
+      <div className="w-full min-w-0 px-4">
+        <ReadFailure
+          title={uiText("Failed to load 3D preview")}
+          description={
+            isPreviewRequestError(failure.error)
+              ? userMessage(failure.error)
+              : stlPreviewMessage(failure.reason)
+          }
+          onRetry={failure.retry}
+        />
       </div>
     );
   if (parsed.state === "failed" || (overlay !== undefined && parsedOverlay.state === "failed"))
     return (
-      <div
-        role="status"
-        className="flex h-full items-center justify-center text-on-surface-variant"
-      >
-        {uiText("Failed to load 3D preview")}
+      <div className="w-full min-w-0 px-4">
+        <ReadFailure
+          title={uiText("Failed to load 3D preview")}
+          description={stlPreviewMessage("invalid_source")}
+        />
       </div>
     );
   if (
@@ -767,6 +830,8 @@ export function STLViewer({
         screenshotScale={previewPreferences.screenshotScale}
         comparison={comparison}
         comparisonCamera={comparisonCamera}
+        look={shownLook}
+        color={parsed.color}
         overlay={
           overlay !== undefined && overlayPreview.state === "ready"
             ? { ...overlay, url: overlayPreview.url }

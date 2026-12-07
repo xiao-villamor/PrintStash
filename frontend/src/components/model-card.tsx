@@ -7,7 +7,7 @@ import { useUiLocale } from "@/lib/i18n";
 
 import { LibraryItemLink } from "@/features/library/navigation";
 import { displayModelName } from "@/lib/display-name";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ModelListItem, FileRevisionStatus } from "@/types";
 import { ScanSearch, ArrowUpRight, Maximize2, PanelRight, Star, Tags } from "lucide-react";
 import { useCardDetail, cardDimensions, cardRevisions } from "@/features/library/card-detail";
@@ -18,14 +18,17 @@ import { Button } from "@/components/ui/button";
 import { useLibraryStar } from "@/features/library/mutations";
 import { toast } from "@/lib/toast";
 import { ModelPreviewControls, ModelPreviewFrame } from "@/components/model-preview";
+import { useRegenerateModelPreviews } from "@/features/library/model-previews";
 import { keepOffCard } from "@/lib/card-overlay";
 import { useModelPreviewCard } from "@/lib/use-model-preview-card";
 import { Localized } from "@/components/ui/localized";
 import "./library-items.css";
-import { MODEL_DND_MIME, captureModelDrag } from "@/lib/model-dnd";
+import { useDraggable } from "@dnd-kit/core";
+import type { GalleryDragSource } from "@/components/model-gallery-drag";
 
 import {
   CARD_METRIC_STORAGE_KEY,
+  cardMetricsInDisplayOrder,
   CardMetricId,
   CardMetrics,
   readCardMetrics,
@@ -106,46 +109,6 @@ const METRIC_CONFIG = {
   },
 } satisfies Record<CardMetricId, { abbr: string; getValue: (model: ModelListItem) => string }>;
 
-function RevisionBadge({
-  status,
-  label,
-}: {
-  status: FileRevisionStatus | null | undefined;
-  label?: string | null;
-}) {
-  useUiLocale();
-  if (!status)
-    return (
-      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-        {uiText("library.noRevisionStatus")}
-      </span>
-    );
-  const cfg = REVISION_CONFIG[status];
-  const accessibleLabel = label
-    ? uiText("Revision status: {status}; label: {label}", { status: cfg.label, label })
-    : uiText("Revision status: {status}", { status: cfg.label });
-  return (
-    <span
-      data-revision-status={status}
-      aria-label={accessibleLabel}
-      title={accessibleLabel}
-      className="inline-flex max-w-full items-center gap-1 text-xs text-foreground"
-    >
-      <span
-        className={`h-1.5 w-1.5 shrink-0 rounded-full ${status === "needs_test" ? "bg-warning" : status === "failed" ? "bg-destructive" : "bg-muted-foreground/60"}`}
-        aria-hidden
-      />
-      <span>
-        {status === "known_good"
-          ? uiText("Ready")
-          : status === "needs_test"
-            ? uiText("Needs test")
-            : cfg.label}
-      </span>
-    </span>
-  );
-}
-
 function MetricCell({ id, model }: { id: CardMetricId; model: ModelListItem }) {
   useUiLocale();
   const cfg = METRIC_CONFIG[id];
@@ -168,6 +131,10 @@ function ModelCardInner({
   selected = false,
   onToggleSelect,
   draggable = false,
+  dragging,
+  dragRef,
+  dragListeners,
+  setDragPreviewReset,
   onEditTags,
   onIntent,
   favorites = false,
@@ -184,6 +151,10 @@ function ModelCardInner({
   selected?: boolean;
   onToggleSelect?: (id: number, range?: boolean) => void;
   draggable?: boolean;
+  dragging: boolean;
+  dragRef: (element: HTMLElement | null) => void;
+  dragListeners: ReturnType<typeof useDraggable>["listeners"];
+  setDragPreviewReset: (reset: (() => void) | null) => void;
   onEditTags?: (model: ModelListItem) => void;
   onIntent?: (id: number | null) => void;
   favorites?: boolean;
@@ -191,7 +162,6 @@ function ModelCardInner({
   inspected?: boolean;
 }) {
   useUiLocale();
-  const [dragging, setDragging] = useState(false);
   const starMutation = useLibraryStar();
   const starred =
     starMutation.isPending && starMutation.variables
@@ -199,6 +169,11 @@ function ModelCardInner({
       : model.starred;
   const starBusy = starMutation.isPending;
   const [previewAdmission, preview] = useModelPreviewCard(model.thumbnail_url, model.previews);
+  useLayoutEffect(() => {
+    setDragPreviewReset(preview.clearHover);
+    return () => setDragPreviewReset(null);
+  }, [setDragPreviewReset, preview.clearHover]);
+  const regeneratePreviews = useRegenerateModelPreviews();
   const menuOpener = useRef<HTMLAnchorElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
@@ -209,6 +184,17 @@ function ModelCardInner({
     admitted,
     data: detail,
   } = useCardDetail(model.id, !favorites && model.gcode_file_count > 0);
+  const attachCard = useCallback(
+    (element: HTMLElement | null) => {
+      dragRef(element);
+      const detach = cardRef(element);
+      return () => {
+        detach?.();
+        dragRef(null);
+      };
+    },
+    [cardRef, dragRef],
+  );
   const dimensions = cardDimensions(model.bounding_box);
   const revisions = cardRevisions(detail);
   const revision = revisions.find((file) => file.is_recommended) ?? revisions[0];
@@ -217,13 +203,18 @@ function ModelCardInner({
       ? null
       : (revision?.revision_status ?? model.recommended_revision_status);
   const ps = model.print_summary;
-  const factMetrics: readonly CardMetricId[] =
-    metrics.join(",") === "layer_height,print_time,filament_weight"
-      ? ["print_time", "filament_weight", "layer_height"]
-      : metrics;
+  const factMetrics = cardMetricsInDisplayOrder(metrics);
   const canEditTags = model.effective_role === "edit" || model.effective_role === "admin";
   // A plain click already opens the page when no inspector takes it.
   const opensPage = Boolean(onInspect) && !selectable;
+
+  async function recreatePreviews() {
+    try {
+      await regeneratePreviews(model.id);
+    } catch (error) {
+      toast.error(error);
+    }
+  }
 
   async function toggleStar() {
     if (starBusy) return;
@@ -245,10 +236,10 @@ function ModelCardInner({
         returnFocusRef={menuOpener}
         className="h-full min-w-0"
         aria-label={uiText("Model actions")}
-        contentClassName="w-60 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+        contentClassName="w-60 border border-border bg-popover p-1 text-popover-foreground shadow-lg"
         trigger={
           <article
-            ref={cardRef}
+            ref={attachCard}
             onContextMenu={(event) => {
               event.preventDefault();
               menuOpener.current =
@@ -271,27 +262,18 @@ function ModelCardInner({
             data-favorites={favorites || undefined}
             data-selected={selected || undefined}
             data-inspected={inspected || undefined}
-            draggable={draggable}
-            onDragStart={
-              draggable
-                ? (e) => {
-                    e.dataTransfer.setData(MODEL_DND_MIME, JSON.stringify(captureModelDrag(model)));
-                    e.dataTransfer.effectAllowed = "move";
-                    setDragging(true);
-                  }
-                : undefined
-            }
-            onDragEnd={() => setDragging(false)}
-            className={`${origin ? "" : "animate-card-in"} ${arriving ? "animate-card-arrive" : ""} library-model-card group group/selection-card relative flex h-full flex-col min-w-0 bg-card border rounded transition-[color,background-color,border-color,opacity,scale] duration-press ease-out active:scale-[0.99] motion-reduce:active:scale-100 overflow-hidden ${
+            data-dragging={dragging || undefined}
+            className={`${origin ? "" : "animate-card-in"} ${arriving ? "animate-card-arrive" : ""} library-model-card group group/selection-card relative flex h-full flex-col min-w-0 bg-card border transition-[color,background-color,border-color,opacity,scale] duration-press ease-out active:scale-[0.99] motion-reduce:active:scale-100 overflow-hidden ${
               draggable ? "cursor-grab active:cursor-grabbing" : ""
             } ${dragging ? "opacity-40" : ""} ${
               selected
-                ? "border-border bg-accent text-accent-foreground"
+                ? "border-border-strong bg-accent text-accent-foreground"
                 : "border-border hover:border-border-strong"
             }`}
           >
             {onToggleSelect && (
               <LibraryCardSelection
+                className="library-model-card-selection"
                 selecting={selectable}
                 checked={selected}
                 onChange={() => onToggleSelect(model.id)}
@@ -299,12 +281,13 @@ function ModelCardInner({
               />
             )}
             <LibraryItemLink
+              {...dragListeners}
               origin={origin}
               href={`/models/${model.id}`}
               aria-label={model.name}
               draggable={false}
               data-menu-trigger
-              className="flex min-w-0 flex-col overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="flex min-w-0 flex-col overflow-hidden focus-visible:outline-none"
               onPointerEnter={() => !selectable && onIntent?.(model.id)}
               onFocus={() => !selectable && onIntent?.(model.id)}
               onPointerLeave={() => onIntent?.(null)}
@@ -331,17 +314,7 @@ function ModelCardInner({
                 state={preview}
                 admission={previewAdmission}
                 favorites={favorites}
-              >
-                {/* The footer already says "No G-code yet"; the corner only speaks for a known status. */}
-                {!favorites && cornerStatus && (
-                  <div className="library-card-status">
-                    <RevisionBadge
-                      status={cornerStatus}
-                      label={revision?.revision_label ?? model.recommended_revision_label}
-                    />
-                  </div>
-                )}
-              </ModelPreviewFrame>
+              />
 
               {favorites ? (
                 <div className="library-card-content flex flex-1 flex-col">
@@ -402,12 +375,12 @@ function ModelCardInner({
               )}
             </LibraryItemLink>
             {!selectable && (
-              <ModelPreviewControls name={model.name} state={preview}>
+              <ModelPreviewControls name={model.name} state={preview} onRecreate={recreatePreviews}>
                 {opensPage && (
                   <Button
                     variant="outline"
                     size="icon-sm"
-                    className="library-card-open-page library-preview-reveal pointer-events-auto"
+                    className="library-card-open-page library-preview-reveal pointer-events-auto dark:bg-card/75 dark:hover:bg-card/90 dark:focus-visible:bg-card/90"
                     asChild
                   >
                     <LibraryItemLink
@@ -431,7 +404,8 @@ function ModelCardInner({
                 model={model}
                 detail={detail}
                 admitted={admitted}
-                origin={origin}
+                status={cornerStatus}
+                statusLabel={revision?.revision_label ?? model.recommended_revision_label}
                 dimensions={dimensions}
                 collectionLabel={collectionLabel ?? null}
               >
@@ -440,7 +414,7 @@ function ModelCardInner({
                     <MetricCell key={id} id={id} model={model} />
                   ))}
                   {ps?.material_type && !metrics.includes("material") && (
-                    <span>{ps.material_type}</span>
+                    <span className="library-card-material">{ps.material_type}</span>
                   )}
                   {!ps && <span className="text-muted-foreground">{uiText("Not recorded")}</span>}
                 </div>
@@ -587,6 +561,17 @@ export function ModelCard({
   // preference, so it is the correct initial value rather than something to
   // re-read after mount.
   const [metrics, setMetrics] = useState(readCardMetrics);
+  const dragPreviewReset = useRef<(() => void) | null>(null);
+  const setDragPreviewReset = useCallback((reset: (() => void) | null) => {
+    dragPreviewReset.current = reset;
+  }, []);
+  // Drag context updates may reach every registered Model. Keep the card
+  // contents memoized so only the source changes when a drag starts.
+  const { isDragging, setNodeRef, listeners } = useDraggable({
+    id: `gallery-model:${model.id}`,
+    disabled: !draggable,
+    data: { model, clearHover: () => dragPreviewReset.current?.() } satisfies GalleryDragSource,
+  });
 
   useEffect(() => {
     function onStorage(e: StorageEvent) {
@@ -608,6 +593,10 @@ export function ModelCard({
         selected={selected}
         onToggleSelect={onToggleSelect}
         draggable={draggable}
+        dragging={isDragging}
+        dragRef={setNodeRef}
+        dragListeners={listeners}
+        setDragPreviewReset={setDragPreviewReset}
         onEditTags={onEditTags}
         onIntent={onIntent}
         favorites={favorites}

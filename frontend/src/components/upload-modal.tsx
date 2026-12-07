@@ -1,5 +1,7 @@
 "use client";
 
+import { mergeFolderItems, prepareFolderArchive } from "@/lib/folder-archive";
+import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { useContentReveal } from "@/lib/use-content-reveal";
 import { useTaxonomyCommands } from "@/features/library/taxonomy";
 
@@ -7,11 +9,11 @@ import { uiMessage } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useI18n, useUiLocale } from "@/lib/i18n";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { vaultConfigOptions } from "@/lib/queries/settings-config";
 import { librarySourcesOptions } from "@/lib/queries/settings-library-sources";
-import { ChevronDown, File as FileIcon, Loader2, Plus, Upload, X } from "lucide-react";
+import { ChevronDown, File as FileIcon, Loader2, Plus, Upload, X, RefreshCw } from "lucide-react";
 import { useCollectionLookup, useCollectionSearch, useTags } from "@/lib/queries";
 import { CollectionPicker } from "@/components/collection-picker";
 import { toast } from "@/lib/toast";
@@ -142,9 +144,25 @@ export function UploadModal({
   // ingest task. No mesh+G-code linking (that stays on the "Files" tab).
   // Picking/dropping a folder mirrors its subfolders into nested collections.
   const [bulkSelection, setBulkSelection] = useState<BulkSelection>(EMPTY_BULK);
+  const [archiveInFiles, setArchiveInFiles] = useState(false);
   const bulkFiles = bulkSelection.kind === "bulk" ? bulkSelection.items : [];
   const zipFile = bulkSelection.kind === "zip" ? bulkSelection.file : null;
   const submissionKind = mode === "files" ? "files" : bulkSelection.kind;
+
+  const [folderReview, setFolderReview] = useState(true);
+  const folderPreparation = useRef<AbortController | null>(null);
+  useEffect(() => () => folderPreparation.current?.abort(), []);
+  useEffect(() => {
+    if (!open) folderPreparation.current?.abort();
+  }, [open]);
+  const hasFolder = bulkFiles.some((item) => item.relPath !== "");
+  const modelFiles = bulkFiles.filter(isBulkModel);
+  const nothingToUpload =
+    submissionKind === "files"
+      ? !meshFile && !gcodeFile
+      : submissionKind === "bulk"
+        ? modelFiles.length === 0
+        : !zipFile;
   const bulkRef = useRef<HTMLInputElement>(null);
   const bulkFolderRef = useRef<HTMLInputElement>(null);
   const [modelName, setModelName] = useState("");
@@ -155,8 +173,8 @@ export function UploadModal({
   const tagScope = useRef(0);
   const [submitting, setSubmitting] = useState(false);
   // Mounted-source write-back: when library sources are enabled, new uploads can target a
-  // writable mounted source.
-  // instead of vault storage. Empty string = vault.
+  // mounted source whose write-back is switched on instead of vault storage. Read-only
+  // sources are never offered. Empty string = vault.
   const config = useQuery({
     ...vaultConfigOptions(),
     enabled: open && !!user?.is_superuser,
@@ -177,6 +195,7 @@ export function UploadModal({
       ? sources.data.items.filter(
           (library) =>
             library.enabled &&
+            library.writeback_enabled &&
             library.binding_state === "bound" &&
             (library.source_kind ?? "mounted") === "mounted",
         )
@@ -311,6 +330,19 @@ export function UploadModal({
   // Merge newly picked/dropped meshes into the bulk queue (drops non-mesh
   // files and duplicates), then surface a notice for anything skipped.
   function addBulkItems(items: BulkItem[]) {
+    // A folder keeps its guides and images so review can retain them as Documents.
+    if (hasFolder || items.some((item) => item.relPath !== "")) {
+      try {
+        setBulkSelection({ kind: "bulk", items: mergeFolderItems(bulkFiles, items) });
+      } catch {
+        toast.error(
+          uiText(
+            "Two selected files have the same folder path. Remove the earlier file before replacing it.",
+          ),
+        );
+      }
+      return;
+    }
     const models = items.filter(isBulkModel);
     const archives = items.filter(({ file }) => isArchiveFile(file.name));
     if (models.length > 0) {
@@ -347,6 +379,8 @@ export function UploadModal({
     setGcodeFile(null);
     setMode("files");
     setBulkSelection(EMPTY_BULK);
+    setFolderReview(true);
+    folderPreparation.current?.abort();
     setModelName("");
     setPickedCollection(null);
     setSelectedTags([]);
@@ -374,7 +408,10 @@ export function UploadModal({
 
   function doInspectZip() {
     if (!collectionGate() || submitting || !zipFile) return;
-    const file = zipFile;
+    queueArchive(zipFile);
+  }
+
+  function queueArchive(file: File) {
     const taskId = createTask({
       title: uiMessage("Upload {value1}", { value1: String(file.name) }),
       detail: uiText("Transferring file"),
@@ -390,6 +427,34 @@ export function UploadModal({
     close();
   }
 
+  async function reviewFolder() {
+    if (!collectionGate() || submitting) return;
+    const session = getSessionVersion();
+    const controller = new AbortController();
+    folderPreparation.current = controller;
+    setSubmitting(true);
+    try {
+      const file = await prepareFolderArchive(bulkFiles, controller.signal);
+      controller.signal.throwIfAborted();
+      requireSessionVersion(session);
+      queueArchive(file);
+    } catch (error) {
+      if (controller.signal.aborted || session !== getSessionVersion()) return;
+      toast.error(
+        error instanceof Error && error.message === "folder_size_limit"
+          ? uiText(
+              "Folder review accepts up to 256 MiB. Choose separate Models or upload an archive prepared on your computer.",
+            )
+          : uiText(
+              "The folder could not be prepared. Check for conflicting paths or choose a smaller folder (up to 2000 files).",
+            ),
+      );
+      setSubmitting(false);
+    } finally {
+      if (folderPreparation.current === controller) folderPreparation.current = null;
+    }
+  }
+
   function doSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (submitting || pendingTagCount > 0 || (sourceMode && destinationBlocked)) return;
@@ -398,11 +463,15 @@ export function UploadModal({
       return;
     }
     if (submissionKind === "bulk") {
-      if (bulkFiles.length === 0) return;
+      if (hasFolder && folderReview && !sourceSelected) {
+        void reviewFolder();
+        return;
+      }
+      if (modelFiles.length === 0) return;
       if (!collectionGate()) return;
       void runBulkModelUpload(
         {
-          files: bulkFiles,
+          files: modelFiles,
           collection: collectionPath,
           tagsForUpload: [...selectedTags],
           libraryId: targetLibraryId,
@@ -411,8 +480,8 @@ export function UploadModal({
       );
       toast.success(
         uiText("uploads.queued", {
-          value1: String(bulkFiles.length),
-          count: Number(bulkFiles.length),
+          value1: String(modelFiles.length),
+          count: Number(modelFiles.length),
         }),
       );
       reset();
@@ -485,7 +554,7 @@ export function UploadModal({
       open={open}
       onClose={close}
       labelledBy="upload-modal-title"
-      className={`upload-dialog border border-border bg-card shadow-lg ${onboarding ? "upload-dialog-onboarding" : "upload-dialog-standard"}`}
+      className={`upload-dialog overflow-hidden rounded-lg border border-border bg-card shadow-dialog ${onboarding ? "upload-dialog-onboarding" : "upload-dialog-standard"}`}
     >
       <>
         <div className="upload-dialog-heading flex items-start justify-between gap-4 border-b border-border px-6 py-6">
@@ -521,7 +590,7 @@ export function UploadModal({
         </div>
 
         {!auth.isAuthenticated && (
-          <div className="mx-6 mt-4 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-200 font-mono">
+          <div className="mx-6 mt-4 rounded border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning font-mono">
             {uiText("Sign in before uploading.")}{" "}
             <a href="/login" className="underline">
               {uiText("Open login")}
@@ -603,6 +672,12 @@ export function UploadModal({
                     accept={SOURCE_ACCEPT}
                     file={meshFile}
                     setFile={(f) => {
+                      if (f && isArchiveFile(f.name)) {
+                        setMeshFile(null);
+                        setArchiveInFiles(true);
+                        return;
+                      }
+                      setArchiveInFiles(false);
                       setMeshFile(f);
                       if (f) autoName(f);
                     }}
@@ -624,24 +699,81 @@ export function UploadModal({
                     dropLabel={uiText("Drop G-code or")}
                     inputRef={gcodeRef}
                   />
+                  {archiveInFiles && (
+                    <div
+                      role="alert"
+                      className="col-span-full flex flex-wrap items-center gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                    >
+                      <span className="min-w-0 flex-1">
+                        {uiText("ZIP archives are uploaded from the Bulk tab.")}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => {
+                          setArchiveInFiles(false);
+                          setMode("bulk");
+                        }}
+                      >
+                        {uiText("Open Bulk tab")}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ) : (
-                <BulkFiles
-                  items={bulkFiles}
-                  archive={zipFile}
-                  fileInputRef={bulkRef}
-                  folderInputRef={bulkFolderRef}
-                  onAddItems={addBulkItems}
-                  onRemove={(idx) =>
-                    setBulkSelection((prev) =>
-                      prev.kind === "bulk"
-                        ? { kind: "bulk", items: prev.items.filter((_, i) => i !== idx) }
-                        : prev,
-                    )
-                  }
-                  onClear={() => setBulkSelection(EMPTY_BULK)}
-                  onRemoveArchive={() => setBulkSelection(EMPTY_BULK)}
-                />
+                <>
+                  {hasFolder && (
+                    <fieldset className="mb-4 space-y-2 rounded border border-border p-3 text-sm">
+                      <legend className="px-1 font-medium">{uiText("Folder intake")}</legend>
+                      {!sourceSelected && (
+                        <label className="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="folder-intake"
+                            checked={folderReview}
+                            onChange={() => setFolderReview(true)}
+                          />
+                          {uiText("Review grouping and guides before importing")}
+                        </label>
+                      )}
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="folder-intake"
+                          checked={!folderReview || sourceSelected}
+                          onChange={() => setFolderReview(false)}
+                        />
+                        {uiText("Import separate Models directly")}
+                      </label>
+                      <p className="text-muted-foreground">
+                        {folderReview && !sourceSelected
+                          ? uiText(
+                              "Next: choose separate Models or a Multipart, edit piece names and select Documents. Files use managed storage.",
+                            )
+                          : uiText(
+                              "Only Model files will be imported. Images, guides and other files will be omitted.",
+                            )}
+                      </p>
+                    </fieldset>
+                  )}
+                  <BulkFiles
+                    items={bulkFiles}
+                    archive={zipFile}
+                    fileInputRef={bulkRef}
+                    folderInputRef={bulkFolderRef}
+                    onAddItems={addBulkItems}
+                    onRemove={(idx) =>
+                      setBulkSelection((prev) =>
+                        prev.kind === "bulk"
+                          ? { kind: "bulk", items: prev.items.filter((_, i) => i !== idx) }
+                          : prev,
+                      )
+                    }
+                    onClear={() => setBulkSelection(EMPTY_BULK)}
+                    onRemoveArchive={() => setBulkSelection(EMPTY_BULK)}
+                  />
+                </>
               )}
             </div>
 
@@ -675,7 +807,7 @@ export function UploadModal({
                     onChange={(e) => setModelName(e.target.value)}
                     className={
                       onboarding
-                        ? "upload-field h-10 w-full border border-input bg-card px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                        ? "upload-field h-10 w-full rounded-md border border-input bg-field-surface px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                         : "upload-field"
                     }
                     placeholder={
@@ -717,7 +849,7 @@ export function UploadModal({
                           aria-haspopup="dialog"
                           aria-expanded={catOpen}
                           title={selectedCollectionLabel || undefined}
-                          className="upload-field flex items-center gap-2"
+                          className="upload-field dropdown-field flex items-center gap-2"
                         >
                           <span className="min-w-0 flex-1 truncate text-left">
                             {selectedCollectionLabel ||
@@ -905,7 +1037,7 @@ export function UploadModal({
             {!onboarding && sourceMode && (libraries.length > 0 || sourceSelected) && (
               <p className="mt-2 text-xs text-muted-foreground">
                 {uiText(
-                  "Eligible mounted sources use create-only write-back. Revisions to a linked model follow that source automatically.",
+                  "Only mounted sources with write-back on are listed; files are created, never overwritten. Revisions of a model in a read-only source are saved to the vault.",
                 )}
               </p>
             )}
@@ -924,6 +1056,7 @@ export function UploadModal({
                       else void sources.refetch();
                     }}
                   >
+                    <RefreshCw className="h-4 w-4" aria-hidden />
                     {uiText("Retry")}
                   </Button>
                 )}
@@ -938,11 +1071,21 @@ export function UploadModal({
                 )}
               </p>
             )}
+            {nothingToUpload && !submitting && (
+              <p id="upload-submit-reason" className="self-center text-xs text-muted-foreground">
+                {submissionKind === "bulk"
+                  ? uiText("Add a model file to upload.")
+                  : submissionKind === "zip"
+                    ? uiText("Choose a ZIP archive to prepare.")
+                    : uiText("Choose a model or G-code file to upload.")}
+              </p>
+            )}
             <Button type="button" variant="outline" onClick={close}>
               {uiText("Cancel")}
             </Button>
             <Button
               type="submit"
+              aria-describedby={nothingToUpload && !submitting ? "upload-submit-reason" : undefined}
               aria-busy={pendingTagCount > 0}
               disabled={
                 submitting ||
@@ -951,11 +1094,7 @@ export function UploadModal({
                 (!user?.is_superuser && !collectionPath) ||
                 // A destination that has not resolved yet would land at the root.
                 (collectionPath !== "" && chosenCollection === null) ||
-                (submissionKind === "files"
-                  ? !meshFile && !gcodeFile
-                  : submissionKind === "bulk"
-                    ? bulkFiles.length === 0
-                    : !zipFile)
+                nothingToUpload
               }
             >
               {submitting ? (
@@ -964,17 +1103,19 @@ export function UploadModal({
                   {submissionKind === "zip" ? uiText("Preparing archive…") : uiText("Working…")}
                 </>
               ) : submissionKind === "bulk" ? (
-                bulkFiles.length > 0 ? (
-                  uiText("counts.uploadModels", { count: bulkFiles.length })
+                hasFolder && folderReview && !sourceSelected ? (
+                  uiText("Prepare folder review")
+                ) : modelFiles.length > 0 ? (
+                  uiText("counts.uploadModels", { count: modelFiles.length })
                 ) : (
-                  uiText("Upload to vault")
+                  uiText("Upload to Library")
                 )
               ) : submissionKind === "zip" ? (
                 uiText("Prepare archive")
               ) : onboarding ? (
                 t("setup.addModel")
               ) : (
-                uiText("Upload to vault")
+                uiText("Upload to Library")
               )}
             </Button>
           </div>
@@ -1053,7 +1194,7 @@ function FileSlot({
           {file ? (
             <div className="flex w-full min-w-0 items-center gap-2">
               <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate text-left text-xs font-medium">
+              <span className="min-w-0 flex-1 wrap-anywhere text-left text-xs font-medium">
                 {file.name}
               </span>
               <span className="shrink-0 font-mono text-3xs text-muted-foreground">
@@ -1263,7 +1404,7 @@ export function BulkFiles({
       {archive && (
         <div
           key={`${archive.name}:${archive.size}:${archive.lastModified}`}
-          className={`flex items-center gap-2 border border-border bg-muted px-3 py-2 ${archive === initialQueue.archive ? "" : "animate-card-arrive"}`}
+          className={`flex items-center gap-2 rounded-md border border-border bg-muted px-3 py-2 ${archive === initialQueue.archive ? "" : "animate-card-arrive"}`}
         >
           <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate text-xs">{archive.name}</span>

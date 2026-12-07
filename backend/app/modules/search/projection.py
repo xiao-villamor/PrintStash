@@ -8,6 +8,7 @@ its cursor commit together; a crash can replay a page without losing a change.
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
+from itertools import batched
 
 from printstash_core.search.passages import SearchSubject, SubjectType
 from sqlalchemy import and_, literal, or_, union, update
@@ -149,17 +150,23 @@ class LibraryProjection:
             else sqlite_insert
         )
         now = utcnow()
-        for source in sources:
+        # Keep each multi-row upsert below SQLite's conservative bind limit.
+        for batch in batched(sources, 64, strict=False):
             statement = insert(SearchProjectionRequest).values(
-                source_kind=source.kind,
-                source_id=source.id,
-                revision=1,
-                cursor_kind="",
-                cursor_id=0,
-                attempts=0,
-                next_attempt_at=now,
-                created_at=now,
-                updated_at=now,
+                [
+                    dict(
+                        source_kind=source.kind,
+                        source_id=source.id,
+                        revision=1,
+                        cursor_kind="",
+                        cursor_id=0,
+                        attempts=0,
+                        next_attempt_at=now,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                    for source in batch
+                ]
             )
             session.execute(
                 statement.on_conflict_do_update(

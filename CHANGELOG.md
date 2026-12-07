@@ -2,6 +2,218 @@
 
 ## Unreleased
 
+**Development builds with ClickHouse analytics require a telemetry backup before
+upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse-to-duckdb).
+
+### Added
+
+- Add monthly print aggregates, bounded printer temperature series, editable telemetry retention, and projection health in embedded DuckDB.
+- Statistics now lets administrators inspect outcomes by printer and G-code revision, see frozen filament costs and their coverage, and open the jobs behind the totals.
+- Administrators can classify a failed print when recording it and correct the category from the Model or printer history. PrintStash recognizes supported Bambu filament runout codes and Klipper heater errors.
+- Printer Telemetry reads live and historical temperatures, heater targets, fan readings and state coverage. Share a selected range or open telemetry and its thermal summary from a print run.
+- Statistics includes local business time series, and Fleet analytics shows utilization and state history across printers.
+- The analytics API returns bounded printer and print telemetry with explicit coverage gaps, alongside local calendar series for print outcomes, success rates, cost and filament.
+- The analytics catalog measures printer utilization from recorded states and maintenance windows, with separate totals for known offline time and gaps in coverage.
+- An optional DuckDB command exports monthly print outcomes, filament usage, and recorded cost by printer.
+- Administrators can choose the supersampling of generated Model images (1×, 1.5× or 2×) in Settings → Previews to trade edge smoothness for render time.
+- Statistics surfaces print insights with sample counts, confidence intervals, daily charts for the exact print cohort and personal feedback. Administrators can confirm duration corrections and maintenance windows, subscribe to insights and see matching failure history before queueing.
+- Mounted Library sources are read-only by default. Adding and scanning a folder writes nothing into it, so it works on a `:ro` mount, and new revisions of its Models are saved to the vault; the revision dialog says so. Write-back into the folder is now a per-source switch in Settings. Sources enrolled by an earlier release keep write-back on.
+- A scan that finds many indexed files missing, on a mounted or remote source, now stops and lists them in Settings. Approve that exact number to remove them; files moved to another folder of the source keep their Model and history.
+- Archive imports open archives inside the uploaded archive, such as a ZIP of per-part RAR or 7z files, as folders of the review, up to three layers by default (`VAULT_MAX_ARCHIVE_LAYERS`). Their models import into collections named after each archive. An inner archive that is password-protected, damaged, nested too deep, over a limit or in an unsupported format is listed with its reason while the rest stays importable.
+
+### Changed
+
+- The browser extension's Settings tab groups its preferences like PrintStash Settings. The page button's style and corner sit beside a live preview and dim while the button is off. Its switches match the app's.
+
+### Fixed
+
+- Exclude prints from Statistics while their printer, Model, Artifact, or collection is in Trash. Restoring those records restores their contribution to the totals.
+
+- Fix browser-extension uploads returning a server error on filesystems that use unsigned 64-bit inode numbers.
+- Keep MakerWorld packages selectable when a print profile name contains a greater-than sign.
+- Fix the thermal deviation calendar series in the analytics API, which returned a server error.
+- **Scan large NAS libraries on PostgreSQL.** Folder names up to 255 characters, deep folder trees, long file paths and long slicer header values no longer fail with `value too long for type character varying`. A file that does fail no longer stops the rest of the scan. Very long folder names get a shortened, unique collection slug.
+- Workers started together with a fresh API wait for first-run setup instead of running Jobs with the settings they found before it, which made library scans fail with `root_marker_mismatch` until the workers restarted.
+- Workers deriving G-code at the same time no longer fail when they detect the same printer or filament profile.
+- Vault migrations on PostgreSQL can record entering recovery; the audit entry no longer exceeds its column.
+
+### Removed
+
+- Remove the `VAULT_PORTABLE_MANIFEST_MAX_MB` and `VAULT_MEDIA_WORKER_TIMEOUT_SECONDS` settings. No release ever read them, so setting them had no effect; existing values are ignored as before.
+
+### Performance
+
+- Speed up long printer telemetry ranges and fleet state history by reusing derived state intervals and complete measurement rollups.
+- Statistics time series for users with shared collections answer in about a quarter of a second at 100,000 prints and 25,000 collections, instead of more than a minute.
+- Daily, weekly and monthly Statistics series in a local time zone are about twice as fast, because only bucket boundaries are converted to local time.
+- Reduce the work needed to generate CPU thumbnails by reusing WebP setup across workers and finding duplicate triangles faster.
+- Let large binary STL covers rendered by streaming share the worker memory budget with other thumbnails.
+- Reduce temporary geometry copies when computing normals for CPU thumbnails.
+- Read ASCII STL sources with the native reader when the image includes it, with the same facets, limits and errors as the Python reader, which remains the fallback.
+- Render CPU covers with native kernels for the floor grid, hit ordering, normals and studio shading when the image includes them. Covers stay byte-identical, and the renderer falls back to NumPy when the module is missing or incompatible.
+- Reduce database work when listing Documents and profile usage, exporting assemblies and provenance, and preparing search index batches. Printer inventory sync now matches files in batches and commits a complete refresh together.
+- Scan libraries where many files share a name, such as `Base.stl` in every folder, without slowing down as the library grows. On a 16,000-file test library the previous code indexed 5,020 files in 20 minutes; the whole library now scans in 4 to 8 minutes. Scans also resolve each folder's collection once and write each new file in one commit, which makes a 16,000-file scan on PostgreSQL 20% faster (527 s to 423 s) with 23% fewer database statements.
+
+## 0.16.0
+
+**Back up before upgrading.** This release updates the application database and
+the DBOS engine. Stop all API and worker processes and restart them together on
+the same image. See the [0.16.0 upgrade notes](UPGRADE.md#0160-notes), including the
+[intermittent DBOS restart error](UPGRADE.md#intermittent-dbos-error-on-restart).
+
+### Fixed
+
+- Retry discovery of pending background work when another source holds the shared lane, so new model covers can start before the next periodic scan.
+- Keep the Library reading position when a resize changes the number of columns while the viewport starts between two card rows.
+- Keep Connect MCP aligned beside the workspace menu when it opens during the parent menu's animation.
+- Return the OAuth `invalid_grant` error when a remote MCP authorization code or refresh token can no longer be exchanged.
+- Restore browser extension uploads from MakerWorld and other supported marketplaces on PrintStash v0.15.1. Older servers receive file captures for review in Pending Imports.
+
+- Mark Moonraker printers offline when their status connection drops, so queued prints wait for the printer to reconnect.
+- Report storage cleanup for the files in the requested purge, including any still pending, and retry authorized deletions hourly even with Trash expiry disabled.
+- Keep Model descriptions readable as the 3D preview resizes by giving them the full inspector width and limiting line length.
+- Give attachments a larger reading area, add fit-to-page and fit-to-width controls for PDFs, and use the standard field and tabs in the Markdown editor.
+- Keep the server responsive when removing a printer during a concurrent database write.
+- Keep keyboard focus out of action menus as they close.
+- Let keyboard users close a read-only Model actions menu with Escape.
+- Show a new capture in Pending Imports as soon as the server confirms it.
+- Put the calculated geometric SHA-256 in the source file facts.
+- Keep Library filters, sorting, and More on the same row at phone widths.
+- Preserve the Library reading position after removing a favorite from the card menu.
+- Show saved 3MF project settings before the first sliced G-code revision is added.
+- Keep collection search and the collection cover picker working on older SQLite versions.
+- Keep archive review compact by separating optional Documents from omitted files and aligning file details beside long names.
+- Label the header breadcrumb Library, matching the collection sidebar, and show it once on Model and document detail pages.
+- Round the chosen segment of the two-state filter controls (Printed: Any, Printed, Not printed) instead of showing square corners inside the rounded border.
+- Give multipart set cards the same right-click and keyboard context menu as Models and collections (open, favorite, edit tags).
+- Keep Model details usable when its preview fails, and put the explanation and filled Retry button inside the preview pane. Keep multipart selections during library refreshes, and avoid refreshing the Library when a source scan only records new timestamps or storage markers ([#668](https://github.com/xiao-villamor/PrintStash/issues/668)).
+
+- Keep one primary action on Pending Imports, Backups and the printer queue, align the Library title with other pages, use Library for its browsing controls, show failed import details inline, and skip unavailable Trash thumbnails and disabled external library reads.
+
+- Close the seventh audit pass: the dark sign-in panel follows the theme, disabled primary buttons stay readable, the collections filter has an accessible name, Refresh has its icon on Builds, Backups, Background work and Storage, Pending Imports and Build history use one name in the top bar, "Vault only" becomes "Not on a printer" or "No collection", and the Search header and multipart content line up with the other pages.
+- Align the Trash, Search and multipart headers with every other page, give Refresh and Retry their icon, tie every field error to its control, name the printer and channel fields in their errors, fill the Revision picker like the other pickers, keep disabled buttons readable, demote a "# Title" inside Markdown to a section heading, and give small text buttons a 24px target.
+- Close the third audit pass: Add library source and Edit details explain what is missing instead of a toast or a silent disabled button, Move here says a destination is needed, pricing percentages mark the invalid field, Selection mode has one exit, breadcrumb links are 24px tall, and Search uses the standard page title size.
+- State why a primary action is unavailable (upload, tag, access grant, spool cost, Spoolman), explain invalid pricing percentages, show Pending Imports rows with the same status chip and delete icon as their detail page, raise one toast for a ZIP, say "The server had a problem" for 5xx errors, name the field in required errors, and use one focus ring on tree rows and resize handles.
+- Report two more invalid values beside the field: a Spoolman base URL that is not a full URL, and a negative Trash retention. Breadcrumb links are 24px tall.
+- Close the second audit pass: a server error while confirming the stored login keeps you signed in, failed Pending Imports put the message and Retry in one padded block with the item title as heading and a status chip, new collection and Add source and Add revision explain what is wrong beside the field, ZIP files chosen in the Files tab point to the Bulk tab, toast descriptions and secondary text on selected rows meet 4.5:1, the rail hover is visible, checkboxes and switches have a 24px target, and header actions carry their icon.
+- Finish the audit follow-ups: filament, printer, capture and channel forms report errors beside the field, Share rejects an expiry outside 1–365 days (also on the API), a failed Printers load shows one error with Retry, the pairing code has a Copy button, the library has one name and icon in every navigation, the Fleet summary reflows at narrow widths, offline printers no longer request heater history, and the task panel closes when focus leaves it. The login page no longer stacks an expiry notice, a connection error and a provider error for one outage.
+- Make the interface consistent after a UI audit. Failed reads show one error block with Retry, forms report missing or invalid fields under the field instead of the browser bubble, optional fields say "(optional)", password fields share one reveal button, and tabs, selected states, field heights and focus rings share one look. Destructive actions use the danger button, settings toggles are switches, Retry is always an outline button, and header actions such as Upload, New collection, New multipart set, Add printer and Refresh carry an icon. Disclosure triangles became visible sections. Phones keep the collection title readable, stack the Add printer model row, fade clipped tab strips, use a two-column KPI grid and no longer leave a gap above the bottom navigation. Panels, cards, dialogs and boxes all use the same rounded corners, hovering a card no longer looks like the open one, status toasts use the status colour, and the notification bell shows how many tasks are running.
+- Suggest IP addresses when adding a printer and explain that `.local` names usually can't be resolved from the container. Printer diagnostics now check the address first and name an unresolvable `.local` or other hostname instead of reporting a generic connection failure.
+- Open Trash from one workspace with an aligned selection header and a clearer review of expired items.
+- Keep the Model details title and actions clear while scrolling past the image preview. Show G-code in the full Model page and give its toolbar and layer controls dedicated space.
+- Open the Library details preview without briefly showing the cover during loading.
+- Round sidebar highlights, workspace menu highlights, and image preview indicators. Soften preview arrows with a filled background. Match Library loading cards to the current card design.
+- Keep the Settings header in place. Scroll the sidebar options and the current panel independently. Use a shorter, inset scrollbar and align the paired Overview cards.
+- Group identical confirmation notices, dismiss them sooner, and provide a visible close button.
+- Focus the collection tree when opening it by shortcut. Use arrows or W/A/S/D to move between folders and Models, with a rounded focus outline on the whole row.
+- Use the keyboard in filtered collections. Press G to focus Library results, then use the arrow keys to move between them.
+- Keep keyboard focus in Collections when opening or closing Model details from the tree.
+- Let each browser show or hide the view name and position on Model cards.
+- Show a compact status label when AI Search is on. Use a neutral Library search focus border and consistent filled dropdowns with rounded menus.
+- Anchor dropdowns below their controls when there is room, with upward placement near the viewport edge.
+- Use cards for the Library gallery and simplify its More menu.
+- Center first-run setup and let the administrator choose the preview color, floor grid, and number of views before reviewing the account and storage choices.
+- Give sign-in and first-run setup a print illustration with a soft white background and a clearer grid in dark mode.
+- Use the Encaje logo in the app and its icons, with graphite in light mode and soft white in dark mode.
+- Keep reusable pricing templates in Profiles and show the rates applied to each Model revision. Use a separate editing view for one-off estimate inputs.
+- Let cost estimates use printers with a linked cost profile. Prefer the printer recorded for that revision or an unambiguous match from the G-code.
+- Select catalog printer models and common nozzle sizes in Profiles. Operating costs offer editable lifetime and published power defaults.
+- Link printer profiles to assigned machines and filament profiles to printers with matching loaded material.
+- Set default margin and tax in Settings → Pricing. Model estimates show their pricing breakdown with two decimal places.
+- Give dark Library cards a neutral hover border and a shadow that follows the rounded corners. Use the same tighter corners on Models, Multipart Models, and their loading cards.
+- Show all AI Search preparation steps with the current step highlighted. Put location choices in view when changing setup and use the shared Settings layout for readiness, index checks, and actions. Open search types, servers, and technical settings as dedicated views.
+- Give the multi-plate tray its own row and keep the selected plate visible when switching views. Improve lighting on dark filament.
+- Align the model's Print actions and add space to attachment rows.
+
+- Upgrades from 0.13 or earlier preserve legacy `generic` background job records and translate them to the current upload job kind before installing the job-kind constraint.
+
+- Bambu LAN connects on Python 3.14 with bundled Bambu CA certificates that lack the Key Usage extension.
+
+- PostgreSQL library browsing works when none of the requested Models have an automatic thumbnail.
+
+- “Preparing previews” completes after a successful rebuild even when older library failures remain, and gives a specific reason when new preview work fails.
+
+- A card whose published views cannot be read now offers a compact retry icon that asks the server to recreate the Model's views (`POST /api/v1/models/{id}/previews/regenerate`), then looks again. The request is refused while multi-angle views are switched off.
+
+- Library card controls stay visible over any cover. The selection box, the previous and next arrows and the view label are outlined chips with their own fill, so they no longer disappear into the dark area around a photo or render.
+
+- Model details lead with the next print action, group revisions and production costs under Print, and keep source files, publication data, and recorded results in their own sections. Opening a source or profile preserves the return to the original library view. Overview shows the current revision, the estimate source, and the next print action. Tags save from the inline picker, and Prepare print carries over the selected preview plate.
+
+- Printer errors appear in red on the farm routing map, and the fleet summary uses color to distinguish ready printers from those needing attention. The printer file explorer keeps file facts and actions closer together on wide screens.
+- The Add printer dialog groups connection fields and labels optional model information. Account creation marks email optional, requires matching passwords, and lets administrators reveal both entries.
+- Vault administrators can delete accounts while preserving their activity history. Disabled accounts can also be deleted.
+- Browser extension setup explains how to finish connecting. Storage shows measurement details directly and gives the usage breakdown and history chart separate space.
+- Maintenance explains each check, shows what a running check is doing, and loads the findings behind the latest result.
+
+- Storage shows verification badges and a compact control for measurement details. Imports puts browser pairing beside extension setup and keeps upload capacity checks in the upload flow.
+- Model screenshots offer resolution in the viewer. Generated Model images have three additional colour choices, and Settings is available from the workspace menu.
+- Saved views actions open beside the sidebar's three-dot button. An empty list offers the action to save the current view.
+- Fleet cards use the latest print status automatically. The routing map animates active prints alongside queued routes.
+- Fleet cards keep their height when a print starts or finishes.
+- Text fields, textareas and selectors use the same field surface throughout the app in both themes.
+- Change Model card metrics directly on the example card and see the new sample value immediately.
+
+### Performance
+
+- Load and restore the library sidebar faster for users with access to shared collections.
+
+- Model details shows the selected cover during opening and initializes the interactive body after the pane docks.
+- The Library filter picker opens and closes immediately without rerendering the gallery for the toggle.
+
+### Changed
+
+- Move a multipart set between collections by dragging it in the collection tree, like a Model or a folder. Drop it on All Models to take it out of every collection.
+- Make multipart sets easier to find and create. **New multipart set** is now a visible button in the Library header, and selecting Models offers **Group as multipart set**. The creation dialog puts the collection beside the name, lists the chosen Models with their previews above the browser, and lets you remove one without leaving the dialog. A multipart set page opens with its cover, counts and how many parts are ready to print, and each part shows whether it is ready, needs G-code, needs a variant choice, or has lost its Model.
+- Collections moves the workspace as one surface and fits the grid after the slide. Model details reflows nearby and wrapping cards without a second layout change when the pane docks. Closing Model details returns focus to a card or control in the library.
+
+- The Trash page uses rounded surfaces and icons on its actions, shows how many days each deleted item has left (the last three days in the destructive tone), and has an illustrated empty state.
+
+- An empty collection now shows an illustration, one Upload files action and a drop hint, instead of also offering Import from URL and Connect folder or NAS, which add to the library rather than to that collection.
+
+- Printers: each printer card now has a right-click menu (or Shift+F10) with Open page, Edit connection, Set model and Remove printer, replacing the card footer and the Manage printers tab. The fleet summary sits under the tabs, jobs that are printing animate on the routing graph, the Profiles page, slicer configurations and their dialogs follow the new surface style, and the printer detail page shows the printer photo and its status in the header, uses status pills in Files, Jobs and Diagnostics, and groups Settings into section cards with a section list, switches and a sticky save bar. The dark theme uses a softer destructive red.
+
+- Library cards are 280 px wide and show the revision status as one badge beside the revision, with time, weight and layer height on one line. The model panel shows the same badge in its header, labelled key figures for the recommended revision, and the collection, creation date and source link under the description.
+
+### Added
+
+- View printers and manage the print queue over MCP. Compare tested G-code by estimated run cost, read saved production estimates, and review print statistics.
+
+- Open Claude setup, ChatGPT's manual setup instructions, or the MCP guide from **Connect MCP** in the workspace menu.
+
+- Start common MCP workflows with prompts for library organization, part search, design reuse, multipart projects, remote libraries, and upgrades.
+
+- MCP clients receive setup documentation and workflow guidance when connecting to PrintStash.
+
+- Connect assistants to PrintStash over HTTPS with OAuth. Users & Access has a prefilled web connector for Claude and links to the setup guide for Claude Code and Codex.
+
+- Grant a user access to all collections at once, or choose whether an individual collection grant includes sub-collections.
+
+- Download original designs from the MCP, preview bulk library changes, link printable variants, search by function or measured dimensions, and create multipart projects with assembly guides.
+
+- Create API keys with a scheduled expiry and library permissions for reading, uploading, or editing Models.
+
+- Play supported video attachments in the document viewer, with native playback controls.
+- Set a printer failure rate to include expected reprints in production estimates.
+- Fleet can show printer cards inside dotted frames labelled by their configured groups. The browser remembers the layout.
+- Model guides and attachments have their own Documentation tab.
+- Model attachments accept file drops and clicks on the empty upload area, and the Markdown editor shows a live preview beside the draft.
+- Model attachments open in an in-app reader. Write Markdown directly on a model and export it using the browser’s Save as PDF dialog.
+
+- The 3D viewer uses the saved material color of single-color 3MF projects when the file provides one.
+
+- Press Ctrl+F (⌘F on Mac) in a collection to open an editor-style find bar. It counts the matching models, steps through them with Enter and Shift+Enter, rings the current one, and closes with Esc.
+
+- Assign a printer cost profile to a connected printer. Prints launched from PrintStash show an estimated production cost, then record the cost of the completed, failed, or stopped run using available measurements. History identifies estimates and partial costs.
+
+- G-code costing fills draft prices from matching saved presets or the embedded slicer cost and previews the selling price, profit, and a stacked per-piece cost breakdown as you edit.
+- Model costing saves per-piece production estimates for STL and G-code Artifacts. Use filament presets or individual Spoolman spools, enter print time or copy it from measured print history, and include printer amortization, maintenance, electricity, and other hourly costs. Apply reusable profit margin and tax templates to calculate a price.
+- Filament presets can calculate cost per kilogram from a spool's purchase price and net filament weight. Printer presets can store operating costs for reuse in estimates.
+- Add optional Statistics panels for print outcomes, failures by printer, filament use by printer, and coverage of recorded measurements, slicer estimates, and material costs.
+
+### Security
+
+- Updated image decoding and outbound TLS dependencies, along with Python and uv in the backend image.
+
 ### Performance
 
 - Search indexing can start while the final cover thumbnails are still rendering after an import. Cover generation also does less database work per thumbnail.
@@ -9,6 +221,82 @@
 - Cover and plate work refills in batches during imports. When a GPU is ready to render covers, discovery can start one large cover early in each batch.
 
 ### Changed
+
+- The backend uses SQLModel 0.0.50 and SQLAlchemy 2.1.9. Application timestamps retain their existing storage format on SQLite and PostgreSQL.
+
+- Controls use 6px corners, floating menus and dialogs use 8px corners, and cards and panels stay square.
+
+- Model preview places its controls inside the viewer and uses an icon button for screenshots.
+
+- Print history separates the model and printer from the recorded result. Queue dialogs opened from a model or printer share dispatch details, searchable selectors, and the add action. Print forms and printer material presets share visible radio controls.
+
+- Print History uses centered dialogs for manual records and printer imports. Printer Jobs and Model History use the same reproducibility badges. Profiles aligns with other pages, and the maintenance log action has the same label in the fleet and on a printer.
+
+- The Add to queue compatibility option uses the shared checkbox with a clear checkmark, keyboard focus, and a clickable label.
+
+- Edit connections and remove printers from the Manage printers tab. Warning dialogs share a compact layout, accessible consequence text, and high-contrast destructive actions.
+
+- Printers and Model print controls share a 3D printer icon with a nozzle and build plate.
+- Filament presets, Model costing, and Spoolman settings use a filament spool icon.
+
+- Profiles shows material cost, a breakdown of the hourly machine rate, and the printers assigned to the selected preset. Printer settings show existing presets with their cost setup status and link to the selected profile.
+
+- Costing shows the final price and the production cost side by side, with proportional bars for each expense. Statistics groups period totals above the activity chart and brings the first visible ranking alongside it on wide displays.
+
+- The full image builds Apache OpenDAL 0.59.5 (Python binding 0.47.12) for S3, WebDAV and Google Drive Library sources and backup replicas. Image builds now fail if a supported remote storage service is missing from the OpenDAL build.
+
+- Right-click a collection card to recreate thumbnails for the models directly in that collection.
+
+- Model details are in Overview and mesh measurements and checks are in Source info, freeing the full preview pane for the viewer.
+- Model Overview uses larger text and a readable Collection path. File and Revision navigation stays in the inspector tabs.
+- Model Details tabs wrap in narrow inspectors. Overview shows the Model description and a shortcut to the recommended Revision. The description editor offers Write and Preview tabs for Markdown.
+- Source 3MF project settings appear in Print settings, separately from recorded Revision settings.
+- G-code layer controls fit above the camera toolbar in short Model previews.
+- Right-click a Collection card to rename it in place or edit its cover. Preview a collage of up to four Models, upload an image, or restore the automatic collage.
+- The Model tag editor opens with the tag field focused. Edit details starts at the Name field, aligns the Collection picker, and keeps tag suggestions inside the scrollable editor.
+
+- The Revisions tab shows print results and time in the list. Notes and actions follow the selected Revision, with print setup and G-code file details available on demand.
+
+- Printer artwork cards use a dark background in dark mode.
+
+- Klipper Status now includes an administrator console with printer replies and loaded macros. Select a macro to supply its parameters before sending.
+
+- Fleet admins can see waiting jobs that have no assigned printer in the queue and fleet totals. Replacing filament in an existing manual feed now saves and lets compatible work dispatch. Bambu printers preparing a print count as busy.
+
+- Add to queue shows the selected Revision, plate, routing rule, destination and priority before saving. The queue list groups the Revision, destination, status and actions into columns, with routing holds written in plain language.
+- Send to printer shows the Revision and named plates with their estimates before the printer choices. The same plate selection carries between Send now and Add to queue.
+- Fleet Queue opens a routing map. Select jobs, routing rules or printers to inspect them, or drag a queued job to a printer and confirm its new destination. The dispatcher shows available capacity, and printing nodes show reported progress and time remaining.
+- Bambu file transfers can resume the authenticated FTPS session on the data connection. Bambu LAN sends sliced Library projects intact and starts the chosen plate. A tracked project can also be started from the printer’s cache. Fleet Queue shows current work, progress, available time estimates, next jobs and dispatch holds per printer. The scheduler holds the next job while the previous dispatch awaits firmware updates.
+
+- Bambu LAN uploads now use the configured FTPS connection timeout. Files can sync the printer’s cache and browse nested G-code and 3MF files. Status shows available chamber temperature, SD card presence and remaining print time.
+
+- Open a printer from anywhere on its Fleet card. The roster shows work, routing holds, reported material colors, and available nozzle, bed and part-cooling fan readings alongside recent and queued prints. Fleet totals open the matching queue view or filter printers by readiness. Printer Status distinguishes idle machines from active jobs, shows a rolling history of actual heater readings and the reported part-cooling fan level, and can queue a saved Revision for that printer. Bambu Status groups the printer portrait and reported AMS trays beside the current job, live telemetry and recent runs. The job summary includes available layer counts during a print.
+- Bambu LAN recognizes individually addressed external spools in firmware material reports and keeps their readings separate across incremental MQTT updates.
+- Fleet Queue and Maintenance selects align their text and chevrons in Chromium's native picker. Bambu LAN forwards available nozzle and bed readings, targets and part-cooling fan levels. Moonraker reads the part-cooling fan when configured.
+- Fleet cards keep status and temperatures inside the card with long job names. Fleet activity moves below the cards when horizontal space runs out.
+- Printer details put machine controls, job actions and live feedback beside the heater graph. Hotend and bed history use aligned plots on a shared scale. Moonraker includes available controller history and shows material presets before you send a preheat command. The bed surface shows measured heights and variation, and operators with an automatic probe can measure the bed from the dashboard.
+- Completed Vault prints have a **Queue again** action in Jobs. It opens the ordinary queue form with the original Revision, plate and printer selected.
+- Printer Files has a folder explorer and searchable inventory. Operators can upload a saved Revision directly to the selected printer and inspect the transferred file before starting it. Jobs shows outcomes and durations, with the selected run’s evidence and actions alongside it. Both show the Model name for matched files. Materials & maintenance brings loaded feeds, service history and routing together. Diagnostics shows individual check results, and Settings tracks unsaved changes.
+- The Moonraker Config editor keeps line numbers aligned on long files, including when a wide line adds a horizontal scrollbar. Selecting a different file opens its source at the top. Switch to Reported configuration to search the printer’s configuration sections without losing your file draft.
+
+- Web captures can import directly from the browser extension. Pending Imports retains the result and opens the resulting Model. Captures that need a decision stay available for review. The extension remembers collection and tag choices and can be set to always review.
+- Pending Imports shows saved destinations, simpler review controls, and single or bulk import actions for ready captures. Direct files appear as one selected file. The on-page panel fits its content and uses the marketplace title when available.
+- The extension keeps the server URL, browser name and connection method while its popup closes to copy a pairing code. Pairing codes and API keys are never kept.
+- Connecting the extension can grant the server and every supported marketplace in one Chrome prompt, so imports and the on-page button never ask again. With that switch off, each marketplace asks once, at its first import click, for all of its hosts together. Reopening the popup after choosing Allow finishes the connection that Chrome interrupted to show the prompt.
+- The extension reaches more servers: `.lan`, `.home`, `.home.arpa`, `.internal`, `.intranet` and `.localdomain` names and Tailscale `100.64.0.0/10` addresses count as LAN and try HTTP, then HTTPS. A redirect to HTTPS on the same host is followed. Servers behind sign-in proxies such as Cloudflare Access or Authelia work after signing in once in a tab, and the popup offers that sign-in page or the server tab for accepting a self-signed certificate. Plain HTTP to a server outside the LAN needs explicit confirmation.
+- Browser uploads go to PrintStash in parts, so a reverse proxy's request-size limit (nginx's 1 MiB default, Cloudflare's 100 MB) no longer caps model size. The extension halves the part size when a proxy refuses one.
+- The browser extension previews marketplace files and images before importing. Choose which photos to keep and which one to use as the gallery cover. The floating panel stays focused on import, with History and Settings available from the browser toolbar.
+- The floating import button no longer shows a label on hover. The icon-and-label style still displays its label.
+- Opening Search keeps the collection and grid you were browsing. The Search sidebar searches the current collection and offers a switch to search the whole library and back. Recent searches can be removed one by one or cleared, and the AI Search status sits in one compact note. Switching sidebar tools no longer stalls the page and settles in 150 ms.
+- The Filters picker leads with quick toggles for Favorites, Printed and similar candidates, then groups the remaining filters into Files and library and Printing with a distinct icon per filter and a summary of each active selection. A filter page can be cleared on its own.
+- Model views fills the dialog with the selected image, separates renders from photos in the thumbnail strip, keeps the selected thumbnail in view, shows full view names and supports the arrow keys. Image controls in dark mode let the image show through.
+- Library cards ease into new positions as Model Details opens or closes. Cards entering the viewport or changing rows on close move into their new cells alongside the departing panel.
+- G-code previews colour each line by what the slicer says it prints (outer and inner walls, infill, top and bottom, bridges, support, skirt and brim) instead of a rainbow by height. A legend under Layers hides or shows each feature. G-code without slicer feature markers is shaded in one hue by height.
+- G-code previews draw each printed line as a shaded tube as wide as the line itself, so a print reads as a solid object with visible layers instead of faint one-pixel lines.
+- Favorites leaves the navigation rail: it is a Library filter, at the top of the Filters picker, and Collections no longer clears it.
+- The 3D viewer shades Models in the library's preview look, with the same studio lighting as the card thumbnails, so a Model looks the same in its card and in 3D. Shared links use the look too.
+- Settings → Previews → Preview look lets you try a colour or the floor grid in its sample cards without saving. Existing images re-render only when you select Apply look, and Discard returns to the saved look.
+- Upload opens in place without re-rendering the Library, and its code loads in the background once the Library is ready, so the first Upload opens without a wait.
 
 - The Library shows child collection previews in grouped rows, and selecting a collection checks its loaded Model cards. Clicking a Model in the tree reveals its card and opens the inspector.
 - Model previews name each camera angle and mark the cover. The inspector preview can be resized and files can be downloaded or opened in the viewer from their rows.
@@ -18,13 +306,23 @@
 
 - Multi-angle previews render in the same pass as the cover, from the mesh it already loaded, on every native slot. A 60-file import with orbit views finishes in about a third of the time (239 s → 89 s on a 3-CPU host); a cover pass that stops early hands its views back so they are rendered again at once. Views follow the Model image quality setting (Compact, Standard or High) instead of a fixed 480 × 360, and Recreate all images rebuilds them with the covers; existing view sets update once in the background. A top or bottom view that would show only the edge of a plate is left out instead of failing the whole set.
 
-- Model details now show the selected G-code revision’s print setup and named plate estimates alongside preview and delivery actions. Overview presents setup, a plate-by-plate comparison and printing actions before recorded prints, with technical file details available on demand. Inspector tabs lead directly into their content, and source-to-revision comparisons prioritize recorded values. Send and Queue carry the inspected plate into confirmation. Queue shows its per-copy estimates and revision test status, validates whole-copy quantities, and keeps the draft open during printer setup. Compare returns to its originating tab and summarizes empty print histories. Libraries without printers offer queueing and printer setup.
+- Model details now show the selected G-code revision’s print setup and named plate estimates alongside preview and delivery actions in Revisions. Inspector tabs lead directly into their content, and source-to-revision comparisons prioritize recorded values. Send and Queue carry the inspected plate into confirmation. Queue shows its per-copy estimates and revision test status, validates whole-copy quantities, and keeps the draft open during printer setup. Compare returns to its originating tab and summarizes empty print histories. Libraries without printers offer queueing and printer setup.
 
 - Model-detail reviews have a repeatable desktop Playwright flow using existing Models and their actual files, covering tabs, preview modes, plates, revisions and dialogs with private screenshot, layout and metadata evidence for follow-up design audits.
-- G-code previews use a slicer-style side panel with Layers and View tabs for plate cards, direct layer entry, camera and display controls. Controls fit above the model information, and expanding the preview hides that information to give the viewer more room. Plate choices stay available while loading or retrying a preview.
+- G-code previews use a slicer-style side panel with Layers and View tabs for plate cards, direct layer entry, camera and display controls. Expanding the preview hides the inspector to give the viewer more room. Plate choices stay available while loading or retrying a preview.
 
 - New installations generate one thumbnail by default. Preview settings offer consistent oblique views for every Model, with optional top and bottom views; existing view sets update in the background.
 
+- The browser extension popup puts pairing and capture first, with connection status in the header, a choice of pairing code or API key, and a direct review action after sending files.
+- The Chrome toolbar popup has a consistent width, a searchable collection field, and a compact unsupported-page state. The new History and Settings tabs show previous captures and let users choose the on-page launcher style, position, and visibility. Pairing name conflicts appear beside the browser name, and the extension can attach explicitly selected files when a private URL cannot be downloaded.
+
+- Model descriptions render Markdown in detail, inspection and shared views, with an edit preview. Browser capture can retain up to 64 publication photos, show them in the card gallery, and choose any captured image as the cover. Gallery transfers recover verified images, preserve source provenance, and remain included in Vault backups and portable exports.
+
+- Browser captures can suggest an editable collection and tags, include a selected cover for every resulting Model, and show download and upload byte progress. Recovering an interrupted capture retains its original suggestions and verified files; a pending local cover must be selected again.
+
+- Archive review identifies omitted images, documents and unsupported entries before importing Models, and explains how selected files and subfolders become Models and collections.
+
+- New installations generate one thumbnail by default. Preview settings offer consistent oblique views for every Model, with optional top and bottom views; existing view sets update in the background.
 - Flat-model previews now support arrow navigation through all five views and back to the cover. Single-cover and multi-angle cards share a larger image area, and the expanded gallery uses more room on large screens while fitting narrow displays.
 
 - Preview settings now include the vault-wide multi-angle generation switch. Preview activity reports total, completed, remaining, skipped and failed image tasks across the library, including work waiting to enter the queue. Multi-angle orbits use the shared cover camera elevation; enabled generators refresh older view sets in the background.
@@ -52,10 +350,22 @@
 - Sign-in and first-run setup share one frame and one field style. On the Storage step, Continue runs the storage check itself and moves on when it passes; Check storage remains for checking without leaving the step. The Account step reports every invalid field at once, Review labels Email plainly, lists the previews folder and offers Edit account and Edit storage, and the final button reads Create account. A refused sign-in no longer marks both fields invalid, and the sign-in page explains that another administrator resets a forgotten password in Settings → Users.
 - Storage folders use one name everywhere: "Your files" and "Previews" in setup, its review and Settings, with a note that Docker installs enter the path inside the container. A failed storage check shows "Needs attention" like a passed one shows "Storage ready" and marks the folder it names. Remote providers explain their deletion behaviour in one plain sentence instead of tier names, and beta connections say so. Setup marks completed steps clearly, and the sign-in recovery hint sits below single sign-on.
 - Library motion flows instead of cutting: the details panel eases in from its edge and leaves the same way, pointing it at another Model swaps its contents in place, opening the collections pane eases it in, and a filter, sort, layout or pane change settles the results in place. Cards no longer slide in again when the grid reflows or scrolls them back into view. Opening a folder from the tree, a breadcrumb or a folder card resolves it in one lookup instead of two.
-- The background engine uses DBOS 3.5.0 (was 3.3.0). Its first start adds indexes, a column and a table to the disposable engine database; queued Jobs resume. Stop every API and worker process and restart them together on the same image. DBOS 3.3.0 is not guaranteed to read the migrated engine database: to roll back, stop every process and discard the engine state (the `-dbos` SQLite sibling with its `-wal` and `-shm` files, or the PostgreSQL `dbos` schema) before starting the previous image; Jobs are recorded in the application database and are submitted again.
+- The background engine uses DBOS 3.7.0 (was 3.3.0). On first start it updates the disposable engine database schema, and queued Jobs resume. Stop every API and worker process and restart them together on the same image. DBOS 3.3.0 is not guaranteed to read the migrated engine database: to roll back, stop every process and discard the engine state (the `-dbos` SQLite sibling with its `-wal` and `-shm` files, or the PostgreSQL `dbos` schema) before starting the previous image; Jobs are recorded in the application database and are submitted again.
 
 ### Added
 
+- Attach guides, photos and videos to individual Models under Files → Attachments. Preview PDFs and images, and download videos and other files. Documents follow the Model when it moves Collections or goes to Trash. Multipart Guides also accept MP4 and MOV.
+
+- **Moonraker configuration editor.** Printer administrators can browse, edit, and verify saves to existing configuration files. The editor keeps local drafts when a conflict needs review.
+
+- **Klipper printer controls.** Operators can home or jog individual axes, feed or retract filament once the primary hotend is ready, and adjust the part-cooling fan, print speed, and extrusion flow when available.
+
+- Review folders and archives as separate Models or a Multipart with named pieces. Preserve selected guides and images as Documents, retain completed results when retrying, and open saved results from Tasks. Folder review is bounded to 256 MiB and 2,000 files; original files remain unchanged.
+
+
+- 3MF projects show bounded saved printer, material, nozzle, layer, wall and infill settings, with per-plate estimates when present. File estimates remain separate from provider estimates and measured print results; original project bytes are unchanged.
+- Opt-in corner import panels for MakerWorld, Printables, Thingiverse, MyMiniFactory, Cults, Thangs, Creality Cloud and MakerOnline publications, with per-file transfer recovery, owner-scoped capture history and direct links to Pending Imports review. MakerWorld profiles retain allowlisted provider estimates and link related, accessible Models without merging them.
+- Advisory geometry checks, an import-readiness summary, and source/license summaries expose existing evidence without certifying printability or interpreting license terms.
 - Sliced `.gcode.3mf` archives are G-code Revisions: import or attach them, retain the original download, recommend a revision, preview its plates, and choose a plate to send, queue or batch. Printer history retains the selected plate. Existing explicit sliced archives are recognized during upgrade.
 
 - Custom recovery pages distinguish missing content, restricted access and connection failures, with retry and return actions that match the workbench.
@@ -82,6 +392,32 @@
 
 ### Fixed
 
+- Search groups filters and print history in one draft with an explicit Apply action. Library and Search use the same native sort control.
+- Settings shows the active section in the fixed navigation bar while its content scrolls.
+- Background work identifies the Model and Artifact behind recent derivative failures, including older jobs, and shows when each attempt failed.
+
+- Desktop Search keeps the global header and filters visible while results scroll.
+- Statistics, printer settings, and notification forms use the shared selection controls. Notifications and Spoolman use the standard settings switches.
+- Remote storage, notification channel, and production estimate forms keep Cancel and their primary action in a consistent footer.
+
+- Statistics excludes the internal `__external__` model from rankings while keeping its jobs in the totals. All-time activity charts handle monthly data.
+
+- Background mesh thumbnail generation uses temporary space on the PrintStash data volume, so a full system temp directory no longer blocks it.
+
+- The browser extension launcher can connect to HTTP PrintStash servers on marketplace pages that upgrade insecure requests to HTTPS.
+
+- The desktop Pending Imports sidebar links to the full inbox, including when the queue is empty.
+
+- Long Model names, Revision labels, and G-code filenames fit in the model details, queue dialog, and upload form. Revision numbers and measurements stay together in the revision table.
+
+- OctoPrint shows Resume when a running job is paused externally. PrusaLink records an observed print as completed when the firmware retires its job details at the end of the run.
+
+- The browser extension popup improves contrast, puts credentials before the browser name, and provides keyboard-accessible file selectors that show the selected filename.
+- Partial imports show every file result and its failure reason. Expired browser staging prompts a fresh capture, and collection selection is distinguished from physical storage.
+- Slicer handoff remembers the current user's browser preference, retains a download fallback for the selected Artifact and distinguishes a requested launch from a confirmed opening.
+- G-code previews draw the printer bed where the print really sits on it, and frame the printed object rather than the start-up purge line, which used to push a print to one side of the view.
+
+- Opening or closing Upload or New collection no longer makes Library cards and thumbnails flash.
 - Generated Model covers and gallery views share a slate material and rim lighting on CPU, WebGPU, and STL fallback paths.
 - Embedded slicer renders fit inside Model cards and image previews. In dark mode, a light backing keeps transparent plates visible. The preview API identifies these images as `slicer_render`.
 - Uploaded, source and embedded 3MF photos fill Model cards and the inspector image preview. Generated views keep their margins, and the expanded gallery shows the full image.
@@ -103,7 +439,6 @@
 - The Library now refreshes automatically after catalog changes or expired browse cursors, including paged galleries. Updates preserve the reading position, wait until selection ends, and no longer require a Refresh library banner.
 
 - Completing a ZIP import no longer leaves the Library empty with a request error when it interrupts an in-progress refresh. Interrupted reads recover automatically while preserving the displayed Models and reading position.
-
 - Library refreshes recover automatically when an ongoing ZIP import changes the catalog during a read, keeping the displayed Models and reading position instead of showing a stuck request error.
 
 - Model card arrows return to the cover in both directions and skip the repeated default camera angle. The expanded gallery keeps every generated view available.

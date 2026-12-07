@@ -6,7 +6,11 @@ import { withSessionRequest } from "@/lib/session-transport";
 /** Taxonomy writes affect choices, counts and labels; browse snapshots refresh deliberately. */
 export function useTaxonomyCommands(overrides?: Pick<typeof api, "createCollection">) {
   const client = useQueryClient();
-  async function change<T>(kind: "tags" | "collections", write: () => Promise<T>): Promise<T> {
+  async function change<T>(
+    kind: "tags" | "collections",
+    write: () => Promise<T>,
+    { refreshInPlace = false } = {},
+  ): Promise<T> {
     return withSessionRequest(async (request) => {
       const value = await write();
       request.assertCurrent();
@@ -19,8 +23,16 @@ export function useTaxonomyCommands(overrides?: Pick<typeof api, "createCollecti
       ];
       await Promise.all(keys.map((queryKey) => client.cancelQueries({ queryKey })));
       request.assertCurrent();
-      for (const queryKey of keys) void client.invalidateQueries({ queryKey });
-      void client.resetQueries({ queryKey: queryKeys.outliner });
+      const projections = keys.map((queryKey) => client.invalidateQueries({ queryKey }));
+      if (refreshInPlace) {
+        await Promise.all([
+          ...projections,
+          client.invalidateQueries({ queryKey: queryKeys.outliner }),
+        ]);
+        request.assertCurrent();
+      } else {
+        void client.resetQueries({ queryKey: queryKeys.outliner });
+      }
       return value;
     });
   }
@@ -36,6 +48,13 @@ export function useTaxonomyCommands(overrides?: Pick<typeof api, "createCollecti
     });
   }
   return {
+    regenerateThumbnails: (id: number) =>
+      withSessionRequest(async (request) => {
+        const receipt = await api.regenerateCollectionThumbnails(id);
+        request.assertCurrent();
+        void client.invalidateQueries({ queryKey: queryKeys.previewActivity });
+        return receipt;
+      }),
     createTag: (...args: Parameters<typeof api.createTag>) =>
       change("tags", () => api.createTag(...args)),
     deleteTag: (...args: Parameters<typeof api.deleteTag>) =>
@@ -45,9 +64,21 @@ export function useTaxonomyCommands(overrides?: Pick<typeof api, "createCollecti
     deleteCollection: (...args: Parameters<typeof api.deleteCollection>) =>
       change("collections", () => api.deleteCollection(...args)),
     moveCollection: (...args: Parameters<typeof api.moveCollection>) =>
-      change("collections", () => api.moveCollection(...args)),
+      change("collections", () => api.moveCollection(...args), { refreshInPlace: true }),
     renameCollection: (...args: Parameters<typeof api.renameCollection>) =>
       change("collections", () => api.renameCollection(...args)),
+    setCollectionCover: (...args: Parameters<typeof api.setCollectionCover>) =>
+      change("collections", () => api.setCollectionCover(...args)),
+    uploadCollectionCover: (id: number, file: File) =>
+      change("collections", () =>
+        withSessionRequest(async (request) => {
+          const { url } = await api.uploadCollectionImage(id, file);
+          request.assertCurrent();
+          const filename = url.split("/").at(-1);
+          if (!filename) throw new Error("Collection image response has no filename");
+          return api.setCollectionCover(id, { kind: "image", filename });
+        }),
+      ),
     replaceCollectionTags: (...args: Parameters<typeof api.replaceCollectionTags>) =>
       change("collections", () => api.replaceCollectionTags(...args)),
     setCollectionReadme: (...args: Parameters<typeof api.setCollectionReadme>) =>

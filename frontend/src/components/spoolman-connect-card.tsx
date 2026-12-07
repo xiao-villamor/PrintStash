@@ -1,12 +1,14 @@
 "use client";
 
+import { SettingsSwitch } from "@/components/settings-card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { SETTINGS_FIELD } from "@/components/settings-controls";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, CheckCircle2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Plug, Save, RefreshCw } from "lucide-react";
 
 import { useSpoolmanCommands } from "@/lib/queries/settings-spoolman";
 import { captureEditingBase } from "@/lib/api/editing";
@@ -23,6 +25,10 @@ import { Button } from "@/components/ui/button";
 const INPUT_CLASS = SETTINGS_FIELD;
 
 const SECRET_MASK = "********";
+
+function isHttpUrl(value: string): boolean {
+  return URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
+}
 
 export function SpoolmanConnectCard({
   canEdit,
@@ -84,6 +90,7 @@ export function SpoolmanConnectCard({
       setApiKey(status.has_api_key ? SECRET_MASK : "");
     }
   }
+  const urlInvalid = baseUrl.trim() !== "" && !isHttpUrl(baseUrl.trim());
   const connected = !!status?.connected;
   const historyChanged =
     review.phase === "ready" && review.snapshot.edit_epoch !== (draftBase ?? status)?.edit_epoch;
@@ -133,7 +140,7 @@ export function SpoolmanConnectCard({
     }
   }
   const saveConnection = (revised?: SpoolmanStatus) => {
-    if (!baseUrl.trim() || !connectionForm.current?.reportValidity()) return;
+    if (!baseUrl.trim() || !isHttpUrl(baseUrl.trim())) return;
     return mutate(
       { base_url: baseUrl.trim(), api_key: apiKey === SECRET_MASK ? undefined : apiKey },
       uiText("Saved."),
@@ -211,6 +218,7 @@ export function SpoolmanConnectCard({
           onClick={runTest}
           disabled={busy || !baseUrl.trim() || review.phase !== "idle"}
         >
+          <Plug className="h-4 w-4" aria-hidden />
           {uiText("Test connection")}
         </Button>
         <Button
@@ -220,6 +228,7 @@ export function SpoolmanConnectCard({
           loading={busy}
           disabled={busy || !baseUrl.trim() || review.phase !== "idle"}
         >
+          {!busy && <Save className="h-4 w-4" aria-hidden />}
           {uiText("Save")}
         </Button>
       </>
@@ -227,7 +236,7 @@ export function SpoolmanConnectCard({
 
   return (
     <Localized>
-      <div className="overflow-hidden border border-border bg-card">
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
         {actionHost && actions ? createPortal(actions, actionHost) : null}
         <div className="space-y-1 p-4 sm:p-5">
           {!canEdit ? (
@@ -240,6 +249,7 @@ export function SpoolmanConnectCard({
             <div role="alert">
               <p>{userMessage(query.error)}</p>
               <button type="button" onClick={() => void query.refetch()}>
+                <RefreshCw className="h-4 w-4" aria-hidden />
                 {uiText("Retry")}
               </button>
             </div>
@@ -290,27 +300,24 @@ export function SpoolmanConnectCard({
                 </div>
               )}
               {/* Master switch */}
-              <label className="settings-preference-row">
+              <div className="settings-preference-row">
                 <span className="font-medium text-foreground">
                   {uiText("Enable Spoolman integration")}
                 </span>
                 <span>
-                  <select
-                    value={enabled ? "enabled" : "disabled"}
+                  <SettingsSwitch
+                    checked={enabled}
                     disabled={busy || review.phase !== "idle"}
-                    onChange={(e) => toggleEnabled(e.target.value === "enabled")}
-                    className={INPUT_CLASS}
-                  >
-                    <option value="enabled">{uiText("Enabled")}</option>
-                    <option value="disabled">{uiText("Disabled")}</option>
-                  </select>
+                    onChange={toggleEnabled}
+                    label={uiText("Enable Spoolman integration")}
+                  />
                   {enabled && (
                     <span className="mt-1 block text-xs text-muted-foreground">
                       {uiText(connected ? "Connected" : "Not connected")}
                     </span>
                   )}
                 </span>
-              </label>
+              </div>
 
               {/* Connection */}
               <form
@@ -335,8 +342,24 @@ export function SpoolmanConnectCard({
                       setBaseUrl(e.target.value);
                     }}
                     placeholder="http://spoolman.local:7912"
+                    aria-invalid={urlInvalid || undefined}
+                    aria-describedby={urlInvalid ? formId + "-base-url-error" : undefined}
                     className={INPUT_CLASS}
                   />
+                  {baseUrl.trim() === "" && (
+                    <p className="text-xs text-muted-foreground">
+                      {uiText("Enter the Spoolman URL to test or save the connection.")}
+                    </p>
+                  )}
+                  {urlInvalid && (
+                    <p
+                      id={formId + "-base-url-error"}
+                      role="alert"
+                      className="text-xs text-destructive"
+                    >
+                      {uiText("Enter a full URL such as http://spoolman.local:7912.")}
+                    </p>
+                  )}
                 </div>
                 <div className="settings-preference-row">
                   <label className="text-sm font-medium" htmlFor={formId + "-api-key"}>
@@ -365,27 +388,28 @@ export function SpoolmanConnectCard({
               {/* Write-back + double-count warning */}
               {enabled && (
                 <div className="space-y-2">
-                  <label className="settings-preference-row">
+                  <div className="settings-preference-row">
                     <span className="text-sm text-foreground">
                       {uiText("Write consumption back to Spoolman")}
-                      <span className="block text-2xs text-muted-foreground">
+                      <span
+                        id={formId + "-write-back-help"}
+                        className="block text-2xs text-muted-foreground"
+                      >
                         {uiText(
                           "Decrements the selected spool by measured filament when a print completes (Moonraker-measured prints only).",
                         )}
                       </span>
                     </span>
-                    <select
-                      value={status?.write_enabled ? "enabled" : "disabled"}
+                    <SettingsSwitch
+                      checked={!!status?.write_enabled}
                       disabled={busy || review.phase !== "idle"}
-                      onChange={(e) => toggleWrite(e.target.value === "enabled")}
-                      className={INPUT_CLASS}
-                    >
-                      <option value="enabled">{uiText("Enabled")}</option>
-                      <option value="disabled">{uiText("Disabled")}</option>
-                    </select>
-                  </label>
+                      onChange={toggleWrite}
+                      label={uiText("Write consumption back to Spoolman")}
+                      descriptionId={formId + "-write-back-help"}
+                    />
+                  </div>
                   {status?.native_hook_detected && (
-                    <div className="space-y-2 border border-border p-3 text-xs text-foreground">
+                    <div className="space-y-2 rounded-lg border border-border p-3 text-xs text-foreground">
                       <div className="flex items-start gap-2">
                         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-warning" />
                         <span>
@@ -395,12 +419,11 @@ export function SpoolmanConnectCard({
                         </span>
                       </div>
                       <label className="flex items-center gap-2 cursor-action pl-5">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={!!status?.write_force}
                           disabled={busy || review.phase !== "idle"}
-                          onChange={(e) => toggleWriteForce(e.target.checked)}
-                          className="h-3.5 w-3.5 flex-shrink-0"
+                          onChange={toggleWriteForce}
+                          className="shrink-0"
                         />
                         <span>{uiText("Write back anyway (I disabled Moonraker's hook)")}</span>
                       </label>
@@ -412,7 +435,7 @@ export function SpoolmanConnectCard({
               {/* Inventory */}
               {enabled && connected && spools && spools.length > 0 && (
                 <div className="pt-1 border-t border-border">
-                  <h4 className="pb-2 pt-3 text-[13px] font-medium text-foreground">
+                  <h4 className="pb-2 pt-3 text-field font-medium text-foreground">
                     {uiText("Inventory")}
                   </h4>
                   <ul className="space-y-1">

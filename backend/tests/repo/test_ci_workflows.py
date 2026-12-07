@@ -91,6 +91,30 @@ class TestBrowserRunners:
 
 
 class TestQuickGate:
+    def test_publishes_only_the_zip_that_passed_packaged_capture(self) -> None:
+        steps = _workflow("ci.yml")["jobs"]["browser-extension"]["steps"]
+        build = next(step for step in steps if step.get("id") == "chrome-package")
+        verify = next(
+            step for step in steps if "pnpm test:store-capture" in step.get("run", "")
+        )
+        upload = next(
+            step
+            for step in steps
+            if step.get("name") == "Upload verified Chrome Web Store ZIP"
+        )
+
+        assert steps.index(build) < steps.index(verify) < steps.index(upload)
+        assert verify["env"]["STORE_ZIP"] == "${{ steps.chrome-package.outputs.path }}"
+        assert verify["run"] == 'pnpm test:store-capture "$STORE_ZIP"'
+        assert (
+            upload["with"]["path"]
+            == "browser-extension/${{ steps.chrome-package.outputs.path }}"
+        )
+        assert upload["with"]["archive"] is False
+        assert not verify.get("if")
+        assert not verify.get("continue-on-error")
+        assert not upload.get("if")
+
     def test_qualifies_viewer_pilot_in_browser_gate(self) -> None:
         job = _workflow("ci.yml")["jobs"]["browser-smoke"]
         step = next(
@@ -139,6 +163,7 @@ class TestQuickGate:
         assert set(gate["needs"]) == {
             "backend",
             "printer-core",
+            "native-kernels",
             "frontend",
             "frontend-tests",
             "browser-smoke",
@@ -149,6 +174,25 @@ class TestQuickGate:
         assert all(
             jobs[name].get("continue-on-error") is not True for name in gate["needs"]
         )
+
+    def test_checks_native_kernels_with_the_image_toolchain(self) -> None:
+        job = _workflow("ci.yml")["jobs"]["native-kernels"]
+        commands = _commands(job)
+        dockerfile = (REPO_ROOT / "backend/Dockerfile").read_text()
+
+        assert f"FROM rust:{job['env']['RUSTUP_TOOLCHAIN']}-" in dockerfile
+        assert "--features python --lib" in dockerfile
+        for command in (
+            "cargo fmt --check",
+            "cargo clippy --locked --all-targets --features python,prototypes"
+            " -- -D warnings",
+            "cargo test --locked --features prototypes",
+            "tests/smoke_python.py",
+            "cargo build --locked --release --features python --lib",
+            "rust/tests/render_parity.py rust/target/release/libprintstash_native.so",
+        ):
+            assert command in commands
+        assert not job.get("needs") and not job.get("if")
 
     def test_frontend_app_partitions_cover_every_shard_once(self) -> None:
         job = _workflow("ci.yml")["jobs"]["frontend-tests"]
@@ -305,12 +349,55 @@ class TestDeepSuite:
         assert invocations
         assert all("--fail-on-flaky-tests" in command for command in invocations)
 
+    def test_mock_browser_partitions_cover_every_shard_once(self) -> None:
+        job = _workflow("deep-ci.yml")["jobs"]["browser-mock"]
+        partitions = job["strategy"]["matrix"]["partition"]
+        assert partitions == [1, 2, 3, 4, 5, 6, "production-pwa"]
+        shard = next(
+            step
+            for step in job["steps"]
+            if step.get("name") == "Run Mock-API browser shard"
+        )
+        assert shard["if"] == "matrix.partition != 'production-pwa'"
+        assert shard["env"]["SHARD"] == "${{ matrix.partition }}/6"
+        assert '--shard="$SHARD"' in shard["run"]
+        assert job["strategy"]["fail-fast"] is False
+
+    def test_production_pwa_runs_independently_from_mock_shards(self) -> None:
+        job = _workflow("deep-ci.yml")["jobs"]["browser-mock"]
+        production = next(
+            step
+            for step in job["steps"]
+            if step.get("name") == "Verify production PWA cache contracts"
+        )
+        assert production["if"] == "matrix.partition == 'production-pwa'"
+        assert production["env"] == {"PLAYWRIGHT_PRODUCTION_PWA": "1"}
+
+    @pytest.mark.parametrize("job_name", ["browser-mock", "browser-real"])
+    def test_browser_jobs_stop_within_their_time_budget(self, job_name: str) -> None:
+        job = _workflow("deep-ci.yml")["jobs"][job_name]
+        assert job["timeout-minutes"] <= 45
+        commands = _commands(job)
+        assert "--global-timeout=" in commands
+
+    def test_mock_browser_partitions_publish_distinct_reports(self) -> None:
+        job = _workflow("deep-ci.yml")["jobs"]["browser-mock"]
+        report = next(
+            step
+            for step in job["steps"]
+            if step.get("name") == "Upload Playwright report"
+        )
+        assert (
+            report["with"]["name"] == "playwright-report-mock-${{ matrix.partition }}"
+        )
+        assert report["if"] == "${{ !cancelled() }}"
+
     def test_main_browser_partitions_cover_every_shard_once(self):
         job = _workflow("deep-ci.yml")["jobs"]["browser-real"]
         rows = job["strategy"]["matrix"]["include"]
         main = [row for row in rows if row["suite"] == "main"]
         assert main == [
-            dict(suite="main", shard=index, shards=4) for index in range(1, 5)
+            dict(suite="main", shard=index, shards=6) for index in range(1, 7)
         ]
         assert [row for row in rows if row["suite"] != "main"] == [
             dict(suite=suite, shard=1, shards=1)
@@ -843,8 +930,32 @@ class TestDeepSuite:
             if "\npytestmark = pytest.mark.scale\n" in path.read_text()
         }
 
-        assert marked_files == {scale_file}
+        assert marked_files == {
+            scale_file,
+            "tests/repo/test_analytics_scale_budgets.py",
+        }
         assert f"./scripts/test.sh scale {scale_file}" in _commands(job)
+
+    def test_measures_analytics_at_scale_on_both_native_architectures(self):
+        job = _workflow("deep-ci.yml")["jobs"]["backend-analytics-scale"]
+        rows = job["strategy"]["matrix"]["include"]
+
+        assert {row["arch"] for row in rows} == {"amd64", "arm64"}
+        assert "./scripts/test.sh analytics-scale " in _commands(job)
+        assert job["timeout-minutes"] <= 30
+
+    def test_smokes_each_analytics_image_on_both_native_architectures(self):
+        job = _workflow("deep-ci.yml")["jobs"]["analytics-runtime-images"]
+        rows = job["strategy"]["matrix"]["include"]
+
+        assert {(row["arch"], row["variant"]) for row in rows} == {
+            ("amd64", "full"),
+            ("amd64", "lite"),
+            ("arm64", "full"),
+            ("arm64", "lite"),
+        }
+        assert "--analytics-only" in _commands(job)
+        assert not any(step.get("with", {}).get("push") for step in job["steps"])
 
     def test_scale_job_reports_the_case_in_progress(self) -> None:
         job = _workflow("deep-ci.yml")["jobs"]["backend-scale"]
@@ -903,9 +1014,9 @@ class TestDeepSuite:
 
         assert job["timeout-minutes"] <= 30
 
-    def test_runs_expensive_work_only_on_schedule_or_dispatch(self) -> None:
+    def test_runs_expensive_work_only_on_manual_dispatch(self) -> None:
         events = _workflow("deep-ci.yml")[True]
-        assert set(events) == {"schedule", "workflow_dispatch"}
+        assert set(events) == {"workflow_dispatch"}
         assert "flaky-detection" not in _workflow("deep-ci.yml")["jobs"]
         assert "sqlite-async" not in _workflow("deep-ci.yml")["jobs"]
 
@@ -1094,6 +1205,18 @@ class TestPublicationGuards:
 
 
 class TestImageGraph:
+    def test_builds_release_images_from_the_checked_out_context(self) -> None:
+        steps = _workflow("container-publish.yml")["jobs"]["build"]["steps"]
+        checkout = next(
+            step
+            for step in steps
+            if step.get("uses", "").startswith("actions/checkout@")
+        )
+        bake = next(step for step in steps if step.get("id") == "bake")
+
+        assert steps.index(checkout) < steps.index(bake)
+        assert bake["with"].get("source") == "."
+
     def test_builds_four_targets_on_each_native_architecture(self) -> None:
         workflow = _workflow("container-publish.yml")
         rows = workflow["jobs"]["build"]["strategy"]["matrix"]["include"]

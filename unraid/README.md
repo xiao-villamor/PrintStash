@@ -99,12 +99,12 @@ add another Path mapping to the container, for example:
 ```text
 Host path:      /mnt/user/3d-library
 Container path: /mnt/library
-Access:         Read/Write for enrollment
+Access:         Read Only (Read/Write only for write-back)
 ```
 
 In PrintStash, add a **Library source** using `/mnt/library`, the container path.
-After its root is verified, the mapping can be changed to read-only unless
-writeback is needed. See the [Unraid library-source recipe](../docs/library-sources.md#unraid).
+A new source is read-only and writes nothing into the share; allow writes only
+if you switch its write-back on. See the [Unraid library-source recipe](../docs/library-sources.md#unraid).
 This separate mapping and the container's `PUID`/`PGID` must permit access to the
 share. A host path such as `/mnt/user/3d-library` entered directly in the app is
 not visible unless it is also mounted inside the container.
@@ -164,6 +164,10 @@ not visible unless it is also mounted inside the container.
   mapping against the old database location before uploading anything.
 - **WebUI shows a 502:** the single container supervises both nginx and the API.
   Check its logs and health status; no `api` network alias is needed.
+- **A printer stays offline:** keep **Network** on `bridge` and enter the
+  printer's IP address, not a `.local` name, which does not resolve inside the
+  container. Run the printer's **Diagnostics** for the exact reason; see
+  [connecting to printers](../docs/deployment.md#connecting-to-printers).
 
 The default [Compose file](../docker-compose.yml) is an alternative for
 Docker Compose Manager. It uses the same image and first-run settings.

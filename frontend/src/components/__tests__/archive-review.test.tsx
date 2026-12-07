@@ -14,7 +14,7 @@ import { clearCompletedTasks, createTask, listTasks, updateTask } from "@/lib/ta
 import { aCollection, aJob } from "@/test-support/factories";
 import { json, renderApp, type RouteAnswer } from "@/test-support/render";
 import { storeLogin } from "@/lib/auth-store";
-import type { ArchiveEntry } from "@/types";
+import type { ArchiveEntry, ExpandedArchive, SkippedArchive } from "@/types";
 
 const entries: ArchiveEntry[] = [
   { name: "Animals/cat.stl", size_bytes: 12, file_type: "stl", is_image: false },
@@ -28,6 +28,8 @@ function openReview(
   options: {
     broken?: boolean;
     entries?: ArchiveEntry[];
+    expanded?: ExpandedArchive[];
+    skipped?: SkippedArchive[];
     collection?: string | null;
     readJob?: RouteAnswer;
     select?: RouteAnswer;
@@ -59,6 +61,8 @@ function openReview(
                   archive_id: "archive-1",
                   archive_name: "parts.zip",
                   entries: options.entries ?? entries,
+                  ...(options.expanded && { expanded_archives: options.expanded }),
+                  ...(options.skipped && { skipped_archives: options.skipped }),
                 },
           }),
         ),
@@ -257,6 +261,7 @@ describe("ArchiveReviewDialog", () => {
     const selection = requestsWithMethod("POST").find((request) => request.url.endsWith("/select"));
     expect(JSON.parse(selection?.body ?? "{}")).toEqual({
       names: ["Animals/dog.stl"],
+      intake: { mode: "separate", documents: [] },
       collection: "My Parts",
       tags: "favorite",
     });
@@ -389,7 +394,178 @@ describe("ArchiveReviewDialog", () => {
     await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
     expect(JSON.parse(requestsWithMethod("POST")[0].body)).toEqual({
       names: manyFiles.map((entry) => entry.name),
+      intake: { mode: "separate", documents: [] },
       tags: "favorite",
+    });
+  });
+});
+
+describe("Archive auxiliary preview", () => {
+  it("separates selectable Documents from omitted files", async () => {
+    openReview({
+      entries: [
+        entries[0],
+        { name: "photo.jpg", size_bytes: 10, file_type: null, is_image: true },
+        { name: "manual.pdf", size_bytes: 20, file_type: null, is_image: false, is_document: true },
+        { name: "unknown.exe", size_bytes: 30, file_type: null, is_image: false },
+      ],
+    });
+    const documents = await screen.findByRole("button", { name: /^Documents/ });
+    const omitted = screen.getByRole("button", { name: /^Omitted files/ });
+    expect(documents).toHaveAttribute("aria-expanded", "false");
+    expect(omitted).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(documents);
+    expect(screen.getByText("photo.jpg")).toBeVisible();
+    expect(screen.getByText("manual.pdf")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: /manual.pdf/ })).not.toBeChecked();
+    await userEvent.click(omitted);
+    expect(documents).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("unknown.exe")).toBeVisible();
+    expect(screen.queryByRole("checkbox", { name: /unknown.exe/ })).toBeNull();
+  });
+});
+
+describe("Archive grouping", () => {
+  it("submits the explicitly selected Multipart cover", async () => {
+    const app = openReview({
+      entries: [entries[0], { name: "photo.png", size_bytes: 82, file_type: null, is_image: true }],
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Select all 1 ZIP files" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Multipart Model" }));
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Multipart cover" }),
+      "photo.png",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Import 1 selected" }));
+    await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
+    expect(JSON.parse(app.requestsWithMethod("POST")[0].body).intake.cover).toBe("photo.png");
+  });
+  it("submits reviewed piece names with selected guides", async () => {
+    const app = openReview({
+      entries: [
+        entries[0],
+        entries[1],
+        { name: "manual.pdf", size_bytes: 20, file_type: null, is_image: false, is_document: true },
+      ],
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Select all 2 ZIP files" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Multipart Model" }));
+    await userEvent.clear(screen.getByLabelText("Multipart name"));
+    await userEvent.type(screen.getByLabelText("Multipart name"), "Animal set");
+    await userEvent.clear(screen.getByLabelText("Piece name: Animals/cat.stl"));
+    await userEvent.type(screen.getByLabelText("Piece name: Animals/cat.stl"), "Cat body");
+    const documents = screen.getByRole("button", { name: /^Documents/ });
+    await userEvent.click(documents);
+    await userEvent.click(screen.getByRole("checkbox", { name: "manual.pdf" }));
+    await userEvent.click(documents);
+    expect(documents).toHaveAccessibleName("Documents 1 of 1 selected");
+    await userEvent.click(screen.getByRole("button", { name: "Import 2 selected" }));
+    await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
+    expect(JSON.parse(app.requestsWithMethod("POST")[0].body).intake).toEqual({
+      mode: "multipart",
+      cover: null,
+      name: "Animal set",
+      documents: ["manual.pdf"],
+      parts: [
+        { entry_name: "Animals/cat.stl", name: "Cat body" },
+        { entry_name: "Animals/dog.stl", name: "dog" },
+      ],
+    });
+  });
+  it("requires a nonblank Multipart name", async () => {
+    openReview();
+    await userEvent.click(await screen.findByRole("button", { name: "Select all 3 ZIP files" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Multipart Model" }));
+    await userEvent.clear(screen.getByLabelText("Multipart name"));
+    expect(screen.getByRole("button", { name: "Import 3 selected" })).toBeDisabled();
+    expect(screen.getByRole("alert")).toBeVisible();
+  });
+  it("retains edited piece names when browsing folders", async () => {
+    openReview();
+    await userEvent.click(await screen.findByRole("button", { name: "Select folder Animals" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Multipart Model" }));
+    await userEvent.clear(screen.getByLabelText("Piece name: Animals/cat.stl"));
+    await userEvent.type(screen.getByLabelText("Piece name: Animals/cat.stl"), "Edited cat");
+    await userEvent.click(screen.getByRole("button", { name: "Open folder Animals" }));
+    expect(screen.getByLabelText("Piece name: Animals/cat.stl")).toHaveValue("Edited cat");
+  });
+
+  describe("archives inside the upload", () => {
+    const nested: ArchiveEntry[] = [
+      { name: "top.stl", size_bytes: 12, file_type: "stl", is_image: false },
+      { name: "parts/arm.rar/arm.stl", size_bytes: 12, file_type: "stl", is_image: false },
+      {
+        name: "parts/arm.rar/hand.7z/hand.stl",
+        size_bytes: 12,
+        file_type: "stl",
+        is_image: false,
+      },
+    ];
+    const opened: ExpandedArchive[] = [
+      { path: "parts/arm.rar", layer: 2 },
+      { path: "parts/arm.rar/hand.7z", layer: 3 },
+    ];
+
+    it("marks an opened inner archive as an archive folder", async () => {
+      openReview({ entries: nested, expanded: opened });
+      await userEvent.click(await screen.findByRole("button", { name: "Open folder parts" }));
+
+      expect(screen.getByText("Archive · 0 of 2 files selected")).toBeVisible();
+    });
+
+    it("shows a nested entry's path through its archives in search results", async () => {
+      openReview({ entries: nested, expanded: opened });
+      await userEvent.type(
+        await screen.findByRole("textbox", { name: "Search ZIP files" }),
+        "hand",
+      );
+
+      expect(await screen.findByText("parts/arm.rar › hand.7z › hand.stl")).toBeVisible();
+    });
+
+    it("imports a nested entry by its full path", async () => {
+      const app = openReview({ entries: nested, expanded: opened });
+      await userEvent.click(await screen.findByRole("button", { name: "Open folder parts" }));
+      await userEvent.click(screen.getByRole("button", { name: "Select folder arm.rar" }));
+      await userEvent.click(screen.getByRole("button", { name: "Import 2 selected" }));
+
+      await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+      expect(JSON.parse(app.requestsWithMethod("POST")[0].body).names).toEqual([
+        "parts/arm.rar/arm.stl",
+        "parts/arm.rar/hand.7z/hand.stl",
+      ]);
+    });
+
+    it("lists a skipped inner archive with its reason", async () => {
+      openReview({
+        entries: nested,
+        expanded: opened,
+        skipped: [{ path: "locked.7z", layer: 2, size_bytes: 2048, reason: "encrypted" }],
+      });
+      await userEvent.click(await screen.findByRole("button", { name: /Archives not opened/ }));
+
+      const section = screen.getByRole("region", { name: "Archives not opened" });
+      expect(within(section).getByText("locked.7z")).toBeVisible();
+      expect(within(section).getByText("Password-protected")).toBeVisible();
+    });
+
+    it("hides the skipped-archive list when every inner archive opened", async () => {
+      openReview({ entries: nested, expanded: opened, skipped: [] });
+      await screen.findByRole("button", { name: "Open folder parts" });
+
+      expect(screen.queryByRole("button", { name: /Archives not opened/ })).not.toBeInTheDocument();
+    });
+
+    it("keeps a plain folder named like an archive a plain folder", async () => {
+      openReview({
+        entries: [
+          { name: "renders.zip/front.stl", size_bytes: 12, file_type: "stl", is_image: false },
+        ],
+      });
+
+      await screen.findByRole("button", { name: "Open folder renders.zip" });
+
+      expect(screen.queryByText(/^Archive ·/)).not.toBeInTheDocument();
     });
   });
 });

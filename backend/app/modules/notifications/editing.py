@@ -5,14 +5,14 @@ Reads pair values with history; claims recheck current administrator authority.
 """
 
 import hashlib
-import re
 
 from sqlalchemy import update
 from sqlmodel import Session, col, select
 
+from app.core.conditional_edits import parse_if_match
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import LibraryRevision, NotificationChannel, SystemConfig, User
-from app.schemas.editing import EditContract, EditingBase, EditPrecondition
+from app.schemas.editing import EditingBase, EditPrecondition
 
 
 def channel_base(channel: NotificationChannel) -> EditingBase:
@@ -25,32 +25,6 @@ def channel_base(channel: NotificationChannel) -> EditingBase:
         edit_epoch=hashlib.blake2b(identity.encode(), digest_size=16).hexdigest(),
         edit_version=channel.edit_version,
     )
-
-
-def expected_base(aggregate: str, precondition: EditPrecondition) -> EditingBase | None:
-    if (
-        precondition.contract is not None
-        and precondition.contract != EditContract.CONDITIONAL_V1.value
-    ):
-        raise OperationError("edit_contract_invalid")
-    if precondition.if_match is None:
-        if precondition.contract is not None:
-            raise OperationError(
-                "edit_precondition_required", kind=ErrorKind.PRECONDITION_REQUIRED
-            )
-        return None
-    match = re.fullmatch(
-        r'"' + re.escape(aggregate) + r'-e([0-9a-f]{32})-v([1-9][0-9]*)"',
-        precondition.if_match,
-    )
-    maximum = str(2**63 - 1)
-    if (
-        match is None
-        or len(match[2]) > len(maximum)
-        or (len(match[2]) == len(maximum) and match[2] > maximum)
-    ):
-        raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
-    return EditingBase(edit_epoch=match[1], edit_version=int(match[2]))
 
 
 def _require_authority(session: Session, actor: User) -> None:
@@ -80,7 +54,7 @@ def claim_channel(
 ) -> None:
     if channel.id is None:
         raise ValueError("notification_edit_requires_persisted_channel")
-    base = expected_base(f"notification-channel-{channel.id}", precondition)
+    base = parse_if_match(f"notification-channel-{channel.id}", precondition)
     statement = update(NotificationChannel).where(
         col(NotificationChannel.id) == channel.id
     )
@@ -121,7 +95,7 @@ def claim_settings(
 ) -> None:
     if config.id != 1:
         raise ValueError("notification_edit_requires_persisted_singleton")
-    base = expected_base("notification-settings", precondition)
+    base = parse_if_match("notification-settings", precondition)
     statement = update(SystemConfig).where(col(SystemConfig.id) == 1)
     if base is not None:
         statement = statement.where(

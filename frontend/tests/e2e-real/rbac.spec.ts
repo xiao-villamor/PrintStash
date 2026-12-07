@@ -10,6 +10,7 @@ import { test, expect, authBundleFor, authedContext } from "./helpers";
 import {
   openModelPage,
   clickModelAction,
+  collapseNavigationSidebar,
   createCollectionViaVault,
   modelActionItem,
   uploadModel,
@@ -58,14 +59,52 @@ async function createUser(page: import("@playwright/test").Page, username: strin
   await page.getByRole("button", { name: "Create user", exact: true }).click();
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Initial password").fill(USER_PW);
+  await page.getByLabel("Confirm password", { exact: true }).fill(USER_PW);
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page.getByRole("paragraph").filter({ hasText: username })).toBeVisible();
+  await expect(page.getByRole("group", { name: `User: ${username}`, exact: true })).toBeVisible();
 }
 
 // End-to-end RBAC: an admin creates two collections, a regular user, and grants
 // that user access to ONLY one collection. The user must then see exactly that
 // collection — never the other — proving backend collection scoping reaches the UI.
 test.describe("role-based access", () => {
+  test("opens MCP setup from a member workspace", async ({ page, browser }, testInfo) => {
+    const username = `mcp-member-${Date.now()}`;
+    const created = await page.request.post("/api/v1/admin/users", {
+      data: { username, password: USER_PW },
+    });
+    expect(created.ok()).toBe(true);
+    const { id } = await created.json();
+    const { context, page: member } = await authedContext(
+      browser,
+      await authBundleFor(username, USER_PW),
+    );
+    try {
+      await member.setViewportSize({ width: 1920, height: 1080 });
+      await member.goto("/");
+      await collapseNavigationSidebar(member);
+      await member.getByRole("button", { name: "My workspace" }).click();
+      const config = member.waitForResponse((response) =>
+        response.url().endsWith("/api/v1/config/mcp"),
+      );
+      await member.getByRole("menuitem", { name: "Connect MCP" }).click();
+      expect((await config).ok()).toBe(true);
+      const submenu = member.getByRole("menu", { name: "Connect MCP" });
+      await expect(submenu.getByRole("menuitem", { name: "ChatGPT" })).toBeVisible();
+      const guide = submenu.getByRole("menuitem", { name: "Other AI assistants" });
+      const guideUrl = "https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md";
+      await context.route(guideUrl, (route) => route.fulfill({ body: "PrintStash MCP guide" }));
+      await expect(submenu).toHaveCSS("opacity", "1");
+      await member.screenshot({ path: testInfo.outputPath("member-mcp-workspace.png") });
+      const [popup] = await Promise.all([member.waitForEvent("popup"), guide.click()]);
+      await expect(popup).toHaveURL(guideUrl);
+      await expect(submenu).toHaveCount(0);
+    } finally {
+      await context.close();
+      expect((await page.request.delete(`/api/v1/admin/users/${id}`)).ok()).toBe(true);
+    }
+  });
+
   test("a non-admin user sees only collections granted to them", async ({ page, browser }) => {
     const stamp = Date.now();
     const granted = `rbac-granted-${stamp}`;
@@ -78,13 +117,7 @@ test.describe("role-based access", () => {
     }
 
     // ── Admin: create a regular user ────────────────────────────────────────────
-    await page.goto("/settings");
-    await page.getByRole("button", { name: "Users & Access" }).click();
-    await page.getByRole("button", { name: "Create user", exact: true }).click();
-    await page.getByLabel("Username").fill(username);
-    await page.getByLabel("Initial password").fill(USER_PW);
-    await page.getByRole("button", { name: "Create", exact: true }).click();
-    await expect(page.getByRole("paragraph").filter({ hasText: username })).toBeVisible();
+    await createUser(page, username);
 
     // ── Admin: grant the user "view" on the granted collection only ─────────────
     await grant(page, granted, username, "View");
@@ -125,14 +158,16 @@ test.describe("role-based access", () => {
     await grant(page, col, viewer, "View");
     await grant(page, col, editor, "Edit");
 
-    // Viewer: both Edit and Delete are present but disabled.
+    // Viewer: editing is unavailable and Delete is disabled.
     const viewBundle = await authBundleFor(viewer, USER_PW);
     const v = await authedContext(browser, viewBundle);
     try {
       await v.page.goto(modelUrl);
       await expect(v.page.getByRole("heading", { name: model })).toBeVisible();
-      await v.page.getByRole("heading", { level: 1 }).click({ button: "right" });
-      await expect(modelActionItem(v.page, "Edit details")).toBeDisabled();
+      await expect(v.page.getByRole("button", { name: "Edit details", exact: true })).toHaveCount(
+        0,
+      );
+      await v.page.getByRole("button", { name: "More model actions", exact: true }).click();
       await expect(modelActionItem(v.page, "Delete model")).toBeDisabled();
     } finally {
       await v.context.close();
@@ -145,7 +180,7 @@ test.describe("role-based access", () => {
       await e.page.goto(modelUrl);
       await clickModelAction(e.page, "Edit details");
       const renamed = `${model}-edited`;
-      await e.page.getByRole("textbox", { name: "Name (required)", exact: true }).fill(renamed);
+      await e.page.getByRole("textbox", { name: "Name", exact: true }).fill(renamed);
       await e.page.getByRole("button", { name: "Save changes", exact: true }).click();
       await expect(e.page.getByRole("heading", { name: renamed })).toBeVisible();
 

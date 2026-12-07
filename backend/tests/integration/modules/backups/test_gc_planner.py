@@ -34,6 +34,7 @@ from app.db.models import (
 from app.modules.backups import gc_planner
 from app.modules.storage.storage_backend.contracts import StorageTier
 from app.modules.storage.storage_backend.s3 import S3StorageBackend
+from app.modules.storage.storage_deletion import enqueue_owned_key
 from app.modules.storage.storage_identity import independent_evidence, s3_target
 from tests.factories import (
     build_collection,
@@ -43,6 +44,7 @@ from tests.factories import (
     build_user,
     detached_collection,
     detached_file,
+    store_owned_bytes,
 )
 
 
@@ -216,6 +218,7 @@ class TestCreateGcPlan:
         collection.readme = (
             f"/api/v1/collections/{collection.id}/images/{'c' * 64}.webp"
         )
+        collection.cover_selection = {"kind": "image", "filename": f"{'d' * 64}.webp"}
         db_session.add_all([document, collection])
         db_session.commit()
 
@@ -227,7 +230,7 @@ class TestCreateGcPlan:
         assert model_candidate.size_bytes == 123
         assert gc_planner._file_metrics(external) == (0, 0)  # noqa: SLF001
         assert document_candidate.key_count == 2
-        assert collection_candidate.key_count == 1
+        assert collection_candidate.key_count == 2
 
     def test_batch_limits_stop_before_unsafe_candidates(
         self, db_session: Session
@@ -1080,6 +1083,23 @@ class TestAbortGcPlan:
 
 
 class TestScheduledGc:
+    @pytest.mark.parametrize(
+        "retention_days", [30, -1], ids=["expiry-enabled", "expiry-disabled"]
+    )
+    def test_hourly_run_reclaims_manual_deletions_without_an_approved_plan(
+        self, db_session, local_storage, retention_days
+    ) -> None:
+        backend = gc_planner.get_backend()
+        key = backend.thumbnail_key(905)
+        store_owned_bytes(db_session, backend, key, b"retired thumbnail")
+        assert enqueue_owned_key(db_session, backend, key)
+        db_session.commit()
+        assert backend.read_bytes(key) == b"retired thumbnail"
+
+        gc_planner.run_scheduled_gc(retention_days=retention_days)
+
+        assert not backend.exists(key)
+
     def test_scheduler_pauses_during_restore_or_disabled_retention(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1662,3 +1682,27 @@ class TestScheduledGcPublicationRecovery:
         db_session.refresh(preview)
         assert row.state is StorageObjectState.RETIRING
         assert preview.state is GcRunState.PREVIEW
+
+
+class TestModelGcPlan:
+    def test_model_gc_candidate_includes_document_storage_once(
+        self,
+        db_session: Session,
+    ) -> None:
+        model = _expired_model(db_session, "model-with-document")
+        document = Document(
+            model_id=model.id,
+            name="Guide",
+            kind=DocumentKind.PDF,
+            filename="guide.pdf",
+            size_bytes=123,
+            deleted_at=model.deleted_at,
+        )
+        db_session.add(document)
+        db_session.commit()
+
+        candidates = gc_planner._candidate_pool(db_session, utcnow())
+        assert [
+            (row.kind, row.resource_id, row.key_count, row.size_bytes)
+            for row in candidates
+        ] == [("model", model.id, 1, 123)]

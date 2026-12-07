@@ -8,6 +8,7 @@ import {
   type GetJsonOptions,
 } from "@/lib/api/request";
 import {
+  CollectionCover,
   CollectionCreate,
   CollectionLookupRead,
   CollectionPage,
@@ -87,6 +88,20 @@ export function renameCollection(id: number, name: string): Promise<CollectionRe
   return sendJson<CollectionRead>(`/api/v1/collections/${id}`, "PATCH", { name });
 }
 
+export function getCollectionCover(id: number, options?: GetJsonOptions): Promise<CollectionCover> {
+  return getJson<CollectionCover>(`/api/v1/collections/${id}/cover`, options);
+}
+
+export function setCollectionCover(id: number, cover: CollectionCover): Promise<CollectionCover> {
+  return sendJson<CollectionCover>(`/api/v1/collections/${id}/cover`, "PUT", cover);
+}
+
+export function regenerateCollectionThumbnails(id: number): Promise<{ queued: number }> {
+  return requestApi<{ queued: number }>(`/api/v1/collections/${id}/thumbnails/regenerate`, {
+    method: "POST",
+  });
+}
+
 export function replaceCollectionTags(id: number, tags: string[]): Promise<CollectionRead> {
   return sendJson<CollectionRead>(`/api/v1/collections/${id}/tags`, "PUT", { tags });
 }
@@ -135,6 +150,14 @@ export function updateCollectionPermission(
       body: JSON.stringify(payload),
     },
   );
+}
+
+export function grantAllCollectionPermissions(userId: number, role: CollectionRole): Promise<void> {
+  return requestApi<void>(`/api/v1/collections/permissions/all/${userId}`, {
+    method: "PUT",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ role }),
+  });
 }
 
 export function deleteCollectionPermission(collectionId: number, userId: number): Promise<void> {

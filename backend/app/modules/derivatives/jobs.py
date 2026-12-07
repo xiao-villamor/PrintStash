@@ -23,9 +23,9 @@ from app.modules.work.contracts import (
 )
 
 from . import policy, previews, producers, records
-from .kinds import DerivativeGroup, group
+from .kinds import DerivativeGroup, file_id_of, group
 from .preview_source import PreviewSource
-from .source import DerivativeSource, file_id_of
+from .source import DerivativeSource
 
 
 class Producer(Protocol):
@@ -187,6 +187,11 @@ def _definition(name: JobKind, lane: LaneName, produce: Producer) -> JobDefiniti
 
 def definitions() -> list[JobDefinition]:
     return [
+        _definition(
+            JobKind.DERIVATIVES_PROJECT_PROFILE,
+            LaneName.DERIVE_LIGHT,
+            producers.derive_project_profile,
+        ),
         _definition(
             JobKind.DERIVATIVES_PREVIEWS, LaneName.DERIVE_NATIVE, previews.derive
         ),

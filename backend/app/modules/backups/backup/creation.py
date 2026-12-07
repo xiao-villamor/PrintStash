@@ -119,7 +119,16 @@ def _create_selected_backup(
     written_files = 0
     if progress is not None:
         progress(_contracts_module.BackupStage.SNAPSHOTTING)
-    with _snapshot_module._sqlite_snapshot_file() as db_snapshot:
+    from app.modules.analytics.telemetry_archive import ARTIFACT, export_ledger
+
+    with (
+        _snapshot_module._sqlite_snapshot_file() as db_snapshot,
+        tempfile.TemporaryDirectory(
+            prefix=".printstash-ledger-", dir=settings.backup_dir
+        ) as ledger_dir,
+    ):
+        ledger_path = Path(ledger_dir) / ARTIFACT
+        ledger = export_ledger(ledger_path)
         censused_sizes = dict(_snapshot_module._find_snapshot_blobs(db_snapshot))
         file_entries = _snapshot_module._manifest_blobs(db_snapshot)
         if progress is not None:
@@ -136,6 +145,8 @@ def _create_selected_backup(
         total_size = db_snapshot.stat().st_size + sum(
             int(entry["size"]) for entry in file_entries
         )
+        if ledger is not None:
+            total_size += ledger_path.stat().st_size
         if capacity_claim is not None:
             capacity_claim.renew(
                 capacity_estimates.backup_create(
@@ -169,6 +180,8 @@ def _create_selected_backup(
             "total_size_bytes": total_size,
             "files": file_entries,
         }
+        if ledger is not None:
+            manifest["analytics_telemetry"] = ledger
         manifest_bytes = json.dumps(manifest, indent=2).encode("utf-8")
 
         settings.backup_dir.mkdir(parents=True, exist_ok=True)
@@ -188,6 +201,8 @@ def _create_selected_backup(
                         # tarfile streams this file; the database is never loaded
                         # as one in-memory bytes object.
                         tar.add(db_snapshot, arcname="db.sqlite3", recursive=False)
+                        if ledger is not None:
+                            tar.add(ledger_path, arcname=ARTIFACT, recursive=False)
 
                         for entry in file_entries:
                             key = str(entry["key"])

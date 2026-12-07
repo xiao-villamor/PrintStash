@@ -68,6 +68,25 @@ def job_changed(status: JobStatus) -> None:
     _publish("work:admin", notice)
 
 
+ANALYTICS_CHANNEL = "analytics:changed"
+ANALYTICS_INSIGHTS_CHANNEL = "analytics:insights"
+
+
+def analytics_changed() -> None:
+    _publish(ANALYTICS_CHANNEL, {"type": "analytics_changed"})
+
+
+def analytics_insights_changed() -> None:
+    _publish(ANALYTICS_INSIGHTS_CHANNEL, {"type": "analytics_insights_changed"})
+
+
+def printer_telemetry_changed(printer_id: int) -> None:
+    _publish(
+        f"telemetry:printer:{printer_id}",
+        {"type": "telemetry", "printer_id": printer_id},
+    )
+
+
 def derivative_changed(
     *, model_id: int, file_id: int, kind: DerivativeKind, state: DerivativeState
 ) -> None:

@@ -1,5 +1,7 @@
 # Backend
 
+For a new or changed query shape, follow [database performance and scale tests](database-performance.md).
+
 FastAPI + SQLModel + Alembic under `backend/app/`. Capability owners and allowed
 dependencies are summarized in the architecture map below and enforced by
 `backend/tests/repo/test_forbidden_imports.py`.
@@ -12,14 +14,16 @@ library/trash/storage code.
   `modules/library/model_views`), no business logic.
 - `modules/` — capabilities own their commands, reads and adapters:
   - `ingestion.persist_artifact` — the ONLY artifact-persistence path
-    (version → canonical move → File row → thumbnail → Metadata).
+    (reserve the version and space, publish bytes, then record the File and
+    Metadata). Derivative sources discover the committed Artifact.
   - `model_views` — the ONLY Model→response composition.
   - `inbox` + `staging_leases` — Pending Import state transitions and durable
     staging ownership; see [capture.md](../../capture-engineering/references/capture.md).
   - `provenance` + `source_covers` — Model Source snapshots, overrides, and
     cover lifecycle; portable capture contracts live in `printstash-core`.
   - `trash` — full trash lifecycle incl. hourly GC.
-  - `storage_backend` / `storage` — StorageBackend seam (local + S3); callers
+  - `storage_backend` / `storage` — StorageBackend seam (see
+    [storage transports](storage-transports.md) for provider capabilities); callers
     use storage keys and `local_path()`, never branch on backend type.
   - `printer_provider` + per-provider modules — see
     [providers.md](providers.md).
@@ -74,11 +78,10 @@ Files in `backend/alembic/versions/`, named `<rev>_snake_description.py`
 
 - Run the affected backend test files during development; use
   `./scripts/test.sh fast <affected paths> -q` when that lane fits the change.
-- Successful **Deep CI backend partitions and the combined coverage gate** on
-  the final commit supply the full backend handoff gate. They partition the
-  same tests as `full` and add coverage checks;
-  do not repeat the full suite locally. See [running-tests.md](../../run-tests/references/running-tests.md)
-  for dispatch, reporting and local fallbacks.
+- Regular PR CI supplies the required handoff gate. Deep CI runs the full
+  backend partitions and combined coverage gate when explicitly requested.
+  See [running-tests.md](../../run-tests/references/running-tests.md) for
+  dispatch and reporting.
 - Report actual results; never claim a run you did not do.
 - Data-integrity and security fixes: write the failing test first
   (AGENTS.md rule 4).
@@ -142,7 +145,7 @@ Per-PR jobs in `.github/workflows/ci.yml` run disjoint shards of the backend
 `pr` lane, autonomous
 core tests, frontend tests, extension tests and two real-browser smokes in
 parallel. The stable `PR gate` check propagates any required job failure or skip.
-`.github/workflows/deep-ci.yml` runs nightly and on demand for coverage,
+`.github/workflows/deep-ci.yml` runs on manual dispatch for coverage,
 PostgreSQL/SeaweedFS contracts, compatibility matrices and full browser suites.
 The backend coverage job starts a real SeaweedFS through
 `backend/tests/containers.py`, so `S3StorageBackend`

@@ -25,6 +25,10 @@ const config = {
         ring: "var(--ring)",
         background: "var(--background)",
         foreground: "var(--foreground)",
+        brand: {
+          DEFAULT: "var(--brand)",
+          fold: "var(--brand-fold)",
+        },
         primary: {
           DEFAULT: "var(--primary)",
           foreground: "var(--primary-foreground)",
@@ -36,6 +40,11 @@ const config = {
         destructive: {
           DEFAULT: "var(--destructive)",
           foreground: "var(--destructive-foreground)",
+          action: {
+            DEFAULT: "var(--destructive-action)",
+            foreground: "var(--destructive-action-foreground)",
+            hover: "var(--destructive-action-hover)",
+          },
         },
         muted: {
           DEFAULT: "var(--muted)",
@@ -107,7 +116,7 @@ const config = {
       borderRadius: {
         DEFAULT: "var(--radius)",
         brand: "0.4375rem",
-        lg: "var(--radius)",
+        lg: "var(--radius-popover)",
         md: "var(--radius)",
         sm: "var(--radius)",
       },
@@ -117,6 +126,8 @@ const config = {
         "3xs": "0.625rem",
       },
       zIndex: {
+        floating: "30",
+        nav: "40",
         dropdown: "50",
         overlay: "100",
       },

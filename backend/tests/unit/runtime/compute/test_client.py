@@ -158,6 +158,34 @@ class TestRenderPreview:
         monkeypatch.setattr(client.importlib.util, "find_spec", lambda name: object())
         assert client.available(render=render) is expected
 
+    @pytest.mark.parametrize(
+        "supersample,render,expected",
+        [
+            ("2x", True, True),
+            ("1.5x", True, False),
+            ("1x", True, False),
+            ("1.5x", False, True),
+        ],
+        ids=["profile-factor", "fractional-on-cpu", "single-on-cpu", "inference"],
+    )
+    def test_renders_on_the_gpu_only_at_the_profile_supersample(
+        self, tmp_path, monkeypatch, supersample, render, expected
+    ):
+        from printstash_core.mesh.preview_profile import ThumbnailSupersample
+
+        from app.core.config import _overlay
+
+        (tmp_path / "qualification.json").write_text("{}")
+        _overlay["compute_mode"] = "auto"
+        _overlay["compute_render_policy"] = "qualified"
+        monkeypatch.setitem(
+            _overlay, "model_thumbnail_supersample", ThumbnailSupersample(supersample)
+        )
+        monkeypatch.setenv(client.ROOT_ENV, str(tmp_path))
+        monkeypatch.setattr(client, "_disabled_until", 0)
+        monkeypatch.setattr(client.importlib.util, "find_spec", lambda name: object())
+        assert client.available(render=render) is expected
+
 
 class TestWarmRender:
     def test_cools_failed_owner_startup(self, monkeypatch):

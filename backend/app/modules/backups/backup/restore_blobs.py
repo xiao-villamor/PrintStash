@@ -23,11 +23,6 @@ from app.runtime.maintenance import RestoreConflictError
 logger = get_logger(__name__)
 
 
-def _write_staged_blob(staged_path: Path, key: str) -> int:
-    with staged_path.open("rb") as source:
-        return get_backend().create_stream(source, key).size
-
-
 def _rollback_applied_blobs(
     applied: list[_contracts_module._AppliedBlob], *, journal_path: Path | None = None
 ) -> None:

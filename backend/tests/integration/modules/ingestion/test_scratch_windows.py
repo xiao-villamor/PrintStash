@@ -847,3 +847,149 @@ class TestParentAdmission:
             assert session.exec(select(IngestionScratchWindow)).all() == []
             assert session.exec(select(CapacityReservation)).all() == []
         assert list(parent.iterdir()) == []
+
+
+def _claim(window: scratch_windows.ScratchWindow) -> int:
+    import json
+
+    with get_session_factory().scoped_session() as session:
+        row = session.get(CapacityReservation, window.operation_id)
+        assert row is not None
+        return sum(item["required_bytes"] for item in json.loads(row.resources_json))
+
+
+def _row(window: scratch_windows.ScratchWindow) -> IngestionScratchWindow:
+    with get_session_factory().scoped_session() as session:
+        row = session.get(IngestionScratchWindow, window.id)
+        assert row is not None
+        session.expunge(row)
+        return row
+
+
+class TestOutputRelease:
+    def test_released_output_leaves_the_window_open_for_the_next(self, local_storage):
+        with scratch_windows.open_window(
+            kind=scratch_windows.WindowKind.ARCHIVE_ENTRY, max_bytes=16
+        ) as window:
+            first = window.directory / "first.gcode"
+            first.write_bytes(b"first")
+            sealed = window.seal(first)
+            stray = window.directory / ".printstash-stage-left"
+            stray.write_bytes(b"partial")
+
+            window.release_output(
+                first, expected_identity=(sealed.st_dev, sealed.st_ino)
+            )
+
+            assert sorted(os.listdir(window.directory)) == [".ownership.json"]
+            row = _row(window)
+            assert row.phase is scratch_windows.ScratchWindowPhase.OPEN
+            assert (row.output_name, row.output_device, row.output_inode) == (
+                None,
+                None,
+                None,
+            )
+            second = window.directory / "second.gcode"
+            second.write_bytes(b"second")
+            window.seal(second)
+            assert _row(window).output_name == "second.gcode"
+        assert not window.directory.exists()
+        with get_session_factory().scoped_session() as session:
+            assert session.get(IngestionScratchWindow, window.id) is None
+            assert session.get(CapacityReservation, window.operation_id) is None
+
+    def test_refuses_a_replaced_output(self, local_storage):
+        window = scratch_windows.create_window(
+            kind=scratch_windows.WindowKind.ARCHIVE_ENTRY, max_bytes=16
+        )
+        output = window.directory / "result.gcode"
+        output.write_bytes(b"owned")
+        window.seal(output)
+        displaced = output.with_name("displaced.gcode")
+        output.rename(displaced)
+        output.write_bytes(b"foreign")
+
+        with pytest.raises(scratch_windows.WindowCleanupError):
+            window.release_output(output, expected_identity=None)
+
+        assert output.read_bytes() == b"foreign"
+        assert _row(window).phase is scratch_windows.ScratchWindowPhase.SEALED
+        assert _claim(window) == 16
+
+    def test_refuses_an_output_under_lease_custody(
+        self, local_storage, db_session, make_ingest_request, make_user
+    ):
+        request = make_ingest_request(
+            make_user(), kind=IngestRequestKind.UPLOAD, state=JobState.FAILED
+        )
+        window = scratch_windows.create_window(
+            kind=scratch_windows.WindowKind.ARCHIVE_ENTRY, max_bytes=16
+        )
+        output = window.directory / "result.gcode"
+        output.write_bytes(b"owned")
+        window.seal(output)
+        lease = staging_leases.create_job_lease(
+            db_session,
+            job_id=request.job_id,
+            owner_user_id=request.owner_user_id,
+            path=output,
+            size_bytes=5,
+            sha256=hashlib.sha256(b"owned").hexdigest(),
+        )
+        db_session.commit()
+
+        with pytest.raises(scratch_windows.WindowCleanupError):
+            window.release_output(output, expected_identity=None)
+
+        assert output.read_bytes() == b"owned"
+        db_session.delete(lease)
+        db_session.commit()
+        window.close()
+
+    def test_a_receipt_naming_a_removed_output_still_retires(self, local_storage):
+        """Death between the synced unlink and the receipt commit replays cleanly."""
+        window = scratch_windows.create_window(
+            kind=scratch_windows.WindowKind.ARCHIVE_ENTRY, max_bytes=16
+        )
+        output = window.directory / "result.gcode"
+        output.write_bytes(b"owned")
+        window.seal(output)
+        output.unlink()
+        window.detach()
+
+        assert scratch_windows.cleanup_window(window.id)
+
+        assert not window.directory.exists()
+        with get_session_factory().scoped_session() as session:
+            assert session.get(IngestionScratchWindow, window.id) is None
+            assert session.get(CapacityReservation, window.operation_id) is None
+
+
+class TestClaimResize:
+    def test_admit_charges_only_the_next_output(self, local_storage):
+        with scratch_windows.open_window(
+            kind=scratch_windows.WindowKind.ARCHIVE_ENTRY, max_bytes=4096
+        ) as window:
+            assert _claim(window) == 4096
+            window.admit(16)
+            assert _claim(window) == 16
+            window.admit(1 << 20)
+            assert _claim(window) == 1 << 20
+            assert _row(window).phase is scratch_windows.ScratchWindowPhase.OPEN
+
+    def test_a_refused_growth_keeps_the_previous_claim(
+        self, local_storage, monkeypatch
+    ):
+        from app.core.config import _overlay
+        from app.core.errors import OperationError
+
+        with scratch_windows.open_window(
+            kind=scratch_windows.WindowKind.ARCHIVE_ENTRY, max_bytes=16
+        ) as window:
+            monkeypatch.setitem(_overlay, "storage_min_free_bytes", 10**18)
+            with pytest.raises(OperationError, match="storage_capacity_exceeded"):
+                window.admit(32)
+            assert window.max_bytes == 16
+            assert _claim(window) == 16
+        with get_session_factory().scoped_session() as session:
+            assert session.get(CapacityReservation, window.operation_id) is None

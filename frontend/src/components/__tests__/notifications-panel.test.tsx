@@ -178,13 +178,13 @@ const targetLabelCases = Object.entries(targetLabels).flatMap(([target, labels])
 
 describe("NotificationsPanel", () => {
   describe("field labels", () => {
-    it.each(["Name", "Type"])("focuses %s from its visible label", async (label) => {
+    it.each(["Channel name", "Type"])("focuses %s from its visible label", async (label) => {
       const user = userEvent.setup();
       renderPanel();
       await openDraft(user);
 
       const control = screen.getByLabelText(label, { exact: true });
-      await user.click(screen.getByText(label, { selector: "label", exact: true }));
+      await user.click(screen.getByText(label, { selector: "label, label > span", exact: true }));
 
       expect(control).toHaveFocus();
       expect(control).toHaveAccessibleName(label);
@@ -199,7 +199,7 @@ describe("NotificationsPanel", () => {
         await user.selectOptions(screen.getByRole("combobox", { name: "Type" }), target);
 
         const control = screen.getByLabelText(label, { exact: true });
-        await user.click(screen.getByText(label, { selector: "label", exact: true }));
+        await user.click(screen.getByText(label, { selector: "label, label > span", exact: true }));
 
         expect(control).toHaveFocus();
         expect(control).toHaveAccessibleName(label);
@@ -222,7 +222,7 @@ describe("NotificationsPanel", () => {
       .mockResolvedValue({ ...EDIT_BASE, enabled: true, channels: [aChannel()] });
     renderPanel({ getNotificationsSettings: read });
     expect(await screen.findByRole("alert")).toBeVisible();
-    expect(screen.queryByText("No notification channels yet")).not.toBeInTheDocument();
+    expect(screen.queryByText(/No notification channels yet/)).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry notification settings" }));
     expect(await screen.findByText("Workshop webhook")).toBeVisible();
@@ -287,7 +287,10 @@ describe("NotificationsPanel", () => {
       .mockReturnValue(pending.promise);
     const { client, deps } = renderPanel({ updateNotificationChannel: write });
     await userEvent.click(await screen.findByTitle("Edit channel"));
-    await userEvent.type(screen.getAllByPlaceholderText("•••••••• (unchanged)")[0]!, "fake-secret");
+    await userEvent.type(
+      screen.getAllByPlaceholderText("•••••••• (unchanged)")[0]!,
+      "https://fake-secret.test/hook",
+    );
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
 
@@ -298,7 +301,7 @@ describe("NotificationsPanel", () => {
     });
 
     expect(write.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
-    expect(screen.queryByDisplayValue("fake-secret")).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue("https://fake-secret.test/hook")).not.toBeInTheDocument();
     expect(JSON.stringify(client.getQueryData(notificationKeys.settings) ?? null)).not.toContain(
       "Old session receipt",
     );
@@ -331,13 +334,16 @@ describe("NotificationsPanel", () => {
       .mockReturnValue(pending.promise);
     const { client } = renderPanel({ updateNotificationChannel: write });
     await userEvent.click(await screen.findByTitle("Edit channel"));
-    await userEvent.type(screen.getAllByPlaceholderText("•••••••• (unchanged)")[0]!, "fake-secret");
+    await userEvent.type(
+      screen.getAllByPlaceholderText("•••••••• (unchanged)")[0]!,
+      "https://fake-secret.test/hook",
+    );
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
 
     expect(client.getMutationCache().getAll()).toEqual([]);
     expect(JSON.stringify(client.getQueryData(notificationKeys.settings))).not.toContain(
-      "fake-secret",
+      "https://fake-secret.test/hook",
     );
     await act(async () => {
       pending.resolve(aChannel());
@@ -356,7 +362,7 @@ describe("NotificationsPanel", () => {
         .fn<NotificationsPanelDeps["setNotificationsEnabled"]>()
         .mockResolvedValue({ ...EDIT_BASE, enabled: true }),
     });
-    const toggle = await screen.findByRole("checkbox");
+    const toggle = await screen.findByRole("switch", { name: "Notifications" });
 
     await userEvent.click(toggle);
 
@@ -500,7 +506,7 @@ describe("NotificationsPanel", () => {
         .mockResolvedValue(receipt),
     });
 
-    await userEvent.click(await screen.findByRole("checkbox"));
+    await userEvent.click(await screen.findByRole("switch", { name: "Notifications" }));
 
     await waitFor(() =>
       expect(client.getQueryData<NotificationsSettings>(notificationKeys.settings)).toMatchObject(
@@ -638,7 +644,7 @@ describe("NotificationsPanel", () => {
     expect(await screen.findByRole("button", { name: "Save revised changes" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Use current values" }));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Local draft");
+    expect(screen.getByRole("textbox", { name: "Channel name" })).toHaveValue("Local draft");
 
     await act(async () => {
       pending.resolve(replacement);
@@ -646,7 +652,7 @@ describe("NotificationsPanel", () => {
     });
 
     await waitFor(() =>
-      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Replacement"),
+      expect(screen.getByRole("textbox", { name: "Channel name" })).toHaveValue("Replacement"),
     );
     expect(screen.queryByDisplayValue("fake-old-secret")).not.toBeInTheDocument();
   });
@@ -711,12 +717,14 @@ describe("NotificationsPanel", () => {
       .mockRejectedValueOnce(failure)
       .mockResolvedValue({ ...EDIT_BASE, edit_version: 3, enabled: false });
     renderPanel({ getNotificationsSettings: read, setNotificationsEnabled: write });
-    await userEvent.click(await screen.findByRole("checkbox"));
+    await userEvent.click(await screen.findByRole("switch", { name: "Notifications" }));
 
     await userEvent.click(await screen.findByRole("button", { name: "Review current values" }));
     await userEvent.click(await screen.findByRole("button", { name: "Save revised changes" }));
 
-    await waitFor(() => expect(screen.getByRole("checkbox")).not.toBeChecked());
+    await waitFor(() =>
+      expect(screen.getByRole("switch", { name: "Notifications" })).not.toBeChecked(),
+    );
     expect(write).toHaveBeenLastCalledWith(false, {
       base: { ...EDIT_BASE, edit_version: 2 },
       signal: expect.any(AbortSignal),
@@ -805,14 +813,14 @@ describe("NotificationsPanel", () => {
         .fn<NotificationsPanelDeps["setNotificationsEnabled"]>()
         .mockRejectedValue(new ApiError(412, "edit_conflict", "edit_conflict")),
     });
-    await userEvent.click(await screen.findByRole("checkbox"));
+    await userEvent.click(await screen.findByRole("switch", { name: "Notifications" }));
 
     await userEvent.click(await screen.findByRole("button", { name: "Review current values" }));
 
     expect(await screen.findByRole("button", { name: "Save revised changes" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Use current values" }));
-    expect(screen.getByRole("checkbox")).not.toBeChecked();
-    expect(screen.getByRole("checkbox")).toBeEnabled();
+    expect(screen.getByRole("switch", { name: "Notifications" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Notifications" })).toBeEnabled();
   });
 
   it("preserves a newer observed master receipt", async () => {
@@ -821,7 +829,7 @@ describe("NotificationsPanel", () => {
       .fn<NotificationsPanelDeps["setNotificationsEnabled"]>()
       .mockReturnValue(pending.promise);
     const { client } = renderPanel({ setNotificationsEnabled: write });
-    await userEvent.click(await screen.findByRole("checkbox"));
+    await userEvent.click(await screen.findByRole("switch", { name: "Notifications" }));
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
 
     act(() =>
@@ -837,7 +845,7 @@ describe("NotificationsPanel", () => {
       await pending.promise;
     });
 
-    expect(screen.getByRole("checkbox")).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Notifications" })).toBeChecked();
     expect(
       client.getQueryData<NotificationsSettings>(notificationKeys.settings)?.edit_version,
     ).toBe(3);
@@ -860,7 +868,7 @@ describe("NotificationsPanel", () => {
         .fn<NotificationsPanelDeps["setNotificationsEnabled"]>()
         .mockRejectedValue(new ApiError(412, "edit_conflict", "edit_conflict")),
     });
-    await userEvent.click(await screen.findByRole("checkbox"));
+    await userEvent.click(await screen.findByRole("switch", { name: "Notifications" }));
     await userEvent.click(await screen.findByRole("button", { name: "Review current values" }));
     await screen.findByRole("button", { name: "Use current values" });
     act(() =>
@@ -874,8 +882,10 @@ describe("NotificationsPanel", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Use current values" }));
 
-    await waitFor(() => expect(screen.getByRole("checkbox")).toBeEnabled());
-    expect(screen.getByRole("checkbox")).toBeChecked();
+    await waitFor(() =>
+      expect(screen.getByRole("switch", { name: "Notifications" })).toBeEnabled(),
+    );
+    expect(screen.getByRole("switch", { name: "Notifications" })).toBeChecked();
     expect(client.getQueryData<NotificationsSettings>(notificationKeys.settings)?.edit_epoch).toBe(
       "b".repeat(32),
     );
@@ -896,14 +906,14 @@ describe("NotificationsPanel", () => {
     it("reads as on when notifications are enabled", async () => {
       renderPanel();
 
-      expect(await screen.findByRole("checkbox")).toBeChecked();
+      expect(await screen.findByRole("switch", { name: "Notifications" })).toBeChecked();
     });
 
     it("turns notifications off when the operator asks", async () => {
       const user = userEvent.setup();
       const { deps } = renderPanel();
 
-      await user.click(await screen.findByRole("checkbox"));
+      await user.click(await screen.findByRole("switch", { name: "Notifications" }));
 
       await waitFor(() =>
         expect(deps.setNotificationsEnabled).toHaveBeenCalledWith(false, {
@@ -922,7 +932,7 @@ describe("NotificationsPanel", () => {
           .fn<(enabled: boolean) => Promise<NotificationsSettings>>()
           .mockRejectedValue(new Error("nope")),
       });
-      const toggle = await screen.findByRole("checkbox");
+      const toggle = await screen.findByRole("switch", { name: "Notifications" });
 
       await user.click(toggle);
 
@@ -970,7 +980,7 @@ describe("NotificationsPanel", () => {
           .mockResolvedValue({ ...EDIT_BASE, enabled: true, channels: [] }),
       });
 
-      expect(await screen.findByText("No notification channels yet")).toBeInTheDocument();
+      expect(await screen.findByText(/No notification channels yet/)).toBeInTheDocument();
     });
 
     it("distinguishes a channel that disabled itself from one the operator turned off", async () => {
@@ -1137,6 +1147,7 @@ describe("NotificationsPanel", () => {
       const { deps } = renderPanel();
       await openDraft(user);
       await user.type(screen.getByPlaceholderText(/Living-room/), "Alerts");
+      await user.type(screen.getByPlaceholderText("https://example.com/hook"), "https://x.test/h");
       await user.click(screen.getByRole("checkbox", { name: "All printers" }));
       await user.click(await screen.findByRole("checkbox", { name: "Voron" }));
 
@@ -1171,6 +1182,7 @@ describe("NotificationsPanel", () => {
       });
       await openDraft(user);
       await user.type(screen.getByPlaceholderText(/Living-room/), "Alerts");
+      await user.type(screen.getByPlaceholderText("https://example.com/hook"), "https://x.test/h");
 
       await user.click(screen.getByRole("button", { name: /Create channel/ }));
 
@@ -1335,7 +1347,7 @@ describe("NotificationsPanel", () => {
         pending.resolve();
         await pending.promise;
       });
-      expect(await screen.findByText("No notification channels yet")).toBeVisible();
+      expect(await screen.findByText(/No notification channels yet/)).toBeVisible();
     });
   });
 

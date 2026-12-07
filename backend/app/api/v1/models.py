@@ -31,12 +31,11 @@ from fastapi import (
     File as UploadFileParam,
 )
 from fastapi.responses import FileResponse, Response
-from printstash_core.files import slugify
 from printstash_core.library import RevisionError
 from printstash_core.search.passages import SubjectType
-from pydantic import ValidationError
+from pydantic import AwareDatetime, ValidationError
 from sqlalchemy import func
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 from starlette.background import BackgroundTask
 
 import app.modules.library.model_views.detail as models_detail
@@ -44,6 +43,7 @@ import app.modules.library.model_views.exports as models_exports
 import app.modules.library.model_views.facets as models_facets
 import app.modules.library.model_views.listing as models_listing
 import app.modules.library.model_views.pagination as models_pagination
+import app.modules.library.model_views.profiles as models_profiles
 import app.modules.library.model_views.statistics as models_statistics
 import app.modules.library.model_views.trash as models_trash
 import app.modules.printing.costing as models_costing
@@ -56,9 +56,18 @@ from app.api.command_actor import (
 from app.api.command_execution import bounded_command
 from app.api.edit_preconditions import edit_precondition
 from app.core.config import settings
-from app.core.security import require_auth, require_superuser, require_user
+from app.core.security import (
+    ApiKeyOperation,
+    allow_mcp_administration,
+    allow_scoped_api_key,
+    require_auth,
+    require_superuser,
+    require_user,
+)
+from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
+    FailureCategory,
     FilamentProfile,
     File,
     FileRevisionStatus,
@@ -69,6 +78,7 @@ from app.db.models import (
     ModelProvenanceSource,
     Printer,
     PrinterFile,
+    PrintFailure,
     PrintJob,
     PrintJobState,
     StagingLease,
@@ -76,6 +86,13 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session
+from app.db.transactions import begin_write
+from app.modules.analytics.jobs import nudge_projection
+from app.modules.analytics.print_facts import (
+    live_terminal_prints,
+    projected_failure_category,
+)
+from app.modules.analytics.reads import revision_receipt
 from app.modules.identity import rbac
 from app.modules.ingestion import library_transfer, staging_leases
 from app.modules.ingestion.ingestion import add_gcode_revision_to_model
@@ -109,13 +126,14 @@ from app.modules.library.trash import (
 from app.modules.media.preview_contracts import PreviewSize, ViewId
 from app.modules.media.source_cover_processing import MAX_SOURCE_COVER_BYTES
 from app.modules.printing import job_import, print_results
+from app.modules.printing.failure_categories import set_failure_category
 from app.modules.printing.moonraker import MoonrakerError
 from app.modules.printing.printer_jobs import reproducibility_payload
 from app.modules.storage import storage
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
     cleanup_status,
-    process_storage_delete_intents,
+    finish_scoped_storage_deletions,
 )
 from app.modules.storage.storage_ownership import (
     UnsafeStorageDeleteError,
@@ -155,6 +173,7 @@ from app.schemas.models import (
     ModelSort,
     ModelUpdate,
     OutlinerModelRead,
+    PrintFailureCategoryEdit,
     PrintStatisticsRead,
     RevisionBatchLabels,
     RevisionBatchResult,
@@ -163,10 +182,17 @@ from app.schemas.models import (
     TrashPurgeRead,
     VaultStatsRead,
 )
+from app.schemas.print_history_statistics import (
+    FinishedPrintState,
+    PrinterPrintHistoryRead,
+    PrintHistoryJobsRead,
+    StatsPeriod,
+)
 from app.schemas.provenance import (
     ModelProvenancePatch,
     ModelProvenanceRead,
     ModelSourceCoverRead,
+    RelatedProfilesRead,
 )
 from app.schemas.saved_views import ModelStarRead
 from app.schemas.search import SearchResponse
@@ -261,11 +287,6 @@ def _detail_or_404(session: Session, model_id: int, user: User) -> ModelRead:
     if view is None:
         raise HTTPException(status_code=404, detail="model_not_found")
     return view
-
-
-def _collection_path_for(raw_path: str) -> str:
-    segments = [slugify(s.strip()) for s in raw_path.split("/") if s.strip()]
-    return "/".join(segments)
 
 
 @router.get(
@@ -410,6 +431,7 @@ def browse_models(
     response_model=ModelPageRead,
     summary="List a globally sorted cursor page of Models",
 )
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def page_models(
     collection: Optional[str] = Query(None),
     direct: bool = Query(False),
@@ -829,11 +851,50 @@ def vault_stats(
         "and the collections and filaments with the most prints."
     ),
 )
+@allow_mcp_administration
 def print_stats(
     period: str = Query("30d", description="Preset window: 7d, 30d, 90d, 1y, or all"),
     session: Session = Depends(get_session),
 ) -> PrintStatisticsRead:
     return models_statistics.print_statistics(session, period)
+
+
+@router.get(
+    "/stats/prints/printers/{printer_id}",
+    dependencies=[Depends(require_superuser)],
+    summary="Print outcomes and frozen completed costs by G-code revision",
+)
+def printer_print_history(
+    printer_id: int,
+    period: StatsPeriod = "30d",
+    end_at: AwareDatetime | None = None,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    session: Session = Depends(get_session),
+) -> PrinterPrintHistoryRead:
+    return models_statistics.printer_print_history(
+        session, printer_id, period, end_at or utcnow(), limit, offset
+    )
+
+
+@router.get(
+    "/stats/prints/printers/{printer_id}/jobs",
+    dependencies=[Depends(require_superuser)],
+    summary="List jobs behind printer statistics",
+)
+def printer_print_history_jobs(
+    printer_id: int,
+    end_at: AwareDatetime,
+    period: StatsPeriod = "30d",
+    state: FinishedPrintState | None = None,
+    revision: Annotated[int, Query(gt=0)] | Literal["unknown"] | None = None,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    session: Session = Depends(get_session),
+) -> PrintHistoryJobsRead:
+    return models_statistics.printer_print_history_jobs(
+        session, printer_id, period, end_at, limit, offset, state, revision
+    )
 
 
 @router.get(
@@ -872,7 +933,7 @@ def purge_expired_trash(
     session: Session = Depends(get_session),
 ) -> TrashPurgeRead:
     try:
-        purged_model_ids = hard_delete_expired_models(
+        purged_model_ids, intent_ids = hard_delete_expired_models(
             session,
             retention_days=int(settings.trash_retention_days),
             confirm_storage_risk=confirm_storage_risk,
@@ -889,7 +950,7 @@ def purge_expired_trash(
             detail="storage_ownership_unverified",
         ) from exc
     session.commit()
-    storage_result = process_storage_delete_intents()
+    storage_result = finish_scoped_storage_deletions(intent_ids)
     return TrashPurgeRead(
         purged_model_ids=purged_model_ids,
         purged_count=len(purged_model_ids),
@@ -905,6 +966,7 @@ def purge_expired_trash(
     response_model=ModelRead,
     summary="Get model detail with files and metadata",
 )
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def get_model(
     model_id: int,
     response: Response,
@@ -1061,7 +1123,12 @@ def select_model_cover_source(
             session, current_user, model_id, CollectionRole.EDIT
         )
         model_covers.select_source(
-            session, current_user, model, payload.source_id, precondition
+            session,
+            current_user,
+            model,
+            payload.source_id,
+            precondition,
+            position=payload.position,
         )
         response.headers["ETag"] = etag(
             EditKind.MODEL, model_id, model.edit_version, model.edit_epoch
@@ -1096,6 +1163,16 @@ def reset_model_cover(
         if result is None:
             raise HTTPException(status_code=404, detail="model_not_found")
         return result
+
+
+@router.get("/{model_id}/related-profiles", response_model=RelatedProfilesRead)
+def get_related_profiles(
+    model_id: int,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> RelatedProfilesRead:
+    _require_model_role(session, current_user, model_id, CollectionRole.VIEW)
+    return models_profiles.related_profiles(session, current_user, model_id)
 
 
 def _provenance_source_or_404(
@@ -1133,12 +1210,13 @@ def get_model_source_cover(
 def stream_model_source_cover(
     model_id: int,
     source_id: int,
+    position: int = Query(default=0, ge=0),
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> Response:
     _require_model_role(session, current_user, model_id, CollectionRole.VIEW)
     _provenance_source_or_404(session, model_id, source_id)
-    cover = source_covers.get(session, source_id)
+    cover = source_covers.get(session, source_id, position=position)
     if cover is None:
         raise HTTPException(status_code=404, detail="source_cover_not_found")
     from app.modules.media.thumbnail import PhotoSize, to_photo_webp
@@ -1356,15 +1434,16 @@ def get_model_print_jobs(
     profiles = list(session.exec(select(FilamentProfile)).all())
 
     rows = session.exec(
-        select(PrintJob, Printer, File, Metadata)
+        select(PrintJob, Printer, File, Metadata, projected_failure_category())
         .outerjoin(Printer, Printer.id == PrintJob.printer_id)
         .join(File, File.id == PrintJob.file_id)
+        .outerjoin(PrintFailure, col(PrintFailure.job_id) == col(PrintJob.id))
         .outerjoin(Metadata, Metadata.file_id == File.id)
         .where(
             PrintJob.model_id == model_id,
             live(PrintJob),
         )
-        .order_by(PrintJob.created_at.desc())  # type: ignore[attr-defined]
+        .order_by(col(PrintJob.created_at).desc(), col(PrintJob.id))
         .limit(50)
     ).all()
     return [
@@ -1386,8 +1465,10 @@ def get_model_print_jobs(
             state=job.state,
             material_type=md.material_type if md else None,
             error=job.error,
+            failure_category=failure_category,
             filament_used_g=job.filament_used_g,
             actual_duration_s=job.actual_duration_s,
+            production_cost=job.production_cost,  # type: ignore[arg-type]
             filament_cost=models_costing.filament_cost_for_job(
                 profiles, md, job.filament_used_g, job.spool_filament_id
             ),
@@ -1407,7 +1488,7 @@ def get_model_print_jobs(
                 ),
             ),
         )
-        for job, printer, file, md in rows
+        for job, printer, file, md, failure_category in rows
     ]
 
 
@@ -1438,6 +1519,7 @@ def get_artifact_outcomes(
 def create_manual_print_job(
     model_id: int,
     payload: ManualPrintJobCreate,
+    response: Response,
     current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> ModelPrintJobRead:
@@ -1486,7 +1568,22 @@ def create_manual_print_job(
             session, job
         )
     session.add(job)
+    session.flush()
+    assert job.id is not None
+    category = None
+    if state == PrintJobState.FAILED:
+        category = (
+            payload.failure_category
+            if payload.failure_category is not None
+            else FailureCategory.UNKNOWN
+        )
+        set_failure_category(session, job.id, category)
+        session.flush()
+    receipt = revision_receipt(session, job.id)
     session.commit()
+    if receipt is not None:
+        response.headers["X-PrintStash-Analytics-Revision"] = receipt
+    nudge_projection()
     session.refresh(job)
 
     revision_numbers = _gcode_revision_numbers(session, model_id)
@@ -1507,6 +1604,7 @@ def create_manual_print_job(
         state=job.state,
         material_type=None,
         error=job.error,
+        failure_category=category,
         spool_id=job.spool_id,
         spool_name=job.spool_name,
         started_at=job.started_at,
@@ -1523,6 +1621,38 @@ def create_manual_print_job(
             ),
         ),
     )
+
+
+@router.patch(
+    "/print-jobs/{job_id}/failure-category",
+    response_model=PrintFailureCategoryEdit,
+    summary="Correct the classification of a failed print job",
+)
+def edit_print_failure_category(
+    job_id: int,
+    payload: PrintFailureCategoryEdit,
+    current_user: User = Depends(require_superuser),
+    session: Session = Depends(get_session),
+) -> PrintFailureCategoryEdit:
+    begin_write(session, immediate=True)
+    visible = live_terminal_prints().with_only_columns(col(PrintJob.id))
+    job = session.exec(
+        select(PrintJob)
+        .where(col(PrintJob.id) == job_id, col(PrintJob.id).in_(visible))
+        .with_for_update()
+    ).one_or_none()
+    if job is None:
+        raise HTTPException(status_code=404, detail={"code": "print_job_not_found"})
+    if job.state != PrintJobState.FAILED:
+        raise HTTPException(
+            status_code=409, detail={"code": "failure_category_requires_failed_print"}
+        )
+    set_failure_category(session, job_id, payload.failure_category)
+    job.updated_by = current_user.id
+    job.updated_at = utcnow()
+    session.commit()
+    nudge_projection()
+    return payload
 
 
 @router.post(
@@ -1572,6 +1702,7 @@ async def import_print_jobs_from_printer(
         "records the exact versions acknowledged by this transaction."
     ),
 )
+@allow_scoped_api_key(ApiKeyOperation.EDIT)
 def batch_move_models(
     payload: ModelBatchMove,
     current_user: User = Depends(require_user),
@@ -1606,6 +1737,7 @@ def batch_move_models(
         "records the exact versions acknowledged by this transaction."
     ),
 )
+@allow_scoped_api_key(ApiKeyOperation.EDIT)
 def batch_tag_models(
     payload: ModelBatchTags,
     current_user: User = Depends(require_user),
@@ -1664,6 +1796,7 @@ def batch_delete_models(
     dependencies=[Depends(require_auth)],
     summary="Update a model's name, description, source URL, collection, or tags",
 )
+@allow_scoped_api_key(ApiKeyOperation.EDIT)
 def update_model(
     model_id: int,
     response: Response,
@@ -1880,7 +2013,9 @@ def purge_model(
         CollectionRole.EDIT,
     )
     try:
-        hard_delete_model(session, m, confirm_storage_risk=confirm_storage_risk)
+        intent_ids = hard_delete_model(
+            session, m, confirm_storage_risk=confirm_storage_risk
+        )
     except StorageRiskConfirmationRequired as exc:
         session.rollback()
         raise HTTPException(
@@ -1893,7 +2028,7 @@ def purge_model(
             detail="storage_ownership_unverified",
         ) from exc
     session.commit()
-    storage_result = process_storage_delete_intents()
+    storage_result = finish_scoped_storage_deletions(intent_ids)
     return TrashPurgeRead(
         purged_model_ids=[model_id],
         purged_count=1,
@@ -1920,6 +2055,22 @@ def delete_model(
     m = _require_model_role(session, current_user, model_id, CollectionRole.EDIT)
     soft_delete_model(session, m)
     return Response(status_code=204)
+
+
+@router.post(
+    "/{model_id}/previews/regenerate",
+    status_code=202,
+    summary="Recreate a Model's multi-angle views",
+)
+def regenerate_model_previews(
+    model_id: int,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> dict[str, int]:
+    from app.modules.derivatives import repair
+
+    _require_model_role(session, current_user, model_id, CollectionRole.EDIT)
+    return {"queued": repair.request_model_previews(session, model_id)}
 
 
 @router.get("/{model_id}/previews/{generation}")

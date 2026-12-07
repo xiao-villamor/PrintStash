@@ -8,10 +8,18 @@
   gap: 4px;
 }
 .library-collection-identity h1 {
-  font-size: 20px;
+  font-size: 1.5rem;
   font-weight: 600;
   letter-spacing: -0.015em;
   line-height: 1.2;
+}
+@media (min-width: 768px) {
+  .library-collection-header {
+    padding-top: 24px;
+  }
+  .library-collection-identity h1 {
+    line-height: 1.25;
+  }
 }
 .library-collection-title > button {
   width: 30px;
@@ -114,6 +122,32 @@
   padding-top: 12px;
   padding-bottom: 0;
 }
+@media (max-width: 639px) {
+  .library-model-toolbar .library-toolbar-filters {
+    display: contents;
+  }
+  .library-model-toolbar .library-status-filters {
+    flex-basis: 100%;
+  }
+  .library-model-toolbar .library-toolbar-filters > button {
+    width: 40px;
+    height: 40px;
+    padding-inline: 0;
+  }
+  .library-model-toolbar .library-toolbar-filters > button .library-toolbar-label {
+    display: none;
+  }
+  .library-model-toolbar .library-display-controls {
+    width: max-content;
+    flex-wrap: nowrap;
+  }
+  .library-model-toolbar .library-toolbar-sort {
+    width: 112px;
+  }
+  .library-model-toolbar :is(button[data-menu-trigger], .library-toolbar-sort) {
+    min-height: 40px;
+  }
+}
 .collection-overview-toolbar-wrap {
   padding-top: 28px;
   padding-bottom: 4px;
@@ -133,9 +167,10 @@
 }
 .library-status-filters {
   gap: 2px;
-  padding: 2px;
+  padding: 3px;
   border: 1px solid var(--border);
-  background: var(--muted);
+  border-radius: var(--radius-popover);
+  background: var(--card);
 }
 .library-status-filters > button {
   height: 28px;
@@ -143,7 +178,10 @@
   gap: 6px;
   font-size: 13px;
   font-weight: 500;
-  color: var(--secondary);
+  color: var(--muted-foreground);
+}
+.library-status-filters > button:hover {
+  color: var(--foreground);
 }
 .library-status-filters > button[aria-checked="true"] {
   background: var(--accent);
@@ -161,8 +199,22 @@
   font-size: 12px;
   font-weight: 400;
 }
+.library-status-filters > button[aria-checked="true"] > span.font-mono {
+  color: inherit;
+  opacity: 0.7;
+}
+/* Dots stay neutral like the badge; only a failure is coloured. */
+.library-status-ready {
+  background: var(--muted-foreground);
+}
 .library-status-test {
-  background: var(--status-test-dot);
+  background: var(--muted-foreground);
+}
+.library-status-failed {
+  background: var(--destructive);
+}
+.library-status-filters > button > span.rounded-full {
+  margin-inline: 2px 1px;
 }
 .library-status-none {
   background: var(--border-strong);
@@ -205,21 +257,23 @@
 .library-display-controls {
   width: max-content;
 }
-.library-model-toolbar [aria-label="Sort models"] {
-  justify-content: flex-start;
-  font-weight: 500;
-  color: var(--secondary);
-}
-.library-model-toolbar [aria-label="Sort models"] > span {
-  text-align: left;
-}
-.library-model-toolbar select {
-  appearance: none;
-}
-
 .library-collection-title {
   position: relative;
   min-height: 30px;
+}
+.library-collection-name {
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--foreground);
+  outline: none;
+  box-shadow: none;
+}
+.library-collection-name:focus {
+  border-color: var(--ring);
+}
+.library-collection-name[aria-invalid="true"] {
+  border-color: var(--destructive);
 }
 .library-collection-title .library-collection-name {
   box-sizing: content-box;
@@ -234,18 +288,9 @@
   height: 38px;
   margin: 0;
   padding: 0 8px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 0;
-  background: transparent;
-  color: var(--foreground);
   font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.015em;
-  outline: none;
-  box-shadow: none;
-}
-.library-collection-title .library-collection-name:focus {
-  border-color: var(--ring);
 }
 
 .collection-description-editor {
@@ -380,11 +425,7 @@
       flex: 1 1 160px;
     }
     [data-inspector-open] .library-model-toolbar .library-toolbar-printer {
-      width: 32px;
-      padding-inline: 0;
-    }
-    [data-inspector-open] .library-model-toolbar .library-toolbar-printer > :not(:first-child) {
-      display: none;
+      width: 96px;
     }
     [data-inspector-open] .library-model-toolbar .library-status-filters > button {
       padding-inline: 6px;
@@ -408,12 +449,7 @@
   }
   @container library (720px <= width < 960px) {
     [data-inspector-open] .library-model-toolbar .library-toolbar-sort {
-      width: 32px;
-      justify-content: center;
-      padding-inline: 0;
-    }
-    [data-inspector-open] .library-model-toolbar .library-toolbar-sort > :not(:first-child) {
-      display: none;
+      width: 96px;
     }
   }
 }

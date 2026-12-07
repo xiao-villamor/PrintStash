@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import os
 import stat
 import unicodedata
 import uuid
 import zipfile
 from collections.abc import Callable, Mapping, Set
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, cast
 
-from .storage import stream_to_path
+from .storage import StreamDigest, stream_to_path
 
 
 class ArchivePolicyError(ValueError):
@@ -43,11 +45,15 @@ class ArchiveEntry:
     size_bytes: int
     file_type: str | None
     is_image: bool
+    is_document: bool = False
 
 
 def safe_entry_name(name: str) -> bool:
-    """Reject absolute paths, drive letters, directories, and traversal."""
+    """Reject absolute paths, drive letters, directories, traversal and controls."""
     if not name or name.endswith(("/", "\\")):
+        return False
+    # A control character can hide a name's real shape in a listing or a log.
+    if any(unicodedata.category(character) == "Cc" for character in name):
         return False
     if name.startswith(("/", "\\")):
         return False
@@ -64,20 +70,28 @@ def safe_subdir(relative_name: str) -> str:
 
 
 def inspect_archive(
-    path: Path,
+    path: Path | zipfile.ZipFile,
     *,
     limits: ArchiveLimits,
     file_types: Mapping[str, str],
     image_suffixes: Set[str],
+    document_suffixes: Set[str] = frozenset(),
+    include_unsupported: bool = False,
 ) -> list[ArchiveEntry]:
     """List supported entries while enforcing ZIP bomb and path policies."""
     entries: list[ArchiveEntry] = []
     try:
-        with zipfile.ZipFile(path) as archive:
+        with (
+            zipfile.ZipFile(path) if isinstance(path, Path) else nullcontext(path)
+        ) as archive:
             infos = archive.infolist()
             if len(infos) > limits.max_entries:
                 raise ArchivePolicyError("archive_too_many_entries")
-            central_size = max(path.stat().st_size - int(archive.start_dir), 0)
+            source = archive.fp
+            assert source is not None
+            central_size = max(
+                os.fstat(source.fileno()).st_size - int(archive.start_dir), 0
+            )
             if central_size > limits.max_central_directory_bytes:
                 raise ArchivePolicyError("archive_too_large")
 
@@ -109,7 +123,13 @@ def inspect_archive(
                 suffix = Path(info.filename).suffix.lower()
                 file_type = file_types.get(suffix)
                 is_image = suffix in image_suffixes
-                if file_type is None and not is_image:
+                is_document = suffix in document_suffixes
+                if (
+                    file_type is None
+                    and not is_image
+                    and not is_document
+                    and not include_unsupported
+                ):
                     continue
                 entries.append(
                     ArchiveEntry(
@@ -118,6 +138,7 @@ def inspect_archive(
                         size_bytes=info.file_size,
                         file_type=file_type,
                         is_image=is_image,
+                        is_document=is_document,
                     )
                 )
     except zipfile.BadZipFile as exc:
@@ -157,25 +178,29 @@ def verify_archive_contents(
 
 
 def extract_selected(
-    path: Path,
+    path: Path | zipfile.ZipFile,
     names: list[str],
     *,
     staging_dir: Path,
     max_entry_bytes: int,
     importable_suffixes: Set[str],
     name_factory: Callable[[str], str] | None = None,
+    digest: StreamDigest | None = None,
+    on_linked: Callable[[os.stat_result], None] | None = None,
     on_chunk: Callable[[], None] | None = None,
     on_entry: Callable[[], None] | None = None,
 ) -> list[tuple[Path, str]]:
     """Extract selected entries into caller-exclusive private staging paths.
 
     Entry callbacks run before opening each selected supported entry; chunk
-    callbacks are forwarded to the bounded copy. On any unwind, remove only
+    callbacks and an optional single-entry digest go to the bounded copy. On any unwind, remove only
     completed regular files whose recorded device/inode still matches. Cleanup
     is best effort and preserves the primary failure. This is not an atomic
     conditional delete contract for paths under active replacement.
     """
     wanted = set(names)
+    if (digest is not None or on_linked is not None) and len(wanted) != 1:
+        raise ValueError("archive_digest_requires_single_entry")
     extracted: list[tuple[Path, str]] = []
     owned: list[tuple[Path, int, int]] = []
 
@@ -184,8 +209,15 @@ def extract_selected(
 
     make_name: Callable[[str], str] = name_factory or default_name
     try:
-        with zipfile.ZipFile(path) as archive:
-            for info in archive.infolist():
+        with (
+            zipfile.ZipFile(path) if isinstance(path, Path) else nullcontext(path)
+        ) as archive:
+            if isinstance(path, zipfile.ZipFile) and len(wanted) == 1:
+                name = next(iter(wanted))
+                infos = (archive.getinfo(name),) if name in archive.NameToInfo else ()
+            else:
+                infos = archive.infolist()
+            for info in infos:
                 if info.filename not in wanted or info.is_dir():
                     continue
                 if not safe_entry_name(info.filename):
@@ -203,6 +235,8 @@ def extract_selected(
                         cast(BinaryIO, source),
                         staged,
                         max_bytes=max_entry_bytes,
+                        digest=digest,
+                        on_linked=on_linked,
                         on_chunk=on_chunk,
                     )
                 identity = staged.lstat()

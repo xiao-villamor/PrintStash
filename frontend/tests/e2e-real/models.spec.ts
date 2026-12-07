@@ -7,12 +7,59 @@
  * Deletion being recoverable is the promise the trash makes, and this is where it is kept.
  */
 import { test, expect } from "./helpers";
-import { clickModelAction, modelCard, openModelPage, uploadModel } from "./util";
+import {
+  clickModelAction,
+  collapseNavigationSidebar,
+  modelCard,
+  openModelPage,
+  uploadModel,
+} from "./util";
 import { settleLibraryRead } from "../e2e/_library";
+import { selectModelDetailTab } from "../model-detail-navigation";
 
 // Full lifecycle on the REAL backend: upload G-code → real ingestion creates the
 // model → edit it → soft-delete to trash → restore → purge forever.
 test.describe("model library", () => {
+  test("persists a manual failure category with an unlisted printer", async ({ page }) => {
+    const name = `e2e-print-record-${Date.now()}`;
+    const printer = `Workshop ${name}`;
+    await uploadModel(page, name);
+    const href = await modelCard(page, name).getAttribute("href");
+    expect(href).toMatch(/^\/models\/\d+/);
+    await page.goto(href!);
+    await collapseNavigationSidebar(page);
+    const modelPath = new URL(page.url()).pathname;
+
+    try {
+      await selectModelDetailTab(page, /Activity/);
+      await page.getByRole("button", { name: "Record result", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Record result" });
+      await dialog.getByRole("button", { name: "Printer", exact: true }).click();
+      await page.getByRole("button", { name: "Other (not listed)…", exact: true }).click();
+      await dialog.getByRole("textbox", { name: "Printer name" }).fill(printer);
+      await dialog.getByRole("radio", { name: "Failed", exact: true }).check();
+      await dialog.getByRole("textbox", { name: "What went wrong" }).fill("Lifted corner");
+      await dialog.getByRole("button", { name: "Failure category", exact: true }).click();
+      await page.getByRole("option", { name: "Adhesion", exact: true }).click();
+      const saved = page.waitForResponse(
+        (response) =>
+          response.url().endsWith(`${modelPath}/print-jobs`) &&
+          response.request().method() === "POST",
+      );
+      await dialog.getByRole("button", { name: "Save record", exact: true }).click();
+      expect((await saved).ok()).toBe(true);
+      await expect(dialog).toHaveCount(0);
+      await page.reload();
+      await expect(page.getByText(printer, { exact: false })).toBeVisible();
+      await expect(page.getByText("Lifted corner", { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Edit failure category: Adhesion" }),
+      ).toBeVisible();
+    } finally {
+      expect((await page.request.delete(`/api/v1${modelPath}`)).ok()).toBe(true);
+    }
+  });
+
   test(
     "@critical upload, edit, trash, restore, and purge a model",
     { tag: "@pr-smoke" },
@@ -33,7 +80,9 @@ test.describe("model library", () => {
       await card.getByRole("button", { name: "Download Rev 1", exact: true }).click();
       expect((await download).suggestedFilename()).toContain(name);
       await card.hover();
-      await card.getByRole("button", { name: "Print Rev 1", exact: true }).click();
+      const print = card.getByRole("button", { name: "Print Rev 1", exact: true });
+      await expect(print.locator("svg")).toHaveClass(/\blucide-printer-3d\b/);
+      await print.click();
       await expect(
         page.getByRole("dialog", { name: "Send Rev 1 to printer", exact: true }),
       ).toBeVisible();
@@ -61,7 +110,7 @@ test.describe("model library", () => {
 
       // ── Edit ──────────────────────────────────────────────────────────────────
       await clickModelAction(page, "Edit details");
-      const nameInput = page.getByRole("textbox", { name: "Name (required)" });
+      const nameInput = page.getByRole("textbox", { name: "Name" });
       await nameInput.fill(renamed);
       await page.getByRole("button", { name: "Save changes", exact: true }).click();
       await expect(page.getByRole("heading", { name: renamed })).toBeVisible();
@@ -71,9 +120,9 @@ test.describe("model library", () => {
       await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click(); // confirm
       await expect(modelCard(page, renamed)).toHaveCount(0);
 
-      // ── Restore from Settings → Trash ───────────────────────────────────────────
+      // ── Restore from Trash ─────────────────────────────────────────────────────
       await page.goto("/settings?section=trash");
-      const trash = page.getByRole("group", { name: "Deleted models and multipart sets" });
+      const trash = page.getByRole("region", { name: "Deleted models and multipart sets" });
       const trashedModel = trash.getByText(renamed, { exact: true });
       await expect(trashedModel).toBeVisible();
       const trashRow = trash

@@ -301,6 +301,106 @@ def start(archive: Path) -> None:
     _emit(**result, **stats)
 
 
+def _scratch_state() -> dict:
+    """Every scratch receipt and every child of the scratch parent directory."""
+    parent = Path(settings.incoming_dir) / "scratch-windows"
+    with get_session_factory().scoped_session() as session:
+        rows = [
+            dict(row)
+            for row in session.execute(
+                text(
+                    "SELECT id, path, phase, output_name FROM "
+                    "ingestion_scratch_windows ORDER BY created_at, id"
+                )
+            ).mappings()
+        ]
+        claims = session.execute(
+            text(
+                "SELECT count(*) FROM capacity_reservations "
+                "WHERE operation_id LIKE 'ingestion-scratch:%'"
+            )
+        ).scalar_one()
+    for row in rows:
+        output = Path(row["path"]) / row["output_name"] if row["output_name"] else None
+        row["output_sha256"] = (
+            hashlib.sha256(output.read_bytes()).hexdigest()
+            if output is not None and output.exists()
+            else None
+        )
+    children = sorted(p.name for p in parent.iterdir()) if parent.exists() else []
+    return {
+        "scratch_rows": rows,
+        "scratch_children": children,
+        "scratch_claims": claims,
+    }
+
+
+def _reap_scratch() -> dict:
+    """Replay what the due scratch-cleanup maintenance Job runs per receipt."""
+    from app.modules.ingestion import scratch_windows
+
+    with get_session_factory().scoped_session() as session:
+        identifiers = session.execute(
+            text("SELECT id FROM ingestion_scratch_windows")
+        ).scalars()
+        identifiers = list(identifiers)
+    released = [scratch_windows.cleanup_window(i) for i in identifiers]
+    return {"released": released, **_scratch_state()}
+
+
+def start_sealed(archive: Path) -> None:
+    """Hold the worker at member 2's pre-commit seam, after member 1 committed.
+
+    ``ingestion._fault_injection_checkpoint("before_commit", ...)`` is the
+    existing test seam immediately before ``persist_artifact``; by then member
+    2 is extracted, certified and sealed in its scratch window. The parent
+    SIGKILLs the whole process group while it is held.
+    """
+    from app.main import app
+    from app.modules.ingestion import ingestion
+
+    ensure_dirs()
+    held = threading.Event()
+    calls: list[str] = []
+
+    def checkpoint(stage: str, key: str) -> None:
+        if stage != "before_commit":
+            return
+        calls.append(key)
+        if len(calls) == 2:
+            held.set()
+            threading.Event().wait()  # until SIGKILL
+
+    ingestion._fault_injection_checkpoint = checkpoint
+    with TestClient(app) as client:
+        _set_up(client)
+        inspected = client.post(
+            "/api/v1/ingest/archive/inspect",
+            files={"file": (archive.name, archive.read_bytes(), "application/zip")},
+        )
+        assert inspected.status_code == 202, inspected.text
+        inspection_id = inspected.json()["job_id"]
+        assert _follow(client, inspection_id)["state"] == "completed"
+        import zipfile
+
+        with zipfile.ZipFile(archive) as source:
+            names = source.namelist()
+        selected = client.post(
+            f"/api/v1/ingest/archive/{inspection_id}/select", json={"names": names}
+        )
+        assert selected.status_code == 202, selected.text
+        job_id = selected.json()["job_id"]
+        assert held.wait(_DEADLINE_S), _diagnostics()
+        originals = _originals(client, job_id)
+        _emit(
+            job_id=job_id,
+            first=originals[0] if originals else None,
+            imported=len(originals),
+            **_scratch_state(),
+        )
+        sys.stdin.readline()
+
+
 def recover(job_id: str) -> None:
     from app.main import app
 
@@ -325,6 +425,8 @@ def recover(job_id: str) -> None:
             attempts=job.attempts,
             resubmits=job.resubmits,
             total_files=total_files,
+            scratch=_scratch_state(),
+            reaped=_reap_scratch(),
         )
 
 
@@ -332,6 +434,8 @@ if __name__ == "__main__":
     faulthandler.dump_traceback_later(100, exit=True)
     if sys.argv[1] == "start":
         start(Path(sys.argv[2]))
+    elif sys.argv[1] == "start-sealed":
+        start_sealed(Path(sys.argv[2]))
     elif sys.argv[1] == "recover":
         recover(sys.argv[2])
     else:

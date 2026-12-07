@@ -49,7 +49,10 @@ test.describe("Settings field labels", () => {
         await page.goto("/settings?section=notifications");
         await page.getByRole("button", { name: definition.messages["Add channel"] }).click();
 
-        const name = page.getByRole("textbox", { name: definition.messages["Name"], exact: true });
+        const name = page.getByRole("textbox", {
+          name: definition.messages["Channel name"],
+          exact: true,
+        });
         await name.fill("Workshop alerts");
         const type = page.getByRole("combobox", { name: definition.messages["Type"], exact: true });
         await page.getByText(definition.messages["Type"], { exact: true }).click();

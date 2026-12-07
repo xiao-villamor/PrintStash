@@ -1,0 +1,301 @@
+# Statistics metrics and coverage
+
+**Statistics** shows print outcomes, saved filament costs, and activity by
+printer, Model, collection, and material. In **Printer history**, choose a
+printer and open **View jobs** on a revision to see the records behind the
+totals. The dashboard and monthly export are administrator reports. This guide
+also describes the internal metrics catalog. Some catalog entries do not yet
+have a chart or a public endpoint.
+
+## Which records count
+
+Print metrics use completed, failed, and cancelled jobs, including jobs started
+outside PrintStash. The job date is its finish time, or its creation time when
+the finish time is missing. Reprints count as separate jobs. Statistics excludes
+jobs in Trash and jobs whose printer, Model, Artifact, or collection is in
+Trash. Restoring those records restores their contribution to the totals. A
+print without an identified G-code revision can still contribute to totals
+and appears under **Unknown revision** in Printer history.
+
+The dashboard uses DuckDB when the projection is current. It reads the
+transactional vault while that projection is disabled, pending, or
+unavailable. The catalog is projection-only and can report pending fact
+changes alongside the last observed generation.
+
+The dashboard offers **7d**, **30d**, **90d**, **1y** (365 days), and **All**.
+Its cost series uses UTC day buckets for periods up to 90 days and UTC month
+buckets for 1y and All. The [monthly export](README.md#monthly-export-from-a-source-checkout)
+also groups by UTC month. The catalog accepts time bounds with an explicit
+offset. The start is included and the end is excluded. Its calendar series
+default to UTC and support local days, weeks, and months in an IANA time zone.
+A date labels the start of its local bucket. A local day can contain 23 or
+25 hours at a daylight-saving transition.
+
+The dashboard's **average filament per print** divides total effective grams
+by the number of completed jobs with known effective grams. Its cost and
+filament series count completed jobs and sum known values in each bucket.
+The collection, Model, and filament rankings use completed job counts.
+The printer ranking uses print time, and the printer filament breakdown ranks
+by total known grams. The printer failure list ranks printers by failed job
+count and includes their completed count for context.
+
+## Reading counts, costs, and missing values
+
+- A result group's `n` counts observations in its population. Each measure
+  also has an `n` for the observations that supplied its inputs. Depending on
+  the metric, an observation is a job, Model, Artifact, interval, or sensor
+  reading. For example, 20 completed jobs and cost coverage of 14 means 14
+  contributed to the cost total.
+- Recorded zero is a known value. Unknown values are excluded from sums and
+  means and reduce coverage. A sum or mean with no known inputs is null.
+  Counts can be zero. A grouped result can omit a group with no eligible
+  observations. Ratios expose their numerator and denominator and have a
+  null value when the denominator is zero.
+- Frozen filament cost is the saved `cost` of the print. A later adjustment to a
+  profile or rate does not change it. Effective filament grams can come from
+  recorded usage or a slicer estimate. The dashboard distinguishes recorded
+  and slicer-derived coverage. Total printed time uses recorded duration
+  where available and the slicer estimate otherwise.
+- Cancellation is its own outcome and is excluded from success rate and
+  failed waste. Failed waste reports observed and estimated quantities
+  separately. A job without an applicable observation or estimate contributes
+  no measurement. The estimate uses saved evidence from the job.
+- Money totals use saved cost amounts. The failed-waste breakdown keeps the
+  receipt or rate currency where available. Treat buckets with unknown
+  currency as unlabeled and compare amounts within the same currency.
+
+## Catalog filters and permissions
+
+**Print** filters are period, printer, collection, material type, and Model.
+**Library** filters are period, collection, and Model. **Fleet** filters
+are period and printer. The table names the filter set for each metric.
+
+For scoped catalog reads, the caller needs current view access to the
+collection before jobs and Artifacts can contribute. Moving a Model or
+revoking a grant changes that scope independently of the projection. Thermal
+metrics also require view access to the printer. Queue wait, dispatch
+retries, between failures, and since maintenance require a superuser.
+Printer utilization requires current view access to the printer. It uses
+operational states and maintenance windows without reading job identities.
+
+## Metric reference
+
+### Production and estimation
+
+| Metric | Source and grain | Filters | Calculation, unit, and coverage |
+| --- | --- | --- | --- |
+| `monthly_printer_totals` | Terminal jobs, per printer and calendar month by default | Print | Counts jobs by outcome. Sums effective grams and frozen cost for completed jobs, with separate known-grams and known-cost counts. An unassigned printer can form a group. |
+| `print_outcomes` | Terminal jobs, per calendar day by default | Print | Counts completed, failed, and cancelled jobs separately. |
+| `success_rate` | Terminal jobs, one result per selection | Print | Completed ÷ (completed + failed). The denominator counts jobs with a success or failure outcome. |
+| `failures_by_category` | Failed jobs, per recorded category | Print | Counts failed jobs. Historical or unclassified failures contribute to the unknown category. |
+| `print_hours` | Completed jobs, one result per selection | Print | Sum recorded duration, or estimated duration when missing, divided by 3,600. Coverage counts jobs with either input. |
+| `print_filament_kg` | Completed jobs, one result per selection | Print | Sum known effective grams divided by 1,000. |
+| `print_cost` | Completed jobs, one result per selection | Print | Sum known frozen filament costs. Costs are rounded to four decimal places. |
+| `cost_per_completed_print` | Completed jobs, one result per selection | Print | Sum frozen filament cost ÷ count of completed jobs with known cost. Units are saved cost per job. |
+| `failed_waste` | Failed jobs, per currency group | Print | Sum measured grams separately from estimated grams. The estimate is slicer grams × recorded progress (fraction greater than 0 and at most 1), where measured grams are missing. Cost uses recorded filament cost, then the saved production material amount, then eligible grams × the saved material rate. Recorded and estimated cost have separate coverage. |
+| `duration_accuracy` | Completed jobs, per printer, Spoolman filament identity, and slicer | Print | Median and 90th percentile of recorded seconds ÷ estimated seconds, using nonnegative recorded values and positive estimates. Coverage counts paired jobs. |
+| `filament_accuracy` | Completed jobs, one result per selection | Print | Sum measured grams ÷ sum slicer grams over the same jobs. Both inputs must be known, measured grams nonnegative, and slicer grams positive. |
+
+### Fleet
+
+| Metric | Source and grain | Filters | Calculation, unit, and coverage |
+| --- | --- | --- | --- |
+| `queue_wait` | Terminal jobs with a valid start, per printer | Print | Median and 95th percentile of start minus creation time, in seconds. Starts before creation and missing starts do not contribute. |
+| `dispatch_retries` | Terminal jobs with dispatch attempts, per printer | Print | Sum additional attempts after the first. A job with one attempt contributes zero retries. |
+| `between_failures` | Consecutive failures within the selected jobs, per printer | Print | Mean count of completed jobs and mean actual print hours between failures. An interval with a missing completed-job duration contributes to the count but has unknown hours. |
+| `printer_utilization` | Printer state intervals and maintenance windows, per printer | Fleet | Observed printing seconds outside maintenance ÷ observed online seconds outside maintenance. Returns offline, maintenance, and unknown seconds separately. Both period bounds are required. |
+| `since_maintenance` | Latest eligible maintenance event and subsequent completed jobs, per printer and maintenance category | Fleet | Hours from the latest event in the period to the explicit period end. Print hours sum actual durations for completed jobs since the event in the selection. With no such jobs, print hours are zero. With jobs but no known durations, print hours are unknown. |
+
+#### Printer state intervals
+
+The analytics reader derives one row per contiguous state from the telemetry
+ledger. Its key is the printer ID and UTC start timestamp. Each interval
+covers `[starts_at, ends_at)`. Both timestamps and the printer ID are required.
+The nullable state is `printing`, `idle`, `paused`, or `offline`. A null state
+represents coverage missing from the ledger.
+
+A sample covers at most its five-second capture slot. A newer sample can
+end the slot early. DuckDB keeps rebuildable hourly fragments from the
+ledger and joins adjacent fragments of the same state when reading. The
+reader clips intervals to the requested range and returns a gap for uncovered
+time, including before the earliest retained sample and after the last slot.
+After an upgrade, historical intervals are available immediately. The next
+telemetry collection or backup restore builds the hourly fragments.
+
+Idle and paused time count as available. Overlapping maintenance windows
+are merged before measuring their intersection with observed online time.
+Offline and unknown time are excluded from both the printing time and the
+available time. A printer with zero available seconds has a null utilization
+rate. The report's `n` counts observed state intervals, and each measure has
+its own count of contributing intervals. The metric reads maintenance from
+the current committed projection. The report indicates pending fact changes.
+
+#### Print insights
+
+Open **Statistics → Insights** to review active findings. The same findings
+appear with the relevant printer's jobs, the Model's print history, and, for
+duration drift, the connected filament preset. Fleet and printer findings
+require administrator access. Model findings available to collection members
+compare periods within the same Model, and the API checks current access
+before returning counts or reference data.
+
+The job waits for a current DuckDB projection and evaluates hourly. A new
+committed projection can also request a refresh. It updates the same subject
+in place, closes episodes when their evidence disappears, and preserves their
+history. Dismissal, seven-day snooze, and helpfulness are per user and per
+episode. Administrators can opt in by finding type and destination under
+**Insight notifications**. Delivery uses the existing notification channels.
+
+Statistical findings report the target and reference counts, 95% Wilson
+intervals, and observation windows. Comparisons use a one-sided Fisher exact
+test with Benjamini–Hochberg correction and require a minimum sample and a
+material effect. The daily chart shows the rate for the same cohort and
+condition used in the finding. Empty UTC days stay as gaps. Fleet and spool
+alerts chart the measurement recorded at evaluation time.
+
+The calendar-series endpoint accepts `insight_id` and `observed_through`
+from the finding. The metric must match the finding, and insight series use
+daily UTC buckets. The endpoint checks current access and returns the
+captured observations for that evaluation. Findings saved by an older
+preview gain a statistical series on their next evaluation.
+
+| Finding | Evidence or comparison |
+| --- | --- |
+| Segment failures | Failure rate on one printer compared with the same material, brand, filament or slicer-parameter segment on other printers |
+| Temperature and failures | Failure rates by chamber temperature or deviation from the nozzle or bed setpoint |
+| Thermal instability | Last two minutes of measured nozzle deviation compared with the same printer's completed prints using a robust median and MAD |
+| Duration or filament drift | Measured values at least 15% above or below the slicer estimate, compared with peers |
+| Maintenance | Recorded failure rates before and after 300 printing hours since a maintenance event in the same category |
+| Printer degradation | Failure rates in the last 30 days against the preceding 30 days |
+| Model or printer failures | Rates across printers for the same Model or across Models with multiple printers |
+| Waste and production cost | Recent material loss or actual cost overruns against the same Model's preceding 30 days |
+| Fleet imbalance | Measured idle interval with queued work waiting, excluding active maintenance and telemetry gaps |
+| Spool shortage | Known Spoolman balance compared with the total estimated grams of assigned queued prints |
+| Before printing | Three or more failures making up a majority of decided prints for the chosen Model, printer and material |
+
+**Apply estimate correction** requires confirmation and only affects the queue
+preview when the printer, Spoolman filament and slicer match the finding. Print
+history and the original slicer estimate remain intact. **Schedule maintenance**
+creates a window for the selected times after confirmation. The queue warning
+links to history and still lets the operator proceed.
+
+Read comparison and operational findings at `GET /api/v1/analytics/insights`
+and duration findings at `GET /api/v1/analytics/insights/duration`. Duration
+insights require at least 30 measured prints on each side and a rate gap of at
+least 15 percentage points. The calendar series accepts `spool_filament_id`
+and `slicer_name` when reading `duration_accuracy`.
+
+### Library and material
+
+| Metric | Source and grain | Filters | Calculation, unit, and coverage |
+| --- | --- | --- | --- |
+| `top_models` | Live Models and completed jobs, per Model | Print | Count completed jobs, highest first. Includes Models with at least one match. |
+| `reprint_rate` | Live Models and completed jobs, one result per selection | Print | Count Models with multiple completed jobs ÷ count Models with at least one completed job in the selection. |
+| `unprinted_models` | Live Models and completed jobs, per Model | Library | Lists Models with zero completed jobs in the selected period. |
+| `printed_revisions` | Completed jobs with known G-code Revisions, per Model | Print | Counts distinct revision IDs. Coverage counts jobs with a known revision. |
+| `collection_totals` | Terminal jobs, per collection | Print | Counts each outcome. Completed jobs contribute known printed hours, effective filament kilograms, and frozen filament cost. |
+| `library_growth` | Live Artifacts, per upload month by default | Library | Counts Artifacts and sums their stored sizes in bytes. Shows the upload dates of Artifacts still present in the library. |
+| `material_consumption` | Completed jobs, per recorded material type and brand | Print | Sum known effective filament grams divided by 1,000. Unknown labels can form a group. |
+| `effective_cost_per_kg` | Completed jobs, per material type and brand | Print | Sum frozen filament cost ÷ sum effective kilograms over the same jobs. Requires positive effective grams and known cost. |
+| `spool_consumption` | Completed jobs with a recorded spool, per spool | Print | Sum measured grams divided by 1,000. Slicer estimates do not contribute to spool usage. |
+
+### Thermal
+
+| Metric | Source and grain | Filters | Calculation, unit, and coverage |
+| --- | --- | --- | --- |
+| `thermal_stability` | Online job-linked temperature readings, per printer, material type and sensor | Print | Population standard deviation in °C of known nozzle, bed or chamber readings. Period filters use sample time. |
+| `thermal_deviation` | Per-print thermal summaries, per printer, material type and sensor | Print | Mean of per-print mean absolute deviations from the G-code temperature target, in °C. Only nozzle and bed summaries with a known target and measurement contribute. |
+| `heatup_time` | Per-print thermal summaries, per printer, material type and sensor | Print | Mean seconds from print start to the first recorded nozzle or bed reading at or above its target. Prints that lack evidence of reaching the target do not contribute. |
+
+Telemetry is sampled only while analytics is active and only includes
+readings the printer provider reports. Gaps can reflect downtime, a lack of
+job association, missing sensors, or expired samples. Missing readings do
+not represent zero degrees. Raw readings are kept according to
+[telemetry retention](deployment.md#api-settings-reference), which defaults to 90 days.
+Room temperature and humidity are not captured by these metrics. Chamber
+temperature is an internal printer measurement and is not a measurement of
+the room. Differences in failure rates by temperature can guide diagnosis,
+but these figures alone cannot identify the cause of a failed print.
+
+## Printer telemetry history
+
+Open a printer's **Telemetry** tab to see recorded state, temperature and
+fan history and recorded heater targets. Select a range or drag across a chart to zoom. The range and
+step are saved in the URL. Open **View data table** for time bounds,
+values and sample coverage. From a printer's **Jobs** tab, select a run
+and choose **View telemetry** to open its range. Print markers link to
+the selected run. The print view shows its recorded thermal summary once
+processing finishes. For short live ranges, the browser requests new
+buckets after the last complete bucket. The final partial bucket is
+replaced as samples arrive.
+
+The **Time series** tab in Statistics offers outcome, success rate, cost
+and filament graphs. Use printer, material and collection filters, and
+choose a day, week or month step. In **Printers → Fleet analytics**,
+administrators can compare utilization across printers and see their
+state timelines for the last 24 hours or seven days.
+
+## Printer telemetry series API
+
+Use `GET /api/v1/analytics/series` with `printer_id`, a comma-separated
+`series` list, and offset-aware `from` and `to` instants. The caller needs
+view access to the printer. The series are `nozzle`, `bed`, `chamber`,
+`fan`, and `progress`. Temperatures include an average, minimum, maximum
+and count. Fan and progress include the last reported value and count.
+`nozzle_target` and `bed_target` return the last recorded setpoint in each
+bucket. Older samples have null setpoints.
+
+The `step` defaults to `auto`. The available steps in ascending order are
+`5s`, `15s`, `30s`, `1m`, `5m`, `15m`, `1h`, `6h`, and `1d`. Automatic
+selection uses the finest step with at most 720 intersecting buckets.
+For example, an hour aligned to the five-second grid has 720 points at
+`5s`. The same hour shifted by one second touches 721 buckets at `5s`
+and uses `15s`. A manual step must produce 30–2,000 points or the server
+returns HTTP 422. Counts include clipped buckets at both ends.
+
+Steps through one hour align in UTC. The six-hour and daily steps align to
+civil time in `tz`, which defaults to `UTC`. A six-hour bucket can be five
+or seven hours long at a daylight-saving transition. Boundaries in zones
+such as Asia/Kolkata and Asia/Kathmandu report a minute `tier` because
+their bucket boundaries do not align with UTC hours. The reader combines
+complete hour, quarter-hour, and minute rollups where they fit and uses raw
+samples for portions smaller than a minute.
+
+The UTC start of each bucket appears in `t`. Samples are counted within
+the half-open request range. Coverage gives the received online samples and
+the expected count based on the five-second cadence within the requested
+part of each bucket. Individual series also report the number of known
+values. A bucket with no known values has null measurements. A clipped
+or still-open final bucket sets `partial_last`. The `state` intervals and
+`gaps` cover the returned portion of the request. Gaps distinguish recorded
+`offline` time, `no_data`, and missing time before the committed
+`retention_from` cutoff, when known. `as_of` is the UTC time at which the
+reader began serving the snapshot.
+
+For incremental reads, keep the same step and timezone and send `since`
+with the last **complete** bucket's start time. Send the previous step as
+`since_step` to get a full replacement if the automatic step changes. The response includes only
+bucket starts strictly after that time, so an earlier partial bucket can
+be refreshed when more samples arrive.
+
+To query a print, send `job_id` instead of `from` and `to`. The range
+begins five minutes before its recorded start and ends at the recorded
+finish or the present for an active print. The caller needs current
+view access to the printer. Supplying `printer_id` with `job_id` checks
+that the print belongs to that printer.
+
+## Business calendar series API
+
+Use `GET /api/v1/analytics/metrics/{metric}/series` for calendar metrics.
+Print outcomes, success rate, print hours, filament and cost support
+`step=day`, `week`, or `month`. The `tz` parameter selects the IANA time
+zone. Set `week_start` to a number from 0 (Monday) to 6 (Sunday) to match
+the user's calendar. Optional time bounds are half-open. The endpoint
+applies the metric's existing printer, collection, material and Model
+filters and permissions.
+
+Each row labels its local bucket and reports the population and per-measure
+coverage. Buckets without eligible data are absent. Rates report their
+numerator and denominator. `as_of` identifies the latest completed
+projection and `projection.pending_fact_changes` shows whether source changes
+are waiting to be projected.

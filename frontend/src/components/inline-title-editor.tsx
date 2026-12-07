@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import "./library-header.css";
 import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -38,6 +38,7 @@ export function InlineTitleEditor({
   const edit = useRef(0);
   const pending = useRef<number | null>(null);
   const restoreFocus = useRef(false);
+  const [emptyError, setEmptyError] = useState(false);
   const focusInput = useCallback((input: HTMLInputElement | null) => {
     if (!input) return;
     edit.current += 1;
@@ -51,10 +52,16 @@ export function InlineTitleEditor({
     }
   }, [open]);
 
-  async function commit() {
+  async function commit(explicit = false) {
     const generation = edit.current;
     if (cancelled.current || pending.current === generation || busy || saveBlocked) return;
+    if (!value.trim() && explicit) {
+      restoreFocus.current = false;
+      setEmptyError(true);
+      return;
+    }
     if (!value.trim() || value.trim() === title) {
+      setEmptyError(false);
       onCancel();
       return;
     }
@@ -83,7 +90,11 @@ export function InlineTitleEditor({
           maxLength={maxLength}
           readOnly={busy}
           aria-busy={busy}
-          onChange={(event) => onValueChange(event.target.value)}
+          aria-invalid={emptyError || undefined}
+          onChange={(event) => {
+            setEmptyError(false);
+            onValueChange(event.target.value);
+          }}
           onBlur={() => {
             restoreFocus.current = false;
             void commit();
@@ -93,17 +104,23 @@ export function InlineTitleEditor({
             if (event.key === "Enter") {
               event.preventDefault();
               restoreFocus.current = true;
-              void commit();
+              void commit(true);
             } else if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
               if (busy || pending.current === edit.current) return;
               cancelled.current = true;
               restoreFocus.current = true;
+              setEmptyError(false);
               onCancel();
             }
           }}
         />
+      )}
+      {open && emptyError && (
+        <span role="alert" className="shrink-0 text-xs text-destructive">
+          {uiText("Enter a name.")}
+        </span>
       )}
       {canEdit && (
         <Button

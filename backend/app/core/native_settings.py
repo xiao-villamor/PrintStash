@@ -9,6 +9,7 @@ No credentials, storage paths, engine state or defaults cross this boundary.
 from __future__ import annotations
 
 import math
+from enum import Enum
 from types import MappingProxyType
 from typing import Any
 
@@ -36,6 +37,7 @@ _NAMES = frozenset(
         "mesh_step_timeout_seconds",
         "mesh_worker_template_enabled",
         "mesh_worker_timeout_seconds",
+        "model_thumbnail_supersample",
         "model_thumbnail_width",
         "three_mf_preview_max_archive_mb",
         "three_mf_preview_max_central_directory_mb",
@@ -62,11 +64,16 @@ def capture() -> dict[str, str | int | float | bool | None]:
     from app.core.config import settings as application_settings
 
     overlay = dict(_overlay)
-    return {
+    values = {
         name: overlay[name]
         if overlay.get(name) is not None
         else getattr(application_settings.frozen, name)
         for name in _NAMES
+    }
+    # Closed-set settings cross as their wire value; readers parse them back.
+    return {
+        name: value.value if isinstance(value, Enum) else value
+        for name, value in values.items()
     }
 
 

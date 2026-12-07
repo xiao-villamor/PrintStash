@@ -1,5 +1,5 @@
 import { captureEditingBase } from "@/lib/api/editing";
-import { SettingsGroupHead } from "@/components/settings-card";
+import { SettingsCard, SettingsEmptyRow, SettingsStatus } from "@/components/settings-card";
 import { StorageConnectionReview } from "@/components/storage-connection-review";
 import { knownUiText } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
@@ -25,8 +25,9 @@ import {
   PauseCircle,
   PlayCircle,
   Plus,
-  Server,
   Trash2,
+  Server,
+  RefreshCw,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -50,9 +51,9 @@ import type {
 import { toast } from "@/lib/toast";
 import { useI18n } from "@/lib/i18n";
 import { storageOperationMessage } from "@/lib/storage-operations";
+import { isRemoteStorageKind, remoteStorageKindPresentation } from "@/lib/storage-transports";
 import { cn } from "@/lib/utils";
 import type {
-  LibrarySourceKind,
   ProviderCategory,
   StorageConnection,
   StorageConnectionPurpose,
@@ -60,9 +61,6 @@ import type {
   StorageProviderConfigValues,
 } from "@/types";
 
-type RemoteKind = Exclude<LibrarySourceKind, "mounted">;
-
-const REMOTE_KINDS: readonly RemoteKind[] = ["s3", "webdav", "sftp", "gdrive"];
 const PURPOSES: readonly StorageConnectionPurpose[] = ["library", "backup", "both"];
 const REMOTE_CATEGORIES = [
   {
@@ -99,14 +97,7 @@ const REMOTE_CATEGORIES = [
   icon: typeof Cloud;
 }>;
 const FIELD_LABEL = "space-y-1.5 text-xs font-medium text-on-surface-variant";
-const SELECT = cn(
-  inputClasses,
-  "bg-surface-container-lowest text-on-surface focus-visible:ring-ring",
-);
-
-function isRemoteKind(value: string): value is RemoteKind {
-  return REMOTE_KINDS.some((kind) => kind === value);
-}
+const SELECT = cn(inputClasses, "text-on-surface focus-visible:ring-ring");
 
 function isPurpose(value: string): value is StorageConnectionPurpose {
   return PURPOSES.some((purpose) => purpose === value);
@@ -197,7 +188,7 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
 
   const selected = providers.find((provider) => provider.id === providerId);
   const remoteProviders = providers.filter((provider) =>
-    isRemoteKind(provider.transport ?? provider.id),
+    isRemoteStorageKind(provider.transport ?? provider.id),
   );
   const categoryProviders = remoteProviders.filter((provider) => provider.category === category);
   const use = purpose === "backup" ? "backup" : "library";
@@ -295,7 +286,7 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
     )
       return;
     const transport = selected.transport ?? selected.id;
-    if (!isRemoteKind(transport)) return;
+    if (!isRemoteStorageKind(transport)) return;
     const session = getSessionVersion();
     const captured = generation.current;
     const body: StorageConnectionCreate = {
@@ -453,36 +444,27 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
 
   return (
     <Localized>
-      <section
-        role="region"
-        aria-label={uiText("Remote storage")}
-        className="overflow-hidden rounded-lg border border-border bg-card text-card-foreground shadow-sm"
+      <SettingsCard
+        title={uiText("Connections")}
+        description={uiText(
+          "Pausing a connection stops new backup copies and library scans without forgetting its credentials.",
+        )}
+        action={
+          <Button
+            size="sm"
+            disabled={unavailable || busy !== null}
+            onClick={() => {
+              resetForm();
+              setFormOpen(true);
+            }}
+          >
+            {uiText("Add remote connection")}
+          </Button>
+        }
       >
-        <SettingsGroupHead
-          icon={Cloud}
-          level={2}
-          title={uiText("Connections")}
-          description={uiText(
-            "Pausing a connection stops new backup copies and library scans without forgetting its credentials.",
-          )}
-          action={
-            <Button
-              size="sm"
-              disabled={unavailable || busy !== null}
-              onClick={() => {
-                resetForm();
-                setFormOpen(true);
-              }}
-            >
-              {uiText("Add remote connection")}
-            </Button>
-          }
-          className="settings-card-head--flush"
-        />
-
         {!formOpen && connectionReview}
         {connectionsFailed && connections.length > 0 && (
-          <div role="alert" className="flex items-center gap-2 px-4 py-3 text-sm sm:px-5">
+          <div role="alert" className="flex items-center gap-2 py-3 text-sm">
             <p>{i18n.t("storage.connectionsLoadFailed")}</p>
             <Button
               variant="outline"
@@ -490,12 +472,13 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
               disabled={!user?.is_superuser}
               onClick={() => void connectionQuery.refetch()}
             >
+              <RefreshCw className="h-4 w-4" aria-hidden />
               {uiText("Retry")}
             </Button>
           </div>
         )}
         {catalogueFailed && (
-          <div role="alert" className="flex items-center gap-2 px-4 py-3 text-sm sm:px-5">
+          <div role="alert" className="flex items-center gap-2 py-3 text-sm">
             <p>{i18n.t("storage.providersLoadFailed")}</p>
             <Button variant="outline" size="sm" onClick={() => void providerQuery.refetch()}>
               {uiText("Retry")}
@@ -503,26 +486,26 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
           </div>
         )}
         {user?.is_superuser && editUnavailable && !connectionsFailed && (
-          <p role="alert" className="px-4 py-3 text-sm sm:px-5">
+          <p role="alert" className="py-3 text-sm">
             {i18n.t("storage.connectionUnavailable")}
           </p>
         )}
-        <div className="border-b border-border">
+        <div>
           {!user?.is_superuser ? (
-            <p className="px-4 pb-4 text-sm text-muted-foreground sm:px-5">
+            <p className="py-3 text-sm text-muted-foreground">
               {i18n.t("storage.connectionsAdministratorRequired")}
             </p>
           ) : loading ? (
             <div
               role="status"
               aria-label={uiText("Loading connections…")}
-              className="space-y-3 px-4 pb-4 sm:px-5"
+              className="space-y-3 py-3"
             >
               <Skeleton className="h-14 w-full" />
               <span className="sr-only">{uiText("Loading connections…")}</span>
             </div>
           ) : connectionsFailed && connections.length === 0 ? (
-            <div role="alert" className="flex items-center gap-2 px-4 pb-4 text-sm sm:px-5">
+            <div role="alert" className="flex items-center gap-2 py-3 text-sm">
               <p>{i18n.t("storage.connectionsLoadFailed")}</p>
               <Button
                 variant="outline"
@@ -530,15 +513,14 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                 disabled={!user?.is_superuser}
                 onClick={() => void connectionQuery.refetch()}
               >
+                <RefreshCw className="h-4 w-4" aria-hidden />
                 {uiText("Retry")}
               </Button>
             </div>
           ) : connections.length === 0 ? (
-            <p className="mx-4 mb-4 rounded-md border border-dashed border-border p-4 text-sm text-muted-foreground sm:mx-5">
-              {uiText("No remote storage connected yet.")}
-            </p>
+            <SettingsEmptyRow>{uiText("No remote storage connected yet.")}</SettingsEmptyRow>
           ) : (
-            <ul className="divide-y divide-border border-t border-border">
+            <ul className="divide-y divide-border">
               {connections.map((connection) => {
                 const failure = probeFailures[connection.id];
                 const currentFailure =
@@ -549,7 +531,7 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                 return (
                   <li
                     key={connection.id}
-                    className="grid gap-3 px-4 py-3 sm:px-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end"
+                    className="grid gap-3 py-3 @min-[40rem]:grid-cols-[minmax(0,1fr)_auto] @min-[40rem]:items-center"
                   >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
@@ -557,12 +539,12 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                           {connection.name}
                         </p>
                         <Badge variant="outline">{connection.kind.toUpperCase()}</Badge>
-                        {connection.kind === "gdrive" && (
+                        {remoteStorageKindPresentation(connection.kind).beta && (
                           <Badge variant="secondary">{uiText("Beta")}</Badge>
                         )}
-                        <Badge variant={connection.enabled ? "secondary" : "outline"}>
+                        <SettingsStatus>
                           {connection.enabled ? uiText("Enabled") : uiText("Paused")}
-                        </Badge>
+                        </SettingsStatus>
                       </div>
                       <p className="mt-1 text-xs text-muted-foreground">
                         {uiText("counts.credentials", {
@@ -593,7 +575,7 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                         </p>
                       )}
                     </div>
-                    <div className="grid gap-3 sm:grid-cols-[minmax(12rem,15rem)_auto] sm:items-end">
+                    <div className="grid gap-3 sm:grid-cols-[minmax(11rem,13rem)_auto] sm:items-end">
                       <label className={FIELD_LABEL}>
                         {uiText("Use for")}
                         <select
@@ -628,37 +610,41 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                         </Button>
                         <Button
                           type="button"
-                          variant="outline"
-                          size="sm"
+                          variant="ghost"
+                          size="icon-sm"
+                          title={uiText(" Test").trim()}
+                          aria-label={uiText(" Test").trim()}
                           disabled={unavailable || busy !== null || !connection.enabled}
                           onClick={() => void probe(connection)}
                         >
-                          <CheckCircle2 className="h-4 w-4" aria-hidden />
-                          {uiText(" Test")}
+                          <CheckCircle2 className="size-4" aria-hidden />
                         </Button>
                         <Button
                           type="button"
-                          variant="outline"
-                          size="sm"
+                          variant="ghost"
+                          size="icon-sm"
+                          title={connection.enabled ? uiText("Pause") : uiText("Resume")}
+                          aria-label={connection.enabled ? uiText("Pause") : uiText("Resume")}
                           disabled={unavailable || busy !== null || command.blocked}
                           onClick={() => void toggle(connection)}
                         >
                           {connection.enabled ? (
-                            <PauseCircle className="h-4 w-4" aria-hidden />
+                            <PauseCircle className="size-4" aria-hidden />
                           ) : (
-                            <PlayCircle className="h-4 w-4" aria-hidden />
+                            <PlayCircle className="size-4" aria-hidden />
                           )}
-                          {connection.enabled ? uiText("Pause") : uiText("Resume")}
                         </Button>
                         <Button
                           type="button"
-                          variant="outline"
-                          size="sm"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="text-destructive"
+                          title={uiText(" Remove").trim()}
+                          aria-label={uiText(" Remove").trim()}
                           disabled={unavailable || busy !== null || command.blocked}
                           onClick={() => setRemoveTarget(connection)}
                         >
-                          <Trash2 className="h-4 w-4" aria-hidden />
-                          {uiText(" Remove")}
+                          <Trash2 className="size-4" aria-hidden />
                         </Button>
                       </div>
                     </div>
@@ -673,7 +659,7 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
           <div
             role="status"
             aria-label={uiText("Add remote connection")}
-            className="space-y-5 px-4 py-4 sm:px-5 sm:py-5"
+            className="space-y-4 py-4"
           >
             <Skeleton className="h-5 w-44" />
             <div className="grid gap-2 sm:grid-cols-2">
@@ -703,12 +689,54 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                 ? uiText("Edit {value1}", { value1: String(editing.name) })
                 : uiText("Add remote connection")
             }
-            className="max-w-3xl"
+            dismissible={busy === null}
+            className="settings-dialog max-w-3xl"
+            footer={
+              <>
+                <Button
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                  disabled={busy !== null}
+                  onClick={resetForm}
+                >
+                  {uiText(editing ? "Cancel editing" : "Cancel")}
+                </Button>
+                {catalogueFailed && (
+                  <p className="mr-auto text-xs text-muted-foreground">
+                    {i18n?.t("storage.operationUnavailable") ??
+                      uiText("Storage information is unavailable. Reload to try again.")}
+                  </p>
+                )}
+                <Button
+                  size="sm"
+                  type="button"
+                  disabled={
+                    unavailable ||
+                    editUnavailable ||
+                    command.blocked ||
+                    loading ||
+                    catalogueFailed ||
+                    busy !== null ||
+                    selectedAvailability?.available === false ||
+                    !canCreateConnection()
+                  }
+                  onClick={() => void addConnection()}
+                >
+                  {busy === "create" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                  ) : (
+                    <Plus className="h-4 w-4" aria-hidden />
+                  )}
+                  {editing ? uiText("Save changes") : uiText("Save connection")}
+                </Button>{" "}
+              </>
+            }
           >
             {connectionReview}
             <div className="space-y-5">
               <fieldset className="space-y-2">
-                <legend className="text-[13px] font-medium text-foreground">
+                <legend className="text-field font-medium text-foreground">
                   {uiText("Storage category")}
                 </legend>
                 <div className="grid gap-2 sm:grid-cols-2">
@@ -729,9 +757,9 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                         }
                         onClick={() => chooseCategory(choice.id)}
                         className={cn(
-                          "h-auto min-h-11 justify-start gap-2 whitespace-normal px-3 py-3 text-left",
+                          "h-auto min-h-9 justify-start gap-2 whitespace-normal px-3 py-2 text-left text-sm",
                           category === choice.id &&
-                            "border-transparent bg-accent text-accent-foreground hover:bg-accent",
+                            "border-transparent bg-accent text-accent-foreground hover:bg-muted",
                         )}
                       >
                         <Icon className="h-4 w-4 shrink-0" aria-hidden />
@@ -742,10 +770,10 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                 </div>
               </fieldset>
               <fieldset className="space-y-2">
-                <legend className="text-[13px] font-medium text-foreground">
+                <legend className="text-field font-medium text-foreground">
                   {uiText("Provider")}
                 </legend>
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="grid gap-2 sm:grid-cols-3">
                   {categoryProviders.map((provider) => {
                     const providerAvailability = availability(provider.id);
                     const providerUnavailable = providerAvailability?.available === false;
@@ -763,9 +791,9 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                         }
                         onClick={() => chooseProvider(provider)}
                         className={cn(
-                          "h-auto min-h-12 justify-start whitespace-normal px-3 py-3 text-left",
+                          "h-auto min-h-9 justify-start whitespace-normal px-3 py-2 text-left",
                           provider.id === providerId &&
-                            "border-transparent bg-accent text-accent-foreground hover:bg-accent",
+                            "border-transparent bg-accent text-accent-foreground hover:bg-muted",
                         )}
                       >
                         <span>
@@ -783,7 +811,7 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                   })}
                 </div>
               </fieldset>
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid items-start gap-4">
                 <label className={FIELD_LABEL}>
                   {uiText("Connection name")}
                   <Input
@@ -801,7 +829,7 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                   <legend className="text-xs font-medium text-on-surface-variant">
                     {uiText("Use for")}
                   </legend>
-                  <div className="grid grid-cols-3 gap-1">
+                  <div className="flex flex-wrap gap-1.5">
                     {PURPOSES.map((value) => (
                       <Button
                         size="sm"
@@ -815,9 +843,9 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                           setPurpose(value);
                         }}
                         className={cn(
-                          "h-auto min-h-10 whitespace-normal px-2 py-2 text-xs",
+                          "h-9 text-sm",
                           purpose === value &&
-                            "border-transparent bg-accent text-accent-foreground hover:bg-accent",
+                            "border-transparent bg-accent text-accent-foreground hover:bg-muted",
                         )}
                       >
                         {purposeLabel(value)}
@@ -864,47 +892,6 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
                   )}
                 </p>
               )}
-              <div className="flex justify-end gap-2">
-                {editing && (
-                  <Button
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                    disabled={busy !== null}
-                    onClick={resetForm}
-                  >
-                    {uiText("Cancel editing")}
-                  </Button>
-                )}
-                {catalogueFailed && (
-                  <p className="mr-auto text-xs text-muted-foreground">
-                    {i18n?.t("storage.operationUnavailable") ??
-                      uiText("Storage information is unavailable. Reload to try again.")}
-                  </p>
-                )}
-                <Button
-                  size="sm"
-                  type="button"
-                  disabled={
-                    unavailable ||
-                    editUnavailable ||
-                    command.blocked ||
-                    loading ||
-                    catalogueFailed ||
-                    busy !== null ||
-                    selectedAvailability?.available === false ||
-                    !canCreateConnection()
-                  }
-                  onClick={() => void addConnection()}
-                >
-                  {busy === "create" ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                  ) : (
-                    <Plus className="h-4 w-4" aria-hidden />
-                  )}
-                  {editing ? uiText("Save changes") : uiText("Save connection")}
-                </Button>
-              </div>
             </div>
           </Modal>
         )}
@@ -929,7 +916,7 @@ export function RemoteStorageConnections({ disabled = false }: { disabled?: bool
             busy={removeTarget !== null && busy === removeTarget.id}
           />
         )}
-      </section>
+      </SettingsCard>
     </Localized>
   );
 }

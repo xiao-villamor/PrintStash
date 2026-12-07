@@ -6,14 +6,14 @@ import {
   FolderClosed,
   Inbox,
   MoreHorizontal,
-  Printer,
   Search,
-  SlidersHorizontal,
+  FileSliders,
   type LucideIcon,
 } from "lucide-react";
+import { Printer3D } from "@/components/ui/printer-3d";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { WorkspaceMenu } from "@/components/workspace-menu";
-import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import { usePathname, useRouter } from "@/lib/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { useLibraryStartup } from "@/lib/library-startup-context";
@@ -24,7 +24,6 @@ type NavItem = { href: string; labelKey: MessageKey; icon: LucideIcon };
 export function BottomNavBar() {
   const { t } = useI18n();
   const pathname = usePathname();
-  const params = useSearchParams();
   const router = useRouter();
   const pane = useCollectionsPane();
   const { user, logout } = useAuth();
@@ -37,17 +36,15 @@ export function BottomNavBar() {
     { href: "/search", labelKey: "Search", icon: Search },
     { href: "/inbox", labelKey: "nav.inbox", icon: Inbox },
     user?.is_superuser
-      ? { href: "/printers", labelKey: "nav.printers", icon: Printer }
-      : { href: "/profiles", labelKey: "nav.profiles", icon: SlidersHorizontal },
+      ? { href: "/printers", labelKey: "nav.printers", icon: Printer3D }
+      : { href: "/profiles", labelKey: "nav.profiles", icon: FileSliders },
   ];
-  const moreActive =
-    [
-      "/statistics",
-      "/settings",
-      ...(user?.is_superuser ? ["/profiles"] : []),
-      "/library/similar",
-    ].some((path) => pathname.startsWith(path)) ||
-    (pathname === "/" && params.get("favorites") === "true");
+  const moreActive = [
+    "/statistics",
+    "/settings",
+    ...(user?.is_superuser ? ["/profiles"] : []),
+    "/library/similar",
+  ].some((path) => pathname.startsWith(path));
   async function handleLogout() {
     await logout();
     setOpenedOnPath(null);
@@ -56,7 +53,7 @@ export function BottomNavBar() {
   return (
     <nav
       aria-label={t("Navigation")}
-      className="shell-bottom-nav fixed bottom-0 left-0 z-40 flex min-h-16 w-full items-stretch border-t border-border bg-card px-1 pb-safe md:hidden"
+      className="shell-bottom-nav fixed bottom-0 left-0 z-nav flex min-h-16 w-full items-stretch border-t border-border bg-card px-1 pb-safe md:hidden"
     >
       {tabs.map((item) => {
         const active =
@@ -127,6 +124,7 @@ export function BottomNavBar() {
           mobile
           pathname={pathname}
           username={user?.username ?? t("nav.account")}
+          userId={user?.id ?? null}
           printersInQuickAccess={!!user?.is_superuser}
           isAdmin={!!user?.is_superuser}
           onNavigate={() => setOpenedOnPath(null)}

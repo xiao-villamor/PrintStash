@@ -80,3 +80,18 @@ class TestFrontendBuildContext:
         )
 
         assert context == {f"packages/{package}/package.json"}
+
+    def test_drops_every_test_suite(self, tmp_path: Path) -> None:
+        # The image typecheck compiles `tests/`, whose suites import each
+        # other's helpers (`e2e` imports `e2e-real/util`); none ships.
+        context = _context(
+            tmp_path,
+            (
+                "src/main.tsx",
+                "tests/e2e/library.spec.ts",
+                "tests/e2e-real/inbox-capture.spec.ts",
+                "tests/repo/page-problems.test.ts",
+            ),
+        )
+
+        assert context == {"src/main.tsx"}

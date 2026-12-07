@@ -10,6 +10,9 @@ from typing import Optional
 
 from pydantic import BaseModel
 
+from app.modules.ingestion.archive_plan import ArchiveIntake
+from app.modules.ingestion.nested_archives import ArchiveSkipReason
+
 
 class UrlIngestRequest(BaseModel):
     """Body for POST /ingest/url.
@@ -37,14 +40,38 @@ class ArchiveEntryRead(BaseModel):
     size_bytes: int
     file_type: Optional[str] = None  # FileType value if importable, else None
     is_image: bool = False
+    is_document: bool = False
+
+
+class ExpandedArchiveRead(BaseModel):
+    """An archive inside the archive, opened as the folder ``path``."""
+
+    path: str
+    layer: int
+
+
+class SkippedArchiveRead(BaseModel):
+    """An archive inside the archive that was not opened, and why."""
+
+    path: str
+    layer: int
+    size_bytes: int
+    reason: ArchiveSkipReason
 
 
 class ArchiveManifest(BaseModel):
-    """Returned after staging an archive; entries are selectable for import."""
+    """Returned after staging an archive; entries are selectable for import.
+
+    ``archive_layers`` is how many archive layers the review opened, the
+    uploaded archive being layer 1.
+    """
 
     archive_id: str
     archive_name: str
     entries: list[ArchiveEntryRead]
+    archive_layers: int
+    expanded_archives: list[ExpandedArchiveRead]
+    skipped_archives: list[SkippedArchiveRead]
 
 
 class ArchiveSelectRequest(BaseModel):
@@ -54,6 +81,7 @@ class ArchiveSelectRequest(BaseModel):
     names: list[str] = []
     collection: Optional[str] = None
     tags: Optional[str] = None
+    intake: ArchiveIntake | None = None
 
 
 class ModelFileRead(BaseModel):

@@ -11,7 +11,9 @@ process here is a real child on real DBOS:
   it, because workers publish over NOTIFY and the API delivers locally;
 - the reconciler tick every worker schedules runs once per occurrence across
   the deployment, not once per process;
-- a worker stops cleanly on SIGTERM and takes itself off the executor list.
+- a worker stops cleanly on SIGTERM and takes itself off the executor list;
+- workers started before the API's first-run setup wait for it, then run the
+  work against the storage and identity setup created (#633).
 """
 
 from __future__ import annotations
@@ -48,7 +50,10 @@ def split_vault(tmp_path: Path) -> dict[str, str]:
     # migrate and wait for exactly this schema.
     run_migrations(db_url)
     environment = vault_environment(tmp_path, db_url)
+    environment["VAULT_DATA_ROOT"] = str(tmp_path)
     environment["VAULT_SHARED_STORAGE"] = "true"
+    environment["VAULT_ANALYTICS_URL"] = "duckdb:///analytics/prints.duckdb"
+    environment["VAULT_ANALYTICS_TELEMETRY_ENABLED"] = "true"
     return environment
 
 
@@ -127,10 +132,42 @@ def converged(split_vault: dict[str, str], start_worker) -> dict:
     return {**outcome, **accepted, "workers": workers, "env": split_vault}
 
 
+@pytest.fixture
+def converged_before_setup(split_vault: dict[str, str], start_worker) -> dict:
+    """Compose starts workers beside a fresh API, before anyone sets it up."""
+    workers = [start_worker(), start_worker()]
+    api = _start_api(split_vault)
+    try:
+        accepted = _line(api)
+        outcome = _line(api)
+        api.wait(timeout=_TIMEOUT_S)
+    finally:
+        if api.poll() is None:
+            api.kill()
+            api.wait(timeout=30)
+    return {**outcome, **accepted, "workers": workers, "env": split_vault}
+
+
+class TestWorkersStartedBeforeSetup:
+    def test_run_what_the_api_accepted_after_setup(
+        self, converged_before_setup: dict
+    ) -> None:
+        assert converged_before_setup["states"] == {
+            "metadata": "ready",
+            "thumbnail": "ready",
+        }
+
+
 class TestSplitTopology:
     @pytest.mark.critical
     def test_workers_run_what_the_api_accepted(self, converged: dict) -> None:
         assert converged["states"] == {"metadata": "ready", "thumbnail": "ready"}
+
+    def test_split_processes_leave_the_duckdb_file_absent(
+        self, converged: dict
+    ) -> None:
+        data_root = Path(converged["env"]["VAULT_DATA_ROOT"])
+        assert not (data_root / "analytics" / "prints.duckdb").exists()
 
     def test_the_apis_client_hears_what_a_worker_did(self, converged: dict) -> None:
         states = [notice["state"] for notice in converged["notices"]]

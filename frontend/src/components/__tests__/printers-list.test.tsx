@@ -23,8 +23,8 @@
 
 import { anEditingBase } from "@/test-support/factories";
 import "@testing-library/jest-dom/vitest";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TestRouter } from "@/test-support/router";
@@ -33,7 +33,13 @@ import { PrintersPage } from "@/components/printers-list";
 import { writePrinterCardImagePreference } from "@/lib/printer-card-display";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-client";
-import type { Dashboard, FleetSummary, PrinterCreate, PrinterRead, PrinterUpdate } from "@/types";
+import type {
+  FleetSummary,
+  PrintJobRead,
+  PrinterCreate,
+  PrinterRead,
+  PrinterUpdate,
+} from "@/types";
 
 /**
  * The page runs against its real collaborators here: the real query hooks over
@@ -58,13 +64,6 @@ function requestsWithMethod(method: string) {
     .map(([input, init]) => ({ url: String(input), body: String(init?.body ?? "") }));
 }
 
-const EMPTY_DASHBOARD: Dashboard = {
-  total_printers: 0,
-  status_counts: {},
-  active_jobs: 0,
-  groups: [],
-};
-
 const EMPTY_FLEET_SUMMARY: FleetSummary = {
   total_printers: 0,
   queued_jobs: 0,
@@ -72,6 +71,7 @@ const EMPTY_FLEET_SUMMARY: FleetSummary = {
   draining_printers: 0,
   maintenance_printers: 0,
   attention_jobs: 0,
+  printers: [],
 };
 
 const ADMIN_AUTH: AuthState = {
@@ -81,31 +81,66 @@ const ADMIN_AUTH: AuthState = {
   logout: vi.fn<AuthState["logout"]>(),
   refresh: vi.fn<AuthState["refresh"]>(),
 };
+const MEMBER_AUTH: AuthState = {
+  ...ADMIN_AUTH,
+  user: { id: 2, username: "member", email: null, is_superuser: false },
+};
 
 /** FleetQueuePanel's history window is part of its query key. */
 const FLEET_QUEUE_HISTORY_LIMIT = 20;
 
-function renderPrintersPage(seed: { printers?: PrinterRead[]; dashboard?: Dashboard } = {}) {
+function renderPrintersPage(
+  seed: {
+    printers?: PrinterRead[];
+    summary?: FleetSummary;
+    jobs?: PrintJobRead[];
+    auth?: AuthState;
+    printersFailed?: boolean;
+  } = {},
+) {
   const client = new QueryClient({
     defaultOptions: {
       // Seeded data must stay put: nothing here may fall back to the network.
-      queries: { retry: false, staleTime: Infinity, refetchOnWindowFocus: false },
+      queries: {
+        retry: false,
+        retryOnMount: false,
+        staleTime: Infinity,
+        refetchOnWindowFocus: false,
+      },
     },
   });
-  client.setQueryData(queryKeys.printers, seed.printers ?? []);
-  client.setQueryData(queryKeys.printerDashboard, seed.dashboard ?? EMPTY_DASHBOARD);
-  client.setQueryData([...queryKeys.fleetQueue, FLEET_QUEUE_HISTORY_LIMIT], []);
-  client.setQueryData(queryKeys.fleetSummary, EMPTY_FLEET_SUMMARY);
+  if (seed.printersFailed) {
+    client
+      .getQueryCache()
+      .build(client, { queryKey: queryKeys.printers })
+      .setState({ status: "error", error: new Error("boom"), data: undefined });
+  } else {
+    client.setQueryData(queryKeys.printers, seed.printers ?? []);
+  }
+  client.setQueryData([...queryKeys.fleetQueue, FLEET_QUEUE_HISTORY_LIMIT], seed.jobs ?? []);
+  client.setQueryData(queryKeys.fleetSummary, seed.summary ?? EMPTY_FLEET_SUMMARY);
 
   return render(
     <TestRouter>
       <QueryClientProvider client={client}>
-        <AuthContext.Provider value={ADMIN_AUTH}>
+        <AuthContext.Provider value={seed.auth ?? ADMIN_AUTH}>
           <PrintersPage />
         </AuthContext.Provider>
       </QueryClientProvider>
     </TestRouter>,
   );
+}
+
+/** Opens a printer card's context menu, as a right click does. */
+function openCardMenu(name: string) {
+  const card = screen.getByRole("link", { name }).closest("article");
+  expect(card).not.toBeNull();
+  fireEvent.contextMenu(card!);
+}
+
+async function chooseCardAction(name: string, action: string) {
+  openCardMenu(name);
+  await userEvent.click(await screen.findByRole("menuitem", { name: action }));
 }
 
 function makePrinter(overrides: Partial<PrinterRead> = {}): PrinterRead {
@@ -159,7 +194,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   fetchMock.mockImplementation((input, init) => {
     if (!init?.method || init.method === "GET") {
-      const body = String(input).includes("/dashboard") ? EMPTY_DASHBOARD : [makePrinter()];
+      const body = String(input).includes("/fleet/summary") ? EMPTY_FLEET_SUMMARY : [makePrinter()];
       return Promise.resolve(
         new Response(JSON.stringify(body), {
           status: 200,
@@ -188,6 +223,35 @@ describe("PrinterSetupForm", () => {
     expect(screen.getByRole("dialog", { name: "Add printer" })).toBeVisible();
   });
 
+  it("suggests an IP address for the printer", async () => {
+    await openForm();
+    expect(screen.getByLabelText("Moonraker URL")).toHaveAttribute(
+      "placeholder",
+      "http://192.168.1.50:7125",
+    );
+  });
+
+  it("rejects an address that is only a scheme instead of saving it", async () => {
+    await openForm();
+    const dialog = screen.getByRole("dialog", { name: "Add printer" });
+    await userEvent.type(within(dialog).getByLabelText("Printer name"), "Ender");
+    await userEvent.type(screen.getByLabelText("Moonraker URL"), "://");
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add printer" }));
+
+    expect(
+      await within(dialog).findByText("Enter an address like http://192.168.1.20:7125"),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Moonraker URL")).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("explains that .local names may not resolve from the container", async () => {
+    await openForm();
+    expect(screen.getByLabelText("Moonraker URL")).toHaveAccessibleDescription(
+      "Use the printer's IP address. Names ending in .local usually can't be resolved from the PrintStash container.",
+    );
+  });
+
   it("submits only once when add is triggered twice before request resolves", async () => {
     let resolveCreate!: () => void;
     fetchMock.mockImplementation((input, init) =>
@@ -198,16 +262,16 @@ describe("PrinterSetupForm", () => {
         : Promise.resolve(
             new Response(
               JSON.stringify(
-                String(input).includes("/dashboard") ? EMPTY_DASHBOARD : [makePrinter()],
+                String(input).includes("/fleet/summary") ? EMPTY_FLEET_SUMMARY : [makePrinter()],
               ),
               { status: 200, headers: { "content-type": "application/json" } },
             ),
           ),
     );
     await openForm();
-    await userEvent.type(screen.getByLabelText("Name"), "Voron");
+    await userEvent.type(screen.getByLabelText("Printer name"), "Voron");
     await userEvent.type(screen.getByLabelText("Moonraker URL"), "http://voron.local:7125");
-    const form = screen.getByLabelText("Name").closest("form")!;
+    const form = screen.getByLabelText("Printer name").closest("form")!;
 
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -219,7 +283,7 @@ describe("PrinterSetupForm", () => {
 
   it("submits PrusaLink Digest credentials without mixing provider fields", async () => {
     await openForm();
-    await userEvent.type(screen.getByLabelText("Name"), "Prusa MK4");
+    await userEvent.type(screen.getByLabelText("Printer name"), "Prusa MK4");
     await userEvent.selectOptions(screen.getByLabelText("Integration"), "prusalink");
     await userEvent.type(screen.getByLabelText("PrusaLink URL"), "http://mk4.local");
     await userEvent.type(screen.getByLabelText("Password"), "secret");
@@ -242,7 +306,7 @@ describe("PrinterSetupForm", () => {
 
   it("maps Elegoo Neptune 4 setup to Moonraker variant", async () => {
     await openForm();
-    await userEvent.type(screen.getByLabelText("Name"), "Neptune 4 Max");
+    await userEvent.type(screen.getByLabelText("Printer name"), "Neptune 4 Max");
     await userEvent.selectOptions(screen.getByLabelText("Integration"), "elegoo_neptune4");
     await userEvent.type(screen.getByLabelText("Printer URL"), "http://neptune.local:7125");
     await userEvent.click(screen.getAllByRole("button", { name: /^add printer$/i }).at(-1)!);
@@ -268,7 +332,7 @@ describe("PrinterSetupForm", () => {
 
   it("submits Centauri Carbon 2 local MQTT credentials", async () => {
     await openForm();
-    await userEvent.type(screen.getByLabelText("Name"), "Centauri Carbon 2");
+    await userEvent.type(screen.getByLabelText("Printer name"), "Centauri Carbon 2");
     await userEvent.selectOptions(screen.getByLabelText("Integration"), "elegoo_centauri_carbon_2");
     expect(screen.getAllByText(/enable lan only/i)).toHaveLength(2);
     await userEvent.type(screen.getByLabelText("Printer host or IP"), "192.168.1.51");
@@ -287,7 +351,7 @@ describe("PrinterSetupForm", () => {
 
   it("submits OctoPrint URL and API key", async () => {
     await openForm();
-    await userEvent.type(screen.getByLabelText("Name"), "OctoPi");
+    await userEvent.type(screen.getByLabelText("Printer name"), "OctoPi");
     await userEvent.selectOptions(screen.getByLabelText("Integration"), "octoprint");
     await userEvent.type(screen.getByLabelText("OctoPrint URL"), "http://octopi.local");
     await userEvent.type(screen.getByLabelText("API key"), "secret-key");
@@ -307,7 +371,9 @@ describe("PrinterCard", () => {
   it("switches to global queue empty state", async () => {
     renderPrintersPage();
     await userEvent.click(screen.getByRole("tab", { name: "Queue" }));
-    expect(screen.getByText("No jobs match these filters.")).toBeInTheDocument();
+    const queue = within(screen.getByRole("region", { name: "Queued print jobs" }));
+    expect(queue.getByText("The queue is empty")).toBeVisible();
+    expect(queue.getByRole("button", { name: "Add to queue" })).toBeEnabled();
   });
 
   it("summarizes fleet health and filters by printer group", async () => {
@@ -316,57 +382,196 @@ describe("PrinterCard", () => {
         makePrinter({ id: 1, name: "Workshop Voron", group: "Workshop", status: "printing" }),
         makePrinter({ id: 2, name: "Garage Prusa", group: "Garage", status: "offline" }),
       ],
-      dashboard: {
-        total_printers: 2,
-        status_counts: { printing: 1, offline: 1 },
-        active_jobs: 1,
-        groups: [
-          { name: "Garage", count: 1, status_counts: { offline: 1 } },
-          { name: "Workshop", count: 1, status_counts: { printing: 1 } },
-        ],
-      },
+      summary: { ...EMPTY_FLEET_SUMMARY, total_printers: 2, active_jobs: 1 },
     });
 
     expect(screen.getByLabelText("Fleet summary")).toHaveTextContent("1");
     // DOM implementations differ on whether adjacent text nodes insert a space.
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Group" }), "Workshop");
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Group" }),
+      screen.getByRole("option", { name: "Workshop" }),
+    );
     expect(screen.getByRole("link", { name: "Workshop Voron" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Garage Prusa" })).not.toBeInTheDocument();
   });
 
-  it("shows optional printer artwork only when enabled in display settings", () => {
-    const plain = renderPrintersPage({ printers: [makePrinter()] });
-    expect(screen.queryByAltText("Voron 2.4 printer")).not.toBeInTheDocument();
+  it("groups the printers that match the fleet health filter", async () => {
+    renderPrintersPage({
+      printers: [
+        makePrinter({ id: 1, name: "Lab Voron", group: "Lab", status: "error" }),
+        makePrinter({ id: 2, name: "Workshop Prusa", group: "Workshop", status: "ready" }),
+        makePrinter({ id: 3, name: "Standalone printer", group: " ", status: "offline" }),
+      ],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Group printers" }));
+    expect(
+      within(screen.getByRole("region", { name: "Ungrouped" })).getByRole("link", {
+        name: "Standalone printer",
+      }),
+    ).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: /Needs attention/ }));
+    expect(
+      within(screen.getByRole("region", { name: "Lab" })).getByRole("link", {
+        name: "Lab Voron",
+      }),
+    ).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Workshop" })).not.toBeInTheDocument();
+  });
+
+  it("presents the scoped fleet workload in each printer card", () => {
+    renderPrintersPage({
+      printers: [makePrinter({ id: 1, status: "printing" })],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        active_jobs: 1,
+        queued_jobs: 1,
+        printers: [
+          {
+            printer_id: 1,
+            name: "Voron 2.4",
+            group: null,
+            status: "printing",
+            current_job_id: 12,
+            current_job_name: "current.gcode",
+            current_priority: "normal",
+            progress: 0.42,
+            next_job_id: 14,
+            next_job_name: "next.gcode",
+            next_priority: "normal",
+            drain_mode: false,
+            maintenance: false,
+            pending_operator_release: true,
+            loaded_slots: ["AMS 0 tray 0 · PLA · #D42C2C"],
+            loaded_material_slots: [
+              {
+                slot_key: "ams0-tray0",
+                label: "AMS 0 tray 0 · front",
+                material_type: "PLA",
+                material_brand: null,
+                spool_filament_id: null,
+                color_hex: "#D42C2C",
+              },
+            ],
+            nozzle_diameter_mm: 0.4,
+          },
+        ],
+      },
+    });
+
+    expect(screen.getByText("current.gcode")).toBeVisible();
+    expect(screen.getByText("42%")).toBeVisible();
+    expect(screen.getByText("next.gcode")).toBeVisible();
+    expect(screen.getByText("Operator release required")).toBeVisible();
+    expect(screen.getByText("PLA")).toBeVisible();
+    expect(screen.getByTitle("#D42C2C")).toHaveTextContent("AMS 0 tray 0 · front");
+    expect(screen.queryByText(/#D42C2C/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Part cooling fan")).not.toBeInTheDocument();
+  });
+
+  it("shows only observed cooldown readings", () => {
+    const printer = makePrinter();
+    renderPrintersPage({
+      printers: [printer],
+      summary: {
+        ...EMPTY_FLEET_SUMMARY,
+        total_printers: 1,
+        printers: [
+          {
+            printer_id: printer.id,
+            name: printer.name,
+            status: "ready",
+            group: null,
+            progress: null,
+            loaded_slots: ["Front feed"],
+            nozzle_diameter_mm: null,
+            current_job_id: null,
+            current_job_name: null,
+            current_priority: null,
+            next_job_id: null,
+            next_job_name: null,
+            next_priority: null,
+            drain_mode: false,
+            maintenance: false,
+            pending_operator_release: false,
+            telemetry: { nozzle_c: 72, bed_c: null, part_fan_speed: 0 },
+          },
+        ],
+      },
+    });
+
+    expect(screen.getByText("No active print")).toBeVisible();
+    expect(screen.getByText("Nozzle").parentElement).toHaveTextContent("72 °C");
+    expect(screen.getByText("Part cooling fan").parentElement).toHaveTextContent("0%");
+    expect(screen.queryByText("Bed", { exact: true })).not.toBeInTheDocument();
+    expect(screen.getByText("Front feed")).toBeVisible();
+  });
+
+  it("filters the fleet from the attention count", async () => {
+    renderPrintersPage({
+      printers: [
+        makePrinter({ id: 1, name: "Available Voron", status: "ready" }),
+        makePrinter({ id: 2, name: "Draining Voron", status: "ready", drain_mode: true }),
+      ],
+    });
+
+    const filter = screen.getByRole("button", { name: /Needs attention/ });
+    await userEvent.click(filter);
+    expect(filter).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("link", { name: "Draining Voron" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Available Voron" })).not.toBeInTheDocument();
+  });
+
+  it("omits artwork when the preference explicitly disables it", () => {
+    window.localStorage.setItem("printstash.printer-card.show-image", "false");
+    const plain = renderPrintersPage({
+      printers: [makePrinter({ model_name: "Bambu Lab P1S" })],
+    });
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
     plain.unmount();
 
     window.localStorage.setItem("printstash.printer-card.show-image", "true");
-    renderPrintersPage({ printers: [makePrinter()] });
+    renderPrintersPage({ printers: [makePrinter({ model_name: "Voron 2.4" })] });
     expect(screen.getByAltText("Voron 2.4 printer")).toBeInTheDocument();
   });
 
-  it("updates a mounted printer page when the saved display preference changes", () => {
+  it("defaults to local FDM artwork for an unknown model", () => {
     renderPrintersPage({ printers: [makePrinter()] });
-    expect(screen.queryByAltText("Voron 2.4 printer")).not.toBeInTheDocument();
+    expect(screen.getByAltText("Printer")).toHaveAttribute(
+      "src",
+      "/images/printers/generic-fdm.png",
+    );
+  });
+
+  it("loads the exact P1S cover only after enabling model artwork", () => {
+    renderPrintersPage({ printers: [makePrinter({ model_name: "Bambu Lab P1S" })] });
+    expect(screen.getByRole("img", { name: "Bambu Lab P1S printer" })).toHaveAttribute(
+      "src",
+      "/images/printers/generic-fdm.png",
+    );
 
     act(() => writePrinterCardImagePreference(true));
 
-    expect(screen.getByAltText("Voron 2.4 printer")).toBeInTheDocument();
-  });
-
-  it("shows the detected model", () => {
-    renderPrintersPage({ printers: [makePrinter({ detected_model: "Bambu Lab X1 Carbon" })] });
-
-    expect(screen.getByText("Bambu Lab X1 Carbon")).toBeInTheDocument();
+    expect(screen.getByAltText("Bambu Lab P1S printer")).toHaveAttribute(
+      "src",
+      expect.stringContaining("/BBL/Bambu%20Lab%20P1S_cover.png"),
+    );
+    fireEvent.error(screen.getByAltText("Bambu Lab P1S printer"));
+    expect(screen.getByAltText("Bambu Lab P1S printer")).toHaveAttribute(
+      "src",
+      "/images/printers/generic-fdm.png",
+    );
   });
 
   it("lets the user pick a model from the list when nothing was detected", async () => {
     const user = userEvent.setup();
     renderPrintersPage({ printers: [makePrinter()] });
 
-    await user.click(screen.getByText("Set model"));
+    await chooseCardAction("Voron 2.4", "Set model");
     const picker = screen.getByRole("dialog", { name: "Choose printer model" });
     await user.type(within(picker).getByRole("searchbox"), "Voron 2.4");
-    await user.click(within(picker).getByRole("button", { name: "Select" }));
+    await user.click(within(picker).getByRole("button", { name: "Voron 2.4" }));
 
     await waitFor(() => expect(requestsWithMethod("PATCH")).toHaveLength(1));
     const patched = requestsWithMethod("PATCH")[0]!;
@@ -381,10 +586,12 @@ describe("PrinterCard", () => {
     let latest = makePrinter({ model_name: "Other model", edit_version: 2 });
     let patches = 0;
     const headers: Headers[] = [];
+    const changes: PrinterUpdate[] = [];
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
       if (init?.method === "PATCH") {
         headers.push(new Headers(init.headers));
+        changes.push(JSON.parse(String(init.body)));
         patches += 1;
         if (patches === 1)
           return Promise.resolve(
@@ -393,8 +600,8 @@ describe("PrinterCard", () => {
         latest = { ...latest, model_name: "Homebrew CoreXY", edit_version: 3 };
         return Promise.resolve(printerResponse(latest));
       }
-      const value = url.endsWith("/dashboard")
-        ? EMPTY_DASHBOARD
+      const value = url.endsWith("/fleet/summary")
+        ? EMPTY_FLEET_SUMMARY
         : url.endsWith("/printers")
           ? [latest]
           : latest;
@@ -403,7 +610,7 @@ describe("PrinterCard", () => {
       );
     });
     renderPrintersPage({ printers: [original] });
-    await user.click(screen.getByText("Set model"));
+    await chooseCardAction("Voron 2.4", "Set model");
     await user.click(screen.getByRole("button", { name: "Use custom model" }));
     const dialog = screen.getByRole("dialog", { name: "Custom printer model" });
     await user.type(within(dialog).getByRole("textbox", { name: "Manufacturer" }), "Homebrew");
@@ -423,7 +630,8 @@ describe("PrinterCard", () => {
         screen.queryByRole("dialog", { name: "Custom printer model" }),
       ).not.toBeInTheDocument(),
     );
-    expect(await screen.findByText("Homebrew CoreXY")).toBeVisible();
+    expect(changes[1]).toEqual({ model_name: "Homebrew CoreXY" });
+    expect(patches).toBe(2);
     expect(headers[0]?.get("If-Match")).toBe(`"printer-1-e${original.edit_epoch}-v1"`);
     expect(headers[1]?.get("If-Match")).toBe(`"printer-1-e${original.edit_epoch}-v2"`);
   });
@@ -431,7 +639,7 @@ describe("PrinterCard", () => {
   it("falls back to a custom text field for a model not in the list", async () => {
     renderPrintersPage({ printers: [makePrinter()] });
 
-    await userEvent.click(screen.getByText("Set model"));
+    await chooseCardAction("Voron 2.4", "Set model");
     await userEvent.click(screen.getByRole("button", { name: "Use custom model" }));
     await userEvent.type(screen.getByRole("textbox", { name: "Model" }), "Homebrew CoreXY");
     await userEvent.click(screen.getByRole("button", { name: "Use this model" }));
@@ -446,42 +654,66 @@ describe("PrinterCard", () => {
 
 describe("PrintersPage", () => {
   describe("removing a printer", () => {
+    async function selectAction(name: string, action: "Edit connection" | "Remove printer") {
+      await chooseCardAction(name, action);
+    }
+
+    beforeAll(async () => {
+      // Resolve the editor's lazy module before querying its controls.
+      await import("@/components/printer-detail");
+    });
+
     it("asks before removing", async () => {
-      // Removing a printer takes its access grants and its job history with it.
       renderPrintersPage({ printers: [makePrinter()] });
 
-      await userEvent.click(screen.getByRole("button", { name: "Settings" }));
-      await userEvent.click(await screen.findByRole("button", { name: /Remove/ }));
+      await selectAction("Voron 2.4", "Remove printer");
 
+      expect(screen.getByRole("dialog", { name: "Remove printer?" })).toBeInTheDocument();
       expect(requestsWithMethod("DELETE")).toHaveLength(0);
     });
 
-    it("names the printer it is about to remove", async () => {
+    it("keeps removal available from connection settings", async () => {
       renderPrintersPage({ printers: [makePrinter()] });
 
-      await userEvent.click(screen.getByRole("button", { name: "Settings" }));
-      await userEvent.click(await screen.findByRole("button", { name: /Remove/ }));
+      await selectAction("Voron 2.4", "Edit connection");
+      const settings = screen.getByRole("dialog", { name: "Edit printer connection" });
+      await userEvent.click(
+        await within(settings).findByRole("button", { name: "Remove printer" }),
+      );
 
       expect(
         await screen.findByText('"Voron 2.4" will be removed from PrintStash.'),
       ).toBeInTheDocument();
     });
 
-    it("removes it once confirmed", async () => {
+    it("keeps the printer when removal is canceled", async () => {
       renderPrintersPage({ printers: [makePrinter()] });
-      await userEvent.click(screen.getByRole("button", { name: "Settings" }));
-      await userEvent.click(await screen.findByRole("button", { name: /Remove/ }));
-      const dialog = await screen.findByRole("dialog");
 
+      await selectAction("Voron 2.4", "Remove printer");
+      const dialog = screen.getByRole("dialog", { name: "Remove printer?" });
+      await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+      expect(screen.getByRole("link", { name: "Voron 2.4" })).toBeVisible();
+      expect(requestsWithMethod("DELETE")).toHaveLength(0);
+    });
+
+    it("removes the selected printer once confirmed", async () => {
+      renderPrintersPage({
+        printers: [makePrinter(), makePrinter({ id: 2, name: "Lab Klipper" })],
+      });
+      await selectAction("Lab Klipper", "Remove printer");
+      const dialog = await screen.findByRole("dialog", { name: "Remove printer?" });
+      expect(dialog).toHaveAccessibleDescription('"Lab Klipper" will be removed from PrintStash.');
       await userEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
 
       await waitFor(() => expect(requestsWithMethod("DELETE")).toHaveLength(1));
-      expect(requestsWithMethod("DELETE")[0]!.url).toBe("/api/v1/printers/1");
+      expect(requestsWithMethod("DELETE")[0]!.url).toBe("/api/v1/printers/2");
     });
 
     it("offers no removal to somebody who may not administer it", async () => {
       // The connection is visible, while administrative actions remain unavailable.
       renderPrintersPage({
+        auth: MEMBER_AUTH,
         printers: [
           makePrinter({
             access: {
@@ -495,9 +727,54 @@ describe("PrintersPage", () => {
         ],
       });
 
-      expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /Remove/ })).not.toBeInTheDocument();
+      openCardMenu("Voron 2.4");
+
+      expect(screen.getByRole("menuitem", { name: "Open page" })).toBeVisible();
+      expect(screen.queryByRole("menuitem", { name: "Remove printer" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("menuitem", { name: "Edit connection" })).not.toBeInTheDocument();
       expect(requestsWithMethod("DELETE")).toEqual([]);
+    });
+
+    it("offers administration only on printers the member can administer", async () => {
+      const managed = makePrinter();
+      const viewOnly = makePrinter({
+        id: 2,
+        name: "View-only printer",
+        access: {
+          role: "view",
+          can_view: true,
+          can_print: false,
+          can_control: false,
+          can_admin: false,
+        },
+      });
+      renderPrintersPage({ auth: MEMBER_AUTH, printers: [managed, viewOnly] });
+
+      openCardMenu(viewOnly.name);
+      const menu = await screen.findByRole("menu");
+      expect(within(menu).getByRole("menuitem", { name: "Open page" })).toHaveAttribute(
+        "href",
+        "/printers/2",
+      );
+      expect(
+        within(menu).queryByRole("menuitem", { name: "Remove printer" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("shows the empty state before the first printer is added", async () => {
+      renderPrintersPage();
+
+      expect(screen.getByText("No printers configured yet.")).toBeVisible();
+    });
+  });
+
+  describe("when printers fail to load", () => {
+    it("shows one error with Retry instead of an empty fleet", async () => {
+      renderPrintersPage({ printersFailed: true });
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Printers could not be loaded.");
+      expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+      expect(screen.queryByText("No printers configured yet.")).toBeNull();
     });
   });
 
@@ -512,6 +789,14 @@ describe("PrintersPage", () => {
       renderPrintersPage({ printers: [makePrinter()] });
 
       expect(screen.getByRole("tab", { name: "Maintenance" })).toBeInTheDocument();
+    });
+
+    it("has no separate management tab; actions live in the card menu", async () => {
+      renderPrintersPage({ printers: [makePrinter()] });
+
+      expect(screen.queryByRole("tab", { name: "Manage printers" })).not.toBeInTheDocument();
+      openCardMenu("Voron 2.4");
+      expect(screen.getByRole("menuitem", { name: "Remove printer" })).toBeVisible();
     });
 
     it("opens the queue when it is chosen", async () => {

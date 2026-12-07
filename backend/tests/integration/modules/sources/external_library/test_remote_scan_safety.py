@@ -20,6 +20,7 @@ from app.db.models import (
     JobState,
     LibrarySourceKind,
 )
+from app.db.scopes import live
 from app.modules.library import trash
 from app.modules.sources import external_library
 from app.modules.sources.library_source import SourceContent, SourceEntry, SourcePage
@@ -577,8 +578,78 @@ class TestRemoteScanSafety:
         result = external_library.scan_remote_library(library.id)
 
         db_session.refresh(existing)
-        assert result["error"] == "remote_mass_removal_blocked"
+        assert result["error"] == "mass_removal_blocked"
         assert existing.deleted_at is None
+
+    def test_a_blocked_remote_scan_proposes_its_removals(
+        self,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        library = _remote_library(db_session, "remote-proposal")
+        _indexed(db_session, library, "models/precious.gcode")
+        source = _Source(SourcePage((), None, True, metadata_ops=1))
+        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+
+        result = external_library.scan_remote_library(library.id)
+
+        db_session.refresh(library)
+        assert library.pending_removal_count == 1
+        assert result["missing_sample"] == ["models/precious.gcode"]
+
+    def test_an_approved_removal_unblocks_a_remote_source(
+        self,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        library = _remote_library(db_session, "remote-approved")
+        existing = _indexed(db_session, library, "models/precious.gcode")
+        library.pending_removal_count = 1
+        library.approved_removal_count = 1
+        db_session.add(library)
+        db_session.commit()
+        source = _Source(SourcePage((), None, True, metadata_ops=1))
+        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+
+        result = external_library.scan_remote_library(library.id)
+
+        db_session.refresh(existing)
+        db_session.refresh(library)
+        assert result["removed"] == 1
+        assert existing.deleted_at is not None
+        assert (library.pending_removal_count, library.approved_removal_count) == (
+            None,
+            None,
+        )
+
+    def test_a_moved_remote_key_keeps_its_file(
+        self,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        library = _remote_library(db_session, "remote-move")
+        path = FIXTURES_DIR / "sample.gcode"
+        existing = _indexed(db_session, library, "models/old/sample.gcode")
+        existing.sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+        existing.size_bytes = path.stat().st_size
+        db_session.add(existing)
+        db_session.commit()
+        key = "models/new/sample.gcode"
+        source = _Source(
+            SourcePage(
+                (SourceEntry(key, path.stat().st_size),), None, True, metadata_ops=1
+            ),
+            path,
+        )
+        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+
+        result = external_library.scan_remote_library(library.id)
+
+        live_rows = db_session.exec(
+            select(File).where(File.external_library_id == library.id, live(File))
+        ).all()
+        assert (result["moved"], result["added"], result["removed"]) == (1, 0, 0)
+        assert [(row.id, row.source_key) for row in live_rows] == [(existing.id, key)]
 
     def test_tombstone_suppresses_reimport_until_explicitly_cleared(
         self,

@@ -54,9 +54,10 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("tab", { name: "Detected settings", exact: true })).toHaveCount(
         0,
       );
-      await expect(
-        page.getByRole("button", { name: `View details for ${filament!.name}`, exact: true }),
-      ).toHaveAttribute("aria-expanded", "false");
+      const filamentRow = page.getByRole("region", {
+        name: `Preset: ${filament!.name}`,
+        exact: true,
+      });
       await page.screenshot({
         path: testInfo.outputPath("profiles-collapsed.png"),
         fullPage: true,
@@ -65,85 +66,63 @@ for (const width of [1440, 390]) {
         name: `Settings for ${filament!.name}`,
         exact: true,
       });
-      await page
-        .getByRole("button", { name: `View details for ${filament!.name}`, exact: true })
-        .click();
+      await filamentRow.getByRole("button").click();
+      await expect(filamentRow.getByRole("button")).toHaveAttribute("aria-pressed", "true");
       await expect(filamentDetails.getByRole("article")).toHaveCount(2);
-      const profileRow = page.getByRole("region", {
-        name: `Profile: ${filament!.name}`,
-        exact: true,
-      });
-      await expect(profileRow.getByRole("textbox")).toHaveCount(0);
+      const editor = page.getByRole("dialog", { name: "Edit filament preset", exact: true });
+      await expect(editor).toHaveCount(0);
       await expect(
-        profileRow.getByText("Cost/kg inferred from slicer total filament cost.", { exact: true }),
+        page.getByText("Cost/kg inferred from slicer total filament cost.", { exact: true }),
       ).toBeVisible();
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true);
-      if (width >= 640) {
-        const label = await profileRow.getByText("Notes", { exact: true }).boundingBox();
-        const note = await profileRow
-          .getByText("Cost/kg inferred from slicer total filament cost.", { exact: true })
-          .boundingBox();
-        expect(label).not.toBeNull();
-        expect(note).not.toBeNull();
-        expect(
-          Math.abs(label!.y + label!.height / 2 - note!.y - note!.height / 2),
-        ).toBeLessThanOrEqual(1);
-      }
       await page.screenshot({ path: testInfo.outputPath("profile-overview.png"), fullPage: true });
-      await profileRow
-        .getByRole("button", { name: `Edit profile ${filament!.name}`, exact: true })
+      await page
+        .getByRole("button", { name: `Edit preset ${filament!.name}`, exact: true })
         .click();
       await expect(
-        profileRow.getByRole("textbox", { name: `Filament notes ${filament!.id}`, exact: true }),
+        editor.getByRole("textbox", { name: `Filament notes ${filament!.id}`, exact: true }),
       ).toBeVisible();
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true);
       await page.screenshot({ path: testInfo.outputPath("profile-editor.png"), fullPage: true });
-      await profileRow
-        .getByRole("button", { name: `Close editor for ${filament!.name}`, exact: true })
-        .click();
-      await expect(profileRow.getByRole("textbox")).toHaveCount(0);
+      await editor.getByRole("button", { name: "Save and close", exact: true }).click();
+      await expect(editor).toHaveCount(0);
+      const variant = page.getByRole("dialog", { name: "Captured setting variant", exact: true });
       const repeated = filamentDetails.getByRole("article").filter({ hasText: "Source files: 2" });
       await repeated.getByRole("button", { name: "View settings" }).click();
-      await expect(repeated.getByText("0.98", { exact: true })).toBeVisible();
-      await expect(repeated.getByRole("link")).toHaveCount(2);
+      await expect(variant.getByText("0.98", { exact: true })).toBeVisible();
+      await expect(variant.getByRole("link")).toHaveCount(2);
+      await variant.getByRole("button", { name: "Close", exact: true }).click();
       const changed = filamentDetails.getByRole("article").filter({ hasText: "Source files: 1" });
       await changed.getByRole("button", { name: "View settings" }).click();
-      await expect(changed.getByText("1.04", { exact: true })).toBeVisible();
+      await expect(variant.getByText("1.04", { exact: true })).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("filament-variants.png"), fullPage: true });
-
-      await page
-        .getByRole("button", { name: `Hide details for ${filament!.name}`, exact: true })
-        .click();
-      await expect(filamentDetails).toHaveCount(0);
+      await variant.getByRole("button", { name: "Close", exact: true }).click();
       await page.getByRole("tab", { name: /Printers/ }).click();
+      await expect(filamentDetails).toHaveCount(0);
       const printerDetails = page.getByRole("region", {
         name: `Settings for ${printer!.name}`,
         exact: true,
       });
       await page
-        .getByRole("button", { name: `View details for ${printer!.name}`, exact: true })
+        .getByRole("region", { name: `Preset: ${printer!.name}`, exact: true })
+        .getByRole("button")
         .click();
       await expect(printerDetails.getByRole("article")).toHaveCount(1);
       await printerDetails.getByRole("button", { name: "View settings" }).click();
-      await expect(printerDetails.getByRole("link")).toHaveCount(3);
-      await expect(printerDetails.getByText("nozzle_diameter", { exact: true })).toBeVisible();
-      await printerDetails
-        .getByText("Print settings for this file", { exact: true })
-        .first()
-        .click();
-      const search = printerDetails
-        .getByRole("textbox", { name: "Find a setting or value" })
-        .nth(1);
+      await expect(variant.getByRole("link")).toHaveCount(3);
+      await expect(variant.getByText("nozzle_diameter", { exact: true })).toBeVisible();
+      await variant.getByText("Print settings for this file", { exact: true }).first().click();
+      const search = variant.getByRole("textbox", { name: "Find a setting or value" }).nth(1);
       await search.fill("layer_height");
       await expect(
-        printerDetails.getByRole("listitem").first().getByText("layer_height", { exact: true }),
+        variant.getByRole("listitem").first().getByText("layer_height", { exact: true }),
       ).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("printer-variants.png"), fullPage: true });
-      await printerDetails.getByRole("link").first().click();
+      await variant.getByRole("link").first().click();
       await expect(page).toHaveURL(/\/models\/\d+$/);
     } finally {
       for (const id of modelIds) await page.request.delete(`/api/v1/models/${id}`);

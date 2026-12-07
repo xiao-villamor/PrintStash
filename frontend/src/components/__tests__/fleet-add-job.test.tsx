@@ -31,35 +31,88 @@ function report(verdict: "compatible" | "unknown" | "mismatch" = "unknown"): Com
     ],
   };
 }
-function setup(routes: RouteTable = {}, printers: PrinterRead[] = [printer], member = false) {
+function setup(
+  routes: RouteTable = {},
+  printers: PrinterRead[] = [printer],
+  member = false,
+  fixedPrinterId?: number,
+) {
   const onClose = vi.fn<() => void>();
   return {
     onClose,
-    ...renderApp(<FleetAddJobDialog open onClose={onClose} printers={printers} />, {
-      auth: member ? memberSession() : undefined,
-      routes: {
-        "GET /api/v1/models/page": json({
-          items: [aModelListItem({ id: 1, name: "Bracket" })],
-          total: 1,
-          next_cursor: null,
-        }),
-        "GET /api/v1/models/1": json(model),
-        "POST /api/v1/fleet/compatibility": json(report()),
-        "POST /api/v1/fleet/queue": json(aPrintJob({ id: 9, file_id: 7, printer_id: 8 })),
-        ...routes,
+    ...renderApp(
+      <FleetAddJobDialog
+        open
+        onClose={onClose}
+        printers={printers}
+        fixedPrinterId={fixedPrinterId}
+      />,
+      {
+        auth: member ? memberSession() : undefined,
+        routes: {
+          "GET /api/v1/models/page": json({
+            items: [aModelListItem({ id: 1, name: "Bracket" })],
+            total: 1,
+            next_cursor: null,
+          }),
+          "GET /api/v1/models/1": json(model),
+          "POST /api/v1/fleet/compatibility": json(report()),
+          "POST /api/v1/fleet/queue": json(aPrintJob({ id: 9, file_id: 7, printer_id: 8 })),
+          ...routes,
+        },
       },
-    }),
+    ),
   };
 }
 async function selectRevision() {
   await userEvent.click(screen.getByRole("button", { name: "Revision" }));
   await userEvent.click(await screen.findByRole("button", { name: "Bracket" }));
   await userEvent.click(await screen.findByRole("button", { name: /Revision 1/ }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Save job" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add to queue" })).toBeEnabled());
 }
 beforeEach(() => localStorage.clear());
 
 describe("Fleet Add to queue", () => {
+  it("shows the selected printer's routing hold in dispatch details", async () => {
+    setup({}, [aPrinter({ id: 8, name: "Workshop", status: "ready", drain_mode: true })]);
+    expect(screen.getByRole("complementary", { name: "Dispatch details" })).toHaveTextContent(
+      "Draining",
+    );
+    await userEvent.click(screen.getByRole("radio", { name: "Rush" }));
+    expect(screen.getByRole("complementary", { name: "Dispatch details" })).toHaveTextContent(
+      "Rush",
+    );
+  });
+
+  it("requires an explicit plate for a newly selected sliced Revision", async () => {
+    const app = setup({
+      "GET /api/v1/models/1": json({
+        ...model,
+        files: [{ ...file, original_filename: "bracket.gcode.3mf" }],
+      }),
+      "GET /api/v1/files/7/gcode-plates": json({
+        plates: [1, 2],
+        identities: [],
+        plate_metadata: [],
+      }),
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Bracket" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Revision 1/ }));
+    const save = screen.getByRole("button", { name: "Add to queue" });
+    expect(save).toBeDisabled();
+    await userEvent.click(await screen.findByRole("radio", { name: "Plate 2" }));
+    await userEvent.click(save);
+    await waitFor(() =>
+      expect(
+        app
+          .requestsWithMethod("POST")
+          .some(
+            (r) => r.url.endsWith("/fleet/queue") && JSON.parse(r.body ?? "{}").plate_index === 2,
+          ),
+      ).toBe(true),
+    );
+  });
   it("selects a revision from an additional real cursor page", async () => {
     const app = setup({
       "GET /api/v1/models/page": (url) =>
@@ -77,7 +130,7 @@ describe("Fleet Add to queue", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
     await userEvent.click(await screen.findByRole("button", { name: "Bracket" }));
     await userEvent.click(await screen.findByRole("button", { name: /Revision 1/ }));
-    expect(screen.getByRole("button", { name: "Save job" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeEnabled();
     const request = app
       .requests()
       .find((request) => request.method === "GET" && request.url.includes("cursor=next"));
@@ -94,15 +147,15 @@ describe("Fleet Add to queue", () => {
     await userEvent.click(screen.getByRole("button", { name: "Revision" }));
     await userEvent.click(await screen.findByRole("button", { name: "Bracket" }));
     await userEvent.click(await screen.findByRole("button", { name: /Revision 1/ }));
-    expect(screen.getByRole("button", { name: "Save job" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
     expect(screen.queryByRole("option", { name: "Workshop" })).not.toBeInTheDocument();
   });
 
   it("sends administrator automatic routing to the existing queue owner", async () => {
     const app = setup();
     await selectRevision();
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Routing" }), "least_busy");
-    await userEvent.click(screen.getByRole("button", { name: "Save job" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Least busy" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
     await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
     const command = app
       .requestsWithMethod("POST")
@@ -115,11 +168,54 @@ describe("Fleet Add to queue", () => {
     expect(JSON.parse(command?.body ?? "{}")).not.toHaveProperty("printer_id");
   });
 
+  it("keeps the detail printer as the manual destination even with another default", async () => {
+    const app = setup(
+      {},
+      [aPrinter({ id: 2, name: "Default", is_default: true }), printer],
+      false,
+      8,
+    );
+    await selectRevision();
+    expect(screen.queryByRole("combobox", { name: "Routing" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
+
+    const command = app.requestsWithMethod("POST").find(({ url }) => url.endsWith("/fleet/queue"));
+    expect(JSON.parse(command?.body ?? "{}")).toMatchObject({
+      file_id: 7,
+      printer_id: 8,
+      strategy: "manual",
+    });
+  });
+
+  it("blocks a targeted revision when the printer does not accept its format", async () => {
+    setup(
+      {},
+      [
+        aPrinter({ id: 2, name: "Default", is_default: true }),
+        aPrinter({
+          ...printer,
+          capabilities: printerCapabilities({ accepted_print_formats: ["bgcode_binary"] }),
+        }),
+      ],
+      false,
+      8,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Revision" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Bracket" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Revision 1/ }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This Revision cannot be queued on this printer.",
+    );
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+  });
+
   it("guards a double gesture while compatibility is pending", async () => {
     const pending = Promise.withResolvers<Response>();
     const app = setup({ "POST /api/v1/fleet/compatibility": () => pending.promise });
     await selectRevision();
-    await userEvent.dblClick(screen.getByRole("button", { name: "Save job" }));
+    await userEvent.dblClick(screen.getByRole("button", { name: "Add to queue" }));
     expect(
       app
         .requestsWithMethod("POST")
@@ -138,7 +234,7 @@ describe("Fleet Add to queue", () => {
     ]);
     app.client.setQueryData(queryKeys.fleetQueue, []);
     await selectRevision();
-    await userEvent.click(screen.getByRole("button", { name: "Save job" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
     await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
     const command = app
       .requestsWithMethod("POST")
@@ -164,7 +260,7 @@ describe("Fleet Add to queue", () => {
     await selectRevision();
     expect(screen.queryByRole("option", { name: "Least busy" })).not.toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Default printer" })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Save job" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
     await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
     expect(
       JSON.parse(
@@ -177,7 +273,7 @@ describe("Fleet Add to queue", () => {
   it("blocks an absent compatibility assessment for the requested target", async () => {
     const app = setup({ "POST /api/v1/fleet/compatibility": json({ ...report(), printers: [] }) });
     await selectRevision();
-    await userEvent.click(screen.getByRole("button", { name: "Save job" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "This request could not be completed. Try again.",
     );
@@ -190,16 +286,15 @@ describe("Fleet Add to queue", () => {
   it("records a material override only after the explicit policy choice", async () => {
     const app = setup({ "POST /api/v1/fleet/compatibility": json(report("mismatch")) });
     await selectRevision();
-    await userEvent.click(screen.getByRole("button", { name: "Save job" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
     await screen.findByRole("alert");
     expect(
       app.requestsWithMethod("POST").some((request) => request.url.endsWith("/fleet/queue")),
     ).toBe(false);
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "Material compatibility" }),
-      "allow_mismatch",
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Allow material or nozzle mismatch" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save job" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
     await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
     expect(
       JSON.parse(
@@ -209,11 +304,24 @@ describe("Fleet Add to queue", () => {
     ).toBe("allow_mismatch");
   });
 
+  it("disables the compatibility checkbox while saving the job", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const app = setup({ "POST /api/v1/fleet/queue": () => pending.promise });
+    await selectRevision();
+
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+    const checkbox = screen.getByRole("checkbox", { name: "Allow material or nozzle mismatch" });
+    expect(checkbox).toBeDisabled();
+    await act(async () => pending.resolve(json(aPrintJob({ id: 9, file_id: 7, printer_id: 8 }))));
+    await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
+  });
+
   it("retires a delayed compatibility check with its session", async () => {
     const pending = Promise.withResolvers<Response>();
     const app = setup({ "POST /api/v1/fleet/compatibility": () => pending.promise });
     await selectRevision();
-    await userEvent.click(screen.getByRole("button", { name: "Save job" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
     await act(async () => clearLogin());
     await act(async () => pending.resolve(json(report())));
     expect(
@@ -227,7 +335,7 @@ describe("Fleet Add to queue", () => {
     await userEvent.click(screen.getByRole("button", { name: "Revision" }));
     await userEvent.click(await screen.findByRole("button", { name: "Bracket" }));
     await userEvent.click(await screen.findByRole("button", { name: /Revision 1/ }));
-    expect(screen.getByRole("button", { name: "Save job" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
     expect(screen.queryByRole("option", { name: "Workshop" })).not.toBeInTheDocument();
   });
 });

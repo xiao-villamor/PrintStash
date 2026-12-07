@@ -19,6 +19,7 @@
 import { expect, test } from "@playwright/test";
 
 import { useMockApi } from "./_setup";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 
 useMockApi();
 
@@ -47,28 +48,172 @@ const accessibleGpu = {
 };
 
 test.describe("settings route", () => {
+  test("keeps Settings navigation fixed when Appearance scrolls", async ({ page }) => {
+    await page.goto("/settings?section=design");
+    await collapseNavigationSidebar(page);
+    const navigation = page.getByRole("navigation", { name: "Settings sections" });
+    const title = page.getByRole("heading", { name: "Appearance", level: 1 });
+    const content = page.locator(".settings-main");
+    await expect(page.getByRole("group", { name: "Model card metrics" })).toBeVisible();
+    const originalNav = await navigation.boundingBox();
+    const originalTitle = await title.boundingBox();
+
+    await content.hover({ position: { x: 160, y: 150 } });
+    await page.mouse.wheel(0, 480);
+
+    await expect.poll(() => content.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    expect(await navigation.boundingBox()).toEqual(originalNav);
+    expect(await title.boundingBox()).toEqual(originalTitle);
+  });
+
+  test("scrolls the Settings options independently in a short desktop window", async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 1920, height: 800 });
+    await page.goto("/settings?section=design");
+    await collapseNavigationSidebar(page);
+
+    const navigation = page.getByRole("navigation", { name: "Settings sections" });
+    const search = navigation.getByRole("searchbox", { name: "Search settings" });
+    const back = navigation.getByRole("button", { name: "Back to library" });
+    const about = navigation.getByRole("button", { name: "About", exact: true });
+    const content = page.locator(".settings-main");
+    await expect(search).toBeInViewport();
+    await expect(about).not.toBeInViewport();
+    const originalSearch = await search.boundingBox();
+    const originalBack = await back.boundingBox();
+    const originalContentScroll = await content.evaluate((element) => element.scrollTop);
+
+    await navigation.getByRole("button", { name: "Library sources", exact: true }).hover();
+    await page.mouse.wheel(0, 650);
+
+    await expect(about).toBeInViewport({ ratio: 1 });
+    await expect(navigation.locator(".settings-nav-options")).toHaveCSS("scrollbar-width", "none");
+    expect(await search.boundingBox()).toEqual(originalSearch);
+    expect(await back.boundingBox()).toEqual(originalBack);
+    expect(await content.evaluate((element) => element.scrollTop)).toBe(originalContentScroll);
+    await page.screenshot({ path: testInfo.outputPath("settings-options-scrolled.png") });
+    await about.click();
+    await expect(page).toHaveURL(/section=about/);
+  });
+
+  test("keeps the active settings section visible at the bottom of the overview", async ({
+    page,
+  }, testInfo) => {
+    await page.goto("/settings?section=overview");
+    const toggle = page.getByRole("button", { name: "Toggle sidebar" });
+    if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    const index = page.getByRole("complementary", { name: "On this page" });
+    await index.getByRole("link", { name: "Data export" }).click();
+    await expect(page.getByRole("heading", { name: "Data export" })).toBeInViewport();
+
+    const crumbs = page.getByRole("navigation", { name: "Breadcrumbs" });
+    await expect(crumbs.locator("[aria-current=page]")).toHaveText("Overview");
+    await expect(crumbs).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(1080);
+
+    const scrollbar = await page.locator(".settings-main").evaluate((element) => {
+      const track = getComputedStyle(element, "::-webkit-scrollbar-track");
+      const thumb = getComputedStyle(element, "::-webkit-scrollbar-thumb");
+      const width = getComputedStyle(element, "::-webkit-scrollbar").width;
+      return {
+        gap: getComputedStyle(element).paddingInlineEnd,
+        arrows: getComputedStyle(element, "::-webkit-scrollbar-button").display,
+        thumbWidth: parseFloat(width) - 2 * parseFloat(thumb.borderInlineStartWidth),
+        trackHeight: Math.round(
+          element.getBoundingClientRect().height - 2 * parseFloat(track.marginBlockStart),
+        ),
+      };
+    });
+    expect(scrollbar).toEqual({ gap: "8px", arrows: "none", thumbWidth: 4, trackHeight: 144 });
+    await page.screenshot({ path: testInfo.outputPath("overview-scrollbar.png") });
+  });
+
+  test("aligns the paired Overview groups", async ({ page }, testInfo) => {
+    await page.goto("/settings?section=overview");
+    await collapseNavigationSidebar(page);
+    const overviewPairs = page.locator(".settings-overview-pair");
+    await expect(overviewPairs).toHaveCount(2);
+    const pairs = await overviewPairs.evaluateAll((groups) =>
+      groups.map((group) =>
+        Array.from(group.querySelectorAll(".settings-card")).map((card) => ({
+          box: card.querySelector(".settings-card-box")!.getBoundingClientRect().toJSON(),
+          titleY: card.querySelector("h3")!.getBoundingClientRect().y,
+          actionY: card.querySelector(".settings-card-foot button")?.getBoundingClientRect().y,
+        })),
+      ),
+    );
+    for (const [left, right] of pairs) {
+      expect(left.box.x).toBeLessThan(right.box.x);
+      expect(left.box.y).toBeCloseTo(right.box.y);
+      expect(left.titleY).toBeCloseTo(right.titleY);
+    }
+    const [migration, dataExport] = pairs[1];
+    expect(migration.box.height).toBeCloseTo(dataExport.box.height);
+    expect(migration.actionY).toBeCloseTo(dataExport.actionY!);
+
+    const safety = page.getByRole("group", { name: "Data safety", exact: true });
+    const safetyRowHeights = await safety
+      .locator("dl > div")
+      .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
+    expect(safetyRowHeights).toHaveLength(3);
+    expect(Math.max(...safetyRowHeights)).toBeLessThan(80);
+
+    const system = page.getByRole("group", { name: "System", exact: true });
+    const systemRows = await system.locator("dl > div").evaluateAll((rows) =>
+      rows.map((row) => {
+        const label = row.querySelector("dt")!.getBoundingClientRect();
+        const value = row.querySelector("dd")!.getBoundingClientRect();
+        return { labelX: label.x, labelY: label.y, valueY: value.y, gap: value.x - label.right };
+      }),
+    );
+    expect(systemRows).toHaveLength(6);
+    expect(systemRows[0].labelX).toBe(systemRows[1].labelX);
+    expect(systemRows[0].labelY).toBeLessThan(systemRows[1].labelY);
+    for (const row of systemRows) {
+      expect(row.labelY).toBe(row.valueY);
+      expect(row.gap).toBeGreaterThanOrEqual(20);
+    }
+
+    const metadata = page.getByRole("button", { name: "JSON", exact: true });
+    await metadata.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath("overview-aligned.png") });
+  });
+
   test("selects Settings values from the shared menu", async ({ page }) => {
     await page.goto("/settings?section=design");
-    const theme = page.getByRole("combobox", { name: "Theme", exact: true });
-    await expect(theme).toBeVisible();
-    const style = await theme.evaluate((select) => {
+    const currency = page.getByRole("combobox", { name: "Display currency", exact: true });
+    await expect(currency).toBeEnabled();
+    const style = await currency.evaluate((select) => {
       const picker = getComputedStyle(select, "::picker(select)");
       const chosen = select.querySelector("option:checked");
       return {
         appearance: getComputedStyle(select).appearance,
         pickerRadius: picker.borderTopLeftRadius,
         chosenBackground: chosen ? getComputedStyle(chosen).backgroundColor : null,
-        accent: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
       };
     });
     expect(style.appearance).toBe("base-select");
-    expect(style.pickerRadius).toBe("0px");
+    expect(style.pickerRadius).toBe("8px");
     expect(style.chosenBackground).not.toBe("rgba(0, 0, 0, 0)");
+    await expect(currency).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
 
-    await theme.click();
-    await page.getByRole("option", { name: "Dark", exact: true }).click();
-    await expect(theme).toHaveValue("dark");
-    await theme.selectOption("light");
+    await currency.click();
+    await currency.locator('option[value="EUR"]').click();
+    await expect(currency).toHaveValue("EUR");
+  });
+
+  test("keeps the migration backup selector disabled without backups", async ({ page }) => {
+    await page.route("**/api/v1/backups/sources", (route) => route.fulfill({ json: [] }));
+    await page.goto("/settings?section=storage");
+    await page.getByRole("button", { name: "Plan migration" }).click();
+    const backups = page.getByRole("combobox", { name: "Recent backup" });
+
+    await expect(backups).toBeDisabled();
+    await expect(backups).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+    await expect(backups).toHaveCSS("opacity", "0.5");
   });
 
   test("rejects a stale configuration write in the browser fake", async ({ request }) => {
@@ -115,6 +260,51 @@ test.describe("settings route", () => {
     await card.getByRole("button", { name: "Check again" }).click();
     await expect.poll(() => probes).toBe(answered + 1);
   });
+  for (const theme of ["light", "dark"] as const) {
+    test(`keeps field surfaces consistent in ${theme} mode`, async ({ page }, testInfo) => {
+      await page.addInitScript((value) => localStorage.setItem("printstash.theme", value), theme);
+      await page.goto("/settings?section=design");
+      await collapseNavigationSidebar(page);
+      const token = theme === "dark" ? "--surface-container-high" : "--card";
+      const dropdowns = [
+        page.getByRole("combobox", { name: "Display currency", exact: true }),
+        page.getByRole("combobox", { name: "Metric 1", exact: true }),
+        page.getByRole("combobox", { name: "Metric 2", exact: true }),
+        page.getByRole("combobox", { name: "Metric 3", exact: true }),
+      ];
+      async function checkFill(field: (typeof dropdowns)[number], surface = token) {
+        const { actual, expected } = await field.evaluate((element, surface) => {
+          const style = getComputedStyle(element);
+          const canvas = document.createElement("canvas").getContext("2d")!;
+          canvas.fillStyle = style.backgroundColor;
+          return { actual: canvas.fillStyle, expected: style.getPropertyValue(surface).trim() };
+        }, surface);
+        expect(actual).toBe(expected);
+      }
+
+      await expect(dropdowns[0]).toBeEnabled();
+      await page
+        .getByRole("article", { name: "Example bracket", exact: true })
+        .evaluate((element) => element.scrollIntoView({ block: "center" }));
+      await page.screenshot({ path: testInfo.outputPath(`appearance-${theme}.png`) });
+      for (const dropdown of dropdowns) {
+        await checkFill(dropdown, "--surface-container-high");
+      }
+
+      await page.goto("/settings?section=sso");
+      const issuer = page.getByLabel("Issuer URL", { exact: true });
+      await expect(issuer).toBeEnabled();
+      await page.screenshot({ path: testInfo.outputPath(`sso-${theme}.png`) });
+      await checkFill(issuer);
+      await checkFill(page.getByLabel("Client secret", { exact: true }));
+
+      await page.goto("/printers");
+      await page.getByRole("button", { name: "Add printer", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Add printer", exact: true });
+      await checkFill(dialog.getByLabel("Notes (optional)", { exact: true }));
+    });
+  }
+
   test("persists a conditional preference in the browser fake", async ({ page }) => {
     await page.goto("/settings?section=design");
     const input = page.getByLabel("Display currency");
@@ -176,20 +366,55 @@ test.describe("settings route", () => {
     });
     await page.goto("/settings?section=backup");
 
-    await page.getByRole("button", { name: "Notifications" }).click();
+    await expect(
+      page
+        .getByRole("navigation", { name: "Settings sections" })
+        .getByRole("button", { name: "Notifications", exact: true }),
+    ).toBeVisible();
+    await page
+      .getByRole("banner")
+      .getByRole("button", { name: /^Notifications(?:,|$)/ })
+      .click();
 
-    await expect(page.getByText("Archiving 4 of 10 files · continues in background")).toBeVisible();
+    const tasks = page.getByRole("dialog", { name: "Notifications", exact: true });
+    await expect(
+      tasks.getByText("Archiving 4 of 10 files · continues in background"),
+    ).toBeVisible();
   });
 
-  test("settings sections are deep-linkable and preserve navigation state", async ({ page }) => {
-    await page.goto("/settings?section=trash");
-    await expect(page.getByRole("heading", { name: "Trash retention" })).toBeVisible();
+  test("Trash has one workspace with an aligned selection header", async ({ page }, testInfo) => {
+    await page.addInitScript(() => localStorage.setItem("printstash.theme", "dark"));
+    await page.goto("/settings?section=about");
+    await expect(page.getByRole("heading", { name: "Latest changes" })).toBeVisible();
+    const duplicate = page.getByRole("button", { name: "Trash", exact: true });
+    const duplicates = await duplicate.count();
+
+    await page.goto("/settings?section=trash&view=settings");
+    await collapseNavigationSidebar(page);
     await expect(page.getByText("Known model storage: 1.5 MB")).toBeVisible();
     await expect(page.getByText("1 deleted item")).toBeVisible();
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: "About" }).click();
-    await expect(page).toHaveURL(/\/settings\?section=about$/);
-    await expect(page.getByRole("heading", { name: "Latest changes" })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("trash.png") });
+    expect(duplicates).toBe(0);
+    await expect(page.getByRole("button", { name: "Open Trash", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Trash", exact: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(page.getByLabel("Keep deleted items for")).toBeVisible();
+
+    const panel = page.getByRole("region", { name: "Deleted models and multipart sets" });
+    const toolbar = panel.getByRole("group", { name: "Trash selection" });
+    const selectAll = toolbar.getByRole("checkbox", { name: "Select all deleted items" });
+    const selectRow = panel.getByRole("checkbox", { name: /Select deleted model/ });
+    await expect(selectRow).toBeVisible();
+    const frame = await panel.boundingBox();
+    const bar = await toolbar.boundingBox();
+    const header = await selectAll.boundingBox();
+    const row = await selectRow.boundingBox();
+    if (!frame || !bar || !header || !row) throw new Error("Trash selection geometry is missing");
+    expect(bar.x - frame.x).toBe(1);
+    expect(bar.y - frame.y).toBe(1);
+    expect(header.x).toBe(row.x);
   });
 
   test("discovers an exact legacy S3 source for adoption", async ({ page }) => {
@@ -258,14 +483,17 @@ test.describe("settings route", () => {
     expect(narrowOverflow).toBeLessThanOrEqual(0);
   });
 
-  test("expired trash requires a durable preview before approval", async ({ page }) => {
+  test("expired trash requires a durable preview before approval", async ({ page }, testInfo) => {
+    await page.addInitScript(() => localStorage.setItem("printstash.theme", "dark"));
     await page.goto("/settings?section=trash");
+    await collapseNavigationSidebar(page);
+    const trash = page.getByRole("region", { name: "Deleted models and multipart sets" });
+    await expect(trash.getByText("Expired", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Review expired" }).click();
 
-    const dialog = page.getByRole("dialog", { name: "Create a safe GC preview?" });
-    await expect(dialog).toContainText(
-      "This only records a bounded candidate plan. It does not delete catalog rows or storage bytes.",
-    );
+    const dialog = page.getByRole("dialog", { name: "Review expired items?" });
+    await expect(dialog).toContainText("Their expiry dates stay the same.");
+    await page.screenshot({ path: testInfo.outputPath("trash-review-dialog.png") });
     const previewRequest = page.waitForRequest((candidate) => {
       const url = new URL(candidate.url());
       return candidate.method() === "POST" && url.pathname === "/api/v1/admin/gc";
@@ -273,12 +501,18 @@ test.describe("settings route", () => {
     await dialog.getByRole("button", { name: "Create preview" }).click();
     await previewRequest;
 
-    await expect(page.getByText("GC plan #7 · preview")).toBeVisible();
-    await expect(page.getByText("no backup bound")).toBeVisible();
+    const cleanup = page.getByRole("region", { name: "Trash cleanup" });
+    await expect(cleanup.getByText("Preview ready")).toBeVisible();
+    await expect(
+      cleanup.getByRole("list", { name: "Items in this cleanup preview" }),
+    ).toContainText("Retired bracket");
+    await expect(trash.getByText("Expired", { exact: true })).toBeVisible();
+    await expect(cleanup.getByText("Awaiting backup verification")).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("trash-cleanup-preview.png") });
     await expect(page.getByText("Nothing was deleted.")).toBeVisible();
     const approve = page.getByRole("button", { name: "Verify backup and quarantine" });
     await expect(approve).toBeDisabled();
-    await page.getByLabel("Confirm GC plan digest").fill("a".repeat(64));
+    await page.getByLabel("Cleanup approval code").fill("a".repeat(64));
 
     const approvalRequest = page.waitForRequest((candidate) => {
       const url = new URL(candidate.url());
@@ -286,17 +520,83 @@ test.describe("settings route", () => {
     });
     await approve.click();
     await approvalRequest;
-    await expect(page.getByText("GC plan #7 · quarantined")).toBeVisible();
+    await expect(cleanup.getByText("Recovery period", { exact: true })).toBeVisible();
     await expect(page.getByText("backup verified", { exact: true })).toBeVisible();
+  });
+
+  test("connects assistants from Access using the configured MCP URL", async ({
+    page,
+    context,
+  }) => {
+    const mcpUrl = "https://printstash.example.com/mcp";
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.route("**/api/v1/config/mcp", (route) => route.fulfill({ json: { url: mcpUrl } }));
+    await page.goto("/settings?section=access");
+    await collapseNavigationSidebar(page);
+
+    const mcp = page.getByRole("group", { name: "MCP connection" });
+    const addToClaude = mcp.getByRole("link", { name: "Add to Claude" });
+    await expect(addToClaude).toBeVisible();
+    const claudeUrl = new URL((await addToClaude.getAttribute("href"))!);
+    expect(claudeUrl.origin).toBe("https://claude.ai");
+    expect(claudeUrl.searchParams.get("modal")).toBe("add-custom-connector");
+    expect(claudeUrl.searchParams.get("connectorName")).toBe("PrintStash");
+    expect(claudeUrl.searchParams.get("connectorUrl")).toBe(mcpUrl);
+    await expect(mcp).toContainText("Select Connect and approve access in PrintStash.");
+    await expect(mcp.getByRole("link", { name: "ChatGPT setup" })).toBeVisible();
+    await expect(mcp.getByRole("link", { name: "Setup guide" })).toHaveAttribute(
+      "href",
+      "https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md",
+    );
+    await mcp.getByRole("button", { name: "Copy MCP URL" }).click();
+    await expect(mcp.getByRole("status")).toHaveText("Copied");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(mcpUrl);
+    await page.reload();
+    await expect(addToClaude).toBeVisible();
+    await mcp.screenshot({ path: test.info().outputPath("mcp-connection.png") });
+  });
+
+  test("MCP sign-in resumes PrintStash consent", async ({ page }) => {
+    const request = "A".repeat(43);
+    await page.route(`**/mcp/consent/${request}`, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<h1>Review MCP access</h1>" }),
+    );
+    await page.goto(`/login?mcp_request=${request}`);
+    await expect(page).toHaveURL(new RegExp(`/mcp/consent/${request}$`));
+    await expect(page.getByRole("heading", { name: "Review MCP access" })).toBeVisible();
+  });
+
+  test("a LAN MCP endpoint links to the workstation setup guide", async ({ page }) => {
+    const url = "https://192.168.8.160:3472/mcp";
+    await page.route("**/api/v1/config/mcp", (route) => route.fulfill({ json: { url } }));
+    await page.goto("/settings?section=access");
+    const mcp = page.getByRole("group", { name: "MCP connection" });
+    await expect(mcp).toContainText("Claude web requires a public HTTPS endpoint on port 443.");
+    await expect(mcp.getByRole("link", { name: "Add to Claude" })).toHaveCount(0);
+    await expect(mcp.getByRole("link", { name: "Setup guide" })).toBeVisible();
+    await expect(mcp.locator("details, pre")).toHaveCount(0);
+  });
+
+  test("shows operator guidance when remote MCP is disabled", async ({ page }) => {
+    await page.goto("/settings?section=access");
+    const mcp = page.getByRole("group", { name: "MCP connection" });
+    await expect(mcp).toContainText("Remote MCP is disabled");
+    await expect(mcp.getByRole("link", { name: "Add to Claude" })).toHaveCount(0);
   });
 
   test("settings prepares a one-time browser extension setup", async ({ page }) => {
     await page.goto("/settings?section=access");
 
+    await expect(page.getByRole("button", { name: "Set up extension" })).toHaveCount(0);
+    await page.goto("/settings?section=imports");
+    await expect(page.getByRole("link", { name: "Install Chrome extension" })).toHaveAttribute(
+      "href",
+      /^https:\/\/chromewebstore\.google\.com\//,
+    );
     await page.getByRole("button", { name: "Set up extension" }).click();
 
-    const apiKeys = page.getByRole("group", { name: "API keys" });
-    await expect(apiKeys.getByRole("status")).toHaveText("Setup prepared");
+    const extension = page.getByRole("group", { name: "Browser extension" });
+    await expect(extension.getByRole("status")).toContainText("Setup prepared");
     await expect(page.getByRole("button", { name: "Set up extension" })).toHaveCount(0);
     await expect(
       page.getByText(
@@ -313,10 +613,77 @@ test.describe("settings route", () => {
     expect(setup).toContain('"apiKey":"psk_browser_setup_secret"');
   });
 
+  test("keeps Maintenance retry actions clear when its reads fail", async ({ page }) => {
+    let historyAvailable = false;
+    await page.route("**/api/v1/maintenance/audits", (route) =>
+      historyAvailable
+        ? route.fulfill({ json: [] })
+        : route.fulfill({ status: 503, json: { detail: "unavailable" } }),
+    );
+    await page.route(/\/api\/v1\/(maintenance\/audit-policies|backups\/sources)(\?|$)/, (route) =>
+      route.fulfill({ status: 503, json: { detail: "unavailable" } }),
+    );
+    await page.goto("/settings?section=maintenance");
+    const sidebar = page.getByRole("button", { name: "Toggle sidebar" });
+    if ((await sidebar.getAttribute("aria-expanded")) === "true") await sidebar.click();
+    await expect(sidebar).toHaveAttribute("aria-expanded", "false");
+
+    for (const [section, message] of [
+      ["Latest results", "Check history could not be loaded."],
+      ["Automatic checks", "Automatic checks could not be loaded."],
+      ["Check a backup", "Backup sources could not be loaded."],
+    ]) {
+      const panel = page.getByRole("group", { name: section, exact: true });
+      const text = panel.getByText(message, { exact: true });
+      const retry = panel.getByRole("button", { name: /Retry/ });
+      await expect(text).toBeVisible();
+      await expect(retry).toBeVisible();
+      const [label, button] = await Promise.all([text.boundingBox(), retry.boundingBox()]);
+      if (!label || !button) throw new Error("Error text and Retry must be visible");
+      expect(button.x - label.x - label.width).toBeGreaterThanOrEqual(12);
+    }
+    await expect(page.getByText("Check history could not be loaded.", { exact: true })).toHaveCount(
+      1,
+    );
+    historyAvailable = true;
+    await page.getByRole("button", { name: "Retry check history" }).click();
+    await expect(page.getByText("No checks yet. Start with a quick check.")).toBeVisible();
+  });
+
+  test("separates the notification controls from the channel heading", async ({ page }) => {
+    await page.route("**/api/v1/notifications", (route) =>
+      route.fulfill({
+        json: { enabled: false, channels: [], edit_epoch: "test", edit_version: 1 },
+      }),
+    );
+    await page.route("**/api/v1/notifications/deliveries?**", (route) =>
+      route.fulfill({ json: [] }),
+    );
+    await page.goto("/settings?section=notifications");
+    const sidebar = page.getByRole("button", { name: "Toggle sidebar" });
+    if ((await sidebar.getAttribute("aria-expanded")) === "true") await sidebar.click();
+    await expect(sidebar).toHaveAttribute("aria-expanded", "false");
+    const master = page.getByRole("group", { name: "Notifications", exact: true });
+    const channels = page.getByRole("heading", { name: "Channels", exact: true });
+    await expect(master).toBeVisible();
+    await expect(channels).toBeVisible();
+    const [masterBox, channelBox] = await Promise.all([
+      master.boundingBox(),
+      channels.boundingBox(),
+    ]);
+    if (!masterBox || !channelBox) throw new Error("Both notification sections must be visible");
+    expect(channelBox.y - masterBox.y - masterBox.height).toBeGreaterThanOrEqual(24);
+  });
+
   test("settings creates a temporary browser pairing code", async ({ page }) => {
     await page.goto("/settings?section=imports");
 
-    await expect(page.getByRole("heading", { name: "Provider connections" })).toBeVisible();
+    const pairing = page.getByRole("heading", { name: "Paired browsers" });
+    const providers = page.getByRole("heading", { name: "Provider connections" });
+    await expect(pairing).toBeVisible();
+    await expect(providers).toBeVisible();
+    expect((await pairing.boundingBox())!.y).toBeLessThan((await providers.boundingBox())!.y);
+    await expect(page.getByText("Staging capacity", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Create pairing code" }).click();
     await expect(page.getByText("PAIR-1234")).toBeVisible();
     await expect(page.getByText(/Expires at/)).toBeVisible();
@@ -339,8 +706,7 @@ test.describe("settings route", () => {
   test("preview settings persist quality choices and queue image recreation", async ({ page }) => {
     await page.goto("/settings?section=previews");
 
-    await page.getByLabel("Preview quality").selectOption("detail");
-    await page.getByLabel("Screenshot resolution").selectOption("3");
+    await page.getByRole("radio", { name: "High detail · 2×" }).click();
     await expect
       .poll(() => page.evaluate(() => localStorage.getItem("printstash.preview.preferences:v1")))
       .toContain('"previewQuality":"detail"');
@@ -349,7 +715,7 @@ test.describe("settings route", () => {
       page.waitForRequest(
         (request) => request.url().includes("/api/v1/config") && request.method() === "PUT",
       ),
-      page.getByLabel("Model image quality").selectOption("1280"),
+      page.getByRole("radio", { name: "High · 1280 × 960" }).click(),
     ]);
 
     await Promise.all([
@@ -361,6 +727,30 @@ test.describe("settings route", () => {
       page.getByRole("button", { name: "Recreate all images" }).click(),
     ]);
     await expect(page.getByText("Model preview recreation queued.")).toBeVisible();
+  });
+
+  test("a repeated preview save confirmation can be closed immediately", async ({
+    page,
+  }, testInfo) => {
+    await page.goto("/settings?section=previews");
+    await collapseNavigationSidebar(page);
+    const quality = page.getByRole("radiogroup", { name: "Preview quality" });
+    await quality.getByRole("radio", { name: "High detail · 2×" }).click();
+    await quality.getByRole("radio", { name: "Performance · 1×" }).click();
+
+    const notifications = page.getByRole("region", { name: /^Messages/ });
+    const message = notifications.getByText("Preview settings saved for this browser.", {
+      exact: true,
+    });
+    await expect(message).toHaveCount(1);
+    const close = notifications.getByRole("button", { name: "Close", exact: true });
+    await expect(close).toBeInViewport();
+    await close.hover();
+    await page.screenshot({ path: testInfo.outputPath("preview-confirmation.png") });
+    await close.click();
+    await expect(message).toHaveCount(0, { timeout: 1200 });
+    await page.reload();
+    await expect(quality.getByRole("radio", { name: "Performance · 1×" })).toBeChecked();
   });
 
   test("settings warns administrators when a newer release is available", async ({ page }) => {
@@ -382,7 +772,6 @@ test.describe("settings route", () => {
     await expect(
       page.getByText("Preview or metadata failures across the library: 1", { exact: false }),
     ).toBeVisible();
-    await page.getByText("Advanced controls").click();
     await page.getByRole("tab", { name: "Worker settings" }).click();
     await expect(page.getByLabel("Concurrency for derive.native")).toHaveValue("2");
     await expect(page.getByText("mock-host")).toBeVisible();
@@ -416,7 +805,7 @@ test.describe("settings route", () => {
     ).toHaveAttribute("aria-valuenow", "45");
     await expect(page.getByText(/Open the model and look in Files/)).toBeVisible();
     await expect(page.getByLabel("Concurrency for derive.native")).toHaveCount(0);
-    await expect(page.getByRole("tab", { name: "All work types" })).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: "All work types" })).toBeVisible();
 
     await page.getByRole("link", { name: "Browse models" }).click();
     await expect(page).toHaveURL(

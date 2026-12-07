@@ -1,18 +1,18 @@
-import { currentLocale } from "@/lib/locale";
+import { currentLocale, type MessageKey } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import { useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, Database, HardDrive, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, HardDrive } from "lucide-react";
 
 import { AuditSchedulePanel } from "@/components/audit-schedule-panel";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { SettingsCard, SettingsGroupHead } from "@/components/settings-card";
+import { SettingsCard, SettingsEmptyRow } from "@/components/settings-card";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { useQuery } from "@tanstack/react-query";
 import {
+  auditDetailsOptions,
   auditHistoryOptions,
   isActiveAudit as isActive,
   useMaintenanceCommands,
@@ -52,6 +52,14 @@ const FINDING_LABELS = new Map([
   ["backup_member_size_mismatch", "Backup member size differs from its manifest"],
 ]);
 
+const AUDIT_PHASE_LABELS = new Map<string, MessageKey>([
+  ["database", "maintenance.phaseDatabase"],
+  ["ownership_census", "maintenance.phaseStorage"],
+  ["references", "maintenance.phaseReferences"],
+  ["backups", "maintenance.phaseBackups"],
+  ["auto_repair", "maintenance.phaseRepair"],
+]);
+
 function shortOpaque(value: string | null | undefined): string {
   return value ? `${value.slice(0, 16)}…` : uiText("unavailable");
 }
@@ -79,7 +87,16 @@ export function MaintenancePanel() {
   const catalog = useQuery({ ...backupSourcesOptions(), enabled: !commands.retired });
   const denied = commands.retired || [401, 403, 404].includes(parseApiError(history.error).status);
   const run = denied ? null : (history.data?.[0] ?? null);
+  const findingCount = run ? run.critical_count + run.warning_count + run.info_count : 0;
+  const needsDetails =
+    run !== null && !isActive(run) && findingCount > 0 && run.findings.length === 0;
+  const details = useQuery(auditDetailsOptions(needsDetails ? run.id : null));
+  const reportedFindings = needsDetails ? details.data?.findings : run?.findings;
   const busy = commands.busy;
+  const checkActive = isActive(run);
+  const showFindings = !!reportedFindings?.length;
+  const showOutcome =
+    !checkActive && (run?.state === "failed" || (run?.state === "completed" && findingCount === 0));
   const backups = catalog.isError ? [] : (catalog.data ?? []);
   const [severity, setSeverity] = useState<"all" | "critical" | "warning" | "info">("all");
   const [verifications, setVerifications] = useState<Record<string, BackupVerification>>({});
@@ -87,13 +104,17 @@ export function MaintenancePanel() {
   const [repairTarget, setRepairTarget] = useState<VaultAuditFinding | null>(null);
   const [repairing, setRepairing] = useState(false);
 
+  const phase = run && isActive(run) ? run.current_phase : null;
+  const phaseLabel = phase ? AUDIT_PHASE_LABELS.get(phase) : undefined;
+
   const findings = useMemo(
-    () => (run?.findings ?? []).filter((item) => severity === "all" || item.severity === severity),
-    [run, severity],
+    () =>
+      (reportedFindings ?? []).filter((item) => severity === "all" || item.severity === severity),
+    [reportedFindings, severity],
   );
   const unlinkedFindings = useMemo(
-    () => (run?.findings ?? []).filter((item) => item.code === "unowned_blob_detected"),
-    [run],
+    () => (reportedFindings ?? []).filter((item) => item.code === "unowned_blob_detected"),
+    [reportedFindings],
   );
   const measuredUnlinkedBytes = useMemo(
     () =>
@@ -165,27 +186,19 @@ export function MaintenancePanel() {
   if (commands.retired) return null;
   return (
     <div className="settings-grouped settings-maintenance">
-      <Card role="region" aria-labelledby="maintenance-heading" className="overflow-hidden">
-        <SettingsGroupHead
-          icon={ShieldCheck}
-          level={2}
-          id="maintenance-heading"
+      <section aria-label={t("maintenance.checkNow")}>
+        <SettingsCard
           title={t("maintenance.checkNow")}
           description={t("maintenance.checkNowDescription")}
-          className="settings-card-head--flush"
-        />
-        <CardContent className="space-y-4 px-4 pb-4 pt-0 sm:pl-16 sm:pr-5">
-          <div className="divide-y divide-border">
-            <div className="flex flex-col items-stretch gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold">{t("auditSchedule.quick")}</h3>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {t("maintenance.quickDescription")}
-                </p>
-              </div>
+        >
+          <div className="settings-list-row">
+            <div>
+              <h3 className="settings-list-title">{t("auditSchedule.quick")}</h3>
+              <p className="settings-list-meta">{t("maintenance.quickDescription")}</p>
+            </div>
+            <div>
               <Button
                 size="sm"
-                className="w-full sm:w-auto"
                 onClick={() => void start("quick")}
                 loading={busy}
                 disabled={busy || history.isPending || history.isError || denied || isActive(run)}
@@ -193,16 +206,15 @@ export function MaintenancePanel() {
                 {t("maintenance.runQuick")}
               </Button>
             </div>
-            <div className="flex flex-col items-stretch gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold">{t("auditSchedule.full")}</h3>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {t("maintenance.fullDescription")}
-                </p>
-              </div>
+          </div>
+          <div className="settings-list-row">
+            <div>
+              <h3 className="settings-list-title">{t("auditSchedule.full")}</h3>
+              <p className="settings-list-meta">{t("maintenance.fullDescription")}</p>
+            </div>
+            <div>
               <Button
                 size="sm"
-                className="w-full sm:w-auto"
                 variant="outline"
                 onClick={() => void start("full")}
                 loading={busy}
@@ -212,11 +224,16 @@ export function MaintenancePanel() {
               </Button>
             </div>
           </div>
+        </SettingsCard>
+      </section>
+      <SettingsCard title={uiText("Latest results")}>
+        <div className="space-y-4 py-4">
           {history.isError || denied ? (
-            <div role="alert">
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3">
               <p>{t("auditSchedule.historyLoadFailed")}</p>
               <Button
                 size="sm"
+                variant="outline"
                 onClick={() => void history.refetch()}
                 aria-label={t("maintenance.retryHistory")}
               >
@@ -233,7 +250,9 @@ export function MaintenancePanel() {
                 <Badge
                   variant={
                     run.state === "completed"
-                      ? "success"
+                      ? findingCount > 0
+                        ? "warning"
+                        : "success"
                       : run.state === "failed"
                         ? "destructive"
                         : "secondary"
@@ -264,6 +283,16 @@ export function MaintenancePanel() {
                 )}
               </div>
               {isActive(run) && (
+                <p className="text-sm text-muted-foreground" role="status">
+                  {t(
+                    phaseLabel ??
+                      (run.state === "pending"
+                        ? "maintenance.checkQueued"
+                        : "maintenance.checkRunning"),
+                  )}
+                </p>
+              )}
+              {isActive(run) && (
                 <div
                   className="h-2 overflow-hidden rounded-full bg-muted"
                   aria-label={uiText("{value1} percent complete", {
@@ -276,7 +305,22 @@ export function MaintenancePanel() {
                   />
                 </div>
               )}
-              {run.findings.length > 0 && (
+              {findingCount > 0 && (
+                <p className="text-sm text-muted-foreground">
+                  {t("maintenance.findingCount", { count: findingCount })}
+                </p>
+              )}
+              {needsDetails && details.isError ? (
+                <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+                  <p>{t("maintenance.findingsUnavailable")}</p>
+                  <Button size="sm" variant="outline" onClick={() => void details.refetch()}>
+                    {t("auditSchedule.retry")}
+                  </Button>
+                </div>
+              ) : needsDetails && details.isPending ? (
+                <p role="status">{t("auditSchedule.loading")}</p>
+              ) : null}
+              {showFindings && (
                 <div className="flex flex-wrap gap-2">
                   {(["all", "critical", "warning", "info"] as const).map((value) => (
                     <Button
@@ -287,7 +331,7 @@ export function MaintenancePanel() {
                     >
                       {value}
                       {value === "all"
-                        ? ` ${run.findings.length}`
+                        ? ` ${findingCount}`
                         : value === "critical"
                           ? ` ${run.critical_count}`
                           : value === "warning"
@@ -333,7 +377,7 @@ export function MaintenancePanel() {
                   </div>
                 </div>
               )}
-              {(run.findings.length > 0 || run.state === "completed" || run.state === "failed") && (
+              {(showFindings || showOutcome) && (
                 <div className="space-y-2">
                   {findings.length === 0 ? (
                     <div className="flex items-center gap-2 rounded-md border border-border p-3 text-sm text-muted-foreground">
@@ -344,7 +388,7 @@ export function MaintenancePanel() {
                       )}
                       {run.state === "failed"
                         ? t("maintenance.checkIncomplete")
-                        : run.findings.length === 0
+                        : findingCount === 0
                           ? t("maintenance.noProblems")
                           : uiText(" No findings in this category.")}
                     </div>
@@ -426,27 +470,26 @@ export function MaintenancePanel() {
               )}
             </>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </SettingsCard>
       <AuditSchedulePanel />
 
       <SettingsCard
-        icon={Database}
         title={t("maintenance.backupTitle")}
         description={t("maintenance.backupDescription")}
       >
-        <div className="settings-section-body">
+        <div>
           {catalog.isError ? (
-            <div role="alert">
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 py-3">
               <p>{t("maintenance.backupLoadFailed")}</p>
-              <Button size="sm" onClick={() => void catalog.refetch()}>
+              <Button size="sm" variant="outline" onClick={() => void catalog.refetch()}>
                 {t("auditSchedule.retry")}
               </Button>
             </div>
           ) : catalog.isPending ? (
             <p role="status">{t("auditSchedule.loading")}</p>
           ) : backups.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t("maintenance.noBackups")}</p>
+            <SettingsEmptyRow>{t("maintenance.noBackups")}</SettingsEmptyRow>
           ) : (
             backups.map((item) => {
               const sourceRef = sourceKey(item);
@@ -471,10 +514,10 @@ export function MaintenancePanel() {
                               })
                           : uiText("Not verified this session")}
                       </p>
-                      <details className="mt-2 text-xs text-muted-foreground">
-                        <summary className="cursor-action font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <section className="mt-2 text-xs text-muted-foreground">
+                        <h4 className="text-sm font-medium text-foreground">
                           {t("maintenance.backupDetails")}
-                        </summary>
+                        </h4>
                         <div className="mt-2 space-y-1 break-all font-mono text-2xs">
                           <p>
                             {t("settings.backupSourceLocator", {
@@ -498,7 +541,7 @@ export function MaintenancePanel() {
                             </p>
                           )}
                         </div>
-                      </details>
+                      </section>
                     </div>
                   </div>
                   <div>
@@ -532,6 +575,7 @@ export function MaintenancePanel() {
         onClose={() => setRepairTarget(null)}
         onConfirm={() => void confirmRepair()}
         title={uiText("Repair this finding?")}
+        variant="default"
         description={uiText(
           "PrintStash will apply the targeted repair and record the action in the audit log. Original Artifact bytes are never replaced by thumbnail or metadata repairs.",
         )}

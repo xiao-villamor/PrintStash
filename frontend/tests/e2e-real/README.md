@@ -32,9 +32,14 @@ caption conflict handling remains covered by the caption API and component suite
 
 `model-hashes.spec.ts` verifies the uploaded file SHA-256, runs real geometry analysis, and checks the compact hash controls in desktop and mobile Overview layouts, including complete file and geometric SHA-256 values copied to the clipboard.
 
+`account.spec.ts` verifies password confirmation, password visibility, optional email,
+account deletion across reloads, and the API key receipt.
+
+`settings.spec.ts` verifies that shortening printer telemetry retention requires confirmation and that the confirmed policy survives reload.
+
 `batch.spec.ts` reveals a Model checkbox on hover before starting selection and applying real tags, deletes and moves, including undo and viewer permission checks.
 
-`multipart-models.spec.ts` selects and deletes sets in desktop grid and mobile list views, checks the detail and build planning screens, and verifies that member Models and G-code revisions remain available.
+`multipart-models.spec.ts` selects and deletes sets in desktop and mobile galleries, checks the detail and build planning screens, and verifies that member Models and G-code revisions remain available.
 
 `library-filters.spec.ts` filters a real uploaded Model through file-type, printed-status and calendar dropdowns, restores the range after reload, and clears a print-history date to recover the result.
 
@@ -142,6 +147,15 @@ and consistency judgments. This command does not install or execute Impeccable.
 
 ## Coverage
 
+`production-costing.spec.ts` saves a connected printer's cost profile, launches
+a managed print against Moonraker, and checks the stopped run's cost in history.
+It also assigns an unpriced profile and opens that preset to configure operating costs.
+
+`statistics.spec.ts` switches the reporting period across tabs and verifies a saved
+panel choice after recording a failed print on a manually named printer. It also
+selects a registered printer, checks its G-code revision results, and filters
+the underlying job list to failures.
+
 `library-inspector.spec.ts` uploads a real G-code Model, selects a loopback printer
 emulator, records a failed outcome through the inline inspector's revision shortcut
 and Mod+Enter note action, verifies the exact persisted record, then reloads the
@@ -173,7 +187,7 @@ the storage step from any page, choose storage, then upload a first Model.
 
 auth (centered login in both themes at desktop/mobile sizes, short-screen scrolling,
 UI login, wrong-password, username + API-key login then revoke) ·
-vault (search, tag filter, list/grid toggle, empty state, narrow responsive toolbar) · collections
+vault (search, tag filter, gallery cards, empty state, narrow responsive toolbar) · collections
 (create / nest / anchored heading rename at 1080p preserving the visible tree, populated nested collection, Model identity and downloaded Artifact bytes across reload, plus keyboard pen/Escape cancellation / subtree count / delete / recursive-delete non-empty from the sidebar / lazy child expansion and Model move) ·
 documents (markdown editor, collection README, GFM tables) · tags (quick create/assign from a card,
 global delete) ·
@@ -183,7 +197,7 @@ uploads (real Job recovery after lost event/read delivery without reload, resuma
 a revision) · G-code revisions (add, auto-recommend, re-recommend,
 status, compare) · public share links (view-only vs downloadable, revoke → 404) ·
 multipart sets (real tag/cover conflict review without silently rebasing composition drafts, empty-set first action, external cover, tags, favorites, reusable members, collection browsing with multiple part selection) ·
-RBAC (create user, search a nested collection and grant access without a whole-tree read, non-admin sees only granted
+RBAC (create user, search a nested collection and grant access without a whole-tree read, grant access to all collection trees in one write, non-admin sees only granted
 collections, view vs edit role gates editing + deleting) · user management
 (promote/disable/reset password) · API keys · settings overview (system status
 and vault stats) · supervised API restart · display currency · auto-mark-known-good toggle · metadata
@@ -193,6 +207,26 @@ remote storage loading layout and provider choice at desktop and mobile widths �
 About (running version + changelog) · design customization (metadata visibility,
 card-metric slots + reset) · printer add/remove and short-screen provider setup (320px, 390px and landscape; accessible dialog name, reachable actions and keyboard cancellation) · cross-cutting (theme
 persistence, health version, routes free of uncaught errors).
+
+Fleet Status queues an uploaded Revision for a fixed destination through the
+real backend and Moonraker emulator. The browser observes the print heat up and
+cool, reloads to verify job history, and opens Queue and Maintenance selects
+with the keyboard.
+
+The Fleet overview shows measured nozzle and bed temperatures and a stopped
+part-cooling fan on an idle Moonraker emulator. Enter opens the printer.
+
+Completed printer Jobs can open the queue dialog with the original sliced
+Revision, saved plate and destination. The browser confirms the repeat job
+and verifies both print runs persist through reload.
+
+`printer-file-history.spec.ts` browses synced Moonraker paths, starts and
+deletes selected remote files, then compares recorded and unrecorded durations,
+filters outcomes, and opens evidence from the resulting Jobs history.
+
+`printer-library-upload.spec.ts` prepares a saved Revision from Files on a
+disposable Moonraker emulator. It verifies the upload-only request, confirmed
+remote filename, inspectable inventory entry, and absence of a printer start.
 
 The mock-API browser suite also exercises operator recovery for an active fleet
 job whose physical print has disappeared; the real printer contract covers the
@@ -215,6 +249,10 @@ playwright.storage-presets.config.ts`.
 Storage insights: reads real capacity evidence, persists a measurement, and confirms cleanup of a receipt-verified expired staging fixture in the disposable suite database. The file must remain until the confirmation is accepted.
 Collection usage: compares readable sizes at desktop and mobile widths and opens the Uncollected Model drilldown using representative display data.
 Settings navigation: checks that moving storage and reading storage insights stay discoverable, routine maintenance leads with a quick check, and Similar Models starts with Matches while keeping analysis settings and history in separate tabs on desktop and mobile. Its review flow exercises inline filters, explicit comparison modes and confirmation without changing Model or Artifact identity.
+
+Workspace MCP setup (`workspace-menu.spec.ts`): open the provider chooser from the signed-in Library with the keyboard, then dismiss each menu level in turn.
+
+Member MCP setup (`rbac.spec.ts`): open the provider chooser as a regular member and follow the setup guide in a new tab.
 Maintenance: waits for both schedules and backup sources to load, opens both scheduling forms and advanced controls, checks matching mobile form and action widths without horizontal overflow, and saves an audit policy through the real API before reloading it.
 Collection storage: keeps the two-column collection list and its container height stable while opening Models in the same area; links to Model details, fits every row above the pager for a 17-model collection on desktop and mobile, and keeps page navigation understandable; empty activity does not add a disclosure.
 
@@ -268,8 +306,10 @@ sends no further setup probe.
 - `printers.spec.ts`: two settings editors detect a stale save, retain the losing
   draft and explicitly save revised changes without replacing untouched settings.
 
-- `profiles.spec.ts`: two editors per preset kind recover a conditional conflict
-  while preserving the other editor’s notes, verified after reload.
+- `production-costing.spec.ts`: normalizes filament spool pricing, configures printer expenses, uses Moonraker print measurements, and verifies saved per-piece estimates and reusable pricing rates.
+- `profiles.spec.ts` covers selecting a printer model and nozzle, saving the
+  operating cost defaults, and reloading custom overrides. Two editors per
+  preset kind also recover a conflict while preserving the other editor's notes.
 
 - `provider-connections.spec.ts`: issue a pairing code, claim without an account session, resolve competing browser-name drafts through explicit review, then confirm revocation.
 
@@ -284,4 +324,24 @@ sends no further setup probe.
 - `documents.spec.ts`: collection spreadsheets and binary resin attachments remain downloadable with their original filenames and bytes.
 
 - `model-covers.spec.ts`: source selection, upload, real 3D-view capture, preservation through thumbnail regeneration, and reset to automatic.
+- `gcode-plates.spec.ts`: upload sliced 3MF exports with or without meshes, then switch between distinct plate toolpaths in the real viewer.
+
+`inbox-capture.spec.ts`: pairs a browser, interrupts a two-file transfer, resumes only the pending file, imports both Models through review, and verifies revocation denies importer recovery. Provider bytes are controlled; the API, staging and ingestion are real.
+
 - `gcode-plates.spec.ts`: upload sliced 3MF exports with or without meshes, switch plate toolpaths, preview a dense 750-layer revision, and send the selected revision to a printer emulator. Desktop layout cases check that Layers and View controls fit without clipping or overlap in normal and expanded previews and across model tabs. The default render is 1920×1080 with the main navigation collapsed; explicit 1280×720 and 1440×1000 cases reproduce the reported sidebar clipping.
+
+The default Klipper dashboard scenario in `fleet.spec.ts` homes and jogs an axis,
+applies an override, then preheats, feeds filament, and cools down. It verifies
+the reported position, speed, and extrusion availability from real emulator telemetry.
+
+`printer-sections.spec.ts` exercises the combined per-printer materials and maintenance
+workspace on the Moonraker emulator, persists routing and notes, and verifies
+Diagnostics and browser history at the desktop viewport.
+
+- `printer-config.spec.ts` uses the throwaway Moonraker config root to check nested navigation, dirty-draft guards, keyboard save, exact CRLF readback after reload, external-edit review, and read-only files. It switches to reported provider values with an unsaved draft and verifies the same draft can still be saved. It also verifies gutter alignment while paging and scrolling to the end of a long source file with horizontal overflow.
+
+- `farm-lab/printers.spec.ts` exercises Fleet → printer → Files → Jobs against the bundled app and independently provisioned native printers. Each browser upload is checked on the device. The [Farm Lab manual-testing guide](../../../deploy/manual-testing/README.md#opt-in-farm-lab-integration-tests) has the prerequisites, full command and single-printer selector.
+
+`analytics/telemetry.spec.ts` registers an emulated printer, waits for committed
+DuckDB samples, and opens a shareable telemetry range in the real printer view.
+Run it with `pnpm exec playwright test --config=playwright.analytics.config.ts`.

@@ -1,11 +1,12 @@
 """Register every domain table and expose the shared SQLModel metadata."""
 
 # Versioned database contracts also install on the direct create_all path.
+from app.db import analytics_capture as _analytics_capture  # noqa: F401, E402
 from app.db import (
     browser_edit_contracts_v1 as _browser_edit_contracts_v1,  # noqa: F401, E402
 )
 from app.db import (
-    config_edit_contracts_v5 as _config_edit_contracts_v5,  # noqa: F401, E402
+    config_edit_contracts_v7 as _config_edit_contracts_v7,  # noqa: F401, E402
 )
 from app.db import (
     connection_edit_contracts_v1 as _connection_edit_contracts_v1,  # noqa: F401, E402
@@ -15,6 +16,7 @@ from app.db import (
 )
 from app.db import library_browse_v2 as _library_browse_v2  # noqa: F401, E402
 from app.db import library_browse_v3 as _library_browse_v3  # noqa: F401, E402
+from app.db import library_browse_v4 as _library_browse_v4  # noqa: F401, E402
 from app.db import library_contracts_v1 as _library_contracts_v1  # noqa: F401, E402
 from app.db import (
     notification_edit_contracts_v1 as _notification_edit_contracts_v1,  # noqa: F401, E402
@@ -49,6 +51,20 @@ from .administration import VaultAuditPolicy as VaultAuditPolicy
 from .administration import (
     VaultAuditRun as VaultAuditRun,
 )
+from .analytics import AnalyticsChange as AnalyticsChange
+from .analytics import AnalyticsFactKind as AnalyticsFactKind
+from .analytics import AnalyticsProjectionState as AnalyticsProjectionState
+from .analytics import AnalyticsTelemetryStart as AnalyticsTelemetryStart
+from .analytics import DurationCorrection as DurationCorrection
+from .analytics import InsightDirection as InsightDirection
+from .analytics import InsightEvaluation as InsightEvaluation
+from .analytics import InsightFeedback as InsightFeedback
+from .analytics import InsightFinding as InsightFinding
+from .analytics import InsightKind as InsightKind
+from .analytics import InsightMaintenance as InsightMaintenance
+from .analytics import InsightResolution as InsightResolution
+from .analytics import InsightSubscription as InsightSubscription
+from .analytics import PrintTelemetrySummary as PrintTelemetrySummary
 from .artifact_uploads import ArtifactUploadPart as ArtifactUploadPart
 from .artifact_uploads import ArtifactUploadSession as ArtifactUploadSession
 from .backups import (
@@ -86,6 +102,8 @@ from .identity import (
 from .identity import (
     CollectionPermission as CollectionPermission,
 )
+from .identity import McpOAuthKind as McpOAuthKind
+from .identity import McpOAuthRecord as McpOAuthRecord
 from .identity import (
     PrinterPermission as PrinterPermission,
 )
@@ -220,6 +238,7 @@ from .printing import (
 from .printing import (
     MultipartBuildPart as MultipartBuildPart,
 )
+from .printing import PricingTemplate as PricingTemplate
 from .printing import (
     PrintBatch as PrintBatch,
 )
@@ -243,6 +262,9 @@ from .printing import (
 )
 from .printing import (
     PrinterTool as PrinterTool,
+)
+from .printing import (
+    PrintFailure as PrintFailure,
 )
 from .printing import (
     PrintJob as PrintJob,
@@ -326,6 +348,7 @@ from .types import (
 from .types import (
     SUFFIX_TO_FILE_TYPE as SUFFIX_TO_FILE_TYPE,
 )
+from .types import ApiKeyAccess as ApiKeyAccess
 from .types import ArtifactUploadState as ArtifactUploadState
 from .types import (
     CaptureProvider as CaptureProvider,
@@ -358,6 +381,9 @@ from .types import (
     ExternalLibraryWatchMode as ExternalLibraryWatchMode,
 )
 from .types import (
+    FailureCategory as FailureCategory,
+)
+from .types import (
     FileRevisionStatus as FileRevisionStatus,
 )
 from .types import (
@@ -367,6 +393,9 @@ from .types import (
     GcRunState as GcRunState,
 )
 from .types import (
+    InboxImportIntent as InboxImportIntent,
+)
+from .types import (
     InboxItemCompletion as InboxItemCompletion,
 )
 from .types import (
@@ -374,6 +403,9 @@ from .types import (
 )
 from .types import (
     InboxItemState as InboxItemState,
+)
+from .types import (
+    InboxReviewReason as InboxReviewReason,
 )
 from .types import (
     InboxSourceKind as InboxSourceKind,

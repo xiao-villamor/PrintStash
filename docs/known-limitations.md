@@ -4,19 +4,34 @@ PrintStash is an early self-hosted release for local 3D printing asset
 management. It is useful today, but it is deliberately not trying to be a full
 manufacturing platform.
 
-This page describes the code being prepared for 0.15.1. Publication is pending;
-check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for
-available builds. Anything marked beta here remains beta.
+This page follows development on `main`. See the [0.16.0 preview notes](0.16.0-release-preview.md)
+for changes in preparation and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
+for published builds. Anything marked beta here remains beta.
 
 ## Printer Providers
 
 - Moonraker/Klipper is the primary supported provider.
+- Printer Status shows up to five minutes of heater readings. Moonraker
+  history depends on its controller cache, which uses nominal sample timing.
+  The Bambu graph starts fresh on reload. Bambu heater and fan fields vary
+  by firmware, and Klipper's part-cooling fan is optional.
 - Moonraker support includes live status, upload/send, optional start, remote
   file inventory sync, remote file start, pause/resume/cancel, and job history.
+- Moonraker manual extrusion is available for the active primary extruder
+  once Klipper reports it can extrude. Hardware limits can reduce available
+  travel or extrusion below PrintStash's per-command limits. Klipper's
+  part-cooling control requires a configured `fan`. Operate the printer from
+  a single application during manual motion.
+- Moonraker's file manager defines visibility for its `config` root, including
+  entries exposed through device-side links. PrintStash filters to permitted
+  relative paths and existing text files, then applies Moonraker's access
+  permissions. Moonraker offers no atomic compare-and-swap or existing-file-only
+  upload, so a concurrent edit or removal from another client can race a save
+  after the revision check. Review the readback when an upload is unconfirmed.
 - Bambu LAN support is beta. It supports local status, upload of plain-text
-  Vault G-code, explicit send-to-print, and pause/resume/cancel controls.
-- Bambu LAN remote-file inventory, deletion, raw G-code controls, and measured
-  filament consumption are not implemented.
+  Vault G-code and sliced projects, explicit plate starts, and pause/resume/cancel controls.
+- Bambu LAN browsing outside `/cache`, remote deletion, manual motion and tuning
+  controls, and measured filament consumption are not implemented.
 - Multipart Models reference existing Models as named pieces and alternatives.
   Quantities and [manufacturing builds](multipart-builds.md) track selected
   Revisions and confirmed physical output. Compatibility rules
@@ -47,10 +62,13 @@ available builds. Anything marked beta here remains beta.
   capability gating, and independent confirmation of the remote file. Active
   print controls and reconnect-while-paused remain untested because that
   printer had a separate filament-runout hardware fault; the CC2 upload path
-  is unconfirmed entirely.
+  is exercised against a native-protocol emulator and still needs a physical
+  printer result.
 
 ## Deployment
 
+- A SQLite installation may log an intermittent DBOS error on restart after an
+  upgrade from 0.14.0 to 0.16.0. See the [startup log and health checks](../UPGRADE.md#intermittent-dbos-error-on-restart).
 - Connection-pool exhaustion reported in [#495](https://github.com/xiao-villamor/PrintStash/issues/495)
   has not been reproduced. The import scheduling and SQLite pool changes included
   in 0.15.1 mitigate likely contention, but do not establish a confirmed fix. Confirmation
@@ -78,8 +96,15 @@ available builds. Anything marked beta here remains beta.
   AsyncSSH to preserve pinned-host-key and exclusive-create guarantees.
   Automated contracts run against SeaweedFS, Nextcloud and OpenSSH, but
   that is protocol evidence rather than certification of every Unraid,
-  Synology, TrueNAS, OpenMediaVault, QNAP, CasaOS or Proxmox release. Remote
-  sources are read-only; only mounted sources may use create-only write-back.
+  Synology, TrueNAS, OpenMediaVault, QNAP, CasaOS or Proxmox release. Every
+  source is read-only by default and new files of its Models go to the vault;
+  only a mounted source can switch on create-only write-back, which writes a root
+  marker into its folder.
+- A scan that finds every indexed file missing, or more than
+  `min(25, max(5, indexed ÷ 100))`, removes nothing until an administrator
+  approves that exact number. Moves are recognised only when the same bytes
+  (size and SHA-256) appear at a new path in the same scan; a file edited and
+  moved at once is removed and indexed again.
 - Remote backup profiles can replicate every locally committed archive to S3,
   WebDAV, SFTP or Google Drive. Restore revalidates the durable provider identity
   and archive hash. Google Drive is beta and cannot prove an immutable delete,
@@ -167,15 +192,14 @@ available builds. Anything marked beta here remains beta.
 
 ## Data And Metadata
 
-- In Unreleased, sliced Bambu Studio and OrcaSlicer 3MF exports can be browsed one G-code plate
+- In the 0.16.0 preview, sliced Bambu Studio and OrcaSlicer 3MF exports can be browsed one G-code plate
   at a time in Model detail. Discovery is limited to 64 canonical
   `Metadata/plate_<N>.gcode` members and the configured 3MF preview limits.
   It does not require source meshes or a saved plate layout. Unsliced projects
   have no toolpath to preview. Explicit `.gcode.3mf` files are Revisions, and
   the Send dialog separately selects the plate to send, queue or batch.
   A single sliced plate is selected automatically; multiple plates require a choice.
-  Printing extracts that plate as ordinary G-code through the existing provider
-  transport. Native Bambu project commands and AMS mapping options are not included.
+  Bambu LAN sends the archive and selected plate. Other providers receive the extracted toolpath. PrintStash does not set per-print AMS mappings.
   Multi-plate revision-wide estimates and material requirements are left unknown
   because the plates can use different settings; single-plate metadata is parsed.
 
@@ -224,7 +248,14 @@ available builds. Anything marked beta here remains beta.
   models and preview images for review, and again when the selection is
   imported, so staging briefly needs room for those files uncompressed.
   Encrypted archives, links inside archives and multi-volume archives are not
-  read. A TAR archive must not unpack to more than the archive size limit
+  read. Archives inside the upload open as folders of the same review, up to
+  `VAULT_MAX_ARCHIVE_LAYERS` layers (3 by default, the upload being the first);
+  an inner archive that is encrypted, damaged, deeper, over a limit or in
+  another format is listed as not opened, with its reason, and its files
+  cannot be selected. The archive limits count every opened layer together,
+  and an opened inner archive briefly needs room in staging twice while the
+  review is assembled.
+  A TAR archive must not unpack to more than the archive size limit
   (`VAULT_MAX_ARCHIVE_UNCOMPRESSED_MB`) in total, counting files that are not
   models; sparse members, member types other than files, folders, links and
   devices, and names that are not UTF-8 are refused. Compressed RAR members need `bsdtar`, which the container image
@@ -431,6 +462,13 @@ remains downloadable. CTB files without an embedded preview have no thumbnail.
 
 Other resin formats, spreadsheets and Word documents can be stored in collection
 Documents and downloaded unchanged. Their contents do not have an in-app preview.
+
+## Video Documents
+
+The attachment viewer can play MP4, M4V, WebM, MOV, and OGV files when the
+browser supports the file's codecs. The viewer downloads the protected file
+before playback, so large videos may take longer to open. Use Download when
+the browser cannot play a file.
 
 ## Multi-angle Model previews
 

@@ -79,30 +79,19 @@ describe("SidebarNav", () => {
     it("links to the vault", () => {
       renderNav();
 
-      expect(screen.getByRole("link", { name: "Collections" })).toHaveAttribute("href", "/");
+      expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute("href", "/");
     });
 
-    it("opens Favorites using the existing library filter", () => {
-      renderNav();
+    it("leaves Favorites to the Library filters", () => {
+      renderNav({ at: "/?favorites=true" });
 
-      expect(screen.getByRole("button", { name: "Favorites" })).toHaveAttribute(
-        "aria-pressed",
-        "false",
-      );
-    });
-
-    it("navigates to Favorites through the client router", async () => {
-      const user = userEvent.setup();
-      renderNav({ at: "/inbox" });
-      await user.click(screen.getByRole("button", { name: "Favorites" }));
-      await waitFor(() =>
-        expect(screen.getByTestId("rail-location")).toHaveTextContent("/?favorites=true"),
-      );
+      expect(screen.queryByRole("button", { name: "Favorites" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "Favorites" })).toBeNull();
     });
 
     it("leaves modified link clicks to the browser", () => {
       renderNav({ at: "/inbox" });
-      const link = screen.getByRole("link", { name: "Collections" });
+      const link = screen.getByRole("link", { name: "Library" });
       let intercepted: boolean | undefined;
       document.addEventListener(
         "click",
@@ -146,18 +135,15 @@ describe("SidebarNav", () => {
     it.each([
       { account: "admin", auth: adminSession() },
       { account: "member", auth: memberSession() },
-    ])("keeps Settings directly reachable for a $account", async ({ auth }) => {
+    ])("opens Settings from the workspace menu for a $account", async ({ auth }) => {
       const user = userEvent.setup();
       renderNav({ at: "/search", auth });
 
-      await user.click(screen.getByRole("link", { name: "Settings" }));
-
+      expect(screen.queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "My workspace" }));
+      await user.click(screen.getByRole("menuitem", { name: "Settings" }));
       await waitFor(() =>
         expect(screen.getByTestId("rail-location")).toHaveTextContent("/settings"),
-      );
-      expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
-        "aria-current",
-        "page",
       );
     });
 
@@ -174,10 +160,12 @@ describe("SidebarNav", () => {
   });
 
   describe("what a member may reach", () => {
-    it("offers printers to an admin", () => {
+    it("shows the 3D printer icon on the admin's Printers link", () => {
       renderNav({ auth: adminSession() });
 
-      expect(screen.getByRole("link", { name: /Printers/i })).toBeInTheDocument();
+      const link = screen.getByRole("link", { name: "Printers" });
+      expect(link).toHaveAttribute("href", "/printers");
+      expect(link.querySelector("svg")).toHaveClass("lucide-printer-3d");
     });
 
     it("leaves printers out for a member", () => {
@@ -190,16 +178,6 @@ describe("SidebarNav", () => {
   });
 
   describe("the current destination", () => {
-    it("marks Favorites when the filter is active", () => {
-      renderNav({ at: "/?favorites=true" });
-
-      expect(screen.getByRole("button", { name: "Favorites" })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
-      expect(screen.getByRole("link", { name: "Collections" })).not.toHaveAttribute("aria-current");
-    });
-
     it("keeps Pending reachable from a nested inbox route", () => {
       renderNav({ at: "/inbox/41" });
 
@@ -209,7 +187,7 @@ describe("SidebarNav", () => {
     it("does not mark the vault on a different route", () => {
       renderNav({ at: "/inbox" });
 
-      expect(screen.getByRole("link", { name: "Collections" })).not.toHaveAttribute("aria-current");
+      expect(screen.getByRole("link", { name: "Library" })).not.toHaveAttribute("aria-current");
     });
 
     it("returns the brand link to the remembered collection", () => {

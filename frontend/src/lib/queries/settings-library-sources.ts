@@ -11,6 +11,7 @@ import {
   enrollExternalLibraryRoot,
   deleteExternalLibrary,
   scanExternalLibrary,
+  approveExternalLibraryRemovals,
   listExternalLibraries,
 } from "@/lib/api/libraries";
 import { useAuth } from "@/lib/auth-context";
@@ -37,6 +38,7 @@ export interface LibrarySourcesApi {
   enroll: typeof enrollExternalLibraryRoot;
   remove: typeof deleteExternalLibrary;
   scan: typeof scanExternalLibrary;
+  approveRemovals: typeof approveExternalLibraryRemovals;
 }
 export const defaultLibrarySourcesApi: LibrarySourcesApi = {
   getConfig: getVaultConfig,
@@ -48,6 +50,7 @@ export const defaultLibrarySourcesApi: LibrarySourcesApi = {
   enroll: enrollExternalLibraryRoot,
   remove: deleteExternalLibrary,
   scan: scanExternalLibrary,
+  approveRemovals: approveExternalLibraryRemovals,
 };
 export const librarySourceKeys = { all: ["library-sources"] as const };
 export type LibrarySources = { kind: "enabled"; items: ExternalLibrary[] } | { kind: "disabled" };
@@ -75,6 +78,7 @@ export type LibrarySourceCommand = { session: number } & (
   | { kind: "enroll"; id: number; root: string }
   | { kind: "delete"; id: number }
   | { kind: "scan"; id: number; title: TaskText }
+  | { kind: "approve"; id: number; expected: number; title: TaskText }
 );
 type SourceUpdate = Extract<LibrarySourceCommand, { kind: "update" }>;
 type SourceReview =
@@ -134,7 +138,7 @@ export function useLibrarySourceCommand(
     command: Extract<LibrarySourceCommand, { kind: "create" | "update" | "enroll" }>,
   ): Promise<ExternalLibrary>;
   function mutateAsync(
-    command: Extract<LibrarySourceCommand, { kind: "scan" }>,
+    command: Extract<LibrarySourceCommand, { kind: "scan" | "approve" }>,
   ): ReturnType<typeof waitForImportJob>;
   function mutateAsync(command: Extract<LibrarySourceCommand, { kind: "delete" }>): Promise<void>;
   function mutateAsync(
@@ -229,8 +233,13 @@ export function useLibrarySourceCommand(
           });
           if (isCurrent()) setState({ status: "success" });
           return;
-        case "scan": {
-          const accepted = await api.scan(command.id, options);
+        case "scan":
+        case "approve": {
+          // Approving queues the full scan that applies exactly the approved removals.
+          const accepted =
+            command.kind === "scan"
+              ? await api.scan(command.id, options)
+              : await api.approveRemovals(command.id, command.expected, options);
           // Receipt is known in this session; disposal must not drop valid accepted work.
           requireSessionVersion(command.session);
           if (!admin.current) throw new ApiError(403, "forbidden", "forbidden");

@@ -1,9 +1,9 @@
 """External libraries, scan checkpoints, discovery inventories and tombstones."""
 
-from datetime import datetime
 from typing import ClassVar, Optional
 from uuid import uuid4
 
+from pydantic import NaiveDatetime
 from sqlalchemy import (
     BigInteger,
     Column,
@@ -30,8 +30,9 @@ class ExternalLibrary(SQLModel, table=True):
     """A user-managed mounted or remote source indexed into the catalog.
 
     The source is authoritative. PrintStash stores generated thumbnails and
-    metadata, then reads originals through ArtifactContent. Mounted sources may
-    allow create-only write-back. S3, WebDAV, SFTP, and Google Drive sources are
+    metadata, then reads originals through ArtifactContent. Every source is
+    read-only unless a mounted one has write-back switched on, which allows
+    create-only writes. S3, WebDAV, SFTP, and Google Drive sources are always
     read-only.
     Trash and garbage collection never delete source bytes.
     """
@@ -53,12 +54,13 @@ class ExternalLibrary(SQLModel, table=True):
         default=None, foreign_key="storage_connections.id", index=True
     )
     source_prefix: str = Field(default="", max_length=1024)
-    # Remote sources are indexed read-only. An explicit future capability can
-    # opt in only after provider-specific atomic publication is proven.
+    # Create-only write-back into a mounted source. Off by default: a source
+    # is read-only and PrintStash writes nothing into it. Remote sources never
+    # enable it.
     writeback_enabled: bool = Field(default=False)
-    # Random, durable identity for the exact external root.  Legacy rows are
-    # intentionally NULL and remain read-only until an administrator explicitly
-    # enrolls the mounted directory.
+    # Random, durable identity for the exact external root, proven by the
+    # marker file write-back creates. Set whenever write-back is on; a
+    # read-only source never needs one.
     root_identity: Optional[str] = Field(default=None, max_length=64, index=True)
     enabled: bool = Field(default=True, index=True)
     # Legacy fixed-interval scheduling. Retained for back-compat / migration
@@ -80,23 +82,30 @@ class ExternalLibrary(SQLModel, table=True):
         default=None, foreign_key="collections.id"
     )
 
-    last_scanned_at: Optional[datetime] = Field(default=None)
+    last_scanned_at: Optional[NaiveDatetime] = Field(default=None)
     last_scan_status: Optional[ExternalLibraryScanStatus] = Field(default=None)
     # JSON blob: {"added": n, "updated": n, "removed": n, "skipped": n,
     #             "errors": [..], "error": "..."}
     last_scan_summary: Optional[str] = Field(default=None, sa_column=Column(Text))
     scan_claim_token: Optional[str] = Field(default=None, max_length=64, index=True)
-    scan_claim_expires_at: Optional[datetime] = Field(default=None, index=True)
+    scan_claim_expires_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     scan_job_id: Optional[str] = Field(default=None, max_length=64, index=True)
     # A scan someone asked for (the "scan now" button, the folder watcher).
     # Intent the scan source reads; the scan clears it when it starts.
     # ``scan_requested_path`` narrows the request to one folder; two requests
     # for different folders widen it to a full scan.
-    scan_requested_at: Optional[datetime] = Field(default=None, index=True)
-    scan_requested_path: Optional[str] = Field(default=None, max_length=2048)
+    scan_requested_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    scan_requested_path: Optional[str] = Field(default=None, max_length=4096)
+    # Removals the last complete scan proposed but did not apply, because
+    # they were more than the absence guard lets a scan conclude on its own.
+    # NULL when nothing awaits approval.
+    pending_removal_count: Optional[int] = Field(default=None)
+    # The proposal an administrator approved; the next full scan consumes it
+    # and applies at most this many removals.
+    approved_removal_count: Optional[int] = Field(default=None)
 
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class ExternalLibraryTombstone(SQLModel, table=True):
@@ -113,11 +122,11 @@ class ExternalLibraryTombstone(SQLModel, table=True):
     library_id: int = Field(
         foreign_key="external_libraries.id", index=True, ondelete="CASCADE"
     )
-    source_key: str = Field(max_length=2048)
+    source_key: str = Field(max_length=4096)
     sha256: Optional[str] = Field(default=None, max_length=64)
     reason: str = Field(default="removed", max_length=32)
-    created_at: datetime = Field(default_factory=utcnow, index=True)
-    cleared_at: Optional[datetime] = Field(default=None, index=True)
+    created_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
+    cleared_at: Optional[NaiveDatetime] = Field(default=None, index=True)
 
 
 class ExternalLibraryCheckpoint(SQLModel, table=True):
@@ -129,9 +138,7 @@ class ExternalLibraryCheckpoint(SQLModel, table=True):
     )
 
     id: Optional[int] = Field(default=None, primary_key=True)
-    library_id: int = Field(
-        foreign_key="external_libraries.id", index=True, ondelete="CASCADE"
-    )
+    library_id: int = Field(foreign_key="external_libraries.id", ondelete="CASCADE")
     epoch: str = Field(max_length=64, index=True)
     cursor: Optional[str] = Field(default=None, max_length=2048)
     complete: bool = Field(default=False, index=True)
@@ -140,10 +147,10 @@ class ExternalLibraryCheckpoint(SQLModel, table=True):
     )
     metadata_ops: int = 0
     bytes_read: int = Field(default=0, sa_column=Column(BigInteger, nullable=False))
-    backoff_until: Optional[datetime] = Field(default=None, index=True)
-    started_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
-    completed_at: Optional[datetime] = None
+    backoff_until: Optional[NaiveDatetime] = Field(default=None, index=True)
+    started_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
+    completed_at: Optional[NaiveDatetime] = None
 
 
 class RemoteDiscoveryInventory(SQLModel, table=True):
@@ -155,8 +162,8 @@ class RemoteDiscoveryInventory(SQLModel, table=True):
     prefix: str = Field(sa_column=Column(Text, nullable=False))
     complete: bool = False
     metadata_ops: int = 0
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow, index=True)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
 
 
 class RemoteDiscoveryDirectory(SQLModel, table=True):
@@ -178,8 +185,8 @@ class RemoteDiscoveryDirectory(SQLModel, table=True):
     path: str = Field(sa_column=Column(Text, nullable=False))
     path_hash: str = Field(max_length=64)
     complete: bool = False
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class RemoteDiscoveryEntry(SQLModel, table=True):
@@ -198,10 +205,10 @@ class RemoteDiscoveryEntry(SQLModel, table=True):
     source_key: str = Field(sa_column=Column(Text, nullable=False))
     key_hash: str = Field(max_length=64)
     size: int = Field(sa_column=Column(BigInteger, nullable=False))
-    modified_at: Optional[datetime] = None
+    modified_at: Optional[NaiveDatetime] = None
     etag: Optional[str] = None
     version_id: Optional[str] = None
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class ExternalLibraryObservation(SQLModel, table=True):
@@ -220,7 +227,7 @@ class ExternalLibraryObservation(SQLModel, table=True):
     file_id: Optional[int] = Field(
         default=None, foreign_key="files.id", ondelete="CASCADE"
     )
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 ExternalLibrary.database_epoch = column_property(

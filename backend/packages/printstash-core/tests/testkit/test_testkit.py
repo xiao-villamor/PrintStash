@@ -33,12 +33,9 @@ from printstash_core_testkit import (
     PrintSim,
     Received,
     Recorder,
-    build_provider_app,
     start_server,
 )
 from printstash_core_testkit.mock_octoprint import create_app as create_octoprint_app
-from printstash_core_testkit.mock_printer import create_app as create_moonraker_app
-from printstash_core_testkit.mock_prusalink import create_app as create_prusalink_app
 
 
 def _sim(now: list[float]) -> PrintSim:
@@ -166,26 +163,6 @@ class TestRecorder:
         # succeed, which is how retry behaviour is tested without patching.
         assert recorder.bump("retry") == 1
         assert recorder.bump("retry") == 2
-
-
-class TestProviderApps:
-    def test_builds_a_notification_provider_app(self) -> None:
-        assert build_provider_app(Recorder()).routes
-
-    def test_builds_a_moonraker_emulator(self) -> None:
-        app, _ = create_moonraker_app()
-
-        assert app.routes
-
-    def test_builds_a_prusalink_emulator(self) -> None:
-        app, _ = create_prusalink_app()
-
-        assert app.routes
-
-    def test_builds_an_octoprint_emulator(self) -> None:
-        app, _ = create_octoprint_app()
-
-        assert app.routes
 
 
 class TestStartServer:

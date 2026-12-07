@@ -20,8 +20,8 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from app.core.time import utcnow
-from app.db.models import CollectionRole, Model
-from tests.factories import build_model
+from app.db.models import CollectionRole, FileType, Model, PrintJobState
+from tests.factories import bearer, build_file, build_model, grant_collection_role
 
 OUTLINER_FIELDS = {
     "id",
@@ -118,6 +118,75 @@ class TestListModels:
 
 
 class TestPageModels:
+    @pytest.mark.parametrize(
+        ("material", "order"), [("PLA", "name-asc"), ("PETG", "name-desc")]
+    )
+    def test_structured_filter_cursor_cost_stays_bounded(
+        self,
+        client,
+        db_session,
+        make_collection,
+        make_model,
+        make_print_job,
+        make_user,
+        sql_statements,
+        material,
+        order,
+    ):
+        viewer = make_user()
+        shared = make_collection("Shared")
+        lab = make_collection("Lab", parent=shared)
+        hidden = make_collection("Hidden")
+        grant_collection_role(db_session, viewer, shared)
+        headers = bearer(viewer)
+        expected = []
+        bounds = []
+        for i in range(120):
+            visible = i % 7 != 6
+            label = f"Rig {i:03d}"
+            model = make_model(label, collection=lab if visible else hidden)
+            resin = "PETG" if i % 3 == 0 else "PLA"
+            file = build_file(
+                db_session,
+                model,
+                file_type=FileType.GCODE,
+                metadata={"material_type": resin},
+            )
+            state = PrintJobState.FAILED if i % 5 == 4 else PrintJobState.COMPLETED
+            make_print_job(file, state=state)
+            if visible and resin == material and state == PrintJobState.COMPLETED:
+                expected.append(label)
+            if i not in (29, 119):
+                continue
+            params = {
+                "collection": shared.path,
+                "q": "Rig",
+                "file_type": "gcode",
+                "material_type": material,
+                "print_outcome": "completed",
+                "sort": order,
+                "limit": 2,
+            }
+            labels = sorted(expected, reverse=order == "name-desc")
+            at_size = []
+            for page in range(2):
+                with sql_statements.recording():
+                    response = client.get(
+                        "/api/v1/models/page", headers=headers, params=params
+                    )
+                assert response.status_code == 200, response.text
+                result = response.json()
+                assert result["total"] == len(labels)
+                assert [r["name"] for r in result["items"]] == labels[
+                    2 * page : 2 * page + 2
+                ]
+                params["cursor"] = result["next_cursor"]
+                at_size.append(
+                    (sql_statements.count, sql_statements.max_bound_parameters)
+                )
+            bounds.append(at_size)
+        assert bounds[0] == bounds[1], bounds
+
     def test_returns_a_page_in_the_requested_order(
         self, client: TestClient, auth_headers, make_model
     ) -> None:

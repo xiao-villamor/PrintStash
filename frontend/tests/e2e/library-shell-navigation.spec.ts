@@ -7,20 +7,29 @@ useMockApi();
 test.use({ viewport: { width: 1440, height: 900 } });
 
 test.describe("Library shell navigation", () => {
-  test("Collections leaves Favorites", async ({ page }) => {
-    await page.goto("/?favorites=true");
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+  test("Search keeps the browsed collection until widened", async ({ page }) => {
+    const collection = aCollectionNode({ id: 4, name: "Shop parts", path: "parts" });
+    await page.route("**/api/v1/collections/lookup?**", (route) =>
+      route.fulfill({ json: { collection, ancestors: [] } }),
+    );
+    await page.goto("/?c=parts&cid=4");
+    await expect(page.getByRole("heading", { level: 1, name: "Shop parts" })).toBeVisible();
     const rail = page.getByRole("navigation", { name: "Navigation", exact: true });
 
-    await rail.getByRole("link", { name: "Collections", exact: true }).click();
+    await rail.getByRole("link", { name: "Search", exact: true }).click();
 
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
-    expect(new URL(page.url()).searchParams.has("favorites")).toBe(false);
-    await expect(
-      page.getByRole("complementary", { name: "Collections", exact: true }),
-    ).toBeVisible();
-    await page.goBack();
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    const panel = page.getByRole("complementary", { name: "Search panel" });
+    await expect(panel).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Shop parts" })).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("c")).toBe("parts");
+    await panel.getByRole("searchbox").fill("bracket");
+    await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("bracket");
+    expect(new URL(page.url()).searchParams.get("c")).toBe("parts");
+    await panel.getByRole("button", { name: "Whole library", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("q")).toBe("bracket");
+    await panel.getByRole("button", { name: "Shop parts", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Shop parts" })).toBeVisible();
   });
 
   test("Settings stays directly reachable after Search", async ({ page }) => {
@@ -31,33 +40,28 @@ test.describe("Library shell navigation", () => {
     await expect(page.locator("[data-shell-panel-search]")).toBeVisible();
     expect(new URL(page.url()).pathname).toBe("/");
 
-    await rail.getByRole("link", { name: "Settings", exact: true }).press("Enter");
+    await page.getByRole("button", { name: "My workspace" }).click();
+    await page.getByRole("menuitem", { name: "Settings", exact: true }).press("Enter");
 
     await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
     await expect(
       page.getByRole("heading", { name: "Settings", exact: true, level: 1 }),
     ).toBeVisible();
-    await expect(rail.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+    await expect(rail.getByRole("link", { name: "Settings", exact: true })).toHaveCount(0);
   });
 
-  test("Settings restores its sidebar after opening Collections", async ({ page }) => {
+  test("Settings keeps its section when closing the Collections pane", async ({ page }) => {
     await page.goto("/settings?section=design");
     await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
     const rail = page.getByRole("navigation", { name: "Navigation", exact: true });
-    await rail.getByRole("link", { name: "Collections", exact: true }).click();
-    await expect(
-      page.getByRole("complementary", { name: "Collections", exact: true }),
-    ).toBeVisible();
+    await rail.getByRole("link", { name: "Library", exact: true }).click();
+    await expect(page.getByRole("complementary", { name: "Library", exact: true })).toBeVisible();
 
-    await rail.getByRole("link", { name: "Settings", exact: true }).click();
+    await page.getByRole("button", { name: "My workspace" }).click();
+    await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
 
     await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
-    await expect(
-      page.getByRole("complementary", { name: "Collections", exact: true }),
-    ).toBeHidden();
+    await expect(page.getByRole("complementary", { name: "Library", exact: true })).toBeHidden();
     await expect(page).toHaveURL(/section=design/);
   });
 });
@@ -110,7 +114,7 @@ test.describe("Collection loading geometry", () => {
 
     await page
       .locator("header")
-      .getByRole("button", { name: "All Models", exact: true })
+      .getByRole("button", { name: "Library", exact: true })
       .first()
       .press("Enter");
     await requested.promise;
@@ -121,8 +125,10 @@ test.describe("Collection loading geometry", () => {
     } finally {
       release.resolve();
     }
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Collections", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("region", { name: "Library", exact: true })).toBeVisible();
   });
 
   test("cold leaf load never reserves a collection strip", async ({ page }) => {
@@ -185,7 +191,7 @@ test.describe("Collection loading geometry", () => {
 
     await expect(page.getByRole("heading", { name: "Visible model", exact: true })).toBeVisible();
     const populated = await page
-      .getByRole("region", { name: "Collections", exact: true })
+      .getByRole("region", { name: "Library", exact: true })
       .boundingBox();
     expect(populated?.height).toBe(reserved?.height);
     expect(populated?.width).toBe(reserved?.width);

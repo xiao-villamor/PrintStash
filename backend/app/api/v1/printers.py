@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Awaitable, Callable, List, Optional
+from collections.abc import Mapping
+from itertools import batched
+from typing import Annotated, Awaitable, Callable, List, Optional
 
 from fastapi import (
     APIRouter,
@@ -15,14 +17,31 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from printstash_core.printers import ProviderError, ProviderRegistry
-from sqlmodel import Session, select
+from printstash_core.printers import (
+    Capability,
+    MachineControlClient,
+    MachineControlError,
+    MotionAxis,
+    ProviderError,
+    ProviderRegistry,
+)
+from printstash_core.printers.contracts import ProjectPrintClient
+from sqlalchemy.orm import lazyload
+from sqlmodel import Session, col, select
 
+from app.api.command_actor import CommandActor, command_session, require_command_user
+from app.api.command_execution import run_command
 from app.api.edit_preconditions import edit_precondition
 from app.bootstrap.dependencies import get_hub, get_hub_from_ws
 from app.core.http import get_or_404
 from app.core.logging import get_logger
-from app.core.security import require_superuser, require_user
+from app.core.security import (
+    McpPrinterOperation,
+    allow_mcp_printer_operation,
+    require_auth,
+    require_superuser,
+    require_user,
+)
 from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
@@ -32,6 +51,7 @@ from app.db.models import (
     Printer,
     PrinterFile,
     PrinterPermission,
+    PrinterProfile,
     PrinterProvider,
     PrinterRole,
     PrintJob,
@@ -40,15 +60,24 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session
+from app.db.transactions import begin_write
 from app.modules.identity import printer_rbac, rbac, ws_tickets
 from app.modules.identity.auth import get_user_by_id, verify_access_token
-from app.modules.printing import dispatch, materials, printer_edits
+from app.modules.media.sliced_gcode import is_sliced_filename
+from app.modules.printing import (
+    dispatch,
+    materials,
+    printer_address,
+    printer_edits,
+    production_costing,
+)
 from app.modules.printing.printer_files import (
     list_printer_files,
     sync_printer_files,
 )
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import (
+    project_subtask_id,
     reproducibility_payload,
 )
 from app.modules.printing.printer_provider import (
@@ -62,7 +91,9 @@ from app.modules.storage.storage_backend.runtime import get_backend
 from app.schemas.editing import EditPrecondition
 from app.schemas.materials import ManualMaterialStateUpdate, PrinterMaterialStateRead
 from app.schemas.printers import (
+    ExtrudeFilament,
     HomeAxes,
+    JogPrinter,
     MoonrakerConfigRead,
     PrinterCapabilities,
     PrinterCreate,
@@ -75,6 +106,7 @@ from app.schemas.printers import (
     SendToPrinter,
     SetTemperature,
     StartPrinterFile,
+    TunePrinter,
 )
 
 logger = get_logger(__name__)
@@ -208,6 +240,7 @@ def _to_read(p: Printer, role: PrinterRole = PrinterRole.ADMIN) -> PrinterRead:
         has_octoprint_api_key=bool(p.octoprint_api_key) if can_admin else False,
         model_name=p.model_name,
         detected_model=p.detected_model,
+        cost_profile_id=p.cost_profile_id,
         capabilities=PrinterCapabilities(**caps.as_api_dict()),
         access={
             "role": role,
@@ -247,6 +280,7 @@ def _to_printer_file_read(
         model_id=file_row.model_id if file_row else None,
         model_name=model_row.name if model_row else None,
         original_filename=file_row.original_filename if file_row else None,
+        plate_index=row.plate_index if file_row else None,
         remote_filename=row.remote_filename,
         size_bytes=row.size_bytes,
         sha256=row.sha256,
@@ -264,23 +298,28 @@ def _printer_file_reads(
     rows: list[PrinterFile],
     *,
     printer_name: str,
-    user: User | None = None,
+    user: User,
 ) -> list[PrinterFileRead]:
-    """Compose PrinterFileReads with one batched File/Model lookup."""
+    """Resolve the same Collection grants for the inventory in bounded batches."""
     file_ids = {row.file_id for row in rows if row.file_id is not None}
-    files_by_id: dict[int, tuple[File, Model | None]] = {}
-    if file_ids:
-        for file_row, model_row in session.exec(
+    files_by_id: dict[int, tuple[File, Model]] = {}
+    for batch in batched(file_ids, 500, strict=False):
+        linked = session.exec(
             select(File, Model)
-            .outerjoin(Model, Model.id == File.model_id)
-            .where(File.id.in_(file_ids))  # type: ignore[union-attr]
-        ).all():
-            files_by_id[int(file_row.id)] = (file_row, model_row)
+            .join(Model, col(Model.id) == col(File.model_id))
+            .where(col(File.id).in_(batch), live(Model))
+            .options(lazyload("*"))
+        ).all()
+        roles = rbac.effective_roles_for_collections(
+            session, user, (model.collection_id for _, model in linked)
+        )
+        for file, model in linked:
+            if rbac.role_allows(roles[model.collection_id], CollectionRole.VIEW):
+                assert file.id is not None
+                files_by_id[file.id] = (file, model)
     out: list[PrinterFileRead] = []
     for row in rows:
         file_row, model_row = files_by_id.get(row.file_id or 0, (None, None))
-        if user is not None and not _can_view_file(session, user, file_row):
-            file_row, model_row = None, None
         out.append(
             _to_printer_file_read(
                 row,
@@ -290,18 +329,6 @@ def _printer_file_reads(
             )
         )
     return out
-
-
-def _can_view_file(session: Session, user: User, file_row: File | None) -> bool:
-    if file_row is None:
-        return user.is_superuser
-    model = session.get(Model, file_row.model_id)
-    if model is None or model.deleted_at is not None:
-        return False
-    return rbac.role_allows(
-        rbac.effective_collection_role(session, user, model.collection_id),
-        CollectionRole.VIEW,
-    )
 
 
 def _require_file_role(
@@ -348,6 +375,7 @@ async def _diagnostic_check(
 
 
 @router.get("", response_model=List[PrinterRead], summary="List printers")
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
 def list_printers(
     group: Optional[str] = Query(default=None, description="Filter by printer group"),
     current_user: User = Depends(require_user),
@@ -454,6 +482,18 @@ async def printer_diagnostics(
     summary = provider_diagnostic_summary(p.provider)
     checks: list[dict[str, object]] = []
 
+    def report() -> dict:
+        return {
+            "printer_id": p.id,
+            "provider": p.provider.value,
+            "support_level": summary["support_level"],
+            "capabilities": summary["capabilities"],
+            "unsupported_actions": summary["unsupported_actions"],
+            "notes": summary["notes"],
+            "checks": checks,
+            "ok": all(bool(check["ok"]) for check in checks),
+        }
+
     try:
         provider = _provider_client(request, p)
         checks.append({"name": "configuration", "ok": True})
@@ -466,30 +506,22 @@ async def printer_diagnostics(
                 "detail": exc.detail,
             }
         )
-        return {
-            "printer_id": p.id,
-            "provider": p.provider.value,
-            "support_level": summary["support_level"],
-            "capabilities": summary["capabilities"],
-            "unsupported_actions": summary["unsupported_actions"],
-            "notes": summary["notes"],
-            "checks": checks,
-            "ok": False,
-        }
+        return report()
+
+    # An address that does not resolve fails every later check with a generic
+    # transport error; stop here so the operator sees the actionable reason.
+    checks.append(
+        await _diagnostic_check(
+            "address", lambda: printer_address.check_printer_address(p)
+        )
+    )
+    if not checks[-1]["ok"]:
+        return report()
 
     checks.append(await _diagnostic_check("provider_info", provider.info))
     checks.append(await _diagnostic_check("live_status", provider.query_status))
 
-    return {
-        "printer_id": p.id,
-        "provider": p.provider.value,
-        "support_level": summary["support_level"],
-        "capabilities": summary["capabilities"],
-        "unsupported_actions": summary["unsupported_actions"],
-        "notes": summary["notes"],
-        "checks": checks,
-        "ok": all(bool(check["ok"]) for check in checks),
-    }
+    return report()
 
 
 @router.get(
@@ -602,6 +634,13 @@ async def create_printer(
     session: Session = Depends(get_session),
     hub: PrinterHub = Depends(get_hub),
 ) -> PrinterRead:
+    if payload.cost_profile_id is not None:
+        get_or_404(
+            session,
+            PrinterProfile,
+            payload.cost_profile_id,
+            "printer_profile_not_found",
+        )
     p = Printer(
         name=payload.name.strip(),
         provider=payload.provider,
@@ -626,6 +665,7 @@ async def create_printer(
         group=payload.group.strip() if payload.group else None,
         provider_material_sync_enabled=payload.provider_material_sync_enabled,
         operator_release_required=payload.operator_release_required,
+        cost_profile_id=payload.cost_profile_id,
     )
     _validate_provider_config(p)
     p.detected_model = detect_printer_model(p)
@@ -705,6 +745,15 @@ async def update_printer(
         p.provider_material_sync_enabled = payload.provider_material_sync_enabled
     if payload.operator_release_required is not None:
         p.operator_release_required = payload.operator_release_required
+    if "cost_profile_id" in payload.model_fields_set:
+        if payload.cost_profile_id is not None:
+            get_or_404(
+                session,
+                PrinterProfile,
+                payload.cost_profile_id,
+                "printer_profile_not_found",
+            )
+        p.cost_profile_id = payload.cost_profile_id
     _validate_provider_config(p)
     p.detected_model = detect_printer_model(p)
     p.updated_at = utcnow()
@@ -714,8 +763,21 @@ async def update_printer(
     # Capture this write while its lock is held, before another editor can save.
     receipt = _to_read(p)
     session.commit()
-    await hub.restart_printer(printer_id)
+    if payload.model_fields_set != {"cost_profile_id"}:
+        await hub.restart_printer(printer_id)
     return receipt
+
+
+def _record_printer_deletion(actor: CommandActor, printer_id: int) -> None:
+    with command_session(actor) as (session, current_user):
+        begin_write(session, immediate=True)
+        printer_rbac.require_printer_role(
+            session, current_user, printer_id, PrinterRole.ADMIN
+        )
+        printer = get_or_404(session, Printer, printer_id, "printer_not_found")
+        printer.deleted_at = utcnow()
+        session.add(printer)
+        session.commit()
 
 
 @router.delete(
@@ -726,17 +788,10 @@ async def update_printer(
 )
 async def delete_printer(
     printer_id: int,
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
+    actor: CommandActor = Depends(require_command_user),
     hub: PrinterHub = Depends(get_hub),
 ) -> Response:
-    printer_rbac.require_printer_role(
-        session, current_user, printer_id, PrinterRole.ADMIN
-    )
-    p = get_or_404(session, Printer, printer_id, "printer_not_found")
-    p.deleted_at = utcnow()
-    session.add(p)
-    session.commit()
+    await run_command(_record_printer_deletion, actor, printer_id)
     await hub.remove_printer(printer_id)
     return Response(status_code=204)
 
@@ -941,6 +996,37 @@ async def start_printer_file(
                 file_row = candidate
                 source = "vault"
 
+    native_project = (
+        p.provider == PrinterProvider.BAMBU_LAN
+        and payload.remote_filename.lower().endswith(".3mf")
+    )
+    if native_project:
+        if (
+            not isinstance(provider, ProjectPrintClient)
+            or stored_remote is None
+            or stored_remote.plate_index is None
+            or file_row is None
+            or stored_remote.file_id != file_row.id
+            or not is_sliced_filename(file_row.original_filename)
+            or stored_remote.matched_by not in {"upload_history", "vault_marker"}
+        ):
+            raise HTTPException(status_code=409, detail="artifact_format_not_supported")
+        if (
+            materials.compatibility_for_printer(
+                session, int(file_row.id), printer_id
+            ).verdict
+            == "mismatch"
+        ):
+            raise HTTPException(
+                status_code=409, detail="material_mismatch_confirmation_required"
+            )
+    elif (
+        p.provider == PrinterProvider.BAMBU_LAN
+        and not payload.remote_filename.lower().endswith((".gcode", ".g", ".gco"))
+    ):
+        raise HTTPException(status_code=409, detail="artifact_format_not_supported")
+    await dispatch.require_ready_before_send(provider)
+
     if file_row is not None:
         file_id = int(file_row.id)
         model_id = file_row.model_id
@@ -952,6 +1038,7 @@ async def start_printer_file(
         file_id=file_id,
         model_id=model_id,
         remote_filename=payload.remote_filename,
+        provider_job_id=project_subtask_id() if native_project else None,
         plate_index=(
             stored_remote.plate_index
             if stored_remote is not None and stored_remote.file_id == file_id
@@ -961,17 +1048,29 @@ async def start_printer_file(
         source=source,
         started_at=utcnow(),
     )
+    production_costing.launch_job_cost(session, p, job, file_row)
     session.add(job)
     session.commit()
     session.refresh(job)
 
     try:
-        await provider.start(payload.remote_filename)
+        if (
+            native_project
+            and isinstance(provider, ProjectPrintClient)
+            and job.plate_index is not None
+            and job.provider_job_id is not None
+        ):
+            await provider.start_project(
+                payload.remote_filename, job.plate_index, job.provider_job_id
+            )
+        else:
+            await provider.start(payload.remote_filename)
     except ProviderError as exc:
         job.state = PrintJobState.FAILED
         job.error = _provider_action_code(exc)
         job.finished_at = utcnow()
         job.updated_at = utcnow()
+        job.production_cost = None
         session.add(job)
         session.commit()
         raise HTTPException(status_code=502, detail=_provider_action_code(exc)) from exc
@@ -981,6 +1080,7 @@ async def start_printer_file(
         job.error = "provider_error"
         job.finished_at = utcnow()
         job.updated_at = utcnow()
+        job.production_cost = None
         session.add(job)
         session.commit()
         raise HTTPException(status_code=502, detail="provider_error") from exc
@@ -1002,7 +1102,11 @@ async def start_printer_file(
 
 
 async def _printer_control(
-    request: Request, printer_id: int, session: Session, action: str
+    request: Request,
+    printer_id: int,
+    session: Session,
+    action: str,
+    expected_job_id: int | None = None,
 ) -> dict:
     p = get_or_404(session, Printer, printer_id, "printer_not_found")
     client = _provider_client(request, p)
@@ -1017,6 +1121,19 @@ async def _printer_control(
             status_code=409,
             detail="operation_not_supported_for_provider",
         )
+    active = (
+        col(PrintJob.printer_id) == printer_id,
+        live(PrintJob),
+        col(PrintJob.state).in_(
+            (PrintJobState.STARTED, PrintJobState.PRINTING, PrintJobState.PAUSED)
+        ),
+    )
+    if expected_job_id is not None:
+        active_ids = session.exec(
+            select(col(PrintJob.id)).where(*active).limit(2)
+        ).all()
+        if list(active_ids) != [expected_job_id]:
+            raise HTTPException(status_code=409, detail="active_print_changed")
     try:
         await getattr(client, action)()
     except ProviderError as exc:
@@ -1026,24 +1143,15 @@ async def _printer_control(
         raise HTTPException(status_code=502, detail="provider_error") from exc
     if action == "cancel":
         now = utcnow()
-        active_jobs = session.exec(
-            select(PrintJob).where(
-                PrintJob.printer_id == printer_id,
-                live(PrintJob),
-                PrintJob.state.in_(  # type: ignore[union-attr]
-                    [
-                        PrintJobState.STARTED,
-                        PrintJobState.PRINTING,
-                        PrintJobState.PAUSED,
-                    ]
-                ),
-                live(PrintJob),
-            )
-        ).all()
+        stmt = select(PrintJob).where(*active)
+        if expected_job_id is not None:
+            stmt = stmt.where(col(PrintJob.id) == expected_job_id)
+        active_jobs = session.exec(stmt).all()
         for job in active_jobs:
             job.state = PrintJobState.CANCELLED
             job.finished_at = now
             job.updated_at = now
+            production_costing.finish_job_cost(job)
             session.add(job)
         if active_jobs:
             session.commit()
@@ -1054,48 +1162,60 @@ async def _printer_control(
     "/{printer_id}/pause",
     summary="Pause the current print",
 )
+@allow_mcp_printer_operation(McpPrinterOperation.CONTROL)
 async def pause_printer(
     printer_id: int,
     request: Request,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    expected_job_id: Annotated[int | None, Query(gt=0)] = None,
 ) -> dict:
     printer_rbac.require_printer_role(
         session, current_user, printer_id, PrinterRole.CONTROL
     )
-    return await _printer_control(request, printer_id, session, "pause")
+    return await _printer_control(
+        request, printer_id, session, "pause", expected_job_id
+    )
 
 
 @router.post(
     "/{printer_id}/resume",
     summary="Resume the paused print",
 )
+@allow_mcp_printer_operation(McpPrinterOperation.CONTROL)
 async def resume_printer(
     printer_id: int,
     request: Request,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    expected_job_id: Annotated[int | None, Query(gt=0)] = None,
 ) -> dict:
     printer_rbac.require_printer_role(
         session, current_user, printer_id, PrinterRole.CONTROL
     )
-    return await _printer_control(request, printer_id, session, "resume")
+    return await _printer_control(
+        request, printer_id, session, "resume", expected_job_id
+    )
 
 
 @router.post(
     "/{printer_id}/cancel",
     summary="Cancel the current print",
 )
+@allow_mcp_printer_operation(McpPrinterOperation.CONTROL)
 async def cancel_printer(
     printer_id: int,
     request: Request,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    expected_job_id: Annotated[int | None, Query(gt=0)] = None,
 ) -> dict:
     printer_rbac.require_printer_role(
         session, current_user, printer_id, PrinterRole.CONTROL
     )
-    return await _printer_control(request, printer_id, session, "cancel")
+    return await _printer_control(
+        request, printer_id, session, "cancel", expected_job_id
+    )
 
 
 def _require_gcode_provider(request: Request, session: Session, printer_id: int):
@@ -1144,6 +1264,7 @@ async def set_printer_temperature(
 @router.post(
     "/{printer_id}/home",
     summary="Home the toolhead (all axes, or a subset)",
+    dependencies=[Depends(require_auth)],
 )
 async def home_printer(
     printer_id: int,
@@ -1152,12 +1273,95 @@ async def home_printer(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> dict:
+    axes = tuple(MotionAxis(axis) for axis in payload.axes) if payload.axes else ()
+    return await _machine_control(
+        request, printer_id, current_user, session, lambda provider: provider.home(axes)
+    )
+
+
+async def _machine_control(
+    request: Request,
+    printer_id: int,
+    current_user: User,
+    session: Session,
+    command: Callable[[MachineControlClient], Awaitable[Mapping[str, object]]],
+) -> dict:
     printer_rbac.require_printer_role(
         session, current_user, printer_id, PrinterRole.CONTROL
     )
-    provider = _require_gcode_provider(request, session, printer_id)
-    script = "G28" if not payload.axes else "G28 " + " ".join(payload.axes.upper())
-    return await _run_gcode(provider, script)
+    try:
+        provider = _require_gcode_provider(request, session, printer_id)
+        if not isinstance(provider, MachineControlClient):
+            raise HTTPException(409, detail="operation_not_supported_for_provider")
+        await command(provider)
+    except MachineControlError as exc:
+        raise HTTPException(409, detail=exc.reason.value) from exc
+    except ProviderError as exc:
+        raise HTTPException(502, detail=exc.code) from exc
+    return {"ok": True}
+
+
+@router.post(
+    "/{printer_id}/jog",
+    summary="Jog a homed axis by a signed distance",
+    dependencies=[Depends(require_auth)],
+)
+async def jog_printer(
+    printer_id: int,
+    payload: JogPrinter,
+    request: Request,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> dict:
+    return await _machine_control(
+        request,
+        printer_id,
+        current_user,
+        session,
+        lambda provider: provider.jog(payload.axis, payload.distance),
+    )
+
+
+@router.post(
+    "/{printer_id}/extrude",
+    summary="Feed or retract filament",
+    dependencies=[Depends(require_auth)],
+)
+async def extrude_filament(
+    printer_id: int,
+    payload: ExtrudeFilament,
+    request: Request,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> dict:
+    return await _machine_control(
+        request,
+        printer_id,
+        current_user,
+        session,
+        lambda provider: provider.extrude(payload.distance),
+    )
+
+
+@router.post(
+    "/{printer_id}/tune",
+    summary="Set a fan, speed, or flow percentage",
+    dependencies=[Depends(require_auth)],
+)
+async def tune_printer(
+    printer_id: int,
+    payload: TunePrinter,
+    request: Request,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> dict:
+    return await _machine_control(
+        request,
+        printer_id,
+        current_user,
+        session,
+        lambda provider: provider.tune(payload.control, payload.percent),
+    )
 
 
 @router.post(
@@ -1193,6 +1397,7 @@ async def emergency_stop_printer(
     "/{printer_id}/status",
     summary="One-shot snapshot of cached printer state",
 )
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
 def printer_status(
     printer_id: int,
     current_user: User = Depends(require_user),
@@ -1280,7 +1485,7 @@ async def delete_file_on_printer(
     )
     p = get_or_404(session, Printer, printer_id, "printer_not_found")
     provider = _provider_client(request, p)
-    if not provider.capabilities.can_list_files:
+    if not provider.capabilities.supports(Capability.DELETE_FILE):
         raise HTTPException(
             status_code=409,
             detail="operation_not_supported_for_provider",
@@ -1339,7 +1544,7 @@ def list_jobs(
         live(PrintJob),
     )
     rows = session.exec(
-        stmt.order_by(PrintJob.created_at.desc()).limit(limit)  # type: ignore[attr-defined]
+        stmt.order_by(col(PrintJob.created_at).desc(), col(PrintJob.id)).limit(limit)
     ).all()
     file_types = {
         file.id: file.file_type
@@ -1399,6 +1604,7 @@ async def printer_ws(
 
         {"type": "snapshot", "printer_id": <id>, "data": {...full snapshot...}}
         {"type": "update",   "printer_id": <id>, "data": {...changed objects...}}
+        {"type": "offline",  "printer_id": <id>}
     """
     ticket = websocket.query_params.get("ticket")
     token = None

@@ -140,7 +140,10 @@ describe("UploadModal", () => {
 
       await user.click(mode("Bulk"));
 
-      expect(screen.getByRole("button", { name: /Upload to vault/ })).toBeDisabled();
+      expect(screen.getByRole("button", { name: /Upload to Library/ })).toBeDisabled();
+      expect(screen.getByRole("button", { name: /Upload to Library/ })).toHaveAccessibleDescription(
+        "Add a model file to upload.",
+      );
     });
 
     it("offers an archive import", async () => {
@@ -159,7 +162,7 @@ describe("UploadModal", () => {
       renderUpload();
 
       await screen.findByText(".stl .3mf .obj .glb .gltf .ply .3dm .fbx .step .dxf .ctb .goo");
-      expect(screen.getByRole("button", { name: "Upload to vault" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Upload to Library" })).toBeDisabled();
     });
 
     it("accepts one archive in Bulk", async () => {
@@ -184,7 +187,7 @@ describe("UploadModal", () => {
       await screen.findByText(".stl .3mf .obj .glb .gltf .ply .3dm .fbx .step .dxf .ctb .goo");
       await user.upload(fileInputs(container)[0], new File(["x"], "cube.stl"));
 
-      expect(screen.getByRole("button", { name: "Upload to vault" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Upload to Library" })).toBeDisabled();
     });
   });
 
@@ -219,7 +222,7 @@ describe("UploadModal", () => {
 
       await user.upload(fileInputs(container)[0], new File(["x"], "cube.stl"));
 
-      expect(screen.getByRole("button", { name: "Upload to vault" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Upload to Library" })).toBeEnabled();
     });
 
     it("names the model after the file when the user does not", async () => {
@@ -241,7 +244,7 @@ describe("UploadModal", () => {
 
       await user.upload(fileInputs(container)[1], new File(["x"], "part.gcode"));
 
-      expect(screen.getByRole("button", { name: "Upload to vault" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Upload to Library" })).toBeEnabled();
     });
 
     it("accepts binary G-code on its own", async () => {
@@ -251,7 +254,7 @@ describe("UploadModal", () => {
 
       await user.upload(fileInputs(container)[1], new File(["GCDE"], "part.bgcode"));
 
-      expect(screen.getByRole("button", { name: "Upload to vault" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Upload to Library" })).toBeEnabled();
     });
 
     it("lets the user take a chosen file back out", async () => {
@@ -262,7 +265,7 @@ describe("UploadModal", () => {
 
       await user.click(screen.getByRole("button", { name: /Remove/ }));
 
-      expect(screen.getByRole("button", { name: "Upload to vault" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Upload to Library" })).toBeDisabled();
     });
 
     it("closes once the upload is queued", async () => {
@@ -273,7 +276,7 @@ describe("UploadModal", () => {
       await screen.findByText(".stl .3mf .obj .glb .gltf .ply .3dm .fbx .step .dxf .ctb .goo");
       await user.upload(fileInputs(container)[0], new File(["x"], "cube.stl"));
 
-      await user.click(screen.getByRole("button", { name: "Upload to vault" }));
+      await user.click(screen.getByRole("button", { name: "Upload to Library" }));
 
       await waitFor(() => expect(onClose).toHaveBeenCalled());
     });
@@ -338,11 +341,11 @@ describe("UploadModal", () => {
       });
 
       await user.upload(fileInputs(container)[0], new File(["x"], "cube.stl"));
-      expect(screen.getByRole("button", { name: "Upload to vault" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Upload to Library" })).toBeDisabled();
 
       resolveLookup(json({ collection: aCollectionNode(), ancestors: [] }));
       await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Upload to vault" })).toBeEnabled(),
+        expect(screen.getByRole("button", { name: "Upload to Library" })).toBeEnabled(),
       );
     });
 
@@ -495,5 +498,48 @@ describe("UploadModal", () => {
 
       expect(await screen.findByPlaceholderText("Add tags")).toBeInTheDocument();
     });
+  });
+});
+
+describe("folder review choice", () => {
+  it("retains folder auxiliaries before import", async () => {
+    renderUpload();
+    await userEvent.click(screen.getByRole("tab", { name: /Bulk/ }));
+    const files = [
+      new File(["mesh"], "part.stl"),
+      new File(["guide"], "manual.pdf"),
+      new File(["image"], "photo.jpg"),
+    ];
+    for (const file of files)
+      Object.defineProperty(file, "webkitRelativePath", { value: `Assembly/${file.name}` });
+    const picker = screen
+      .getByRole("dialog")
+      .querySelector<HTMLInputElement>("input[webkitdirectory]");
+    if (!picker) throw new Error("folder picker missing");
+    await userEvent.upload(picker, files);
+    expect(screen.getByRole("button", { name: "Remove manual.pdf" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Remove photo.jpg" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Prepare folder review" })).toBeEnabled();
+    expect(
+      screen.getByRole("radio", { name: "Review grouping and guides before importing" }),
+    ).toBeChecked();
+  });
+  it("explains omitted guides for direct separate imports", async () => {
+    renderUpload();
+    await userEvent.click(screen.getByRole("tab", { name: /Bulk/ }));
+    const file = new File(["mesh"], "part.stl");
+    Object.defineProperty(file, "webkitRelativePath", { value: "Assembly/part.stl" });
+    const picker = screen
+      .getByRole("dialog")
+      .querySelector<HTMLInputElement>("input[webkitdirectory]");
+    if (!picker) throw new Error("folder picker missing");
+    await userEvent.upload(picker, [file]);
+    await userEvent.click(screen.getByRole("radio", { name: "Import separate Models directly" }));
+    expect(
+      screen.getByText(
+        "Only Model files will be imported. Images, guides and other files will be omitted.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Prepare folder review" })).toBeNull();
   });
 });

@@ -1,0 +1,92 @@
+.launcher {
+  position: relative;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+  width: var(--launcher-size);
+  height: var(--launcher-size);
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--launcher-border);
+  border-radius: var(--radius-pill);
+  background: var(--launcher-background);
+  color: var(--foreground);
+  font:
+    var(--popup-strong) var(--popup-text) / 1.4 Inter,
+    system-ui,
+    sans-serif;
+  box-shadow: var(--launcher-shadow);
+  cursor: pointer;
+  transition: transform var(--duration-press) var(--ease-out);
+}
+
+.launcher:hover,
+.launcher:focus-visible {
+  border-color: var(--ring);
+  background: var(--launcher-hover);
+}
+
+.launcher:active {
+  transform: scale(0.98);
+}
+
+.launcher:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
+.launcher-mark {
+  flex: none;
+  display: block;
+}
+
+.launcher-close {
+  display: none;
+  font-size: var(--popup-heading);
+  line-height: 1;
+}
+
+.launcher-label {
+  display: none;
+}
+
+[data-variant="icon-and-label"] .launcher:not([aria-expanded="true"]) {
+  width: auto;
+  padding-inline: var(--space-12) var(--space-16);
+}
+
+[data-variant="icon-and-label"] .launcher:not([aria-expanded="true"]) .launcher-label {
+  display: inline;
+}
+
+[data-variant="edge-tab"] .launcher:not([aria-expanded="true"]) {
+  width: var(--control-height);
+  border-inline-end: 0;
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+}
+
+[data-variant="edge-tab"][data-corner$="left"] .launcher:not([aria-expanded="true"]) {
+  border-inline-end: 1px solid var(--launcher-border);
+  border-inline-start: 0;
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+}
+
+.launcher[aria-expanded="true"] .launcher-mark {
+  display: none;
+}
+
+.launcher[aria-expanded="true"] .launcher-close {
+  display: inline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .launcher {
+    transition: none;
+  }
+
+  .launcher:active {
+    transform: none;
+  }
+}

@@ -2,6 +2,7 @@
 import { expect, test } from "@playwright/test";
 import { useMockApi } from "./_setup";
 import { aCollectionNode, aModelListItem } from "../../src/test-support/factories";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 
 useMockApi();
 
@@ -62,6 +63,54 @@ test.describe("Library motion", () => {
         return result;
       };
     });
+  });
+
+  test("matches the loading card to the revision card frame", async ({ page }) => {
+    await page.goto("/");
+    await collapseNavigationSidebar(page);
+    const browse = Promise.withResolvers<void>();
+    await page.route("**/api/v1/models/browse?**", async (route) => {
+      await browse.promise;
+      await route.fulfill({
+        json: {
+          items: [
+            {
+              kind: "model",
+              model: aModelListItem({
+                id: 1,
+                name: "Root model",
+                thumbnail_url: null,
+                gcode_file_count: 1,
+              }),
+            },
+          ],
+          total: 1,
+          next_cursor: null,
+          browse_revision: "r1",
+          authorization_revision: "a1",
+        },
+      });
+    });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    const loading = page.locator(".library-loading-placeholder:has(.library-model-card)");
+    const placeholder = loading.locator(".library-model-card").first();
+
+    await expect(loading).toHaveCSS("opacity", "1");
+    const loadingFrame = await placeholder.evaluate((card) => ({
+      height: card.getBoundingClientRect().height,
+      radius: getComputedStyle(card).borderRadius,
+    }));
+    browse.resolve();
+
+    const card = page
+      .getByRole("article")
+      .filter({ has: page.getByRole("heading", { name: "Root model" }) });
+    await expect(card).toBeVisible();
+    const loadedFrame = await card.evaluate((card) => ({
+      height: card.getBoundingClientRect().height,
+      radius: getComputedStyle(card).borderRadius,
+    }));
+    expect(loadingFrame).toEqual(loadedFrame);
   });
 
   test("cached history visits replay a stationary reveal", async ({ page }) => {
@@ -152,7 +201,7 @@ test.describe("Library motion", () => {
     await expect.poll(() => page.evaluate(() => window.libraryReveals.length)).toBe(1);
     await page
       .locator("header")
-      .getByRole("button", { name: "All Models", exact: true })
+      .getByRole("button", { name: "Library", exact: true })
       .first()
       .press("Enter");
     await expect(page.getByRole("heading", { name: "Root model", exact: true })).toBeVisible();
@@ -209,21 +258,18 @@ test.describe("Library motion", () => {
     await expect(page.getByRole("heading", { name: "Root model", exact: true })).toBeVisible();
   });
 
-  test("list layout reveals without scaling", async ({ page }) => {
-    await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Root model", exact: true })).toBeVisible();
-    await expect(page.locator(".library-card-fill-frame")).toHaveCSS("opacity", "1");
-    await page.evaluate(() => {
-      window.libraryReveals = [];
-    });
-
-    await page.getByRole("button", { name: "List View", exact: true }).click();
-
-    await expect.poll(() => page.evaluate(() => window.libraryReveals.length)).toBe(1);
-    expect((await page.evaluate(() => window.libraryReveals))[0].transforms).toEqual([
-      "none",
-      "none",
-    ]);
+  test("Upload never replays the library reveal", async ({ page }) => {
+    await page.goto("/?c=maraio");
+    await expect(page.getByRole("heading", { name: "Folder model", exact: true })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.libraryReveals.length)).toBeGreaterThan(0);
+    const settled = await page.evaluate(() => window.libraryReveals.length);
+    await page.getByRole("button", { name: "Upload", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Upload model" });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.has("upload")).toBe(false);
+    expect(await page.evaluate(() => window.libraryReveals.length)).toBe(settled);
   });
 
   test("reduced motion keeps cached history visits immediate", async ({ page }) => {

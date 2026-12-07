@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { createPortal } from "react-dom";
 import {
   CollectionsPaneContext,
+  CollectionsPaneOpenContext,
+  CollectionsPanePresenceContext,
   useCollectionsPane,
   type CollectionsPaneState,
 } from "@/lib/collections-pane-context";
@@ -68,9 +70,7 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
   const [preference, setPreference] = useState(() => storedPreference(storageKey));
   const [host, attach] = useState<HTMLDivElement | null>(null);
   const [breadcrumbHost, attachBreadcrumbs] = useState<HTMLDivElement | null>(null);
-  const settings =
-    pathname === "/settings" &&
-    (searchParams.get("section") !== "trash" || searchParams.get("view") === "settings");
+  const settings = pathname === "/settings" && searchParams.get("section") !== "trash";
   const routeScope = `${pathname}:${settings}`;
   const [requestedMode, setRequestedMode] = useState<{
     scope: string;
@@ -89,11 +89,8 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
       ? requestedMode.mode
       : pathname === "/search"
         ? "search"
-        : settings
-          ? "settings"
-          : "collections";
-  // Section navigation never changes the user's sidebar geometry.
-  const open = preference ?? true;
+        : "collections";
+  const open = (!settings || requestedMode?.scope === routeScope) && (preference ?? true);
   useEffect(() => {
     if (preference === null) return;
     try {
@@ -111,7 +108,11 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
       open,
       width,
       setWidth,
-      toggle: () => setPreference(!open),
+      toggle: () => {
+        if (!open && settings && requestedMode?.scope !== routeScope)
+          setRequestedMode({ scope: routeScope, mode: "collections" });
+        setPreference(!open);
+      },
       mode,
       showCollections: () => {
         setPreference(true);
@@ -120,10 +121,10 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
       showSearch: () => {
         setPreference(true);
         setRequestedMode({ scope: routeScope, mode: "search" });
+        // Opening the tool keeps the displayed Library: the current collection
+        // stays the search scope until the user widens it in the panel.
+        if (pathname === "/" && searchParams.get("v") !== "docs") return;
         const next = new URLSearchParams(pathname === "/" ? searchParams : "");
-        next.delete("c");
-        next.delete("cid");
-        next.delete("scope");
         next.set("v", "models");
         router.push(`/?${next}`);
       },
@@ -131,22 +132,36 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
         setPreference(true);
         setRequestedMode({ scope: routeScope, mode: "pending" });
       },
+      dismissTool: () => setRequestedMode(null),
       showSavedViews: () => {
         setPreference(true);
         setRequestedMode({ scope: routeScope, mode: "views" });
       },
-      showSettings: () => {
-        setPreference(true);
-        setRequestedMode(null);
-      },
     }),
-    [host, breadcrumbHost, open, mode, routeScope, width, setWidth, pathname, searchParams, router],
+    [
+      host,
+      breadcrumbHost,
+      open,
+      mode,
+      routeScope,
+      width,
+      setWidth,
+      pathname,
+      searchParams,
+      router,
+      requestedMode,
+      settings,
+    ],
   );
   return (
     <CollectionsPaneContext.Provider value={value}>
-      <div className="contents" style={{ "--workbench-sidebar-width": `${width}px` }}>
-        {children}
-      </div>
+      <CollectionsPaneOpenContext.Provider value={open}>
+        <CollectionsPanePresenceContext.Provider value={true}>
+          <div className="contents" style={{ "--workbench-sidebar-width": `${width}px` }}>
+            {children}
+          </div>
+        </CollectionsPanePresenceContext.Provider>
+      </CollectionsPaneOpenContext.Provider>
     </CollectionsPaneContext.Provider>
   );
 }
@@ -239,9 +254,10 @@ export function CollectionsPaneHost() {
   const pathname = usePathname();
   if (!pane) throw new Error("Collections pane host requires its shell provider");
   const { attach, open, mode } = pane;
-  const { viewport, content } = useCollectionsPaneMotion(open);
+  const { viewport, content } = useCollectionsPaneMotion(open, pathname);
   const sectionMotion = useContentReveal(`${mode}:${pathname === "/" ? "library" : "navigation"}`, {
     enabled: open,
+    timing: "press",
   });
   return (
     <div
@@ -257,7 +273,7 @@ export function CollectionsPaneHost() {
         <div ref={sectionMotion} className="workbench-section-content flex h-full w-full min-h-0">
           <div
             ref={attach}
-            className={`flex h-full w-full min-h-0 ${mode !== "collections" && mode !== "settings" ? "hidden" : ""}`}
+            className={`flex h-full w-full min-h-0 ${mode !== "collections" ? "hidden" : ""}`}
           >
             {pathname !== "/" && mode === "collections" ? <NavigationCollections /> : null}
           </div>
@@ -318,7 +334,15 @@ function SearchSidebar() {
       <h2 className="flex h-12 shrink-0 items-center px-4 font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
         {uiText("Search")}
       </h2>
-      <LibrarySearch placement="sidebar" recent={recent} onSearchCommit={rememberSearch} />
+      <LibrarySearch
+        placement="sidebar"
+        recent={recent}
+        onSearchCommit={rememberSearch}
+        onRecentRemove={(query) =>
+          setRecent((previous) => previous.filter((item) => item !== query))
+        }
+        onRecentClear={() => setRecent([])}
+      />
     </aside>
   );
 }

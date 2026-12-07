@@ -23,10 +23,12 @@ import "@testing-library/jest-dom/vitest";
 import { StrictMode } from "react";
 import { createTask, listTasks, resetTasksForNewSetup } from "@/lib/task-center";
 import { storeLogin } from "@/lib/auth-store";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { useLocation } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { requestArchiveReview } from "@/lib/archive-review-events";
+import { toast } from "@/lib/toast";
 import { AppShell } from "@/components/app-shell";
 import { queryClient, queryKeys } from "@/lib/query-client";
 import { aJob } from "@/test-support/factories";
@@ -120,6 +122,37 @@ describe("AppShell", () => {
     await waitFor(() =>
       expect(queryClient.getQueryState(queryKeys.models)?.isInvalidated).toBe(true),
     );
+  });
+
+  it("dismisses the ready notice when its archive review opens", async () => {
+    const job = aJob({
+      job_id: "review-toast",
+      kind: "ingestion.archive_inspect",
+      state: "completed",
+      result: {
+        kind: "archive_manifest",
+        archive_id: "archive-toast",
+        archive_name: "parts.zip",
+        entries: [],
+      },
+    });
+    renderShell({ routes: { "GET /api/v1/jobs/review-toast": json(job) } });
+    await screen.findByText("at /");
+    act(() => {
+      toast.error("Keep this unrelated message.");
+      window.dispatchEvent(new CustomEvent("printstash:import-job-terminal", { detail: job }));
+    });
+    // AppShell and renderApp each mount the real Toaster; both receive the notice.
+    expect(
+      (await screen.findAllByRole("button", { name: "Choose ZIP files" })).length,
+    ).toBeGreaterThan(0);
+    act(() => requestArchiveReview(job.job_id));
+    await waitFor(() =>
+      expect(screen.queryAllByRole("button", { name: "Choose ZIP files" })).toHaveLength(0),
+    );
+    for (const notice of screen.getAllByText("Keep this unrelated message."))
+      expect(notice).toBeVisible();
+    expect(await screen.findByRole("dialog", { name: "Choose ZIP files" })).toBeVisible();
   });
 
   it("notifies the user when ZIP preparation fails", async () => {

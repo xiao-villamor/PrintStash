@@ -6,17 +6,16 @@ import {
   Inbox,
   Keyboard,
   LogIn,
-  Printer,
   Search,
-  Settings,
-  SlidersHorizontal,
-  Star,
+  FileSliders,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
-import { useId, useState, useSyncExternalStore } from "react";
+import { Printer3D } from "@/components/ui/printer-3d";
+import { useState, useSyncExternalStore } from "react";
 
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
+import { BrandMark } from "@/components/brand-mark";
 import { WorkspaceMenu } from "@/components/workspace-menu";
 import { useAuth } from "@/lib/auth-context";
 import { useI18n, useUiLocale, type MessageKey } from "@/lib/i18n";
@@ -30,15 +29,7 @@ import { useInboxCount } from "@/lib/queries/inbox";
 import { openKeyboardShortcuts } from "@/lib/keyboard-commands";
 import { useCollectionsPane } from "@/lib/collections-pane-context";
 
-type RailDestination =
-  | "library"
-  | "search"
-  | "inbox"
-  | "favorites"
-  | "printers"
-  | "profiles"
-  | "settings"
-  | "trash";
+type RailDestination = "library" | "search" | "inbox" | "printers" | "profiles" | "trash";
 type NavItem = {
   id: RailDestination;
   href: string;
@@ -48,16 +39,14 @@ type NavItem = {
 };
 
 const mainItems: NavItem[] = [
-  { id: "library", href: "/", labelKey: "Collections", icon: FolderClosed },
+  { id: "library", href: "/", labelKey: "Library", icon: FolderClosed },
   { id: "search", href: "/search", labelKey: "Search", icon: Search },
   { id: "inbox", href: "/inbox", labelKey: "nav.inbox", icon: Inbox },
-  { id: "favorites", href: "/?favorites=true", labelKey: "Favorites", icon: Star },
 ];
 
 const utilityItems: NavItem[] = [
-  { id: "printers", href: "/printers", labelKey: "nav.printers", icon: Printer, adminOnly: true },
-  { id: "profiles", href: "/profiles", labelKey: "nav.profiles", icon: SlidersHorizontal },
-  { id: "settings", href: "/settings", labelKey: "nav.settings", icon: Settings },
+  { id: "printers", href: "/printers", labelKey: "nav.printers", icon: Printer3D, adminOnly: true },
+  { id: "profiles", href: "/profiles", labelKey: "nav.profiles", icon: FileSliders },
   {
     id: "trash",
     href: "/settings?section=trash",
@@ -70,28 +59,6 @@ const utilityItems: NavItem[] = [
 function subscribeLastVaultHref(onStoreChange: () => void): () => void {
   window.addEventListener("storage", onStoreChange);
   return () => window.removeEventListener("storage", onStoreChange);
-}
-
-function RailMark() {
-  const clipId = useId();
-  return (
-    <span className="flex h-7.5 w-7.5 items-center justify-center rounded-brand bg-primary text-primary-foreground">
-      <svg viewBox="0 0 30 30" className="h-7.5 w-7.5" fill="none" aria-hidden>
-        <clipPath id={clipId}>
-          <path
-            d="M10 6h6.6a5.2 5.2 0 0 1 0 10.4h-3V24H10zM13.6 9.4V13h2.9a1.8 1.8 0 0 0 0-3.6z"
-            fillRule="evenodd"
-            clipRule="evenodd"
-          />
-        </clipPath>
-        <g clipPath={`url(#${clipId})`} fill="currentColor">
-          {[6, 9, 12, 15, 18, 21].map((y) => (
-            <rect key={y} x="8" y={y} width="16" height={y === 21 ? 3 : 2.2} />
-          ))}
-        </g>
-      </svg>
-    </span>
-  );
 }
 
 /** Compact desktop navigation; the mobile navigation owns the same destinations on phones. */
@@ -110,7 +77,6 @@ export function SidebarNav() {
   const pendingCount = user ? (inbox.data ?? 0) : 0;
   const homeHref = useSyncExternalStore(subscribeLastVaultHref, lastVaultHref);
   const [accountOpen, setAccountOpen] = useState(false);
-  const favorites = pathname === "/" && params.get("favorites") === "true";
 
   async function handleLogout() {
     await logout();
@@ -124,7 +90,6 @@ export function SidebarNav() {
         if (pane?.open) return pane.mode === "collections" && !savedViewsOpen;
         return (
           !savedViewsOpen &&
-          !favorites &&
           (pathname === "/" || /^\/(models|multipart-models|documents)\//.test(pathname))
         );
       case "search":
@@ -133,56 +98,26 @@ export function SidebarNav() {
       case "inbox":
         if (pane?.open && pane.mode === "pending") return true;
         return pathname.startsWith("/inbox");
-      case "favorites":
-        return favorites && !savedViewsOpen;
       case "printers":
         return pathname.startsWith("/printers");
       case "profiles":
         return pathname.startsWith("/profiles");
-      case "settings":
-        return (
-          pathname === "/settings" &&
-          (params.get("section") !== "trash" || params.get("view") === "settings")
-        );
       case "trash":
-        return (
-          pathname === "/settings" &&
-          params.get("section") === "trash" &&
-          params.get("view") !== "settings"
-        );
+        return pathname === "/settings" && params.get("section") === "trash";
     }
   }
 
   const railClass = (active: boolean) =>
-    `relative flex h-10 w-10 shrink-0 items-center justify-center transition-colors duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+    `relative flex h-10 w-10 shrink-0 items-center justify-center rounded-md transition-colors duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
       active
         ? "bg-accent text-accent-foreground before:absolute before:-left-1.5 before:bottom-[9px] before:top-[9px] before:w-[3px] before:bg-primary"
-        : "text-muted-foreground hover:bg-muted hover:text-foreground"
+        : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground"
     }`;
 
   function itemLink(item: NavItem) {
     if (item.adminOnly && !user?.is_superuser) return null;
     const label = t(item.labelKey);
     const active = isActive(item.id);
-    if (item.id === "favorites")
-      return (
-        <button
-          key={item.id}
-          type="button"
-          title={label}
-          aria-pressed={favorites}
-          className={railClass(favorites)}
-          onClick={() => {
-            const next = new URLSearchParams(pathname === "/" ? params : "");
-            if (favorites) next.delete("favorites");
-            else next.set("favorites", "true");
-            router.push(next.size ? `/?${next}` : "/");
-          }}
-        >
-          <Star className="h-5 w-5" strokeWidth={1.6} aria-hidden />
-          <span className="sr-only">{label}</span>
-        </button>
-      );
     return (
       <a
         key={item.id}
@@ -222,23 +157,12 @@ export function SidebarNav() {
           )
             return;
           event.preventDefault();
-          if (item.id === "settings" && isActive("settings")) {
-            pane?.showSettings();
-            return;
-          }
           if (item.id === "search") {
             if (pane) pane.showSearch();
             else router.push("/");
             return;
           }
           if (pane && (item.id === "library" || item.id === "inbox")) {
-            if (item.id === "library" && favorites) {
-              pane.showCollections();
-              const next = new URLSearchParams(params);
-              next.delete("favorites");
-              router.push(next.size ? `/?${next}` : "/");
-              return;
-            }
             const mode = item.id === "library" ? "collections" : "pending";
             if (pane.open && pane.mode === mode) pane.toggle();
             else if (mode === "collections") pane.showCollections();
@@ -270,7 +194,7 @@ export function SidebarNav() {
           aria-label="PrintStash"
           className="mb-2.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         >
-          <RailMark />
+          <BrandMark className="size-7.5" />
         </Link>
         <div className="flex min-h-0 flex-1 flex-col items-center gap-1">
           {mainItems.map(itemLink)}
@@ -328,7 +252,7 @@ export function SidebarNav() {
                   aria-haspopup="menu"
                   aria-expanded={accountOpen}
                   onClick={() => setAccountOpen((open) => !open)}
-                  className="mt-1 flex h-10 w-10 items-center justify-center hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="mt-1 flex h-10 w-10 items-center justify-center rounded-md hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   <span className="flex h-7 w-7 items-center justify-center rounded-full border border-input bg-accent text-xs font-semibold text-accent-foreground">
                     {user.username.charAt(0).toUpperCase()}
@@ -340,6 +264,7 @@ export function SidebarNav() {
               <WorkspaceMenu
                 pathname={pathname}
                 username={user.username}
+                userId={user.id}
                 printersInQuickAccess
                 isAdmin={user.is_superuser}
                 onNavigate={() => setAccountOpen(false)}

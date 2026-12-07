@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, File } from "lucide-react";
+import { ChevronDown, ChevronRight, File, FileArchive, RefreshCw } from "lucide-react";
 
 import { getJobStatus } from "@/lib/api/jobs";
 import { selectArchiveEntries } from "@/lib/api/models";
@@ -12,12 +12,20 @@ import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { formatBytes } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
-import { uiMessage, uiText } from "@/lib/locale";
+import { uiMessage, uiText, type MessageKey } from "@/lib/locale";
 import { useCollectionLookup, useCollectionSearch } from "@/lib/queries";
 import { listTasks, trackImportJob, updateTask } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
-import type { ArchiveEntry, ArchiveManifest, CollectionNodeRead, JobStatus } from "@/types";
+import type {
+  ArchiveEntry,
+  ArchiveManifest,
+  ArchiveSkipReason,
+  CollectionNodeRead,
+  JobStatus,
+} from "@/types";
 
+import { Input, inputClasses } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { CollectionPicker } from "@/components/collection-picker";
@@ -48,7 +56,37 @@ function manifestFromJob(job: JobStatus): ArchiveManifest {
     archive_id: result.archive_id,
     archive_name: result.archive_name,
     entries: result.entries,
+    // A review finished before inner archives were opened recorded neither.
+    expanded_archives: result.expanded_archives ?? [],
+    skipped_archives: result.skipped_archives ?? [],
   };
+}
+
+const SKIP_REASONS = {
+  layer_limit: "Inside too many archives",
+  encrypted: "Password-protected",
+  corrupt: "Damaged or unreadable",
+  unsupported_format: "Archive format not supported",
+  format_unavailable: "This server can't extract this format",
+  too_many_entries: "Too many files",
+  too_large: "Too large when extracted",
+  compression_ratio: "Expands far more than its size",
+  path_too_deep: "File paths too long or too deep",
+  unsafe_entry: "Contains an unsafe file path",
+  duplicate_entry: "Paths clash with other files",
+} as const satisfies Record<ArchiveSkipReason, MessageKey>;
+
+/** `parts/arm.rar/v2/arm.stl` as `parts/arm.rar › v2/arm.stl` when the rar was opened. */
+function archivePath(name: string, archives: ReadonlySet<string>): string {
+  const parts = name.replaceAll("\\", "/").split("/");
+  let path = "";
+  let shown = "";
+  parts.forEach((part, index) => {
+    path = index === 0 ? part : `${path}/${part}`;
+    shown += part;
+    if (index < parts.length - 1) shown += archives.has(path) ? " › " : "/";
+  });
+  return shown;
 }
 
 function segments(entry: ArchiveEntry): string[] {
@@ -109,6 +147,29 @@ function ArchiveReview({
     };
   }, []);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [mode, setMode] = useState<"separate" | "multipart">("separate");
+  const [groupName, setGroupName] = useState<string | null>(null);
+  const [partNames, setPartNames] = useState<Record<string, string>>({});
+  const [cover, setCover] = useState<string | null>(null);
+  const [documents, setDocuments] = useState<Set<string>>(new Set());
+  const [openFiles, setOpenFiles] = useState<"documents" | "omitted" | "skipped" | null>(null);
+  const filesId = useId();
+  const defaultGroupName = manifest?.archive_name.replace(/\.[^.]+$/, "") ?? "";
+  const nameForPart = (name: string) =>
+    partNames[name] ??
+    name
+      .split("/")
+      .at(-1)!
+      .replace(/\.[^.]+$/, "");
+  const invalidIntake =
+    documents.size > 100 ||
+    (mode === "multipart" &&
+      (selected.size > 100 ||
+        !(groupName ?? defaultGroupName).trim() ||
+        (groupName ?? defaultGroupName).trim().length > 255 ||
+        [...selected].some(
+          (name) => !nameForPart(name).trim() || nameForPart(name).trim().length > 128,
+        )));
   const [folder, setFolder] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   // The collection picked, "none" for the vault root, or undefined for no pick yet.
@@ -138,6 +199,26 @@ function ArchiveReview({
     () => manifest?.entries.filter((entry) => entry.file_type !== null) ?? [],
     [manifest],
   );
+  const archiveFolders = useMemo(
+    () => new Set(manifest?.expanded_archives.map((archive) => archive.path) ?? []),
+    [manifest],
+  );
+  const skippedArchives = manifest?.skipped_archives ?? [];
+  const fullPath = (name: string) =>
+    `${manifest?.archive_name ?? ""} › ${archivePath(name, archiveFolders)}`;
+  const auxiliary = manifest?.entries.filter((entry) => entry.file_type === null) ?? [];
+  const auxiliaryGroups = [
+    {
+      kind: "documents",
+      label: uiText("Documents"),
+      entries: auxiliary.filter((entry) => entry.is_document || entry.is_image),
+    },
+    {
+      kind: "omitted",
+      label: uiText("Omitted files"),
+      entries: auxiliary.filter((entry) => !entry.is_document && !entry.is_image),
+    },
+  ] as const;
   const search = query.trim().toLocaleLowerCase();
   const visibleFiles = (
     search
@@ -169,6 +250,15 @@ function ArchiveReview({
     });
   }
 
+  function toggleDocument(name: string) {
+    setDocuments((current) => {
+      const next = new Set(current);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  }
+
   function filesInFolder(path: string): ArchiveEntry[] {
     return importable.filter((entry) => entry.name.startsWith(`${path}/`));
   }
@@ -187,7 +277,13 @@ function ArchiveReview({
   }
 
   async function importSelected() {
-    if (!manifest || selected.size === 0 || submitting || (!user?.is_superuser && !collection))
+    if (
+      !manifest ||
+      selected.size === 0 ||
+      submitting ||
+      invalidIntake ||
+      (!user?.is_superuser && !collection)
+    )
       return;
     setSubmitting(true);
     try {
@@ -195,6 +291,19 @@ function ArchiveReview({
       requireSessionVersion(session);
       const accepted = await selectArchiveEntries(manifest.archive_id, {
         names: [...selected],
+        intake:
+          mode === "multipart"
+            ? {
+                mode,
+                name: (groupName ?? defaultGroupName).trim(),
+                cover,
+                documents: [...documents],
+                parts: [...selected].map((name) => ({
+                  entry_name: name,
+                  name: nameForPart(name).trim(),
+                })),
+              }
+            : { mode, documents: [...documents] },
         collection: collection ?? undefined,
         tags: tags.length ? tags.join(",") : undefined,
       });
@@ -220,7 +329,6 @@ function ArchiveReview({
       onClose={onClose}
       title={uiText("Choose ZIP files")}
       className="flex max-h-[90dvh] max-w-5xl flex-col"
-      bodyClassName="flex min-h-0 flex-col"
       footer={
         manifest && (
           <div className="flex w-full flex-wrap items-end justify-between gap-3">
@@ -238,7 +346,7 @@ function ArchiveReview({
                   onOpenChange={setPickerOpen}
                   align="end"
                   role="dialog"
-                  contentClassName="w-72 rounded border border-border bg-popover p-2 text-popover-foreground shadow-lg"
+                  contentClassName="w-72 border border-border bg-popover p-2 text-popover-foreground shadow-lg"
                   trigger={
                     <Button
                       type="button"
@@ -246,7 +354,7 @@ function ArchiveReview({
                       aria-haspopup="dialog"
                       aria-expanded={pickerOpen}
                       onClick={() => setPickerOpen((value) => !value)}
-                      className="w-full justify-between text-left sm:max-w-56"
+                      className="dropdown-field w-full justify-between text-left sm:max-w-56"
                     >
                       <span className="truncate">
                         {destinationLabel ??
@@ -279,7 +387,10 @@ function ArchiveReview({
                 </Button>
                 <Button
                   disabled={
-                    selected.size === 0 || submitting || (!user?.is_superuser && !collection)
+                    selected.size === 0 ||
+                    submitting ||
+                    invalidIntake ||
+                    (!user?.is_superuser && !collection)
                   }
                   onClick={() => void importSelected()}
                 >
@@ -293,7 +404,7 @@ function ArchiveReview({
         )
       }
     >
-      <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <div className="flex flex-col gap-4">
         <p className="break-words text-sm text-muted-foreground">
           {manifest
             ? uiText(
@@ -315,6 +426,7 @@ function ArchiveReview({
               onClick={() => void manifestQuery.refetch()}
               disabled={manifestQuery.isFetching}
             >
+              <RefreshCw className="h-4 w-4" aria-hidden />
               {uiText("Retry")}
             </Button>
             <Button variant="outline" className="self-end" onClick={onClose}>
@@ -324,6 +436,226 @@ function ArchiveReview({
         )}
         {manifest && (
           <>
+            <p className="text-sm text-muted-foreground">
+              {uiText(
+                "Each selected model file creates or reuses a Model. Subfolders become collections; changing the collection does not move source files.",
+              )}
+            </p>
+            <fieldset className="space-y-3 rounded border border-border p-3" disabled={submitting}>
+              <legend className="px-1 text-sm font-medium">{uiText("Import as")}</legend>
+              <div className="flex flex-wrap gap-4 text-sm">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="archive-grouping"
+                    checked={mode === "separate"}
+                    onChange={() => setMode("separate")}
+                  />
+                  {uiText("Separate Models")}
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="archive-grouping"
+                    checked={mode === "multipart"}
+                    onChange={() => setMode("multipart")}
+                  />
+                  {uiText("Multipart Model")}
+                </label>
+              </div>
+              {mode === "multipart" && (
+                <div className="space-y-3">
+                  <label className="block space-y-1 text-sm">
+                    <span>{uiText("Multipart name")}</span>
+                    <Input
+                      value={groupName ?? defaultGroupName}
+                      onChange={(event) => setGroupName(event.target.value)}
+                      maxLength={255}
+                    />
+                  </label>
+                  <p className="text-sm text-muted-foreground">
+                    {uiText(
+                      "Creates references to the selected Models after every required piece and guide has imported. Originals stay unchanged.",
+                    )}
+                  </p>
+                  <label className="block space-y-1 text-sm">
+                    <span>{uiText("Multipart cover")}</span>
+                    <select
+                      value={cover ?? ""}
+                      onChange={(event) => setCover(event.target.value || null)}
+                      className={inputClasses}
+                    >
+                      <option value="">{uiText("No selected cover")}</option>
+                      {manifest.entries
+                        .filter(
+                          (entry) => entry.is_image && /\.(png|jpe?g|webp)$/i.test(entry.name),
+                        )
+                        .map((entry) => (
+                          <option key={entry.name} value={entry.name}>
+                            {entry.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  {[...selected].map((name) => (
+                    <label key={name} className="block space-y-1 text-sm">
+                      <span className="break-all">
+                        {uiText("Piece name: {value1}", { value1: name })}
+                      </span>
+                      <Input
+                        value={nameForPart(name)}
+                        onChange={(event) =>
+                          setPartNames((current) => ({ ...current, [name]: event.target.value }))
+                        }
+                        maxLength={128}
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
+              {invalidIntake && (
+                <p role="alert" className="text-sm text-destructive">
+                  {uiText(
+                    "Enter valid names and select at most 100 pieces for a Multipart and 100 Documents.",
+                  )}
+                </p>
+              )}
+            </fieldset>
+            {(auxiliary.length > 0 || skippedArchives.length > 0) && (
+              <div className="divide-y divide-border rounded-md border border-border">
+                {auxiliaryGroups.map(({ kind, label, entries }) => {
+                  if (entries.length === 0) return null;
+                  const open = openFiles === kind;
+                  const selectable = kind === "documents";
+                  const panelId = `${filesId}-${kind}`;
+                  const Chevron = open ? ChevronDown : ChevronRight;
+                  return (
+                    <section key={kind} aria-label={label}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="w-full justify-start"
+                        aria-controls={panelId}
+                        aria-expanded={open}
+                        onClick={() => setOpenFiles(open ? null : kind)}
+                      >
+                        <Chevron className="h-4 w-4 shrink-0" aria-hidden />
+                        <span>{label}</span>{" "}
+                        <span className="ml-auto text-muted-foreground">
+                          {selectable
+                            ? uiText("{value1} of {value2} selected", {
+                                value1: String(documents.size),
+                                value2: String(entries.length),
+                              })
+                            : entries.length}
+                        </span>
+                      </Button>
+                      <div id={panelId} hidden={!open}>
+                        <p className="px-3 pb-2 text-sm text-muted-foreground">
+                          {selectable
+                            ? uiText("Choose guides or images to import as Documents.")
+                            : uiText("Unsupported files will be skipped.")}
+                        </p>
+                        <ul className="max-h-48 divide-y divide-border overflow-y-auto overscroll-contain border-t border-border px-3">
+                          {entries.map((entry) => {
+                            const filename = segments(entry).at(-1);
+                            const parent = parentOf(entry);
+                            const name = (
+                              <span className="block min-w-0" title={entry.name}>
+                                <span className="block wrap-anywhere font-medium">{filename}</span>
+                                {parent && (
+                                  <span className="block truncate text-muted-foreground">
+                                    {parent}
+                                  </span>
+                                )}
+                              </span>
+                            );
+                            return (
+                              <li
+                                key={entry.name}
+                                className="flex min-w-0 items-start justify-between gap-3 py-2 text-sm"
+                              >
+                                {selectable ? (
+                                  <label className="flex min-w-0 flex-1 items-start gap-2">
+                                    <Checkbox
+                                      ariaLabel={entry.name}
+                                      checked={documents.has(entry.name)}
+                                      className="shrink-0"
+                                      disabled={submitting}
+                                      onChange={() => toggleDocument(entry.name)}
+                                    />
+                                    {name}
+                                  </label>
+                                ) : (
+                                  name
+                                )}
+                                <span className="shrink-0 text-right text-muted-foreground">
+                                  {selectable && (
+                                    <span className="block">
+                                      {entry.is_image ? uiText("Image") : uiText("Document")}
+                                    </span>
+                                  )}
+                                  <span className="block whitespace-nowrap">
+                                    {formatBytes(entry.size_bytes)}
+                                  </span>
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    </section>
+                  );
+                })}
+                {skippedArchives.length > 0 && (
+                  <section aria-label={uiText("Archives not opened")}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="w-full justify-start"
+                      aria-controls={`${filesId}-skipped`}
+                      aria-expanded={openFiles === "skipped"}
+                      onClick={() => setOpenFiles(openFiles === "skipped" ? null : "skipped")}
+                    >
+                      {openFiles === "skipped" ? (
+                        <ChevronDown className="h-4 w-4 shrink-0" aria-hidden />
+                      ) : (
+                        <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
+                      )}
+                      <span>{uiText("Archives not opened")}</span>{" "}
+                      <span className="ml-auto text-muted-foreground">
+                        {skippedArchives.length}
+                      </span>
+                    </Button>
+                    <div id={`${filesId}-skipped`} hidden={openFiles !== "skipped"}>
+                      <p className="px-3 pb-2 text-sm text-muted-foreground">
+                        {uiText("Their files can't be imported from this upload.")}
+                      </p>
+                      <ul className="max-h-48 divide-y divide-border overflow-y-auto overscroll-contain border-t border-border px-3">
+                        {skippedArchives.map((archive) => (
+                          <li
+                            key={archive.path}
+                            className="flex min-w-0 items-start justify-between gap-3 py-2 text-sm"
+                          >
+                            <span className="block min-w-0" title={fullPath(archive.path)}>
+                              <span className="block wrap-anywhere font-medium">
+                                {archive.path.split("/").at(-1)}
+                              </span>
+                              <span className="block text-muted-foreground">
+                                {uiText(SKIP_REASONS[archive.reason])}
+                              </span>
+                            </span>
+                            <span className="shrink-0 whitespace-nowrap text-right text-muted-foreground">
+                              {formatBytes(archive.size_bytes)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </section>
+                )}
+              </div>
+            )}
             <SelectionBrowserToolbar
               query={query}
               onQueryChange={setQuery}
@@ -384,13 +716,28 @@ function ArchiveReview({
                       <li key={path} className="min-w-0">
                         <SelectionFolderCard
                           name={name}
-                          path={path}
+                          path={fullPath(path)}
                           openLabel={uiText("Open folder {value1}", { value1: name })}
                           onOpen={() => setFolder(path)}
-                          summary={uiText("{value1} of {value2} files selected", {
-                            value1: String(selectedCount),
-                            value2: String(children.length),
-                          })}
+                          icon={
+                            archiveFolders.has(path) ? (
+                              <FileArchive
+                                className="h-5 w-5 shrink-0 text-muted-foreground"
+                                aria-hidden
+                              />
+                            ) : undefined
+                          }
+                          summary={
+                            archiveFolders.has(path)
+                              ? uiText("Archive · {value1} of {value2} files selected", {
+                                  value1: String(selectedCount),
+                                  value2: String(children.length),
+                                })
+                              : uiText("{value1} of {value2} files selected", {
+                                  value1: String(selectedCount),
+                                  value2: String(children.length),
+                                })
+                          }
                           selection={{
                             selected: allSelected,
                             partial: selectedCount > 0,
@@ -407,9 +754,13 @@ function ArchiveReview({
                 {visibleFiles.map((entry) => (
                   <li key={entry.name} className="min-w-0">
                     <SelectionItemCard
-                      name={search ? entry.name : (segments(entry).at(-1) ?? entry.name)}
+                      name={
+                        search
+                          ? archivePath(entry.name, archiveFolders)
+                          : (segments(entry).at(-1) ?? entry.name)
+                      }
                       label={entry.name}
-                      title={entry.name}
+                      title={fullPath(entry.name)}
                       icon={<File className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />}
                       summary={
                         <>

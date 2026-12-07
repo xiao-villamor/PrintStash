@@ -156,3 +156,58 @@ def external_files(session: Session, *, live_only: bool = True) -> list[File]:
         stmt = stmt.where(live(File))
     session.expire_all()
     return list(session.exec(stmt).all())
+
+
+def tree_snapshot(root: Path) -> dict[str, tuple[int, int, int]]:
+    """Every entry under *root* (and *root* itself) by name, inode, size and mtime.
+
+    Two equal snapshots prove that nothing in the tree was created, removed,
+    replaced or modified, which holds whether or not the process could have
+    written (a test running as root ignores a 0555 mode).
+    """
+    entries = {".": root.lstat()}
+    for path in root.rglob("*"):
+        entries[path.relative_to(root).as_posix()] = path.lstat()
+    return {
+        name: (info.st_ino, info.st_size, info.st_mtime_ns)
+        for name, info in entries.items()
+    }
+
+
+def make_read_only(root: Path) -> None:
+    """Drop every write bit under *root*, the way a ``:ro`` share presents."""
+    for path in sorted(root.rglob("*"), reverse=True):
+        path.chmod(0o555 if path.is_dir() else 0o444)
+    root.chmod(0o555)
+
+
+def make_writable(root: Path) -> None:
+    """Undo :func:`make_read_only` so the test's tmp tree can be cleaned."""
+    root.chmod(0o755)
+    for path in root.rglob("*"):
+        path.chmod(0o755 if path.is_dir() else 0o644)
+
+
+LONG_FOLDERS = (
+    "Loot Studios - 2023 - 03 March - Dragon Hunters of the Shattered Isles "
+    "(Complete Release, Supported and Unsupported, Bases Included) [Remastered]",
+    "Heroes and Champions of the Drowned Kingdom - Wave Two - Sculpted at "
+    "32mm and 75mm Heroic Scale with Optional Weapon Swaps and Magnetised Arms",
+    "Seraphine the Tidecaller on Coral Throne - Hero Bust Variant with "
+    "Alternate Head, Two Hand Options, Separated Cloak and Detailed Base Insert",
+    "Presupported for Resin Printers - Lychee and Chitubox Profiles - Tested "
+    "on Saturn 3 Ultra, Mars 4 and Photon Mono M7 Pro at 0.05mm Layers v1.2",
+    "Final Export - Cloak Fragments, Weapon Hilts, Coral Throne Pieces and "
+    "Decorative Shell Ornaments Split for Printing Without Support Collisions",
+)
+# The longest stem a 255-byte file name leaves room for beside ".gcode".
+LONG_STEM = "Seraphine Tidecaller Cloak " + "Fragment " * 23 + "Left Upper"
+
+
+def deep_tree(nas: Path) -> Path:
+    """A Loot Studios-shaped tree past every old column limit (#633)."""
+    leaf = nas.joinpath(*LONG_FOLDERS)
+    drop_gcode(leaf, f"{LONG_STEM}.gcode", marker="deep-a")
+    drop_gcode(leaf, "cloak.gcode", marker="deep-b")
+    drop_gcode(nas / LONG_FOLDERS[0], "cover.gcode", marker="deep-c")
+    return leaf

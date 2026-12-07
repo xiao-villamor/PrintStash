@@ -48,35 +48,60 @@ test.describe("Library navigation", () => {
     }
   });
 
-  for (const { layout, width, height } of [
-    { layout: "grid", width: 1280, height: 900 },
-    { layout: "list", width: 390, height: 844 },
+  for (const { viewport, width, height } of [
+    { viewport: "desktop", width: 1280, height: 900 },
+    { viewport: "mobile", width: 390, height: 844 },
   ] as const) {
-    test(`restores a paged Library reading position through real detail navigation (${layout})`, async ({
+    test(`restores a paged Library reading position through real detail navigation (${viewport})`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height });
-      await page.addInitScript((value) => localStorage.setItem("ps-vault-view", value), layout);
       const backend = path.resolve("../backend");
       const dataRoot = process.env.PLAYWRIGHT_REAL_DATA_DIR ?? path.resolve("tests/e2e-real/.data");
       const seeded = JSON.parse(
         execFileSync(
           path.join(backend, ".venv/bin/python"),
-          ["-m", "tests.fakes.outliner_library", dataRoot, "--models", "100"],
+          ["-m", "tests.fakes.outliner_library", dataRoot, "--models", "16"],
           { cwd: backend, encoding: "utf8" },
         ),
       );
       try {
+        const firstRead = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            url.pathname === "/api/v1/models/browse" &&
+            !url.searchParams.has("cursor") &&
+            response.status() === 200
+          );
+        });
         await page.goto(`/?c=${encodeURIComponent(seeded.folder.path)}&type=all&sort=name-asc`);
+        const first: LibraryBrowsePage = await (await firstRead).json();
+        expect(first.next_cursor).not.toBeNull();
         const entries = page.locator("main [data-library-entry]");
         await settleLibraryRead(page, entries.first());
         const link = page
           .getByRole("main")
           .getByRole("link", { name: new RegExp(seeded.target.name) })
           .first();
+        await page.getByRole("main").hover();
+        await page.mouse.wheel(0, 1600);
         await scrollToLibraryEntry(page, link);
         const targetHref = await link.getAttribute("data-library-entry");
         if (!targetHref) throw new Error("Missing paged reading anchor");
+        const origin = page.url();
+        const originKey = await page.evaluate(() => history.state.__TSR_key);
+        const box = await link.boundingBox();
+        if (!box) throw new Error("Missing visible reading anchor");
+        // The upper-left corner is the selection control.
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        const openPage = page
+          .locator("#model-drawer")
+          .getByRole("link", { name: "Open page", exact: true });
+        await expect(openPage).toBeVisible();
+        await expect(page.locator("[data-inspector-moving]")).toHaveCount(0);
+        // On desktop the dock changes the number of columns. Capture the
+        // reading position in the actual layout we are leaving.
+        if (viewport === "desktop") await scrollToLibraryEntry(page, link);
         const before = await link.evaluate((node) => ({
           top: node.getBoundingClientRect().top,
           offsets: Array.from(document.querySelectorAll("main, main .overflow-y-auto")).map(
@@ -84,17 +109,7 @@ test.describe("Library navigation", () => {
           ),
         }));
         expect(Math.max(...before.offsets)).toBeGreaterThan(100);
-        const origin = page.url();
-        const originKey = await page.evaluate(() => history.state.__TSR_key);
-        const box = await link.boundingBox();
-        if (!box) throw new Error("Missing visible reading anchor");
-        // The upper-left corner is the selection control; navigate through
-        // the visible card body without scrolling the captured reading anchor.
-        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-        await page
-          .locator("#model-drawer")
-          .getByRole("link", { name: "Open page", exact: true })
-          .click();
+        await openPage.click();
         await expect(page).toHaveURL(new RegExp(`${targetHref}\\?return=`));
         await page.getByRole("link", { name: "Back", exact: true }).click();
 
@@ -119,17 +134,16 @@ test.describe("Library navigation", () => {
       }
     });
 
-    test(`preserves a paged reading position during automatic refresh (${layout})`, async ({
+    test(`preserves a paged reading position during automatic refresh (${viewport})`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height });
-      await page.addInitScript((value) => localStorage.setItem("ps-vault-view", value), layout);
       const backend = path.resolve("../backend");
       const dataRoot = process.env.PLAYWRIGHT_REAL_DATA_DIR ?? path.resolve("tests/e2e-real/.data");
       const seeded = JSON.parse(
         execFileSync(
           path.join(backend, ".venv/bin/python"),
-          ["-m", "tests.fakes.outliner_library", dataRoot, "--models", "100"],
+          ["-m", "tests.fakes.outliner_library", dataRoot, "--models", "16"],
           { cwd: backend, encoding: "utf8" },
         ),
       );
@@ -155,11 +169,12 @@ test.describe("Library navigation", () => {
           .getByRole("main")
           .getByRole("link", { name: new RegExp(seeded.target.name) })
           .first();
+        await page.getByRole("main").hover();
+        await page.mouse.wheel(0, 1600);
         await scrollToLibraryEntry(page, last);
         await expect(last).toBeVisible();
         const before = await page.getByRole("main").evaluate((main) => {
-          const list = main.querySelector<HTMLElement>("[data-library-list]");
-          const scroll = list && list.scrollHeight > list.clientHeight ? list : main;
+          const scroll = main;
           const bounds = scroll.getBoundingClientRect();
           const anchor = Array.from(
             main.querySelectorAll<HTMLElement>("[data-library-entry]"),

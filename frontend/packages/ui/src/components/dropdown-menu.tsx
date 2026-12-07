@@ -38,8 +38,12 @@ export interface DropdownMenuProps {
   /** Context menus may open from several controls in a shared trigger surface. */
   returnFocusRef?: RefObject<HTMLElement | null>;
   align?: "start" | "end";
+  /** Position a nested menu alongside its trigger when space allows. */
+  submenu?: boolean;
   /** A context menu opens at the pointer that asked for it, not at its trigger's edge. */
   anchorPoint?: { x: number; y: number } | null;
+  /** A portaled panel can be opened by a control outside its wrapper. */
+  anchorElement?: HTMLElement | null;
   role?: "menu" | "listbox" | "dialog";
   "aria-label"?: AriaAttributes["aria-label"];
   /** Escape a clipping ancestor while retaining the enclosing modal layer. */
@@ -48,6 +52,8 @@ export interface DropdownMenuProps {
   contentClassName?: string;
   /** Match a field trigger and place the panel just outside its border. */
   field?: boolean;
+  /** Let direct controls show or remove the panel in the opening commit. */
+  animate?: boolean;
   children: ReactNode;
 }
 
@@ -58,13 +64,16 @@ export function DropdownMenu({
   trigger,
   returnFocusRef,
   align = "end",
+  submenu = false,
   anchorPoint = null,
+  anchorElement = null,
   role = "menu",
   "aria-label": ariaLabel,
   portal = false,
   className,
   contentClassName,
   field = false,
+  animate = true,
   children,
 }: DropdownMenuProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -72,7 +81,8 @@ export function DropdownMenu({
   const descendants = useRef(new Set<HTMLElement>());
   const parent = useContext(DropdownContext);
   const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
-  const { mounted, state } = useMountTransition(open, field ? DURATION.fast : DURATION.press);
+  const transition = useMountTransition(animate && open, field ? DURATION.fast : DURATION.press);
+  const mounted = animate ? transition.mounted : open;
   const scope = useMemo<DropdownScope>(
     () => ({
       portalHost,
@@ -104,8 +114,9 @@ export function DropdownMenu({
     const panel = panelRef.current;
     if (!mounted || !wrapper || !panel) return;
     const configuredMaxHeight = getComputedStyle(panel).maxHeight;
+    let activePointer: number | null = null;
     function position() {
-      if (!wrapper || !panel) return;
+      if (!wrapper || !panel || activePointer !== null) return;
       const box = wrapper.getBoundingClientRect();
       const gap = field ? 4 : GAP;
       const anchor = anchorPoint
@@ -115,7 +126,7 @@ export function DropdownMenu({
             top: anchorPoint.y - gap,
             bottom: anchorPoint.y - gap,
           }
-        : box;
+        : (anchorElement?.getBoundingClientRect() ?? box);
       const viewport = window.visualViewport;
       const leftEdge = (viewport?.offsetLeft ?? 0) + GUTTER;
       const topEdge = (viewport?.offsetTop ?? 0) + GUTTER;
@@ -128,14 +139,28 @@ export function DropdownMenu({
       const limit = Number.parseFloat(configuredMaxHeight);
       const height = Number.isFinite(limit) ? Math.min(naturalHeight, limit) : naturalHeight;
       const preferredLeft = align === "end" && !anchorPoint ? anchor.right - width : anchor.left;
-      const left = Math.max(leftEdge, Math.min(preferredLeft, rightEdge - width));
+      let side: "left" | "right" | null = null;
+      if (submenu) {
+        const rightFits = anchor.right + gap + width <= rightEdge;
+        const leftFits = anchor.left - gap - width >= leftEdge;
+        if (leftFits && (!rightFits || getComputedStyle(wrapper).direction === "rtl"))
+          side = "left";
+        else if (rightFits) side = "right";
+      }
+      const left = side
+        ? side === "right"
+          ? anchor.right + gap
+          : anchor.left - gap - width
+        : Math.max(leftEdge, Math.min(preferredLeft, rightEdge - width));
       const below = Math.max(0, bottomEdge - anchor.bottom - gap);
       const above = Math.max(0, anchor.top - gap - topEdge);
       const upward = height > below && above > below;
-      const available = upward ? above : below;
-      const top = upward
-        ? Math.max(topEdge, anchor.top - gap - Math.min(height, available))
-        : Math.max(topEdge, Math.min(anchor.bottom + gap, bottomEdge));
+      const available = side ? bottomEdge - topEdge : upward ? above : below;
+      const top = side
+        ? Math.max(topEdge, Math.min(anchor.top, bottomEdge - height))
+        : upward
+          ? Math.max(topEdge, anchor.top - gap - Math.min(height, available))
+          : Math.max(topEdge, Math.min(anchor.bottom + gap, bottomEdge));
       panel.style.left = left - (portal ? 0 : box.left + wrapper.clientLeft) + "px";
       panel.style.top = top - (portal ? 0 : box.top + wrapper.clientTop) + "px";
       panel.style.right = "auto";
@@ -145,13 +170,21 @@ export function DropdownMenu({
         : available + "px";
       panel.style.overflowY = height > available ? "auto" : "";
       panel.style.transformOrigin =
-        (align === "end" && !anchorPoint ? "right" : "left") + (upward ? " bottom" : " top");
+        side === "left"
+          ? "right top"
+          : side === "right"
+            ? "left top"
+            : (align === "end" && !anchorPoint ? "right" : "left") + (upward ? " bottom" : " top");
     }
     function onResize() {
       // A responsive toolbar can disappear while its portaled menu is open.
       // Check CSS visibility, not layout size: a zero rect is also valid during
       // initial layout and in non-layout renderers such as jsdom.
-      for (let node: HTMLElement | null = wrapper; node; node = node.parentElement) {
+      for (
+        let node: HTMLElement | null = anchorElement ?? wrapper;
+        node;
+        node = node.parentElement
+      ) {
         const style = getComputedStyle(node);
         if (node.hidden || style.display === "none" || style.visibility === "hidden") {
           onOpenChange(false);
@@ -164,15 +197,29 @@ export function DropdownMenu({
     // A panel can change size when its available height changes. Defer the
     // observer's style writes so they cannot invalidate its own delivery frame.
     let resizeFrame = 0;
-    const observer =
-      "ResizeObserver" in globalThis
-        ? new ResizeObserver(() => {
-            cancelAnimationFrame(resizeFrame);
-            resizeFrame = requestAnimationFrame(onResize);
-          })
-        : null;
+    function schedulePosition() {
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(onResize);
+    }
+    // Keep a pending click over its target when the toolbar or viewport moves.
+    function holdPosition(event: PointerEvent) {
+      if (event.button === 0) activePointer = event.pointerId;
+    }
+    function releasePosition(event: PointerEvent) {
+      if (event.pointerId !== activePointer) return;
+      activePointer = null;
+      schedulePosition();
+    }
+    const observer = "ResizeObserver" in globalThis ? new ResizeObserver(schedulePosition) : null;
     observer?.observe(wrapper);
+    if (anchorElement) observer?.observe(anchorElement);
     observer?.observe(panel);
+    // A transform on the parent menu moves this anchor without resizing it.
+    const parentMenu = submenu ? wrapper.closest('[role="menu"]') : null;
+    parentMenu?.addEventListener("transitionend", position);
+    panel.addEventListener("pointerdown", holdPosition, true);
+    window.addEventListener("pointerup", releasePosition, true);
+    window.addEventListener("pointercancel", releasePosition, true);
     window.addEventListener("resize", onResize);
     window.addEventListener("scroll", position, true);
     window.visualViewport?.addEventListener("resize", onResize);
@@ -180,48 +227,72 @@ export function DropdownMenu({
     return () => {
       observer?.disconnect();
       cancelAnimationFrame(resizeFrame);
+      parentMenu?.removeEventListener("transitionend", position);
+      panel.removeEventListener("pointerdown", holdPosition, true);
+      window.removeEventListener("pointerup", releasePosition, true);
+      window.removeEventListener("pointercancel", releasePosition, true);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", position, true);
       window.visualViewport?.removeEventListener("resize", onResize);
       window.visualViewport?.removeEventListener("scroll", position);
     };
-  }, [mounted, align, anchorPoint, portal, portalHost, onOpenChange, field]);
-
-  function contains(target: Node) {
-    return (
-      wrapperRef.current?.contains(target) ||
-      panelRef.current?.contains(target) ||
-      [...descendants.current].some((panel) => panel.contains(target))
-    );
-  }
+  }, [
+    mounted,
+    align,
+    anchorPoint,
+    anchorElement,
+    portal,
+    portalHost,
+    onOpenChange,
+    field,
+    submenu,
+  ]);
 
   useEffect(() => {
     if (!open) return;
     function onPointerDown(e: PointerEvent) {
-      if (e.target instanceof Node && contains(e.target)) return;
+      const target = e.target;
+      if (
+        target instanceof Node &&
+        (wrapperRef.current?.contains(target) ||
+          anchorElement?.contains(target) ||
+          panelRef.current?.contains(target) ||
+          [...descendants.current].some((panel) => panel.contains(target)))
+      )
+        return;
       onOpenChange(false);
     }
     window.addEventListener("pointerdown", onPointerDown);
     return () => window.removeEventListener("pointerdown", onPointerDown);
-  }, [open, onOpenChange]);
+  }, [open, onOpenChange, anchorElement]);
 
   useEffect(() => {
     if (!open || role === "dialog") return;
-    const raf = requestAnimationFrame(() =>
-      panelRef.current?.querySelector<HTMLElement>(ITEMS)?.focus(),
-    );
+    const raf = requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      (panel?.querySelector<HTMLElement>(ITEMS) ?? panel)?.focus();
+    });
     return () => cancelAnimationFrame(raf);
   }, [open, role]);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    // Portaled dialogs can bubble through a card's closed contextual menu.
-    // Only an open panel owns Escape or roving focus; otherwise its child
-    // dialog and the page's keyboard commands must receive the event.
-    if (!open) return;
+    if (!open && !submenu) return;
     const triggerElement =
       returnFocusRef?.current ??
+      anchorElement ??
       wrapperRef.current?.querySelector<HTMLElement>("[data-menu-trigger]");
-    if (e.key === "Escape") {
+    const rtl = submenu && getComputedStyle(e.currentTarget).direction === "rtl";
+    if (submenu && e.target === triggerElement && e.key === (rtl ? "ArrowLeft" : "ArrowRight")) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (open) panelRef.current?.querySelector<HTMLElement>(ITEMS)?.focus();
+      else onOpenChange(true);
+      return;
+    }
+    // Closed overlays leave Escape and roving focus to their open parent.
+    if (!open) return;
+    if (e.key === "Escape" || (submenu && e.key === (rtl ? "ArrowRight" : "ArrowLeft"))) {
+      e.preventDefault();
       e.stopPropagation();
       onOpenChange(false);
       triggerElement?.focus();
@@ -276,7 +347,11 @@ export function DropdownMenu({
       e.stopPropagation();
       return;
     }
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    if (
+      (submenu && e.target === triggerElement) ||
+      !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)
+    )
+      return;
     const items = Array.from(panelRef.current?.querySelectorAll<HTMLElement>(ITEMS) ?? []);
     if (items.length === 0) return;
     e.preventDefault();
@@ -303,16 +378,19 @@ export function DropdownMenu({
     <div
       ref={panelRef}
       role={role}
+      tabIndex={role === "dialog" ? undefined : -1}
       aria-label={ariaLabel}
-      data-state={state}
-      inert={field && !open ? true : undefined}
+      data-state={animate ? transition.state : "open"}
+      inert={!open || undefined}
       className={cn(
         portal ? "fixed z-dropdown" : "absolute top-full z-dropdown mt-2",
         align === "end" ? "right-0 origin-top-right" : "left-0 origin-top-left",
-        field
-          ? "transition-[opacity,transform] duration-fast ease-out data-[state=closed]:opacity-0 data-[state=closed]:scale-content-enter motion-reduce:transition-none motion-reduce:data-[state=closed]:scale-100"
-          : "transition-[opacity,transform] duration-press ease-out data-[state=closed]:opacity-0 data-[state=closed]:scale-95 motion-reduce:data-[state=closed]:scale-100",
+        animate &&
+          (field
+            ? "transition-[opacity,transform] duration-fast ease-out data-[state=closed]:opacity-0 data-[state=closed]:scale-content-enter motion-reduce:transition-none motion-reduce:data-[state=closed]:scale-100"
+            : "transition-[opacity,transform] duration-press ease-out data-[state=closed]:opacity-0 data-[state=closed]:scale-95 motion-reduce:data-[state=closed]:scale-100"),
         contentClassName,
+        "rounded-lg",
       )}
     >
       {field && !open ? lastOpenChildren : children}

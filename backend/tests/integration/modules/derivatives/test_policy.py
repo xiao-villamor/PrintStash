@@ -17,8 +17,8 @@ from app.db.models import (
     JobState,
 )
 from app.modules.derivatives import policy, previews, producers, records, repair
-from app.modules.derivatives.kinds import GROUPS
-from app.modules.derivatives.source import DerivativeSource, subject_key
+from app.modules.derivatives.kinds import GROUPS, subject_key
+from app.modules.derivatives.source import DerivativeSource
 from app.modules.work import service
 from app.modules.work.jobs import jobs
 from app.modules.work.reconciler import run_pass
@@ -47,6 +47,7 @@ def artifact(producer_group, make_model, make_file):
         JobKind.DERIVATIVES_TOOLPATH: "part.bgcode",
         JobKind.DERIVATIVES_VIEWER_STL: "part.3mf",
         JobKind.DERIVATIVES_PLATES: "part.3mf",
+        JobKind.DERIVATIVES_PROJECT_PROFILE: "part.3mf",
     }[producer_group.definition]
     return make_file(
         make_model(),
@@ -279,6 +280,7 @@ class TestAdmission:
             JobKind.DERIVATIVES_TOOLPATH: producers.derive_toolpath,
             JobKind.DERIVATIVES_VIEWER_STL: producers.derive_viewer_stl,
             JobKind.DERIVATIVES_PLATES: producers.derive_plates,
+            JobKind.DERIVATIVES_PROJECT_PROFILE: producers.derive_project_profile,
         }[producer_group.definition]
         with pytest.raises(OperationError, match="derivative_group_disabled"):
             producer(artifact.id)

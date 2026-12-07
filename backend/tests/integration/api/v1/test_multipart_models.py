@@ -11,7 +11,6 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
-from app.api.v1 import multipart_models as multipart_router
 from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
@@ -27,11 +26,93 @@ from app.db.models import (
 from app.modules.library import multipart_models
 from app.modules.storage.storage_backend.contracts import StorageTier
 from app.modules.storage.storage_backend.runtime import get_backend
-from app.modules.storage.storage_deletion import process_storage_delete_intents
-from tests.factories.content import png
+from app.modules.storage.storage_deletion import (
+    enqueue_owned_key,
+    process_storage_delete_intents,
+)
+from tests.factories import (
+    bearer,
+    build_stored_file,
+    grant_collection_role,
+    store_owned_bytes,
+)
+from tests.factories.content import binary_stl, png
 
 
 class TestMultipartModels:
+    def test_composition_reads_scale_by_page(
+        self,
+        client,
+        db_session,
+        make_user,
+        make_collection,
+        make_model,
+        make_multipart_model,
+        make_multipart_part,
+        make_document,
+        sql_statements,
+    ):
+        viewer = make_user()
+        shared, private = make_collection("Shared"), make_collection("Private")
+        grant_collection_role(db_session, viewer, shared)
+        headers = bearer(viewer)
+        first = make_multipart_model("Primary", collection=shared)
+        first_part = make_multipart_part(first)
+        counts = {}
+        readable, all_sets = [], [first.id]
+        for i in range(24):
+            group = make_multipart_model(
+                f"Other {i}", collection=shared if i % 4 != 3 else private
+            )
+            part = make_multipart_part(group)
+            model = make_model(
+                f"Component {i:03d}", collection=shared if i % 3 else private
+            )
+            for parent, target in [(group, part), (first, first_part)]:
+                db_session.add(
+                    MultipartModelChoice(
+                        multipart_model_id=parent.id,
+                        multipart_part_id=target.id,
+                        model_id=model.id,
+                        sort_order=i,
+                    )
+                )
+            db_session.commit()
+            make_document(
+                f"Guide {i}", multipart_model_id=first.id, collection_id=shared.id
+            )
+            if i % 4 != 3:
+                all_sets.append(group.id)
+            if i % 3:
+                readable.append(model.id)
+            if i not in (3, 23):
+                continue
+            url = "/api/v1/multipart-models"
+            for entry in ("page", "detail", "candidates"):
+                path = {
+                    "page": url,
+                    "detail": f"{url}/{first.id}",
+                    "candidates": f"{url}/{first.id}/candidates",
+                }[entry]
+                with sql_statements.recording():
+                    response = client.get(path, headers=headers)
+                assert response.status_code == 200, response.text
+                data = response.json()
+                if entry == "page":
+                    assert {r["id"] for r in data} == set(all_sets)
+                    primary = next(r for r in data if r["id"] == first.id)
+                    assert primary["model_count"] == primary["guide_count"] == i + 1
+                    assert primary["member_model_ids"] == readable
+                elif entry == "detail":
+                    assert len(data["guides"]) == i + 1
+                    assert [
+                        m["id"] for m in data["parts"][0]["models"] if m["available"]
+                    ] == readable
+                else:
+                    assert [r["id"] for r in data] == readable
+                counts.setdefault(entry, []).append(sql_statements.count)
+        assert all(small == large for small, large in counts.values()), counts
+
     def test_create_persists_initial_parts(
         self, client, auth_headers, make_model, make_collection
     ):
@@ -798,6 +879,115 @@ class TestMultipartModels:
         assert datetime.fromisoformat(patched.json()["updated_at"]) > created_updated_at
         listed = client.get("/api/v1/multipart-models?q=Renamed", headers=auth_headers)
         assert [item["id"] for item in listed.json()] == [aggregate_id]
+
+    def test_patch_moves_the_set_into_a_collection(
+        self, client, auth_headers, make_collection
+    ) -> None:
+        collection = make_collection("Patch destination")
+        created = client.post(
+            "/api/v1/multipart-models",
+            headers=auth_headers,
+            json={"name": "Loose assembly"},
+        ).json()
+
+        response = client.patch(
+            f"/api/v1/multipart-models/{created['id']}",
+            headers=auth_headers,
+            json={"collection_id": collection.id},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["collection_id"] == collection.id
+        assert response.json()["collection"] == collection.path
+        assert response.json()["name"] == "Loose assembly"
+
+    def test_patch_moves_the_set_to_the_vault(
+        self, client, auth_headers, make_collection
+    ) -> None:
+        collection = make_collection("Patch source")
+        created = client.post(
+            "/api/v1/multipart-models",
+            headers=auth_headers,
+            json={"name": "Filed assembly", "collection_id": collection.id},
+        ).json()
+
+        response = client.patch(
+            f"/api/v1/multipart-models/{created['id']}",
+            headers=auth_headers,
+            json={"collection_id": None},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["collection_id"] is None
+        assert response.json()["collection"] is None
+
+    def test_patch_without_a_collection_keeps_the_set_in_place(
+        self, client, auth_headers, make_collection
+    ) -> None:
+        collection = make_collection("Patch stays")
+        created = client.post(
+            "/api/v1/multipart-models",
+            headers=auth_headers,
+            json={"name": "Stay put", "collection_id": collection.id},
+        ).json()
+
+        response = client.patch(
+            f"/api/v1/multipart-models/{created['id']}",
+            headers=auth_headers,
+            json={"description": "Renamed elsewhere"},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["collection_id"] == collection.id
+
+    def test_patch_rejects_a_missing_destination(self, client, auth_headers) -> None:
+        created = client.post(
+            "/api/v1/multipart-models",
+            headers=auth_headers,
+            json={"name": "Nowhere to go"},
+        ).json()
+
+        response = client.patch(
+            f"/api/v1/multipart-models/{created['id']}",
+            headers=auth_headers,
+            json={"collection_id": 999_999},
+        )
+
+        assert response.status_code == 404
+        assert response.json()["detail"] == "collection_not_found"
+
+    def test_patch_rejects_a_destination_the_caller_cannot_edit(
+        self,
+        client,
+        auth_headers,
+        make_collection,
+        make_user,
+        headers_for,
+        grant_role,
+    ) -> None:
+        source = make_collection("Editable source")
+        target = make_collection("Read-only destination")
+        created = client.post(
+            "/api/v1/multipart-models",
+            headers=auth_headers,
+            json={"name": "Guarded move", "collection_id": source.id},
+        ).json()
+        editor = make_user("multipart-mover")
+        grant_role(editor, source, CollectionRole.EDIT)
+        grant_role(editor, target, CollectionRole.VIEW)
+
+        response = client.patch(
+            f"/api/v1/multipart-models/{created['id']}",
+            headers=headers_for(editor),
+            json={"collection_id": target.id},
+        )
+
+        assert response.status_code == 403
+        assert response.json()["detail"] == "collection_permission_denied"
+        unchanged = client.get(
+            f"/api/v1/multipart-models/{created['id']}", headers=auth_headers
+        )
+        assert unchanged.json()["collection_id"] == source.id
 
     def test_patch_rejects_whitespace_name(self, client, auth_headers) -> None:
         created = client.post(
@@ -2087,7 +2277,9 @@ class TestCoverUploadExecution:
         aggregate = make_multipart_model("Cover boundary")
         loop = asyncio.get_running_loop()
         observations = []
-        publish = multipart_router.prepare_bytes
+        from app.modules.library import multipart_covers
+
+        publish = multipart_covers.prepare_bytes
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
@@ -2103,7 +2295,7 @@ class TestCoverUploadExecution:
                     observations.append(None)
                 return publish(*args, **kwargs)
 
-            monkeypatch.setattr(multipart_router, "prepare_bytes", delayed_publication)
+            monkeypatch.setattr(multipart_covers, "prepare_bytes", delayed_publication)
             response = await client.put(
                 f"/api/v1/multipart-models/{aggregate.id}/cover",
                 headers=auth_headers,
@@ -2369,13 +2561,26 @@ class TestUploadedCoverRetirement:
         assert response.status_code == 200, response.text
         assert response.headers["content-type"].startswith("image/")
 
-    def test_purge_removes_owned_cover(self, cover, client, auth_headers):
+    def test_purge_removes_owned_cover(self, cover, client, auth_headers, db_session):
         identifier, key = cover
         path = f"/api/v1/multipart-models/{identifier}"
+        backend = get_backend()
+        blob = backend.direct_path(key)
+        assert blob is not None
+        assert blob.stat().st_size > 0
+        unrelated = backend.blob_key("other-model", 1, "old.stl")
+        store_owned_bytes(db_session, backend, unrelated, b"other cleanup")
+        assert enqueue_owned_key(db_session, backend, unrelated)
+        db_session.commit()
         assert client.delete(path, headers=auth_headers).status_code == 204
+        assert blob.is_file()
+
         response = client.delete(path + "/purge", headers=auth_headers)
+
         assert response.status_code == 200, response.text
-        assert not get_backend().exists(key)
+        assert response.json()["storage_completed"] == 1
+        assert not blob.exists(), blob
+        assert backend.read_bytes(unrelated) == b"other cleanup"
 
     @pytest.mark.parametrize("fs_kind", ["unknown", "network"])
     def test_purge_requires_guarded_storage_confirmation(
@@ -2477,28 +2682,32 @@ class TestMultipartTrash:
         )
 
     def test_purge_preserves_member_files(
-        self, client, auth_headers, make_model, make_file, db_session
+        self, client, auth_headers, make_model, db_session, local_storage
     ):
         member = make_model()
-        artifact = make_file(member, file_type=FileType.STL)
-        data = client.post(
+        backend = get_backend()
+        payload = binary_stl()
+        artifact = build_stored_file(db_session, backend, member, data=payload)
+        created = client.post(
             "/api/v1/multipart-models",
             headers=auth_headers,
             json={
                 "name": "Purge grouping",
                 "parts": [{"name": "Base", "choices": [{"model_id": member.id}]}],
             },
-        ).json()
-        path = f"/api/v1/multipart-models/{data['id']}"
-        assert client.delete(path, headers=auth_headers).status_code == 204
-        response = client.delete(path + "/purge", headers=auth_headers)
-        assert response.status_code == 200, response.text
-        db_session.expire_all()
-        assert db_session.get(File, artifact.id) is not None
-        assert (
-            client.get(f"/api/v1/models/{member.id}", headers=auth_headers).status_code
-            == 200
         )
+        assert created.status_code == 201, created.text
+        path = f"/api/v1/multipart-models/{created.json()['id']}"
+        assert client.delete(path, headers=auth_headers).status_code == 204
+
+        response = client.delete(path + "/purge", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        download = client.get(
+            f"/api/v1/files/{artifact.id}/download", headers=auth_headers
+        )
+        assert download.status_code == 200, download.text
+        assert download.content == payload
 
     def test_purge_detaches_guides(
         self, client, auth_headers, make_multipart_model, db_session

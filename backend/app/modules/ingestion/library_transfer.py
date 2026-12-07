@@ -9,16 +9,22 @@ import shutil
 import tempfile
 import uuid
 import zipfile
+from collections import defaultdict
 from datetime import datetime
 from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Literal
 
-from printstash_core.imports import CaptureContractError, CaptureManifestV2
+from printstash_core.imports import (
+    CaptureContractError,
+    CaptureManifestV2,
+    parse_capture_manifest,
+)
 from printstash_core.mesh.measurements import encode_volume
 from pydantic import BaseModel, ConfigDict, model_validator
 from pydantic import Field as PydanticField
-from sqlmodel import Session, delete, select
+from sqlalchemy.orm import lazyload
+from sqlmodel import Session, col, delete, select
 
 import app.modules.library.model_views.access as models_access
 from app.core.config import settings
@@ -54,6 +60,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session_factory
+from app.db.text_bounds import column_length
 from app.modules.identity import rbac
 from app.modules.ingestion import ingestion
 from app.modules.library import (
@@ -394,18 +401,21 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
     visible_ids = models_access.accessible_live_model_ids_stmt(session, user)
     models = session.exec(
         select(Model)
+        .options(lazyload(Model.tags), lazyload(Model.collection_rel))
         .where(Model.id.in_(visible_ids))  # type: ignore[union-attr]
         .order_by(Model.id.asc())  # type: ignore[attr-defined]
     ).all()
-    collection_paths = {
-        row.id: row.path
-        for row in session.exec(
-            select(Collection)
-            .join(Model, Model.collection_id == Collection.id)  # type: ignore[arg-type]
-            .where(Model.id.in_(visible_ids))  # type: ignore[union-attr]
-            .distinct()
+    collection_paths = dict(
+        session.exec(
+            select(col(Collection.id), col(Collection.path)).where(
+                col(Collection.id).in_(
+                    select(col(Model.collection_id)).where(
+                        col(Model.id).in_(visible_ids)
+                    )
+                )
+            )
         ).all()
-    }
+    )
     files = session.exec(
         select(File)
         .where(File.model_id.in_(visible_ids), live(File))  # type: ignore[union-attr]
@@ -474,7 +484,12 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
     for file_id, tag_name in session.exec(
         select(FileTagLink.file_id, Tag.name)
         .join(Tag, Tag.id == FileTagLink.tag_id)
-        .where(FileTagLink.file_id.in_([row.id for row in files]), live(Tag))  # type: ignore[union-attr]
+        .where(
+            FileTagLink.file_id.in_(
+                select(File.id).where(col(File.model_id).in_(visible_ids), live(File))
+            ),
+            live(Tag),
+        )  # type: ignore[union-attr]
         .order_by(FileTagLink.file_id.asc(), Tag.name.asc())  # type: ignore[attr-defined]
     ).all():
         if file_id is not None:
@@ -586,25 +601,18 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
             )
         )
     aggregates = session.exec(aggregate_stmt.order_by(MultipartModel.id.asc())).all()  # type: ignore[attr-defined]
-    aggregate_collection_paths = {
-        row.id: row.path
-        for row in session.exec(
-            select(Collection).where(
-                Collection.id.in_(  # type: ignore[union-attr]
-                    [
-                        row.collection_id
-                        for row in aggregates
-                        if row.collection_id is not None
-                    ]
+    aggregate_ids = aggregate_stmt.with_only_columns(col(MultipartModel.id))
+    aggregate_collection_paths = dict(
+        session.exec(
+            select(Collection.id, Collection.path).where(
+                col(Collection.id).in_(
+                    aggregate_stmt.with_only_columns(col(MultipartModel.collection_id))
                 )
             )
         ).all()
-    }
-    aggregate_ids = [
-        int(aggregate.id) for aggregate in aggregates if aggregate.id is not None
-    ]
+    )
     tags_by_aggregate: dict[int, list[str]] = {}
-    if aggregate_ids:
+    if aggregates:
         aggregate_tag_rows = session.exec(
             select(MultipartModelTagLink.multipart_model_id, Tag.name)
             .join(Tag, Tag.id == MultipartModelTagLink.tag_id)
@@ -623,24 +631,32 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
                 MultipartModelStar.multipart_model_id.in_(aggregate_ids),  # type: ignore[union-attr]
             )
         ).all()
-        if aggregate_ids
+        if aggregates
         else []
     )
+    parts_by_aggregate = defaultdict(list)
+    part_scope = select(MultipartPart).where(
+        col(MultipartPart.multipart_model_id).in_(aggregate_ids)
+    )
+    for part in session.exec(part_scope.order_by(col(MultipartPart.sort_order))):
+        parts_by_aggregate[part.multipart_model_id].append(part)
+    choices_by_part = defaultdict(list)
+    for choice in session.exec(
+        select(MultipartModelChoice)
+        .where(
+            col(MultipartModelChoice.multipart_part_id).in_(
+                part_scope.with_only_columns(col(MultipartPart.id))
+            )
+        )
+        .order_by(col(MultipartModelChoice.sort_order))
+    ):
+        choices_by_part[choice.multipart_part_id].append(choice)
     for aggregate in aggregates:
         if aggregate.id is None:
             continue
         portable_parts: list[dict[str, object]] = []
-        parts = session.exec(
-            select(MultipartPart)
-            .where(MultipartPart.multipart_model_id == aggregate.id)
-            .order_by(MultipartPart.sort_order.asc())  # type: ignore[attr-defined]
-        ).all()
-        for part in parts:
-            choices = session.exec(
-                select(MultipartModelChoice)
-                .where(MultipartModelChoice.multipart_part_id == part.id)
-                .order_by(MultipartModelChoice.sort_order.asc())  # type: ignore[attr-defined]
-            ).all()
+        for part in parts_by_aggregate[aggregate.id]:
+            choices = choices_by_part[part.id]
             portable_choices: list[dict[str, object]] = []
             for choice in choices:
                 if choice.model_id not in visible_model_ids:
@@ -702,31 +718,65 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
     manifest_bytes = json.dumps(manifest, indent=2).encode("utf-8")
     provenance_models: list[dict[str, object]] = []
     cover_entries: list[tuple[ModelSourceCover, str]] = []
-    for model in models:
-        sources = session.exec(
-            select(ModelProvenanceSource).where(
-                ModelProvenanceSource.model_id == model.id
+    sources_by_model = defaultdict(list)
+    source_scope = select(ModelProvenanceSource).where(
+        col(ModelProvenanceSource.model_id).in_(visible_ids)
+    )
+    for source in session.exec(source_scope):
+        sources_by_model[source.model_id].append(source)
+    source_ids = source_scope.with_only_columns(col(ModelProvenanceSource.id))
+    fields_by_source = defaultdict(list)
+    links_by_source = defaultdict(list)
+    covers_by_source = defaultdict(list)
+    latest_by_source = {}
+    if sources_by_model:
+        for field in session.exec(
+            select(ModelProvenanceField).where(
+                col(ModelProvenanceField.provenance_source_id).in_(source_ids)
             )
-        ).all()
+        ):
+            fields_by_source[field.provenance_source_id].append(field)
+        for link in session.exec(
+            select(ArtifactProvenanceLink)
+            .where(col(ArtifactProvenanceLink.provenance_source_id).in_(source_ids))
+            .order_by(col(ArtifactProvenanceLink.file_id))
+        ):
+            links_by_source[link.provenance_source_id].append(link)
+        for cover in session.exec(
+            select(ModelSourceCover)
+            .where(col(ModelSourceCover.provenance_source_id).in_(source_ids))
+            .order_by(col(ModelSourceCover.position))
+        ):
+            covers_by_source[cover.provenance_source_id].append(cover)
+        newest_capture = (
+            select(col(ProvenanceCapture.id))
+            .where(ProvenanceCapture.provenance_source_id == ModelProvenanceSource.id)
+            .order_by(
+                col(ProvenanceCapture.captured_at).desc(), col(ProvenanceCapture.id)
+            )
+            .limit(1)
+            .correlate(ModelProvenanceSource)
+            .scalar_subquery()
+        )
+        for capture in session.exec(
+            select(ProvenanceCapture).where(
+                col(ProvenanceCapture.id).in_(
+                    source_scope.with_only_columns(
+                        newest_capture, maintain_column_froms=True
+                    )
+                )
+            )
+        ):
+            latest_by_source[capture.provenance_source_id] = capture
+    for model in models:
+        sources = sources_by_model.get(model.id)
         if not sources:
             continue
         portable_sources: list[dict[str, object]] = []
         for source in sources:
-            fields = session.exec(
-                select(ModelProvenanceField).where(
-                    ModelProvenanceField.provenance_source_id == source.id
-                )
-            ).all()
-            latest = session.exec(
-                select(ProvenanceCapture)
-                .where(ProvenanceCapture.provenance_source_id == source.id)
-                .order_by(ProvenanceCapture.captured_at.desc())  # type: ignore[attr-defined]
-            ).first()
-            links = session.exec(
-                select(ArtifactProvenanceLink)
-                .where(ArtifactProvenanceLink.provenance_source_id == source.id)
-                .order_by(ArtifactProvenanceLink.file_id.asc())  # type: ignore[attr-defined]
-            ).all()
+            fields = fields_by_source[source.id]
+            latest = latest_by_source.get(source.id)
+            links = links_by_source[source.id]
             # A source without a capture or an Artifact link has no portable
             # Artifact provenance to restore. Never invent an adapter version
             # for older hand-created source rows.
@@ -792,19 +842,12 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
                 for link in links
             ):
                 raise ValueError("portable_provenance_invalid")
-            cover = session.exec(
-                select(ModelSourceCover).where(
-                    ModelSourceCover.provenance_source_id == source.id
-                )
-            ).first()
-            if cover is not None:
+            for cover in covers_by_source[source.id]:
                 if cover.size_bytes < 0 or cover.size_bytes > _MAX_COVER_BYTES:
                     raise ValueError("archive_blob_hash_mismatch")
-                cover_entry = f"covers/{model.id}-{source.id}.webp"
+                cover_entry = f"covers/{model.id}-{source.id}{'-' + str(cover.position) if cover.position else ''}.webp"
                 cover_entries.append((cover, cover_entry))
-                # The member is portable archive-relative metadata; the local
-                # storage key is deliberately never exported.
-                portable_source["cover"] = {
+                portable_image = {
                     "entry": cover_entry,
                     "content_type": cover.content_type,
                     "size_bytes": cover.size_bytes,
@@ -812,6 +855,12 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
                         get_backend().read_bytes(cover.storage_key)
                     ).hexdigest(),
                 }
+                if cover.position == 0:
+                    portable_source["cover"] = portable_image
+                else:
+                    portable_source.setdefault("images", []).append(
+                        {**portable_image, "position": cover.position}
+                    )
             # Keep ordinary sidecars byte/schema-compatible with the original
             # format.  The optional key is only needed when a sparse field has
             # an explicit override that must survive transport.
@@ -892,10 +941,11 @@ def create_archive(session: Session, user: User, *, version: Literal[1, 2] = 2) 
                         data = get_backend().read_bytes(cover.storage_key)
                         digest = hashlib.sha256(data).hexdigest()
                         if len(data) != cover.size_bytes or digest != next(
-                            source["cover"]["sha256"]
+                            image["sha256"]
                             for model_data in provenance_models
                             for source in model_data["sources"]
-                            if source.get("cover", {}).get("entry") == entry
+                            for _position, image in _portable_source_images(source)
+                            if image["entry"] == entry
                         ):
                             raise ValueError("archive_blob_hash_mismatch")
                         archive.writestr(entry, data)
@@ -990,6 +1040,34 @@ def _read_provenance_sidecar(
     return sidecar
 
 
+def _portable_source_images(source: dict[str, Any]) -> list[tuple[int, dict[str, Any]]]:
+    """Read legacy primary cover plus explicitly positioned gallery images."""
+    result = [(0, source["cover"])] if "cover" in source else []
+    images = source.get("images", [])
+    if not isinstance(images, list):
+        raise ValueError("portable_provenance_invalid")
+    seen = {0}
+    for image in images:
+        if not isinstance(image, dict):
+            raise ValueError("portable_provenance_invalid")
+        position = image.get("position")
+        if (
+            not isinstance(position, int)
+            or isinstance(position, bool)
+            or position <= 0
+            or position in seen
+        ):
+            raise ValueError("portable_provenance_invalid")
+        seen.add(position)
+        result.append(
+            (
+                position,
+                {key: value for key, value in image.items() if key != "position"},
+            )
+        )
+    return result
+
+
 def _validate_provenance_cover_members(
     archive: zipfile.ZipFile, sidecar: dict[str, Any] | None
 ) -> None:
@@ -1003,59 +1081,59 @@ def _validate_provenance_cover_members(
         ):
             raise ValueError("portable_provenance_invalid")
         for source in model_row["sources"]:
-            if not isinstance(source, dict) or "cover" not in source:
-                continue
-            cover = source["cover"]
-            if not isinstance(cover, dict) or set(cover) != {
-                "entry",
-                "content_type",
-                "size_bytes",
-                "sha256",
-            }:
+            if not isinstance(source, dict):
                 raise ValueError("portable_provenance_invalid")
-            entry = cover["entry"]
-            content_type = cover["content_type"]
-            size_bytes = cover["size_bytes"]
-            expected_sha256 = cover["sha256"]
-            if (
-                not isinstance(entry, str)
-                or not _safe_entry(entry)
-                or not entry.startswith("covers/")
-                or not isinstance(content_type, str)
-                or content_type != "image/webp"
-                or not isinstance(size_bytes, int)
-                or isinstance(size_bytes, bool)
-                or size_bytes < 0
-                or size_bytes > _MAX_COVER_BYTES
-                or not isinstance(expected_sha256, str)
-                or not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha256)
-            ):
-                raise ValueError("portable_provenance_invalid")
-            if (
-                entry in seen_entries
-                or sum(info.filename == entry for info in archive.infolist()) != 1
-            ):
-                raise ValueError("portable_provenance_invalid")
-            seen_entries.add(entry)
-            try:
-                info = archive.getinfo(entry)
-            except KeyError as exc:
-                raise ValueError("portable_provenance_invalid") from exc
-            if info.is_dir() or info.file_size != size_bytes:
-                raise ValueError("portable_provenance_invalid")
-            digest = hashlib.sha256()
-            actual_size = 0
-            with archive.open(info) as stream:
-                while chunk := stream.read(_HASH_CHUNK_SIZE):
-                    actual_size += len(chunk)
-                    if actual_size > size_bytes:
-                        raise ValueError("portable_provenance_invalid")
-                    digest.update(chunk)
-            if (
-                actual_size != size_bytes
-                or digest.hexdigest() != expected_sha256.lower()
-            ):
-                raise ValueError("portable_provenance_invalid")
+            for _position, cover in _portable_source_images(source):
+                if not isinstance(cover, dict) or set(cover) != {
+                    "entry",
+                    "content_type",
+                    "size_bytes",
+                    "sha256",
+                }:
+                    raise ValueError("portable_provenance_invalid")
+                entry = cover["entry"]
+                content_type = cover["content_type"]
+                size_bytes = cover["size_bytes"]
+                expected_sha256 = cover["sha256"]
+                if (
+                    not isinstance(entry, str)
+                    or not _safe_entry(entry)
+                    or not entry.startswith("covers/")
+                    or not isinstance(content_type, str)
+                    or content_type != "image/webp"
+                    or not isinstance(size_bytes, int)
+                    or isinstance(size_bytes, bool)
+                    or size_bytes < 0
+                    or size_bytes > _MAX_COVER_BYTES
+                    or not isinstance(expected_sha256, str)
+                    or not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha256)
+                ):
+                    raise ValueError("portable_provenance_invalid")
+                if (
+                    entry in seen_entries
+                    or sum(info.filename == entry for info in archive.infolist()) != 1
+                ):
+                    raise ValueError("portable_provenance_invalid")
+                seen_entries.add(entry)
+                try:
+                    info = archive.getinfo(entry)
+                except KeyError as exc:
+                    raise ValueError("portable_provenance_invalid") from exc
+                if info.is_dir() or info.file_size != size_bytes:
+                    raise ValueError("portable_provenance_invalid")
+                digest = hashlib.sha256()
+                actual_size = 0
+                with archive.open(info) as stream:
+                    while chunk := stream.read(_HASH_CHUNK_SIZE):
+                        actual_size += len(chunk)
+                        if actual_size > size_bytes:
+                            raise ValueError("portable_provenance_invalid")
+                        digest.update(chunk)
+                if (
+                    actual_size != size_bytes
+                    or digest.hexdigest() != expected_sha256.lower()
+                ):
+                    raise ValueError("portable_provenance_invalid")
 
 
 def _portable_v2_provenance_contexts(
@@ -1109,10 +1187,9 @@ def _portable_v2_provenance_contexts(
             raise ValueError("portable_provenance_invalid")
         for source in model_row["sources"]:
             if not isinstance(source, dict) or not (
-                set(source) == base_source_keys | {"cover"}
-                or set(source) == base_source_keys | {"overrides"}
-                or set(source) == base_source_keys | {"cover", "overrides"}
-                or set(source) == base_source_keys
+                base_source_keys
+                <= set(source)
+                <= base_source_keys | {"cover", "overrides", "images"}
             ):
                 raise ValueError("portable_provenance_invalid")
             source_id = source.get("source_id")
@@ -1142,6 +1219,8 @@ def _portable_v2_provenance_contexts(
                 "fields",
                 "files",
             }
+            if "profiles" in snapshot:
+                snapshot_keys.add("profiles")
             if set(snapshot) != snapshot_keys:
                 raise ValueError("portable_provenance_invalid")
             encoded_snapshot = json.dumps(
@@ -1262,7 +1341,10 @@ def _portable_v2_provenance_contexts(
             if matched_artifacts != {link["artifact_source_id"] for link in links}:
                 raise ValueError("portable_provenance_invalid")
             raw_manifest = {
-                "schema_version": 2,
+                "schema_version": 3 if "profiles" in snapshot else 2,
+                **(
+                    {"profiles": snapshot["profiles"]} if "profiles" in snapshot else {}
+                ),
                 "kind": "model_files",
                 "source": {
                     "provider": snapshot["provider"],
@@ -1277,7 +1359,7 @@ def _portable_v2_provenance_contexts(
                 "selected_ids": [file["id"] for file in raw_files],
             }
             try:
-                capture_manifest = CaptureManifestV2.from_dict(raw_manifest)
+                capture_manifest = parse_capture_manifest(raw_manifest)
             except CaptureContractError, TypeError, ValueError:
                 raise ValueError("portable_provenance_invalid") from None
             for link in links:
@@ -1519,8 +1601,8 @@ def _restore_portable_covers(
         if model is None or model.id is None:
             raise ValueError("portable_provenance_invalid")
         for source_data in model_row["sources"]:
-            cover_data = source_data.get("cover")
-            if cover_data is None:
+            images = _portable_source_images(source_data)
+            if not images:
                 continue
             source_query = select(ModelProvenanceSource).where(
                 ModelProvenanceSource.model_id == model.id,
@@ -1537,17 +1619,19 @@ def _restore_portable_covers(
             if len(sources) != 1 or sources[0].id is None:
                 raise ValueError("portable_provenance_invalid")
             source = sources[0]
-            data = archive.read(cover_data["entry"])
-            writes.append(
-                source_covers.prepare_put(
-                    session,
-                    get_backend(),
-                    provenance_source_id=source.id,
-                    actor_id=user.id,
-                    data=data,
-                    content_type=cover_data["content_type"],
+            for position, cover_data in images:
+                data = archive.read(cover_data["entry"])
+                writes.append(
+                    source_covers.prepare_put(
+                        session,
+                        get_backend(),
+                        provenance_source_id=source.id,
+                        actor_id=user.id,
+                        data=data,
+                        content_type=cover_data["content_type"],
+                        position=position,
+                    )
                 )
-            )
     return writes
 
 
@@ -1600,6 +1684,7 @@ def _restore_legacy_multipart_model(
                 ).first()
                 is not None
             ),
+            max_length=column_length(MultipartModel.slug),
         )
         if aggregate is None:
             aggregate = MultipartModel(
@@ -1865,18 +1950,10 @@ def import_archive(
                         if model_data.get("collection")
                         else None
                     )
-                    base_slug = storage.slugify(str(model_data["name"]))
-                    generated_slug = storage.ensure_unique_slug(
-                        base_slug,
-                        lambda value: (
-                            session.exec(
-                                select(Model.id).where(Model.slug == value)
-                            ).first()
-                            is not None
-                        ),
-                    )
+                    imported_name = ingestion.checked_model_name(str(model_data["name"]))
+                    generated_slug = ingestion.unique_model_slug(session, imported_name)
                     model = Model(
-                        name=model_data["name"],
+                        name=imported_name,
                         slug=generated_slug,
                         hash=model_data["hash"],
                         description=model_data.get("description"),
@@ -2129,6 +2206,7 @@ def import_archive(
                             ).first()
                             is not None
                         ),
+                        max_length=column_length(MultipartModel.slug),
                     )
                     existing = MultipartModel(
                         name=aggregate_data["name"],

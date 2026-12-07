@@ -8,16 +8,15 @@ Roadmap feedback belongs in
 [the public roadmap discussion](https://github.com/xiao-villamor/PrintStash/discussions/1).
 Issues are better for confirmed bugs or scoped implementation work.
 
-## Preparing 0.15.1
+## 0.16.0 on main
 
-The [0.15.1 changelog](../CHANGELOG.md#0151) records the scope being
-prepared for 0.15.1: multi-plate 3MF browsing, additional model and archive
-formats, library and multipart workflow improvements, and preview recovery on
-older NAS kernels. These changes are on `main` and await release publication.
+The [0.16.0 preview notes](0.16.0-release-preview.md) cover the work on
+`main`, including Model attachments, the printer workspace, production
+costing, and sliced multi-plate revisions. The [0.16.0 changelog](../CHANGELOG.md#0160)
+tracks the detailed scope.
 
-Read the [0.15.1 upgrade notes](../UPGRADE.md#0151-notes) before updating.
-Download published builds from [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases).
-The 0.15.1 changelog is prepared; image publication is still pending.
+Check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for published images.
+Read the [0.16.0 upgrade notes](../UPGRADE.md#0160-notes) before updating.
 
 SQLite plus local filesystem storage remain the default path; PostgreSQL,
 remote storage, cloud backups, and provider adapters are optional.
@@ -50,7 +49,7 @@ Developed features in the current app:
 - Prometheus `/metrics` endpoint (request latency, ingestion counts, live printer status) and operational health output for database, storage, backup, background jobs, external-library scans, and printer provider readiness
 - Moonraker/Klipper provider with live status, upload/send, optional start, pause/resume/cancel, printer file inventory sync, remote-file start, and job history
 - Optional Spoolman integration (OFF by default): spool inventory display, per-print spool selection, consumption write-back on measured-print completion, and Moonraker-native-hook double-count detection
-- Bambu LAN beta provider with local status, upload/send with explicit opt-in start, and pause/resume/cancel controls; remote file inventory remains unsupported
+- Bambu LAN beta provider with local status, upload/send with explicit opt-in start, and pause/resume/cancel controls; G-code and 3MF inventory under `/cache`
 - PrusaLink and OctoPrint beta providers (status, upload/send, file inventory, pause/resume/cancel), plus Elegoo Neptune 4-family and Centauri Carbon/Carbon 2 support; every provider declares its capabilities, and the UI disables what a printer cannot do
 - Responsive Vite/React UI with a light/dark theme toggle (system-preference aware) and a refreshed mobile layout: a five-slot bottom navigation with an overflow "More" sheet, on-canvas mobile search, slide-out filter drawers, and a floating action button across the library, model detail, upload, taxonomy, profiles, settings, setup, and printer workflows
 - Atomic bulk editing for tags, collections, trash, and revision labels across selected Models

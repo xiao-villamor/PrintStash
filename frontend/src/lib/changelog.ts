@@ -23,6 +23,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.16.0",
+    date: "Dec 2026",
+    changes: [
+      "Verify a backup before upgrading. This release migrates the application database and updates DBOS to 3.7.0. Stop all API and worker processes and restart them together on the same image. See UPGRADE.md.",
+      "Model Documentation has a larger reader, PDF page and width fit, supported video playback, and Markdown editing with a live preview.",
+      "Model descriptions stay readable as the 3D preview resizes. A failed preview offers a retry inside the preview pane.",
+      "Select a plate from a sliced multi-plate revision before sending or queuing. Fleet Queue shows printer work and holds.",
+      "Moonraker administrators can edit existing printer configuration files. Klipper controls include homing, movement, and supported print overrides.",
+      "Save production estimates per piece with filament and machine costs. Print history distinguishes recorded, estimated, and partial costs.",
+      "Connect Claude, ChatGPT, or Codex via MCP with OAuth. Search and organize Models, download originals, upload variants, and work with multipart projects.",
+      "Use MCP to check printers and the print queue, compare tested G-code by estimated run cost, and review print statistics.",
+      "Create API keys with expiry dates and library permissions, and grant collection access with optional inheritance.",
+    ],
+  },
+  {
     version: "0.15.1",
     date: "Oct 2026",
     changes: [

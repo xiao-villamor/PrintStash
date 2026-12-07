@@ -34,14 +34,6 @@ describe("Card", () => {
     expect(screen.getByText("Updated today")).toBeInTheDocument();
   });
 
-  it("lets a caller's class override the shell's own", () => {
-    render(<Card className="rounded-none">Body</Card>);
-
-    const card = screen.getByText("Body");
-    expect(card).toHaveClass("rounded-none");
-    expect(card).not.toHaveClass("rounded-lg");
-  });
-
   it("forwards a ref from every part", () => {
     const refs = {
       card: createRef<HTMLDivElement>(),

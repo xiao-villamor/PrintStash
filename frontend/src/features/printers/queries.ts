@@ -106,6 +106,8 @@ export function usePrinterMaintenance(ids: readonly number[], api = maintenanceA
   return {
     windows: enabled ? windowQueries.flatMap((query) => query.data ?? []) : [],
     logs: enabled ? logQueries.flatMap((query) => query.data ?? []) : [],
+    loadingWindows: enabled && windowQueries.some((query) => query.isPending),
+    loadingLogs: enabled && logQueries.some((query) => query.isPending),
     error: [...windowQueries, ...logQueries].find((query) => query.error)?.error ?? null,
     retry: () =>
       Promise.all(
@@ -272,15 +274,11 @@ export function usePrinterResources(id: number, initialPrinter?: PrinterRead) {
     diagnostics: canAdmin ? (diagnostics.data ?? null) : null,
     config: canConfigure ? (config.data ?? null) : null,
     checkingDiagnostics: diagnostics.isFetching,
+    diagnosticsCheckedAt: diagnostics.dataUpdatedAt,
+    diagnosticsError: canAdmin ? diagnostics.error : null,
     loadingConfig: config.isFetching,
-    error:
-      [
-        detail,
-        jobs,
-        files,
-        ...(canAdmin ? [diagnostics] : []),
-        ...(canConfigure ? [config] : []),
-      ].find((query) => query.error)?.error ?? null,
+    configError: canConfigure ? config.error : null,
+    error: [detail, jobs, files].find((query) => query.error)?.error ?? null,
     refresh,
     refreshAll,
   };
@@ -354,6 +352,8 @@ export function usePrinterCatalogCommands() {
       change(() => deletePrinter(...args)),
   };
 }
+
+export const FLEET_LIVE_REFRESH_MS = 2_000;
 
 /** Queue acknowledgements affect fleet summaries and the printer dashboard. */
 export function refreshFleet(client: QueryClient, session: number): void {

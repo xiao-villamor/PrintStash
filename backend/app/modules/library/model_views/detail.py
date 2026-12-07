@@ -12,6 +12,7 @@ from sqlmodel import Session, col, select
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
     CollectionRole,
+    ExternalLibrary,
     File,
     FileType,
     Metadata,
@@ -30,6 +31,7 @@ from app.modules.derivatives import records as derivative_records
 from app.modules.identity import rbac
 from app.modules.library import collection_tree, provenance
 from app.schemas.models import (
+    ModelLibrarySourceRead,
     ModelRead,
     TrashedSourceFileRead,
 )
@@ -136,7 +138,8 @@ def _provenance_sources(session: Session, model_id: int) -> list[ProvenanceSourc
         cover.provenance_source_id: ModelSourceCoverRead.model_validate(cover)
         for cover in session.exec(
             select(ModelSourceCover).where(
-                col(ModelSourceCover.provenance_source_id).in_(source_ids)
+                col(ModelSourceCover.provenance_source_id).in_(source_ids),
+                ModelSourceCover.position == 0,
             )
         ).all()
     }
@@ -224,9 +227,38 @@ def detail(session: Session, model_id: int, user: User) -> ModelRead | None:
             for file in trashed_sources
             if file.id is not None
         ],
+        library_source=_library_source(session, model_id),
         starred=starred,
         derivatives_revision=derivative_records.model_revision(session, model_id),
     )
+
+
+def _library_source(session: Session, model_id: int) -> ModelLibrarySourceRead | None:
+    """The source a new revision of this Model follows, as ingestion resolves it.
+
+    Ingestion keeps a Model's new files in the source of its first live indexed
+    file when write-back is on there, and in the vault otherwise; with Library
+    sources switched off everything goes to the vault and no source is named.
+    """
+    from app.modules.administration.runtime_config import external_libraries_enabled
+
+    if not external_libraries_enabled(session):
+        return None
+    row = session.exec(
+        select(ExternalLibrary.name, ExternalLibrary.writeback_enabled)
+        .join(File, col(File.external_library_id) == ExternalLibrary.id)
+        .where(
+            File.model_id == model_id,
+            col(File.is_external).is_(True),
+            live(File),
+        )
+        .order_by(col(File.id).asc())
+        .limit(1)
+    ).first()
+    if row is None:
+        return None
+    name, writeback_enabled = row
+    return ModelLibrarySourceRead(name=name, writeback_enabled=writeback_enabled)
 
 
 def artifact_outcomes(

@@ -58,6 +58,8 @@ export async function startArchiveTransfer(taskId: string, file: File): Promise<
     attachTaskToImportJob(taskId, response.job_id);
     toast.info(
       uiText("ZIP preparation continues in the background. We'll notify you when it's ready."),
+      undefined,
+      `archive-review:${response.job_id}`,
     );
   } catch (error) {
     if (controller.signal.aborted) return;

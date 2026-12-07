@@ -1,6 +1,6 @@
 [tools]
 node = "24"
-python = "3.14.8"
+python = "3.14.10"
 pnpm = "10"
 uv = "latest"
 
@@ -11,10 +11,6 @@ VAULT_DATA_ROOT = "./_data"
 VAULT_API_KEY = "devkey"
 VAULT_JWT_SECRET = "dev-jwt-secret"
 VAULT_LOG_LEVEL = "DEBUG"
-
-# Frontend
-NEXT_PUBLIC_API_URL = "http://localhost:8000"
-NEXT_PUBLIC_WS_URL = "ws://localhost:8000"
 
 [tasks."corepack:enable"]
 description = "Enable corepack for pnpm/yarn shims"

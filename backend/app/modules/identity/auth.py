@@ -15,8 +15,8 @@ from sqlmodel import Session, delete, select, update
 
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.core.time import utcnow
-from app.db.models import ApiKey, RefreshToken, User
+from app.core.time import ensure_utc, utcnow
+from app.db.models import ApiKey, ApiKeyAccess, RefreshToken, User
 from app.db.session import get_session_factory
 
 logger = get_logger(__name__)
@@ -38,7 +38,7 @@ def verify_password(plain: str, hashed: str) -> bool:
             # input. Keep that behavior only while validating a legacy hash.
             return _BCRYPT_HASHER.verify(plain.encode("utf-8")[:72], hashed)
         return _PASSWORD_HASH.verify(plain, hashed)
-    except (PwdlibError, TypeError, ValueError):
+    except PwdlibError, TypeError, ValueError:
         return False
 
 
@@ -50,18 +50,12 @@ def _verify_password_and_update(plain: str, hashed: str) -> tuple[bool, str | No
         return True, hash_password(plain)
     try:
         return _PASSWORD_HASH.verify_and_update(plain, hashed)
-    except (PwdlibError, TypeError, ValueError):
+    except PwdlibError, TypeError, ValueError:
         return False, None
 
 
 def _token_hash(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-
-
-def _as_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
 
 
 def create_access_token(
@@ -296,13 +290,34 @@ def authenticate_user(
     return user
 
 
-def create_api_key(session: Session, user_id: int, name: str) -> tuple[ApiKey, str]:
-    raw_key = f"psk_{secrets.token_urlsafe(32)}"
+SCOPED_API_KEY_PREFIX = "psm_"
+
+
+def api_key_is_active(record: ApiKey) -> bool:
+    return record.revoked_at is None and (
+        record.expires_at is None or ensure_utc(record.expires_at) > utcnow()
+    )
+
+
+def create_api_key(
+    session: Session,
+    user_id: int,
+    name: str,
+    *,
+    access: ApiKeyAccess = ApiKeyAccess.ACCOUNT,
+    expires_at: datetime | None = None,
+) -> tuple[ApiKey, str]:
+    prefix = "psk_" if access == ApiKeyAccess.ACCOUNT else SCOPED_API_KEY_PREFIX
+    raw_key = prefix + secrets.token_urlsafe(32)
     record = ApiKey(
         user_id=user_id,
         name=name,
         key_hash=_token_hash(raw_key),
         prefix=raw_key[:12],
+        access=access,
+        expires_at=ensure_utc(expires_at).replace(tzinfo=None)
+        if expires_at is not None
+        else None,
     )
     session.add(record)
     session.commit()
@@ -332,13 +347,13 @@ def revoke_api_key(session: Session, user_id: int, key_id: int) -> bool:
     return True
 
 
-def authenticate_api_key(
+def authenticate_account_api_key(
     session: Session,
     username: str,
     api_key: str,
     *,
     persist_usage: bool = True,
-) -> Optional[User]:
+) -> tuple[User, ApiKey] | None:
     user = get_user_by_username(session, username)
     if not user or not user.is_active:
         logger.info("api key login failed: user=%s not found or inactive", username)
@@ -347,9 +362,9 @@ def authenticate_api_key(
         select(ApiKey)
         .where(ApiKey.user_id == user.id)
         .where(ApiKey.key_hash == _token_hash(api_key))
-        .where(ApiKey.revoked_at.is_(None))
+        .where(ApiKey.access == ApiKeyAccess.ACCOUNT)
     ).first()
-    if record is None:
+    if record is None or not api_key_is_active(record):
         logger.info("api key login failed: user=%s bad key", username)
         return None
     if persist_usage:
@@ -357,4 +372,36 @@ def authenticate_api_key(
         session.add(record)
         session.commit()
     logger.info("api key login success: user=%s", username)
-    return user
+    return user, record
+
+
+def authenticate_api_key(
+    session: Session, username: str, api_key: str, *, persist_usage: bool = True
+) -> User | None:
+    result = authenticate_account_api_key(
+        session, username, api_key, persist_usage=persist_usage
+    )
+    return result[0] if result is not None else None
+
+
+def find_scoped_api_key(session: Session, credential: str) -> ApiKey | None:
+    return session.exec(
+        select(ApiKey)
+        .where(ApiKey.key_hash == _token_hash(credential))
+        .where(ApiKey.access != ApiKeyAccess.ACCOUNT)
+    ).first()
+
+
+def note_scoped_api_key_use(session: Session, record: ApiKey) -> None:
+    now = utcnow().replace(tzinfo=None)
+    cutoff = now - timedelta(minutes=5)
+    previous = record.last_used_at
+    if previous is not None and ensure_utc(previous).replace(tzinfo=None) >= cutoff:
+        return
+    session.exec(
+        update(ApiKey)
+        .where(ApiKey.id == record.id)
+        .where(ApiKey.revoked_at.is_(None))
+        .values(last_used_at=now)
+    )
+    session.commit()

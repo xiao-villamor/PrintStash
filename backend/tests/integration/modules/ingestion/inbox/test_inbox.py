@@ -799,6 +799,40 @@ class TestListVisible:
 
         assert {row.id for row in rows} >= {mine.id, done.id}
 
+    @pytest.mark.parametrize("include_completed", [False, True])
+    def test_pending_import_results_keep_visibility_in_sql(
+        self,
+        db_session,
+        make_user,
+        make_inbox_item,
+        make_inbox_result,
+        sql_statements,
+        include_completed,
+    ):
+        owner, other = make_user(), make_user()
+        expected = []
+        bounds = []
+        for i in range(32):
+            visible = i % 4 != 3
+            state = InboxItemState.COMPLETED if i % 4 == 2 else InboxItemState.CAPTURED
+            row = make_inbox_item(owner if visible else other, state=state)
+            make_inbox_result(row)
+            if visible and (include_completed or state != InboxItemState.COMPLETED):
+                expected.append(row.id)
+            if i in (3, 31):
+                inbox.list_visible(
+                    db_session, owner, include_completed=include_completed
+                )
+                with sql_statements.recording():
+                    items = inbox.list_visible(
+                        db_session, owner, include_completed=include_completed
+                    )
+                assert [item.id for item in items] == expected[::-1]
+                bounds.append(
+                    (sql_statements.count, sql_statements.max_bound_parameters)
+                )
+        assert bounds[0] == bounds[1]
+
 
 class TestPruneHistory:
     def test_prune_history_removes_only_old_terminal_items(

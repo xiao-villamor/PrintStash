@@ -1,29 +1,23 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="frontend/public/logo-dark.svg" />
-  <img src="frontend/public/logo.svg" alt="PrintStash logo" width="320" />
-</picture>
+<a href="screenshots/printstash-logo-dark.gif#gh-dark-mode-only"><img src="screenshots/printstash-logo-dark.gif" alt="PrintStash logo" height="160" /></a><a href="screenshots/printstash-logo-light.gif#gh-light-mode-only"><img src="screenshots/printstash-logo-light.gif" alt="PrintStash logo" height="160" /></a>
 
-# PrintStash
+### From model to print
 
-Self-hosted library for 3D models, G-code revisions, and print history.<br />
-Keep each model's files, slicer settings, and print results together.
+A self-hosted library for your 3D printing workflow. Browse models from local folders, NAS, and S3 in one place. Preview G-code, estimate costs, and send tested revisions to your printers.
 
-[![Release](https://img.shields.io/github/v/release/xiao-villamor/PrintStash?style=flat-square&color=22c55e)](https://github.com/xiao-villamor/PrintStash/releases/latest)
-[![CI](https://img.shields.io/github/actions/workflow/status/xiao-villamor/PrintStash/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/xiao-villamor/PrintStash/actions/workflows/ci.yml)
-[![Docker](https://img.shields.io/badge/docker-ghcr.io-2496ED?logo=docker&logoColor=white&style=flat-square)](https://github.com/xiao-villamor/PrintStash/pkgs/container/printstash)
-[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat-square)](./LICENSE)
-[![Status: core stable](https://img.shields.io/badge/status-core%20stable-22c55e?style=flat-square)](#project-status--roadmap)
-[![Integrations: beta](https://img.shields.io/badge/integrations-beta-f59e0b?style=flat-square)](#printer-compatibility)
+[![Release](https://img.shields.io/github/v/release/xiao-villamor/PrintStash?style=flat&label=Release&labelColor=252c36&color=414b5b)](https://github.com/xiao-villamor/PrintStash/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/xiao-villamor/PrintStash/ci.yml?branch=main&style=flat&label=CI&labelColor=252c36)](https://github.com/xiao-villamor/PrintStash/actions/workflows/ci.yml)
+[![Docker on GHCR](https://img.shields.io/badge/Docker-GHCR-414b5b?style=flat&labelColor=252c36&logo=docker&logoColor=white)](https://github.com/xiao-villamor/PrintStash/pkgs/container/printstash)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-414b5b?style=flat&labelColor=252c36)](./LICENSE)
+[![Core: stable](https://img.shields.io/badge/Core-Stable-225b48?style=flat&labelColor=252c36)](#project-status--roadmap)
+[![Integrations: beta](https://img.shields.io/badge/Integrations-Beta-714b27?style=flat&labelColor=252c36)](#printer-compatibility)
 
-[**Get Started**](#quick-start) · [**Documentation**](https://www.printstash.org/en/docs/) · [**Releases**](https://github.com/xiao-villamor/PrintStash/releases) · [**Contributing**](#contributing)
-
-<a href="screenshots/02-model-detail.png">
-  <img src="screenshots/02-model-detail.png" alt="A Model's 3D preview beside its recommended G-code, slicer settings, and printer actions" width="960" />
-</a>
+[**Quick Start**](#quick-start) · [**Documentation**](https://www.printstash.org/en/docs/) · [**Releases**](https://github.com/xiao-villamor/PrintStash/releases) · [**Contributing**](#contributing)
 
 </div>
+
+https://github.com/user-attachments/assets/62b11a85-ad33-407d-8043-fc969ba361d6
 
 ## Quick Start
 
@@ -36,9 +30,12 @@ The default is one container, SQLite, and a persistent volume at `/data`.
 > account becomes the administrator**. For remote access, configure [TLS and access controls](https://www.printstash.org/en/docs/getting-started/installation/#reverse-proxy-with-tls).
 
 ```bash
-mkdir -p printstash && cd printstash
-curl -fsSL https://raw.githubusercontent.com/xiao-villamor/PrintStash/v0.15.1/docker-compose.yml -o docker-compose.yml
-printf 'PRINTSTASH_VERSION=0.15.1\n' > .env
+mkdir -p printstash && cd printstash &&
+release_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/xiao-villamor/PrintStash/releases/latest) &&
+release_tag=${release_url##*/} &&
+printf '%s\n' "$release_tag" | grep -Eq '^v[0-9]+[.][0-9]+[.][0-9]+$' &&
+curl -fsSL "https://raw.githubusercontent.com/xiao-villamor/PrintStash/$release_tag/docker-compose.yml" -o docker-compose.yml &&
+printf 'PRINTSTASH_VERSION=%s\n' "${release_tag#v}" > .env &&
 docker compose up -d
 ```
 
@@ -56,45 +53,26 @@ read the [upgrade notes](#project-status--roadmap) first.
 
 ## Features
 
-- **Library:** Collections, tags, filters, favorites, saved views, and multipart
-  models. Optional [AI search](https://www.printstash.org/en/docs/guides/ai-search/)
-  supports local models and compatible inference servers.
-- **Imports:** Upload files and archives (ZIP, 7z, RAR, TAR), index folders or NAS in place, and review
-  [browser captures](https://www.printstash.org/en/docs/guides/browser-capture/).
-  Remote sources are read-only; mounted folders can accept new files without
-  overwriting originals.
-- **Previews and revisions:** View meshes and G-code layers, compare slicer
-  settings, mark tested revisions, and open files in your slicer.
-- **Printers and queues:** Monitor temperatures, send G-code, control prints,
-  and queue copies across printer groups. Actions depend on the integration.
-- **Materials and history:** Filament profiles, print outcomes, time and cost
-  tracking, plus optional [Spoolman](https://github.com/Donkie/Spoolman) integration.
-- **Backups and access:** Verified backups, file audits, trash recovery, library
-  export, user permissions, API keys, and OIDC/SSO.
-  **Library source originals need separate backups.**
+- **Build your library.** Upload files and archives (ZIP, 7z, RAR, TAR),
+  review [browser captures](https://www.printstash.org/en/docs/guides/browser-capture/),
+  and [index existing files in place](docs/library-sources.md). Organize models
+  with collections, tags, favorites, and saved views. Optional
+  [AI search](https://www.printstash.org/en/docs/guides/ai-search/) supports local
+  models and compatible inference servers.
+- **Keep track of what works.** Preview meshes and G-code layers, compare slicer
+  settings, and mark known-good revisions for the next print.
+- **Plan and run prints.** Estimate per-piece material and machine costs, reuse
+  margin and tax templates, and queue copies across printer groups. Track print
+  outcomes and filament use. Printer actions vary by integration.
+- **Run it on your own infrastructure.** Manage access with user permissions,
+  API keys, and OIDC. Use verified backups, file audits, and trash recovery.
+  Keep separate backups of originals on Library sources.
 
 **PrintStash does not slice models or verify that G-code is safe for your printer.**
 STL, 3MF, OBJ, GLB/glTF, PLY, Rhino 3DM, FBX, STEP/STP, DXF, G-code, and `.bgcode` are accepted; DXF has no preview,
 and BGCODE conversion has [limits](https://www.printstash.org/en/docs/reference/known-limitations/#files-and-previews).
 Print queues use plain-text G-code. Material or nozzle mismatches block
 automatic routing; unknown material state does not.
-
-## Screenshots
-
-<details>
-<summary>Library, G-code revisions, and printers</summary>
-
-| Model Library | G-code Revisions | Printer Management |
-| --- | --- | --- |
-| [![Library with Collections, filters, favorites, and model previews](screenshots/01-vault-overview.png)](screenshots/01-vault-overview.png) | [![G-code revisions with needs-test and known-good labels](screenshots/04-artifact-compare.png)](screenshots/04-artifact-compare.png) | [![Moonraker printer showing print progress, temperatures, and controls](screenshots/05-printer-live.png)](screenshots/05-printer-live.png) |
-
-### Demo
-
-![PrintStash library, Model details, revisions, and printer workflow](screenshots/00-demo-v010.gif)
-
-Screenshots use demonstration data. The GIF shows an earlier version of the interface.
-
-</details>
 
 ## Printer Compatibility
 
@@ -106,7 +84,7 @@ unless noted.
 | --- | --- | --- |
 | **Moonraker / Klipper** | Stable | Remote files, matching print history, measured filament use |
 | **Elegoo Neptune 4 / Pro / Plus / Max** | Via Moonraker | Dedicated setup preset |
-| **Bambu LAN** | Beta | External-job history; file recovery depends on the printer cache. No remote file listing |
+| **Bambu LAN** | Beta | Syncs G-code and 3MF files under `/cache`. External-job file recovery depends on the cache; remote deletion is unavailable |
 | **PrusaLink** | Beta | Local FDM; remote files and validated `.bgcode` upload. No Prusa Connect |
 | **OctoPrint / OctoPi** | Beta | Remote files |
 | **Elegoo Centauri Carbon / Carbon 2** | Beta | No file listing or history import. Carbon 2 upload unconfirmed on hardware |
@@ -130,23 +108,20 @@ See the [repository guides](docs/README.md) for deployment and operator referenc
 
 ## Project Status & Roadmap
 
-**PrintStash 0.15.1** includes multi-plate 3MF browsing, additional model and
-archive formats, clearer library and multipart workflows, and preview
-recovery on older NAS kernels. See the [release notes](CHANGELOG.md#0151)
-for details and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
-for available images.
+**PrintStash 0.16.0 on `main`** includes a larger attachment reader, playable
+video, PDF fit controls, a more readable Model description, and updates to
+printer workflows and production costing. See the [0.16.0 changelog](CHANGELOG.md#0160)
+and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for
+published images.
 
 **Stable today:** the library, G-code revisions with known-good tagging, backups and restore,
 and the one-container Docker deploy on SQLite. **Beta:** the printer integrations marked Beta
 in [Printer Compatibility](#printer-compatibility), meaning Bambu LAN, PrusaLink, OctoPrint and
 the Elegoo Centauri Carbon models.
 
-**Upgrading to 0.15.1:** take a verified backup, stop all API and worker
-processes, and upgrade them together on the same image. Allow
-background processing to refresh changed previews and metadata. Keep the
-previous image and pre-upgrade backup for rollback.
-Read the [0.15.1 upgrade instructions](UPGRADE.md#0151-notes), including the
-additional steps for installations on older releases.
+**Planning an upgrade to 0.16.0?** Verify a backup and upgrade all API and
+worker processes together. See the [0.16.0 upgrade instructions](UPGRADE.md#0160-notes)
+for the database changes and rollback steps.
 
 ## Contributing
 

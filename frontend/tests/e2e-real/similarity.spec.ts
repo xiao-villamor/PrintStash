@@ -1,10 +1,18 @@
 /** Standalone similarity retains the independently printable Models after human review. */
+import { selectModelDetailTab } from "../model-detail-navigation";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test, expect } from "./helpers";
-import { modelCard, openFilters } from "./util";
+import { collapseNavigationSidebar, modelCard, openFilters } from "./util";
+import type { Page } from "@playwright/test";
 
 const API = `http://127.0.0.1:${process.env.PLAYWRIGHT_REAL_API_PORT ?? 8410}`;
+
+function similarCandidatesFilter(page: Page) {
+  return page
+    .getByRole("group", { name: "Has similar candidates", exact: true })
+    .getByRole("button", { name: "Yes", exact: true });
+}
 
 test.use({ trace: "retain-on-failure" });
 
@@ -25,7 +33,12 @@ function calibrationCube(offset: number) {
 }
 
 test.describe("Standalone similarity", () => {
-  test("keeps a pointer selection when lazy filter values arrive", async ({ page }) => {
+  test("keeps a pointer selection when lazy filter values arrive", async ({ page }, testInfo) => {
+    const collection = await page.request.post("/api/v1/collections", {
+      data: { name: `Filter check ${Date.now()}` },
+    });
+    expect(collection.status()).toBe(201);
+    const { id } = await collection.json();
     let release = () => {};
     const pending = new Promise<void>((resolve) => {
       release = resolve;
@@ -36,14 +49,18 @@ test.describe("Standalone similarity", () => {
     });
     try {
       await page.goto("/?type=all&sort=date-desc");
-      await expect(page.getByRole("main").getByText(/^\d+ items? shown$/)).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Models", exact: true })).toBeVisible();
       await expect(page.getByRole("complementary").locator(".animate-pulse")).toHaveCount(0);
+      await collapseNavigationSidebar(page);
       await openFilters(page);
-      const loading = page.getByRole("status", { name: "Loading filter values…", exact: true });
+      const filters = page.getByRole("dialog", { name: "Filter Models", exact: true });
+      const loading = filters.getByRole("status").filter({ hasText: "Loading filter values…" });
       await expect(loading).toBeVisible();
-      const checkbox = page.getByRole("checkbox", { name: "Has similar candidates" });
-      await checkbox.scrollIntoViewIfNeeded();
-      const box = await checkbox.boundingBox();
+      const filter = similarCandidatesFilter(page);
+      await filter.scrollIntoViewIfNeeded();
+      await page.evaluate(() => document.fonts.ready);
+      await filters.screenshot({ path: testInfo.outputPath("filters-loading.png") });
+      const box = await filter.boundingBox();
       expect(box).not.toBeNull();
       await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
       await page.mouse.down();
@@ -53,12 +70,18 @@ test.describe("Standalone similarity", () => {
       release();
       expect((await response).ok()).toBe(true);
       await expect(loading).toHaveCount(0);
+      expect(await filter.boundingBox()).toEqual(box);
       await page.mouse.up();
 
-      await expect(checkbox).toBeChecked();
+      await expect(filter).toHaveAttribute("aria-pressed", "true");
       await expect(page).toHaveURL(/has_similar_candidates=yes/);
+      await filters.screenshot({ path: testInfo.outputPath("filters-selected.png") });
+      await page.reload();
+      await openFilters(page);
+      await expect(filter).toHaveAttribute("aria-pressed", "true");
     } finally {
       release();
+      await page.request.delete(`/api/v1/collections/${id}`);
     }
   });
   test("keeps a draft budget while a real analysis refreshes settings", async ({ page }) => {
@@ -69,7 +92,6 @@ test.describe("Standalone similarity", () => {
     await page.goto("/library/similar");
     await page.getByRole("tab", { name: "Analysis settings", exact: true }).click();
     const form = page.getByRole("form", { name: "Similar models" });
-    await form.getByText("Advanced settings", { exact: true }).click();
     const budget = form.getByRole("spinbutton", { name: "Triangle limit per mesh" });
     await budget.fill("150000");
     const remote = await page.request.patch(`${API}/api/v1/similarity/settings`, {
@@ -115,7 +137,7 @@ test.describe("Standalone similarity", () => {
     });
     await page.getByRole("tab", { name: "Analysis settings", exact: true }).click();
     const settings = page.getByRole("form", { name: "Similar models" });
-    const enabled = settings.getByRole("checkbox", { name: "Enable similarity analysis" });
+    const enabled = settings.getByRole("switch", { name: "Enable similarity analysis" });
     if (!(await enabled.isChecked())) await enabled.click();
     await settings.getByRole("button", { name: "Save settings" }).click();
     await expect(page.getByText("Similarity settings saved")).toBeVisible();
@@ -156,8 +178,8 @@ test.describe("Standalone similarity", () => {
         await dialog
           .locator('input[accept=".gcode,.g,.gco,.bgcode,.gcode.3mf"]')
           .setInputFiles({ name: `${name}.gcode`, mimeType: "text/plain", buffer: revision });
-        await page.getByPlaceholder("e.g. Bracket v2").fill(name);
-        await page.getByRole("button", { name: /upload to vault/i }).click();
+        await page.getByRole("textbox", { name: "Model name", exact: true }).fill(name);
+        await page.getByRole("button", { name: /upload to library/i }).click();
         await expect(dialog).toHaveCount(0);
         await page.getByRole("button", { name: "Notifications" }).click();
         const task = page.getByText(`Upload ${name}`, { exact: true }).locator("..");
@@ -176,7 +198,7 @@ test.describe("Standalone similarity", () => {
         });
       }
       await page.goto(`/models/${models[0].id}`);
-      await page.getByRole("tab", { name: "Similar", exact: true }).click();
+      await selectModelDetailTab(page, "Similar");
       const [findResponse] = await Promise.all([
         page.waitForResponse(
           (response) =>
@@ -195,15 +217,21 @@ test.describe("Standalone similarity", () => {
         await expect(modelCard(page, models[0].name)).toBeVisible();
         await expect(page.getByRole("complementary").locator(".animate-pulse")).toHaveCount(0);
         await openFilters(page);
-        await page.getByRole("checkbox", { name: "Has similar candidates" }).click();
+        await similarCandidatesFilter(page).click();
         await expect(page).toHaveURL(/has_similar_candidates=yes/);
         await page.keyboard.press("Escape");
-        const views = page
-          .getByRole("navigation", { name: "Quick access" })
-          .locator('button[data-menu-trigger][aria-haspopup="dialog"]');
-        await views.click();
-        await page.getByText("Save current view").click();
-        await page.getByPlaceholder("Ready to print").fill(viewName);
+        const openViews = async () => {
+          const pane = page.getByRole("complementary", { name: "Saved views", exact: true });
+          if (!(await pane.isVisible()))
+            await page
+              .getByRole("navigation", { name: "Navigation", exact: true })
+              .getByRole("button", { name: "Saved views", exact: true })
+              .click();
+          await pane.getByRole("button", { name: "Manage saved views" }).click();
+          return page.getByRole("dialog", { name: "Saved views", exact: true });
+        };
+        await (await openViews()).getByRole("button", { name: "Save current view" }).click();
+        await page.getByRole("textbox", { name: "View name", exact: true }).fill(viewName);
         const [savedView] = await Promise.all([
           page.waitForResponse(
             (response) =>
@@ -215,8 +243,7 @@ test.describe("Standalone similarity", () => {
         expect(savedView.ok(), await savedView.text()).toBe(true);
         expect((await savedView.json()).name).toBe(viewName);
         await page.goto("/");
-        await views.click();
-        await page.getByRole("button", { name: viewName, exact: true }).click();
+        await (await openViews()).getByRole("button", { name: viewName, exact: true }).click();
         await expect(page).toHaveURL(/has_similar_candidates=yes/);
         for (const model of models) await expect(modelCard(page, model.name)).toBeVisible();
       });

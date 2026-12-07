@@ -318,8 +318,9 @@ Also good to know:
 
 To index an existing library folder, add a mount such as
 `/path/to/library:/library:ro` to the service's existing volume list, then add
-`/library` as a Library source in the app. Remove `:ro` only if you want the app
-to write into that folder.
+`/library` as a Library source in the app. A new source is read-only and writes
+nothing into the folder, so `:ro` is enough. Remove `:ro` only for a source whose
+write-back you switch on, so new revisions are created inside that folder.
 
 ## Upload limits
 
@@ -353,6 +354,8 @@ These defaults apply when the setting is omitted.
 | --- | --- | --- |
 | `VAULT_SETUP_MODE` | `disabled` in the API; `trusted_network` in Compose | How an unconfigured installation gets its first administrator. `trusted_network`: browser registration from the local network. `environment`: created at startup from `VAULT_SETUP_ADMIN_*`; the browser cannot register. `disabled`: no first-run path; use it for an internet-facing installation once set up. Contradicting combinations (credentials without `environment`, or `environment` without valid credentials) keep setup closed and the setup page names the variables to fix. |
 | `VAULT_SETUP_ALLOWED_HOSTS` | Empty | Extra comma-separated hostnames allowed for initial registration. Localhost, private addresses, `.local`, `.localhost`, and `.home.arpa` are already allowed. Tailscale names (`*.ts.net`) and `100.x` addresses must be listed here. |
+| `VAULT_ANALYTICS_URL` | `duckdb:///analytics/prints.duckdb` in the image and basic Compose, empty in advanced Compose and from-source installs | Enable the local projection with a DuckDB file inside `VAULT_DATA_ROOT`. Use one process with `VAULT_PROCESS_ROLE=all` and `VAULT_API_RUNS_JOBS=true`. From-source installs also need `uv sync --extra analytics`. Leave the URL empty for split workers or multiple API replicas. Inspect projection status in `/api/v1/health/details`. Statistics uses the current DuckDB projection and reads the transactional vault while the projection is disabled, pending, or unavailable. |
+| `VAULT_ANALYTICS_TELEMETRY_RETENTION` | `90d` | Default retention for printer telemetry. Use `forever` or a duration between `1d` and `3650d`. An administrator can override or restore the default under **Settings → Maintenance → Printer telemetry retention**. Shortening deletes expired readings in the background. |
 | `VAULT_SETUP_ADMIN_USERNAME` | Empty | With `VAULT_SETUP_MODE=environment`, creates the first administrator at startup when the installation has no owner. The administrator then signs in and chooses storage. Used once: it never changes an existing account. See [first use](first-run.md#an-administrator-from-the-deployment). |
 | `VAULT_SETUP_ADMIN_PASSWORD` | Empty | Password for that administrator, at least 8 characters. Required in `environment` mode. Changing it later does not change the account's password. |
 | `VAULT_SETUP_ADMIN_EMAIL` | Empty | Optional email for that administrator. |
@@ -381,17 +384,42 @@ on the API for your provider:
 | `VAULT_OIDC_DISPLAY_NAME` | `Single sign-on` | Login button text. |
 | `VAULT_OIDC_ALLOW_INSECURE_HTTP` | `false` | Allow HTTP provider endpoints for local testing only. |
 
+### Remote MCP
+
+Set `VAULT_MCP_PUBLIC_URL` to the exact HTTPS URL of your vault ending in
+`/mcp`, for example `https://vault.example.com/mcp`. Leave it empty to disable
+remote MCP. PrintStash serves both the MCP resource and its OAuth authorization
+server. People can approve access with their PrintStash password or the vault's
+optional single sign-on.
+
+The proxy must preserve the configured public host and pass through bearer
+authorization. The bundled frontend proxy routes `/mcp`, the consent path under
+it, the OAuth endpoints and both metadata documents. For an external proxy,
+forward `/mcp`, `/mcp/consent/`, `/authorize`, `/token`, `/register`,
+`/revoke`, `/.well-known/oauth-authorization-server` and
+`/.well-known/oauth-protected-resource/mcp` to the API.
+
+PrintStash supports authorization code with S256 PKCE, client ID metadata
+documents and dynamic client registration. An approved scope grants access only
+within the user's role and collection permissions. See
+[how to connect a client](mcp.md#connect-from-printstash).
+
 ### Imports, capacity, and diagnostics
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `VAULT_MAX_UPLOAD_MB` | `512` | Per-file upload cap; also adjust `NGINX_CLIENT_MAX_BODY_SIZE` as above. |
-| `VAULT_PORTABLE_MANIFEST_MAX_MB` | `128` | Portable archive manifest cap. |
+| `VAULT_MAX_ARCHIVE_ENTRIES` | `500` | Files an archive import may hold, counting every opened inner archive. |
+| `VAULT_MAX_ARCHIVE_ENTRY_MB` | `512` | Largest single file inside an archive. |
+| `VAULT_MAX_ARCHIVE_UNCOMPRESSED_MB` | `2048` | Uncompressed size of an archive import, counting every opened inner archive. |
+| `VAULT_MAX_ARCHIVE_DEPTH` | `32` | Folder depth of a path inside an archive, through its inner archives. |
+| `VAULT_MAX_ARCHIVE_PATH_BYTES` | `1024` | Length of a path inside an archive, through its inner archives. |
+| `VAULT_MAX_ARCHIVE_LAYERS` | `3` | Archive layers an archive import opens. The uploaded archive is layer 1 and an archive inside it is layer 2; `1` opens only the upload. From 1 to 8. Raising it never lifts the other archive limits. |
+| `VAULT_MAX_ARCHIVE_COMPRESSION_RATIO` | `200` | An archive inside an upload that expands to more than this many times its own size is skipped, once it holds over 1 MiB. |
 | `VAULT_STAGING_MAX_PENDING` | `32` | Pending staging capacity. |
 | `VAULT_STAGING_MAX_ACTIVE_PER_USER` | `4` | Concurrent active staging operations per user. |
 | `VAULT_STAGING_MAX_GB` | `4` | Staging disk budget. |
 | `VAULT_STAGING_MIN_FREE_GB` | `1` | Minimum free disk space for staging. |
-| `VAULT_MEDIA_WORKER_TIMEOUT_SECONDS` | `180` | Media worker timeout. |
 | `VAULT_SQLITE_SYNCHRONOUS` | `NORMAL` | SQLite durability mode. |
 | `VAULT_SQLITE_POOL_SIZE` | `24` | SQLite connections kept open. Each holds a parsed schema and page cache (a few MiB); one reopened under load costs a schema parse per use. |
 | `VAULT_LOG_LEVEL` | `INFO` | API logging level. |
@@ -406,7 +434,7 @@ path outside a persistent mount loses state on container replacement.
 ### Background work
 
 The image's SQLite notification adapter is on by default. The image build
-applies an exact-source-checked patch to the locked DBOS 3.5.0 SDK and sets
+applies an exact-source-checked patch to the locked DBOS 3.7.0 SDK and sets
 `VAULT_JOBS_SQLITE_QUEUE_NOTIFICATIONS=true`; startup verifies the patch's
 manifest and adapter hash, and an incompatible or missing patch refuses to
 start. A build with `--build-arg PRINTSTASH_DBOS_NOTIFICATIONS=false` keeps the
@@ -493,6 +521,32 @@ docker compose pull && docker compose up -d
 Read [UPGRADE.md](../UPGRADE.md) and make a backup before updating. Check health
 at `http://localhost:3000/api/v1/health` (use your chosen host/port).
 
+### Connecting to printers
+
+The default bridge network reaches printers on your LAN without extra
+configuration. PrintStash opens each printer connection itself, and Docker
+forwards it through the host, so any printer the host can reach, the container
+can reach too. Host networking is not needed.
+
+If a printer shows as offline, open it and run **Diagnostics**:
+
+- **Use the printer's IP address**, for example `http://192.168.1.50:7125`.
+  Names ending in `.local` (`mk4.local`, `octopi.local`) are resolved with
+  multicast DNS, which does not reach the container, so they usually fail. The
+  **Printer address** check names this case. Give the printer a fixed address
+  with a DHCP reservation in your router so the IP does not change.
+- **Turn on the printer's local network access.** Bambu printers need LAN-only
+  mode, plus developer mode on recent firmware; Elegoo Centauri Carbon 2 needs
+  **LAN Only**. See
+  [provider support](provider-support.md) for each printer.
+- **Check the route from the host.** If the printer is on another VLAN or
+  subnet, or a host firewall filters forwarded traffic, test from the host
+  first (`curl http://<printer-ip>:7125/server/info` for Moonraker). If the
+  host cannot reach it, the container cannot either.
+- **Check for a subnet clash.** Docker's networks use `172.17.0.0/16` and nearby
+  ranges by default. If your LAN uses the same range, set `default-address-pools`
+  in Docker's `daemon.json` to a range your LAN does not use.
+
 ## Advanced deployment: every setting, PostgreSQL and S3
 
 [docker-compose.advanced.yml](../docker-compose.advanced.yml) is the reference
@@ -558,6 +612,9 @@ staged, and local AI Search models (`/data/ai-models`) are there for workers
 embedding while indexing and for a download wherever its Job runs. A worker
 refuses to start on SQLite or without `VAULT_SHARED_STORAGE=true`, saying why.
 Keep exactly one API container per vault.
+
+A worker waits until the API has finished first-run setup before it binds the
+vault, so workers can be started together with a fresh API.
 
 The engine keeps its own state beside the vault database (SQLite) or in the
 `dbos` schema (PostgreSQL). It is disposable, not part of a backup, and rebuilt

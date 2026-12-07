@@ -12,6 +12,7 @@ import {
   sendJson,
 } from "@/lib/api/request";
 import {
+  ArchiveIntake,
   ArtifactOutcomeRead,
   FileRevisionUpdate,
   ImportedPrintJobRead,
@@ -19,6 +20,7 @@ import {
   ListModelPageParams,
   ListModelsParams,
   ManualPrintJobCreate,
+  FailureCategory,
   ModelBatchResult,
   ModelEditBatchResult,
   ModelListItem,
@@ -118,6 +120,13 @@ export function starModel(id: number): Promise<ModelStarRead> {
   return sendJson<ModelStarRead>(`/api/v1/models/${id}/star`, "PUT", {});
 }
 
+/** Recreate a Model's multi-angle views; the producers do the work later. */
+export function regenerateModelPreviews(id: number): Promise<{ queued: number }> {
+  return requestApi<{ queued: number }>(`/api/v1/models/${id}/previews/regenerate`, {
+    method: "POST",
+  });
+}
+
 export async function unstarModel(id: number): Promise<ModelStarRead> {
   const path = `/api/v1/models/${id}/star`;
   return requestApi<ModelStarRead>(path, { method: "DELETE" });
@@ -208,6 +217,14 @@ export function createManualPrintJob(
   payload: ManualPrintJobCreate,
 ): Promise<ModelPrintJobRead> {
   return sendJson<ModelPrintJobRead>(`/api/v1/models/${modelId}/print-jobs`, "POST", payload);
+}
+
+export function updatePrintFailureCategory(jobId: number, category: FailureCategory) {
+  return sendJson<{ failure_category: FailureCategory }>(
+    `/api/v1/models/print-jobs/${jobId}/failure-category`,
+    "PATCH",
+    { failure_category: category },
+  );
 }
 
 export function importPrintJobsFromPrinter(
@@ -422,7 +439,7 @@ export function inspectArchive(
 
 export function selectArchiveEntries(
   archiveId: string,
-  payload: { names: string[]; collection?: string; tags?: string },
+  payload: { names: string[]; collection?: string; tags?: string; intake?: ArchiveIntake },
 ): Promise<JobAccepted> {
   return sendJson<JobAccepted>(`/api/v1/ingest/archive/${archiveId}/select`, "POST", payload);
 }

@@ -1,11 +1,40 @@
 /** Existing deep links keep their route identity, public boundary and repeated search parameters. */
-import { afterAll, describe, expect, it } from "vitest";
+import type { ErrorInfo } from "react";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { router } from "../router";
 import { parseAppSearch } from "@/lib/router-search";
 
 afterAll(() => router.history.destroy());
 
 describe("router", () => {
+  it("reloads when a route chunk cannot be loaded", () => {
+    const reload = vi.fn<() => void>();
+    vi.stubGlobal("window", { location: { reload } });
+    try {
+      router.options.defaultOnCatch?.(
+        new TypeError("Failed to fetch dynamically imported module"),
+        { componentStack: "" },
+      );
+
+      expect(reload).toHaveBeenCalledOnce();
+      expect(sessionStorage.getItem("chunk-reload")).toBe("1");
+    } finally {
+      vi.unstubAllGlobals();
+      sessionStorage.removeItem("chunk-reload");
+    }
+  });
+
+  it("does not consume the reload budget for a thrown string", () => {
+    // SAFETY: React can pass a thrown string at runtime; the callback checks instanceof Error.
+    const onCatch = router.options.defaultOnCatch as (
+      error: Error | string,
+      info: ErrorInfo,
+    ) => void;
+    onCatch("Failed to fetch dynamically imported module", { componentStack: "" });
+
+    expect(sessionStorage.getItem("chunk-reload")).toBeNull();
+  });
+
   it.each([
     { path: "/", route: "/_app/" },
     { path: "/search", route: "/_app/search" },

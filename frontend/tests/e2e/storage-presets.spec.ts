@@ -52,7 +52,7 @@ test.describe("storage presets", () => {
         }),
       );
       await page.goto("/settings?section=remote-storage");
-      const remote = page.getByRole("region", { name: "Remote storage" });
+      const remote = page.getByRole("group", { name: "Connections" });
       await remote.getByRole("button", { name: "Add remote connection" }).click();
       const form = page.getByRole("dialog", { name: "Add remote connection" });
       await form

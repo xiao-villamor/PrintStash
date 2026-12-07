@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     admin,
+    analytics,
     artifact_cache,
     artifact_uploads,
     auth,
@@ -25,6 +26,9 @@ from app.api.v1 import (
     multipart_models,
     notifications,
     outliner,
+    pricing_templates,
+    printer_config_files,
+    printer_inspection,
     printer_profiles,
     printers,
     provider_connections,
@@ -47,6 +51,7 @@ from app.bootstrap.optional_features import (
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(health.router)
+api_router.include_router(analytics.router)
 api_router.include_router(setup.router)
 api_router.include_router(storage.router)
 api_router.include_router(vault_migration.router)
@@ -73,10 +78,13 @@ install_search_routes(api_router)
 api_router.include_router(files.router)
 api_router.include_router(filaments.router)
 api_router.include_router(printer_profiles.router)
+api_router.include_router(pricing_templates.router)
 api_router.include_router(slicer_profiles.router)
 api_router.include_router(taxonomy.router)
 api_router.include_router(documents.router)
 api_router.include_router(printers.router)
+api_router.include_router(printer_config_files.router)
+api_router.include_router(printer_inspection.router)
 api_router.include_router(backup.router)
 api_router.include_router(config.router)
 api_router.include_router(artifact_cache.router)

@@ -14,6 +14,7 @@ import {
   openModelPage,
   backupFromAccepted,
   clickModelAction,
+  collapseNavigationSidebar,
   createBackupViaApi,
   seedExpiredStaging,
   uploadGcodeModel,
@@ -167,7 +168,7 @@ const storageInsightsExample: StorageInventoryReport = {
 };
 
 async function openAiSearchSettings(page: Page) {
-  const ready = page.getByRole("button", { name: "Technical settings", exact: true });
+  const ready = page.getByRole("link", { name: "Technical settings", exact: true });
   for (let attempt = 0; attempt < 3; attempt++) {
     await page.goto("/settings?section=ai-search", { waitUntil: "domcontentloaded" });
     try {
@@ -196,6 +197,98 @@ test.describe("settings", () => {
       }, path);
       expect(browserResponse.status, `${path} through Vite: ${browserResponse.body}`).toBe(200);
     }
+  });
+
+  test("persists a new preview colour from the desktop palette", async ({ page }) => {
+    await page.goto("/settings?section=previews");
+    await collapseNavigationSidebar(page);
+    const colours = page.getByRole("radiogroup", { name: "Colour" });
+    const sage = colours.getByRole("radio", { name: "Sage", exact: true });
+    await expect(sage).toBeEnabled();
+    const rows = await colours
+      .getByRole("radio")
+      .evaluateAll((radios) =>
+        radios.map((radio) => radio.parentElement?.getBoundingClientRect().y),
+      );
+    expect(new Set(rows).size).toBe(1);
+    const selected = colours.getByRole("radio", { checked: true });
+    const original = await selected.getAttribute("aria-label");
+    if (!original) throw new Error("The palette must identify the current colour");
+    const apply = page.getByRole("button", { name: "Apply look", exact: true });
+    const selectColour = async (colour: string) => {
+      const radio = colours.getByRole("radio", { name: colour, exact: true });
+      await expect(radio).toBeEnabled();
+      if (await radio.isChecked()) return;
+      await radio.locator("..").click();
+      const examples = page.getByRole("group", { name: "Preview look" });
+      await examples.locator("figure").first().scrollIntoViewIfNeeded();
+      await expect(examples.locator("figure img")).toHaveCount(2);
+      await expect
+        .poll(() =>
+          examples
+            .locator("figure img")
+            .evaluateAll(
+              (images) =>
+                images.filter(
+                  (image) =>
+                    image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0,
+                ).length,
+            ),
+        )
+        .toBe(2);
+      const notice = examples.getByText(
+        "Not applied yet. Existing images keep their current look.",
+      );
+      await expect(notice).toBeVisible();
+      const [noticeBox, footerBox] = await Promise.all([
+        notice.boundingBox(),
+        examples.locator(".settings-card-foot").boundingBox(),
+      ]);
+      if (!noticeBox || !footerBox) throw new Error("The draft notice and footer must be visible");
+      expect(footerBox.y - noticeBox.y - noticeBox.height).toBeGreaterThanOrEqual(12);
+
+      const saved = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === "/api/v1/config" &&
+          response.request().method() === "PUT",
+      );
+      await apply.click();
+      expect((await saved).ok()).toBe(true);
+      await expect(apply).toBeDisabled();
+    };
+    try {
+      const next = original === "Sage" ? "Clay" : "Sage";
+      const example = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === "/api/v1/config/preview-example" &&
+          url.searchParams.get("look") === next.toLowerCase()
+        );
+      });
+      await selectColour(next);
+      const rendered = await example;
+      expect(rendered.ok()).toBe(true);
+      expect(rendered.headers()["content-type"]).toBe("image/webp");
+      await page.reload();
+      await expect(colours.getByRole("radio", { name: next, exact: true })).toBeChecked();
+    } finally {
+      await selectColour(original);
+    }
+  });
+
+  test("gives storage usage sections space beside the desktop divider", async ({ page }) => {
+    await page.goto("/settings?section=storage");
+    await collapseNavigationSidebar(page);
+    await expect(page.getByRole("heading", { name: "Current storage" })).toBeVisible();
+    await page.getByRole("tab", { name: "Usage", exact: true }).click();
+    const breakdown = page.getByRole("region", { name: "What uses space" });
+    const history = page.getByRole("region", { name: "Storage over time" });
+    await expect(breakdown).toHaveCSS("padding-inline-end", "24px");
+    await expect(history).toHaveCSS("padding-inline-start", "24px");
+    const details = page.getByRole("region", { name: "Measurement details", exact: true });
+    await expect(
+      details.getByRole("heading", { name: "Files by type", exact: true }),
+    ).toBeVisible();
   });
 
   test("renders the responsive storage settings workflow", async ({ page }, testInfo) => {
@@ -293,7 +386,7 @@ test.describe("settings", () => {
       await page.setViewportSize(viewport);
       await page.evaluate(() => document.documentElement.classList.add("dark"));
       await page.getByRole("tab", { name: "Location", exact: true }).click();
-      await page.getByRole("heading", { name: "Settings", level: 1 }).scrollIntoViewIfNeeded();
+      await page.getByRole("heading", { name: "Storage", level: 1 }).scrollIntoViewIfNeeded();
       await page.screenshot({
         path: testInfo.outputPath(`storage-top-${width}.png`),
         fullPage: true,
@@ -327,27 +420,24 @@ test.describe("settings", () => {
 
       await page.getByRole("tab", { name: "Location", exact: true }).click();
       await move.screenshot({ path: testInfo.outputPath(`move-${width}.png`) });
-      await move.getByText("Migration policy · Advanced settings").click();
       await move.screenshot({ path: testInfo.outputPath(`move-advanced-${width}.png`) });
-      await move.getByText("Migration policy · Advanced settings").click();
       await move.getByRole("button", { name: "S3-compatible object storage" }).click();
       await move.screenshot({ path: testInfo.outputPath(`move-s3-${width}.png`) });
       await move.getByRole("button", { name: "This machine" }).click();
 
       await page.getByRole("tab", { name: "Remote cache", exact: true }).click();
-      await expect(
-        page.getByRole("checkbox", { name: "Enable remote Artifact cache" }),
-      ).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByRole("switch", { name: "Enable remote Artifact cache" })).toBeVisible({
+        timeout: 30_000,
+      });
       await cacheTabs.getByRole("tab", { name: "Overview" }).click();
       await expect(page.getByRole("tabpanel", { name: "Overview" })).toBeVisible();
       await cache.scrollIntoViewIfNeeded();
       await page.screenshot({ path: testInfo.outputPath(`cache-overview-${width}.png`) });
       await cacheTabs.getByRole("tab", { name: "Activity" }).click();
       await page.getByRole("heading", { name: "Remote file cache" }).scrollIntoViewIfNeeded();
-      await page
-        .getByRole("heading", { name: "Remote file cache" })
-        .locator('xpath=ancestor::*[contains(@class,"rounded-lg")][1]')
-        .screenshot({ path: testInfo.outputPath(`cache-advanced-${width}.png`) });
+      const cacheActivity = page.getByRole("tabpanel", { name: "Activity", exact: true });
+      await expect(cacheActivity).toBeVisible();
+      await cacheActivity.screenshot({ path: testInfo.outputPath(`cache-activity-${width}.png`) });
       await cacheTabs.getByRole("tab", { name: "Cache limits" }).click();
       await expect(page.getByRole("spinbutton", { name: "Maximum cache size (GB)" })).toHaveValue(
         "10",
@@ -677,16 +767,15 @@ test.describe("settings", () => {
         path: testInfo.outputPath(`maintenance-${width}.png`),
         fullPage: true,
       });
-      await form.getByRole("checkbox", { name: "Run automatically" }).click();
+      await form.getByRole("switch", { name: "Quick check Run automatically" }).click();
       await expect(form.getByLabel("Frequency")).toBeVisible();
       await expect(form.getByLabel("Day of week")).toBeVisible();
       await expect(form.getByLabel("Time zone")).toBeVisible();
       await form.scrollIntoViewIfNeeded();
       await form.screenshot({ path: testInfo.outputPath(`maintenance-schedule-${width}.png`) });
-      await form.getByText("Advanced settings").click();
       await expect(form.getByLabel("Start delay maximum (seconds)")).toBeVisible();
       await form.screenshot({ path: testInfo.outputPath(`maintenance-advanced-${width}.png`) });
-      await full.getByRole("checkbox", { name: "Run automatically" }).click();
+      await full.getByRole("switch", { name: "Full check Run automatically" }).click();
       await expect(full.getByLabel("Frequency")).toBeVisible();
       await expect(full.getByText(/Full audits read all owned data/)).toBeVisible();
       await full.screenshot({ path: testInfo.outputPath(`maintenance-full-${width}.png`) });
@@ -696,7 +785,11 @@ test.describe("settings", () => {
           .boundingBox();
         const fullAction = await page.getByRole("button", { name: "Run full check" }).boundingBox();
         expect(quickAction?.x).toBeCloseTo(fullAction!.x, 0);
-        expect(quickAction?.width).toBeCloseTo(fullAction!.width, 0);
+        expect(quickAction).not.toBeNull();
+        expect(fullAction).not.toBeNull();
+        for (const action of [quickAction!, fullAction!]) {
+          expect(action.x + action.width).toBeLessThanOrEqual(width);
+        }
         const bounds = await page.evaluate(() => {
           const quick = document.querySelector<HTMLFormElement>("#audit-policy-quick")!;
           const full = document.querySelector<HTMLFormElement>("#audit-policy-full")!;
@@ -739,11 +832,9 @@ test.describe("settings", () => {
       await page.getByRole("tab", { name: "Analysis settings", exact: true }).click();
       const settings = page.getByRole("form", { name: "Similar models" });
       await expect(
-        settings.getByRole("checkbox", { name: "Enable similarity analysis" }),
+        settings.getByRole("switch", { name: "Enable similarity analysis" }),
       ).toBeVisible();
-      await settings.getByText("Advanced settings", { exact: true }).click();
       await settings.screenshot({ path: testInfo.outputPath(`similar-settings-${width}.png`) });
-      await settings.getByText("Advanced settings", { exact: true }).click();
       await page.getByRole("tab", { name: "Analysis history", exact: true }).click();
       await expect(settings).toBeHidden();
       await page.screenshot({ path: testInfo.outputPath(`similar-analysis-${width}.png`) });
@@ -766,10 +857,8 @@ test.describe("settings", () => {
       for (const width of [1280, 390]) {
         await page.setViewportSize({ width, height: 1000 });
         await openAiSearchSettings(page);
-        await page.getByRole("button", { name: /^(Start|Change) setup$/ }).click();
-        const setup = page.getByRole("dialog", { name: "AI Search setup", exact: true });
-        const location = setup.getByRole("combobox", { name: "Location", exact: true });
-        await expect(location).toBeVisible();
+        const setup = page.getByRole("group", { name: "AI Search setup", exact: true });
+        await expect(setup.getByRole("button", { name: "Use this machine" })).toBeVisible();
         await page.evaluate(
           (dark) => document.documentElement.classList.toggle("dark", dark),
           theme === "dark",
@@ -779,21 +868,20 @@ test.describe("settings", () => {
           fullPage: true,
           animations: "disabled",
         });
-        await location.selectOption("local");
-        await expect(setup.getByText(/Your library text stays here/)).toBeVisible();
+        await setup.getByRole("button", { name: "Use this machine" }).click();
+        await expect(setup.getByText("On this machine", { exact: true })).toBeVisible();
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
         ).toBeLessThanOrEqual(0);
-        await location.selectOption("server");
+        await setup.getByRole("button", { name: "Change location" }).click();
+        await setup.getByRole("button", { name: "Connect another server" }).click();
         await expect(setup.getByRole("form", { name: "Inference server" })).toBeVisible();
-        await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
-        await page.getByRole("button", { name: "Technical settings", exact: true }).click();
+        await page.getByRole("link", { name: "Technical settings", exact: true }).click();
         await expect(
           page.getByRole("checkbox", { name: "Enable AI Search", exact: true }),
         ).toBeVisible();
-        await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
-        await page.getByRole("button", { name: /^(Start|Change) setup$/ }).click();
-        await expect(setup.getByRole("combobox", { name: "Location", exact: true })).toBeVisible();
+        await page.getByRole("link", { name: "Back to AI Search" }).click();
+        await expect(setup.getByRole("button", { name: "Use this machine" })).toBeVisible();
       }
     }
   });
@@ -802,11 +890,11 @@ test.describe("settings", () => {
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await openAiSearchSettings(page);
-      await expect(page.getByRole("button", { name: "Manage indexes", exact: true })).toBeVisible({
+      await expect(page.getByRole("link", { name: "Manage indexes", exact: true })).toBeVisible({
         timeout: 45_000,
       });
-      await page.getByRole("button", { name: "Manage indexes", exact: true }).click();
-      await expect(page.getByRole("dialog", { name: "Search types" })).toBeVisible();
+      await page.getByRole("link", { name: "Manage indexes", exact: true }).click();
+      await expect(page.getByRole("group", { name: "Search types" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Search currently in use" })).toBeVisible({
         timeout: 45_000,
       });
@@ -841,12 +929,12 @@ test.describe("settings", () => {
       });
       await page.getByRole("button", { name: "Back to search choices" }).click();
       await expect(page.getByRole("button", { name: "Build new index" })).toBeVisible();
-      await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
-      await page.getByRole("button", { name: "Manage servers", exact: true }).click();
+      await page.getByRole("link", { name: "Back to AI Search" }).click();
+      await page.getByRole("link", { name: "Manage servers", exact: true }).click();
       await expect(page.getByRole("heading", { name: "Connect an AI server" })).toBeVisible();
       await page
-        .getByRole("dialog", { name: "AI servers", exact: true })
-        .getByRole("button", { name: "Add a server", exact: true })
+        .getByRole("group", { name: "Connect an AI server", exact: true })
+        .getByRole("link", { name: "Add a server", exact: true })
         .click();
       await expect(page.getByRole("form", { name: "Inference server" })).toBeVisible();
       await page.getByRole("textbox", { name: "Server URL" }).scrollIntoViewIfNeeded();
@@ -855,8 +943,8 @@ test.describe("settings", () => {
         fullPage: true,
         animations: "disabled",
       });
-      await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
-      await page.getByRole("button", { name: "Technical settings", exact: true }).click();
+      await page.getByRole("link", { name: "Back to AI Search" }).click();
+      await page.getByRole("link", { name: "Technical settings", exact: true }).click();
       await expect(page.getByLabel("Keyword ranking weight")).toBeVisible();
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
@@ -868,24 +956,21 @@ test.describe("settings", () => {
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 800 });
       await openAiSearchSettings(page);
-      await expect(
-        page.getByRole("button", { name: "Technical settings", exact: true }),
-      ).toBeVisible({ timeout: 45_000 });
-      await page.getByRole("button", { name: "Technical settings", exact: true }).click();
+      await expect(page.getByRole("link", { name: "Technical settings", exact: true })).toBeVisible(
+        { timeout: 45_000 },
+      );
+      await page.getByRole("link", { name: "Technical settings", exact: true }).click();
       await page
         .getByRole("checkbox", { name: "Enable AI Search", exact: true })
         .scrollIntoViewIfNeeded();
-      const back = page.getByRole("dialog").getByRole("button", { name: "Close", exact: true });
+      const back = page.getByRole("link", { name: "Back to AI Search" });
       await expect(back).toBeInViewport();
       await page.screenshot({
         path: testInfo.outputPath(`advanced-${width}.png`),
         animations: "disabled",
       });
       await back.click();
-      await page.getByRole("button", { name: /^(Start|Change) setup$/ }).click();
-      const locationHeading = page
-        .getByRole("dialog", { name: "AI Search setup", exact: true })
-        .getByRole("combobox", { name: "Location", exact: true });
+      const locationHeading = page.getByRole("heading", { name: "Where should AI Search run?" });
       await locationHeading.scrollIntoViewIfNeeded();
       await expect(locationHeading).toBeInViewport();
       await page.screenshot({
@@ -909,9 +994,59 @@ test.describe("settings", () => {
     await expect(page.getByText("It will only be shown once.")).toBeVisible();
     await expect(page.getByText(keyName)).toBeVisible();
 
-    // Revoke it.
-    await page.getByRole("button", { name: "Revoke API key", exact: true }).click();
-    await expect(page.getByText(keyName)).toHaveCount(0);
+    await page.getByRole("button", { name: "Dismiss this secret", exact: true }).click();
+    const key = page.getByRole("group", { name: `API key: ${keyName}`, exact: true });
+    await key.getByRole("button", { name: "Revoke API key", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Revoke this API key?", exact: true })
+      .getByRole("button", { name: "Revoke API key", exact: true })
+      .click();
+    await expect(key).toHaveCount(0);
+    await page.reload();
+    await expect(key).toHaveCount(0);
+  });
+
+  test("edits a metric from its sample value on the model card", async ({ page }, testInfo) => {
+    await page.goto("/settings?section=design");
+    await collapseNavigationSidebar(page);
+    const card = page.getByRole("article", { name: "Example bracket", exact: true });
+    const first = card.getByRole("combobox", { name: "Metric 1", exact: true });
+    await expect(first).toHaveAccessibleDescription("1h 24m");
+    await card.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await page.screenshot({ path: testInfo.outputPath("metric-card.png") });
+
+    // The displayed sample value is a hit target for its native picker.
+    await first.click({ position: { x: 24, y: 12 } });
+    await expect.poll(() => first.evaluate((select) => select.matches(":open"))).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath("metric-picker.png") });
+    await first.getByRole("option", { name: "Material", exact: true }).click();
+    await expect(first).toHaveAccessibleDescription("PLA");
+
+    await page.reload();
+    await expect(first).toHaveValue("material");
+    await expect(first).toHaveAccessibleDescription("PLA");
+  });
+
+  test("dismisses an empty expired-items preview", async ({ page }, testInfo) => {
+    await page.goto("/settings?section=trash");
+    await collapseNavigationSidebar(page);
+    await page.getByRole("button", { name: "Review expired" }).click();
+    const dialog = page.getByRole("dialog", { name: "Review expired items?" });
+    await dialog.getByRole("button", { name: "Create preview" }).click();
+
+    const review = page.getByRole("region", { name: "Trash cleanup" });
+    await expect(review.getByRole("status")).toHaveText("No expired items were found.");
+    await expect(review.getByLabel("Cleanup approval code")).toHaveCount(0);
+    await expect(review.getByRole("button", { name: "Verify backup and quarantine" })).toHaveCount(
+      0,
+    );
+    await page.screenshot({ path: testInfo.outputPath("empty-trash-review.png") });
+    await page.reload();
+    await expect(review.getByRole("status")).toHaveText("No expired items were found.");
+    await review.getByRole("button", { name: "Dismiss review" }).click();
+    await expect(page.getByRole("button", { name: "Review expired" })).toBeEnabled();
+    await page.reload();
+    await expect(review).toHaveCount(0);
   });
 
   test("change display currency persists", async ({ page }) => {
@@ -1137,10 +1272,11 @@ test.describe("settings", () => {
       await route.fulfill({ response });
     });
     await page.goto("/settings?section=remote-storage", { waitUntil: "domcontentloaded" });
-    const remote = page.getByRole("region", { name: "Remote storage" });
+    const remote = page.getByRole("group", { name: "Connections", exact: true });
 
     await expect(remote.getByRole("status", { name: "Add remote connection" })).toBeVisible();
-    await expect(remote.getByLabel("Connection name")).toHaveCount(0);
+    await expect(remote.getByRole("button", { name: "Add remote connection" })).toBeDisabled();
+    await expect(page.getByLabel("Connection name")).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("remote-loading-1920.png") });
     releaseProviders();
     await remote.getByRole("button", { name: "Add remote connection", exact: true }).click();
@@ -1379,10 +1515,9 @@ test.describe("settings", () => {
     // Enable notifications if they aren't already (channel UI is gated on it).
     // The toggle round-trips to the backend before flipping, so click + poll
     // rather than check(), which expects an immediate state change.
-    const enable = page.getByRole("checkbox", { name: /^Notifications Turn every channel/ });
-    const toggle = page.locator("label").filter({ has: enable });
+    const enable = page.getByRole("switch", { name: "Notifications" });
     if (!(await enable.isChecked())) {
-      await toggle.click();
+      await enable.click();
       await expect(enable).toBeChecked();
     }
 
@@ -1397,7 +1532,7 @@ test.describe("settings", () => {
     await expect(page.getByText(chName)).toHaveCount(0);
 
     // Leave notifications disabled again so the shared DB doesn't drift.
-    await toggle.click();
+    await enable.click();
     await expect(enable).not.toBeChecked();
   });
 
@@ -1411,8 +1546,7 @@ test.describe("settings", () => {
       await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
     }
 
-    await page.goto("/settings");
-    await page.getByRole("button", { name: "Trash" }).click();
+    await page.goto("/settings?section=trash");
     for (const name of names) {
       await page.getByRole("checkbox", { name: `Select deleted model ${name}` }).click();
     }
@@ -1424,7 +1558,7 @@ test.describe("settings", () => {
 
     for (const name of names) await expect(page.getByText(name)).toHaveCount(0);
     await page.reload();
-    await page.getByRole("button", { name: "Trash", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Trash", exact: true })).toBeVisible();
     for (const name of names) await expect(page.getByText(name)).toHaveCount(0);
   });
 
@@ -1435,40 +1569,62 @@ test.describe("settings", () => {
     await clickModelAction(page, "Delete model");
     await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
 
-    await page.goto("/settings");
-    await page.getByRole("button", { name: "Trash" }).click();
-    await expect(page.getByText(name)).toBeVisible();
+    await page.goto("/settings?section=trash");
+    const item = page
+      .getByRole("region", { name: "Deleted models and multipart sets" })
+      .getByText(name, { exact: true });
+    await expect(item).toBeVisible();
 
     // Retention 0 means everything already in trash is past expiry.
-    await page.getByRole("spinbutton").fill("0");
-    await page.getByRole("button", { name: "Save retention" }).click();
-    await page.getByRole("button", { name: "Review expired" }).click();
-    const dialog = page.getByRole("dialog", { name: "Create a safe GC preview?" });
-    await expect(dialog).toContainText("It does not delete catalog rows or storage bytes.");
-    await dialog.getByRole("button", { name: "Create preview" }).click();
+    const retention = page.getByRole("spinbutton", { name: "Keep deleted items for" });
+    await expect(retention).toBeEnabled();
+    const originalRetention = await retention.inputValue();
+    try {
+      if (originalRetention !== "0") {
+        await retention.fill("0");
+        await page.getByRole("button", { name: "Save retention" }).click();
+        await expect(page.getByRole("button", { name: "Save retention" })).toBeDisabled();
+      }
+      await expect(item.locator("..").getByText("Expired", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Review expired" }).click();
+      const dialog = page.getByRole("dialog", { name: "Review expired items?" });
+      await expect(dialog).toContainText("Their expiry dates stay the same.");
+      await dialog.getByRole("button", { name: "Create preview" }).click();
 
-    await expect(page.getByText(/GC plan #\d+ · preview/)).toBeVisible();
-    await expect(page.getByText(name)).toBeVisible();
-    const digest = await page.getByText(/^[0-9a-f]{64}$/).textContent();
-    expect(digest).not.toBeNull();
-    await page.getByLabel("Confirm GC plan digest").fill(digest!);
+      await expect(page.getByText("Preview ready", { exact: true })).toBeVisible();
+      // The bounded plan takes the oldest eligible items. This database can have
+      // older trash from another test in the same shard.
+      const candidates = page.getByRole("list", { name: "Items in this cleanup preview" });
+      await expect(candidates.getByRole("listitem").first()).toBeVisible();
+      await expect(
+        page.getByRole("region", { name: "Deleted models and multipart sets" }).getByText(name),
+      ).toBeVisible();
+      const digest = await page.getByText(/^[0-9a-f]{64}$/).textContent();
+      expect(digest).not.toBeNull();
+      await page.getByLabel("Cleanup approval code").fill(digest!);
 
-    const refused = page.waitForResponse(
-      (response) =>
-        response.url().includes("/api/v1/admin/gc/") &&
-        response.url().endsWith("/approve") &&
-        response.request().method() === "POST",
-    );
-    await page.getByRole("button", { name: "Verify backup and quarantine" }).click();
-    expect((await refused).status()).toBe(409);
-    await expect(page.getByText(name)).toBeVisible();
+      const refused = page.waitForResponse(
+        (response) =>
+          response.url().includes("/api/v1/admin/gc/") &&
+          response.url().endsWith("/approve") &&
+          response.request().method() === "POST",
+      );
+      await page.getByRole("button", { name: "Verify backup and quarantine" }).click();
+      expect((await refused).status()).toBe(409);
+      await expect(
+        page.getByRole("region", { name: "Deleted models and multipart sets" }).getByText(name),
+      ).toBeVisible();
 
-    await page.getByRole("button", { name: "Abort plan" }).click();
-    await expect(page.getByText(/GC plan #\d+ · aborted/)).toBeVisible();
-
-    // Restore the default so later runs aren't affected.
-    await page.getByRole("spinbutton").fill("30");
-    await page.getByRole("button", { name: "Save retention" }).click();
+      await page.getByRole("button", { name: "Abort plan" }).click();
+      await expect(page.getByText("Review dismissed", { exact: true })).toBeVisible();
+    } finally {
+      if (originalRetention !== "0") {
+        const restored = await page.request.put("/api/v1/config", {
+          data: { trash_retention_days: Number(originalRetention) },
+        });
+        expect(restored.ok(), await restored.text()).toBe(true);
+      }
+    }
   });
 
   test("audit schedule persists after reload", async ({ page }) => {
@@ -1480,14 +1636,13 @@ test.describe("settings", () => {
     // The exact navigation path carried by storage notification payloads.
     await page.goto("/settings?section=maintenance");
     const form = page.getByRole("form", { name: "Quick check schedule" });
-    const enabled = form.getByRole("checkbox", { name: "Run automatically" });
+    const enabled = form.getByRole("switch", { name: "Quick check Run automatically" });
     await expect(form).toBeVisible({ timeout: 45_000 });
     if ((await enabled.getAttribute("aria-checked")) !== "true") await enabled.click();
     await form.getByLabel("Frequency").selectOption("monthly");
-    await form.getByText("Advanced settings").click();
     await form.getByLabel("Issue notification threshold").selectOption("critical");
     await form.getByLabel("Overdue after (minutes)").fill("45");
-    const paused = form.getByRole("checkbox", { name: "Paused" });
+    const paused = form.getByRole("switch", { name: "Paused" });
     if ((await paused.getAttribute("aria-checked")) !== "true") await paused.click();
     await Promise.all([
       page.waitForResponse(
@@ -1503,12 +1658,10 @@ test.describe("settings", () => {
       timeout: 45_000,
     });
     expect(policyStatuses.at(-1), "audit policy API response after reload").toBe(200);
-    await form.getByText("Advanced settings").click();
-    await expect(form.getByRole("checkbox", { name: "Run automatically" })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
-    await expect(form.getByRole("checkbox", { name: "Paused" })).toHaveAttribute(
+    await expect(
+      form.getByRole("switch", { name: "Quick check Run automatically" }),
+    ).toHaveAttribute("aria-checked", "true");
+    await expect(form.getByRole("switch", { name: "Paused" })).toHaveAttribute(
       "aria-checked",
       "true",
     );
@@ -1564,6 +1717,43 @@ test.describe("settings", () => {
     } finally {
       const dismissed = await page.request.delete(`/api/v1/inbox/${staged.itemId}`);
       expect(dismissed.ok()).toBe(true);
+    }
+  });
+});
+
+test.describe("Printer telemetry retention", () => {
+  test("confirms a shorter telemetry retention period before persisting it", async ({ page }) => {
+    const endpoint = "/api/v1/analytics/telemetry/retention";
+    const original = await (await page.request.get(endpoint)).json();
+    try {
+      await page.goto("/settings?section=maintenance");
+      await collapseNavigationSidebar(page);
+
+      const card = page.getByRole("group", { name: "Printer telemetry retention" });
+      const selection = card.getByRole("combobox", { name: /Keep readings for/ });
+      await selection.selectOption("days");
+      await card.getByRole("spinbutton", { name: "days" }).fill("30");
+      await card.getByRole("button", { name: "Save", exact: true }).click();
+
+      const dialog = page.getByRole("dialog", { name: "Shorten telemetry retention?" });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      expect((await (await page.request.get(endpoint)).json()).selection).toEqual(
+        original.selection,
+      );
+
+      await card.getByRole("button", { name: "Save", exact: true }).click();
+      await dialog.getByRole("button", { name: "Shorten retention", exact: true }).click();
+      await expect(card.getByRole("status")).toContainText("30 days");
+      await page.reload();
+      await expect(card.getByRole("status")).toContainText("30 days");
+      await expect(selection).toHaveValue("days");
+    } finally {
+      const current = await (await page.request.get(endpoint)).json();
+      const restored = await page.request.put(endpoint, {
+        data: { selection: original.selection, expected: current, confirm_reduction: true },
+      });
+      expect(restored.ok()).toBe(true);
     }
   });
 });

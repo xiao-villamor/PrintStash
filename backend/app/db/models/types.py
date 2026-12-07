@@ -78,6 +78,18 @@ class PrintJobState(str, Enum):
     FAILED = "failed"
 
 
+class FailureCategory(StrEnum):
+    ADHESION = "adhesion"
+    SPAGHETTI = "spaghetti"
+    CLOG = "clog"
+    LAYER_SHIFT = "layer_shift"
+    FILAMENT_RUNOUT = "filament_runout"
+    POWER_LOSS = "power_loss"
+    FIRMWARE_ERROR = "firmware_error"
+    USER_CANCELLED = "user_cancelled"
+    UNKNOWN = "unknown"
+
+
 class VaultAuditMode(str, Enum):
     QUICK = "quick"
     FULL = "full"
@@ -119,6 +131,17 @@ class InboxSourceKind(str, Enum):
     BROWSER = "browser"
     UPLOAD = "upload"
     EXTERNAL = "external"
+
+
+class InboxImportIntent(str, Enum):
+    REVIEW = "review"
+    IMPORT = "import"
+
+
+class InboxReviewReason(str, Enum):
+    FILES_NEED_REVIEW = "files_need_review"
+    DESTINATION_NOT_EDITABLE = "destination_not_editable"
+    ALREADY_IMPORTED = "already_imported"
 
 
 class InboxItemState(str, Enum):
@@ -190,6 +213,10 @@ class JobKind(StrEnum):
     """
 
     ADMINISTRATION_AUDIT = "administration.audit"
+    ANALYTICS_PROJECT = "analytics.project"
+    ANALYTICS_TELEMETRY = "analytics.telemetry"
+    ANALYTICS_TELEMETRY_SUMMARY = "analytics.telemetry_summary"
+    ANALYTICS_INSIGHTS = "analytics.insights"
     BACKUPS_AUTOMATIC = "backups.automatic"
     BACKUPS_CREATE = "backups.create"
     BACKUPS_RETRY_DESTINATION = "backups.retry_destination"
@@ -198,6 +225,7 @@ class JobKind(StrEnum):
     DERIVATIVES_MESH = "derivatives.mesh"
     DERIVATIVES_PREVIEWS = "derivatives.previews"
     DERIVATIVES_PLATES = "derivatives.plates"
+    DERIVATIVES_PROJECT_PROFILE = "derivatives.project_profile"
     DERIVATIVES_TOOLPATH = "derivatives.toolpath"
     DERIVATIVES_VIEWER_STL = "derivatives.viewer_stl"
     IDENTITY_RETENTION = "identity.retention"
@@ -256,6 +284,7 @@ class DerivativeKind(StrEnum):
 
     METADATA = "metadata"
     PLATES = "plates"
+    PROJECT_PROFILE = "project_profile"
     PREVIEWS = "previews"
     THUMBNAIL = "thumbnail"
     TOOLPATH = "toolpath"
@@ -331,6 +360,14 @@ class OperatorGateState(str, Enum):
     HELD = "held"
 
 
+class ApiKeyAccess(StrEnum):
+    ACCOUNT = "account"
+    LIBRARY_READ = "library_read"
+    LIBRARY_UPLOAD = "library_upload"
+    LIBRARY_EDIT = "library_edit"
+    LIBRARY_WRITE = "library_write"
+
+
 class CollectionRole(str, Enum):
     VIEW = "view"
     EDIT = "edit"
@@ -363,6 +400,7 @@ class NotificationEventType(str, Enum):
     STORAGE_AUDIT_CANCELLED = "storage_audit_cancelled"
     STORAGE_AUDIT_OVERDUE = "storage_audit_overdue"
     STORAGE_REPAIR_FAILED = "storage_repair_failed"
+    ANALYTICS_INSIGHT = "analytics_insight"
     VAULT_MIGRATION = "vault_migration"
 
 

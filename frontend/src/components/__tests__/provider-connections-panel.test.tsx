@@ -356,13 +356,14 @@ describe("ProviderConnectionsPanel", () => {
   it("preserves a failed disconnect confirmation", async () => {
     vi.mocked(api.disconnectProvider).mockRejectedValue(new Error("failed"));
     renderPanel();
-    await userEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+    const disconnect = await screen.findByRole("button", { name: "Disconnect" });
+    await userEvent.click(disconnect);
     const dialog = screen.getByRole("dialog");
     await userEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
     expect(dialog).toBeVisible();
     expect(within(dialog).getByText(/failed/)).toBeVisible();
-    expect(screen.getByText("Connected", { exact: true })).toBeVisible();
+    expect(disconnect).toBeVisible();
   });
 
   it("preserves a failed revocation confirmation", async () => {
@@ -394,12 +395,12 @@ describe("ProviderConnectionsPanel", () => {
       void client.refetchQueries({ queryKey: ["provider-accounts", "connections"] });
     });
     await userEvent.click(within(dialog).getByRole("button", { name: "Connect Cults" }));
-    await screen.findByText("Connected", { exact: true });
+    await screen.findByRole("button", { name: "Disconnect" });
     await act(async () => {
       stale.resolve([]);
       await stale.promise;
     });
-    expect(screen.getByText("Connected", { exact: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeVisible();
     expect(client.getQueryData(["provider-accounts", "connections"])).toEqual([
       { provider: "cults", connected: true, updated_at: "2026-08-24T01:00:00Z" },
     ]);
@@ -437,6 +438,21 @@ describe("ProviderConnectionsPanel", () => {
       screen.queryByRole("button", { name: "Rename Workshop Firefox" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create pairing code" })).not.toBeInTheDocument();
+  });
+
+  it("copies the pairing code to the clipboard", async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue();
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    vi.mocked(api.createBrowserPairing).mockResolvedValue({
+      code: "PAIR-1234",
+      expires_at: "2026-08-24T02:00:00Z",
+    });
+    renderPanel();
+    await userEvent.click(await screen.findByRole("button", { name: "Create pairing code" }));
+
+    await userEvent.click(await screen.findByRole("button", { name: "Copy" }));
+
+    expect(writeText).toHaveBeenCalledWith("PAIR-1234");
   });
 
   it("refuses pairing receipts from an earlier session", async () => {

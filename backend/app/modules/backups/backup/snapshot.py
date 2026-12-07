@@ -267,6 +267,9 @@ def _validate_created_archive_payload(archive_path: Path) -> None:
             or manifest.get("version") != _contracts_module.MANIFEST_VERSION
         ):
             raise RuntimeError("backup_manifest_invalid")
+        from app.modules.backups.backup.archive_format import _verify_telemetry_member
+
+        _verify_telemetry_member(archive, manifest)
         entries = manifest.get("files")
         if not isinstance(entries, list):
             raise RuntimeError("backup_manifest_invalid")

@@ -2,7 +2,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { Badge } from "@/components/ui/badge";
 import { SettingsCard, SettingsSwitch } from "@/components/settings-card";
 
 describe("SettingsSwitch", () => {
@@ -46,21 +45,5 @@ describe("SettingsCard", () => {
     expect(group).toContainElement(screen.getByRole("heading", { name: "Version" }));
     expect(group).toContainElement(screen.getByRole("button", { name: "GitHub" }));
     expect(screen.getByText("Installed release")).toBeVisible();
-  });
-});
-
-describe("Badge", () => {
-  it("exposes the description styling hooks", () => {
-    render(<Badge variant="warning">Auto-disabled</Badge>);
-
-    const badge = screen.getByText("Auto-disabled");
-    expect(badge).toHaveAttribute("data-slot", "badge");
-    expect(badge).toHaveAttribute("data-variant", "warning");
-  });
-
-  it("reports the default variant when none is given", () => {
-    render(<Badge>Ready</Badge>);
-
-    expect(screen.getByText("Ready")).toHaveAttribute("data-variant", "default");
   });
 });

@@ -19,16 +19,20 @@ import type {
   PrintBatchRead,
 } from "@/types";
 
-export function getFleetSummary(): Promise<FleetSummary> {
-  return getJson<FleetSummary>("/api/v1/fleet/summary", {});
+export function getFleetSummary(options: GetJsonOptions = {}): Promise<FleetSummary> {
+  return getJson<FleetSummary>("/api/v1/fleet/summary", options);
 }
 
-export function listFleetQueue(historyLimit = 20, historyOffset = 0): Promise<PrintJobRead[]> {
+export function listFleetQueue(
+  historyLimit = 20,
+  historyOffset = 0,
+  options: GetJsonOptions = {},
+): Promise<PrintJobRead[]> {
   const params = new URLSearchParams({
     history_limit: String(historyLimit),
     history_offset: String(historyOffset),
   });
-  return getJson<PrintJobRead[]>(`/api/v1/fleet/queue?${params}`, {});
+  return getJson<PrintJobRead[]>(`/api/v1/fleet/queue?${params}`, options);
 }
 
 export function enqueueFleetJob(payload: QueueJobCreate): Promise<PrintJobRead> {
@@ -129,4 +133,28 @@ export function deleteMaintenanceLog(id: number, logId: number): Promise<void> {
   return requestApi<void>(`/api/v1/fleet/printers/${id}/maintenance-log/${logId}`, {
     method: "DELETE",
   });
+}
+
+export interface QueueAdvice {
+  risk: { failed: number; completed: number } | null;
+  estimate: { slicer_seconds: number; corrected_seconds: number; factor: number } | null;
+}
+
+export function getQueueAdvice(
+  choice: {
+    fileId: number;
+    printerId: number;
+    plateIndex: number | null;
+    spoolFilamentId?: number;
+  },
+  signal: AbortSignal,
+) {
+  const query = new URLSearchParams({
+    file_id: String(choice.fileId),
+    printer_id: String(choice.printerId),
+  });
+  if (choice.plateIndex !== null) query.set("plate_index", String(choice.plateIndex));
+  if (choice.spoolFilamentId !== undefined)
+    query.set("spool_filament_id", String(choice.spoolFilamentId));
+  return getJson<QueueAdvice>(`/api/v1/fleet/queue-advice?${query}`, { signal });
 }

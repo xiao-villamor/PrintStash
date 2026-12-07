@@ -1,4 +1,12 @@
-"""Root binding."""
+"""Root binding: proving a mounted source's folder is the one configured.
+
+A read-only source (the default) is proven without writing anything: its root
+must be a readable directory, and a scan pins the root's device and inode for
+its whole duration (see ``external_library``). A source with write-back on
+additionally carries a marker file, created when write-back is switched on,
+whose payload ties the folder to this installation and library; every write
+and scan re-reads it and fails closed when it differs.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +23,7 @@ from sqlmodel import Session
 from app.core.logging import get_logger
 from app.db.models import (
     ExternalLibrary,
+    LibrarySourceKind,
 )
 from app.modules.storage.root_markers import (
     ROOT_MARKER_FILENAME,
@@ -86,7 +95,7 @@ def _read_root_state(library: ExternalLibrary) -> tuple[str, str | None]:
                 if getattr(exc, "errno", None) == errno.ELOOP:
                     return "invalid", "root_marker_invalid"
                 return "unreadable", "root_marker_unreadable"
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 return "invalid", "root_marker_invalid"
             if actual is not None:
                 if (
@@ -126,7 +135,7 @@ def _read_root_state(library: ExternalLibrary) -> tuple[str, str | None]:
         return "unreadable", "root_marker_unreadable"
     except UnicodeError:
         return "invalid", "root_marker_invalid"
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return "invalid", "root_marker_invalid"
     if not isinstance(actual, dict):
         return "invalid", "root_marker_invalid"
@@ -136,16 +145,60 @@ def _read_root_state(library: ExternalLibrary) -> tuple[str, str | None]:
     return "bound", None
 
 
+def _readable_root_state(library: ExternalLibrary) -> tuple[str, str | None]:
+    """Whether a read-only source's root can be listed, without writing."""
+    root = Path(library.root_path).expanduser().resolve(strict=False)
+    if not root.is_dir():
+        return "missing", "root_path_missing"
+    if not os.access(root, os.R_OK | os.X_OK):
+        return "unreadable", "root_path_unreadable"
+    return "bound", None
+
+
 def root_binding_state(library: ExternalLibrary) -> tuple[str, str | None]:
-    """Expose the read-only root binding probe for API and watcher callers."""
-    return _read_root_state(library)
+    """Probe a mounted source's root without changing the filesystem.
+
+    ``bound`` means the source may be scanned: a readable root for a
+    read-only source, a readable root carrying this library's marker for one
+    with write-back on.
+    """
+    if library.source_kind != LibrarySourceKind.MOUNTED:
+        raise ValueError("library_source_is_remote")
+    if library.writeback_enabled:
+        return _read_root_state(library)
+    return _readable_root_state(library)
+
+
+def assert_source_root(library: ExternalLibrary) -> None:
+    """Fail closed before a scan of a mounted source that is not usable."""
+    state, reason = root_binding_state(library)
+    if state != "bound":
+        raise ExternalRootBindingError(state, reason)
 
 
 def assert_root_binding(library: ExternalLibrary) -> None:
-    """Fail closed before any scan, indexing, or external write operation."""
+    """Fail closed before any write into a mounted source.
+
+    A write needs write-back switched on and the marker it created intact.
+    """
+    if not library.writeback_enabled:
+        raise ExternalRootBindingError("read_only", "library_source_read_only")
     state, reason = _read_root_state(library)
     if state != "bound":
         raise ExternalRootBindingError(state, reason)
+
+
+def disable_writeback(session: Session, library: ExternalLibrary) -> ExternalLibrary:
+    """Make a source read-only again.
+
+    The marker stays in the folder: it is in somebody else's directory, and a
+    read-only source never deletes from it. It is simply no longer consulted.
+    """
+    library.writeback_enabled = False
+    session.add(library)
+    session.commit()
+    session.refresh(library)
+    return library
 
 
 def _create_marker(root: Path, payload: dict[str, object]) -> bool:
@@ -215,12 +268,17 @@ def _refsync_marker(root: Path, expected: dict[str, object]) -> None:
 
 
 def enroll_external_root(session: Session, library: ExternalLibrary) -> ExternalLibrary:
-    """Explicitly bind an existing root and commit the DB identity atomically.
+    """Switch write-back on: bind the existing root and commit atomically.
 
-    The caller must already have authenticated the operation.  The root is
-    never created.  Existing markers are accepted only when they exactly match
-    this library and installation; every other marker is a conflict.
+    This is the only path that writes into a mounted source's folder outside
+    an artifact write: it requires a writable root and creates the marker
+    create-only. The caller must already have authenticated the operation.
+    The root is never created. Existing markers are accepted only when they
+    exactly match this library and installation; every other marker is a
+    conflict.
     """
+    if library.source_kind != LibrarySourceKind.MOUNTED:
+        raise ExternalRootBindingError("read_only", "remote_writeback_disabled")
     root = Path(library.root_path).expanduser().resolve(strict=False)
     if not root.exists() or not root.is_dir():
         raise ExternalRootBindingError("missing", "root_path_missing")
@@ -241,9 +299,14 @@ def enroll_external_root(session: Session, library: ExternalLibrary) -> External
         session.commit()
     library_id = library.id
     existing_identity = library.root_identity
+    existing_writeback = library.writeback_enabled
     if existing_identity:
         state, reason = _read_root_state(library)
         if state == "bound":
+            library.writeback_enabled = True
+            session.add(library)
+            session.commit()
+            session.refresh(library)
             return library
         # A root can be replaced while retaining its configured path.  An
         # explicit administrator re-enrollment may adopt that markerless
@@ -290,6 +353,7 @@ def enroll_external_root(session: Session, library: ExternalLibrary) -> External
                 raise
             if not created:
                 raise ExternalRootBindingError("mismatch", "root_marker_conflict")
+        library.writeback_enabled = True
         session.add(library)
         session.commit()
         session.refresh(library)
@@ -317,6 +381,7 @@ def enroll_external_root(session: Session, library: ExternalLibrary) -> External
                 extra={"library_id": library.id, "root": str(root)},
             )
         library.root_identity = existing_identity
+        library.writeback_enabled = existing_writeback
         raise
 
 

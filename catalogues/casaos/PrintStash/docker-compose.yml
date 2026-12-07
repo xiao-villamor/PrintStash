@@ -9,7 +9,7 @@
 name: printstash
 services:
   printstash:
-    image: ghcr.io/xiao-villamor/printstash:0.15.1
+    image: ghcr.io/xiao-villamor/printstash:0.16.0
     restart: unless-stopped
     stop_grace_period: 60s
     network_mode: bridge
@@ -133,19 +133,17 @@ x-casaos:
   index: /
   scheme: http
   port_map: "3378"
-  version: "0.15.1"
-  update_at: "2026-10-29"
+  version: "0.16.0"
+  update_at: "2026-12-01"
   release_notes:
     en_US: |-
-      - PrintStash 0.15.1 adds multi-plate 3MF browsing, more model formats, and 7z, RAR and TAR imports.
-      - Library and multipart workflows are clearer, similar-model analysis is faster, and previews recover on older NAS kernels.
-      - Back up before upgrading and stop all API and worker processes before upgrading them together. Updated metadata, previews and similarity fingerprints refresh in the background. Rollback requires the pre-upgrade backup.
-      - See https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0151-notes for upgrade instructions.
+      - Read PDFs, play supported videos and edit Markdown in the Model documentation tab.
+      - Select a plate from a sliced multi-plate revision. Inspect the fleet queue and save per-piece production estimates.
+      - Verify a backup and upgrade every API and worker process together. See https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0160-notes
     es_ES: |-
-      - PrintStash 0.15.1 permite explorar las placas de proyectos 3MF, añade más formatos de modelos e importa archivos 7z, RAR y TAR.
-      - Mejora los flujos de biblioteca y modelos multipieza, acelera el análisis de modelos similares y recupera las vistas previas en NAS con kernels antiguos.
-      - Haz una copia de seguridad y detén todos los procesos de API y de trabajo antes de actualizarlos juntos. Los metadatos, las vistas previas y las huellas de similitud se actualizan en segundo plano. Para volver atrás necesitas la copia anterior a la actualización.
-      - Consulta https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0151-notes para las instrucciones de actualización.
+      - Lee PDF, reproduce vídeos compatibles y edita Markdown en la pestaña de documentación del modelo.
+      - Selecciona una placa de una revisión laminada, consulta la cola de la flota y guarda estimaciones de costes por pieza.
+      - Verifica una copia de seguridad y actualiza juntos todos los procesos de la API y de trabajo. Consulta https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0160-notes
   website: https://printstash.org
   repo: https://github.com/xiao-villamor/PrintStash
   support: https://github.com/xiao-villamor/PrintStash/issues

@@ -6,9 +6,7 @@ hidden child or copy its files/revisions.
 
 from __future__ import annotations
 
-import hashlib
 from typing import Optional
-from uuid import uuid4
 
 from fastapi import (
     APIRouter,
@@ -20,7 +18,7 @@ from fastapi import (
     status,
 )
 from fastapi import File as UploadFileParam
-from printstash_core.files import slugify
+from printstash_core.files import bounded_slug, slugify
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, delete, select
 
@@ -28,11 +26,18 @@ from app.api.command_actor import CommandActor, command_session, require_command
 from app.api.command_execution import bounded_command
 from app.api.edit_preconditions import edit_precondition
 from app.core.config import settings
-from app.core.security import require_auth, require_user
+from app.core.security import (
+    ApiKeyOperation,
+    allow_scoped_api_key,
+    require_auth,
+    require_user,
+)
 from app.core.time import utcnow
 from app.db.models import (
     Collection,
     CollectionRole,
+    Document,
+    DocumentKind,
     MultipartModel,
     MultipartModelStar,
     MultipartModelTagLink,
@@ -41,8 +46,9 @@ from app.db.models import (
 from app.db.projections import content_changed
 from app.db.scopes import live
 from app.db.session import get_session
+from app.db.text_bounds import column_length
 from app.modules.identity import rbac
-from app.modules.library import multipart_models, taxonomy, trash
+from app.modules.library import multipart_covers, multipart_models, taxonomy, trash
 from app.modules.library.edit_preconditions import (
     EditKind,
     etag,
@@ -50,25 +56,24 @@ from app.modules.library.edit_preconditions import (
 )
 from app.modules.library.edit_preconditions import claim as claim_edit
 from app.modules.library.model_views.trash import list_trashed_multipart
+from app.modules.library.multipart_covers import (
+    prepare_delete as _prepare_uploaded_cover_delete,
+)
+from app.modules.library.multipart_covers import uploaded_key as _uploaded_cover_key
 from app.modules.media.source_cover_processing import (
     MAX_SOURCE_COVER_BYTES,
     SourceCoverProcessingError,
     process_source_cover_upload,
 )
-from app.modules.storage.storage_backend.contracts import StorageTier
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
-    PreparedOwnedDeletion,
     cleanup_status,
     enqueue_prepared_owned_deletion,
-    prepare_owned_key_deletion,
+    finish_scoped_storage_deletions,
     process_storage_delete_intents,
 )
 from app.modules.storage.storage_ownership import (
     UnsafeStorageDeleteError,
-    abandon_publication,
-    finish_publication_batch,
-    prepare_bytes,
 )
 from app.schemas.editing import EditPrecondition
 from app.schemas.models import TagSetUpdate
@@ -88,48 +93,6 @@ from app.schemas.multipart_models import (
 router = APIRouter(prefix="/multipart-models", tags=["multipart-models"])
 
 
-def _uploaded_cover_key(aggregate: MultipartModel) -> str | None:
-    if aggregate.id is None or aggregate.cover_filename is None:
-        return None
-    return get_backend().multipart_model_cover_key(
-        int(aggregate.id), aggregate.cover_filename
-    )
-
-
-def _prepare_uploaded_cover_delete(
-    session: Session,
-    aggregate: MultipartModel,
-    *,
-    key: str | None = None,
-) -> PreparedOwnedDeletion | None:
-    key = key or _uploaded_cover_key(aggregate)
-    if key is None:
-        return None
-    backend = get_backend()
-    try:
-        prepared = prepare_owned_key_deletion(
-            session,
-            backend,
-            key,
-            required_proof=True,
-            resource_kind="multipart_model_cover",
-            resource_id=aggregate.id,
-            # A Guarded/NAS root can retire the catalog reference using the
-            # committed content hash. Its outbox intent retains the bytes as
-            # blocked; this never authorizes an unverified physical deletion.
-            allow_unverified=backend.capabilities.tier is not StorageTier.VERIFIED,
-        )
-    except UnsafeStorageDeleteError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="storage_ownership_unverified",
-        ) from exc
-    aggregate.cover_filename = None
-    aggregate.cover_content_type = None
-    aggregate.cover_size_bytes = None
-    return prepared
-
-
 def _collection_for_write(
     session: Session, user: User, collection_id: int | None
 ) -> None:
@@ -143,7 +106,7 @@ def _collection_for_write(
 
 
 def _unique_slug(session: Session, name: str, *, exclude_id: int | None = None) -> str:
-    slug = slugify(name)
+    slug = bounded_slug(slugify(name), column_length(MultipartModel.slug))
     existing = session.exec(
         select(MultipartModel).where(MultipartModel.slug == slug)
     ).first()
@@ -221,7 +184,7 @@ def purge_multipart_model(
     if aggregate.deleted_at is None:
         raise HTTPException(status_code=400, detail="multipart_model_not_in_trash")
     try:
-        trash.hard_delete_multipart(
+        intent_ids = trash.hard_delete_multipart(
             session, aggregate, confirm_storage_risk=confirm_storage_risk
         )
         session.commit()
@@ -233,7 +196,7 @@ def purge_multipart_model(
         raise HTTPException(
             status_code=409, detail="storage_ownership_unverified"
         ) from exc
-    result = process_storage_delete_intents()
+    result = finish_scoped_storage_deletions(intent_ids)
     return MultipartTrashPurgeRead(
         purged_model_ids=[],
         purged_multipart_model_ids=[multipart_model_id],
@@ -279,6 +242,7 @@ def list_multipart_models(
     dependencies=[Depends(require_auth)],
     summary="Create a multipart model",
 )
+@allow_scoped_api_key(ApiKeyOperation.EDIT)
 def create_multipart_model(
     payload: MultipartModelCreate,
     current_user: User = Depends(require_user),
@@ -307,6 +271,19 @@ def create_multipart_model(
             content_changed(
                 session, "multipart_model", (row.id for row in (aggregate,))
             )
+        if payload.guide is not None:
+            session.flush()
+            guide = Document(
+                name=payload.guide.name,
+                kind=DocumentKind.MARKDOWN,
+                collection_id=aggregate.collection_id,
+                multipart_model_id=aggregate.id,
+                body=payload.guide.body,
+                created_by=current_user.id,
+                updated_by=current_user.id,
+            )
+            session.add(guide)
+            content_changed(session, "document", (row.id for row in (guide,)))
         session.commit()
     except multipart_models.MultipartModelError as exc:
         session.rollback()
@@ -444,53 +421,9 @@ def put_multipart_model_cover(
                 status_code=422, detail="multipart_cover_invalid"
             ) from exc
 
-        # The ownership ledger reserves through an independent session. Release
-        # this read-only transaction first so SQLite never has two writers waiting
-        # on the same connection while the cover publication becomes durable.
-        session.commit()
-        digest = hashlib.sha256(processed.data).hexdigest()
-        filename = f"{digest[:16]}-{uuid4().hex}.webp"
-        backend = get_backend()
-        key = backend.multipart_model_cover_key(multipart_model_id, filename)
-        candidate = None
-        try:
-            candidate = prepare_bytes(
-                session,
-                backend,
-                key,
-                processed.data,
-                object_kind="multipart_model_cover",
-                sha256=digest,
-            )
-            claim_edit(session, current_user, aggregate, precondition)
-            old_cover_key = _uploaded_cover_key(aggregate)
-            retirement = (
-                _prepare_uploaded_cover_delete(session, aggregate, key=old_cover_key)
-                if old_cover_key is not None
-                else None
-            )
-            aggregate.cover_filename = filename
-            aggregate.cover_content_type = processed.content_type
-            aggregate.cover_size_bytes = len(processed.data)
-            aggregate.cover_image_url = None
-            aggregate.updated_by = current_user.id
-            aggregate.updated_at = utcnow()
-            session.add(aggregate)
-            session.flush()
-            finish_publication_batch(
-                session,
-                publications=(candidate,),
-                retirements=(retirement,) if retirement is not None else (),
-            )
-            session.commit()
-        except Exception:
-            session.rollback()
-            if candidate is not None:
-                abandon_publication(session, candidate)
-            raise
-        if old_cover_key is not None:
-            process_storage_delete_intents()
-        session.refresh(aggregate)
+        multipart_covers.publish(
+            session, current_user, aggregate, processed, precondition
+        )
         response.headers["ETag"] = etag(
             EditKind.MULTIPART,
             aggregate.id,
@@ -539,7 +472,7 @@ def delete_multipart_model_cover(
     "/{multipart_model_id}",
     response_model=MultipartModelRead,
     dependencies=[Depends(require_auth)],
-    summary="Update multipart model metadata",
+    summary="Update multipart model metadata or move it to another collection",
 )
 def update_multipart_model(
     multipart_model_id: int,
@@ -562,6 +495,9 @@ def update_multipart_model(
             aggregate.name = name
     if "description" in payload.model_fields_set:
         aggregate.description = payload.description
+    if "collection_id" in payload.model_fields_set:
+        _collection_for_write(session, current_user, payload.collection_id)
+        aggregate.collection_id = payload.collection_id
     removed_uploaded_cover = None
     if "cover_image_url" in payload.model_fields_set:
         if payload.cover_image_url is not None and aggregate.cover_filename is not None:

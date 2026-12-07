@@ -1,36 +1,41 @@
 "use client";
 
 import { createPortal } from "react-dom";
+import { useQuery } from "@tanstack/react-query";
+import { ErrorState } from "@/components/ui/error-state";
 
 import { usePrinterSettingsCommand } from "@/features/printers/settings-edit";
 import { PrinterSettingsReview } from "@/features/printers/settings-review";
 
-import {
-  currentLocale,
-  knownUiText,
-  uiMessage,
-  uiText,
-  type MessageDescriptor,
-} from "@/lib/locale";
+import { knownUiText, uiMessage, uiText, type MessageDescriptor } from "@/lib/locale";
 import { formatNumber } from "@/lib/format";
+import { printerProfilesOptions, subscribeToPrinterProfileChanges } from "@/lib/queries/profiles";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Link } from "@/lib/link";
-import { useSearchParams } from "@/lib/navigation";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import type { ProviderJsonObject, ProviderJsonValue } from "@/types/printers";
 import {
   PrinterFileRead,
   PrinterRead,
   PrinterSnapshot,
   PrinterUpdate,
-  PrintJobRead,
   PrinterDiagnostics,
 } from "@/types";
 import {
   cancelPrinter,
   emergencyStopPrinter,
-  homePrinter,
   openPrinterWS,
   pausePrinter,
   resumePrinter,
@@ -45,54 +50,98 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { ApiError, userMessage } from "@/lib/errors";
 import { isLoggedIn, onAuthChange } from "@/lib/auth-store";
 import { toast } from "@/lib/toast";
+import { PrintInsights } from "@/components/print-insights";
 import { useRequireAuth } from "@/lib/use-require-auth";
-import { formatBytes, formatDuration } from "@/lib/format";
+import { formatDuration } from "@/lib/format";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { PageFailure } from "@/components/page-failure";
+import { PrinterConfigWorkspace } from "@/features/printers/config-workspace";
+import { FieldErrors } from "@/components/ui/field-errors";
 import { FormField } from "@/components/ui/form-field";
+import { useFieldError, useFormValidation } from "@/lib/form-validation";
 import { Input, inputClasses } from "@/components/ui/input";
 import { TabBar } from "@/components/ui/tabs";
-import { Modal } from "@/components/ui/modal";
 import { PageHeader } from "@/components/ui/page-header";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
-import { FleetMaintenancePanel } from "@/components/fleet-panels";
-import { PrinterMaterials } from "@/components/printer-materials";
-import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
+import { PrinterServiceWorkspace } from "@/components/printer-service-workspace";
+import { PrinterDiagnosticsPanel } from "@/components/printer-diagnostics";
+import {
+  PrinterFiles,
+  PrinterJobHistory,
+  PrinterRecentRuns,
+} from "@/components/printer-file-history";
+import {
+  identifyPrintJob,
+  identifyRunningPrint,
+  printerArtifactInventory,
+} from "@/features/printers/artifact-identity";
 import { cn } from "@/lib/utils";
-import { printJobArtifactLabel } from "@/lib/print-job-reproducibility";
 import { Localized } from "@/components/ui/localized";
+import { HeaterChart, PartCoolingFan, PrinterProgress } from "@/components/printer-telemetry";
+import { PrinterTelemetryHistory } from "@/components/printer-telemetry-history";
+import {
+  CommandReceipt,
+  HeaterTarget,
+  PrinterControls,
+  ThermalPresets,
+  type CommandReceipts,
+} from "@/components/printer-controls";
+import { PrinterConsole } from "./printer-console";
+import { MachineIdentity, MachineMaterials, MachinePortrait } from "@/components/printer-machine";
+import { PrinterStatusBadge } from "@/components/printer-status-badge";
+import { Switch } from "@/components/ui/switch";
+import {
+  PREHEAT_PRESETS,
+  printerControlAvailability,
+  type PrinterCommandPanel,
+} from "@/features/printers/controls";
+import { useMachineSetup } from "@/features/printers/materials";
+import { usePrinterHeaterHistory } from "@/features/printers/inspection";
+import { PrinterBedSurface } from "@/components/printer-bed-surface";
+import {
+  activePrintState,
+  emptyHeaterHistory,
+  finiteReading,
+  observeHeaters,
+} from "@/features/printers/telemetry";
 import "./printer-detail-content.css";
 import "./printer-detail.css";
+import "./printer-sections.css";
 import { PRINTER_MODEL_OPTIONS, providerAddress, providerLabel } from "@/lib/printer-providers";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Loader2,
-  Pause,
-  Play,
-  Square,
-  RefreshCcw,
-  Trash2,
-} from "lucide-react";
+import { ListOrdered, OctagonAlert, Pause, Play, RefreshCw, Square } from "lucide-react";
 
-const PREHEAT_PRESETS: { name: string; hotend: number; bed: number }[] = [
-  { name: "PLA", hotend: 200, bed: 60 },
-  { name: "PETG", hotend: 240, bed: 80 },
-  { name: "ABS", hotend: 245, bed: 100 },
-];
-
-const BTN_SECONDARY = cn(buttonVariants({ variant: "outline", size: "xs" }), "hover:bg-muted");
-const BTN_DANGER = cn(
-  buttonVariants({ variant: "outline", size: "xs" }),
-  "border-red-300/50 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40",
+const FleetAddJobDialog = lazy(() =>
+  import("./fleet-add-job").then((module) => ({ default: module.FleetAddJobDialog })),
 );
 
-function checkLabel(name: string): string {
-  return knownUiText(name);
-}
+const PRINTER_TABS = [
+  "status",
+  "telemetry",
+  "files",
+  "jobs",
+  "materials",
+  "maintenance",
+  "config",
+  "diagnostics",
+  "settings",
+] as const;
+type PrinterTab = (typeof PRINTER_TABS)[number];
 
-function actionLabel(name: string): string {
-  return knownUiText(name);
+function allowedPrinterTab(tab: string | null, printer: PrinterRead | null): PrinterTab {
+  const requested = PRINTER_TABS.find((candidate) => candidate === tab);
+  switch (requested) {
+    case "materials":
+      return printer?.access.can_print || printer?.access.can_admin ? requested : "status";
+    case "config":
+      return printer?.provider === "moonraker" && printer.access.can_admin ? requested : "status";
+    case "diagnostics":
+    case "maintenance":
+    case "settings":
+      return printer?.access.can_admin ? requested : "status";
+    default:
+      return requested ?? "status";
+  }
 }
 
 /**
@@ -120,9 +169,18 @@ function mergeSnapshotField(
 }
 
 /** Apply a Moonraker `update` patch to the held snapshot without dropping untouched fields. */
-function mergeSnapshot(a: PrinterSnapshot, b: PrinterSnapshot): PrinterSnapshot {
-  const out: PrinterSnapshot = { ...a };
-  for (const k of Object.keys(b)) out[k] = mergeSnapshotField(a[k], b[k]);
+function mergeSnapshot(previous: PrinterSnapshot, patch: PrinterSnapshot): PrinterSnapshot {
+  const previousState = previous.print_stats?.state;
+  const startsNewPrint =
+    previousState !== undefined &&
+    !activePrintState(previousState) &&
+    activePrintState(patch.print_stats?.state) !== null;
+  // An idle frame may still name the preceding job and report its final layer.
+  const base: PrinterSnapshot = startsNewPrint
+    ? { ...previous, print_stats: undefined, virtual_sdcard: undefined }
+    : previous;
+  const out: PrinterSnapshot = { ...base };
+  for (const key of Object.keys(patch)) out[key] = mergeSnapshotField(base[key], patch[key]);
   return out;
 }
 
@@ -167,30 +225,53 @@ function PrinterDetailView({
     loadingConfig,
   } = resources;
   const [snapshot, setSnapshot] = useState<PrinterSnapshot>({});
-  const [wsConnected, setWsConnected] = useState(false);
+  const [telemetry, setTelemetry] = useState<"waiting" | "live" | "offline">("waiting");
+  const [heaterHistory, setHeaterHistory] = useState(emptyHeaterHistory);
+  const displayHeaterHistory = usePrinterHeaterHistory(printer, heaterHistory);
+  const telemetryConnection = useRef(0);
+  const [addJobOpen, setAddJobOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"pause" | "resume" | "cancel" | null>(null);
-  const [machineBusy, setMachineBusy] = useState<string | null>(null);
-  const [temperatureOpen, setTemperatureOpen] = useState(false);
-  const [hotendTarget, setHotendTarget] = useState("");
-  const [bedTarget, setBedTarget] = useState("");
+  const [machineBusy, setMachineBusy] = useState<PrinterCommandPanel | null>(null);
+  const [receipts, setReceipts] = useState<CommandReceipts>({});
+  const commandPending = useRef<symbol | null>(null);
+  const emergencyStopPending = useRef<symbol | null>(null);
+  const [emergencyStopBusy, setEmergencyStopBusy] = useState(false);
   const searchParams = useSearchParams();
-  const [activeTab, setActiveTab] = useState<
-    | "status"
-    | "files"
-    | "jobs"
-    | "materials"
-    | "maintenance"
-    | "config"
-    | "diagnostics"
-    | "settings"
-  >(() => (searchParams.get("tab") === "settings" ? "settings" : "status"));
-  const [printerActionsHost, setPrinterActionsHost] = useState<HTMLDivElement | null>(null);
-  const [evidenceJob, setEvidenceJob] = useState<PrintJobRead | null>(null);
+  const pathname = usePathname();
+  const router = useRouter();
+  const activeTab = allowedPrinterTab(searchParams.get("tab"), printer);
+  const [settingsVisited, setSettingsVisited] = useState(
+    () => searchParams.get("tab") === "settings",
+  );
+
+  const reportsMaterials =
+    printer?.provider === "bambu_lan" || Boolean(printer?.capabilities.can_report_material_state);
+  const machineSetup = useMachineSetup(
+    printerId,
+    activeTab === "status" &&
+      printer?.access.can_view === true &&
+      (printer.provider === "moonraker" || reportsMaterials),
+  );
+
+  function tabUrl(tab: PrinterTab) {
+    const next = new URLSearchParams(searchParams);
+    if (tab === "status") next.delete("tab");
+    else next.set("tab", tab);
+    const query = next.toString();
+    return query ? `${pathname}?${query}` : pathname;
+  }
+
+  function setActiveTab(tab: PrinterTab) {
+    if (tab === activeTab) return;
+    if (tab === "settings") setSettingsVisited(true);
+    router.push(tabUrl(tab), { resetScroll: false });
+  }
+
   const [startingFileId, setStartingFileId] = useState<number | null>(null);
   const [deletingFileId, setDeletingFileId] = useState<number | null>(null);
   const [syncingFiles, setSyncingFiles] = useState(false);
   const [confirmEmergencyStop, setConfirmEmergencyStop] = useState(false);
+  const [confirmCancelPrint, setConfirmCancelPrint] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PrinterFileRead | null>(null);
   const lifetime = useRef(0);
 
@@ -227,6 +308,12 @@ function PrinterDetailView({
       }
     }
 
+    function disconnect(state: "waiting" | "offline") {
+      telemetryConnection.current += 1;
+      setSnapshot({});
+      setTelemetry(state);
+    }
+
     async function connect() {
       if (disposed || accessDenied || !isLoggedIn()) return;
       const version = generation;
@@ -243,7 +330,6 @@ function PrinterDetailView({
         const current = () => !disposed && version === generation && socket === ws;
         ws.onopen = () => {
           if (!current()) return;
-          setWsConnected(true);
           if (opened) void refreshAll();
           opened = true;
         };
@@ -254,7 +340,7 @@ function PrinterDetailView({
           ws.onclose = null;
           ws.onmessage = null;
           ws.onerror = null;
-          setWsConnected(false);
+          disconnect("waiting");
           reconnect = setTimeout(() => {
             reconnect = null;
             void connect();
@@ -265,12 +351,23 @@ function PrinterDetailView({
           if (!current()) return;
           try {
             const msg = JSON.parse(ev.data);
-            if (msg.type === "snapshot") {
-              setSnapshot(msg.data || {});
-            } else if (msg.type === "update") {
-              setSnapshot((prev) => mergeSnapshot(prev, msg.data || {}));
+            if (msg.type === "offline") {
+              disconnect("offline");
+              return;
             }
-            if (msg?.data?.print_stats?.state) void loadJobs();
+            if (msg.type !== "snapshot" && msg.type !== "update") return;
+            if (!isSnapshotSection(msg.data)) return;
+            const data: PrinterSnapshot = msg.data;
+            const connection = telemetryConnection.current;
+            const at = Date.now();
+            setTelemetry("live");
+            setSnapshot((previous) =>
+              msg.type === "snapshot" ? data : mergeSnapshot(previous, data),
+            );
+            setHeaterHistory((history) =>
+              observeHeaters(history, data, at, connection, msg.type === "snapshot"),
+            );
+            if (data.print_stats?.state) void loadJobs();
           } catch {
             /* Ignore malformed frames. */
           }
@@ -288,8 +385,8 @@ function PrinterDetailView({
     void connect();
     const stopAuth = onAuthChange(() => {
       retire();
-      setSnapshot({});
-      setWsConnected(false);
+      disconnect("waiting");
+      setHeaterHistory(emptyHeaterHistory);
       setError(null);
       if (isLoggedIn()) void connect();
     });
@@ -300,74 +397,76 @@ function PrinterDetailView({
     };
   }, [accessDenied, printerId, loadJobs, refreshAll]);
 
-  async function control(action: "pause" | "resume" | "cancel", fn: () => Promise<void>) {
-    if (!auth.isAuthenticated) {
-      auth.showAuthRequiredToast();
-      return;
-    }
-    const version = lifetime.current;
-    setBusy(action);
-    try {
-      await fn();
-    } catch (e) {
-      if (version === lifetime.current) toast.error(e);
-    } finally {
-      if (version === lifetime.current) setBusy(null);
-    }
+  const printControl = {
+    pause: () =>
+      machineAction("job", () => pausePrinter(printerId), uiMessage("Pause command sent")),
+    resume: () =>
+      machineAction("job", () => resumePrinter(printerId), uiMessage("Resume command sent")),
+    // Cancelling discards a running print for good, so it asks first, like Emergency stop.
+    cancel: () => setConfirmCancelPrint(true),
+  };
+
+  async function confirmCancelPrintAction() {
+    await machineAction("job", () => cancelPrinter(printerId), uiMessage("Cancel command sent"));
+    setConfirmCancelPrint(false);
   }
 
-  async function machineAction<T>(key: string, fn: () => Promise<T>, success: MessageDescriptor) {
+  async function machineAction<T>(
+    key: PrinterCommandPanel,
+    fn: () => Promise<T>,
+    success: MessageDescriptor,
+    report?: (kind: "success" | "error", message: string) => void,
+  ) {
     if (!auth.isAuthenticated) {
       auth.showAuthRequiredToast();
       return;
     }
+    if (commandPending.current || emergencyStopPending.current) return;
+    const operation = Symbol(key);
+    commandPending.current = operation;
     const version = lifetime.current;
     setMachineBusy(key);
+    setReceipts((previous) => ({ ...previous, [key]: undefined }));
     try {
       await fn();
-      if (version === lifetime.current) toast.success(uiText(success.key, success.values));
+      if (version !== lifetime.current) return;
+      const message = uiText(success.key, success.values);
+      if (report) report("success", message);
+      else setReceipts((previous) => ({ ...previous, [key]: { kind: "success", message } }));
     } catch (e) {
-      if (version === lifetime.current) toast.error(e);
+      if (version !== lifetime.current) return;
+      const message = userMessage(e);
+      if (report) report("error", message);
+      else setReceipts((previous) => ({ ...previous, [key]: { kind: "error", message } }));
     } finally {
-      if (version === lifetime.current) setMachineBusy(null);
+      if (commandPending.current === operation) {
+        commandPending.current = null;
+        setMachineBusy(null);
+      }
     }
-  }
-
-  function applyTemp(heater: "extruder" | "bed", raw: string, clear: () => void) {
-    const t = Number(raw);
-    if (!Number.isFinite(t) || t < 0 || t > 500) {
-      toast.error(uiText("Enter a temperature between 0 and 500."));
-      return;
-    }
-    void machineAction(
-      `set-${heater}`,
-      () => setPrinterTemperature(printerId, heater, t).then(clear),
-      uiMessage("{value1} set to {value2}°C", {
-        value1: String(heater === "extruder" ? "Hotend" : "Bed"),
-        value2: String(t),
-      }),
-    );
   }
 
   function preheat(p: (typeof PREHEAT_PRESETS)[number]) {
     void machineAction(
-      `preheat-${p.name}`,
+      "thermal-presets",
       async () => {
+        const version = lifetime.current;
         await setPrinterTemperature(printerId, "extruder", p.hotend);
-        await setPrinterTemperature(printerId, "bed", p.bed);
+        if (version === lifetime.current) await setPrinterTemperature(printerId, "bed", p.bed);
       },
-      uiMessage("Preheating for {value1}", { value1: String(p.name) }),
+      uiMessage("{value1} preheat command sent", { value1: p.name }),
     );
   }
 
   function cooldown() {
     void machineAction(
-      "cooldown",
+      "thermal-presets",
       async () => {
+        const version = lifetime.current;
         await setPrinterTemperature(printerId, "extruder", 0);
-        await setPrinterTemperature(printerId, "bed", 0);
+        if (version === lifetime.current) await setPrinterTemperature(printerId, "bed", 0);
       },
-      uiMessage("printer.cooldownSuccess"),
+      uiMessage("Cooldown command sent"),
     );
   }
 
@@ -380,13 +479,40 @@ function PrinterDetailView({
   }
 
   async function confirmEmergencyStopAction() {
+    if (emergencyStopPending.current) return;
+    if (
+      !auth.isAuthenticated ||
+      telemetry !== "live" ||
+      !printer?.access.can_control ||
+      !printer.capabilities.can_send_gcode
+    ) {
+      setConfirmEmergencyStop(false);
+      return;
+    }
+    // Emergency stop deliberately bypasses the lock for normal printer commands.
+    const operation = Symbol("emergency stop");
+    emergencyStopPending.current = operation;
     const version = lifetime.current;
-    await machineAction(
-      "estop",
-      () => emergencyStopPrinter(printerId),
-      uiMessage("printer.emergencyStopSuccess"),
-    );
-    if (version === lifetime.current) setConfirmEmergencyStop(false);
+    setEmergencyStopBusy(true);
+    setReceipts((previous) => ({ ...previous, emergency: undefined }));
+    try {
+      await emergencyStopPrinter(printerId);
+      if (version === lifetime.current) {
+        const message = uiText("Emergency stop command sent");
+        setReceipts((previous) => ({ ...previous, emergency: { kind: "success", message } }));
+      }
+    } catch (error) {
+      if (version === lifetime.current) {
+        const message = userMessage(error);
+        setReceipts((previous) => ({ ...previous, emergency: { kind: "error", message } }));
+      }
+    } finally {
+      if (emergencyStopPending.current === operation) {
+        emergencyStopPending.current = null;
+        setEmergencyStopBusy(false);
+        setConfirmEmergencyStop(false);
+      }
+    }
   }
 
   async function syncFiles() {
@@ -473,13 +599,21 @@ function PrinterDetailView({
     }
   }
 
-  const ps = snapshot.print_stats || {};
-  const vs = snapshot.virtual_sdcard || {};
-  const ext = snapshot.extruder || {};
-  const bed = snapshot.heater_bed || {};
-  const toolhead = snapshot.toolhead || {};
-  const progress = vs.progress == null ? null : vs.progress * 100;
-  const hasCurrentPrint = Boolean(ps.filename || ps.state === "printing" || ps.state === "paused");
+  const ps = snapshot.print_stats;
+  const elapsed = finiteReading(ps?.total_duration);
+  const printTime = finiteReading(ps?.print_duration);
+  const activeState = activePrintState(ps?.state);
+  const artifactInventory = useMemo(() => printerArtifactInventory(printerFiles), [printerFiles]);
+  const runningPrint = activeState
+    ? identifyRunningPrint(printerId, ps?.filename, jobs, artifactInventory)
+    : null;
+  const progressFraction = finiteReading(snapshot.virtual_sdcard?.progress);
+  const progress = progressFraction === null ? null : progressFraction * 100;
+  const progressLabel =
+    progress === null ? "—" : `${formatNumber(progress, { maximumFractionDigits: 1 })}%`;
+  const currentLayer = finiteReading(ps?.external_current_layer);
+  const totalLayers = finiteReading(ps?.external_total_layers);
+  const lastJob = jobs.find((job) => job.printer_id === printerId && job.finished_at !== null);
 
   if (!printer) {
     if (resources.error)
@@ -509,16 +643,238 @@ function PrinterDetailView({
     );
   }
 
+  const bambu = printer.provider === "bambu_lan";
+  const availability = printerControlAvailability(printer, snapshot, telemetry === "live");
+  const commandsBusy = machineBusy !== null || emergencyStopBusy;
+  const connectionLabel =
+    telemetry === "live"
+      ? uiText("Live")
+      : telemetry === "offline" || printer.status === "offline"
+        ? uiText("Offline")
+        : uiText("Reconnecting…");
+  const nextJob = jobs
+    .filter((job) => job.printer_id === printerId && job.state === "queued")
+    .sort((left, right) => left.queue_position - right.queue_position)[0];
+
+  const currentWork = (
+    <section aria-label={uiText("Current job")} className="printer-desk-section">
+      <div className="printer-desk-heading">
+        <h2>{uiText("Current job")}</h2>
+        <span>
+          {activeState
+            ? knownUiText(activeState)
+            : availability.readyIdle
+              ? uiText("Ready")
+              : connectionLabel}
+        </span>
+      </div>
+      <div className="printer-current-work-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0">
+          <p className="break-words text-base font-semibold">
+            {activeState
+              ? (runningPrint?.title ?? uiText("Print name not reported"))
+              : ps?.state
+                ? uiText("No active print")
+                : uiText("Waiting for printer status")}
+          </p>
+          {runningPrint && runningPrint.title !== runningPrint.filename && (
+            <p className="break-all text-xs text-muted-foreground">{runningPrint.filename}</p>
+          )}
+          {!bambu && !activeState && lastJob && (
+            <p className="break-words text-xs text-muted-foreground">
+              {uiText("Last job")} · {identifyPrintJob(lastJob, artifactInventory).title} ·{" "}
+              {knownUiText(lastJob.state)}
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {activeState ? (
+            <>
+              {activeState === "printing" && printer.capabilities.can_pause && (
+                <ControlButton
+                  onClick={printControl.pause}
+                  disabled={!availability.connected || commandsBusy}
+                  icon={Pause}
+                  label={uiText("Pause")}
+                />
+              )}
+              {activeState === "paused" && printer.capabilities.can_resume && (
+                <ControlButton
+                  onClick={printControl.resume}
+                  disabled={!availability.connected || commandsBusy}
+                  icon={Play}
+                  label={uiText("Resume")}
+                />
+              )}
+              {printer.capabilities.can_cancel && (
+                <ControlButton
+                  onClick={printControl.cancel}
+                  disabled={!availability.connected || commandsBusy}
+                  icon={Square}
+                  label={uiText("Cancel")}
+                  destructive
+                />
+              )}
+            </>
+          ) : (
+            <>
+              {printer.access.can_print &&
+                printer.capabilities.can_upload &&
+                printer.capabilities.can_start && (
+                  <Button size="xs" onClick={() => setAddJobOpen(true)}>
+                    {uiText("Add to queue")}
+                  </Button>
+                )}
+              {printer.capabilities.can_list_files && (
+                <Button variant="outline" size="xs" onClick={() => setActiveTab("files")}>
+                  {uiText("Browse files")}
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+      <CommandReceipt receipt={receipts.job} pending={machineBusy === "job"} />
+      {activeState && (
+        <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
+          <div className="min-w-32 space-y-1">
+            <StatusMetric label={uiText("Progress")} value={progressLabel} />
+            {progress !== null && <PrinterProgress value={progress} />}
+          </div>
+          {currentLayer !== null && (
+            <StatusMetric
+              label={uiText("Layer")}
+              value={
+                totalLayers !== null && totalLayers > 0
+                  ? `${formatNumber(currentLayer)} / ${formatNumber(totalLayers)}`
+                  : formatNumber(currentLayer)
+              }
+            />
+          )}
+          {ps?.remaining_minutes != null && (
+            <StatusMetric
+              label={uiText("Time remaining")}
+              value={uiText("{value1} min", { value1: formatNumber(ps.remaining_minutes) })}
+            />
+          )}
+          {elapsed !== null && (
+            <StatusMetric label={uiText("Elapsed")} value={formatDuration(elapsed)} />
+          )}
+          {printTime !== null && (
+            <StatusMetric
+              label={uiText(
+                printer.provider === "moonraker" || elapsed !== null ? "Print time" : "Elapsed",
+              )}
+              value={formatDuration(printTime)}
+            />
+          )}
+        </div>
+      )}
+      <div className="printer-current-work-row flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+        <p className="min-w-0 break-words text-xs text-muted-foreground">
+          {nextJob
+            ? uiText("Up next: {value1}", {
+                value1: identifyPrintJob(nextJob, artifactInventory).title,
+              })
+            : uiText("No queued job for this printer")}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {activeState && printer.capabilities.can_list_files && (
+            <Button variant="outline" size="xs" onClick={() => setActiveTab("files")}>
+              {uiText("Browse files")}
+            </Button>
+          )}
+          {printer.access.can_print && (
+            <Link
+              href="/printers?tab=queue"
+              className={buttonVariants({ variant: "outline", size: "xs" })}
+            >
+              <ListOrdered className="size-3.5" aria-hidden="true" />
+              {uiText("View queue")}
+            </Link>
+          )}
+          {!bambu && (
+            <Button size="xs" variant="outline" onClick={() => setActiveTab("jobs")}>
+              {uiText("Print history")}
+            </Button>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+
+  const statusRail = (
+    <PrinterStatusRail
+      printer={printer}
+      setup={machineSetup}
+      chamber={snapshot["temperature_sensor chamber"]?.temperature}
+      cardPresent={snapshot.bambu_storage?.card_present}
+      reportsMaterials={reportsMaterials}
+      connectionLabel={connectionLabel}
+      live={telemetry === "live"}
+      openMaterials={() => setActiveTab("materials")}
+      openSettings={() => setActiveTab("settings")}
+      inspection={
+        printer.provider === "moonraker" ? (
+          <>
+            <PrinterBedSurface
+              printerId={printer.id}
+              control={{
+                printer,
+                snapshot,
+                live: telemetry === "live",
+                busy: commandsBusy,
+                run: machineAction,
+              }}
+            />
+            {availability.moonraker && printer.access.can_admin && (
+              <PrinterConsole
+                key={printer.id}
+                printerId={printer.id}
+                live={telemetry === "live"}
+                busy={commandsBusy}
+              />
+            )}
+          </>
+        ) : undefined
+      }
+      fan={
+        !availability.moonraker && !bambu ? (
+          <PartCoolingFan speed={snapshot.fan?.speed} />
+        ) : undefined
+      }
+    />
+  );
+
   return (
     <Localized>
       <>
+        {addJobOpen && printer.access.can_print && (
+          <Suspense fallback={null}>
+            <FleetAddJobDialog
+              open
+              onClose={() => setAddJobOpen(false)}
+              printers={[printer]}
+              fixedPrinterId={printerId}
+            />
+          </Suspense>
+        )}
+        <ConfirmModal
+          open={confirmCancelPrint}
+          onClose={() => setConfirmCancelPrint(false)}
+          onConfirm={confirmCancelPrintAction}
+          busy={machineBusy === "job"}
+          title={uiText("Cancel this print?")}
+          description={uiText("The running print stops and can't be resumed.")}
+          confirmLabel={uiText("Cancel print")}
+        />
         <ConfirmModal
           open={confirmEmergencyStop}
           onClose={() => {
-            if (machineBusy !== "estop") setConfirmEmergencyStop(false);
+            if (!emergencyStopBusy) setConfirmEmergencyStop(false);
           }}
           onConfirm={confirmEmergencyStopAction}
-          busy={machineBusy === "estop"}
+          busy={emergencyStopBusy}
           title={uiText("Emergency stop printer?")}
           description={uiText(
             "This halts the printer immediately and requires a firmware restart.",
@@ -543,96 +899,88 @@ function PrinterDetailView({
           }
         />
         <div className="w-full space-y-6">
-          <PageHeader
-            title={printer.name}
-            description={
-              <>
-                {providerLabel(printer)}
-                {printer.group ? ` · ${printer.group}` : ""} ·{" "}
-                {wsConnected ? uiText("Live") : uiText("Reconnecting…")}
-              </>
-            }
-            actions={
-              activeTab === "materials" ||
-              activeTab === "maintenance" ||
-              activeTab === "settings" ? (
-                <div ref={setPrinterActionsHost} className="flex flex-wrap gap-2" />
-              ) : activeTab === "files" && printer.capabilities.can_list_files ? (
-                <Button
-                  size="sm"
-                  onClick={syncFiles}
-                  disabled={syncingFiles || !printer.access.can_admin}
-                  title={auth.blockReason ?? uiText("Sync printer files")}
-                >
-                  {syncingFiles ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <RefreshCcw className="h-3.5 w-3.5" />
-                  )}
-                  {uiText("Sync printer files")}
-                </Button>
-              ) : activeTab === "diagnostics" ? (
-                <>
-                  <Button size="sm" onClick={loadDiagnostics} disabled={checkingDiagnostics}>
-                    {checkingDiagnostics ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCcw className="h-3.5 w-3.5" />
+          <div className="flex items-start gap-4">
+            <MachinePortrait printer={printer} />
+            <div className="min-w-0 flex-1">
+              <PageHeader
+                title={printer.name}
+                description={
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    <PrinterStatusBadge status={printer.status} />
+                    {providerLabel(printer)} · {connectionLabel}
+                    {printer.capabilities.support_level === "beta" && (
+                      <span className="inline-flex rounded-full bg-foreground/10 px-2 py-0.5 text-2xs font-medium text-foreground/80">
+                        {uiText("Beta")}
+                      </span>
                     )}
-                    {uiText("Run checks")}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!diagnostics}
-                    onClick={() => {
-                      if (diagnostics) void copyProviderJson(diagnostics);
-                    }}
-                  >
-                    {uiText("Copy diagnostics")}
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    if (activeTab === "config") void loadMoonrakerConfig();
-                    else void refreshAll();
-                  }}
-                  disabled={activeTab === "config" && loadingConfig}
-                >
-                  <RefreshCcw className="h-3.5 w-3.5" />
-                  {uiText("Refresh")}
-                </Button>
-              )
-            }
-          />
-
-          {printer.capabilities.support_notes.length > 0 && (
-            <div className="rounded border border-border bg-muted/40 p-3 text-xs leading-5 text-muted-foreground">
-              {printer.capabilities.support_notes.join(" ")}
+                  </span>
+                }
+                actions={
+                  activeTab === "materials" ||
+                  activeTab === "maintenance" ||
+                  activeTab === "diagnostics" ||
+                  (activeTab === "files" && printer.capabilities.can_list_files) ? null : (
+                    <>
+                      {activeTab === "status" &&
+                        availability.moonraker &&
+                        printer.access.can_control && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <CommandReceipt
+                              receipt={receipts.emergency}
+                              pending={emergencyStopBusy}
+                            />
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              disabled={!availability.connected || emergencyStopBusy}
+                              onClick={emergencyStop}
+                            >
+                              <OctagonAlert className="size-3.5" aria-hidden="true" />
+                              {uiText("Emergency stop")}
+                            </Button>
+                          </div>
+                        )}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          if (activeTab === "config") void loadMoonrakerConfig();
+                          else void refreshAll();
+                        }}
+                        disabled={activeTab === "config" && loadingConfig}
+                      >
+                        <RefreshCw className="h-4 w-4" aria-hidden />
+                        {uiText("Refresh")}
+                      </Button>
+                    </>
+                  )
+                }
+              />
             </div>
-          )}
+          </div>
 
           {(error || resources.error) && (
-            <div className="rounded border border-red-300/50 bg-red-50/30 p-3 font-mono text-sm text-red-600 dark:bg-red-950/20">
-              {error ?? userMessage(resources.error)}
-              {resources.error && (
-                <Button size="xs" onClick={() => void resources.refreshAll()}>
-                  {uiText("Retry")}
-                </Button>
-              )}
-            </div>
+            <ErrorState
+              message={error ?? userMessage(resources.error)}
+              onRetry={resources.error ? () => void resources.refreshAll() : undefined}
+              retryLabel={uiText("Retry")}
+            />
           )}
 
-          <div className="border-b border-border">
+          <div>
             <TabBar
+              variant="framed"
               tabs={[
                 {
                   key: "status" as const,
                   get label() {
                     return uiText("Status");
+                  },
+                },
+                {
+                  key: "telemetry" as const,
+                  get label() {
+                    return uiText("Telemetry");
                   },
                 },
                 {
@@ -647,22 +995,12 @@ function PrinterDetailView({
                     return uiText("Jobs");
                   },
                 },
-                ...(printer.access.can_print
+                ...(printer.access.can_print || printer.access.can_admin
                   ? [
                       {
                         key: "materials" as const,
                         get label() {
-                          return uiText("Materials & tools");
-                        },
-                      },
-                    ]
-                  : []),
-                ...(printer.access.can_admin
-                  ? [
-                      {
-                        key: "maintenance" as const,
-                        get label() {
-                          return uiText("Maintenance");
+                          return uiText("Materials & maintenance");
                         },
                       },
                     ]
@@ -694,574 +1032,199 @@ function PrinterDetailView({
                     ]
                   : []),
               ]}
-              active={activeTab}
-              onChange={(k) => {
-                setActiveTab(k);
-              }}
-              className="gap-1 overflow-x-auto -mb-px"
-              tabClassName="px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              activeTabClassName="bg-transparent font-semibold text-foreground hover:bg-transparent"
+              active={activeTab === "maintenance" ? "materials" : activeTab}
+              onChange={setActiveTab}
+              className="w-fit"
             />
           </div>
 
           {activeTab === "status" && (
-            <section className="border border-border bg-card p-5">
-              <div
-                className={`mb-5 grid grid-cols-2 gap-y-4 border-b border-border pb-5 ${hasCurrentPrint ? "md:grid-cols-4" : "md:grid-cols-3"}`}
-              >
-                <StatusMetric
-                  label={uiText("State")}
-                  value={knownUiText(ps.state || printer.status)}
-                />
-                {hasCurrentPrint ? (
-                  <>
-                    <StatusMetric
-                      label={uiText("Progress")}
-                      value={
-                        progress != null
-                          ? `${formatNumber(progress, { maximumFractionDigits: 1 })}%`
-                          : "—"
-                      }
+            <div
+              className="printer-workbench"
+              data-layout={bambu ? "bambu" : availability.moonraker ? "klipper" : "overview"}
+            >
+              {bambu && statusRail}
+              <div className="printer-workbench-column">
+                {currentWork}
+                <section className="printer-desk-section" aria-label={uiText("Temperatures")}>
+                  <div className="printer-desk-heading">
+                    <h2>{uiText("Temperatures")}</h2>
+                    {bambu && <PartCoolingFan speed={snapshot.fan?.speed} variant="reading" />}
+                  </div>
+                  {telemetry !== "live" && printer.status === "offline" && (
+                    <p className="text-xs text-muted-foreground">
+                      {uiText(
+                        "Printer is offline. Check its address and connection before sending commands.",
+                      )}
+                    </p>
+                  )}
+                  <HeaterChart
+                    snapshot={snapshot}
+                    history={displayHeaterHistory.history}
+                    recorded={displayHeaterHistory.recorded}
+                    live={telemetry === "live"}
+                    renderTarget={
+                      availability.moonraker && printer.access.can_control
+                        ? (series) => {
+                            const heater = series === "extruder" ? "extruder" : "bed";
+                            const panel = heater === "extruder" ? "hotend" : "bed";
+                            return (
+                              <HeaterTarget
+                                label={uiText(
+                                  heater === "extruder" ? "Hotend target" : "Bed target",
+                                )}
+                                disabled={!availability.tuning}
+                                busy={commandsBusy}
+                                pending={machineBusy === panel}
+                                receipt={receipts[panel]}
+                                onApply={(target, clear) =>
+                                  machineAction(
+                                    panel,
+                                    () => setPrinterTemperature(printerId, heater, target),
+                                    uiMessage("Target command sent for {value1} °C", {
+                                      value1: formatNumber(target),
+                                    }),
+                                    (kind, message) => {
+                                      if (kind === "success") clear();
+                                      setReceipts((previous) => ({
+                                        ...previous,
+                                        [panel]: { kind, message },
+                                      }));
+                                    },
+                                  )
+                                }
+                              />
+                            );
+                          }
+                        : undefined
+                    }
+                  />
+                  {availability.moonraker && printer.access.can_control && (
+                    <ThermalPresets
+                      disabled={!availability.idle || commandsBusy}
+                      activePrint={activeState !== null}
+                      preheat={preheat}
+                      cooldown={cooldown}
+                      pending={machineBusy === "thermal-presets"}
+                      receipt={receipts["thermal-presets"]}
                     />
-                    <StatusMetric
-                      label={uiText("Elapsed")}
-                      value={formatDuration(ps.print_duration)}
-                    />
-                    <StatusMetric
-                      label={uiText("Total")}
-                      value={formatDuration(ps.total_duration)}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <StatusMetric
-                      label={uiText("Connection")}
-                      value={wsConnected ? uiText("Live") : knownUiText(printer.status)}
-                    />
-                    <StatusMetric label={uiText("Group")} value={printer.group || "—"} />
-                  </>
+                  )}
+                </section>
+                {bambu && (
+                  <PrinterRecentRuns
+                    printerId={printer.id}
+                    jobs={jobs}
+                    inventory={artifactInventory}
+                    jobsHref={tabUrl("jobs")}
+                  />
                 )}
               </div>
-              {ps.filename && (
-                <p className="mb-4 break-all text-[13px] text-muted-foreground">{ps.filename}</p>
+              {availability.moonraker && (
+                <PrinterControls
+                  printer={printer}
+                  snapshot={snapshot}
+                  live={telemetry === "live"}
+                  busy={commandsBusy}
+                  pending={machineBusy}
+                  receipts={receipts}
+                  setup={machineSetup}
+                  materialsHref={
+                    printer.access.can_print || printer.access.can_admin
+                      ? tabUrl("materials")
+                      : undefined
+                  }
+                  run={machineAction}
+                />
               )}
-              <div className="divide-y divide-border">
-                <div className="flex min-h-20 flex-wrap items-center justify-between gap-4 py-4">
-                  <div className="min-w-0">
-                    <h2 className="text-sm font-semibold">{uiText("Current job")}</h2>
-                    <p className="mt-1 text-[13px] text-muted-foreground">
-                      {hasCurrentPrint
-                        ? knownUiText(ps.state || printer.status)
-                        : uiText("No active print")}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {hasCurrentPrint ? (
-                      <>
-                        <ControlButton
-                          onClick={() => control("pause", () => pausePrinter(printerId))}
-                          disabled={
-                            !printer.access.can_control ||
-                            !printer.capabilities.can_pause ||
-                            ps.state !== "printing" ||
-                            busy !== null
-                          }
-                          busy={busy === "pause"}
-                          icon={Pause}
-                          label={uiText("Pause")}
-                        />
-                        {ps.state === "paused" && (
-                          <ControlButton
-                            onClick={() => control("resume", () => resumePrinter(printerId))}
-                            disabled={
-                              !printer.access.can_control ||
-                              !printer.capabilities.can_resume ||
-                              busy !== null
-                            }
-                            busy={busy === "resume"}
-                            icon={Play}
-                            label={uiText("Resume")}
-                          />
+              {!bambu && statusRail}
+            </div>
+          )}
+
+          {activeTab === "telemetry" && (
+            <PrinterTelemetryHistory key={printerId} printerId={printerId} jobs={jobs} />
+          )}
+          {activeTab === "files" && (
+            <PrinterFiles
+              printer={printer}
+              files={printerFiles}
+              activeFilename={runningPrint?.filename}
+              authBlockReason={auth.blockReason}
+              startingId={startingFileId}
+              deletingId={deletingFileId}
+              syncing={syncingFiles}
+              onSync={syncFiles}
+              onStart={startRemoteFile}
+              onDelete={deleteRemoteFile}
+              onOpenJobs={() => setActiveTab("jobs")}
+              notes={
+                ((!bambu && printer.capabilities.support_notes.length > 0) ||
+                  (printer.last_error && printer.status === "offline")) && (
+                  <div className="printer-explorer-provider-notes">
+                    {!bambu && <PrinterProviderNotes printer={printer} />}
+                    {printer.last_error && printer.status === "offline" && (
+                      <p className="text-sm text-destructive">
+                        {uiText(
+                          "Could not connect to the printer. Check its address and network connection, then retry.",
                         )}
-                        <ControlButton
-                          onClick={() => control("cancel", () => cancelPrinter(printerId))}
-                          disabled={
-                            !printer.access.can_control ||
-                            !printer.capabilities.can_cancel ||
-                            (ps.state !== "printing" && ps.state !== "paused") ||
-                            busy !== null
-                          }
-                          busy={busy === "cancel"}
-                          icon={Square}
-                          label={uiText("Cancel")}
-                          destructive
-                        />
-                      </>
-                    ) : (
-                      printer.status !== "offline" &&
-                      printer.capabilities.can_list_files && (
-                        <Button variant="outline" size="sm" onClick={() => setActiveTab("files")}>
-                          {uiText("Browse files")}
-                        </Button>
-                      )
+                      </p>
                     )}
                   </div>
-                </div>
-                <div className="flex min-h-20 flex-wrap items-center justify-between gap-4 py-4">
-                  <div>
-                    <h2 className="text-sm font-semibold">{uiText("Temperatures")}</h2>
-                    <p className="mt-1 text-[13px] text-muted-foreground">
-                      {uiText("Hotend")} {ext.temperature ?? "—"} / {ext.target ?? "—"}{" "}
-                      {uiText("°C ·")} {uiText("Bed")} {bed.temperature ?? "—"} /{" "}
-                      {bed.target ?? "—"} °C
-                    </p>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setTemperatureOpen(true)}
-                    disabled={
-                      !printer.access.can_control ||
-                      !printer.capabilities.can_send_gcode ||
-                      machineBusy !== null
-                    }
-                  >
-                    {uiText("Set temperatures")}
-                  </Button>
-                </div>
-                <div className="flex min-h-20 flex-wrap items-center justify-between gap-4 py-4">
-                  <div>
-                    <h2 className="text-sm font-semibold">{uiText("Motion and control")}</h2>
-                    <p className="mt-1 text-[13px] text-muted-foreground">
-                      {uiText("Homed")}: {toolhead.homed_axes || "—"}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        void machineAction(
-                          "home",
-                          () => homePrinter(printerId),
-                          uiMessage("printer.homeSuccess"),
-                        )
-                      }
-                      disabled={
-                        !printer.access.can_control ||
-                        !printer.capabilities.can_send_gcode ||
-                        machineBusy !== null
-                      }
-                    >
-                      {machineBusy === "home" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      {uiText("Home all")}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={emergencyStop}
-                      disabled={
-                        !printer.access.can_control ||
-                        !printer.capabilities.can_send_gcode ||
-                        machineBusy !== null
-                      }
-                    >
-                      {machineBusy === "estop" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      {uiText("Emergency stop")}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-              <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
-                {printer.access.can_control
-                  ? uiText("Controls permitted by your printer role.")
-                  : uiText("Control role required.")}
-              </p>
-            </section>
-          )}
-          <Modal
-            open={temperatureOpen}
-            onClose={() => {
-              if (machineBusy === null) setTemperatureOpen(false);
-            }}
-            title={uiText("Set temperatures")}
-            footer={
-              <Button
-                variant="outline"
-                onClick={() => setTemperatureOpen(false)}
-                disabled={machineBusy !== null}
-              >
-                {uiText("Close")}
-              </Button>
-            }
-          >
-            <div className="space-y-5">
-              {printer.status === "offline" && (
-                <p className="text-sm text-muted-foreground">
-                  {uiText(
-                    "Printer is offline. Check its address and connection before sending commands.",
-                  )}
-                </p>
-              )}
-              <SetTempInput
-                label={uiText("Hotend target")}
-                value={hotendTarget}
-                onChange={setHotendTarget}
-                onApply={() => applyTemp("extruder", hotendTarget, () => setHotendTarget(""))}
-                busy={machineBusy === "set-extruder"}
-                disabled={
-                  !printer.access.can_control ||
-                  !printer.capabilities.can_send_gcode ||
-                  machineBusy !== null
-                }
-              />
-              <SetTempInput
-                label={uiText("Bed target")}
-                value={bedTarget}
-                onChange={setBedTarget}
-                onApply={() => applyTemp("bed", bedTarget, () => setBedTarget(""))}
-                busy={machineBusy === "set-bed"}
-                disabled={
-                  !printer.access.can_control ||
-                  !printer.capabilities.can_send_gcode ||
-                  machineBusy !== null
-                }
-              />
-              <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-                {PREHEAT_PRESETS.map((p) => (
-                  <Button
-                    key={p.name}
-                    variant="outline"
-                    size="sm"
-                    onClick={() => preheat(p)}
-                    disabled={
-                      !printer.access.can_control ||
-                      !printer.capabilities.can_send_gcode ||
-                      machineBusy !== null
-                    }
-                  >
-                    {p.name}
-                  </Button>
-                ))}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={cooldown}
-                  disabled={
-                    !printer.access.can_control ||
-                    !printer.capabilities.can_send_gcode ||
-                    machineBusy !== null
-                  }
-                >
-                  {uiText("Cooldown")}
-                </Button>
-              </div>
-            </div>
-          </Modal>
-
-          {activeTab === "files" && (
-            <section className="printer-reference-surface">
-              {printer.last_error && printer.status === "offline" && (
-                <p className="printer-reference-note mb-5 text-destructive">
-                  {uiText(
-                    "Could not connect to the printer. Check its address and network connection, then retry.",
-                  )}
-                </p>
-              )}
-              {!printer.capabilities.can_list_files ? (
-                <>
-                  <p className="printer-reference-note">
-                    {uiText("Printer file inventory is not supported by this provider.")}
-                  </p>
-                  <div className="printer-reference-row">
-                    <div>
-                      <h3>{uiText("Jobs")}</h3>
-                      <p>{uiText("Files you send appear in Jobs.")}</p>
-                    </div>
-                    <div className="printer-reference-actions">
-                      <Button size="xs" variant="outline" onClick={() => setActiveTab("jobs")}>
-                        {uiText("Open in Jobs")}
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              ) : printerFiles.length === 0 ? (
-                <p className="py-8 text-sm text-muted-foreground">
-                  {uiText("No printer files synced yet.")}
-                </p>
-              ) : (
-                <div className="printer-reference-list">
-                  {printerFiles.map((f) => (
-                    <div key={f.id} className="printer-reference-row">
-                      <div>
-                        <h3>{f.remote_filename}</h3>
-                        <p>
-                          {f.model_id
-                            ? `${uiText("Vault match")}: ${f.model_name ?? f.original_filename}`
-                            : uiText("External")}{" "}
-                          · {f.size_bytes != null ? formatBytes(f.size_bytes) : "—"} ·{" "}
-                          {knownUiText(f.matched_by)} · {uiText("Last seen")}{" "}
-                          {new Date(f.last_seen_at).toLocaleString(currentLocale())}
-                        </p>
-                      </div>
-                      <div className="printer-reference-actions">
-                        {f.model_id && (
-                          <Button asChild size="xs" variant="outline">
-                            <Link href={`/models/${f.model_id}`}>{uiText("Open Model")}</Link>
-                          </Button>
-                        )}
-                        <button
-                          onClick={() => startRemoteFile(f)}
-                          disabled={
-                            !printer.access.can_print ||
-                            !printer.capabilities.can_start ||
-                            startingFileId !== null ||
-                            deletingFileId !== null
-                          }
-                          title={auth.blockReason ?? uiText("Start this printer file")}
-                          className={BTN_SECONDARY}
-                        >
-                          {startingFileId === f.id ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <Play className="h-3 w-3" />
-                          )}
-                          {uiText("Start")}
-                        </button>
-                        <button
-                          onClick={() => deleteRemoteFile(f)}
-                          disabled={
-                            !printer.access.can_admin ||
-                            printer.provider !== "moonraker" ||
-                            deletingFileId !== null ||
-                            startingFileId !== null ||
-                            ps.filename === f.remote_filename
-                          }
-                          title={
-                            ps.filename === f.remote_filename
-                              ? uiText("Cannot delete active print file")
-                              : (auth.blockReason ?? uiText("Delete this printer file"))
-                          }
-                          className={BTN_DANGER}
-                        >
-                          {deletingFileId === f.id ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <Trash2 className="h-3 w-3" />
-                          )}
-                          {uiText("Delete")}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {printer.capabilities.can_list_files && (
-                <p className="printer-reference-footnote">
-                  {uiText(
-                    "An active print file cannot be deleted. Start checks the loaded material; it does not check that the G-code is safe for this printer.",
-                  )}
-                </p>
-              )}
-            </section>
-          )}
-
-          {activeTab === "settings" && (
-            <PrinterSettings
-              actionTarget={printerActionsHost}
-              printer={printer}
-              canEdit={printer.access.can_admin}
-              key={printer.id}
+                )
+              }
             />
           )}
 
-          {activeTab === "materials" && (
-            <PrinterMaterials printer={printer} actionsHost={printerActionsHost} />
-          )}
-
-          {activeTab === "maintenance" && (
-            <div className="animate-panel-in">
-              <FleetMaintenancePanel
-                compact
-                actionsHost={printerActionsHost}
-                printers={[printer]}
-                onPrintersChanged={() => {
-                  void resources.refresh(printerKeys.detail(printerId));
-                }}
+          {(settingsVisited || activeTab === "settings") && printer.access.can_admin && (
+            <div hidden={activeTab !== "settings"}>
+              <PrinterSettings
+                printer={printer}
+                canEdit={printer.access.can_admin}
+                key={printer.id}
+                onDiagnostics={() => setActiveTab("diagnostics")}
+                onMaintenance={() => setActiveTab("maintenance")}
               />
             </div>
           )}
 
-          {activeTab === "jobs" && (
-            <section className="printer-reference-surface">
-              {jobs.length === 0 ? (
-                <p className="py-8 text-sm text-muted-foreground">{uiText("No print jobs yet.")}</p>
-              ) : (
-                <div className="printer-reference-list">
-                  {jobs.map((job) => {
-                    const archived =
-                      job.artifact_evidence === "vault" ||
-                      job.artifact_evidence.endsWith("_archived");
-                    return (
-                      <div key={job.id} className="printer-reference-row">
-                        <div>
-                          <h3>{printJobArtifactLabel(job)}</h3>
-                          <p>
-                            {new Date(job.created_at).toLocaleString(currentLocale())} ·{" "}
-                            {knownUiText(job.state)}{" "}
-                            {formatNumber(job.progress * 100, { maximumFractionDigits: 0 })}% ·{" "}
-                            {uiText("Started")}:{" "}
-                            {job.started_at
-                              ? new Date(job.started_at).toLocaleString(currentLocale())
-                              : uiText("Not recorded")}{" "}
-                            · {uiText("Finished")}:{" "}
-                            {job.finished_at
-                              ? new Date(job.finished_at).toLocaleString(currentLocale())
-                              : uiText("Not recorded")}
-                            {job.source === "external"
-                              ? ` · ${knownUiText(job.artifact_evidence)}`
-                              : ""}
-                          </p>
-                        </div>
-                        <div className="printer-reference-actions">
-                          {archived && (
-                            <Button asChild size="xs" variant="outline">
-                              <Link href={`/models/${job.model_id}`}>{uiText("Open Model")}</Link>
-                            </Button>
-                          )}
-                          <Button size="xs" variant="outline" onClick={() => setEvidenceJob(job)}>
-                            {uiText("Evidence")}
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-              <p className="printer-reference-footnote">
-                {uiText(
-                  "Each entry retains state, progress, start and finish times, file links, archive evidence and reproducibility.",
-                )}
-              </p>
-              <Modal
-                open={evidenceJob !== null}
-                onClose={() => setEvidenceJob(null)}
-                title={evidenceJob ? printJobArtifactLabel(evidenceJob) : uiText("Evidence")}
-                className="max-w-3xl"
-              >
-                {evidenceJob && (
-                  <PrintJobReproducibility
-                    job={evidenceJob}
-                    previewHref={
-                      evidenceJob.artifact_evidence === "vault" ||
-                      evidenceJob.artifact_evidence.endsWith("_archived")
-                        ? `/models/${evidenceJob.model_id}`
-                        : null
-                    }
-                  />
-                )}
-              </Modal>
-            </section>
+          {(activeTab === "materials" || activeTab === "maintenance") && (
+            <PrinterServiceWorkspace
+              printer={printer}
+              section={activeTab}
+              onRoutingChanged={() => void resources.refresh(printerKeys.detail(printerId))}
+            />
           )}
 
-          {activeTab === "config" && printer.provider === "moonraker" && (
-            <section className="printer-reference-surface">
-              {!moonrakerConfig ? (
-                <p className="py-8 text-sm text-muted-foreground">
-                  {uiText(loadingConfig ? "Loading config…" : "Config not loaded.")}
-                </p>
-              ) : (
-                <div className="space-y-5">
-                  <ConfigBlock
-                    title={uiText("Klipper config")}
-                    data={moonrakerConfig.klipper_config}
-                  />
-                  <ConfigBlock
-                    title={uiText("Moonraker config")}
-                    data={moonrakerConfig.moonraker_config}
-                  />
-                  <ConfigSummary title="Moonraker" data={moonrakerConfig.server_info} />
-                  <ConfigSummary title="Klipper" data={moonrakerConfig.printer_info} />
-                </div>
-              )}
-              <p className="printer-reference-footnote">
-                {uiText(
-                  "Read-only values reported by Moonraker. They do not verify G-code compatibility.",
-                )}
-              </p>
-            </section>
+          {activeTab === "jobs" && (
+            <div className="space-y-4">
+              <PrintInsights printerId={printerId} />
+              <PrinterJobHistory printer={printer} jobs={jobs} files={printerFiles} />
+            </div>
           )}
+
+          {activeTab === "config" &&
+            printer.provider === "moonraker" &&
+            printer.access.can_admin && (
+              <PrinterConfigWorkspace
+                key={printerId}
+                printerId={printerId}
+                data={moonrakerConfig}
+                error={resources.configError ? userMessage(resources.configError) : null}
+                loading={loadingConfig}
+                onRefresh={() => void loadMoonrakerConfig()}
+                onCopy={(data) => void copyProviderJson(data)}
+              />
+            )}
 
           {activeTab === "diagnostics" && (
-            <section className="printer-reference-surface">
-              {printer.last_error && printer.status === "offline" && (
-                <p className="printer-reference-note mb-5">{printer.last_error}</p>
-              )}
-              {!diagnostics ? (
-                <p className="py-8 text-sm text-muted-foreground">
-                  {uiText("Diagnostics have not loaded yet.")}
-                </p>
-              ) : (
-                <div className="printer-reference-list">
-                  <div className="printer-reference-row">
-                    <div>
-                      <h3 className="flex items-center gap-2">
-                        {diagnostics.ok ? (
-                          <CheckCircle2 className="h-4 w-4 text-success" />
-                        ) : (
-                          <AlertTriangle className="h-4 w-4 text-warning" />
-                        )}
-                        {uiText(diagnostics.ok ? "Provider reachable" : "Needs attention")}
-                      </h3>
-                      <p>
-                        {providerLabel({ provider: diagnostics.provider })} ·{" "}
-                        {knownUiText(diagnostics.support_level)}
-                      </p>
-                      {diagnostics.notes.map((note) => (
-                        <p key={note}>{knownUiText(note)}</p>
-                      ))}
-                    </div>
-                  </div>
-                  {diagnostics.checks.map((check) => (
-                    <div key={check.name} className="printer-reference-row">
-                      <div>
-                        <h3>{checkLabel(check.name)}</h3>
-                        <p>
-                          {check.detail ??
-                            (check.ok ? uiText("OK") : (check.code ?? uiText("provider_error")))}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
-                  <div className="printer-reference-row">
-                    <div>
-                      <h3>{uiText("Supported")}</h3>
-                      <p>
-                        {Object.entries(diagnostics.capabilities)
-                          .filter(([, enabled]) => enabled)
-                          .map(([name]) => checkLabel(name.replace(/^can_/, "")))
-                          .join(" · ") || uiText("None")}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="printer-reference-row">
-                    <div>
-                      <h3>{uiText("Unavailable")}</h3>
-                      <p>
-                        {[
-                          ...new Set([
-                            ...Object.entries(diagnostics.capabilities)
-                              .filter(([, enabled]) => !enabled)
-                              .map(([name]) => checkLabel(name.replace(/^can_/, ""))),
-                            ...diagnostics.unsupported_actions.map(actionLabel),
-                          ]),
-                        ].join(" · ") || uiText("None")}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </section>
+            <PrinterDiagnosticsPanel
+              printer={printer}
+              result={diagnostics}
+              checkedAt={resources.diagnosticsCheckedAt}
+              error={resources.diagnosticsError ? userMessage(resources.diagnosticsError) : null}
+              running={checkingDiagnostics}
+              onRun={() => void loadDiagnostics()}
+              onCopy={diagnostics ? () => void copyProviderJson(diagnostics) : undefined}
+            />
           )}
         </div>
       </>
@@ -1276,29 +1239,8 @@ async function copyProviderJson(data: ProviderJsonObject | PrinterDiagnostics) {
     await navigator.clipboard.writeText(text);
     toast.success(uiText("migration.copied"));
   } catch {
-    toast.error(uiText("Copy failed. Select the text and copy it manually."));
+    toast.error(uiText("Could not copy JSON."));
   }
-}
-
-function ConfigSummary({ title, data }: { title: string; data: ProviderJsonObject }) {
-  useUiLocale();
-  const rows = Object.entries(data)
-    .filter(([, value]) => !(value instanceof Object))
-    .slice(0, 8);
-  return (
-    <section className="printer-reference-list">
-      <div className="printer-reference-row">
-        <div>
-          <h3>{title}</h3>
-          <p>
-            {rows
-              .map(([key, value]) => `${checkLabel(key)}: ${String(value ?? "—")}`)
-              .join(" · ") || "—"}
-          </p>
-        </div>
-      </div>
-    </section>
-  );
 }
 
 export function PrinterSettings({
@@ -1308,7 +1250,8 @@ export function PrinterSettings({
   onCancel,
   onSaved,
   onRemove,
-  actionTarget,
+  onDiagnostics,
+  onMaintenance,
 }: {
   printer: PrinterRead;
   canEdit: boolean;
@@ -1316,13 +1259,15 @@ export function PrinterSettings({
   onCancel?: () => void;
   onSaved?: () => void;
   onRemove?: () => void;
-  actionTarget?: HTMLElement | null;
+  onDiagnostics?: () => void;
+  onMaintenance?: () => void;
 }) {
   useUiLocale();
   const [printer, setPrinter] = useState(initialPrinter);
   const command = usePrinterSettingsCommand(printer.id);
   const active = useRef(true);
   const form = useRef<HTMLFormElement>(null);
+  const validation = useFormValidation();
   const hintId = useId();
   const compact = modalActions !== undefined;
   const Field = compact ? FormField : SettingsField;
@@ -1337,6 +1282,24 @@ export function PrinterSettings({
   const [modelName, setModelName] = useState(printer.model_name ?? "");
   const [group, setGroup] = useState(printer.group ?? "");
   const [notes, setNotes] = useState(printer.notes ?? "");
+  const [costProfile, setCostProfile] = useState(printer.cost_profile_id ?? null);
+  const profiles = useQuery({
+    ...printerProfilesOptions(),
+    enabled: canEdit,
+    refetchOnWindowFocus: "always",
+  });
+  const refreshProfiles = profiles.refetch;
+  useEffect(() => {
+    if (!canEdit) return;
+    return subscribeToPrinterProfileChanges(() => void refreshProfiles());
+  }, [canEdit, refreshProfiles]);
+  const catalog = profiles.data ?? [];
+  const pricedProfiles = catalog.filter((profile) => profile.expenses != null);
+  const unpricedProfiles = catalog.filter((profile) => profile.expenses == null);
+  const assignedProfile = catalog.find((profile) => profile.id === costProfile);
+  const profilesHref = assignedProfile
+    ? `/profiles?tab=printers&profile=${assignedProfile.id}`
+    : "/profiles?tab=printers";
   const [address, setAddress] = useState(providerAddress(printer));
   const [serial, setSerial] = useState(printer.bambu_serial ?? "");
   const [username, setUsername] = useState(printer.prusalink_username ?? "");
@@ -1348,8 +1311,48 @@ export function PrinterSettings({
   const [operatorReleaseRequired, setOperatorReleaseRequired] = useState(
     printer.operator_release_required,
   );
+  const dirty =
+    name.trim() !== printer.name ||
+    modelName !== (printer.model_name ?? "") ||
+    group !== (printer.group ?? "") ||
+    notes !== (printer.notes ?? "") ||
+    costProfile !== (printer.cost_profile_id ?? null) ||
+    address !== providerAddress(printer) ||
+    serial !== (printer.bambu_serial ?? "") ||
+    username !== (printer.prusalink_username ?? "") ||
+    mainboardId !== (printer.elegoo_centauri_mainboard_id ?? "") ||
+    secret !== "" ||
+    providerMaterialSync !== printer.provider_material_sync_enabled ||
+    operatorReleaseRequired !== printer.operator_release_required;
+  const sectionDirty = {
+    identity:
+      name.trim() !== printer.name ||
+      modelName !== (printer.model_name ?? "") ||
+      group !== (printer.group ?? ""),
+    costing: costProfile !== (printer.cost_profile_id ?? null),
+    connection:
+      address !== providerAddress(printer) ||
+      serial !== (printer.bambu_serial ?? "") ||
+      username !== (printer.prusalink_username ?? "") ||
+      mainboardId !== (printer.elegoo_centauri_mainboard_id ?? "") ||
+      secret !== "" ||
+      providerMaterialSync !== printer.provider_material_sync_enabled,
+    scheduling: operatorReleaseRequired !== printer.operator_release_required,
+    notes: notes !== (printer.notes ?? ""),
+  };
   const saving = command.busy;
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [discarded, setDiscarded] = useState(false);
+  const saveLabel = saving
+    ? "Saving…"
+    : dirty
+      ? "Unsaved changes"
+      : discarded
+        ? "Changes discarded"
+        : saved
+          ? "Saved"
+          : "No unsaved changes";
 
   const secretLabel =
     printer.provider === "bambu_lan"
@@ -1370,6 +1373,7 @@ export function PrinterSettings({
     setModelName(snapshot.model_name ?? "");
     setGroup(snapshot.group ?? "");
     setNotes(snapshot.notes ?? "");
+    setCostProfile(snapshot.cost_profile_id ?? null);
     setAddress(providerAddress(snapshot));
     setSerial(snapshot.bambu_serial ?? "");
     setUsername(snapshot.prusalink_username ?? "");
@@ -1382,8 +1386,8 @@ export function PrinterSettings({
 
   async function save(e?: React.FormEvent, revised = false) {
     e?.preventDefault();
-    if (!canEdit || saving || (!revised && command.blocked)) return;
-    if (form.current && !form.current.reportValidity()) return;
+    if (!canEdit || saving || (!revised && (command.blocked || (!compact && !dirty)))) return;
+    if (form.current && !validation.validate(form.current)) return;
     const session = getSessionVersion();
     const current = () => active.current && session === getSessionVersion();
     setError(null);
@@ -1392,6 +1396,7 @@ export function PrinterSettings({
     if (modelName !== (printer.model_name ?? "")) payload.model_name = modelName;
     if (group !== (printer.group ?? "")) payload.group = group;
     if (notes !== (printer.notes ?? "")) payload.notes = notes;
+    if (costProfile !== (printer.cost_profile_id ?? null)) payload.cost_profile_id = costProfile;
     if (providerMaterialSync !== printer.provider_material_sync_enabled)
       payload.provider_material_sync_enabled = providerMaterialSync;
     if (operatorReleaseRequired !== printer.operator_release_required)
@@ -1423,6 +1428,8 @@ export function PrinterSettings({
       const updated = await command.save(printer, payload, revised);
       if (!current()) return;
       adopt(updated);
+      setSaved(true);
+      setDiscarded(false);
       toast.success(uiText("Printer settings saved"));
       onSaved?.();
     } catch (err) {
@@ -1433,12 +1440,61 @@ export function PrinterSettings({
     }
   }
 
+  const materialSyncField = !compact ? (
+    <SettingsToggle
+      title={uiText("Provider material sync")}
+      description={uiText(
+        "Import supported AMS or active-Spoolman state. Turn off to use manual state exclusively.",
+      )}
+      checked={providerMaterialSync}
+      onChange={setProviderMaterialSync}
+      disabled={!canEdit || saving}
+    />
+  ) : (
+    <label className="flex items-start gap-3">
+      <Checkbox
+        checked={providerMaterialSync}
+        onChange={setProviderMaterialSync}
+        disabled={!canEdit || saving}
+        className="mt-0.5 shrink-0"
+      />
+      <span>
+        <span
+          className={cn("block font-medium text-foreground", compact ? "text-field" : "text-sm")}
+        >
+          {uiText("Provider material sync")}
+        </span>
+        <span className={cn("block text-xs text-muted-foreground", compact ? "mt-1" : "mt-0.5")}>
+          {uiText(
+            "Import supported AMS or active-Spoolman state. Turn off to use manual state exclusively.",
+          )}
+        </span>
+      </span>
+    </label>
+  );
+
+  const notesField = (
+    <Field label={uiText("Notes")}>
+      <textarea
+        value={notes}
+        onChange={(e) => setNotes(e.target.value)}
+        rows={compact ? undefined : 2}
+        disabled={!canEdit || saving}
+        className={
+          compact
+            ? inputClasses
+            : "w-full resize-y rounded-md border border-input bg-field-surface px-3 py-2 text-sm text-foreground ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-disabled disabled:opacity-50"
+        }
+      />
+    </Field>
+  );
+
   const actions = (
     <>
       {onRemove && (
         <Button
           type="button"
-          variant="ghost"
+          variant="danger"
           className="mr-auto text-destructive"
           disabled={saving}
           onClick={onRemove}
@@ -1449,16 +1505,22 @@ export function PrinterSettings({
       <Button
         type="button"
         variant="outline"
-        disabled={saving}
-        onClick={onCancel ?? (() => adopt(printer))}
+        disabled={saving || (!compact && (!dirty || command.blocked))}
+        onClick={
+          onCancel ??
+          (() => {
+            adopt(printer);
+            setDiscarded(true);
+          })
+        }
       >
-        {uiText("Cancel")}
+        {uiText(compact ? "Cancel" : "Discard changes")}
       </Button>
       <Button
         type="submit"
         form={modalActions?.formId}
         loading={saving}
-        disabled={!canEdit || command.blocked || !name.trim()}
+        disabled={!canEdit || command.blocked || !name.trim() || (!compact && !dirty)}
       >
         {uiText("Save changes")}
       </Button>
@@ -1467,327 +1529,562 @@ export function PrinterSettings({
 
   return (
     <Localized>
-      <form
-        id={modalActions?.formId}
-        ref={form}
-        onSubmit={save}
-        className={compact ? "space-y-5" : "printer-settings-form border border-border bg-card p-5"}
-      >
-        {actionTarget &&
-          createPortal(
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={saving}
-                onClick={() => adopt(printer)}
-              >
-                {uiText("Cancel")}
-              </Button>
-              <Button
-                type="button"
-                loading={saving}
-                disabled={!canEdit || command.blocked || !name.trim()}
-                onClick={() => form.current?.requestSubmit()}
-              >
-                {uiText("Save changes")}
-              </Button>
-            </>,
-            actionTarget,
-          )}
-        <div className={compact ? "space-y-5" : "printer-settings-fields"}>
-          <div className={compact ? "space-y-4" : "contents"}>
-            <Field label={uiText("Name")}>
-              <Input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-                disabled={!canEdit || saving}
-              />
-            </Field>
-            <Field label={uiText("Integration")}>
-              <Input value={providerLabel(printer)} readOnly />
-            </Field>
-            <Field
-              label={uiText("Model")}
-              hint={uiText("Pick a known model or type your own")}
-              hintId={`${hintId}-model`}
+      <div className={compact ? undefined : "printer-settings-layout"}>
+        {!compact && (
+          <nav aria-label={uiText("Settings sections")} className="printer-settings-nav">
+            {(
+              [
+                ["identity", uiText("Identity & routing"), true],
+                ["connection", uiText("Connection"), true],
+                ["costing", uiText("Print costing"), canEdit],
+                ["scheduling", uiText("Scheduling & release"), true],
+                ["notes", uiText("Operator notes"), true],
+              ] as const
+            )
+              .filter(([, , shown]) => shown)
+              .map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() =>
+                    document
+                      .getElementById(`printer-settings-${key}`)
+                      ?.scrollIntoView({ block: "start" })
+                  }
+                >
+                  {label}
+                  {sectionDirty[key] && (
+                    <span
+                      role="img"
+                      aria-label={uiText("Unsaved changes")}
+                      className="size-1.5 shrink-0 rounded-full bg-primary"
+                    />
+                  )}
+                </button>
+              ))}
+          </nav>
+        )}
+        <FieldErrors errors={validation.errors}>
+          <form
+            id={modalActions?.formId}
+            ref={form}
+            {...validation.formProps}
+            onSubmit={save}
+            className={compact ? "divide-y divide-border" : "min-w-0 space-y-4"}
+          >
+            <PrinterSettingsSection
+              compact={compact}
+              columns
+              id="identity"
+              title={uiText("Identity & routing")}
+              description={uiText("How this printer is named and grouped in the fleet.")}
             >
-              {/* ponytail: native datalist — suggestions from the catalog, free text still allowed */}
-              <Input
-                list="printer-model-options"
-                aria-describedby={compact ? `${hintId}-model` : undefined}
-                value={modelName}
-                onChange={(e) => setModelName(e.target.value)}
-                placeholder={printer.detected_model ?? uiText("Auto-detected")}
-                disabled={!canEdit || saving}
-              />
-              <datalist id="printer-model-options">
-                {PRINTER_MODEL_OPTIONS.map((model) => (
-                  <option key={model} value={model} />
-                ))}
-              </datalist>
-            </Field>
-            <Field
-              label={uiText("Group")}
-              hint={uiText("Optional farm grouping")}
-              hintId={`${hintId}-group`}
-            >
-              <Input
-                value={group}
-                aria-describedby={compact ? `${hintId}-group` : undefined}
-                onChange={(e) => setGroup(e.target.value)}
-                placeholder={uiText("Workshop")}
-                disabled={!canEdit || saving}
-              />
-            </Field>
-          </div>
-          <div className={compact ? "space-y-4" : "contents"}>
-            {compact && (
-              <div>
-                <p className="text-field font-semibold text-foreground">{uiText("Connection")}</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {uiText("{value1} configuration", {
-                    value1: String(providerLabel(printer) ?? ""),
-                  })}
-                </p>
-              </div>
+              <Field label={uiText("Name")} htmlFor="printer-edit-name">
+                <Input
+                  id="printer-edit-name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                  disabled={!canEdit || saving}
+                />
+              </Field>
+              <Field
+                label={uiText("Model")}
+                hint={uiText("Pick a known model or type your own")}
+                hintId={`${hintId}-model`}
+              >
+                {/* ponytail: native datalist — suggestions from the catalog, free text still allowed */}
+                <Input
+                  list="printer-model-options"
+                  aria-describedby={compact ? `${hintId}-model` : undefined}
+                  value={modelName}
+                  onChange={(e) => setModelName(e.target.value)}
+                  placeholder={printer.detected_model ?? uiText("Auto-detected")}
+                  disabled={!canEdit || saving}
+                />
+                <datalist id="printer-model-options">
+                  {PRINTER_MODEL_OPTIONS.map((model) => (
+                    <option key={model} value={model} />
+                  ))}
+                </datalist>
+              </Field>
+              <Field
+                label={uiText("Group")}
+                hint={uiText("Optional farm grouping")}
+                hintId={`${hintId}-group`}
+              >
+                <Input
+                  value={group}
+                  aria-describedby={compact ? `${hintId}-group` : undefined}
+                  onChange={(e) => setGroup(e.target.value)}
+                  placeholder={uiText("Workshop")}
+                  disabled={!canEdit || saving}
+                />
+              </Field>
+            </PrinterSettingsSection>
+            {canEdit && (
+              <PrinterSettingsSection
+                compact={compact}
+                id="costing"
+                title={uiText("Print costing")}
+                description={uiText("Used to estimate production cost for prints on this machine.")}
+              >
+                <div className="col-span-full grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+                  <div className="min-w-0 space-y-2">
+                    <Field label={uiText("Cost profile")}>
+                      <select
+                        className={inputClasses}
+                        value={costProfile ?? ""}
+                        disabled={saving || profiles.isPending || profiles.isError}
+                        aria-describedby={`${hintId}-cost-profile`}
+                        onChange={(event) =>
+                          setCostProfile(event.target.value ? Number(event.target.value) : null)
+                        }
+                      >
+                        <option value="">{uiText("No cost profile")}</option>
+                        {costProfile != null && !assignedProfile && (
+                          <option value={costProfile}>
+                            {profiles.isSuccess
+                              ? uiText("Profile no longer available")
+                              : uiText("Checking…")}
+                          </option>
+                        )}
+                        {pricedProfiles.length > 0 && (
+                          <optgroup label={uiText("Operating costs configured")}>
+                            {pricedProfiles.map((profile) => (
+                              <option key={profile.id} value={profile.id}>
+                                {profile.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {unpricedProfiles.length > 0 && (
+                          <optgroup label={uiText("Operating costs missing")}>
+                            {unpricedProfiles.map((profile) => (
+                              <option key={profile.id} value={profile.id}>
+                                {profile.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    </Field>
+                    <p
+                      id={`${hintId}-cost-profile`}
+                      role={profiles.isError ? "alert" : undefined}
+                      className="max-w-prose text-xs text-muted-foreground"
+                    >
+                      {profiles.isError
+                        ? uiText("Could not load printer profiles.")
+                        : profiles.isPending
+                          ? uiText("Checking…")
+                          : catalog.length === 0
+                            ? uiText("Create a printer profile to assign it here.")
+                            : assignedProfile?.expenses
+                              ? uiText("This profile supplies machine costs for new prints.")
+                              : assignedProfile
+                                ? uiText(
+                                    "Add operating costs to this profile to start tracking machine costs.",
+                                  )
+                                : uiText(
+                                    "Choose a saved printer profile for machine cost tracking.",
+                                  )}
+                    </p>
+                  </div>
+                  <Button
+                    asChild
+                    size="sm"
+                    variant="outline"
+                    className="h-9 justify-self-start sm:mt-6"
+                  >
+                    <Link href={profilesHref} target="_blank" rel="noreferrer">
+                      {uiText("Manage profiles")}
+                    </Link>
+                  </Button>
+                </div>
+              </PrinterSettingsSection>
             )}
-            <Field
-              label={
-                printer.provider === "moonraker" ||
-                printer.provider === "prusalink" ||
-                printer.provider === "octoprint"
-                  ? "URL"
-                  : uiText("Host or IP")
+            <PrinterSettingsSection
+              compact={compact}
+              columns
+              id="connection"
+              title={uiText("Connection")}
+              description={providerLabel(printer)}
+              action={
+                !compact &&
+                onDiagnostics && (
+                  <Button size="xs" variant="outline" type="button" onClick={onDiagnostics}>
+                    {uiText("Connection checks")}
+                  </Button>
+                )
               }
             >
-              <Input
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                required
-                disabled={!canEdit || saving}
-              />
-            </Field>
-            {printer.provider === "bambu_lan" && (
-              <Field label={uiText("Printer serial")}>
+              <Field
+                label={
+                  printer.provider === "moonraker" ||
+                  printer.provider === "prusalink" ||
+                  printer.provider === "octoprint"
+                    ? "URL"
+                    : uiText("Host or IP")
+                }
+                htmlFor="printer-edit-address"
+              >
                 <Input
-                  value={serial}
-                  onChange={(e) => setSerial(e.target.value)}
+                  id="printer-edit-address"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
                   required
                   disabled={!canEdit || saving}
                 />
               </Field>
-            )}
-            {printer.provider === "prusalink" && printer.prusalink_auth_mode !== "api_key" && (
-              <Field label={uiText("Username")}>
-                <Input
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  required
-                  disabled={!canEdit || saving}
-                />
-              </Field>
-            )}
-            {printer.provider === "elegoo_centauri" &&
-              printer.provider_variant === "elegoo_centauri_carbon" && (
-                <Field
-                  label={uiText("Mainboard ID")}
-                  hintId={`${hintId}-mainboard`}
-                  hint={uiText(
-                    "Needed for reliable printer commands while idle, paused, or errored.",
-                  )}
-                >
+              {printer.provider === "bambu_lan" && (
+                <Field label={uiText("Printer serial")} htmlFor="printer-edit-serial">
                   <Input
-                    value={mainboardId}
-                    aria-describedby={compact ? `${hintId}-mainboard` : undefined}
-                    onChange={(e) => setMainboardId(e.target.value)}
+                    id="printer-edit-serial"
+                    value={serial}
+                    onChange={(e) => setSerial(e.target.value)}
+                    required
                     disabled={!canEdit || saving}
                   />
                 </Field>
               )}
-            <Field
-              label={secretLabel}
-              hint={uiText("Leave blank to keep current value")}
-              hintId={`${hintId}-secret`}
+              {printer.provider === "prusalink" && printer.prusalink_auth_mode !== "api_key" && (
+                <Field label={uiText("Username")} htmlFor="printer-edit-username">
+                  <Input
+                    id="printer-edit-username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    required
+                    disabled={!canEdit || saving}
+                  />
+                </Field>
+              )}
+              {printer.provider === "elegoo_centauri" &&
+                printer.provider_variant === "elegoo_centauri_carbon" && (
+                  <Field
+                    label={uiText("Mainboard ID")}
+                    hintId={`${hintId}-mainboard`}
+                    hint={uiText(
+                      "Needed for reliable printer commands while idle, paused, or errored.",
+                    )}
+                  >
+                    <Input
+                      value={mainboardId}
+                      aria-describedby={compact ? `${hintId}-mainboard` : undefined}
+                      onChange={(e) => setMainboardId(e.target.value)}
+                      disabled={!canEdit || saving}
+                    />
+                  </Field>
+                )}
+              <Field
+                label={secretLabel}
+                hint={uiText("Leave blank to keep current value")}
+                hintId={`${hintId}-secret`}
+              >
+                <Input
+                  type="password"
+                  autoComplete="new-password"
+                  value={secret}
+                  aria-describedby={compact ? `${hintId}-secret` : undefined}
+                  onChange={(e) => setSecret(e.target.value)}
+                  placeholder={uiText("Unchanged")}
+                  disabled={!canEdit || saving}
+                />
+              </Field>
+              {!compact &&
+                (printer.provider === "moonraker" ||
+                  printer.provider === "bambu_lan" ||
+                  printer.capabilities.can_report_material_state) &&
+                materialSyncField}
+            </PrinterSettingsSection>
+            <PrinterSettingsSection
+              compact={compact}
+              id="scheduling"
+              title={uiText("Scheduling & release")}
+              description={uiText("Control when the dispatcher may send new work here.")}
+              action={
+                !compact &&
+                onMaintenance && (
+                  <Button size="xs" variant="outline" type="button" onClick={onMaintenance}>
+                    {uiText("Manage maintenance")}
+                  </Button>
+                )
+              }
             >
-              <Input
-                type="password"
-                value={secret}
-                aria-describedby={compact ? `${hintId}-secret` : undefined}
-                onChange={(e) => setSecret(e.target.value)}
-                placeholder={uiText("Unchanged")}
-                disabled={!canEdit || saving}
-              />
-            </Field>
-            <Field label={uiText("Notes")}>
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                rows={compact ? undefined : 4}
-                disabled={!canEdit || saving}
-                className={
-                  compact
-                    ? inputClasses
-                    : "w-full resize-y rounded-md border border-input bg-card px-3 py-2 text-sm text-foreground ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-disabled disabled:opacity-50"
-                }
-              />
-            </Field>
-            <label className={cn("flex items-start gap-3", !compact && "py-3")}>
-              <input
-                type="checkbox"
-                checked={providerMaterialSync}
-                onChange={(event) => setProviderMaterialSync(event.target.checked)}
-                disabled={!canEdit || saving}
-                className="mt-0.5 h-4 w-4"
-              />
-              <span>
-                <span
-                  className={cn(
-                    "block font-medium text-foreground",
-                    compact ? "text-field" : "text-sm",
-                  )}
-                >
-                  {uiText("Provider material sync")}
-                </span>
-                <span
-                  className={cn("block text-xs text-muted-foreground", compact ? "mt-1" : "mt-0.5")}
-                >
-                  {uiText(
-                    "Import supported AMS or active-Spoolman state. Turn off to use manual state exclusively.",
-                  )}
-                </span>
-              </span>
-            </label>
-            <label className={cn("flex items-start gap-3", !compact && "py-3")}>
-              <input
-                type="checkbox"
-                checked={operatorReleaseRequired}
-                onChange={(event) => setOperatorReleaseRequired(event.target.checked)}
-                disabled={!canEdit || saving}
-                className="mt-0.5 h-4 w-4"
-              />
-              <span>
-                <span
-                  className={cn(
-                    "block font-medium text-foreground",
-                    compact ? "text-field" : "text-sm",
-                  )}
-                >
-                  {uiText("Require operator release")}
-                </span>
-                <span
-                  className={cn("block text-xs text-muted-foreground", compact ? "mt-1" : "mt-0.5")}
-                >
-                  {uiText(
+              {compact && notesField}
+              {compact && materialSyncField}
+              {!compact ? (
+                <SettingsToggle
+                  title={uiText("Require operator release")}
+                  description={uiText(
                     "After a managed print completes, block scheduling until an operator releases or holds the printer.",
                   )}
+                  checked={operatorReleaseRequired}
+                  onChange={setOperatorReleaseRequired}
+                  disabled={!canEdit || saving}
+                />
+              ) : (
+                <label className="flex items-start gap-3">
+                  <Checkbox
+                    checked={operatorReleaseRequired}
+                    onChange={setOperatorReleaseRequired}
+                    disabled={!canEdit || saving}
+                    className="mt-0.5 shrink-0"
+                  />
+                  <span>
+                    <span className="block text-field font-medium text-foreground">
+                      {uiText("Require operator release")}
+                    </span>
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      {uiText(
+                        "After a managed print completes, block scheduling until an operator releases or holds the printer.",
+                      )}
+                    </span>
+                  </span>
+                </label>
+              )}
+              {!canEdit && (
+                <p className="text-xs text-warning">
+                  {uiText("Sign in to edit printer settings.")}
+                </p>
+              )}
+              {error && (
+                <p role="alert" className="text-xs text-destructive">
+                  {error}
+                </p>
+              )}
+            </PrinterSettingsSection>
+            {!compact && (
+              <PrinterSettingsSection
+                compact={false}
+                id="notes"
+                title={uiText("Operator notes")}
+                description={uiText("Visible to everyone who can see this printer.")}
+              >
+                {notesField}
+              </PrinterSettingsSection>
+            )}
+            {modalActions ? (
+              modalActions.target && createPortal(actions, modalActions.target)
+            ) : (
+              <div className="printer-settings-bar">
+                <span
+                  role="status"
+                  className="flex items-center gap-2 text-sm text-muted-foreground"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "size-2 shrink-0 rounded-full",
+                      dirty ? "bg-primary" : "bg-muted-foreground/40",
+                    )}
+                  />
+                  {uiText(saveLabel)}
                 </span>
-              </span>
-            </label>
-            {!canEdit && (
-              <p className="text-xs text-warning">{uiText("Sign in to edit printer settings.")}</p>
+                <div className="flex flex-wrap gap-2">{actions}</div>
+              </div>
             )}
-            {error && (
-              <p role="alert" className="text-xs text-destructive">
-                {error}
-              </p>
-            )}
-          </div>
-        </div>
-        {modalActions ? (
-          modalActions.target && createPortal(actions, modalActions.target)
-        ) : (
-          <div className="mt-6 flex flex-wrap items-center justify-end gap-2">{actions}</div>
-        )}
-        <PrinterSettingsReview
-          canSave={Boolean(name.trim())}
-          state={command.state}
-          original={printer}
-          onReview={() => {
-            void command.review().catch((err) => {
-              if (active.current) setError(userMessage(err));
-            });
-          }}
-          onAdopt={() => adopt(command.adopt())}
-          onSave={() => {
-            void save(undefined, true);
-          }}
-        />
-      </form>
+            <PrinterSettingsReview
+              canSave={Boolean(name.trim())}
+              state={command.state}
+              original={printer}
+              onReview={() => {
+                void command.review().catch((err) => {
+                  if (active.current) setError(userMessage(err));
+                });
+              }}
+              onAdopt={() => adopt(command.adopt())}
+              onSave={() => {
+                void save(undefined, true);
+              }}
+            />
+          </form>
+        </FieldErrors>
+      </div>
     </Localized>
+  );
+}
+
+function PrinterSettingsSection({
+  compact,
+  columns,
+  id,
+  title,
+  description,
+  action,
+  children,
+}: {
+  compact: boolean;
+  columns?: boolean;
+  id: string;
+  title: string;
+  description?: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  if (!compact) {
+    return (
+      <section id={`printer-settings-${id}`} className="printer-settings-card">
+        <header>
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold">{title}</h2>
+            {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
+          </div>
+          {action}
+        </header>
+        <div className="printer-settings-fields">{children}</div>
+      </section>
+    );
+  }
+  return (
+    <section className="space-y-3 py-4 first:pt-0 last:pb-0">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-sm font-semibold">{title}</h2>
+        {action ||
+          (description && <span className="text-xs text-muted-foreground">{description}</span>)}
+      </div>
+      <div className={cn("grid gap-x-4 gap-y-3", columns && "sm:grid-cols-2")}>{children}</div>
+    </section>
+  );
+}
+
+/** A setting that is on or off: its meaning on the left, the switch on the right. */
+function SettingsToggle({
+  title,
+  description,
+  checked,
+  onChange,
+  disabled,
+}: {
+  title: string;
+  description: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+}) {
+  const descriptionId = useId();
+  return (
+    <div className="flex items-start gap-3 border-t border-border pt-4 first:border-t-0 first:pt-0">
+      <Switch
+        checked={checked}
+        onChange={onChange}
+        label={title}
+        descriptionId={descriptionId}
+        stateLabels={null}
+        disabled={disabled}
+        className="mt-0.5"
+      />
+      <div className="min-w-0">
+        <div className="text-sm font-medium text-foreground">{title}</div>
+        <p id={descriptionId} className="mt-0.5 max-w-prose text-xs text-muted-foreground">
+          {description}
+        </p>
+      </div>
+    </div>
   );
 }
 
 function SettingsField({
   label,
   hint,
+  htmlFor,
   children,
 }: {
   label: string;
   hint?: string;
+  htmlFor?: string;
   children: React.ReactNode;
 }) {
   useUiLocale();
+  const error = useFieldError(htmlFor);
   return (
-    <label className="printer-settings-field block space-y-1.5">
+    <label className="printer-settings-field block space-y-1.5" htmlFor={htmlFor}>
       <span className="flex items-center justify-between gap-3 text-xs font-medium text-foreground">
         {label}
         {hint && <span className="font-normal text-muted-foreground">{hint}</span>}
       </span>
       {children}
+      {error && (
+        <span role="alert" className="block text-xs font-normal text-destructive">
+          {error}
+        </span>
+      )}
     </label>
   );
 }
 
-function ConfigBlock({ title, data }: { title: string; data: ProviderJsonObject }) {
-  useUiLocale();
+function PrinterProviderNotes({ printer }: { printer: PrinterRead }) {
+  if (!printer.capabilities.support_notes.length) return null;
   return (
-    <section className="printer-reference-list">
-      <div className="printer-reference-row">
-        <div>
-          <h3>{title}</h3>
-          <p>{Object.keys(data).join(" · ") || uiText("Not recorded")}</p>
-        </div>
-        <div className="printer-reference-actions">
-          <Button size="xs" variant="outline" onClick={() => void copyProviderJson(data)}>
-            {uiText("Copy JSON")}
-          </Button>
-        </div>
-      </div>
-      {Object.entries(data).map(([name, value]) => (
-        <div key={name} className="printer-reference-row">
-          <div>
-            <h3>{name}</h3>
-            <p className="font-mono">
-              {value instanceof Object ? JSON.stringify(value) : String(value ?? "—")}
-            </p>
-          </div>
-        </div>
+    <section
+      aria-label={uiText("Provider support")}
+      className="space-y-1 border-l-2 border-border pl-3 text-xs text-muted-foreground"
+    >
+      {printer.capabilities.support_notes.map((note) => (
+        <p key={note}>{knownUiText(note)}</p>
       ))}
     </section>
   );
 }
 
-function StatusMetric({
-  label,
-  value,
-  truncate,
+function PrinterStatusRail({
+  printer,
+  chamber,
+  cardPresent,
+  setup,
+  reportsMaterials,
+  connectionLabel,
+  live,
+  openMaterials,
+  openSettings,
+  inspection,
+  fan,
 }: {
-  label: string;
-  value: string;
-  truncate?: boolean;
+  printer: PrinterRead;
+  chamber?: number;
+  cardPresent?: boolean;
+  setup: ReturnType<typeof useMachineSetup>;
+  reportsMaterials: boolean;
+  connectionLabel: string;
+  live: boolean;
+  openMaterials: () => void;
+  openSettings: () => void;
+  inspection: React.ReactNode;
+  fan: React.ReactNode;
 }) {
-  useUiLocale();
   return (
-    <div className="min-w-0 border-l border-border px-4 first:border-l-0 first:pl-0">
+    <aside className="printer-workbench-column">
+      <MachineIdentity
+        printer={printer}
+        status={connectionLabel}
+        nozzle={setup.nozzle}
+        summary={{
+          chamber,
+          cardPresent,
+          live,
+          openSettings: printer.access.can_admin ? openSettings : undefined,
+        }}
+      />
+      {inspection}
+      {printer.provider !== "moonraker" && (reportsMaterials || printer.access.can_print) && (
+        <MachineMaterials
+          setup={setup}
+          reportsMaterials={reportsMaterials}
+          openMaterials={
+            printer.access.can_print || printer.access.can_admin ? openMaterials : undefined
+          }
+        />
+      )}
+      {fan && <div className="printer-desk-section">{fan}</div>}
+    </aside>
+  );
+}
+
+function StatusMetric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div
-        className={`mt-2 text-[28px] font-semibold leading-tight text-foreground ${truncate ? "break-words" : ""}`}
-        title={value}
-      >
-        {value}
-      </div>
+      <div className="break-words font-mono text-sm font-semibold tabular-nums">{value}</div>
     </div>
   );
 }
@@ -1795,72 +2092,26 @@ function StatusMetric({
 function ControlButton({
   onClick,
   disabled,
-  busy,
   icon: Icon,
   label,
   destructive,
 }: {
   onClick: () => void;
   disabled?: boolean;
-  busy?: boolean;
   icon: React.ComponentType<{ className?: string }>;
   label: string;
   destructive?: boolean;
 }) {
   useUiLocale();
   return (
-    <button
+    <Button
+      size="sm"
+      variant={destructive ? "danger" : "default"}
       onClick={onClick}
       disabled={disabled}
-      className={`flex min-h-9 items-center gap-1.5 px-3 py-2 text-[13px] transition-colors disabled:opacity-50 disabled:cursor-disabled ${
-        destructive
-          ? "border border-destructive/30 text-destructive hover:bg-destructive/10"
-          : "border border-border text-foreground hover:bg-muted"
-      }`}
     >
-      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />}
+      <Icon className="size-3.5" aria-hidden="true" />
       {label}
-    </button>
-  );
-}
-
-function SetTempInput({
-  label,
-  value,
-  onChange,
-  onApply,
-  busy,
-  disabled,
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  onApply: () => void;
-  busy?: boolean;
-  disabled?: boolean;
-}) {
-  useUiLocale();
-  return (
-    <div className="flex items-end gap-2">
-      <label className="flex-1 space-y-1">
-        <span className="text-xs text-muted-foreground">{label}</span>
-        <input
-          type="number"
-          min={0}
-          max={500}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !disabled) onApply();
-          }}
-          placeholder="°C"
-          className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-        />
-      </label>
-      <button onClick={onApply} disabled={disabled || value === ""} className={BTN_SECONDARY}>
-        {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-        {uiText("Set")}
-      </button>
-    </div>
+    </Button>
   );
 }

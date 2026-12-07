@@ -8,22 +8,13 @@
  */
 import type * as React from "react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import {
-  Activity,
-  AlertTriangle,
-  ChevronDown,
-  Cpu,
-  Images,
-  Info,
-  Layers,
-  Server,
-  SlidersHorizontal,
-} from "lucide-react";
+import { Activity, AlertTriangle, Cpu, Layers, Server, RefreshCw } from "lucide-react";
 import { Link } from "@/lib/link";
 
+import { SettingsCard, SettingsEmptyRow, SettingsSwitch } from "@/components/settings-card";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import {} from "@/components/ui/card";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -48,6 +39,8 @@ import { currentLocale, knownUiText, uiText } from "@/lib/locale";
 import { toast } from "@/lib/toast";
 import type { DerivativeKind, JobStatus, WorkDefinition, WorkLane } from "@/types";
 
+const COLLAPSED_FAILURE_COUNT = 5;
+
 function formatDateTime(value: string): string {
   return new Intl.DateTimeFormat(currentLocale(), {
     dateStyle: "medium",
@@ -65,6 +58,8 @@ function derivativeLabel(kind: DerivativeKind): string {
       return uiText("3D preview");
     case "previews":
       return uiText("modelPreview.gallery");
+    case "project_profile":
+      return uiText("3MF project settings");
     case "plates":
       return uiText("3MF plates");
     case "toolpath":
@@ -77,6 +72,7 @@ const POLICY_SETTINGS = {
   "derivatives.previews": "derivatives_previews_enabled",
   "derivatives.viewer_stl": "derivatives_mesh_enabled",
   "derivatives.plates": "derivatives_mesh_enabled",
+  "derivatives.project_profile": "derivatives_mesh_enabled",
   "derivatives.gcode": "derivatives_gcode_enabled",
   "derivatives.toolpath": "derivatives_toolpath_enabled",
 } as const;
@@ -89,6 +85,8 @@ function policyPurpose(name: string): string {
       return uiText("Mesh metadata and preview images");
     case "derivatives.previews":
       return uiText("Multi-angle Model card views");
+    case "derivatives.project_profile":
+      return uiText("3MF project settings");
     case "derivatives.plates":
       return uiText("Plates of slicer project 3MFs");
     case "derivatives.gcode":
@@ -232,10 +230,10 @@ function BackgroundWorkView({
   const { overview, jobsState, error: readError, loading, refresh } = work;
   const error = readError ? userMessage(readError) : null;
   const mutation = useWorkMutation(api);
+  const [showAllFailures, setShowAllFailures] = useState(false);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState<Pending | null>(null);
   const [activeView, setActiveView] = useState<"types" | "workers">("types");
-  const advancedRef = useRef<HTMLDetailsElement>(null);
   const viewRequests = useRef<AbortController | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -277,6 +275,15 @@ function BackgroundWorkView({
           next.delete(key);
           return next;
         });
+    }
+  }
+
+  function setAllPolicies(value: boolean) {
+    if (!overview) return;
+    for (const definition of overview.definitions) {
+      if (definition.name in POLICY_SETTINGS && definition.enabled !== value) {
+        savePolicy(definition, value);
+      }
     }
   }
 
@@ -325,7 +332,7 @@ function BackgroundWorkView({
   }
 
   return (
-    <Card className="overflow-hidden">
+    <div className="settings-grouped">
       {error && (
         <div className="flex items-center justify-between gap-3 border-b px-4 py-3 text-sm sm:px-5">
           <div role="alert" className="flex items-center gap-2">
@@ -334,6 +341,7 @@ function BackgroundWorkView({
           </div>
           {!overview && (
             <Button size="sm" variant="outline" onClick={() => void refresh()}>
+              <RefreshCw className="h-4 w-4" aria-hidden />
               {uiText("Refresh")}
             </Button>
           )}
@@ -354,13 +362,13 @@ function BackgroundWorkView({
         </div>
       ) : overview ? (
         <>
-          <div className="grid grid-cols-1 gap-3 border-b border-border px-4 py-4 sm:grid-cols-3 sm:px-5">
+          <div className="grid grid-cols-1 gap-3 rounded-lg border border-border bg-card px-4 py-4 sm:grid-cols-3 sm:px-5">
             {[
               { label: uiText("Running now"), value: running, icon: Activity },
               { label: uiText("Waiting to start"), value: waiting, icon: Layers },
               {
                 label: uiText("Recent failures"),
-                value: overview.failed_jobs.length,
+                value: overview.failed_derivatives,
                 icon: AlertTriangle,
               },
             ].map(({ label, value, icon: Icon }) => (
@@ -376,62 +384,67 @@ function BackgroundWorkView({
               </div>
             ))}
           </div>
-          <SectionHeader
-            icon={Images}
+          <SettingsCard
             action={
-              <Button size="sm" variant="outline" onClick={() => void refresh()}>
-                {uiText("Refresh")}
-              </Button>
+              <>
+                <Button size="sm" variant="outline" onClick={() => setAllPolicies(true)}>
+                  {uiText("Enable all")}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setAllPolicies(false)}>
+                  {uiText("Disable all")}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => void refresh()}>
+                  <RefreshCw className="h-4 w-4" aria-hidden />
+                  {uiText("Refresh")}
+                </Button>
+              </>
             }
             title={uiText("Preview and metadata processing")}
             description={uiText(
               "Disabling keeps existing previews and lets current processing finish. Re-enabling may start a backfill.",
             )}
-          />
-          <ul className="settings-section-body">
-            {overview.definitions
-              .filter((definition) => definition.name in POLICY_SETTINGS)
-              .map((definition) => (
-                <li key={definition.name} className="settings-list-row">
-                  <div className="min-w-0">
-                    <span className="settings-list-title">{policyPurpose(definition.name)}</span>
-                    <span className="settings-list-meta block">
-                      {definition.enabled ? uiText("Enabled") : uiText("Processing disabled")}
-                      {" · "}
-                      {uiText("Deployment default: {value}", {
-                        value: definition.default_enabled ? uiText("Enabled") : uiText("Disabled"),
-                      })}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="settings-status">
-                      {uiText(definition.enabled ? "On" : "Off")}
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy.has(`policy:${definition.name}`)}
-                      onClick={() => savePolicy(definition, !definition.enabled)}
-                      aria-label={`${uiText(definition.enabled ? "Turn off" : "Turn on")} ${policyPurpose(definition.name)}`}
-                    >
-                      {uiText(definition.enabled ? "Turn off" : "Turn on")}
-                    </Button>
-                    {definition.overridden && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
+          >
+            <ul>
+              {overview.definitions
+                .filter((definition) => definition.name in POLICY_SETTINGS)
+                .map((definition) => (
+                  <li key={definition.name} className="settings-list-row">
+                    <div className="min-w-0">
+                      <span className="settings-list-title">{policyPurpose(definition.name)}</span>
+                      <span className="settings-list-meta block">
+                        {uiText("Deployment default: {value}", {
+                          value: definition.default_enabled
+                            ? uiText("Enabled")
+                            : uiText("Disabled"),
+                        })}
+                      </span>
+                    </div>
+                    <div>
+                      {definition.overridden && (
+                        <Badge variant="secondary">{uiText("Overrides default")}</Badge>
+                      )}
+                      {definition.overridden && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy.has(`policy:${definition.name}`)}
+                          onClick={() => savePolicy(definition, null)}
+                        >
+                          {uiText("Use deployment default")}
+                        </Button>
+                      )}
+                      <SettingsSwitch
+                        checked={definition.enabled}
                         disabled={busy.has(`policy:${definition.name}`)}
-                        onClick={() => savePolicy(definition, null)}
-                      >
-                        {uiText("Use deployment default")}
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              ))}
-          </ul>
-          <SectionHeader
-            icon={Info}
+                        onChange={(next) => savePolicy(definition, next)}
+                        label={policyPurpose(definition.name)}
+                      />
+                    </div>
+                  </li>
+                ))}
+            </ul>
+          </SettingsCard>
+          <SettingsCard
             title={uiText("Checking a model's preview?")}
             description={uiText("This page shows totals for the whole vault.")}
             action={
@@ -439,17 +452,18 @@ function BackgroundWorkView({
                 {uiText("Browse models")}
               </Link>
             }
-          />
-          <div className="settings-section-body max-w-[80ch] space-y-2 text-sm">
-            <p>
-              {uiText(
-                "Open the model and look in Files. Preparing or failed previews appear beside the file, with a retry option when available.",
-              )}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {uiText("Uploads and imports also appear in the Tasks menu.")}
-            </p>
-          </div>
+          >
+            <div className="max-w-[80ch] space-y-2 py-3 text-sm">
+              <p>
+                {uiText(
+                  "Open the model and look in Files. Preparing or failed previews appear beside the file, with a retry option when available.",
+                )}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {uiText("Uploads and imports also appear in the Tasks menu.")}
+              </p>
+            </div>
+          </SettingsCard>
 
           <ActiveWorkJobs
             jobsState={jobsState}
@@ -468,7 +482,6 @@ function BackgroundWorkView({
                 variant="ghost"
                 onClick={() => {
                   setActiveView("workers");
-                  if (advancedRef.current) advancedRef.current.open = true;
                 }}
               >
                 {uiText("View workers")}
@@ -476,74 +489,113 @@ function BackgroundWorkView({
             </div>
           ) : null}
 
-          <SectionHeader
-            icon={AlertTriangle}
+          <SettingsCard
             title={uiText("Recent failures")}
             description={uiText(
               "Preview or metadata failures across the library: {count}. Review and retry recent work here.",
               { count: overview.failed_derivatives },
             )}
-          />
-          {overview.failed_jobs.length === 0 ? (
-            <p className="border-b px-4 py-4 text-sm text-muted-foreground sm:px-5">
-              {uiText("No recent failures.")}
-            </p>
-          ) : (
-            <ul className="divide-y divide-border border-b">
-              {overview.failed_jobs.map((job) => (
-                <li
-                  key={job.job_id}
-                  className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:px-5"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium">{job.label ?? job.kind}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {getErrorMessage(job.error ?? "unknown")}
-                    </p>
-                  </div>
-                  {job.retryable && (
+          >
+            {overview.failed_jobs.length === 0 ? (
+              <p className="border-b px-4 py-4 text-sm text-muted-foreground sm:px-5">
+                {uiText("No recent failures.")}
+              </p>
+            ) : (
+              <div className="border-b">
+                <ul className="divide-y divide-border">
+                  {(showAllFailures
+                    ? overview.failed_jobs
+                    : overview.failed_jobs.slice(0, COLLAPSED_FAILURE_COUNT)
+                  ).map((job) => {
+                    const definition = overview.definitions.find(
+                      (entry) => entry.name === job.kind,
+                    );
+                    const jobName = knownUiText(job.label ?? definition?.label ?? job.kind);
+                    const retryName = job.artifact
+                      ? `${job.artifact.model_name} · ${job.artifact.filename}`
+                      : (job.current_item ?? jobName);
+                    const failedAt = job.finished_at ?? job.updated_at;
+                    return (
+                      <li
+                        key={job.job_id}
+                        className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:px-5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          {job.artifact ? (
+                            <>
+                              <Link
+                                href={`/models/${job.artifact.model_id}?tab=files`}
+                                className="break-words text-sm font-medium hover:underline"
+                              >
+                                {job.artifact.model_name}
+                              </Link>
+                              <p className="break-words text-xs text-muted-foreground">
+                                {job.artifact.filename}
+                              </p>
+                            </>
+                          ) : (
+                            <p className="break-words text-sm font-medium">
+                              {job.current_item ?? jobName}
+                            </p>
+                          )}
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {getErrorMessage(job.error ?? "unknown")}
+                          </p>
+                          <time dateTime={failedAt} className="text-xs text-muted-foreground">
+                            {uiText("Failed {when}", { when: formatDateTime(failedAt) })}
+                          </time>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {uiText("Work type")}: <span className="font-mono">{job.kind}</span>
+                          </p>
+                        </div>
+                        {job.retryable && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            aria-label={uiText("Retry {name}", { name: retryName })}
+                            loading={busy.has(`retry:${job.job_id}`)}
+                            onClick={() => retry(job)}
+                          >
+                            <RefreshCw className="h-4 w-4" aria-hidden />
+                            {uiText("Retry")}
+                          </Button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+                {overview.failed_jobs.length > COLLAPSED_FAILURE_COUNT && (
+                  <div className="px-4 py-2 sm:px-5">
                     <Button
                       size="sm"
                       variant="outline"
-                      loading={busy.has(`retry:${job.job_id}`)}
-                      onClick={() => retry(job)}
+                      aria-expanded={showAllFailures}
+                      onClick={() => setShowAllFailures((shown) => !shown)}
                     >
-                      {uiText("Retry")}
+                      {uiText(showAllFailures ? "Show fewer failures" : "Show more failures")}
                     </Button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
+                  </div>
+                )}
+              </div>
+            )}
+          </SettingsCard>
 
-          <details ref={advancedRef} className="group">
-            <summary className="flex cursor-action list-none items-start gap-3 px-4 py-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-5">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted">
-                <SlidersHorizontal className="h-4 w-4 text-muted-foreground" aria-hidden />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-semibold">{uiText("Advanced controls")}</span>
-                <span className="block text-xs text-muted-foreground">
-                  {uiText("Review every queue, rebuild previews, or adjust worker limits.")}
-                </span>
-              </span>
-              <ChevronDown
-                className="mt-2 h-4 w-4 shrink-0 text-muted-foreground group-open:rotate-180"
-                aria-hidden
-              />
-            </summary>
+          <section className="overflow-hidden rounded-lg border border-border bg-card">
+            <div className="px-4 py-4 sm:px-5">
+              <h3 className="text-sm font-semibold">{uiText("Advanced controls")}</h3>
+              <p className="text-xs text-muted-foreground">
+                {uiText("Review every queue, rebuild previews, or adjust worker limits.")}
+              </p>
+            </div>
             <div className="border-y bg-muted/30 p-3">
               <TabBar
+                variant="framed"
                 tabs={[
                   { key: "types", label: uiText("All work types") },
                   { key: "workers", label: uiText("Worker settings") },
                 ]}
                 active={activeView}
                 onChange={setActiveView}
-                className="inline-flex gap-1 rounded-md bg-muted p-1"
-                tabClassName="rounded-sm px-3 py-1.5 text-xs font-medium text-muted-foreground transition-[color,background-color,transform] duration-press active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                activeTabClassName="bg-accent text-accent-foreground"
-                showIndicator={false}
               />
             </div>
 
@@ -695,12 +747,13 @@ function BackgroundWorkView({
                 )}
               </>
             )}
-          </details>
+          </section>
         </>
       ) : null}
 
       <ConfirmModal
         open={pending !== null}
+        variant={pending?.kind === "regenerate" ? "default" : "destructive"}
         onClose={() => setPending(null)}
         onConfirm={confirmPending}
         busy={busy.has("confirm")}
@@ -730,7 +783,7 @@ function BackgroundWorkView({
               : uiText("Regenerate")
         }
       />
-    </Card>
+    </div>
   );
 }
 
@@ -742,15 +795,13 @@ function ActiveWorkJobs({
   onCancel: (job: JobStatus) => void;
 }) {
   return (
-    <>
-      <SectionHeader
-        icon={Activity}
-        title={uiText("In progress")}
-        description={uiText("Work that is running or waiting to start.")}
-      />
+    <SettingsCard
+      title={uiText("In progress")}
+      description={uiText("Work that is running or waiting to start.")}
+    >
       {jobsState.status !== "ready" && (
         <p
-          className="settings-section-body text-sm text-muted-foreground"
+          className="py-3.5 text-sm text-muted-foreground"
           aria-busy={jobsState.status === "loading"}
         >
           {jobsState.status === "loading"
@@ -759,7 +810,7 @@ function ActiveWorkJobs({
         </p>
       )}
       {jobsState.status === "ready" && jobsState.jobs.length > 0 && (
-        <ul className="settings-section-body">
+        <ul>
           {jobsState.jobs.map((job) => (
             <li key={job.job_id} className="settings-list-row">
               <div className="min-w-0 flex-1">
@@ -823,10 +874,8 @@ function ActiveWorkJobs({
         </ul>
       )}
       {jobsState.status === "ready" && jobsState.jobs.length === 0 && (
-        <p className="settings-section-body text-sm text-muted-foreground">
-          {uiText("Nothing is running or waiting right now.")}
-        </p>
+        <SettingsEmptyRow>{uiText("Nothing is running or waiting right now.")}</SettingsEmptyRow>
       )}
-    </>
+    </SettingsCard>
   );
 }

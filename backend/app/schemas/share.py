@@ -11,14 +11,15 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel
+from printstash_core.mesh.preview_profile import PreviewLook
+from pydantic import BaseModel, Field
 
 from app.db.models import FileRevisionStatus
 from app.schemas.previews import ModelPreviewRead
 
 
 class ShareLinkCreate(BaseModel):
-    expires_in_days: int = 7
+    expires_in_days: int = Field(default=7, ge=1, le=365)
     allow_download: bool = False
     revision_file_ids: Optional[list[int]] = None
 
@@ -88,3 +89,5 @@ class PublicModelRead(BaseModel):
     has_thumbnail: bool
     allow_download: bool
     files: list[PublicFileRead]
+    preview_look: PreviewLook
+    """The look generated images use, so the 3D view is shaded to match."""

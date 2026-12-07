@@ -43,6 +43,7 @@ from app.db.models import (
 )
 from app.db.scopes import trashed
 from app.db.session import get_session_factory
+from app.modules.library import collection_covers
 from app.modules.storage.storage_backend.contracts import StorageTier
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_identity import independent_evidence
@@ -146,6 +147,9 @@ def _model_candidate(session: Session, row: Model) -> _Candidate:
         .join(ModelProvenanceSource)
         .where(ModelProvenanceSource.model_id == row.id)
     ).one()
+    for document in session.exec(select(Document).where(Document.model_id == row.id)):
+        key_count += _document_key_count(document)
+        size_bytes += document.size_bytes or 0
     return _Candidate(
         kind="model",
         resource_id=int(row.id),
@@ -155,17 +159,21 @@ def _model_candidate(session: Session, row: Model) -> _Candidate:
     )
 
 
-def _document_candidate(row: Document) -> _Candidate:
+def _document_key_count(row: Document) -> int:
     images = {
         name
         for document_id, name in _DOCUMENT_IMAGE_RE.findall(row.body or "")
         if int(document_id) == row.id
     }
+    return int(bool(row.filename)) + len(images)
+
+
+def _document_candidate(row: Document) -> _Candidate:
     return _Candidate(
         kind="document",
         resource_id=int(row.id),
         deleted_at=row.deleted_at,  # type: ignore[arg-type]
-        key_count=int(bool(row.filename)) + len(images),
+        key_count=_document_key_count(row),
         size_bytes=0,
     )
 
@@ -176,6 +184,9 @@ def _collection_candidate(row: Collection) -> _Candidate:
         for collection_id, name in _COLLECTION_IMAGE_RE.findall(row.readme or "")
         if int(collection_id) == row.id
     }
+    cover = collection_covers.image_filename(row)
+    if cover is not None:
+        images.add(cover)
     return _Candidate(
         kind="collection",
         resource_id=int(row.id),
@@ -215,7 +226,9 @@ def _candidate_pool(session: Session, cutoff: datetime) -> list[_Candidate]:
         select(Printer).where(trashed(Printer), Printer.deleted_at <= cutoff)
     ).all()
     candidates = [_model_candidate(session, row) for row in models]
-    candidates.extend(_document_candidate(row) for row in documents)
+    candidates.extend(
+        _document_candidate(row) for row in documents if row.model_id not in model_ids
+    )
     candidates.extend(
         _Candidate(
             kind="multipart_model",
@@ -718,6 +731,7 @@ def _resume_storage_finalization(session: Session, run: GcRun) -> GcRun:
 
 def run_scheduled_gc(retention_days: int | None = None) -> dict[str, int]:
     """Hourly coordinator: preview, wait, and finalize; never approve itself."""
+    from app.modules.storage.storage_deletion import process_storage_delete_intents
     from app.runtime.maintenance import restore_in_progress
 
     if restore_in_progress():
@@ -727,6 +741,13 @@ def run_scheduled_gc(retention_days: int | None = None) -> dict[str, int]:
     # generation evidence and only reclaims exact, proven creations.
     with get_session_factory().scoped_session() as recovery_session:
         sweep_orphaned_publications(recovery_session, get_backend())
+    result = _advance_scheduled_plan(retention_days)
+    # Manual purges can leave a bounded batch or a retry behind without a GC plan.
+    process_storage_delete_intents()
+    return result
+
+
+def _advance_scheduled_plan(retention_days: int | None) -> dict[str, int]:
     effective_retention = (
         int(settings.trash_retention_days) if retention_days is None else retention_days
     )
