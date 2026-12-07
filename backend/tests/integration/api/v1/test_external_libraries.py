@@ -53,6 +53,7 @@ from tests.factories import (
     build_storage_connection,
 )
 from tests.integration.modules.sources.external_library._helpers import (
+    CUBE_STL,
     make_read_only,
     make_writable,
     tree_snapshot,
@@ -1486,6 +1487,48 @@ class TestRediscoverSource:
         assert response.status_code == 200, response.text
         assert response.json() == {"cleared": False}
 
+    def test_a_rediscovered_model_inside_an_unchanged_archive_returns(
+        self, client, auth_headers, db_session, tmp_path
+    ):
+        from app.db.models import (
+            ExternalLibraryArchiveMode,
+            ExternalLibraryTombstone,
+            File,
+        )
+        from tests.factories.content import zip_bytes
+
+        use_local_storage(tmp_path)
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        (root / "kit.zip").write_bytes(zip_bytes({"a.stl": CUBE_STL}))
+        library = build_external_library(
+            db_session, root, archive_mode=ExternalLibraryArchiveMode.INDEX
+        )
+        external_library.scan_library(library.id)
+        row = db_session.exec(
+            select(File).where(File.source_key == "kit.zip/a.stl")
+        ).one()
+        db_session.add(
+            ExternalLibraryTombstone(library_id=library.id, source_key="kit.zip/a.stl")
+        )
+        db_session.delete(row)
+        db_session.commit()
+        external_library.scan_library(library.id)
+
+        response = client.post(
+            f"/api/v1/libraries/{library.id}/rediscover",
+            json={"source_key": "kit.zip/a.stl"},
+            headers=auth_headers,
+        )
+        external_library.scan_library(library.id)
+
+        assert response.json() == {"cleared": True}
+        db_session.expire_all()
+        assert db_session.exec(
+            select(File.source_key).where(File.is_external, live(File))
+        ).all() == ["kit.zip/a.stl"]
+
 
 class TestReadOnlyBinding:
     def test_a_read_only_source_with_a_missing_root_reports_it(
@@ -1601,6 +1644,76 @@ class TestArchiveMode:
 
         db_session.expire_all()
         assert db_session.exec(select(SourceArchive)).all() == []
+
+    def test_indexing_archives_asks_for_a_scan(
+        self, tmp_path: Path, client: TestClient, db_session: Session, auth_headers
+    ) -> None:
+        _enable_feature(db_session)
+        library = build_external_library(db_session, tmp_path)
+
+        response = client.patch(
+            f"/api/v1/libraries/{library.id}",
+            headers=auth_headers,
+            json={"archive_mode": "index"},
+        )
+
+        assert response.json()["archive_mode"] == "index"
+        db_session.refresh(library)
+        assert library.scan_requested_at is not None
+
+    def test_a_scan_reports_what_it_skipped_inside_archives(
+        self, tmp_path: Path, client: TestClient, db_session: Session, auth_headers
+    ) -> None:
+        from app.db.models import ExternalLibraryArchiveMode
+        from tests.factories.content import seven_zip_bytes, zip_bytes
+
+        use_local_storage(tmp_path)
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        locked = seven_zip_bytes({"secret.stl": b"solid s"}, password="pw")
+        (root / "kit.zip").write_bytes(zip_bytes({"locked.7z": locked}))
+        library = build_external_library(
+            db_session, root, archive_mode=ExternalLibraryArchiveMode.INDEX
+        )
+        external_library.scan_library(library.id)
+
+        response = client.get("/api/v1/libraries", headers=auth_headers)
+
+        (listed,) = response.json()
+        summary = listed["last_scan_summary"]
+        assert summary["archive_skips"] == {"encrypted": 1}
+        assert summary["archive_skip_sample"] == ["kit.zip/locked.7z: encrypted"]
+
+    def test_ignoring_archives_removes_the_models_indexed_inside_them(
+        self, tmp_path: Path, client: TestClient, db_session: Session, auth_headers
+    ) -> None:
+        from app.db.models import ExternalLibraryArchiveMode, File
+        from tests.factories.content import zip_bytes
+
+        use_local_storage(tmp_path)
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        (root / "kit.zip").write_bytes(zip_bytes({"a.stl": CUBE_STL}))
+        library = build_external_library(
+            db_session, root, archive_mode=ExternalLibraryArchiveMode.INDEX
+        )
+        external_library.scan_library(library.id)
+        assert db_session.exec(select(File).where(live(File), File.is_external)).all()
+
+        client.patch(
+            f"/api/v1/libraries/{library.id}",
+            headers=auth_headers,
+            json={"archive_mode": "ignore"},
+        )
+        external_library.scan_library(library.id)
+
+        db_session.expire_all()
+        assert (
+            db_session.exec(select(File).where(live(File), File.is_external)).all()
+            == []
+        )
 
     def test_rejects_an_unknown_archive_mode(
         self, tmp_path: Path, client: TestClient, db_session: Session, auth_headers
