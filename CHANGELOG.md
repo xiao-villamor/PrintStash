@@ -44,6 +44,13 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - Workers started together with a fresh API wait for first-run setup instead of running Jobs with the settings they found before it, which made library scans fail with `root_marker_mismatch` until the workers restarted.
 - Workers deriving G-code at the same time no longer fail when they detect the same printer or filament profile.
 - Vault migrations on PostgreSQL can record entering recovery; the audit entry no longer exceeds its column.
+- The share dialog says when copying the new link failed instead of reporting it as copied. Copy buttons for pairing codes, printer details and file hashes also work on installs served over plain HTTP.
+- A Model's source details, saved search views and per-collection storage show an error with Retry when they cannot load, instead of looking empty or unrecorded.
+- Removing a custom header row from an inference endpoint no longer moves the remaining headers' values into the wrong inputs.
+- A vault audit reports a cover image it could not read as unreadable instead of missing.
+- Failed backup downloads and restores return a stable error code instead of the internal error text.
+- The audit log, Jobs, notification deliveries, vault audit runs, backups and storage history keep a stable order when several entries share a timestamp, so paging no longer repeats or skips entries.
+- Dismissing a browser capture whose review window ended reports the expiry instead of a cleanup failure.
 
 ### Removed
 
