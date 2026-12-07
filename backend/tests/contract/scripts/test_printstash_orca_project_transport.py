@@ -28,6 +28,7 @@ def project_server():
     response = {
         "job": {"state": "completed", "completion": "complete", "file_id": 21},
         "post_status": 202,
+        "download_name": "attachment; filename=working.3mf",
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -42,7 +43,10 @@ def project_server():
                 case "/api/v1/files/7/project-versions":
                     self.reply(b'{"latest_file_id":21,"file_ids":[21,17]}')
                 case "/api/v1/files/21/download":
-                    self.reply(b"working 3MF")
+                    self.send_response(200)
+                    self.send_header("Content-Disposition", response["download_name"])
+                    self.end_headers()
+                    self.wfile.write(b"working 3MF")
                 case "/api/v1/jobs/upload-job":
                     self.reply(json.dumps(response["job"]).encode())
                 case _:
@@ -130,3 +134,26 @@ def test_upload_does_not_replay_a_redirect(project_sync, project_server, tmp_pat
     with pytest.raises(OSError):
         client.upload(save)
     assert [row[0] for row in received] == ["/api/v1/files/7/project-versions"]
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        (
+            "attachment; filename=working.3mf; filename*=UTF-8''QIDI%20%D0%BA%D1%83%D0%B1.3mf",
+            "QIDI куб.3mf",
+        ),
+        ('attachment; filename="../outside.3mf"', "project.3mf"),
+        ('attachment; filename="CON.3mf"', "project.3mf"),
+    ],
+)
+def test_working_copy_uses_a_safe_server_filename(
+    project_sync, project_server, tmp_path, header, expected
+):
+    origin, _, response = project_server
+    response["download_name"] = header
+    client = project_sync.ProjectClient(origin, "test-token")
+    work = client.download_working_copy(project_sync.OpenRequest(7, 21), tmp_path)
+    assert work.name == expected
+    assert work.parent.parent == tmp_path
+    assert work.read_bytes() == b"working 3MF"

@@ -12,6 +12,8 @@ import shutil
 import tempfile
 import time
 from dataclasses import asdict, dataclass
+from email.message import Message
+from email.utils import collapse_rfc2231_value
 from pathlib import Path
 from threading import RLock
 from urllib.parse import quote, urlsplit
@@ -212,6 +214,42 @@ class ProjectQueue:
             (self.root / f"{UUID(save.operation_id).hex}.3mf").unlink(missing_ok=True)
 
 
+def _project_filename(disposition: str) -> str:
+    message = Message()
+    message["Content-Disposition"] = disposition
+    params = message.get_params(header="Content-Disposition") or []
+    extended = next(
+        (
+            value
+            for key, value in params
+            if key == "filename" and isinstance(value, tuple)
+        ),
+        None,
+    )
+    name = collapse_rfc2231_value(extended) if extended else message.get_filename()
+    # A server display name must be a portable leaf inside our private directory.
+    if (
+        not name
+        or not name.lower().endswith(".3mf")
+        or name.lower().endswith(".gcode.3mf")
+        or len(name.encode("utf-8")) > 220
+        or re.search(r'[<>:"/\\|?*\x00-\x1f\x7f]', name)
+        or re.match(r"(?i)^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *\.", name)
+    ):
+        return "project.3mf"
+    return name
+
+
+def _save_download(response, destination: Path) -> None:
+    with destination.open("xb") as out:
+        try:
+            shutil.copyfileobj(response, out)
+        except Exception:
+            out.close()
+            destination.unlink(missing_ok=True)
+            raise
+
+
 class _NoRedirects(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # API requests carry credentials and sometimes unpublished project bytes.
@@ -244,21 +282,30 @@ class ProjectClient:
             raise RuntimeError("Unexpected PrintStash response")
         return payload
 
-    def download(self, request: OpenRequest, destination: Path) -> None:
+    def _project_response(self, request: OpenRequest):
         history = self._json(f"/api/v1/files/{request.source_id}/project-versions")
         if (
             request.file_id != request.source_id
             and request.file_id not in history["file_ids"]
         ):
             raise ValueError("Requested file does not belong to this source project")
-        with self._request(f"/api/v1/files/{request.file_id}/download") as response:
-            with destination.open("xb") as out:
-                try:
-                    shutil.copyfileobj(response, out)
-                except Exception:
-                    out.close()
-                    destination.unlink(missing_ok=True)
-                    raise
+        return self._request(f"/api/v1/files/{request.file_id}/download")
+
+    def download(self, request: OpenRequest, destination: Path) -> None:
+        with self._project_response(request) as response:
+            _save_download(response, destination)
+
+    def download_working_copy(self, request: OpenRequest, workspace: Path) -> Path:
+        with self._project_response(request) as response:
+            name = _project_filename(response.headers.get("Content-Disposition", ""))
+            folder = Path(tempfile.mkdtemp(prefix="project-", dir=workspace))
+            destination = folder / name
+            try:
+                _save_download(response, destination)
+            except Exception:
+                folder.rmdir()
+                raise
+            return destination
 
     def upload(self, save: PendingSave) -> int:
         if _origin(save.source.server) != self.origin:

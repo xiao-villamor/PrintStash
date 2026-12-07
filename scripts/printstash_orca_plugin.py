@@ -12,7 +12,6 @@ from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
 from pathlib import Path
 from urllib.parse import urlsplit
-from uuid import uuid4
 
 import orca
 import printstash_orca_push as upload
@@ -379,13 +378,13 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
                 )
 
     def _open_project(self, request: OpenRequest, queue: ProjectQueue, config):
-        destination = queue.root / f"opened-{uuid4().hex}.3mf"
+        destination = None
         opened = False
         try:
             if self._project_stopped:
                 return
             client = self._project_client(config)
-            client.download(request, destination)
+            destination = client.download_working_copy(request, queue.root)
             if self._project_stopped:
                 return
             opened = orca.host.open_project(
@@ -401,8 +400,9 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
             if not self._project_stopped:
                 self._notify_project("Could not open the linked project.")
         finally:
-            if not opened:
+            if not opened and destination is not None:
                 destination.unlink(missing_ok=True)
+                destination.parent.rmdir()
 
     def on_lifecycle_event(self, event, ctx):
         events = orca.LifecycleEvent
