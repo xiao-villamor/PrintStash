@@ -365,8 +365,8 @@ describe("StatisticsPage", () => {
 
       expect(await screen.findByText("Filament by printer")).toBeInTheDocument();
       expect(screen.getAllByText("PLA")).toHaveLength(2);
-      expect(screen.getByText("North").closest("li")).toHaveTextContent("110 g");
-      expect(screen.getByText("Workshop").closest("li")).toHaveTextContent("42 g");
+      expect(screen.getByText("North").closest("tr")).toHaveTextContent("110 g");
+      expect(screen.getByText("Workshop").closest("tr")).toHaveTextContent("42 g");
     });
 
     it("shows failures in a period without a completed print", async () => {
@@ -380,7 +380,7 @@ describe("StatisticsPage", () => {
       });
 
       expect(await screen.findByText("No completed prints in this period.")).toBeInTheDocument();
-      expect(screen.getByText("North").closest("li")).toHaveTextContent("2");
+      expect(screen.getByText("North").closest("tr")).toHaveTextContent("2");
     });
 
     it("shows the source breakdown for completed jobs", async () => {
