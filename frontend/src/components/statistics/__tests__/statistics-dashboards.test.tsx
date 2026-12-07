@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { StatisticsDashboards } from "@/components/statistics/statistics-dashboards";
 import type { Dashboard, DashboardPanel } from "@/lib/api/dashboards";
 import { aPrinter } from "@/test-support/factories";
-import { json, renderApp, type RouteTable } from "@/test-support/render";
+import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
 
 const BASE = "/api/v1/analytics/dashboards";
 
@@ -21,10 +21,19 @@ function dashboard(id: number, name: string, panels: DashboardPanel[] = []): Das
   };
 }
 
-const CAUSES: DashboardPanel = { id: "causes", kind: "failure_causes", printer_id: null, width: 1 };
+const CAUSES: DashboardPanel = {
+  id: "causes",
+  kind: "failure_causes",
+  collection_id: null,
+  material_type: null,
+  printer_id: null,
+  width: 1,
+};
 const PRINTS: DashboardPanel = {
   id: "prints",
   kind: "trend",
+  collection_id: null,
+  material_type: null,
   measure: "completed_prints",
   step: "day",
   chart: "line",
@@ -34,6 +43,8 @@ const PRINTS: DashboardPanel = {
 const HOURS: DashboardPanel = {
   id: "hours",
   kind: "figure",
+  collection_id: null,
+  material_type: null,
   measure: "print_hours",
   printer_id: null,
   width: 1,
@@ -56,9 +67,11 @@ function renderDashboards(
   list: Dashboard[],
   routes: RouteTable = {},
   at = "/statistics?tab=dashboards",
+  auth?: ReturnType<typeof memberSession>,
 ) {
   return renderApp(<StatisticsDashboards period="30d" currency="EUR" />, {
     at,
+    ...(auth && { auth }),
     routes: {
       [`GET ${BASE}`]: json(list),
       "GET /api/v1/printers": json([
@@ -161,7 +174,13 @@ describe("StatisticsDashboards", () => {
 
     await waitFor(() => expect(patches(requests)).toHaveLength(1));
     expect(patches(requests)[0].panels.slice(1)).toEqual([
-      expect.objectContaining({ kind: "by_printer", measure: "success_rate", width: 1 }),
+      expect.objectContaining({
+        kind: "by_printer",
+        collection_id: null,
+        material_type: null,
+        measure: "success_rate",
+        width: 1,
+      }),
     ]);
   });
 
@@ -315,5 +334,92 @@ describe("StatisticsDashboards", () => {
     );
     expect(await panel.findByText("30 h")).toBeVisible();
     expect(panel.getByText("+50%")).toBeVisible();
+  });
+
+  it("draws a catalog panel with the names its report gives", async () => {
+    const panel: DashboardPanel = {
+      id: "models",
+      kind: "catalog",
+      metric: "top_models",
+      printer_id: null,
+      collection_id: null,
+      material_type: null,
+      width: 1,
+    };
+    renderDashboards([dashboard(1, "Library", [panel])], {
+      "GET /api/v1/analytics/metrics/top_models": json({
+        rows: [
+          { keys: { model_id: 5 }, n: 1, values: { completed: { value: 58, n: 1 } } },
+          { keys: { model_id: 9 }, n: 1, values: { completed: { value: 12, n: 1 } } },
+        ],
+        labels: { printers: {}, models: { "5": "Benchy" }, collections: {} },
+      }),
+    });
+
+    const list = within(await screen.findByRole("list", { name: "Most printed Models" }));
+    expect((await list.findAllByRole("listitem")).map((item) => item.textContent)).toEqual([
+      "Benchy58",
+      "Removed Model12",
+    ]);
+    expect(list.getByRole("link", { name: "Benchy" })).toHaveAttribute("href", "/models/5");
+  });
+
+  it("says when a panel is for administrators only", async () => {
+    const panel: DashboardPanel = {
+      id: "wait",
+      kind: "catalog",
+      metric: "queue_wait",
+      printer_id: null,
+      collection_id: null,
+      material_type: null,
+      width: 1,
+    };
+    renderDashboards([dashboard(1, "Fleet", [panel])], {
+      "GET /api/v1/analytics/metrics/queue_wait": json({ detail: "forbidden" }, 403),
+    });
+
+    expect(await screen.findByText("Only administrators can read this panel.")).toBeVisible();
+  });
+
+  it("narrows a panel to a collection from its header", async () => {
+    const user = userEvent.setup();
+    const base = dashboard(1, "Quality", [CAUSES]);
+    const { requests } = renderDashboards([base], {
+      [`PATCH ${BASE}/1`]: patched(base),
+      "GET /api/v1/collections/search": json({
+        items: [{ id: 3, display_path: "Parts/Brackets" }],
+        next_cursor: null,
+      }),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Edit Failure causes" }));
+    await user.click(screen.getByRole("button", { name: "Collection: All collections" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "Parts/Brackets" }));
+
+    await waitFor(() =>
+      expect(patches(requests)).toEqual([{ panels: [{ ...CAUSES, collection_id: 3 }] }]),
+    );
+    await waitFor(() =>
+      expect(
+        requests().some(
+          ({ url }) =>
+            url.startsWith("/api/v1/analytics/metrics/failures_by_category") &&
+            url.includes("collection_id=3"),
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("offers the fleet panels only to administrators", async () => {
+    const user = userEvent.setup();
+    renderDashboards([dashboard(1, "Mine", [CAUSES])], {}, undefined, memberSession());
+
+    await user.click(await screen.findByRole("button", { name: "Add panels" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Add panels" }));
+    await user.click(dialog.getByRole("button", { name: /Fleet/ }));
+
+    expect(dialog.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual([
+      "Printer utilization",
+    ]);
   });
 });

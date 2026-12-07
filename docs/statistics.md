@@ -89,11 +89,30 @@ period. The other two kinds are failure causes and material use. Each panel
 reads the catalog when the page loads, with the viewer's own permissions and
 the period chosen at the top of the page.
 
+Every other catalog metric is a panel too, grouped in **Add panels** by topic:
+Library (most printed Models, prints by collection, revisions printed, Models
+never printed, library growth), Fleet (utilization, and for administrators queue
+wait, dispatch retries, prints between failures and time since maintenance),
+Accuracy (print time and filament against the slicer), Temperatures
+(stability, distance from the target and heat-up time), plus reprint rate,
+failed-print waste, cost per completed print, cost per kilogram and use by spool.
+Panels name printers, Models and collections as they are named now.
+
 Change a panel from its header with the pencil button, choosing what it shows,
-how it groups and which printer it covers. Its menu sets the width, moves the
+how it groups, and which printer, collection or material it covers; a panel
+offers only the filters its metric accepts. Its menu sets the width, moves the
 panel or removes it; the handle in the header drags it to a new place. Changes
 are saved as you make them. **Add panels** previews each panel with the
 selected period before adding it.
+
+**Rankings** reads the same catalog for the selected period: most printed
+Models, printer workload with success rate and filament, filament usage by
+material and brand, and collections with their print hours and cost. Without
+print analytics it shows the earlier totals.
+
+A catalog report (`GET /api/v1/analytics/metrics/{metric}`) also returns
+`labels`: the current names of the printers, Models and collections its rows
+group by, keyed by id.
 
 The API is `GET`/`POST /api/v1/analytics/dashboards` and
 `PATCH`/`DELETE /api/v1/analytics/dashboards/{id}`. A change replaces the

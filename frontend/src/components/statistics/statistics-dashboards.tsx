@@ -3,7 +3,7 @@ import { useRef, useState, type DragEvent } from "react";
 import { LayoutDashboard, MoreHorizontal, Plus } from "lucide-react";
 
 import { AddPanelsModal } from "@/components/statistics/add-panels-modal";
-import { DashboardPanelCard } from "@/components/statistics/dashboard-panel";
+import { DashboardPanelCard, type ScopeChoices } from "@/components/statistics/dashboard-panel";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
@@ -14,6 +14,9 @@ import { Input, inputClasses } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { StatsPeriod } from "@/lib/api";
+import { getMetricReport } from "@/lib/api/analytics";
+import { searchCollections } from "@/lib/api/taxonomy";
+import { useAuth } from "@/lib/auth-context";
 import {
   createDashboard,
   deleteDashboard,
@@ -27,7 +30,7 @@ import { ApiError, userMessage } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { usePrinters } from "@/lib/queries";
-import { overviewWindows } from "@/lib/statistics-overview";
+import { overviewWindows, type OverviewWindows } from "@/lib/statistics-overview";
 import { cn } from "@/lib/utils";
 
 import "../library-items.css";
@@ -144,6 +147,39 @@ function DashboardMenu({ onRename, onDelete }: { onRename: () => void; onDelete:
   );
 }
 
+/** The printers, collections and materials a panel header can narrow to. */
+function useScopeChoices(windows: OverviewWindows | null): ScopeChoices {
+  const { user } = useAuth();
+  const printers = usePrinters();
+  const collections = useQuery({
+    queryKey: ["dashboard-collections"],
+    queryFn: ({ signal }) => searchCollections("", "view", null, 50, { signal }),
+    staleTime: 60_000,
+  });
+  const from = windows?.current.from.toISOString();
+  const to = windows?.current.to.toISOString();
+  const materials = useQuery({
+    queryKey: ["dashboard-materials", from, to],
+    queryFn: ({ signal }) => getMetricReport("material_consumption", { from, to }, signal),
+    staleTime: 60_000,
+  });
+  const observed =
+    materials.data && "rows" in materials.data
+      ? materials.data.rows.flatMap((row) =>
+          row.keys.material_type ? [String(row.keys.material_type)] : [],
+        )
+      : [];
+  return {
+    printers: (printers.data ?? []).map(({ id, name }) => ({ id, name })),
+    collections: (collections.data?.items ?? []).map((item) => ({
+      id: item.id,
+      name: item.display_path,
+    })),
+    materials: [...new Set(observed)].sort((left, right) => left.localeCompare(right)),
+    admin: user?.is_superuser ?? false,
+  };
+}
+
 /**
  * The Dashboards section of Statistics: each user's own pages of panels,
  * read for the period chosen above and changed in place.
@@ -163,13 +199,13 @@ export function StatisticsDashboards({
     queryKey: DASHBOARDS,
     queryFn: ({ signal }) => listDashboards({ signal }),
   });
-  const printers = usePrinters();
   const [naming, setNaming] = useState<"create" | "rename" | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const windows = overviewWindows(period, new Date());
+  const choices = useScopeChoices(windows);
 
   const list = dashboards.data ?? [];
   const wanted = Number(params.get("dashboard"));
@@ -222,8 +258,6 @@ export function StatisticsDashboards({
   function change(panels: DashboardPanel[]) {
     if (dashboard) savePanels.mutate({ id: dashboard.id, panels });
   }
-
-  const choices = (printers.data ?? []).map(({ id, name }) => ({ id, name }));
 
   if (dashboards.isPending)
     return (
@@ -329,7 +363,7 @@ export function StatisticsDashboards({
                   panel={panel}
                   windows={windows}
                   currency={currency}
-                  printers={choices}
+                  choices={choices}
                   editing={editing === panel.id}
                   first={index === 0}
                   last={index === panels.length - 1}
@@ -373,6 +407,7 @@ export function StatisticsDashboards({
       <AddPanelsModal
         open={adding}
         room={room}
+        admin={choices.admin}
         windows={windows}
         currency={currency}
         onClose={() => setAdding(false)}

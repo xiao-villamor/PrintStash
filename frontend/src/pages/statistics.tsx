@@ -23,6 +23,7 @@ import { BarChart3, Settings2 } from "lucide-react";
 
 import { PrintInsights } from "@/components/print-insights";
 import { StatisticsSeries } from "@/components/statistics-series";
+import { CatalogRankings } from "@/components/statistics/catalog-rankings";
 import { RankingTable } from "@/components/statistics/ranking-table";
 import { StatisticsDashboards } from "@/components/statistics/statistics-dashboards";
 import { StatisticsOverview } from "@/components/statistics/statistics-overview";
@@ -827,13 +828,15 @@ export default function StatisticsPage() {
   );
   // Panel customization belongs to the legacy overview, shown without analytics.
   const [overviewFallback, setOverviewFallback] = useState(false);
+  const [rankingsFallback, setRankingsFallback] = useState(false);
   const urlTab = params.get("tab");
   const section =
     urlTab === "series" || ((urlTab === "insights" || urlTab === "dashboards") && user)
       ? urlTab
       : legacySection;
   // The overview reads the analytics catalog and reports its own loading and errors.
-  const showReports = section === "rankings" || (section === "overview" && overviewFallback);
+  const showReports =
+    (section === "rankings" && rankingsFallback) || (section === "overview" && overviewFallback);
   function setSection(next: typeof section) {
     const target = new URLSearchParams(params);
     target.delete("dashboard");
@@ -877,7 +880,7 @@ export default function StatisticsPage() {
             {section !== "insights" && section !== "series" && (
               <PeriodSelector period={period} onChange={setPeriod} />
             )}
-            {(section === "rankings" || (section === "overview" && overviewFallback)) && (
+            {showReports && (
               <DropdownMenu
                 portal
                 open={customizeOpen}
@@ -987,12 +990,22 @@ export default function StatisticsPage() {
           />
         </div>
       )}
-      {section === "rankings" && data && !denied && (
-        <StatsContent
-          stats={data}
+      {section === "rankings" && (
+        <CatalogRankings
+          period={period}
           currency={currency}
-          visibleWidgets={visibleWidgets}
-          section="rankings"
+          onFallbackChange={setRankingsFallback}
+          fallback={
+            data &&
+            !denied && (
+              <StatsContent
+                stats={data}
+                currency={currency}
+                visibleWidgets={visibleWidgets}
+                section="rankings"
+              />
+            )
+          }
         />
       )}
     </PageContainer>

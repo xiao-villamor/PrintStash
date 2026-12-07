@@ -6,18 +6,24 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import type { DashboardPanel, PanelWidth } from "@/lib/api/dashboards";
+import { CATALOG_METRICS, CATALOG_SPECS } from "@/lib/catalog-panels";
 import {
   groupingLabel,
   groupingOf,
   groupingsFor,
   panelTitle,
   printerOf,
+  PRINT_SUBJECTS,
+  scopesOf,
   subjectLabel,
   subjectOf,
-  SUBJECTS,
+  TOPIC_LABELS,
+  withCollection,
   withGrouping,
+  withMaterial,
   withPrinter,
   withSubject,
+  type PanelSubject,
 } from "@/lib/dashboard-panels";
 import { uiText } from "@/lib/locale";
 import type { OverviewWindows } from "@/lib/statistics-overview";
@@ -29,6 +35,15 @@ import "../library-items.css";
 export interface PrinterChoice {
   id: number;
   name: string;
+}
+
+/** What a panel's header can narrow it to, and who is choosing. */
+export interface ScopeChoices {
+  printers: readonly PrinterChoice[];
+  collections: readonly { id: number; name: string }[];
+  materials: readonly string[];
+  /** Administrators also see the fleet metrics only they may read. */
+  admin: boolean;
 }
 
 const WIDTHS = [
@@ -76,7 +91,8 @@ function HeaderPicker<T extends string | number | null>({
 }: {
   label: string;
   value: T;
-  options: readonly { value: T; label: string }[];
+  /** Options in order; a `group` heads the run of options that share it. */
+  options: readonly { value: T; label: string; group?: string }[];
   onChange: (value: T) => void;
   strong?: boolean;
 }) {
@@ -112,7 +128,16 @@ function HeaderPicker<T extends string | number | null>({
         </Button>
       }
     >
-      {options.map((option) => (
+      {options.map((option, index) => [
+        option.group !== undefined && option.group !== options[index - 1]?.group && (
+          <div
+            key={`group-${option.group}`}
+            role="presentation"
+            className="px-3 pt-2 pb-1 text-xs font-semibold text-muted-foreground"
+          >
+            {option.group}
+          </div>
+        ),
         <MenuRow
           key={String(option.value)}
           label={option.label}
@@ -122,8 +147,8 @@ function HeaderPicker<T extends string | number | null>({
             opener.current?.focus();
             onChange(option.value);
           }}
-        />
-      ))}
+        />,
+      ])}
     </DropdownMenu>
   );
 }
@@ -241,32 +266,52 @@ function printerName(printers: readonly PrinterChoice[], id: number | null) {
   return printers.find((printer) => printer.id === id)?.name ?? uiText("dashboards.unknownPrinter");
 }
 
+interface SubjectOption {
+  value: PanelSubject;
+  label: string;
+  group: string;
+}
+
+function subjectOptions(admin: boolean): SubjectOption[] {
+  const prints = uiText("dashboards.prints");
+  return [
+    ...PRINT_SUBJECTS.map((value) => ({ value, label: subjectLabel(value), group: prints })),
+    ...CATALOG_METRICS.filter((metric) => admin || !CATALOG_SPECS[metric].admin).map((metric) => ({
+      value: metric,
+      label: subjectLabel(metric),
+      group: uiText(TOPIC_LABELS[CATALOG_SPECS[metric].topic]),
+    })),
+  ];
+}
+
+/** Keep a stored choice listed even when it has gone from the choices. */
+function withStored<T>(options: { value: T; label: string }[], stored: T | null, missing: string) {
+  if (stored !== null && !options.some((option) => option.value === stored))
+    options.push({ value: stored, label: missing });
+  return options;
+}
+
 /** The header as a sentence of choices: what, by what, on which printers, drawn how. */
 function EditingHeader({
   panel,
-  printers,
+  choices,
   onChange,
 }: {
   panel: DashboardPanel;
-  printers: readonly PrinterChoice[];
+  choices: ScopeChoices;
   onChange: (panel: DashboardPanel) => void;
 }) {
   const subject = subjectOf(panel);
   const grouping = groupingOf(panel);
   const printer = printerOf(panel);
-  const printerOptions = [
-    { value: null, label: uiText("dashboards.allPrinters") },
-    ...printers.map((choice) => ({ value: choice.id, label: choice.name })),
-  ];
-  if (printer !== undefined && printer !== null && !printers.some((p) => p.id === printer))
-    printerOptions.push({ value: printer, label: uiText("dashboards.unknownPrinter") });
+  const scopes = scopesOf(panel);
   return (
     <>
       <HeaderPicker
         strong
         label={uiText("dashboards.show")}
         value={subject}
-        options={SUBJECTS.map((value) => ({ value, label: subjectLabel(value) }))}
+        options={subjectOptions(choices.admin)}
         onChange={(value) => onChange(withSubject(panel, value))}
       />
       {grouping !== null ? (
@@ -277,9 +322,11 @@ function EditingHeader({
           onChange={(value) => onChange(withGrouping(panel, value))}
         />
       ) : (
-        <span className="text-sm text-muted-foreground">
-          {uiText(subject === "materials" ? "dashboards.byMaterial" : "dashboards.byCause")}
-        </span>
+        (subject === "materials" || subject === "failure_causes") && (
+          <span className="text-sm text-muted-foreground">
+            {uiText(subject === "materials" ? "dashboards.byMaterial" : "dashboards.byCause")}
+          </span>
+        )
       )}
       {printer !== undefined && (
         <>
@@ -287,10 +334,50 @@ function EditingHeader({
           <HeaderPicker
             label={uiText("Printer")}
             value={printer}
-            options={printerOptions}
+            options={withStored<number | null>(
+              [
+                { value: null, label: uiText("dashboards.allPrinters") },
+                ...choices.printers.map((choice) => ({ value: choice.id, label: choice.name })),
+              ],
+              printer,
+              uiText("dashboards.unknownPrinter"),
+            )}
             onChange={(value) => onChange(withPrinter(panel, value))}
           />
         </>
+      )}
+      {scopes.includes("collection") && (
+        <>
+          <span className="text-sm text-muted-foreground">{uiText("dashboards.in")}</span>
+          <HeaderPicker
+            label={uiText("dashboards.collection")}
+            value={panel.collection_id}
+            options={withStored<number | null>(
+              [
+                { value: null, label: uiText("dashboards.allCollections") },
+                ...choices.collections.map((choice) => ({ value: choice.id, label: choice.name })),
+              ],
+              panel.collection_id,
+              uiText("dashboards.unknownCollection"),
+            )}
+            onChange={(value) => onChange(withCollection(panel, value))}
+          />
+        </>
+      )}
+      {scopes.includes("material") && (
+        <HeaderPicker
+          label={uiText("dashboards.material")}
+          value={panel.material_type}
+          options={withStored<string | null>(
+            [
+              { value: null, label: uiText("dashboards.allMaterials") },
+              ...choices.materials.map((material) => ({ value: material, label: material })),
+            ],
+            panel.material_type,
+            panel.material_type ?? "",
+          )}
+          onChange={(value) => onChange(withMaterial(panel, value))}
+        />
       )}
       {panel.kind === "trend" && (
         <div className="ml-auto">
@@ -301,6 +388,20 @@ function EditingHeader({
   );
 }
 
+/** What the panel is narrowed to, for the header while it is not being edited. */
+function scopeSummary(panel: DashboardPanel, choices: ScopeChoices) {
+  const printer = printerOf(panel);
+  const parts = [
+    printer === undefined ? null : printerName(choices.printers, printer),
+    panel.collection_id === null
+      ? null
+      : (choices.collections.find((choice) => choice.id === panel.collection_id)?.name ??
+        uiText("dashboards.unknownCollection")),
+    panel.material_type,
+  ];
+  return parts.filter(Boolean).join(" · ");
+}
+
 /**
  * One panel on a dashboard. Its header names what it shows; editing turns the
  * header into the choices themselves, so a panel changes where it is read.
@@ -309,7 +410,7 @@ export function DashboardPanelCard({
   panel,
   windows,
   currency,
-  printers,
+  choices,
   editing,
   first,
   last,
@@ -325,7 +426,7 @@ export function DashboardPanelCard({
   panel: DashboardPanel;
   windows: OverviewWindows | null;
   currency: string | null;
-  printers: readonly PrinterChoice[];
+  choices: ScopeChoices;
   editing: boolean;
   first: boolean;
   last: boolean;
@@ -340,7 +441,7 @@ export function DashboardPanelCard({
 }) {
   const titleId = useId();
   const title = panelTitle(panel);
-  const printer = printerOf(panel);
+  const summary = scopeSummary(panel, choices);
   return (
     <Card
       role="region"
@@ -359,11 +460,9 @@ export function DashboardPanelCard({
           {title}
         </h2>
         {editing ? (
-          <EditingHeader panel={panel} printers={printers} onChange={onChange} />
+          <EditingHeader panel={panel} choices={choices} onChange={onChange} />
         ) : (
-          printer !== undefined && (
-            <span className="text-xs text-muted-foreground">{printerName(printers, printer)}</span>
-          )
+          summary && <span className="text-xs text-muted-foreground">{summary}</span>
         )}
         <div className={cn("flex items-center gap-0.5", !editing && "ml-1")}>
           {editing ? (

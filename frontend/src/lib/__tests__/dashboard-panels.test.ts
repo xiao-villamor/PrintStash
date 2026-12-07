@@ -13,7 +13,11 @@ import {
   placePanels,
   printerValues,
   removePanel,
+  PANEL_TEMPLATES,
+  scopesOf,
+  withCollection,
   withGrouping,
+  withMaterial,
   withPrinter,
   withSubject,
 } from "@/lib/dashboard-panels";
@@ -21,6 +25,8 @@ import {
 const trend: TrendPanel = {
   id: "a",
   kind: "trend",
+  collection_id: null,
+  material_type: null,
   measure: "completed_prints",
   step: "week",
   chart: "bars",
@@ -46,6 +52,8 @@ describe("withSubject", () => {
       id: "a",
       width: 2,
       kind: "failure_causes",
+      collection_id: null,
+      material_type: null,
       printer_id: 4,
     });
   });
@@ -54,12 +62,16 @@ describe("withSubject", () => {
     const perPrinter: DashboardPanel = {
       id: "b",
       kind: "by_printer",
+      collection_id: null,
+      material_type: null,
       measure: "success_rate",
       width: 1,
     };
 
     expect(withSubject(perPrinter, "print_hours")).toMatchObject({
       kind: "trend",
+      collection_id: null,
+      material_type: null,
       measure: "print_hours",
       step: "day",
       printer_id: null,
@@ -67,12 +79,21 @@ describe("withSubject", () => {
   });
 
   it("starts a measure picked over materials as a daily line on the same printer", () => {
-    const materials: DashboardPanel = { id: "c", kind: "materials", printer_id: 2, width: 1 };
+    const materials: DashboardPanel = {
+      id: "c",
+      kind: "materials",
+      collection_id: null,
+      material_type: null,
+      printer_id: 2,
+      width: 1,
+    };
 
     expect(withSubject(materials, "success_rate")).toEqual({
       id: "c",
       width: 1,
       kind: "trend",
+      collection_id: null,
+      material_type: null,
       measure: "success_rate",
       step: "day",
       chart: "line",
@@ -83,9 +104,31 @@ describe("withSubject", () => {
 
 describe("withGrouping", () => {
   it.each([
-    ["total", { kind: "figure", measure: "completed_prints", printer_id: 4 }],
-    ["printer", { kind: "by_printer", measure: "completed_prints" }],
-    ["month", { kind: "trend", step: "month", chart: "bars", printer_id: 4 }],
+    [
+      "total",
+      {
+        kind: "figure",
+        collection_id: null,
+        material_type: null,
+        measure: "completed_prints",
+        printer_id: 4,
+      },
+    ],
+    [
+      "printer",
+      { kind: "by_printer", collection_id: null, material_type: null, measure: "completed_prints" },
+    ],
+    [
+      "month",
+      {
+        kind: "trend",
+        collection_id: null,
+        material_type: null,
+        step: "month",
+        chart: "bars",
+        printer_id: 4,
+      },
+    ],
   ] as const)("groups %s into its own kind of panel", (grouping, stored) => {
     const next = withGrouping(trend, grouping);
 
@@ -97,7 +140,14 @@ describe("withGrouping", () => {
   });
 
   it("leaves failure causes as they are", () => {
-    const causes: DashboardPanel = { id: "d", kind: "failure_causes", printer_id: null, width: 1 };
+    const causes: DashboardPanel = {
+      id: "d",
+      kind: "failure_causes",
+      collection_id: null,
+      material_type: null,
+      printer_id: null,
+      width: 1,
+    };
 
     expect(withGrouping(causes, "week")).toBe(causes);
   });
@@ -122,6 +172,8 @@ describe("withPrinter", () => {
     const perPrinter: DashboardPanel = {
       id: "b",
       kind: "by_printer",
+      collection_id: null,
+      material_type: null,
       measure: "print_cost",
       width: 1,
     };
@@ -150,8 +202,8 @@ describe("panel lists", () => {
     const rolls = [0, 0, 0.5];
     const placed = placePanels(
       [
-        { kind: "materials", printer_id: null, width: 1 },
-        { kind: "materials", printer_id: null, width: 1 },
+        { kind: "materials", collection_id: null, material_type: null, printer_id: null, width: 1 },
+        { kind: "materials", collection_id: null, material_type: null, printer_id: null, width: 1 },
       ],
       [{ ...trend, id: newPanelId([], () => 0) }],
       () => rolls.shift() ?? 0.9,
@@ -220,9 +272,16 @@ describe("panelTitle", () => {
   });
 
   it("names failure causes alone", () => {
-    expect(panelTitle({ id: "x", kind: "failure_causes", printer_id: null, width: 1 })).toBe(
-      "Failure causes",
-    );
+    expect(
+      panelTitle({
+        id: "x",
+        kind: "failure_causes",
+        collection_id: null,
+        material_type: null,
+        printer_id: null,
+        width: 1,
+      }),
+    ).toBe("Failure causes");
   });
 });
 
@@ -238,5 +297,83 @@ describe("formatMeasure", () => {
 
   it("shows cost in the vault's currency", () => {
     expect(formatMeasure("print_cost", 12.5, "EUR")).toMatch(/12\.50/);
+  });
+});
+
+describe("catalog subjects", () => {
+  const scoped: TrendPanel = { ...trend, collection_id: 3, material_type: "PLA" };
+
+  it("keeps every filter the new metric accepts", () => {
+    expect(withSubject(scoped, "top_models")).toEqual({
+      id: "a",
+      width: 2,
+      kind: "catalog",
+      metric: "top_models",
+      printer_id: 4,
+      collection_id: 3,
+      material_type: "PLA",
+    });
+  });
+
+  it("drops the filters the new metric cannot apply", () => {
+    expect(withSubject(scoped, "library_growth")).toMatchObject({
+      printer_id: null,
+      collection_id: 3,
+      material_type: null,
+    });
+  });
+
+  it("returns from a catalog metric to a daily trend with its filters", () => {
+    const catalog = withSubject(scoped, "reprint_rate");
+
+    expect(withSubject(catalog, "failed_prints")).toMatchObject({
+      kind: "trend",
+      step: "day",
+      printer_id: 4,
+      collection_id: 3,
+    });
+  });
+
+  it("offers a printer filter only where the metric has one", () => {
+    expect(scopesOf(withSubject(trend, "unprinted_models"))).toEqual(["collection"]);
+  });
+});
+
+describe("scope changes", () => {
+  it("narrows a panel to a collection", () => {
+    expect(withCollection(trend, 7)).toMatchObject({ collection_id: 7 });
+  });
+
+  it("narrows a panel to a material", () => {
+    expect(withMaterial(trend, "PETG")).toMatchObject({ material_type: "PETG" });
+  });
+
+  it("ignores a material for a metric without one", () => {
+    const growth = withSubject(trend, "library_growth");
+
+    expect(withMaterial(growth, "PETG")).toBe(growth);
+  });
+
+  it("ignores a printer for a metric without one", () => {
+    const unprinted = withSubject(trend, "unprinted_models");
+
+    expect(withPrinter(unprinted, 4)).toBe(unprinted);
+  });
+});
+
+describe("PANEL_TEMPLATES", () => {
+  it("offers every catalog metric once", () => {
+    const catalog = PANEL_TEMPLATES.flatMap((template) =>
+      template.panel.kind === "catalog" ? [template.panel.metric] : [],
+    );
+
+    expect(new Set(catalog).size).toBe(catalog.length);
+    expect(catalog).toHaveLength(20);
+  });
+
+  it("marks the administrators' fleet panels", () => {
+    expect(
+      PANEL_TEMPLATES.filter((template) => template.admin).map((template) => template.key),
+    ).toEqual(["queue_wait", "dispatch_retries", "between_failures", "since_maintenance"]);
   });
 });

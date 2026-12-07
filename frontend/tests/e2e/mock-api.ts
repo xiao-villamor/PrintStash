@@ -1333,11 +1333,12 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         { keys: { failure_category: "adhesion" }, n: 4, values: { failed: { value: 4, n: 4 } } },
         { keys: { failure_category: "clog" }, n: 2, values: { failed: { value: 2, n: 2 } } },
       ],
+      labels: { printers: {}, models: {}, collections: {} },
     });
     return;
   }
   if (url.pathname.startsWith("/api/v1/analytics/metrics/")) {
-    sendJson(res, { rows: [] });
+    sendJson(res, { rows: [], labels: { printers: {}, models: {}, collections: {} } });
     return;
   }
   if (url.pathname === "/api/v1/saved-views") {

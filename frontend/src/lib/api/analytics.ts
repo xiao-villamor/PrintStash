@@ -1,4 +1,5 @@
 import { getJson, jsonHeaders, requestApi, type GetJsonOptions } from "@/lib/api/request";
+import type { CatalogMetric } from "@/lib/api/dashboards";
 
 export type TelemetryRetention = { mode: "days"; days: number } | { mode: "forever" };
 export type TelemetryRetentionSelection = TelemetryRetention | { mode: "inherit" };
@@ -99,7 +100,7 @@ export interface TelemetrySeries {
   } | null;
 }
 
-interface TelemetryUnavailable {
+export interface TelemetryUnavailable {
   status: "unavailable";
   reason:
     | "disabled"
@@ -209,26 +210,46 @@ export function getBusinessSeries(
   );
 }
 
-export type ReportMetric = "failures_by_category" | "material_consumption";
+export type ReportMetric =
+  | "failures_by_category"
+  | "material_consumption"
+  | "monthly_printer_totals"
+  | CatalogMetric;
 export interface MetricReportRow {
   keys: Record<string, string | number | null>;
   n: number;
   values: BusinessMetricRow["values"];
 }
-interface MetricReport {
+/** Current names of the printers, Models and collections the rows group by, keyed by id. */
+export interface MetricLabels {
+  printers: Record<string, string>;
+  models: Record<string, string>;
+  collections: Record<string, string>;
+}
+export interface MetricReport {
   rows: MetricReportRow[];
+  labels: MetricLabels;
+}
+export interface MetricReportFilter {
+  from?: string;
+  to?: string;
+  printer?: string;
+  collection?: string;
+  material?: string;
 }
 
 /** One catalog metric over a period, grouped by its keys rather than by date. */
 export function getMetricReport(
   metric: ReportMetric,
-  filters: { from?: string; to?: string; printer?: string },
+  filters: MetricReportFilter,
   signal: AbortSignal,
 ) {
   const params = new URLSearchParams();
   if (filters.from) params.set("from", filters.from);
   if (filters.to) params.set("to", filters.to);
   if (filters.printer) params.set("printer_id", filters.printer);
+  if (filters.collection) params.set("collection_id", filters.collection);
+  if (filters.material) params.set("material_type", filters.material);
   return getJson<MetricReport | TelemetryUnavailable>(
     `/api/v1/analytics/metrics/${metric}?${params}`,
     { signal },

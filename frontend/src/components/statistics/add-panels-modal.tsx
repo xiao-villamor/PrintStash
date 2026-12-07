@@ -8,21 +8,15 @@ import { Modal } from "@/components/ui/modal";
 import {
   panelTitle,
   PANEL_TEMPLATES,
+  TOPIC_LABELS,
   TOPICS,
   type PanelDraft,
   type PanelTemplate,
   type PanelTopic,
 } from "@/lib/dashboard-panels";
-import { uiText, type MessageKey } from "@/lib/locale";
+import { uiText } from "@/lib/locale";
 import type { OverviewWindows } from "@/lib/statistics-overview";
 import { cn } from "@/lib/utils";
-
-const TOPIC_LABELS = {
-  production: "dashboards.topic.production",
-  quality: "dashboards.topic.quality",
-  cost: "dashboards.topic.cost",
-  materials: "dashboards.topic.materials",
-} satisfies Record<PanelTopic, MessageKey>;
 
 function title(template: PanelTemplate) {
   return panelTitle({ ...template.panel, id: template.key });
@@ -81,6 +75,7 @@ function TemplateCard({
 export function AddPanelsModal({
   open,
   room,
+  admin,
   windows,
   currency,
   onClose,
@@ -89,6 +84,8 @@ export function AddPanelsModal({
   open: boolean;
   /** How many more panels the dashboard holds. */
   room: number;
+  /** Administrators also see the fleet panels only they may read. */
+  admin: boolean;
   windows: OverviewWindows | null;
   currency: string | null;
   onClose: () => void;
@@ -98,12 +95,12 @@ export function AddPanelsModal({
   const [search, setSearch] = useState("");
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const query = search.trim().toLocaleLowerCase();
-  const shown = useMemo(
-    () =>
-      PANEL_TEMPLATES.filter((template) =>
-        query ? title(template).toLocaleLowerCase().includes(query) : template.topic === topic,
-      ),
-    [query, topic],
+  const offered = useMemo(
+    () => PANEL_TEMPLATES.filter((template) => admin || !template.admin),
+    [admin],
+  );
+  const shown = offered.filter((template) =>
+    query ? title(template).toLocaleLowerCase().includes(query) : template.topic === topic,
   );
   const close = () => {
     setPicked(new Set());
@@ -141,9 +138,9 @@ export function AddPanelsModal({
               disabled={picked.size === 0 || tooMany}
               onClick={() => {
                 onAdd(
-                  PANEL_TEMPLATES.filter((template) => picked.has(template.key)).map(
-                    (template) => template.panel,
-                  ),
+                  offered
+                    .filter((template) => picked.has(template.key))
+                    .map((template) => template.panel),
                 );
                 close();
               }}
@@ -180,7 +177,7 @@ export function AddPanelsModal({
             >
               <span>{uiText(TOPIC_LABELS[key])}</span>
               <span className="font-mono text-xs text-muted-foreground">
-                {PANEL_TEMPLATES.filter((template) => template.topic === key).length}
+                {offered.filter((template) => template.topic === key).length}
               </span>
             </button>
           ))}

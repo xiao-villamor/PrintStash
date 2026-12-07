@@ -17,8 +17,10 @@ import {
   type BusinessMetricRow,
   type MetricReportRow,
   type ReportMetric,
+  type TelemetryUnavailable,
 } from "@/lib/api/analytics";
 import type {
+  CatalogPanel,
   DashboardMeasure,
   DashboardPanel,
   FigurePanel,
@@ -26,13 +28,24 @@ import type {
   TrendPanel,
 } from "@/lib/api/dashboards";
 import {
+  catalogFigure,
+  catalogList,
+  catalogMonths,
+  catalogNames,
+  CATALOG_SPECS,
+  listScale,
+  type CatalogSpec,
+} from "@/lib/catalog-panels";
+import {
   formatMeasure,
   measureMetric,
   measureValue,
   panelTitle,
   printerValues,
 } from "@/lib/dashboard-panels";
+import { ApiError } from "@/lib/errors";
 import { failureCategoryLabel } from "@/lib/failure-categories";
+import { Link } from "@/lib/link";
 import { formatNumber } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
 import {
@@ -44,8 +57,31 @@ import {
 } from "@/lib/statistics-overview";
 import { cn } from "@/lib/utils";
 
-type Unavailable = { status: "unavailable" };
+type Unavailable = TelemetryUnavailable;
 type Step = TrendPanel["step"];
+
+/** What a panel is narrowed to; null reads every printer, collection or material. */
+interface Scope {
+  printer: number | null;
+  collection: number | null;
+  material: string | null;
+}
+
+function scopeOf(panel: DashboardPanel): Scope {
+  return {
+    printer: panel.kind === "by_printer" ? null : panel.printer_id,
+    collection: panel.collection_id,
+    material: panel.material_type,
+  };
+}
+
+function scopeFilters(scope: Scope) {
+  return {
+    printer: scope.printer === null ? undefined : String(scope.printer),
+    collection: scope.collection === null ? undefined : String(scope.collection),
+    material: scope.material ?? undefined,
+  };
+}
 
 /** Where a measure going up is good news, bad news, or neither. */
 const UP_IS = {
@@ -57,56 +93,55 @@ const UP_IS = {
   print_cost: "bad",
 } satisfies Record<DashboardMeasure, "good" | "bad" | "neutral">;
 
-function seriesFilters(window: Window | undefined, step: Step, printerId: number | null) {
-  return {
+function useSeries(
+  metric: BusinessMetric,
+  window: Window | undefined,
+  step: Step,
+  scope: Scope,
+  enabled = true,
+) {
+  const filters = {
     step,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     weekStart: currentLocale() === "en" ? 6 : 0,
     from: window?.from.toISOString(),
     to: window?.to.toISOString(),
-    printer: printerId === null ? undefined : String(printerId),
+    ...scopeFilters(scope),
   };
-}
-
-function useSeries(
-  metric: BusinessMetric,
-  window: Window | undefined,
-  step: Step,
-  printerId: number | null,
-  enabled = true,
-) {
-  const filters = seriesFilters(window, step, printerId);
   return useQuery({
-    queryKey: ["dashboard-series", metric, step, filters.printer, filters.from, filters.to],
+    queryKey: ["dashboard-series", metric, filters],
     queryFn: ({ signal }) => getBusinessSeries(metric, filters, signal),
     enabled,
     staleTime: 30_000,
   });
 }
 
-function useReport(metric: ReportMetric, window: Window | undefined, printerId: number | null) {
+function useReport(metric: ReportMetric, window: Window | undefined, scope: Scope, enabled = true) {
   const filters = {
     from: window?.from.toISOString(),
     to: window?.to.toISOString(),
-    printer: printerId === null ? undefined : String(printerId),
+    ...scopeFilters(scope),
   };
   return useQuery({
-    queryKey: ["dashboard-report", metric, filters.printer, filters.from, filters.to],
+    queryKey: ["dashboard-report", metric, filters],
     queryFn: ({ signal }) => getMetricReport(metric, filters, signal),
+    enabled,
     staleTime: 30_000,
   });
 }
 
-function Status<Row>({
+function Status<Data extends { rows: unknown[] }>({
   query,
   height,
   children,
 }: {
-  query: UseQueryResult<{ rows: Row[] } | Unavailable>;
+  query: UseQueryResult<Data | Unavailable>;
   height: number;
-  children: (rows: Row[]) => ReactNode;
+  children: (data: Data) => ReactNode;
 }) {
   if (query.isPending) return <Skeleton className="w-full" style={{ height }} />;
+  if (query.error instanceof ApiError && query.error.status === 403)
+    return <p className="py-6 text-sm text-muted-foreground">{uiText("dashboards.adminOnly")}</p>;
   if (query.isError)
     return (
       <ErrorState
@@ -117,7 +152,7 @@ function Status<Row>({
     );
   if ("status" in query.data)
     return <p className="py-6 text-sm text-muted-foreground">{uiText("dashboards.unavailable")}</p>;
-  return children(query.data.rows);
+  return children(query.data);
 }
 
 function Empty() {
@@ -259,14 +294,15 @@ function TrendBody({
 }) {
   const metric = measureMetric(panel.measure);
   const comparing = panel.step === "day" && panel.chart === "line" && windows !== null;
-  const current = useSeries(metric, windows?.current, panel.step, panel.printer_id);
-  const previous = useSeries(metric, windows?.previous, panel.step, panel.printer_id, comparing);
+  const scope = scopeOf(panel);
+  const current = useSeries(metric, windows?.current, panel.step, scope);
+  const previous = useSeries(metric, windows?.previous, panel.step, scope, comparing);
   const format = (value: number) => formatMeasure(panel.measure, value, currency);
   const formatBucket = bucketFormatter(panel.step);
   const label = panelTitle(panel);
   return (
     <Status query={current} height={height}>
-      {(rows) => {
+      {({ rows }) => {
         if (!rows.length) return <Empty />;
         const prior =
           comparing && previous.data && "rows" in previous.data ? previous.data.rows : null;
@@ -299,7 +335,7 @@ function TrendBody({
   );
 }
 
-function ChangeLine({ change, measure }: { change: Change | null; measure: DashboardMeasure }) {
+function ChangeLine({ change, upIs }: { change: Change | null; upIs: CatalogSpec["upIs"] }) {
   if (!change)
     return (
       <span className="text-xs text-muted-foreground">{uiText("dashboards.noComparison")}</span>
@@ -308,9 +344,9 @@ function ChangeLine({ change, measure }: { change: Change | null; measure: Dashb
   const amount = formatNumber(Math.abs(change.amount), { maximumFractionDigits: 1 });
   const shown = change.unit === "points" ? `${sign}${amount} pp` : `${sign}${amount}%`;
   const verdict =
-    change.trend === "flat" || UP_IS[measure] === "neutral"
+    change.trend === "flat" || upIs === "neutral"
       ? "neutral"
-      : (change.trend === "up") === (UP_IS[measure] === "good")
+      : (change.trend === "up") === (upIs === "good")
         ? "good"
         : "bad";
   return (
@@ -339,17 +375,12 @@ function FigureBody({
   currency: string | null;
 }) {
   const metric = measureMetric(panel.measure);
-  const current = useSeries(metric, windows?.current, "month", panel.printer_id);
-  const previous = useSeries(
-    metric,
-    windows?.previous,
-    "month",
-    panel.printer_id,
-    windows !== null,
-  );
+  const scope = scopeOf(panel);
+  const current = useSeries(metric, windows?.current, "month", scope);
+  const previous = useSeries(metric, windows?.previous, "month", scope, windows !== null);
   return (
     <Status query={current} height={56}>
-      {(rows) => {
+      {({ rows }) => {
         const value = measureValue(rows, panel.measure);
         const prior =
           previous.data && "rows" in previous.data
@@ -364,7 +395,7 @@ function FigureBody({
             <span className="font-mono text-2xl font-semibold tabular-nums">
               {value === null ? "—" : formatMeasure(panel.measure, value, currency)}
             </span>
-            <ChangeLine change={windows ? change : null} measure={panel.measure} />
+            <ChangeLine change={windows ? change : null} upIs={UP_IS[panel.measure]} />
           </div>
         );
       }}
@@ -377,6 +408,7 @@ interface BarRow {
   label: string;
   value: number;
   shown: string;
+  href?: string | null;
 }
 
 function BarList({
@@ -384,11 +416,14 @@ function BarList({
   label,
   max,
   limit,
+  links = true,
 }: {
   rows: BarRow[];
   label: string;
   max?: number;
   limit: number;
+  /** A preview inside "Add panels" names rows without linking away. */
+  links?: boolean;
 }) {
   const shown = rows.filter((row) => row.value > 0).slice(0, limit);
   if (!shown.length) return <Empty />;
@@ -398,11 +433,17 @@ function BarList({
       {shown.map((row) => (
         <li
           key={row.key}
-          className="grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)_auto] items-center gap-3 text-sm"
+          className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] items-center gap-3 text-sm"
         >
-          <span className="truncate" title={row.label}>
-            {row.label}
-          </span>
+          {links && row.href ? (
+            <Link href={row.href} className="truncate hover:underline" title={row.label}>
+              {row.label}
+            </Link>
+          ) : (
+            <span className="truncate" title={row.label}>
+              {row.label}
+            </span>
+          )}
           <span aria-hidden className="h-1.5 rounded-full bg-muted">
             <span
               className="block h-full rounded-full bg-chart-blue"
@@ -427,10 +468,10 @@ function PrinterBody({
   currency: string | null;
   limit: number;
 }) {
-  const query = useSeries("monthly_printer_totals", windows?.current, "month", null);
+  const query = useSeries("monthly_printer_totals", windows?.current, "month", scopeOf(panel));
   return (
     <Status query={query} height={96}>
-      {(rows) => (
+      {({ rows }) => (
         <BarList
           label={panelTitle(panel)}
           limit={limit}
@@ -462,10 +503,10 @@ function CausesBody({
   windows: OverviewWindows | null;
   limit: number;
 }) {
-  const query = useReport("failures_by_category", windows?.current, panel.printer_id);
+  const query = useReport("failures_by_category", windows?.current, scopeOf(panel));
   return (
     <Status query={query} height={96}>
-      {(rows) => (
+      {({ rows }) => (
         <BarList
           label={panelTitle(panel)}
           limit={limit}
@@ -496,10 +537,10 @@ function MaterialsBody({
   windows: OverviewWindows | null;
   limit: number;
 }) {
-  const query = useReport("material_consumption", windows?.current, panel.printer_id);
+  const query = useReport("material_consumption", windows?.current, scopeOf(panel));
   return (
     <Status query={query} height={96}>
-      {(rows) => (
+      {({ rows }) => (
         <BarList
           label={panelTitle(panel)}
           limit={limit}
@@ -519,6 +560,118 @@ function MaterialsBody({
             .sort((left, right) => right.value - left.value)}
         />
       )}
+    </Status>
+  );
+}
+
+function CatalogBody({
+  panel,
+  windows,
+  currency,
+  height,
+  limit,
+  links,
+}: {
+  panel: CatalogPanel;
+  windows: OverviewWindows | null;
+  currency: string | null;
+  height: number;
+  limit: number;
+  links: boolean;
+}) {
+  const spec = CATALOG_SPECS[panel.metric];
+  const scope = scopeOf(panel);
+  const comparing = spec.reading === "figure" && windows !== null;
+  // A library's growth is read over all of its months, not the selected period.
+  const window = spec.reading === "months" ? undefined : windows?.current;
+  const current = useReport(panel.metric, window, scope);
+  const previous = useReport(panel.metric, windows?.previous, scope, comparing);
+  const label = panelTitle(panel);
+  return (
+    <Status query={current} height={spec.reading === "figure" ? 56 : 96}>
+      {({ rows, labels }) => {
+        const ctx = { labels, currency };
+        switch (spec.reading) {
+          case "figure": {
+            const figure = catalogFigure(panel.metric, rows, ctx);
+            const before =
+              previous.data && "rows" in previous.data
+                ? catalogFigure(panel.metric, previous.data.rows, ctx).value
+                : null;
+            // Rates in percent move in points; money and weights move in percent.
+            const inPoints =
+              panel.metric === "reprint_rate" || panel.metric === "filament_accuracy";
+            const change = inPoints
+              ? pointChange(figure.value, before)
+              : relativeChange(figure.value, before);
+            return (
+              <div className="flex flex-col gap-1 py-1">
+                <span className="font-mono text-2xl font-semibold tabular-nums">
+                  {figure.shown}
+                </span>
+                {figure.detail && (
+                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                    {figure.detail}
+                  </span>
+                )}
+                <ChangeLine change={comparing ? change : null} upIs={spec.upIs} />
+              </div>
+            );
+          }
+          case "list":
+            return (
+              <BarList
+                label={label}
+                limit={limit}
+                max={listScale(panel.metric)}
+                links={links}
+                rows={catalogList(panel.metric, rows, ctx)}
+              />
+            );
+          case "names": {
+            const names = catalogNames(rows, ctx);
+            if (!names.length)
+              return (
+                <p className="py-6 text-sm text-muted-foreground">
+                  {uiText("dashboards.allPrinted")}
+                </p>
+              );
+            return (
+              <ul aria-label={label} className="flex flex-col gap-1.5 py-1 text-sm">
+                {names.slice(0, limit).map((name) => (
+                  <li key={name.key} className="truncate">
+                    {links && name.href ? (
+                      <Link href={name.href} className="hover:underline">
+                        {name.label}
+                      </Link>
+                    ) : (
+                      name.label
+                    )}
+                  </li>
+                ))}
+                {names.length > limit && (
+                  <li className="text-muted-foreground">
+                    {uiText("dashboards.moreNames", { count: names.length - limit })}
+                  </li>
+                )}
+              </ul>
+            );
+          }
+          case "months": {
+            const data = catalogMonths(rows);
+            if (!data.length) return <Empty />;
+            return (
+              <BarsChart
+                data={data}
+                label={label}
+                height={height}
+                formatValue={(value) => formatNumber(value)}
+                formatBucket={bucketFormatter("month")}
+              />
+            );
+          }
+        }
+      }}
     </Status>
   );
 }
@@ -551,5 +704,16 @@ export function DashboardPanelBody({
       return <CausesBody panel={panel} windows={windows} limit={limit} />;
     case "materials":
       return <MaterialsBody panel={panel} windows={windows} limit={limit} />;
+    case "catalog":
+      return (
+        <CatalogBody
+          panel={panel}
+          windows={windows}
+          currency={currency}
+          height={height}
+          limit={limit}
+          links={!preview}
+        />
+      );
   }
 }

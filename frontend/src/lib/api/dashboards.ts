@@ -13,10 +13,35 @@ export type PrinterMeasure = Exclude<DashboardMeasure, "print_hours">;
 export type PanelWidth = 1 | 2 | 3;
 export type TrendStep = "day" | "week" | "month";
 
+/** Catalog metrics without a dedicated panel kind; each is drawn by `lib/catalog-panels`. */
+export type CatalogMetric =
+  | "cost_per_completed_print"
+  | "effective_cost_per_kg"
+  | "failed_waste"
+  | "duration_accuracy"
+  | "filament_accuracy"
+  | "queue_wait"
+  | "dispatch_retries"
+  | "between_failures"
+  | "printer_utilization"
+  | "since_maintenance"
+  | "top_models"
+  | "reprint_rate"
+  | "unprinted_models"
+  | "printed_revisions"
+  | "collection_totals"
+  | "library_growth"
+  | "spool_consumption"
+  | "thermal_stability"
+  | "thermal_deviation"
+  | "heatup_time";
+
 interface PanelBase {
   id: string;
   /** Columns of the three-column grid. */
   width: PanelWidth;
+  collection_id: number | null;
+  material_type: string | null;
 }
 export interface TrendPanel extends PanelBase {
   kind: "trend";
@@ -42,12 +67,18 @@ export interface MaterialsPanel extends PanelBase {
   kind: "materials";
   printer_id: number | null;
 }
+export interface CatalogPanel extends PanelBase {
+  kind: "catalog";
+  metric: CatalogMetric;
+  printer_id: number | null;
+}
 export type DashboardPanel =
   | TrendPanel
   | FigurePanel
   | PrinterPanel
   | FailureCausesPanel
-  | MaterialsPanel;
+  | MaterialsPanel
+  | CatalogPanel;
 
 export interface Dashboard {
   id: number;

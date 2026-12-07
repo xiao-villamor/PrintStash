@@ -117,6 +117,18 @@ describe("StatisticsPage", () => {
     expect(await screen.findByText("No dashboards yet")).toBeVisible();
     expect(requests().some(({ url }) => url === "/api/v1/analytics/dashboards")).toBe(true);
   });
+  it("reads Rankings from the statistics catalog", async () => {
+    const user = userEvent.setup();
+    const { requests } = renderStatistics();
+
+    await user.click(await screen.findByRole("tab", { name: "Rankings" }));
+
+    await waitFor(() =>
+      expect(
+        requests().some(({ url }) => url.startsWith("/api/v1/analytics/metrics/top_models")),
+      ).toBe(true),
+    );
+  });
   describe("read recovery", () => {
     it.each([
       [403, false],
