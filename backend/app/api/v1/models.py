@@ -864,6 +864,7 @@ def print_stats(
     dependencies=[Depends(require_superuser)],
     summary="Print outcomes and frozen completed costs by G-code revision",
 )
+@allow_mcp_administration
 def printer_print_history(
     printer_id: int,
     period: StatsPeriod = "30d",
@@ -882,6 +883,7 @@ def printer_print_history(
     dependencies=[Depends(require_superuser)],
     summary="List jobs behind printer statistics",
 )
+@allow_mcp_administration
 def printer_print_history_jobs(
     printer_id: int,
     end_at: AwareDatetime,

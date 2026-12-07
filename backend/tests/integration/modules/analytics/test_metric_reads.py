@@ -483,6 +483,30 @@ class TestMetricReads:
     def test_catalog_declares_each_kind(self):
         assert set(METRICS) == set(MetricKind)
 
+    def test_compares_each_recorded_setting_by_failure_rate(
+        self, query, catalog_vault
+    ):
+        printer = catalog_vault[4]
+
+        rows = query(MetricKind.FAILURES_BY_SETTING, MetricFilters(end_at=_AS_OF))
+
+        assert {row.keys["printer_id"] for row in rows} == {printer.id}
+        rates = {
+            (row.keys["setting"], row.keys["value"]): row.values["failure_rate"]
+            for row in rows
+        }
+        # The cancelled print decided nothing; only the completed ones carried
+        # a filament profile.
+        assert rates[("material", "PLA")] == Rate(2, 4, 4)
+        assert rates[("brand", "Acme")] == Rate(2, 4, 4)
+        assert rates[("slicer", "OrcaSlicer")] == Rate(2, 4, 4)
+        assert rates[("filament_profile", "17")] == Rate(0, 2, 2)
+
+    def test_leaves_out_a_setting_no_print_recorded(self, query):
+        rows = query(MetricKind.FAILURES_BY_SETTING, MetricFilters(end_at=_AS_OF))
+
+        assert "layer_height_mm" not in {row.keys["setting"] for row in rows}
+
     def test_monthly_catalog_matches_the_utc_reference(self, query, db_session):
         result = query(MetricKind.MONTHLY_PRINTER_TOTALS)
         reference = monthly_printer_totals(db_session)

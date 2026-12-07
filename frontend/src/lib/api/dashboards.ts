@@ -18,6 +18,7 @@ export type CatalogMetric =
   | "cost_per_completed_print"
   | "effective_cost_per_kg"
   | "failed_waste"
+  | "failures_by_setting"
   | "duration_accuracy"
   | "filament_accuracy"
   | "queue_wait"

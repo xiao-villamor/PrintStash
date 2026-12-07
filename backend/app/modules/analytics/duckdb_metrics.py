@@ -20,6 +20,7 @@ from app.modules.analytics.metric_catalog import (
     MetricFilter,
     MetricKind,
     MetricSource,
+    PrintSetting,
 )
 from app.modules.analytics.metric_reads import (
     AllFacts,
@@ -114,6 +115,16 @@ _SQL = {
     ),
     MetricKind.FAILURES_BY_PRINTER: _metric(
         Measure("failed", "count(*)", "*"), population=_FAILED
+    ),
+    MetricKind.FAILURES_BY_SETTING: _metric(
+        Ratio(
+            "failure_rate",
+            f"count_if({_FAILED}){{where}}",
+            "count(*){where}",
+            "*",
+            _DECIDED,
+        ),
+        population=_DECIDED,
     ),
     MetricKind.SUCCESS_RATE: _metric(
         Ratio(
@@ -451,6 +462,31 @@ _FAILURE_INTERVALS = """
 """
 
 
+_SETTING_COLUMNS = {
+    PrintSetting.MATERIAL: "material_type",
+    PrintSetting.BRAND: "material_brand",
+    PrintSetting.FILAMENT_PROFILE: "spool_filament_id",
+    PrintSetting.SLICER: "slicer_name",
+    PrintSetting.NOZZLE_DIAMETER: "nozzle_diameter_mm",
+    PrintSetting.LAYER_HEIGHT: "layer_height_mm",
+    PrintSetting.INFILL: "infill_percent",
+    PrintSetting.WALL_LOOPS: "wall_loops",
+    PrintSetting.SUPPORTS: "support_material",
+    PrintSetting.NOZZLE_TEMPERATURE: "nozzle_temperature_c",
+    PrintSetting.BED_TEMPERATURE: "bed_temperature_c",
+}
+# One row per print and recorded setting; a setting the slicer left out is absent.
+_SETTING_VALUES = ", ".join(
+    f"('{setting.value}', CAST(p.{column} AS VARCHAR))"
+    for setting, column in _SETTING_COLUMNS.items()
+)
+_PRINT_SETTINGS = f"""
+    SELECT p.printer_id, p.state, p.occurred_at, setting, value
+    FROM jobs p CROSS JOIN LATERAL (VALUES {_SETTING_VALUES}) recorded(setting, value)
+    WHERE p.printer_id IS NOT NULL AND value IS NOT NULL
+"""
+
+
 def _source(
     definition: MetricDefinition,
     filters: MetricFilters,
@@ -493,6 +529,8 @@ def _source(
             )
         case MetricSource.FAILURE_INTERVAL:
             return _Source(_FAILURE_INTERVALS)
+        case MetricSource.PRINT_SETTING:
+            return _Source(_PRINT_SETTINGS)
         case MetricSource.MAINTENANCE:
             printer = predicates.get(MetricFilter.PRINTER, "TRUE")
             event_period = _where(_period("e.performed_at", filters, bindings))

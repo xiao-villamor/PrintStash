@@ -13763,6 +13763,7 @@
           "success_rate",
           "failures_by_category",
           "failures_by_printer",
+          "failures_by_setting",
           "print_hours",
           "print_filament_kg",
           "print_cost",

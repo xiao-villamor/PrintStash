@@ -13,6 +13,7 @@ import {
   causeSource,
   failingPrinters,
   failureCauses,
+  listScale,
   printerTotals,
 } from "@/lib/catalog-panels";
 
@@ -207,6 +208,47 @@ describe("catalogList", () => {
       expect.stringContaining("Ender"),
       expect.stringContaining("Voron"),
     ]);
+  });
+
+  it.each([
+    [{ setting: "layer_height_mm", value: "0.28" }, "Voron · Layer height 0.28 mm"],
+    [{ setting: "infill_percent", value: "15.0" }, "Voron · Infill 15%"],
+    [{ setting: "supports", value: "true" }, "Voron · Supports on"],
+    [{ setting: "filament_profile", value: "17" }, "Voron · Filament profile #17"],
+    [{ setting: "bed_temperature_c", value: "60.0" }, "Voron · Bed temperature 60 °C"],
+    [{ setting: "slicer", value: "OrcaSlicer" }, "Voron · Slicer OrcaSlicer"],
+  ])("names a setting value with its unit (%#)", (keys, label) => {
+    const [read] = catalogList(
+      "failures_by_setting",
+      [row({ printer_id: 1, ...keys }, { failure_rate: rate(1, 4) })],
+      ctx,
+    );
+
+    expect(read?.label).toBe(label);
+  });
+
+  it("shows a setting's failure rate with its sample", () => {
+    const rows = [
+      row({ printer_id: 1, setting: "material", value: "PLA" }, { failure_rate: rate(1, 4) }),
+      row({ printer_id: 1, setting: "material", value: "PETG" }, { failure_rate: rate(3, 3) }),
+    ];
+
+    expect(catalogList("failures_by_setting", rows, ctx).map((read) => read.shown)).toEqual([
+      "100% · 3 of 3 prints",
+      "25% · 1 of 4 prints",
+    ]);
+  });
+
+  it("fills a failure rate bar against one", () => {
+    expect(listScale("failures_by_setting")).toBe(1);
+  });
+
+  it("leaves out a setting value without a decided print", () => {
+    const rows = [
+      row({ printer_id: 1, setting: "material", value: "PLA" }, { failure_rate: rate(0, 0) }),
+    ];
+
+    expect(catalogList("failures_by_setting", rows, ctx)).toEqual([]);
   });
 
   it("links a Model row to its page", () => {

@@ -7,7 +7,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import AwareDatetime, BaseModel
 from sqlmodel import Session
 
-from app.core.security import require_superuser, require_user
+from app.core.security import (
+    McpPrinterOperation,
+    allow_mcp_printer_operation,
+    require_superuser,
+    require_user,
+)
 from app.core.time import ensure_utc
 from app.db.models import InsightKind, PrinterRole, User
 from app.db.session import get_session
@@ -152,6 +157,7 @@ def printer_series(
     "/metrics/{metric}",
     summary="Read one statistics catalog metric over a period",
 )
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
 def metric_report(
     metric: MetricKind,
     start_at: Annotated[datetime | None, Query(alias="from")] = None,
@@ -185,6 +191,7 @@ def metric_report(
     "/metrics/{metric}/series",
     summary="Read a calendar series from the statistics metric catalog",
 )
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
 def metric_series(
     metric: MetricKind,
     step: CalendarGrain = CalendarGrain.DAY,
@@ -275,6 +282,7 @@ def duration_insights(
 @router.get(
     "/insights", summary="Read active statistical insights visible to the caller"
 )
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
 def catalog_insights(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     printer_id: Annotated[int | None, Query(gt=0)] = None,
