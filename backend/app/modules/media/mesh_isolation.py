@@ -977,14 +977,6 @@ _ESCALATED_FAILURES = frozenset(
 )
 
 
-def _source_size(path: Path) -> int | None:
-    """The source's size, or ``None`` when it cannot be read (the worker reports why)."""
-    try:
-        return path.stat().st_size
-    except OSError:
-        return None
-
-
 def _refused_for_memory(result: ThumbnailResult) -> bool:
     return result.failure_reason is ThumbnailFailureReason.RESOURCE_LIMIT or (
         isinstance(result.geometry_outcome, GeometryRefused)
@@ -1007,9 +999,7 @@ def generate(
     """
     optimistic = (
         optimistic_step_claim(
-            Resources(1, memory_budget_bytes()),
-            _work_profile(request),
-            source_bytes=_source_size(request.path),
+            Resources(1, memory_budget_bytes()), _work_profile(request)
         )
         if current_permit() is None
         and mesh_policy.canonical_suffix(request.path, request.file_type)
