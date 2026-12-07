@@ -303,3 +303,13 @@ class StatisticsDashboard(SQLModel, table=True):
     panels_json: str = Field(default="[]", sa_column=Column(Text, nullable=False))
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class StatisticsOverview(SQLModel, table=True):
+    """A user's own arrangement of the Statistics overview; absent means the default."""
+
+    __tablename__ = "statistics_overviews"  # pyright: ignore[reportAssignmentType]
+
+    user_id: int = Field(primary_key=True, foreign_key="users.id", ondelete="CASCADE")
+    panels_json: str = Field(sa_column=Column(Text, nullable=False))
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)

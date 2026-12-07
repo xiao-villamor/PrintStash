@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
-from app.db.models import StatisticsDashboard
+from app.db.models import StatisticsDashboard, StatisticsOverview
 from app.modules.analytics.metric_catalog import (
     METRICS,
     CalendarGrain,
@@ -122,6 +122,19 @@ class MaterialsPanel(_Panel):
     printer_id: PrinterScope
 
 
+class SummaryPanel(_Panel):
+    """The period's headline figures in one strip, each against the period before."""
+
+    kind: Literal["summary"]
+    printer_id: PrinterScope
+
+
+class FleetPanel(_Panel):
+    """Every printer against the fleet's success rate, with its daily rate."""
+
+    kind: Literal["printers"]
+
+
 class CatalogPanel(_Panel):
     """Any other catalog metric, read with the filters that metric supports."""
 
@@ -147,6 +160,8 @@ class CatalogPanel(_Panel):
 DashboardPanel = Annotated[
     TrendPanel
     | FigurePanel
+    | SummaryPanel
+    | FleetPanel
     | PrinterPanel
     | FailureCausesPanel
     | MaterialsPanel
@@ -195,6 +210,42 @@ class DashboardRead(BaseModel):
     panels: list[DashboardPanel]
     created_at: datetime
     updated_at: datetime
+
+
+class OverviewRead(BaseModel):
+    panels: list[DashboardPanel]
+    # False while the user still sees the default arrangement.
+    customized: bool
+
+
+class OverviewUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    panels: list[DashboardPanel] = Field(max_length=MAX_PANELS)
+
+    @model_validator(mode="after")
+    def _panels_distinct(self) -> OverviewUpdate:
+        _distinct(self.panels)
+        return self
+
+
+# The overview every user starts from: the period's figures, daily completed
+# prints, why prints failed and how each printer compares with the fleet.
+DEFAULT_OVERVIEW: list[DashboardPanel] = _PANELS.validate_python(
+    [
+        {"id": "summary", "kind": "summary", "width": 3},
+        {
+            "id": "completed",
+            "kind": "trend",
+            "measure": "completed_prints",
+            "step": "day",
+            "chart": "line",
+            "width": 2,
+        },
+        {"id": "causes", "kind": "failure_causes", "width": 1},
+        {"id": "printers", "kind": "printers", "width": 3},
+    ]
+)
 
 
 class DashboardNameTaken(Exception):
@@ -287,3 +338,35 @@ def delete_dashboard(session: Session, user_id: int, dashboard_id: int) -> bool:
     session.delete(row)
     session.commit()
     return True
+
+
+def read_overview(session: Session, user_id: int) -> OverviewRead:
+    """The user's overview, or the default one when they have not changed it."""
+    row = session.get(StatisticsOverview, user_id)
+    if row is None:
+        return OverviewRead(panels=DEFAULT_OVERVIEW, customized=False)
+    return OverviewRead(
+        panels=_PANELS.validate_python(json.loads(row.panels_json)), customized=True
+    )
+
+
+def save_overview(
+    session: Session, user_id: int, payload: OverviewUpdate
+) -> OverviewRead:
+    row = session.get(StatisticsOverview, user_id) or StatisticsOverview(
+        user_id=user_id, panels_json="[]"
+    )
+    row.panels_json = _dump(payload.panels)
+    row.updated_at = utcnow()
+    session.add(row)
+    session.commit()
+    return read_overview(session, user_id)
+
+
+def reset_overview(session: Session, user_id: int) -> OverviewRead:
+    """Forget the user's arrangement; the overview is the default again."""
+    row = session.get(StatisticsOverview, user_id)
+    if row is not None:
+        session.delete(row)
+        session.commit()
+    return read_overview(session, user_id)

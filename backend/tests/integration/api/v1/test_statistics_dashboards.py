@@ -315,3 +315,80 @@ class TestDeleteDashboard:
         db_session.commit()
 
         assert db_session.exec(select(StatisticsDashboard)).all() == []
+
+
+OVERVIEW = f"{URL}/overview"
+
+
+class TestOverview:
+    def test_starts_from_the_default_panels(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        body = client.get(OVERVIEW, headers=user_headers()).json()
+
+        assert body["customized"] is False
+        assert [panel["kind"] for panel in body["panels"]] == [
+            "summary",
+            "trend",
+            "failure_causes",
+            "printers",
+        ]
+
+    def test_keeps_the_panels_a_user_sets(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers()
+        client.put(OVERVIEW, headers=headers, json={"panels": [CAUSES]})
+
+        body = client.get(OVERVIEW, headers=headers).json()
+
+        assert body["customized"] is True
+        assert [panel["id"] for panel in body["panels"]] == ["causes"]
+
+    def test_keeps_one_users_overview_from_another(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        client.put(OVERVIEW, headers=user_headers("owner"), json={"panels": [CAUSES]})
+
+        body = client.get(OVERVIEW, headers=user_headers("stranger")).json()
+
+        assert body["customized"] is False
+
+    def test_returns_to_the_default_when_reset(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers()
+        client.put(OVERVIEW, headers=headers, json={"panels": [CAUSES]})
+
+        reset = client.delete(OVERVIEW, headers=headers)
+
+        assert reset.status_code == 200, reset.text
+        assert reset.json()["customized"] is False
+
+    def test_rejects_a_panel_it_cannot_draw(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        response = client.put(
+            OVERVIEW,
+            headers=user_headers(),
+            json={"panels": [{"id": "x", "kind": "printers", "printer_id": 3}]},
+        )
+
+        assert response.status_code == 422, response.text
+
+    def test_refuses_a_read_only_token(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        response = client.put(
+            OVERVIEW, headers=user_headers(scope="read"), json={"panels": []}
+        )
+
+        assert response.status_code == 401, response.text
+
+    def test_is_not_listed_among_the_dashboards(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers()
+        client.put(OVERVIEW, headers=headers, json={"panels": [CAUSES]})
+
+        assert client.get(URL, headers=headers).json() == []

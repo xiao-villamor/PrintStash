@@ -11,6 +11,8 @@ from app.modules.analytics.dashboards import (
     DashboardCreate,
     DashboardRead,
     DashboardUpdate,
+    OverviewRead,
+    OverviewUpdate,
 )
 
 router = APIRouter(prefix="/analytics/dashboards", tags=["analytics"])
@@ -30,6 +32,40 @@ def list_dashboards(
     session: Session = Depends(get_session),
 ) -> list[DashboardRead]:
     return dashboards.list_dashboards(session, _user_id(current_user))
+
+
+# Declared before `/{dashboard_id}`, which would otherwise claim the path.
+@router.get("/overview", summary="Read the current user's Statistics overview")
+def read_overview(
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> OverviewRead:
+    return dashboards.read_overview(session, _user_id(current_user))
+
+
+@router.put(
+    "/overview",
+    dependencies=[Depends(require_auth)],
+    summary="Replace the panels of the current user's overview",
+)
+def save_overview(
+    payload: OverviewUpdate,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> OverviewRead:
+    return dashboards.save_overview(session, _user_id(current_user), payload)
+
+
+@router.delete(
+    "/overview",
+    dependencies=[Depends(require_auth)],
+    summary="Return the current user's overview to the default panels",
+)
+def reset_overview(
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> OverviewRead:
+    return dashboards.reset_overview(session, _user_id(current_user))
 
 
 @router.post(
