@@ -803,6 +803,9 @@ export interface IngestJobResult {
   archive_id?: string;
   archive_name?: string;
   entries?: ArchiveEntry[];
+  /** Absent from manifests reviewed before inner archives were opened. */
+  expanded_archives?: ExpandedArchive[];
+  skipped_archives?: SkippedArchive[];
   // kind === "model_files_manifest"
   files_token?: string;
   page_title?: string;
@@ -847,10 +850,40 @@ export interface ArchiveEntry {
   is_image: boolean;
 }
 
+/** Why an archive inside the uploaded archive was not opened. */
+export type ArchiveSkipReason =
+  | "layer_limit"
+  | "encrypted"
+  | "corrupt"
+  | "unsupported_format"
+  | "format_unavailable"
+  | "too_many_entries"
+  | "too_large"
+  | "compression_ratio"
+  | "path_too_deep"
+  | "unsafe_entry"
+  | "duplicate_entry";
+
+/** An archive inside the uploaded archive, opened as the folder `path`. */
+export interface ExpandedArchive {
+  path: string;
+  layer: number;
+}
+
+/** An archive inside the uploaded archive that was not opened, and why. */
+export interface SkippedArchive {
+  path: string;
+  layer: number;
+  size_bytes: number;
+  reason: ArchiveSkipReason;
+}
+
 export interface ArchiveManifest {
   archive_id: string;
   archive_name: string;
   entries: ArchiveEntry[];
+  expanded_archives: ExpandedArchive[];
+  skipped_archives: SkippedArchive[];
 }
 
 export interface ModelFile {

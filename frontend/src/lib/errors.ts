@@ -232,6 +232,9 @@ const ERROR_MESSAGES = {
     "An Artifact changed or failed its integrity check. Run a Vault audit, then try again.",
   archive_unsafe_entry: "The archive contains an unsafe file path.",
   archive_format_unavailable: "This archive is compressed in a way this server can't extract.",
+  archive_encrypted: "This archive is password-protected. Remove the password and upload it again.",
+  archive_review_stale:
+    "The archive limits changed since this review. Upload the archive again to review it.",
   document_import_result_missing:
     "A saved guide was removed. Review or restore it before retrying.",
   document_import_intent_mismatch:
