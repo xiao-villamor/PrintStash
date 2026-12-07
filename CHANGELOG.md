@@ -7,6 +7,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Added
 
+- **Edit PrintStash projects in OrcaSlicer.** With a compatible OrcaSlicer build and the PrintStash plugin, save an edited 3MF back to its Model and reopen the original or any saved version.
 - Add monthly print aggregates, bounded printer temperature series, editable telemetry retention, and projection health in embedded DuckDB.
 - Statistics now lets administrators inspect outcomes by printer and G-code revision, see frozen filament costs and their coverage, and open the jobs behind the totals.
 - Administrators can classify a failed print when recording it and correct the category from the Model or printer history. PrintStash recognizes supported Bambu filament runout codes and Klipper heater errors.
