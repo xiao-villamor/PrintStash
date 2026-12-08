@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.modules.library.taxonomy import parse_tag_input
+from tests.factories.library import build_collection, build_tag
 
 
 class TestParseTagInput:
@@ -135,8 +136,7 @@ class TestConcurrentCreation:
         @event.listens_for(session, "before_flush", once=True)
         def _other_writer_wins(*_args) -> None:
             with get_session_factory().session() as other:
-                other.add(row_for())
-                other.commit()
+                row_for(other)
 
     def test_collection_adopts_the_row_another_writer_created(
         self, threaded_hub_db
@@ -150,7 +150,7 @@ class TestConcurrentCreation:
         with get_session_factory().session() as session:
             self._commit_first_from_another_session(
                 session,
-                lambda: Collection(name="Brackets", slug="brackets", path="brackets"),
+                lambda other: build_collection(other, "Brackets"),
             )
             resolved = resolve_or_create_collection(session, "Brackets")
 
@@ -175,7 +175,7 @@ class TestConcurrentCreation:
         with get_session_factory().session() as session:
             self._commit_first_from_another_session(
                 session,
-                lambda: Collection(name="Brackets", slug="brackets", path="brackets"),
+                lambda other: build_collection(other, "Brackets"),
             )
             resolved = resolve_or_create_collection_in_transaction(session, "Brackets")
             session.commit()
@@ -197,7 +197,7 @@ class TestConcurrentCreation:
 
         with get_session_factory().session() as session:
             self._commit_first_from_another_session(
-                session, lambda: Tag(name="PLA", slug="pla")
+                session, lambda other: build_tag(other, "PLA")
             )
             resolved = resolve_or_create_tags_in_transaction(session, ["PLA"])
             session.commit()
@@ -215,7 +215,7 @@ class TestConcurrentCreation:
 
         with get_session_factory().session() as session:
             self._commit_first_from_another_session(
-                session, lambda: Tag(name="PLA", slug="pla")
+                session, lambda other: build_tag(other, "PLA")
             )
             resolved = resolve_or_create_tags(session, ["PLA"])
 
