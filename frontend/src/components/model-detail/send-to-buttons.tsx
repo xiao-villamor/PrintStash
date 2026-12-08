@@ -3,7 +3,7 @@
 import { useQueueAdvice } from "@/lib/queries/insights";
 import { ReadFailure } from "@/components/read-failure";
 import { ErrorState } from "@/components/ui/error-state";
-import { userMessage } from "@/lib/errors";
+import { parseApiError, userMessage } from "@/lib/errors";
 import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
@@ -222,8 +222,7 @@ export function SendToButtons({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Send failures live in local `error`; surface a printers load failure too.
-  const displayError =
-    error ?? (printersQuery.error instanceof Error ? printersQuery.error.message : null);
+  const displayError = error ?? (printersQuery.error ? userMessage(printersQuery.error) : null);
 
   // Default-select a capable printer once printers load (not gated on the panel
   // being open) so the collapsed "x/y online" indicator reflects a selection.
@@ -343,7 +342,7 @@ export function SendToButtons({
         }
       } catch (e: any) {
         if (session !== getSessionVersion()) return;
-        setError(e.message || uiText("Compatibility check failed"));
+        setError(userMessage(e));
         return;
       }
     }
@@ -393,7 +392,7 @@ export function SendToButtons({
         );
       } catch (e: any) {
         if (session !== getSessionVersion()) return;
-        setError(e.message || uiText("Queue failed"));
+        setError(userMessage(e));
       } finally {
         if (session === getSessionVersion()) setSending(false);
       }
@@ -469,19 +468,16 @@ export function SendToButtons({
 
       if (failures.length > 0) {
         const reasons = failures
-          .map(
-            ({ printer, result }) =>
-              `${printer.name}: ${result.reason?.message ?? "unknown error"}`,
-          )
+          .map(({ printer, result }) => `${printer.name}: ${userMessage(result.reason)}`)
           .join("; ");
-        const message = uiText("{value1}/{value2} printers succeeded — {value3}", {
+        const outcome = uiMessage("{value1}/{value2} printers succeeded — {value3}", {
           value1: String(successes.length),
           value2: String(selectedPrinters.length),
           value3: String(reasons),
         });
-        setError(message);
+        setError(uiText(outcome.key, outcome.values));
         updateTask(taskId, {
-          detail: message,
+          detail: outcome,
           status: successes.length > 0 ? "completed" : "failed",
           progress: 100,
         });
@@ -509,10 +505,10 @@ export function SendToButtons({
       }
     } catch (e: any) {
       if (session !== getSessionVersion()) return;
-      const message = e.message || "Send failed";
-      setError(message);
+      setError(userMessage(e));
       updateTask(taskId, {
-        detail: message,
+        // A failed task's detail is a code; the task list words it.
+        detail: parseApiError(e).code,
         status: "failed",
         progress: 100,
       });

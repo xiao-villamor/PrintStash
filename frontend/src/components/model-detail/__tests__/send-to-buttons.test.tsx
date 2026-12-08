@@ -24,6 +24,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SendToButtons, type SendToCommands } from "@/components/model-detail/send-to-buttons";
 import { clearLogin } from "@/lib/auth-store";
+import { ApiError } from "@/lib/errors";
 import { storeLogin } from "@/lib/auth";
 import { aRevision, aPrinter, aMetadata } from "@/test-support/factories";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
@@ -374,8 +375,8 @@ describe("SendToQueue", () => {
     await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
     await userEvent.click(screen.getAllByRole("button", { name: "Send to printer" }).at(-1)!);
     await act(async () => clearLogin());
-    await act(async () => pending.reject(new Error("printer offline")));
-    expect(screen.queryByText(/Farm printer: printer offline/)).not.toBeInTheDocument();
+    await act(async () => pending.reject(new ApiError(502, "printer_unreachable", "")));
+    expect(screen.queryByText(/Farm printer: /)).not.toBeInTheDocument();
   });
   it("uses provider format capabilities for BGCODE actions", async () => {
     const textOnly = aPrinter({
@@ -418,6 +419,20 @@ describe("SendToQueue", () => {
       expect(app.client.getQueryState(queryKeys.fleetQueue)?.isInvalidated).toBe(true),
     );
     expect(app.client.getQueryState(queryKeys.fleetSummary)?.isInvalidated).toBe(true);
+  });
+  it("explains a queue the server refused with its code", async () => {
+    enqueueFleetJob.mockRejectedValue(new ApiError(409, "fleet_queue_closed", ""));
+    renderPanel();
+
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Add to queue" }));
+    await userEvent.click(screen.getAllByRole("button", { name: "Add to queue" }).at(-1)!);
+
+    expect(
+      await screen.findByText(
+        "This request could not be completed. Try again. Error: fleet_queue_closed",
+      ),
+    ).toBeInTheDocument();
   });
   it("adds selected G-code to least-busy fleet queue", async () => {
     renderPanel();
@@ -644,13 +659,19 @@ describe("SendToQueue", () => {
   it("reports which printer a partly-failed send did not reach", async () => {
     // "Sent" over a fleet where one machine refused is how somebody walks away
     // from a print that never started.
-    sendToPrinter.mockRejectedValue(new Error("printer offline"));
+    // Each reason is the localized message with its code and reference, so a
+    // report can say what the printer answered.
+    sendToPrinter.mockRejectedValue(new ApiError(502, "printer_unreachable", "", "3f9a1c2b4d5e"));
     renderPanel();
 
     await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
     await userEvent.click(screen.getAllByRole("button", { name: "Send to printer" }).at(-1)!);
 
-    expect(await screen.findByText(/Farm printer: printer offline/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        /Farm printer: The server had a problem\. Try again in a moment\. Error: printer_unreachable Reference: 3f9a1c2b4d5e/,
+      ),
+    ).toBeInTheDocument();
   });
 
   it("will not send once the user deselects every printer", async () => {

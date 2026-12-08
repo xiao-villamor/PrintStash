@@ -9,8 +9,14 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/errors";
 import { spoolmanErrorMessage, spoolmanFailureMessage } from "@/lib/spoolman-failures";
 
-function refusal(status: number, detail: string | Record<string, string | number>): ApiError {
+/** A structured refusal as `handleResponse` builds it: the status stands in for the code. */
+function refusal(status: number, detail: Record<string, string | number>): ApiError {
   return new ApiError(status, String(status), JSON.stringify({ detail }));
+}
+
+/** A coded refusal as `handleResponse` builds it: the `detail` string is the code. */
+function codedRefusal(status: number, code: string): ApiError {
+  return new ApiError(status, code, JSON.stringify({ detail: code }));
 }
 
 describe("spoolmanFailureMessage", () => {
@@ -45,10 +51,10 @@ describe("spoolmanErrorMessage", () => {
   });
 
   it("leaves any other failure to the shared messages", () => {
-    expect(spoolmanErrorMessage(refusal(403, "admin_required"))).toBe(
+    expect(spoolmanErrorMessage(codedRefusal(403, "admin_required"))).toBe(
       spoolmanErrorMessage(new ApiError(403, "admin_required", "")),
     );
-    expect(spoolmanErrorMessage(refusal(403, "admin_required"))).not.toBe(
+    expect(spoolmanErrorMessage(codedRefusal(403, "admin_required"))).not.toBe(
       "Spoolman is unavailable right now.",
     );
   });

@@ -274,6 +274,12 @@ describe("PrinterTelemetryHistory", () => {
       at: ZOOMED,
       routes: { [`GET ${path}`]: json({ detail: "engine_unavailable" }, 503) },
     });
+    // The localized sentence with the code, not the raw "[503] engine_unavailable".
+    expect(
+      await screen.findByText(
+        "The server had a problem. Try again in a moment. Error: engine_unavailable",
+      ),
+    ).toBeVisible();
     await screen.findByRole("button", { name: "Retry" });
     route({ [`GET ${path}`]: json(disabled) });
 

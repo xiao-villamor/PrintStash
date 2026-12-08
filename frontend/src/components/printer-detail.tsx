@@ -1435,8 +1435,7 @@ export function PrinterSettings({
       onSaved?.();
     } catch (err) {
       if (!current()) return;
-      const message = err instanceof Error ? err.message : "Could not save printer settings";
-      setError(message);
+      setError(userMessage(err));
       toast.error(err);
     }
   }
