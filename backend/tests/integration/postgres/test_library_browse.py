@@ -267,6 +267,32 @@ class TestLibraryBrowse:
             with pytest.raises(OperationError, match="browse_refresh_required"):
                 page_items(session, user, BrowseQuery(limit=1, cursor=page.next_cursor))
 
+    def test_rejects_catalog_commit_during_page_read(self, pg_library):
+        # Read committed holds no snapshot, so the full revision re-read
+        # still rejects a page that may mix catalog states.
+        from sqlalchemy import event
+
+        with Session(pg_library) as reader:
+            user = build_user(reader, superuser=True)
+            model = build_model(reader, "Original")
+            model_id = model.id
+            race = {"committed": False}
+
+            def writer(_conn, _cursor, statement, _parameters, _context, _many):
+                if "browse_entries" in statement and not race["committed"]:
+                    race["committed"] = True
+                    with Session(pg_library) as other:
+                        other.execute(
+                            text("UPDATE models SET name='During read' WHERE id=:id"),
+                            {"id": model_id},
+                        )
+                        other.commit()
+
+            event.listen(reader.connection(), "after_cursor_execute", writer)
+            with pytest.raises(OperationError, match="browse_refresh_required"):
+                page_items(reader, user, BrowseQuery())
+            assert race["committed"] is True
+
     @pytest.mark.parametrize(
         "kind, entity, factory",
         [

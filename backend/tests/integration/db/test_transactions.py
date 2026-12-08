@@ -1,11 +1,17 @@
-"""Reserving a SQLite writer does not replace a caller-owned transaction."""
+"""SQLite transaction ownership helpers respect caller-owned transactions.
 
-from sqlalchemy import event
+``begin_write`` reserves a writer without replacing a caller's transaction.
+``read_snapshot`` pins one WAL snapshot for a read-only block, ends it on exit,
+and refuses to swallow a write.
+"""
+
+import pytest
+from sqlalchemy import event, text
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.db.models import Model
 from app.db.session import _set_sqlite_pragmas
-from app.db.transactions import begin_write
+from app.db.transactions import begin_write, read_snapshot
 from tests.factories import build_model
 
 
@@ -128,3 +134,77 @@ class TestWriterWaitTelemetry:
             if record.getMessage().startswith("sqlite_writer_wait ")
         )
         assert "job_id=job-9" in line and "definition=search.project" in line
+
+
+class TestReadSnapshot:
+    @staticmethod
+    def _engine(path):
+        engine = create_engine(
+            f"sqlite:///{path}", connect_args={"check_same_thread": False}
+        )
+        event.listen(engine, "connect", _set_sqlite_pragmas)
+        SQLModel.metadata.create_all(engine)
+        return engine
+
+    def test_reads_share_one_snapshot(self, tmp_path):
+        engine = self._engine(tmp_path / "snapshot.sqlite")
+        try:
+            with Session(engine) as setup:
+                model_id = build_model(setup, "Before").id
+            name = text("SELECT name FROM models WHERE id=:id")
+            with Session(engine) as reader, read_snapshot(reader):
+                first = reader.execute(name, {"id": model_id}).scalar_one()
+                with Session(engine) as writer:
+                    writer.execute(
+                        text("UPDATE models SET name='After' WHERE id=:id"),
+                        {"id": model_id},
+                    )
+                    writer.commit()
+                second = reader.execute(name, {"id": model_id}).scalar_one()
+
+            assert (first, second) == ("Before", "Before")
+        finally:
+            engine.dispose()
+
+    def test_ends_the_snapshot_on_exit(self, tmp_path):
+        engine = self._engine(tmp_path / "snapshot.sqlite")
+        try:
+            with Session(engine) as reader:
+                with read_snapshot(reader) as held:
+                    reader.execute(text("SELECT 1")).scalar_one()
+                driver = reader.connection().connection.driver_connection
+
+                assert (held, driver.in_transaction) == (True, False)
+        finally:
+            engine.dispose()
+
+    def test_leaves_a_caller_transaction_open(self, tmp_path):
+        engine = self._engine(tmp_path / "snapshot.sqlite")
+        try:
+            with Session(engine) as session:
+                begin_write(session)
+                with read_snapshot(session) as held:
+                    pass
+                driver = session.connection().connection.driver_connection
+
+                assert (held, driver.in_transaction) == (False, True)
+                session.rollback()
+        finally:
+            engine.dispose()
+
+    def test_refuses_a_write_inside_the_block(self, tmp_path):
+        engine = self._engine(tmp_path / "snapshot.sqlite")
+        try:
+            with Session(engine) as setup:
+                model_id = build_model(setup, "Kept").id
+            with Session(engine) as session:
+                with pytest.raises(RuntimeError, match="read_snapshot_write"):
+                    with read_snapshot(session):
+                        session.execute(
+                            text("UPDATE models SET name='Lost' WHERE id=:id"),
+                            {"id": model_id},
+                        )
+            with Session(engine) as observer:
+                assert observer.get(Model, model_id).name == "Kept"
+        finally:
+            engine.dispose()

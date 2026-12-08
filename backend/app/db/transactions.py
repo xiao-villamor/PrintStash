@@ -52,6 +52,43 @@ def begin_write(session: Session, *, immediate: bool = False) -> None:
         _record_writer_wait(time.monotonic() - started)
 
 
+@contextmanager
+def read_snapshot(session: Session) -> Iterator[bool]:
+    """Hold one SQLite WAL read snapshot for the block; yield whether it is held.
+
+    sqlite3's legacy mode runs each SELECT in its own implicit transaction, so
+    two reads in one request can observe different commits. A deferred BEGIN
+    makes the block's first read pin a WAL snapshot that every later read in
+    the block shares. The block ends that transaction, so a pooled connection
+    never keeps an old snapshot or holds back checkpoints.
+
+    The block is read-only: ending it rolls back, so a write inside it would be
+    lost, and one raises instead. Other engines, and a caller that already owns
+    a driver transaction, get no new snapshot (False) and keep their own
+    consistency checks.
+    """
+    connection = session.connection()
+    if connection.dialect.name != "sqlite":
+        yield False
+        return
+    driver = connection.connection.driver_connection
+    if driver is None:
+        raise RuntimeError("sqlite_connection_detached")
+    if driver.in_transaction:
+        yield False
+        return
+    changes = driver.total_changes
+    connection.exec_driver_sql("BEGIN")
+    try:
+        yield True
+    finally:
+        wrote = driver.total_changes != changes
+        if driver.in_transaction:
+            connection.exec_driver_sql("ROLLBACK")
+        if wrote:
+            raise RuntimeError("read_snapshot_write")
+
+
 def _record_writer_wait(seconds: float) -> None:
     from app.core.metrics import record_writer_wait
 

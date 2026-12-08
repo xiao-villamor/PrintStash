@@ -1,9 +1,13 @@
 """Authoritative mixed card pages with revision-checked continuation.
 
 The cursor is a signed position within a revision, not a historical snapshot.
-Every query and projection must observe the same authority. Under read-committed
-engines the second revision read rejects a race; under repeatable-read engines
-the whole request observes one consistent database snapshot.
+Every query and projection must observe the same authority. On SQLite a page or
+preview is built inside one WAL read snapshot (``read_snapshot``), so catalog
+commits during construction, dozens per second while a library scan runs,
+cannot mix states and do not reject the read. An access change committed during
+the read still rejects it: the authorization revision is read again after the
+snapshot ends, since the snapshot alone would publish rows the reader just
+lost. Under read-committed engines a second full revision read rejects any race.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.db.transactions import read_snapshot
 from app.modules.identity import rbac
 from app.modules.library import collection_covers, multipart_models
 from app.schemas.collection_covers import ImageCover, ModelsCover
@@ -283,7 +288,23 @@ def _source(session: Session, user: User, query: BrowseQuery):
     return union_all(model_rows, groups).subquery("browse_entries")
 
 
+def _confirm_access(session: Session, authorization_revision: str) -> None:
+    """Reject a snapshot read whose access changed before it was published."""
+    if revision(session).authorization_revision != authorization_revision:
+        raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
+
+
 def page_items(session: Session, user: User, query: BrowseQuery) -> BrowsePage:
+    with read_snapshot(session) as snapshot:
+        page = _page_items(session, user, query, snapshot=snapshot)
+    if snapshot:
+        _confirm_access(session, page.authorization_revision)
+    return page
+
+
+def _page_items(
+    session: Session, user: User, query: BrowseQuery, *, snapshot: bool
+) -> BrowsePage:
     authenticated_version = user.auth_version
     authority = revision(session)
     browse_revision = authority.browse_revision
@@ -348,7 +369,7 @@ def page_items(session: Session, user: User, query: BrowseQuery) -> BrowsePage:
         item.id: item
         for item in multipart_models.read_items_by_ids(session, user, group_ids)
     }
-    if revision(session) != authority:
+    if not snapshot and revision(session) != authority:
         raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
     items = [
         BrowseModel(model=models[row.id])
@@ -443,6 +464,16 @@ def collection_preview(
     session: Session, user: User, collection: str
 ) -> CollectionPreviewRead:
     """Four cover references in browse order, without full card hydration/counts."""
+    with read_snapshot(session) as snapshot:
+        preview = _collection_preview(session, user, collection, snapshot=snapshot)
+    if snapshot:
+        _confirm_access(session, preview.authorization_revision)
+    return preview
+
+
+def _collection_preview(
+    session: Session, user: User, collection: str, *, snapshot: bool
+) -> CollectionPreviewRead:
     authenticated_version = user.auth_version
     authority = revision(session)
     session.refresh(user)
@@ -469,7 +500,7 @@ def collection_preview(
     )
     if isinstance(selection, ImageCover):
         assert custom_collection is not None and custom_collection.id is not None
-        if revision(session) != authority:
+        if not snapshot and revision(session) != authority:
             raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
         return CollectionPreviewRead(
             items=[],
@@ -510,7 +541,7 @@ def collection_preview(
         item.id: item.cover_thumbnail_url
         for item in multipart_models.read_items_by_ids(session, user, group_ids)
     }
-    if revision(session) != authority:
+    if not snapshot and revision(session) != authority:
         raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
     return CollectionPreviewRead(
         items=[
