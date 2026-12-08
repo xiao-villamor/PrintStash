@@ -67,7 +67,7 @@ test.describe("printer Files and Jobs", () => {
 
         await page.goto(`/models/${modelId}`);
         await collapseNavigationSidebar(page);
-        await page.getByRole("tab", { name: "Activity", exact: true }).click();
+        await page.getByRole("tab", { name: /^Activity(?: \d+)?$/ }).click();
         await page.getByRole("button", { name: "Queue again", exact: true }).click();
         const dialog = page.getByRole("dialog", { name: "Add to queue" });
         await expect(dialog.getByText(/Archived sample spool/)).toBeVisible();
