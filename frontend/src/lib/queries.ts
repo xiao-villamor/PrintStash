@@ -428,10 +428,10 @@ export function useSpoolmanStatus(options?: { enabled?: boolean }) {
 }
 
 /** Spoolman inventory. Only fetched when the integration is enabled. */
-export function useSpools(options?: { enabled?: boolean }) {
+export function useSpools(options?: { enabled?: boolean; catalogKey?: string | null }) {
   const api = useQueryApi();
   return useQuery<SpoolRead[]>({
-    queryKey: queryKeys.spools,
+    queryKey: options?.catalogKey ? [...queryKeys.spools, options.catalogKey] : queryKeys.spools,
     queryFn: ({ signal }) => api.listSpools(false, { signal }),
     enabled: options?.enabled ?? true,
   });

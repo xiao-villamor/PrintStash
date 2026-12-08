@@ -209,7 +209,8 @@ export function SendToButtons({
   // Spoolman inventory — only surfaced when the integration is enabled.
   const spoolman = useSpoolmanStatus().data;
   const spoolmanEnabled = spoolman?.enabled ?? false;
-  const spools = useSpools({ enabled: spoolmanEnabled }).data ?? [];
+  const spools =
+    useSpools({ enabled: spoolmanEnabled, catalogKey: spoolman?.catalog_key }).data ?? [];
   const [selectedSpoolId, setSelectedSpoolId] = useState<number | "">("");
   const [assignByTool, setAssignByTool] = useState(false);
   const printersQuery = usePrinters({ refetchOnWindowFocus: showSend ? "always" : true });

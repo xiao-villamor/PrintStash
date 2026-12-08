@@ -231,7 +231,11 @@ function AddJobForm({
     repeatRevision?.planned_spools?.length || repeatRevision?.reported_spools?.length,
   );
   const catalog = useSpoolmanStatus({ enabled: showSpoolPlan }).data;
-  const spools = useSpools({ enabled: showSpoolPlan && !!catalog?.enabled }).data ?? [];
+  const spools =
+    useSpools({
+      enabled: showSpoolPlan && !!catalog?.enabled,
+      catalogKey: catalog?.catalog_key,
+    }).data ?? [];
   const materialState = useQuery({
     ...printerMaterialsOptions(target?.id ?? 0),
     enabled: showSpoolPlan && !!target,
