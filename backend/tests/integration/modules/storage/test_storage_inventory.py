@@ -240,6 +240,46 @@ class TestInventory:
         assert observation.unknown_size_count == 1
         assert "secret-object-name" not in observation.model_dump_json()
 
+    def test_reports_the_highest_id_among_audits_finished_together(
+        self, db_session, make_user
+    ):
+        user: User = make_user(superuser=True)
+        assert user.id is not None
+        finished = utcnow()
+        runs = [
+            VaultAuditRun(
+                requested_by=user.id,
+                mode=VaultAuditMode.QUICK,
+                state=VaultAuditRunState.COMPLETED,
+                finished_at=finished,
+                unclaimed_bytes=index,
+            )
+            for index in range(3)
+        ]
+        db_session.add_all(runs)
+        db_session.commit()
+
+        observation = inventory(db_session).latest_audit
+
+        assert observation is not None
+        assert observation.run_id == max(run.id for run in runs if run.id is not None)
+
+    @pytest.mark.parametrize("newest_is_damaged", [True, False])
+    def test_reads_provider_capacity_from_the_newest_of_tied_samples(
+        self, db_session, make_storage_inventory_sample, newest_is_damaged
+    ):
+        current = inventory(db_session)
+        valid = current.model_dump_json()
+        tied = utcnow()
+        for evidence in ["{}", valid] if not newest_is_damaged else [valid, "{}"]:
+            make_storage_inventory_sample(
+                target_ref=current.target_ref, sampled_at=tied, evidence_json=evidence
+            )
+
+        capacity = inventory(db_session).provider_capacity
+
+        assert (capacity.error == "invalid_stored_evidence") is newest_is_damaged
+
     def test_counts_documents(self, db_session, make_document):
         make_document(filename="guide.pdf", size_bytes=43)
         current = inventory(db_session)

@@ -700,6 +700,20 @@ class TestFailed:
 
         assert [job.job_id for job in store.failed()] == [newer.id, older.id]
 
+    def test_tied_failures_break_by_job_id_at_the_limit(
+        self, store: JobStore, make_job
+    ) -> None:
+        tied = utcnow()
+        # Ascending ids, so insertion order cannot pass for the tiebreak.
+        failed = [
+            make_job(state=JobState.FAILED, updated_at=tied, id=f"job-failed-{index}")
+            for index in range(4)
+        ]
+
+        listed = store.failed(limit=2)
+
+        assert [job.job_id for job in listed] == [failed[3].id, failed[2].id]
+
     def test_is_bounded(self, store: JobStore, make_job) -> None:
         for _ in range(3):
             make_job(state=JobState.FAILED)

@@ -3,6 +3,8 @@
 A failure here means concurrent workers could overwrite newer upload state.
 """
 
+import json
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -76,6 +78,28 @@ def _upload_request() -> UploadRequest:
 
 
 class TestSqlArtifactUploadManager:
+    def test_resumes_the_highest_id_among_tied_matching_sessions(
+        self, db_session: Session, make_user, make_artifact_upload, tmp_path
+    ) -> None:
+        owner = make_user("tied-resume-owner")
+        request = replace(_upload_request(), options={"_idempotency_key": "resume"})
+        tied = utcnow()
+        for upload_id in ("upload-tie-f", "upload-tie-0"):
+            make_artifact_upload(
+                owner,
+                id=upload_id,
+                declared_size=request.size_bytes,
+                request_json=json.dumps(
+                    request.options, sort_keys=True, separators=(",", ":")
+                ),
+                created_at=tied,
+            )
+        manager = SqlArtifactUploadManager(db_session, staging_root=tmp_path)
+
+        resumed = manager.create(request, owner)
+
+        assert resumed.id == "upload-tie-f"
+
     def test_offers_only_api_uploads_before_storage_is_bound(
         self, db_session: Session, tmp_path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
