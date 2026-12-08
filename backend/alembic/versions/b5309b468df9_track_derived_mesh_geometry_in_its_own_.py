@@ -1,7 +1,7 @@
 """Track derived mesh geometry in its own library revision
 
 Revision ID: b5309b468df9
-Revises: 71d58707672e
+Revises: f11edbbc54ed
 Create Date: 2026-12-07 21:17:02.216417
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = 'b5309b468df9'
-down_revision: Union[str, Sequence[str], None] = '71d58707672e'
+down_revision: Union[str, Sequence[str], None] = 'f11edbbc54ed'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
