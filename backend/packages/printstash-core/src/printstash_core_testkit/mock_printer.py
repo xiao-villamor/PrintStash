@@ -160,6 +160,10 @@ class MockState:
                     self.origin[index] = 0.0
             case ["G1", target]:
                 self._move(target)
+            case ["SDCARD_RESET_FILE"]:
+                # Latch a finished run into history before its state is cleared.
+                self.status()
+                self.sim.reset_file()
             case ["M104", target]:
                 self.heater_targets["extruder"] = self._gcode_value(target, "S")
             case ["M140", target]:

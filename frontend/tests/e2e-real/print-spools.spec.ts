@@ -6,7 +6,7 @@
  * again offers it. Only the confirmed submit creates a new attempt, and the
  * earlier attempt keeps what the printer reported.
  */
-import type { PrinterRead, PrintJobRead, PrintJobSpoolsRead } from "@/types";
+import type { PrinterRead, PrintJobRead, PrintJobSpoolsRead, SpoolmanStatus } from "@/types";
 import { expect, test } from "./helpers";
 import { collapseNavigationSidebar, gcodeFor } from "./util";
 
@@ -41,6 +41,8 @@ test.describe("print spools", () => {
       await page.request.get(ingestPath)
     ).json();
     let api: string | null = null;
+    // Spoolman settings are deployment-wide: put back exactly what this found.
+    const original: SpoolmanStatus = await (await page.request.get("/api/v1/spoolman")).json();
     const spoolman = await page.request.put("/api/v1/spoolman", {
       data: { enabled: true, base_url: `${emulator}/spoolman` },
     });
@@ -84,8 +86,14 @@ test.describe("print spools", () => {
           { timeout: 30_000 },
         )
         .toBe("complete");
+      // Clear the finished file, as an operator's end macro would, so the printer
+      // shows no current print when it joins and only its history knows the run.
+      const reset = await request.post(`${emulator}/printer/gcode/script`, {
+        params: { script: "SDCARD_RESET_FILE" },
+      });
+      expect(reset.ok()).toBe(true);
 
-      // ── The printer joins PrintStash after the run, so only its history knows it ──
+      // ── The printer joins PrintStash after the run ──
       const registered = await page.request.post("/api/v1/printers", {
         data: { name: `Spool Klipper ${suffix}`, provider: "moonraker", moonraker_url: emulator },
       });
@@ -166,7 +174,9 @@ test.describe("print spools", () => {
     } finally {
       await request.post(`${emulator}/server/spoolman/spool_id`, { data: { spool_id: null } });
       await request.delete(`${emulator}/server/files/gcodes/${filename}`);
-      await page.request.put("/api/v1/spoolman", { data: { enabled: false } });
+      await page.request.put("/api/v1/spoolman", {
+        data: { enabled: original.enabled, base_url: original.base_url ?? "" },
+      });
       if (api) await page.request.delete(api);
       await page.request.delete(`/api/v1/models/${modelId}`);
     }
