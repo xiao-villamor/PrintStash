@@ -38,6 +38,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Changed
 
+- **PrintStash is now licensed under the Elastic License 2.0** instead of the GNU AGPL-3.0. Self-hosting, including inside a business, and modifying PrintStash stay allowed; offering it to others as a hosted or managed service does not. Earlier releases keep the AGPL-3.0 they were published under. Pull requests now require an issue a maintainer has accepted; see [CONTRIBUTING.md](CONTRIBUTING.md#pull-request-policy).
 - The browser extension's Settings tab groups its preferences like PrintStash Settings. The page button's style and corner sit beside a live preview and dim while the button is off. Its switches match the app's.
 
 ### Fixed

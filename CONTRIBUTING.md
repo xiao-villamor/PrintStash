@@ -4,14 +4,45 @@ Thanks for taking a look. PrintStash is still early, so the most useful
 contributions are clear bug reports, real deployment notes, printer/provider
 testing, parser fixtures, and small focused PRs.
 
+## Pull request policy
+
+Every pull request takes maintainer time to review, whether it merges or not.
+To spend that time on work the project has agreed to take on, pull requests must
+follow these rules. A maintainer closes a pull request that does not, without
+review.
+
+1. **Start from an accepted issue.** A code pull request must link an issue
+   that a maintainer has accepted. An issue is accepted when it has the
+   `ready-for-agent`, `ready-for-human`, `help wanted` or `good first issue`
+   label, or when a maintainer has agreed to the approach in the issue. Opening
+   an issue and its pull request together does not count as acceptance. Typo
+   and broken-link fixes in documentation are exempt.
+2. **Open one pull request at a time.** Wait until your open pull request is
+   merged or closed before you open another, unless a maintainer asks for more.
+3. **Keep it small.** Limit a pull request to one issue and about 400 changed
+   lines, excluding tests and generated files. A larger scope needs agreement
+   in the issue first.
+4. **Own your change.** You may use AI tools, but say so in the pull request.
+   You must have read every line, run the checks below, and answer review
+   questions yourself. A maintainer closes bulk, unrequested or agent-generated
+   pull requests that no one has reviewed.
+5. **Do not reopen closed work.** Do not reopen a closed pull request or open a
+   duplicate. Comment on the issue instead.
+
+A maintainer may block an account that repeatedly ignores this policy.
+
 ## Before You Open a PR
 
 - Search existing issues and discussions first.
 - Open an issue for behavior changes, larger features, or anything that touches
-  the data model/API.
-- Keep changes small enough to review in one sitting.
+  the data model/API, and wait for a maintainer to accept it.
 - Do not include secrets, printer access codes, private URLs, or real API keys in
   issues, logs, screenshots, fixtures, or tests.
+
+## Licensing of contributions
+
+PrintStash is licensed under the [Elastic License 2.0](LICENSE). By submitting
+a contribution, you agree that it is licensed under the same terms.
 
 ## Documentation privacy
 
