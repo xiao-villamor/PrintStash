@@ -19,6 +19,7 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
+from opendal.exceptions import NotFound
 
 from app.modules.storage import remote_io_adapters, storage_opendal
 from app.modules.storage.remote_io import RemoteEntry
@@ -157,6 +158,9 @@ class _MemoryOperator:
         self.objects[destination] = self.objects.pop(source)
 
     def stat(self, key: str) -> SimpleNamespace:
+        if key not in self.objects:
+            # Real OpenDAL operators report absence with this typed error.
+            raise NotFound(f"NotFound (permanent) at stat => {key}")
         return SimpleNamespace(
             content_length=len(self.objects[key]), etag=f"etag:{key}"
         )
