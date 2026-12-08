@@ -8,7 +8,7 @@ printer's own history has been read, and the ``printing.history_sync`` Job
 kind reads it.
 
 Revision ID: 81ce51ddd9a4
-Revises: b5309b468df9
+Revises: 87426317c1a0
 Create Date: 2026-12-08 08:27:02.952592
 
 """
@@ -22,7 +22,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "81ce51ddd9a4"
-down_revision: Union[str, Sequence[str], None] = "b5309b468df9"
+down_revision: Union[str, Sequence[str], None] = "87426317c1a0"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

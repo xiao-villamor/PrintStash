@@ -2,8 +2,9 @@
 
 Existing attempts keep every recorded fact and gain empty run starts and energy:
 the hub fills them for new runs, and nothing invents them for old ones. The
-downgrade rebuilds ``print_jobs`` on SQLite, so it must keep the statistics
-triggers other tables hold on it.
+migration rebuilds ``print_jobs`` on SQLite, so it must keep the statistics
+triggers other tables hold on it and the partial indexes the Printers summary
+reads, each with its ``WHERE`` clause.
 """
 
 from pathlib import Path
@@ -14,7 +15,7 @@ from sqlmodel import create_engine
 from alembic import command
 from app.db.migrate import _alembic_config
 
-PREVIOUS = "b5309b468df9"
+PREVIOUS = "87426317c1a0"
 REVISION = "81ce51ddd9a4"
 
 
@@ -29,6 +30,20 @@ def _triggers(engine: Engine) -> set[str]:
                 text("SELECT name FROM sqlite_master WHERE type = 'trigger'")
             ).scalars()
         )
+
+
+def _print_job_indexes(engine: Engine) -> set[tuple[str, str | None]]:
+    """Each ``print_jobs`` index with its full definition."""
+    with engine.connect() as connection:
+        return {
+            (name, sql)
+            for name, sql in connection.execute(
+                text(
+                    "SELECT name, sql FROM sqlite_master"
+                    " WHERE type = 'index' AND tbl_name = 'print_jobs'"
+                )
+            )
+        }
 
 
 def _recorded_vault(tmp_path: Path) -> str:
@@ -89,12 +104,28 @@ class TestProviderHistoryMigration:
         assert tuple(row) == ("completed", "41", None, None)
         assert syncs == 0
 
+    def test_upgrade_keeps_every_print_job_index(self, tmp_path: Path) -> None:
+        url = _recorded_vault(tmp_path)
+        engine = _engine(url)
+        before = _print_job_indexes(engine)
+        engine.dispose()
+
+        command.upgrade(_alembic_config(url), REVISION)
+
+        engine = _engine(url)
+        try:
+            after = _print_job_indexes(engine)
+        finally:
+            engine.dispose()
+        assert before <= after
+
     def test_downgrade_restores_the_previous_schema_intact(
         self, tmp_path: Path
     ) -> None:
         url = _recorded_vault(tmp_path)
         engine = _engine(url)
         before = _triggers(engine)
+        indexes = _print_job_indexes(engine)
         engine.dispose()
         command.upgrade(_alembic_config(url), REVISION)
 
@@ -103,6 +134,7 @@ class TestProviderHistoryMigration:
         engine = _engine(url)
         try:
             assert _triggers(engine) == before
+            assert _print_job_indexes(engine) == indexes
             with engine.connect() as connection:
                 state = connection.execute(
                     text("SELECT state FROM print_jobs WHERE id = 1")
