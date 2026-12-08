@@ -116,6 +116,42 @@ class TestDurableBackupRuns:
             _retry_now(result_id)
         assert list(backup_env.backup_dir.glob("*.tar.gz")) == []
 
+    def test_retry_logs_why_each_survivor_was_refused(self, backup_env, caplog):
+        # "A new backup is required" is the only thing the user sees; the log keeps
+        # which surviving copy was tried and why it could not seed the retry.
+        from pathlib import Path
+
+        from app.db.models import BackupDestinationResult
+
+        with backup_env.new_session() as session:
+            profile = build_storage_connection(
+                session, purpose=StorageConnectionPurpose.BACKUP
+            )
+            profile.config_json = "{}"
+            session.add(profile)
+            session.commit()
+        meta = backup_creation.create_backup()
+        with backup_env.new_session() as session:
+            rows = session.exec(
+                select(BackupDestinationResult).where(
+                    BackupDestinationResult.run_id == meta.run_id
+                )
+            ).all()
+            failed_id = next(row.id for row in rows if row.outcome == "failed")
+            survivor_id = next(row.id for row in rows if row.outcome == "completed")
+        Path(meta.path).unlink()
+
+        with (
+            caplog.at_level("WARNING", logger="app.modules.backups.retry_commands"),
+            pytest.raises(RuntimeError),
+        ):
+            _retry_now(failed_id)
+
+        [record] = [
+            r for r in caplog.records if r.name == "app.modules.backups.retry_commands"
+        ]
+        assert f"survivor_id={survivor_id}" in record.getMessage()
+
 
 def _retry_target(backup_env):
     import json
