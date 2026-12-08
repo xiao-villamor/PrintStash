@@ -43,59 +43,60 @@ def _rename(engine, model_id: int, name: str) -> None:
         writer.commit()
 
 
-def test_reads_share_one_snapshot(pg_engine):
-    with Session(pg_engine) as setup:
-        model_id = build_model(setup, "Before").id
-    with Session(pg_engine) as reader, read_snapshot(reader) as held:
-        first = reader.execute(NAME, {"id": model_id}).scalar_one()
-        _rename(pg_engine, model_id, "After")
-        second = reader.execute(NAME, {"id": model_id}).scalar_one()
+class TestReadSnapshot:
+    def test_reads_share_one_snapshot(self, pg_engine):
+        with Session(pg_engine) as setup:
+            model_id = build_model(setup, "Before").id
+        with Session(pg_engine) as reader, read_snapshot(reader) as held:
+            first = reader.execute(NAME, {"id": model_id}).scalar_one()
+            _rename(pg_engine, model_id, "After")
+            second = reader.execute(NAME, {"id": model_id}).scalar_one()
 
-    assert held is True
-    assert (first, second) == ("Before", "Before")
+        assert held is True
+        assert (first, second) == ("Before", "Before")
 
+    def test_ends_a_read_only_caller_transaction_without_expiring_its_objects(
+        self, pg_engine
+    ):
+        with Session(pg_engine) as setup:
+            model_id = build_model(setup, "Before").id
+        with Session(pg_engine) as reader:
+            # Authentication reads the user through the request's session first.
+            loaded = reader.get(Model, model_id)
+            _rename(pg_engine, model_id, "After")
+            with read_snapshot(reader) as held:
+                current = reader.execute(NAME, {"id": model_id}).scalar_one()
 
-def test_ends_a_read_only_caller_transaction_without_expiring_its_objects(pg_engine):
-    with Session(pg_engine) as setup:
-        model_id = build_model(setup, "Before").id
-    with Session(pg_engine) as reader:
-        # Authentication reads the user through the request's session first.
-        loaded = reader.get(Model, model_id)
-        _rename(pg_engine, model_id, "After")
-        with read_snapshot(reader) as held:
-            current = reader.execute(NAME, {"id": model_id}).scalar_one()
+            assert (held, current) == (True, "After")
+            assert "name" in loaded.__dict__
+            assert loaded.name == "Before"
+            assert reader.in_transaction() is False
 
-        assert (held, current) == (True, "After")
-        assert "name" in loaded.__dict__
-        assert loaded.name == "Before"
-        assert reader.in_transaction() is False
+    def test_leaves_a_caller_transaction_that_wrote_open(self, pg_engine):
+        with Session(pg_engine) as setup:
+            model_id = build_model(setup, "Before").id
+        with Session(pg_engine) as session:
+            session.execute(
+                text("UPDATE models SET name='Pending' WHERE id=:id"), {"id": model_id}
+            )
+            with read_snapshot(session) as held:
+                pending = session.execute(NAME, {"id": model_id}).scalar_one()
 
+            assert (held, pending) == (False, "Pending")
+            assert session.in_transaction() is True
+            session.rollback()
+        with Session(pg_engine) as observer:
+            assert observer.get(Model, model_id).name == "Before"
 
-def test_leaves_a_caller_transaction_that_wrote_open(pg_engine):
-    with Session(pg_engine) as setup:
-        model_id = build_model(setup, "Before").id
-    with Session(pg_engine) as session:
-        session.execute(
-            text("UPDATE models SET name='Pending' WHERE id=:id"), {"id": model_id}
-        )
-        with read_snapshot(session) as held:
-            pending = session.execute(NAME, {"id": model_id}).scalar_one()
-
-        assert (held, pending) == (False, "Pending")
-        assert session.in_transaction() is True
-        session.rollback()
-    with Session(pg_engine) as observer:
-        assert observer.get(Model, model_id).name == "Before"
-
-
-def test_refuses_a_write_inside_the_block(pg_engine):
-    with Session(pg_engine) as setup:
-        model_id = build_model(setup, "Kept").id
-    with Session(pg_engine) as session:
-        with pytest.raises(DBAPIError, match="read-only transaction"):
-            with read_snapshot(session):
-                session.execute(
-                    text("UPDATE models SET name='Lost' WHERE id=:id"), {"id": model_id}
-                )
-    with Session(pg_engine) as observer:
-        assert observer.get(Model, model_id).name == "Kept"
+    def test_refuses_a_write_inside_the_block(self, pg_engine):
+        with Session(pg_engine) as setup:
+            model_id = build_model(setup, "Kept").id
+        with Session(pg_engine) as session:
+            with pytest.raises(DBAPIError, match="read-only transaction"):
+                with read_snapshot(session):
+                    session.execute(
+                        text("UPDATE models SET name='Lost' WHERE id=:id"),
+                        {"id": model_id},
+                    )
+        with Session(pg_engine) as observer:
+            assert observer.get(Model, model_id).name == "Kept"
