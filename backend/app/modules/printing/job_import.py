@@ -16,6 +16,7 @@ from typing import Any, List
 from sqlalchemy import or_
 from sqlmodel import Session, col, select
 
+from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import (
     SENTINEL_MODEL_HASH,
@@ -30,13 +31,18 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
+from app.modules.administration import runtime_config
 from app.modules.administration.audit import insert_audited_rows
 from app.modules.administration.runtime_config import auto_mark_known_good_enabled
 from app.modules.printing import filament as filament_svc
-from app.modules.printing import print_results
+from app.modules.printing import print_results, print_spools
 from app.modules.printing.costing import cost_profiles
 from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
+from app.modules.printing.print_spools import ReportedSpool, SpoolSnapshot
+from app.modules.printing.spoolman import SpoolmanClient, SpoolmanError
 from app.schemas.models import ImportedPrintJobRead
+
+logger = get_logger(__name__)
 
 # Moonraker's terminal history statuses. ``in_progress`` is not an outcome
 # yet: the run is imported once a later report carries its result.
@@ -61,6 +67,109 @@ _TERMINAL_STATES = frozenset(
 CLOCK_TOLERANCE = timedelta(seconds=15)
 # An earlier import stored the printer's own start time, so it must match.
 _SAME_INSTANT = timedelta(seconds=1)
+
+
+# Moonraker's history auxiliary field for the spools a run used. Its
+# ``spoolman`` component registers it; any provider may report the same field.
+_SPOOL_IDS_FIELD = "spool_ids"
+_SPOOLMAN_PROVIDER = "spoolman"
+_MAX_PROVIDER_LENGTH = 64
+
+
+def reported_spool_ids(entry: dict[str, Any]) -> dict[str, tuple[int, ...]]:
+    """The spool IDs each provider tracked during one Moonraker history run.
+
+    Moonraker stores them as ``auxiliary_data`` entries named ``spool_ids``,
+    with a flat list of IDs in the order the active spool changed and no
+    tool. The entry is untrusted printer data and only enriches history, so a
+    malformed field is skipped rather than failing the run's import: only
+    positive integers are kept, once each, in their reported order, up to
+    the plan bound.
+    """
+    auxiliary = entry.get("auxiliary_data")
+    if not isinstance(auxiliary, list):
+        return {}
+    reports: dict[str, list[int]] = {}
+    for field in auxiliary:
+        if not isinstance(field, dict) or field.get("name") != _SPOOL_IDS_FIELD:
+            continue
+        provider, value = field.get("provider"), field.get("value")
+        if not isinstance(provider, str) or not isinstance(value, list):
+            continue
+        provider = provider.strip()
+        if not provider or len(provider) > _MAX_PROVIDER_LENGTH:
+            continue
+        ids = reports.setdefault(provider, [])
+        for item in value:
+            # ``bool`` is an ``int`` subclass and never a spool ID.
+            if type(item) is int and item > 0 and item not in ids:
+                ids.append(item)
+        del ids[print_spools.MAX_SPOOLS :]
+    return {provider: tuple(ids) for provider, ids in reports.items() if ids}
+
+
+def _spoolman_connection() -> tuple[str, str | None] | None:
+    with get_session_factory().session() as session:
+        if not runtime_config.spoolman_enabled(session):
+            return None
+        config = runtime_config.spoolman_config(session)
+    base_url = config.get("base_url")
+    return (str(base_url), config.get("api_key")) if base_url else None
+
+
+async def _spoolman_snapshots(spool_ids: set[int]) -> dict[int, SpoolSnapshot]:
+    """Inventory labels for reported Spoolman IDs, when Spoolman can say.
+
+    Labels only make history readable. Spoolman being off or unreachable
+    leaves the IDs unlabelled; it never blocks the import.
+    """
+    if not spool_ids:
+        return {}
+    connection = await asyncio.to_thread(_spoolman_connection)
+    if connection is None:
+        return {}
+    try:
+        inventory = await SpoolmanClient(*connection).list_spools(
+            include_archived=True
+        )
+    except SpoolmanError as exc:
+        logger.warning("Spoolman labels unavailable for imported runs: %s", exc)
+        return {}
+    snapshots: dict[int, SpoolSnapshot] = {}
+    for raw in inventory:
+        spool_id = raw.get("id")
+        if type(spool_id) is not int or spool_id not in spool_ids:
+            continue
+        filament = raw.get("filament")
+        filament = filament if isinstance(filament, dict) else {}
+        name = filament.get("name") or raw.get("name")
+        filament_id = filament.get("id")
+        snapshots[spool_id] = SpoolSnapshot(
+            spool_id,
+            name if isinstance(name, str) else None,
+            filament_id if type(filament_id) is int and filament_id > 0 else None,
+        )
+    return snapshots
+
+
+def _reported_spools(
+    entry: dict[str, Any], spoolman: dict[int, SpoolSnapshot]
+) -> tuple[ReportedSpool, ...]:
+    """A run's report, labelled from Spoolman for Spoolman's own IDs only.
+
+    Another provider's IDs live in its own inventory; matching them against
+    Spoolman's would name an unrelated spool.
+    """
+    return tuple(
+        ReportedSpool(
+            provider,
+            spoolman.get(spool_id, SpoolSnapshot(spool_id, None, None))
+            if provider == _SPOOLMAN_PROVIDER
+            else SpoolSnapshot(spool_id, None, None),
+        )
+        for provider, ids in reported_spool_ids(entry).items()
+        for spool_id in ids
+    )
 
 
 def _ts(t: float | None) -> datetime | None:
@@ -188,22 +297,38 @@ async def import_print_jobs_from_printer(
         history = await client.get_print_history(limit=100)
     except MoonrakerError as exc:
         raise MoonrakerError(str(exc)) from exc
+    spoolman = await _spoolman_snapshots(
+        {
+            spool_id
+            for entry in history
+            for spool_id in reported_spool_ids(entry).get(_SPOOLMAN_PROVIDER, ())
+        }
+    )
 
     return await asyncio.to_thread(
         _import_history,
         history,
         model_id=model_id,
         printer_id=printer_id,
+        spoolman=spoolman,
     )
 
 
 def _import_history(
-    history: list[dict[str, Any]], *, model_id: int, printer_id: int
+    history: list[dict[str, Any]],
+    *,
+    model_id: int,
+    printer_id: int,
+    spoolman: dict[int, SpoolSnapshot],
 ) -> List[ImportedPrintJobRead]:
     """Persist fetched history in a worker-owned synchronous session."""
     with get_session_factory().scoped_session() as session:
         return _import_history_with_session(
-            session, history, model_id=model_id, printer_id=printer_id
+            session,
+            history,
+            model_id=model_id,
+            printer_id=printer_id,
+            spoolman=spoolman,
         )
 
 
@@ -213,6 +338,7 @@ def _import_history_with_session(
     *,
     model_id: int,
     printer_id: int,
+    spoolman: dict[int, SpoolSnapshot],
 ) -> List[ImportedPrintJobRead]:
     # Serialize imports for this printer before reading its recorded
     # attempts: the writer lock on SQLite, the printer row on PostgreSQL.
@@ -305,11 +431,23 @@ def _import_history_with_session(
     results: dict[int, ImportedPrintJobRead] = {}
     newly_completed_file_ids: set[int] = set()
     new_jobs = []
+    # Printer reports for attempts that already exist, and for new attempts
+    # by their start (their IDs are known once inserted).
+    recorded_reports: dict[int, tuple[ReportedSpool, ...]] = {}
+    new_reports: dict[datetime, tuple[ReportedSpool, ...]] = {}
     profiles = None
     for run in runs:
         entry = run.entry
         md = metadata.get(run.file_id)
         recorded_job = pairs.get(run.index)
+        report = _reported_spools(entry, spoolman)
+        if recorded_job is not None and report:
+            # The same physical run: its report belongs to the attempt that
+            # recorded it, whichever Model that attempt is on.
+            assert recorded_job.id is not None
+            recorded_reports[recorded_job.id] = report
+        elif report:
+            new_reports[run.started_at] = report
         if recorded_job is not None and recorded_job.model_id != sentinel_model_id:
             results[run.index] = ImportedPrintJobRead(
                 filename=entry.get("filename", ""),
@@ -377,7 +515,14 @@ def _import_history_with_session(
         )
 
     # Runs in one report have distinct starts (repeats are dropped above).
-    insert_audited_rows(session, new_jobs, PrintJob.started_at)
+    inserted = insert_audited_rows(session, new_jobs, PrintJob.started_at)
+    print_spools.stage_reports(
+        session,
+        {
+            **recorded_reports,
+            **{inserted[start]: report for start, report in new_reports.items()},
+        },
+    )
     session.commit()
 
     if newly_completed_file_ids and auto_mark_known_good_enabled(session):

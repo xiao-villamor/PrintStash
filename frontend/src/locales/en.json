@@ -2920,7 +2920,6 @@
   "imported": "imported",
   "already exists": "already exists",
   "Rev {value1}": "Rev {value1}",
-  "spool · {value1}": "spool · {value1}",
   "spool · ": "spool · ",
   " Recommended Print": " Recommended Print",
   " Add G-code revision": " Add G-code revision",
@@ -6859,5 +6858,13 @@
   "Models inside ZIP, 7z, RAR and tar files, and inside the archives they hold, are indexed where they lie. Archives are read, never extracted or copied.": "Models inside ZIP, 7z, RAR and tar files, and inside the archives they hold, are indexed where they lie. Archives are read, never extracted or copied.",
   "Indexes archives": "Indexes archives",
   "{value1} parts of archives were not indexed": "{value1} parts of archives were not indexed",
-  "{value1}: {value2}": "{value1}: {value2}"
+  "{value1}: {value2}": "{value1}: {value2}",
+  "Tool {value1}": "Tool {value1}",
+  "Planned spools": "Planned spools",
+  "Reported by {value1}": "Reported by {value1}",
+  "Previous spool {value1} is no longer in the inventory.": "Previous spool {value1} is no longer in the inventory.",
+  "Spool #{value1} is not loaded on this printer.": "Spool #{value1} is not loaded on this printer.",
+  "Suggested from the spool the printer reported last time.": "Suggested from the spool the printer reported last time.",
+  "Spools": "Spools",
+  "Search spools": "Search spools"
 }

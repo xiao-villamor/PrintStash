@@ -2920,7 +2920,6 @@
   "imported": "importado",
   "already exists": "ya existe",
   "Rev {value1}": "Rev {value1}",
-  "spool · {value1}": "carrete · {value1}",
   "spool · ": "carrete · ",
   " Recommended Print": " Impresión recomendada",
   " Add G-code revision": " Añadir revisión G-code",
@@ -6859,5 +6858,13 @@
   "Models inside ZIP, 7z, RAR and tar files, and inside the archives they hold, are indexed where they lie. Archives are read, never extracted or copied.": "Los modelos dentro de archivos ZIP, 7z, RAR y tar, y dentro de los archivos comprimidos que contienen, se indexan donde están. Los archivos comprimidos se leen, nunca se extraen ni se copian.",
   "Indexes archives": "Indexa archivos comprimidos",
   "{value1} parts of archives were not indexed": "{value1} partes de archivos comprimidos no se indexaron",
-  "{value1}: {value2}": "{value1}: {value2}"
+  "{value1}: {value2}": "{value1}: {value2}",
+  "Tool {value1}": "Herramienta {value1}",
+  "Planned spools": "Carretes previstos",
+  "Reported by {value1}": "Notificado por {value1}",
+  "Previous spool {value1} is no longer in the inventory.": "El carrete anterior {value1} ya no está en el inventario.",
+  "Spool #{value1} is not loaded on this printer.": "El carrete n.º {value1} no está cargado en esta impresora.",
+  "Suggested from the spool the printer reported last time.": "Sugerido a partir del carrete que notificó la impresora la última vez.",
+  "Spools": "Carretes",
+  "Search spools": "Buscar carretes"
 }

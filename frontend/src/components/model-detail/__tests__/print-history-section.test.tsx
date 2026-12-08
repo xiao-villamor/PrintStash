@@ -73,6 +73,10 @@ function aPrintJob(over: Partial<ModelPrintJobRead> = {}): ModelPrintJobRead {
     filament_cost: 1.2,
     spool_id: null,
     spool_name: null,
+    planned_spools: [],
+    reported_spools: [],
+    plate_index: null,
+    batch_id: null,
     started_at: FROZEN_NOW,
     finished_at: FROZEN_NOW,
     created_at: FROZEN_NOW,
@@ -170,6 +174,98 @@ describe("PrintHistorySection", () => {
       expect(await screen.findByText("No print history yet.")).toBeVisible();
       expect(screen.getByText(/Record a result after each print/)).toBeVisible();
       expect(screen.getByRole("heading", { name: /Print history · 0/ })).toBeVisible();
+    });
+  });
+
+  describe("spools of each print", () => {
+    it("shows the spool planned for each tool", async () => {
+      renderHistory({
+        jobs: [
+          aPrintJob({
+            planned_spools: [
+              { tool_index: 0, spool_id: 12, spool_name: "PLA Red", spool_filament_id: 4 },
+              { tool_index: 1, spool_id: 15, spool_name: null, spool_filament_id: null },
+            ],
+          }),
+        ],
+      });
+
+      const planned = (await screen.findByText("Planned spools:")).closest("div");
+      expect(planned).toHaveTextContent("Tool 0: PLA Red (#12) · Tool 1: #15");
+    });
+
+    it("shows what the printer reported apart from the plan", async () => {
+      renderHistory({
+        jobs: [
+          aPrintJob({
+            planned_spools: [
+              { tool_index: null, spool_id: 12, spool_name: "PLA Red", spool_filament_id: 4 },
+            ],
+            reported_spools: [
+              { provider: "spoolman", spool_id: 12, spool_name: "PLA Red", spool_filament_id: 4 },
+              { provider: "spoolman", spool_id: 15, spool_name: null, spool_filament_id: null },
+              { provider: "acme-feeder", spool_id: 3, spool_name: null, spool_filament_id: null },
+            ],
+          }),
+        ],
+      });
+
+      expect((await screen.findByText("Reported by Spoolman:")).closest("div")).toHaveTextContent(
+        "PLA Red (#12) · #15",
+      );
+      expect(screen.getByText("Reported by acme-feeder:").closest("div")).toHaveTextContent("#3");
+      expect(screen.getByText("Planned spools:").closest("div")).toHaveTextContent("PLA Red (#12)");
+    });
+
+    it("shows no spool line for a print that recorded none", async () => {
+      renderHistory();
+
+      await screen.findByText("Success");
+      expect(screen.queryByText("Planned spools:")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("repeating a print", () => {
+    const repeatable = aPrintJob({
+      source: "printer_history",
+      artifact_evidence: "vault",
+      printer_id: 4,
+    });
+
+    it("offers Queue again on a print of a saved revision", async () => {
+      renderHistory({ jobs: [repeatable] });
+
+      expect(await screen.findByRole("button", { name: "Queue again" })).toBeInTheDocument();
+    });
+
+    // A repeatable control row proves the lazily loaded action has rendered.
+    it("omits Queue again where the user cannot print", async () => {
+      const viewOnly = aPrinter({
+        id: 5,
+        name: "Prusa",
+        access: { ...aPrinter().access, can_print: false },
+      });
+      const printers = [aPrinter({ id: 4, name: "Voron" }), viewOnly];
+      renderHistory({
+        jobs: [repeatable, aPrintJob({ ...repeatable, id: 31, printer_id: 5 })],
+        seed: [[queryKeys.printers, printers]],
+        routes: { "GET /api/v1/printers": json(printers) },
+      });
+
+      await screen.findByRole("button", { name: "Queue again" });
+      expect(screen.getAllByRole("button", { name: "Queue again" })).toHaveLength(1);
+    });
+
+    it("omits Queue again on a captured outside print", async () => {
+      renderHistory({
+        jobs: [
+          repeatable,
+          aPrintJob({ id: 31, source: "external", artifact_evidence: "metadata_only" }),
+        ],
+      });
+
+      await screen.findByRole("button", { name: "Queue again" });
+      expect(screen.getAllByRole("button", { name: "Queue again" })).toHaveLength(1);
     });
   });
 

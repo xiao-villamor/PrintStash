@@ -1,0 +1,174 @@
+/**
+ * Repeating a print with the spool it used, through the real backend.
+ *
+ * The Moonraker emulator reports the active Spoolman spool in its print
+ * history, the import records it on the attempt, Activity shows it, and Queue
+ * again offers it. Only the confirmed submit creates a new attempt, and the
+ * earlier attempt keeps what the printer reported.
+ */
+import type { PrinterRead, PrintJobRead, PrintJobSpoolsRead } from "@/types";
+import { expect, test } from "./helpers";
+import { collapseNavigationSidebar, gcodeFor } from "./util";
+
+const emulator = `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? "7530"}`;
+const SPOOL_ID = 1;
+const SPOOL_NAME = "Mock PLA Black";
+
+test.describe("print spools", () => {
+  test("queues a repeat with the spool the printer reported", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const suffix = Date.now();
+    const modelName = `Spool coupon ${suffix}`;
+    const filename = `spool-coupon-${suffix}.gcode`;
+    const ingest = await page.request.post("/api/v1/ingest/orca", {
+      multipart: {
+        file: {
+          name: filename,
+          mimeType: "text/plain",
+          buffer: Buffer.from(gcodeFor(modelName)),
+        },
+        model_name: modelName,
+      },
+    });
+    expect(ingest.status(), await ingest.text()).toBe(202);
+    const ingestPath = `/api/v1/jobs/${(await ingest.json()).job_id}`;
+    await expect
+      .poll(async () => (await (await page.request.get(ingestPath)).json()).state)
+      .toBe("completed");
+    const { model_id: modelId, file_id: fileId } = await (
+      await page.request.get(ingestPath)
+    ).json();
+    let api: string | null = null;
+    const spoolman = await page.request.put("/api/v1/spoolman", {
+      data: { enabled: true, base_url: `${emulator}/spoolman` },
+    });
+    expect(spoolman.ok(), await spoolman.text()).toBe(true);
+
+    async function spoolsOf(jobId: number): Promise<PrintJobSpoolsRead> {
+      const response = await page.request.get(`/api/v1/fleet/queue/${jobId}/spools`);
+      expect(response.ok()).toBe(true);
+      return response.json();
+    }
+
+    try {
+      // ── Someone prints the revision at the printer with a spool active ──
+      const active = await request.post(`${emulator}/server/spoolman/spool_id`, {
+        data: { spool_id: SPOOL_ID },
+      });
+      expect(active.ok()).toBe(true);
+      const uploaded = await request.post(`${emulator}/server/files/upload`, {
+        multipart: {
+          file: {
+            name: filename,
+            mimeType: "text/plain",
+            buffer: Buffer.from(gcodeFor(modelName)),
+          },
+        },
+      });
+      expect(uploaded.ok()).toBe(true);
+      const started = await request.post(`${emulator}/printer/print/start`, {
+        params: { filename },
+      });
+      expect(started.ok()).toBe(true);
+      // The emulator latches completion, and records its history, on a status read.
+      await expect
+        .poll(
+          async () => {
+            const query = await request.get(`${emulator}/printer/objects/query`, {
+              params: { print_stats: "" },
+            });
+            return (await query.json()).result.status.print_stats.state;
+          },
+          { timeout: 30_000 },
+        )
+        .toBe("complete");
+
+      // ── The printer joins PrintStash after the run, so only its history knows it ──
+      const registered = await page.request.post("/api/v1/printers", {
+        data: { name: `Spool Klipper ${suffix}`, provider: "moonraker", moonraker_url: emulator },
+      });
+      expect(registered.status()).toBe(201);
+      const printer: PrinterRead = await registered.json();
+      api = `/api/v1/printers/${printer.id}`;
+
+      // ── Importing the printer's history records the reported spool ──
+      const imported = await page.request.post(
+        `/api/v1/models/${modelId}/print-jobs/import-printer/${printer.id}`,
+      );
+      expect(imported.ok(), await imported.text()).toBe(true);
+      const attempts: PrintJobRead[] = await (await page.request.get(`${api}/jobs`)).json();
+      expect(attempts.map((job) => [job.file_id, job.source])).toEqual([
+        [fileId, "printer_history"],
+      ]);
+      const [first] = attempts;
+      if (!first) throw new Error("The import must record the run on the revision");
+      const reported = [
+        {
+          provider: "spoolman",
+          spool_id: SPOOL_ID,
+          spool_name: SPOOL_NAME,
+          spool_filament_id: expect.any(Number),
+        },
+      ];
+      expect(await spoolsOf(first.id)).toEqual({ planned: [], reported });
+
+      // ── Activity shows the report, and Queue again offers that spool ──
+      await page.goto(`/models/${modelId}?tab=history`);
+      await collapseNavigationSidebar(page);
+      const attempt = page.getByRole("article").filter({ hasText: "Reported by Spoolman:" });
+      await expect(attempt).toHaveCount(1);
+      await expect(attempt.getByRole("term")).toHaveText(["Reported by Spoolman:"]);
+      await expect(attempt.getByRole("definition")).toHaveText([`${SPOOL_NAME} (#${SPOOL_ID})`]);
+      await expect(attempt.getByRole("button", { name: "Queue again" })).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath("activity-reported-spool.png") });
+
+      async function jobIds(): Promise<number[]> {
+        const jobs: PrintJobRead[] = await (await page.request.get(`${api}/jobs`)).json();
+        return jobs.map((job) => job.id);
+      }
+      const beforeDialog = await jobIds();
+      await attempt.getByRole("button", { name: "Queue again" }).click();
+      const dialog = page.getByRole("dialog");
+      const spools = dialog.getByRole("group", { name: "Spools" });
+      await expect(spools.getByRole("button", { name: /^Spool/ })).toContainText(SPOOL_NAME);
+      await expect(
+        spools.getByText("Suggested from the spool the printer reported last time."),
+      ).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath("queue-again-spools.png") });
+
+      // Opening the dialog alone records nothing.
+      expect(await jobIds()).toEqual(beforeDialog);
+
+      const queued = page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/v1/fleet/queue") && response.request().method() === "POST",
+      );
+      await dialog.getByRole("button", { name: "Add to queue" }).click();
+      const receipt = await queued;
+      expect(receipt.status(), await receipt.text()).toBe(201);
+      const repeat: PrintJobRead = await receipt.json();
+      await expect(dialog).toBeHidden();
+
+      // ── The repeat is a new attempt with the confirmed plan ──
+      expect(beforeDialog).not.toContain(repeat.id);
+      expect(await spoolsOf(repeat.id)).toMatchObject({
+        planned: [
+          { tool_index: null, spool_id: SPOOL_ID, spool_name: expect.stringContaining(SPOOL_NAME) },
+        ],
+      });
+      expect(await spoolsOf(first.id)).toEqual({ planned: [], reported });
+      const repeated = page.getByRole("article").filter({ hasText: "Planned spools:" });
+      await expect(repeated).toHaveCount(1);
+      await expect(repeated.getByRole("definition")).toContainText(`(#${SPOOL_ID})`);
+      await expect(attempt).toBeVisible();
+    } finally {
+      await request.post(`${emulator}/server/spoolman/spool_id`, { data: { spool_id: null } });
+      await request.delete(`${emulator}/server/files/gcodes/${filename}`);
+      await page.request.put("/api/v1/spoolman", { data: { enabled: false } });
+      if (api) await page.request.delete(api);
+      await page.request.delete(`/api/v1/models/${modelId}`);
+    }
+  });
+});

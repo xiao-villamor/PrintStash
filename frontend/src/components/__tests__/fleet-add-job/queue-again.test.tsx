@@ -1,6 +1,6 @@
 /** Repeating a completed print must keep its saved Revision, plate and destination through explicit operator confirmation. */
 import "@testing-library/jest-dom/vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { FleetQueueAgainAction } from "@/components/fleet-add-job";
@@ -10,12 +10,20 @@ import {
   aPrinter,
   aPrintJob,
   aRevision,
+  aSpool,
+  aSpoolmanStatus,
   FROZEN_NOW,
   printerAccess,
   printerCapabilities,
 } from "@/test-support/factories";
 import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
-import type { CompatibilityRead, PrinterRead, PrintJobRead } from "@/types";
+import type {
+  CompatibilityRead,
+  PrinterMaterialStateRead,
+  PrinterRead,
+  PrintJobRead,
+  PrintJobSpoolsRead,
+} from "@/types";
 
 const printer = aPrinter({ id: 8, name: "Workshop" });
 const revision = aRevision({ id: 7, model_id: 13, revision_label: "First print" });
@@ -108,7 +116,7 @@ describe("Queue again", () => {
 
   it.each([
     ["active print", aPrintJob({ ...completed, state: "printing" })],
-    ["failed print", aPrintJob({ ...completed, state: "failed" })],
+    ["queued attempt", aPrintJob({ ...completed, state: "queued" })],
     ["transfer-only job", aPrintJob({ ...completed, started_at: null })],
     [
       "remote-only print",
@@ -124,6 +132,16 @@ describe("Queue again", () => {
     const app = setup(job);
     expect(screen.queryByRole("button", { name: "Queue again" })).not.toBeInTheDocument();
     expect(app.requests()).toHaveLength(0);
+  });
+
+  it.each([
+    ["failed print", aPrintJob({ ...completed, state: "failed" })],
+    ["cancelled print", aPrintJob({ ...completed, state: "cancelled" })],
+    ["run imported from the printer", aPrintJob({ ...completed, source: "printer_history" })],
+    ["print logged by hand", aPrintJob({ ...completed, source: "manual", started_at: null })],
+  ] as const)("offers the action for a %s", async (_label, job) => {
+    setup(job);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Queue again" })).toBeEnabled());
   });
 
   it("omits the action for a view-only printer grant", () => {
@@ -224,5 +242,164 @@ describe("Queue again", () => {
     await act(async () => pending.resolve(json(compatibility)));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(app.requestsWithMethod("POST")).toHaveLength(1);
+  });
+});
+
+describe("Queue again with spools", () => {
+  const red = aSpool();
+  const blue = aSpool({ id: 15, filament_id: 5, filament_name: "PLA Blue" });
+  const twoTools: CompatibilityRead = {
+    ...compatibility,
+    requirements: [
+      { tool_index: 0, material_type: "PLA", color_hex: "#FF0000" },
+      { tool_index: 1, material_type: "PLA", color_hex: "#0000FF" },
+    ],
+  };
+  const previousPlan: PrintJobSpoolsRead = {
+    planned: [
+      { tool_index: 0, spool_id: 12, spool_name: "PLA Red", spool_filament_id: 4 },
+      { tool_index: 1, spool_id: 15, spool_name: "PLA Blue", spool_filament_id: 5 },
+    ],
+    reported: [{ provider: "spoolman", spool_id: 12, spool_name: null, spool_filament_id: null }],
+  };
+  const noSlots: PrinterMaterialStateRead = {
+    printer_id: printer.id,
+    updated_at: FROZEN_NOW,
+    provider_sync_enabled: false,
+    tools: [],
+    slots: [],
+  };
+
+  function spoolRoutes(routes: RouteTable = {}): RouteTable {
+    return {
+      "GET /api/v1/spoolman": json(aSpoolmanStatus()),
+      "GET /api/v1/spoolman/spools": json([red, blue]),
+      "POST /api/v1/fleet/compatibility": json(twoTools),
+      "GET /api/v1/printers/8/material-state": json(noSlots),
+      "GET /api/v1/fleet/queue/10/spools": json(previousPlan),
+      ...routes,
+    };
+  }
+
+  async function openRepeat() {
+    await waitFor(() => expect(screen.getByRole("button", { name: "Queue again" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Queue again" }));
+    return screen.findByRole("group", { name: "Spools" });
+  }
+
+  async function submittedQueue(app: ReturnType<typeof setup>) {
+    const save = screen.getByRole("button", { name: "Add to queue" });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const queue = app.requestsWithMethod("POST").find((r) => r.url.endsWith("/fleet/queue"));
+    return JSON.parse(queue?.body ?? "{}");
+  }
+
+  it("offers each tool the spool it used last time", async () => {
+    setup(completed, spoolRoutes());
+
+    const spools = await openRepeat();
+
+    await waitFor(() =>
+      expect(within(spools).getByRole("button", { name: /Tool 0/ })).toHaveTextContent("PLA Red"),
+    );
+    expect(within(spools).getByRole("button", { name: /Tool 1/ })).toHaveTextContent("PLA Blue");
+  });
+
+  it("queues a new attempt with the confirmed plan", async () => {
+    const app = setup(completed, spoolRoutes());
+    const spools = await openRepeat();
+    await waitFor(() =>
+      expect(within(spools).getByRole("button", { name: /Tool 1/ })).toHaveTextContent("PLA Blue"),
+    );
+
+    const body = await submittedQueue(app);
+
+    expect(body.spool_plan).toEqual(previousPlan.planned);
+    expect(body).not.toHaveProperty("spool_id");
+  });
+
+  it("submits the spool the operator changed a tool to", async () => {
+    const app = setup(completed, spoolRoutes());
+    const spools = await openRepeat();
+    const tool1 = within(spools).getByRole("button", { name: /Tool 1/ });
+    await waitFor(() => expect(tool1).toHaveTextContent("PLA Blue"));
+
+    await userEvent.click(tool1);
+    await userEvent.click(await screen.findByRole("option", { name: /No spool/ }));
+    const body = await submittedQueue(app);
+
+    expect(body.spool_plan).toEqual([previousPlan.planned[0]]);
+  });
+
+  it("leaves a spool that left the inventory unset", async () => {
+    const app = setup(completed, spoolRoutes({ "GET /api/v1/spoolman/spools": json([red]) }));
+
+    const spools = await openRepeat();
+
+    expect(
+      await within(spools).findByText(
+        "Previous spool PLA Blue (#15) is no longer in the inventory.",
+      ),
+    ).toBeVisible();
+    const body = await submittedQueue(app);
+    expect(body.spool_plan).toEqual([previousPlan.planned[0]]);
+  });
+
+  it("says when a previous spool is not loaded on the printer", async () => {
+    setup(
+      completed,
+      spoolRoutes({
+        "GET /api/v1/printers/8/material-state": json({
+          ...noSlots,
+          slots: [
+            {
+              slot_key: "tool0",
+              label: "Tool 0",
+              tool_key: "tool0",
+              state: "loaded",
+              source: "moonraker_spoolman",
+              confidence: "externally_tracked",
+              material_type: "PLA",
+              material_brand: null,
+              color_hex: null,
+              spool_id: 12,
+              spool_name: "PLA Red",
+              spool_filament_id: 4,
+              observed_at: FROZEN_NOW,
+              stale: false,
+            },
+          ],
+        }),
+      }),
+    );
+
+    const spools = await openRepeat();
+
+    expect(
+      await within(spools).findByText("Spool #15 is not loaded on this printer."),
+    ).toBeVisible();
+  });
+
+  it("creates no attempt until the operator submits", async () => {
+    const app = setup(completed, spoolRoutes());
+
+    await openRepeat();
+
+    expect(app.requestsWithMethod("POST").some((r) => r.url.endsWith("/fleet/queue"))).toBe(false);
+  });
+
+  it("leaves the spool section out when Spoolman is off", async () => {
+    const app = setup(
+      completed,
+      spoolRoutes({ "GET /api/v1/spoolman": json(aSpoolmanStatus({ enabled: false })) }),
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Queue again" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Queue again" }));
+    await screen.findByRole("button", { name: "Add to queue" });
+
+    expect(screen.queryByRole("group", { name: "Spools" })).not.toBeInTheDocument();
+    expect(app.requests().some((r) => r.url.endsWith("/spools"))).toBe(false);
   });
 });

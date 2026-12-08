@@ -37,14 +37,17 @@ from app.db.models import (
     MultipartPart,
     PartGroup,
     PartOption,
+    PrintJobSpool,
 )
 from app.modules.derivatives import producers
 from app.modules.library import multipart_models, part_options, trash
+from app.modules.printing import print_spools
 from app.schemas.models import PartGroupWrite, PartOptionWrite
 from app.schemas.multipart_models import MultipartPartWrite
 from tests.factories import (
     build_model,
     build_multipart_model,
+    build_print_job,
     build_stored_file,
     build_user,
     detached_collection,
@@ -55,6 +58,27 @@ from tests.fixtures.three_mf_projects import build_multi_plate_project
 
 
 class TestHardDeleteFile:
+    def test_removes_the_spools_recorded_for_its_attempts(
+        self, db_session: Session, storage
+    ) -> None:
+        model = build_model(db_session, "planned")
+        artifact = build_stored_file(
+            db_session, storage, model, filename="planned.gcode"
+        )
+        job = build_print_job(db_session, artifact)
+        print_spools.stage_plan(
+            db_session,
+            job,
+            print_spools.plan_from_legacy(12, "PLA Red", 4),
+        )
+        db_session.commit()
+
+        trash.hard_delete_file(db_session, artifact)
+        db_session.commit()
+
+        # The attempt goes with its revision, and its plan with the attempt.
+        assert db_session.exec(select(PrintJobSpool)).all() == []
+
     def test_clears_the_thumbnail_pointer_of_the_model_it_illustrated(
         self, db_session: Session, storage
     ) -> None:

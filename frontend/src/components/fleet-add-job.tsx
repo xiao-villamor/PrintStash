@@ -1,8 +1,9 @@
 import { useQueueAdvice } from "@/lib/queries/insights";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
+import { PrintSpoolPlanField } from "@/components/print-spool-plan";
 import { QueueHistoryAdvice } from "@/components/queue-advice";
 import { Button } from "@/components/ui/button";
 import { OptionPicker } from "@/components/ui/option-picker";
@@ -27,13 +28,26 @@ import {
 import { providerLabel } from "@/lib/printer-providers";
 import { knownUiText } from "@/lib/locale";
 import { Modal } from "@/components/ui/modal";
+import { modelPrintJobsOptions } from "@/features/library/model-detail";
+import { printerMaterialsKey } from "@/features/printers/materials";
 import { refreshFleet } from "@/features/printers/queries";
-import { checkFleetCompatibility, enqueueFleetJob } from "@/lib/api/fleet";
+import {
+  loadedSpoolIds,
+  planRows,
+  planToSubmit,
+  prefillPlan,
+  rowKey,
+  type SpoolPlanEntry,
+  type SpoolPlanNotice,
+} from "@/features/printers/spool-plan";
+import { checkFleetCompatibility, enqueueFleetJob, getPrintJobSpools } from "@/lib/api/fleet";
+import { getPrinterMaterialState } from "@/lib/api/printers";
 import { onAuthChange } from "@/lib/auth-store";
 import { useAuth } from "@/lib/auth-context";
 import { userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
+import { useSpoolmanStatus, useSpools } from "@/lib/queries";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
@@ -41,43 +55,71 @@ import type {
   CompatibilityPolicy,
   JobPriority,
   PrinterRead,
-  PrintJobRead,
+  PrintJobState,
   QueueJobCreate,
   RoutingStrategy,
 } from "@/types";
 
 interface RepeatRevision extends RevisionSelection {
   plateIndex: number | null;
+  /** The attempt being repeated; its spool plan is offered again. */
+  sourceJobId: number;
+}
+
+/** The facts of a recorded attempt that decide whether it can be queued again. */
+export interface RepeatableAttempt {
+  id: number;
+  model_id: number;
+  file_id: number;
+  plate_index: number | null;
+  printer_id: number | null;
+  state: PrintJobState;
+  started_at: string | null;
+  source: string;
+  artifact_evidence: string;
+  batch_id?: number | null;
+}
+
+// Attempts of a saved revision: dispatched, imported from the printer's own
+// history, or logged by hand. Captures of outside prints have no revision.
+const REPEATABLE_SOURCES = new Set(["vault", "printer_history", "manual"]);
+const FINISHED_STATES = new Set<PrintJobState>(["completed", "failed", "cancelled"]);
+
+function canQueueAgain(job: RepeatableAttempt, printer: PrinterRead): boolean {
+  return (
+    printer.access.can_print &&
+    job.printer_id === printer.id &&
+    FINISHED_STATES.has(job.state) &&
+    // Upload-only transfers also report completed, without a print start.
+    !(job.source === "vault" && job.started_at === null) &&
+    REPEATABLE_SOURCES.has(job.source) &&
+    job.artifact_evidence === "vault" &&
+    // Build attempts are fleet batch copies with separate unit accounting.
+    job.batch_id == null &&
+    job.model_id > 0 &&
+    job.file_id > 0
+  );
 }
 
 export function FleetQueueAgainAction({
   job,
   printer,
 }: {
-  job: PrintJobRead;
+  job: RepeatableAttempt;
   printer: PrinterRead;
 }) {
   const { user } = useAuth();
-  if (
-    !user ||
-    !printer.access.can_print ||
-    job.printer_id !== printer.id ||
-    job.state !== "completed" ||
-    // Upload-only transfers also report completed, without a print start.
-    job.started_at === null ||
-    job.source !== "vault" ||
-    job.artifact_evidence !== "vault" ||
-    // Build attempts are fleet batch copies with separate unit accounting.
-    job.batch_id != null ||
-    job.model_id <= 0 ||
-    job.file_id <= 0
-  )
-    return null;
+  if (!user || !canQueueAgain(job, printer)) return null;
 
   return (
     <QueueAgainButton
       printer={printer}
-      revision={{ modelId: job.model_id, fileId: job.file_id, plateIndex: job.plate_index }}
+      revision={{
+        modelId: job.model_id,
+        fileId: job.file_id,
+        plateIndex: job.plate_index,
+        sourceJobId: job.id,
+      }}
     />
   );
 }
@@ -208,6 +250,11 @@ function AddJobForm({
     requestedPrinterId === null
       ? (targets.find((printer) => printer.is_default) ?? targets[0])
       : targets.find((printer) => printer.id === requestedPrinterId);
+  const spoolPlan = useSpoolPlan({
+    fileId: file?.id ?? null,
+    printerId: effectiveStrategy === "manual" ? (target?.id ?? null) : null,
+    sourceJobId: repeatRevision?.sourceJobId ?? null,
+  });
   const enqueue = useMutation({
     retry: false,
     mutationFn: async (command: { payload: QueueJobCreate; session: number }) => {
@@ -216,7 +263,13 @@ function AddJobForm({
       requireSessionVersion(command.session);
       return result;
     },
-    onSuccess: (_result, command) => refreshFleet(client, command.session),
+    onSuccess: (result, command) => {
+      refreshFleet(client, command.session);
+      if (command.session === getSessionVersion())
+        void client.invalidateQueries({
+          queryKey: modelPrintJobsOptions(result.model_id).queryKey,
+        });
+    },
   });
   function close() {
     if (!submitting.current) onClose();
@@ -256,6 +309,7 @@ function AddJobForm({
           target_group: group || null,
           priority,
           compatibility_policy: policy,
+          ...(spoolPlan.submitted.length > 0 && { spool_plan: spoolPlan.submitted }),
         },
       });
       requireSessionVersion(session);
@@ -347,6 +401,7 @@ function AddJobForm({
                 onChoose={(revision) => {
                   setSelection(revision);
                   setChosenPlate(null);
+                  spoolPlan.reset();
                   setError(null);
                 }}
                 file={file}
@@ -427,6 +482,7 @@ function AddJobForm({
               )}
             </>
           )}
+          {spoolPlan.field && <PrintSpoolPlanField {...spoolPlan.field} />}
           <QueuePriorityField value={priority} onChange={setPriority} />
           <QueueCompatibilityField
             checked={policy === "allow_mismatch"}
@@ -483,4 +539,95 @@ function FleetQueueRisk({
 }) {
   const advice = useQueueAdvice({ fileId, printerId, plateIndex });
   return <QueueHistoryAdvice risk={advice?.risk ?? null} printerId={printerId} />;
+}
+
+/**
+ * The spool plan section of the queue form.
+ *
+ * Shown when Spoolman is on and the destination is a known printer. Rows come
+ * from the revision's declared tools. A repeat starts from the previous
+ * attempt's plan; until the operator changes a row, its selection follows
+ * that prefill as the inventory and printer slot reads arrive.
+ */
+function useSpoolPlan({
+  fileId,
+  printerId,
+  sourceJobId,
+}: {
+  fileId: number | null;
+  printerId: number | null;
+  sourceJobId: number | null;
+}) {
+  const spoolman = useSpoolmanStatus().data?.enabled === true;
+  const target = spoolman && fileId !== null && printerId !== null ? { fileId, printerId } : null;
+  const active = target !== null;
+  const inventory = useSpools({ enabled: active });
+  // The compatibility report carries the revision's declared tools.
+  const tools = useQuery({
+    queryKey: ["fleet", "compatibility", fileId, printerId],
+    queryFn: target ? () => checkFleetCompatibility(target.fileId, [target.printerId]) : skipToken,
+    retry: false,
+  });
+  const materials = useQuery({
+    queryKey: target ? printerMaterialsKey(target.printerId) : ["printers", "material-state"],
+    queryFn: target
+      ? ({ signal }) => getPrinterMaterialState(target.printerId, { signal })
+      : skipToken,
+    retry: false,
+  });
+  const previous = useQuery({
+    queryKey: ["fleet", "queue", sourceJobId, "spools"],
+    queryFn:
+      target && sourceJobId !== null
+        ? ({ signal }) => getPrintJobSpools(sourceJobId, { signal })
+        : skipToken,
+    retry: false,
+  });
+  // Rows the operator changed; every other row follows the prefill.
+  const [edits, setEdits] = useState<Record<string, number | null>>({});
+  const rows = useMemo(() => (tools.data ? planRows(tools.data.requirements) : null), [tools.data]);
+  const loaded = useMemo(
+    () => (materials.data ? loadedSpoolIds(materials.data.slots) : null),
+    [materials.data],
+  );
+  const prefill = useMemo(
+    () =>
+      rows && inventory.data && previous.data
+        ? prefillPlan(rows, previous.data, inventory.data, loaded)
+        : new Map<string, SpoolPlanEntry>(),
+    [rows, inventory.data, previous.data, loaded],
+  );
+  if (!active || !rows || !inventory.data || inventory.data.length === 0)
+    return { field: null, submitted: [], reset: () => setEdits({}) };
+
+  const selection: Record<string, number | null> = {};
+  const notices: Record<string, SpoolPlanNotice | null> = {};
+  for (const row of rows) {
+    const key = rowKey(row);
+    if (key in edits) {
+      const chosen = edits[key] ?? null;
+      selection[key] = chosen;
+      notices[key] =
+        chosen !== null && loaded !== null && !loaded.has(chosen)
+          ? { kind: "not_loaded", spoolId: chosen }
+          : null;
+    } else {
+      // A row without a prefill (no repeat, or nothing to offer) starts empty.
+      const offered = prefill.get(key);
+      selection[key] = offered ? offered.spoolId : null;
+      notices[key] = offered ? offered.notice : null;
+    }
+  }
+  return {
+    field: {
+      rows,
+      inventory: inventory.data,
+      selection,
+      notices,
+      onChange: (key: string, spoolId: number | null) =>
+        setEdits((current) => ({ ...current, [key]: spoolId })),
+    },
+    submitted: planToSubmit(rows, selection, inventory.data),
+    reset: () => setEdits({}),
+  };
 }

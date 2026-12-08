@@ -12825,6 +12825,21 @@
             ],
             "title": "Spool Name"
           },
+          "spool_plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlannedSpoolWrite"
+                },
+                "maxItems": 64,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Plan"
+          },
           "started_at": {
             "anyOf": [
               {
@@ -15384,6 +15399,17 @@
             "title": "Artifact Evidence",
             "type": "string"
           },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -15502,6 +15528,24 @@
           "metadata": {
             "$ref": "#/components/schemas/PrintJobReportedMetadataRead"
           },
+          "planned_spools": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedSpoolRead"
+            },
+            "title": "Planned Spools",
+            "type": "array"
+          },
+          "plate_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plate Index"
+          },
           "printer_id": {
             "anyOf": [
               {
@@ -15530,6 +15574,13 @@
           "remote_filename": {
             "title": "Remote Filename",
             "type": "string"
+          },
+          "reported_spools": {
+            "items": {
+              "$ref": "#/components/schemas/ReportedSpoolRead"
+            },
+            "title": "Reported Spools",
+            "type": "array"
           },
           "reproducibility": {
             "$ref": "#/components/schemas/PrintJobReproducibilityRead"
@@ -15615,6 +15666,10 @@
           "file_id",
           "remote_filename",
           "state",
+          "planned_spools",
+          "reported_spools",
+          "plate_index",
+          "batch_id",
           "created_at"
         ],
         "title": "ModelPrintJobRead",
@@ -19223,6 +19278,107 @@
         "title": "PlanRequest",
         "type": "object"
       },
+      "PlannedSpoolRead": {
+        "properties": {
+          "spool_filament_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Filament Id"
+          },
+          "spool_id": {
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "spool_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Name"
+          },
+          "tool_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Index"
+          }
+        },
+        "required": [
+          "tool_index",
+          "spool_id",
+          "spool_name",
+          "spool_filament_id"
+        ],
+        "title": "PlannedSpoolRead",
+        "type": "object"
+      },
+      "PlannedSpoolWrite": {
+        "additionalProperties": false,
+        "description": "One planned spool. No ``tool_index`` means the whole print.",
+        "properties": {
+          "spool_filament_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Filament Id"
+          },
+          "spool_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "spool_name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Name"
+          },
+          "tool_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Index"
+          }
+        },
+        "required": [
+          "spool_id"
+        ],
+        "title": "PlannedSpoolWrite",
+        "type": "object"
+      },
       "PlateEstimate": {
         "properties": {
           "estimated_seconds": {
@@ -20537,6 +20693,30 @@
           }
         },
         "title": "PrintJobReproducibilityRead",
+        "type": "object"
+      },
+      "PrintJobSpoolsRead": {
+        "properties": {
+          "planned": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedSpoolRead"
+            },
+            "title": "Planned",
+            "type": "array"
+          },
+          "reported": {
+            "items": {
+              "$ref": "#/components/schemas/ReportedSpoolRead"
+            },
+            "title": "Reported",
+            "type": "array"
+          }
+        },
+        "required": [
+          "planned",
+          "reported"
+        ],
+        "title": "PrintJobSpoolsRead",
         "type": "object"
       },
       "PrintJobState": {
@@ -23982,6 +24162,21 @@
             ],
             "title": "Spool Name"
           },
+          "spool_plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlannedSpoolWrite"
+                },
+                "maxItems": 64,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Plan"
+          },
           "strategy": {
             "$ref": "#/components/schemas/RoutingStrategy",
             "default": "manual"
@@ -24317,6 +24512,48 @@
           "has_more"
         ],
         "title": "RelatedProfilesRead",
+        "type": "object"
+      },
+      "ReportedSpoolRead": {
+        "properties": {
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "spool_filament_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Filament Id"
+          },
+          "spool_id": {
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "spool_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Name"
+          }
+        },
+        "required": [
+          "provider",
+          "spool_id",
+          "spool_name",
+          "spool_filament_id"
+        ],
+        "title": "ReportedSpoolRead",
         "type": "object"
       },
       "RetainRequest": {
@@ -25397,6 +25634,7 @@
       },
       "SendToPrinter": {
         "additionalProperties": false,
+        "description": "Upload (and optionally start) an Artifact.\n\nSpool labels are caller-supplied (the UI already has the spool list) and\ncached for readable history without a backend Spoolman round-trip.",
         "properties": {
           "compatibility_policy": {
             "$ref": "#/components/schemas/CompatibilityPolicy",
@@ -25464,6 +25702,21 @@
               }
             ],
             "title": "Spool Name"
+          },
+          "spool_plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlannedSpoolWrite"
+                },
+                "maxItems": 64,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Plan"
           },
           "start_print": {
             "default": false,
@@ -41400,6 +41653,54 @@
           }
         ],
         "summary": "Retry Queue Job",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/queue/{job_id}/spools": {
+      "get": {
+        "description": "The previous selection a repeat of this attempt starts from.",
+        "operationId": "get_job_spools_api_v1_fleet_queue__job_id__spools_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintJobSpoolsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read an attempt's planned and printer-reported spools",
         "tags": [
           "fleet"
         ]

@@ -228,6 +228,12 @@ export type {
 } from "./notifications";
 
 export type { SpoolmanStatus, SpoolmanUpdate, SpoolmanTestResult, SpoolRead } from "./spoolman";
+export type {
+  PlannedSpoolRead,
+  PlannedSpoolWrite,
+  PrintJobSpoolsRead,
+  ReportedSpoolRead,
+} from "./print-spools";
 
 export type {
   VaultAuditFinding,
