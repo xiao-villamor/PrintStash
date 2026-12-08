@@ -6854,5 +6854,10 @@
   "This project is signed, and converting it would break the signature. Download the original instead.": "This project is signed, and converting it would break the signature. Download the original instead.",
   "This project uses a setting that can't be translated safely, such as a per-object override or nozzles of different sizes. Download the original instead.": "This project uses a setting that can't be translated safely, such as a per-object override or nozzles of different sizes. Download the original instead.",
   "The converted project is still being prepared. Try again in a few minutes.": "The converted project is still being prepared. Try again in a few minutes.",
-  "This PrintStash server was built without the slicer project converter. Download the original instead.": "This PrintStash server was built without the slicer project converter. Download the original instead."
+  "This PrintStash server was built without the slicer project converter. Download the original instead.": "This PrintStash server was built without the slicer project converter. Download the original instead.",
+  "Index models inside archives": "Index models inside archives",
+  "Models inside ZIP, 7z, RAR and tar files, and inside the archives they hold, are indexed where they lie. Archives are read, never extracted or copied.": "Models inside ZIP, 7z, RAR and tar files, and inside the archives they hold, are indexed where they lie. Archives are read, never extracted or copied.",
+  "Indexes archives": "Indexes archives",
+  "{value1} parts of archives were not indexed": "{value1} parts of archives were not indexed",
+  "{value1}: {value2}": "{value1}: {value2}"
 }

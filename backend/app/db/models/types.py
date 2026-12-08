@@ -440,16 +440,36 @@ class ExternalLibraryCollectionMode(str, Enum):
 
 
 class ExternalLibraryArchiveMode(str, Enum):
-    """Whether a library source's archive files (ZIP, 7z, RAR, tar) are listed.
+    """What a library source's archive files (ZIP, 7z, RAR, tar) become.
 
     A listed archive is shown in the folder that holds it and can be
-    downloaded from the source; PrintStash never copies, opens or changes it.
+    downloaded from the source. An indexed archive is also read, without
+    being copied or changed, and the models inside it are indexed where they
+    lie, the archive and its folders becoming collections.
     """
 
     # Archives are left out of the catalog (the default, as before).
     IGNORE = "ignore"
     # Each archive is listed in its folder for download.
     LIST = "list"
+    # Listed, and the models inside it are indexed (mounted sources only).
+    INDEX = "index"
+
+
+class ArchiveSkipReason(StrEnum):
+    """Why an archive, or an entry inside one, was not read."""
+
+    LAYER_LIMIT = "layer_limit"
+    ENCRYPTED = "encrypted"
+    CORRUPT = "corrupt"
+    UNSUPPORTED_FORMAT = "unsupported_format"
+    FORMAT_UNAVAILABLE = "format_unavailable"
+    TOO_MANY_ENTRIES = "too_many_entries"
+    TOO_LARGE = "too_large"
+    COMPRESSION_RATIO = "compression_ratio"
+    PATH_TOO_DEEP = "path_too_deep"
+    UNSAFE_ENTRY = "unsafe_entry"
+    DUPLICATE_ENTRY = "duplicate_entry"
 
 
 class ExternalLibraryScanStatus(str, Enum):

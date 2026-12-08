@@ -7663,10 +7663,11 @@
         "type": "object"
       },
       "ExternalLibraryArchiveMode": {
-        "description": "Whether a library source's archive files (ZIP, 7z, RAR, tar) are listed.\n\nA listed archive is shown in the folder that holds it and can be\ndownloaded from the source; PrintStash never copies, opens or changes it.",
+        "description": "What a library source's archive files (ZIP, 7z, RAR, tar) become.\n\nA listed archive is shown in the folder that holds it and can be\ndownloaded from the source. An indexed archive is also read, without\nbeing copied or changed, and the models inside it are indexed where they\nlie, the archive and its folders becoming collections.",
         "enum": [
           "ignore",
-          "list"
+          "list",
+          "index"
         ],
         "title": "ExternalLibraryArchiveMode",
         "type": "string"
@@ -11680,7 +11681,7 @@
           "archive_mode": {
             "$ref": "#/components/schemas/ExternalLibraryArchiveMode",
             "default": "ignore",
-            "description": "``list`` shows each archive file (ZIP, 7z, RAR, tar) in its folder for download; ``ignore`` leaves archives out. Archives are never opened or copied into the Vault."
+            "description": "``list`` shows each archive file (ZIP, 7z, RAR, tar) in its folder for download; ``index`` also indexes the models inside each archive (and the archives inside it, up to the archive layer limit) where they lie, the archive and its folders becoming collections; ``ignore`` leaves archives out. Archives are never changed or copied into the Vault."
           },
           "collection_mode": {
             "$ref": "#/components/schemas/ExternalLibraryCollectionMode",
@@ -12065,7 +12066,7 @@
                 "type": "null"
               }
             ],
-            "description": "``list`` shows each archive file (ZIP, 7z, RAR, tar) in its folder for download; ``ignore`` leaves archives out. Archives are never opened or copied into the Vault."
+            "description": "``list`` shows each archive file (ZIP, 7z, RAR, tar) in its folder for download; ``index`` also indexes the models inside each archive (and the archives inside it, up to the archive layer limit) where they lie, the archive and its folders becoming collections; ``ignore`` leaves archives out. Archives are never changed or copied into the Vault."
           },
           "collection_mode": {
             "anyOf": [

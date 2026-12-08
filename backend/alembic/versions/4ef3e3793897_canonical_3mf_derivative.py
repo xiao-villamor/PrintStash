@@ -6,7 +6,7 @@ records that demand, as ``viewer_requested_at`` does for viewer STL, and the
 derivative and job kind CHECKs admit the new kind and its definition.
 
 Revision ID: 4ef3e3793897
-Revises: 7f8d53b8fac0
+Revises: 47ee9196687c
 Create Date: 2026-12-07 08:53:19.425295
 
 """
@@ -20,7 +20,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "4ef3e3793897"
-down_revision: Union[str, Sequence[str], None] = "7f8d53b8fac0"
+down_revision: Union[str, Sequence[str], None] = "47ee9196687c"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

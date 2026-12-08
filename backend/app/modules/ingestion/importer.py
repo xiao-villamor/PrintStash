@@ -67,7 +67,7 @@ from app.modules.ingestion.ingestion import StagedArtifact, commit_staged_artifa
 from app.modules.storage.capacity import CapacityManager, CapacityResource
 from app.modules.work.contracts import JobContext, JobExecution
 
-from . import archive_formats, nested_archives, scratch_windows
+from . import archive_formats, archive_walk, nested_archives, scratch_windows
 from .archive_formats import ArchiveFormat
 from .batch_contracts import (
     ArchiveDigest,
@@ -266,16 +266,7 @@ def _safe_entry_name(name: str) -> bool:
 
 
 def _archive_limits() -> ArchiveLimits:
-    return ArchiveLimits(
-        max_entries=settings.max_archive_entries,
-        max_entry_bytes=settings.max_archive_entry_mb * 1024 * 1024,
-        max_total_bytes=settings.max_archive_uncompressed_mb * 1024 * 1024,
-        max_central_directory_bytes=(
-            settings.max_archive_central_directory_mb * 1024 * 1024
-        ),
-        max_path_bytes=settings.max_archive_path_bytes,
-        max_depth=settings.max_archive_depth,
-    )
+    return archive_walk.configured_limits().archive
 
 
 def archive_format(path: Path, filename: str) -> ArchiveFormat | None:

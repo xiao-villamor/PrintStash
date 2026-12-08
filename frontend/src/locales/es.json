@@ -6854,5 +6854,10 @@
   "This project is signed, and converting it would break the signature. Download the original instead.": "Este proyecto está firmado y convertirlo rompería la firma. Descarga el original.",
   "This project uses a setting that can't be translated safely, such as a per-object override or nozzles of different sizes. Download the original instead.": "Este proyecto usa un ajuste que no se puede traducir con seguridad, como un ajuste por objeto o boquillas de distinto tamaño. Descarga el original.",
   "The converted project is still being prepared. Try again in a few minutes.": "El proyecto convertido aún se está preparando. Vuelve a intentarlo en unos minutos.",
-  "This PrintStash server was built without the slicer project converter. Download the original instead.": "Este servidor de PrintStash se compiló sin el conversor de proyectos entre laminadores. Descarga el original."
+  "This PrintStash server was built without the slicer project converter. Download the original instead.": "Este servidor de PrintStash se compiló sin el conversor de proyectos entre laminadores. Descarga el original.",
+  "Index models inside archives": "Indexar los modelos dentro de los archivos comprimidos",
+  "Models inside ZIP, 7z, RAR and tar files, and inside the archives they hold, are indexed where they lie. Archives are read, never extracted or copied.": "Los modelos dentro de archivos ZIP, 7z, RAR y tar, y dentro de los archivos comprimidos que contienen, se indexan donde están. Los archivos comprimidos se leen, nunca se extraen ni se copian.",
+  "Indexes archives": "Indexa archivos comprimidos",
+  "{value1} parts of archives were not indexed": "{value1} partes de archivos comprimidos no se indexaron",
+  "{value1}: {value2}": "{value1}: {value2}"
 }
