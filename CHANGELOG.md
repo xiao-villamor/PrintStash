@@ -54,6 +54,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - Exclude prints from Statistics while their printer, Model, Artifact, or collection is in Trash. Restoring those records restores their contribution to the totals.
 
 - Fix browser-extension uploads returning a server error on filesystems that use unsigned 64-bit inode numbers.
+- Fix importing a reviewed browser capture into the library on those filesystems. The upload reached review, then the import failed with `Python int too large to convert to SQLite INTEGER`.
 - Keep MakerWorld packages selectable when a print profile name contains a greater-than sign.
 - Fix the thermal deviation calendar series in the analytics API, which returned a server error.
 - **Scan large NAS libraries on PostgreSQL.** Folder names up to 255 characters, deep folder trees, long file paths and long slicer header values no longer fail with `value too long for type character varying`. A file that does fail no longer stops the rest of the scan. Very long folder names get a shortened, unique collection slug.
