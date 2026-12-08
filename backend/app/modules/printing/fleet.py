@@ -45,6 +45,7 @@ from app.db.models.printing import (
     ACTIVE_PRINT_STATE_PREDICATE,
     ACTIVE_PRINT_STATES,
     FAILED_PRINT_STATE_PREDICATE,
+    PENDING_RELEASE_PREDICATE,
 )
 from app.db.scopes import live
 from app.modules.media.sliced_gcode import selected_plate
@@ -1314,14 +1315,11 @@ def fleet_summary(
     printer_stmt = select(Printer).where(live(Printer))
     # Terminal history is nearly all of print_jobs, and of it the summary only
     # counts failures. Read the live working set instead: queued and running
-    # jobs through the partial active-queue index, and jobs awaiting an
-    # operator's release, whatever state they reached, through the gate index.
+    # jobs, and jobs awaiting an operator's release whatever state they
+    # reached, each through its own partial index.
     job_stmt = select(PrintJob).where(
         live(PrintJob),
-        or_(
-            ACTIVE_PRINT_STATE_PREDICATE,
-            col(PrintJob.operator_gate_state) == OperatorGateState.PENDING,
-        ),
+        or_(ACTIVE_PRINT_STATE_PREDICATE, PENDING_RELEASE_PREDICATE),
     )
     window_stmt = select(PrinterMaintenanceWindow).where(live(PrinterMaintenanceWindow))
     if printer_ids is not None:

@@ -3,14 +3,17 @@
 The summary answers from the live working set (queued, uploading, started,
 printing and paused jobs, plus any job awaiting an operator release) and a
 count of failed prints. Terminal history is the bulk of ``print_jobs`` and
-otherwise plays no part, so the cost of a read must not grow with it. These
-tests pin the observable answers the bounded read has to keep.
+otherwise plays no part, so the cost of a read must not grow with it, with or
+without planner statistics. These tests pin the observable answers the
+bounded read has to keep.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import timedelta
 
+import pytest
 from sqlalchemy import func
 from sqlmodel import Session, select
 
@@ -203,8 +206,38 @@ class TestFleetSummaryPrinterRow:
         assert (row["next_job_id"], row["next_priority"]) == (rush.id, JobPriority.RUSH)
 
 
+def _drop_planner_statistics(session: Session) -> None:
+    connection = session.connection()
+    if connection.exec_driver_sql(
+        "SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'"
+    ).first():
+        connection.exec_driver_sql("DELETE FROM sqlite_stat1")
+        # The planner keeps the statistics it loaded until told to reload them.
+        connection.exec_driver_sql("ANALYZE sqlite_schema")
+    session.commit()
+
+
+@pytest.fixture
+def no_planner_statistics(db_session: Session) -> Iterator[None]:
+    """Start from an installed vault's planner, which has no statistics.
+
+    Other tests ANALYZE the shared database and the per-test wipe keeps
+    ``sqlite_stat1``, so their estimates for empty tables would pick this plan.
+    """
+    _drop_planner_statistics(db_session)
+    yield
+    _drop_planner_statistics(db_session)
+
+
+@pytest.mark.usefixtures("no_planner_statistics")
 class TestFleetSummaryWork:
-    def test_work_stays_flat_as_print_history_grows(self, db_session: Session) -> None:
+    # PrintStash never gathers statistics, but an operator may ANALYZE a vault.
+    @pytest.mark.parametrize(
+        "analyzed", [False, True], ids=["without-statistics", "after-analyze"]
+    )
+    def test_work_stays_flat_as_print_history_grows(
+        self, db_session: Session, analyzed: bool
+    ) -> None:
         printers = [
             build_printer(db_session, name=f"Farm {index}", status=PrinterStatus.READY)
             for index in range(4)
@@ -237,6 +270,9 @@ class TestFleetSummaryWork:
                 start=utcnow() - timedelta(days=30),
                 spacing=timedelta(seconds=1),
             )
+            if analyzed:
+                db_session.connection().exec_driver_sql("ANALYZE")
+                db_session.commit()
             db_session.expire_all()
             with sqlite_work(db_session) as work:
                 summary = fleet.fleet_summary(db_session, ids)  # type: ignore[arg-type]

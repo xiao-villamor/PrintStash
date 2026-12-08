@@ -354,6 +354,13 @@ ACTIVE_PRINT_STATES = (
 ACTIVE_PRINT_STATE_PREDICATE = text(
     "state IN (" + ", ".join(f"'{state.name}'" for state in ACTIVE_PRINT_STATES) + ")"
 )
+# A job awaiting an operator's release stays in the Printers page's working
+# set whatever state it reached. Nearly every job needs no release, so once
+# SQLite has statistics the full gate index looks as unselective as a
+# printer's whole history. The reader repeats this literal for the partial index.
+PENDING_RELEASE_PREDICATE = text(
+    f"operator_gate_state = '{OperatorGateState.PENDING.name}'"
+)
 # Failures stay in the Printers page's attention count for as long as they are
 # live, so counting them must not visit the rest of the history. The reader
 # repeats this literal with the live scope so SQLite can use the partial index.
@@ -392,6 +399,13 @@ class PrintJob(SQLModel, table=True):
             "printer_id",
             sqlite_where=ACTIVE_PRINT_STATE_PREDICATE,
             postgresql_where=ACTIVE_PRINT_STATE_PREDICATE,
+        ),
+        Index(
+            "ix_print_jobs_pending_release",
+            "deleted_at",
+            "printer_id",
+            sqlite_where=PENDING_RELEASE_PREDICATE,
+            postgresql_where=PENDING_RELEASE_PREDICATE,
         ),
         Index(
             "ix_print_jobs_deleted_history",
