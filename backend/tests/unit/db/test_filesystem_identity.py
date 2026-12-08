@@ -31,7 +31,7 @@ def _identity_columns() -> list[tuple[str, str, object]]:
 
 
 class TestIdentityColumns:
-    def test_every_device_and_inode_column_holds_unsigned_values(self) -> None:
+    def test_every_identity_column_holds_unsigned_values(self) -> None:
         columns = _identity_columns()
 
         assert columns, "the identity column pattern no longer matches any column"
