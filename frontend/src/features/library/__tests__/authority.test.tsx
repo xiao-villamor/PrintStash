@@ -2,7 +2,12 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { focusManager, onlineManager } from "@tanstack/react-query";
+import {
+  focusManager,
+  InfiniteQueryObserver,
+  onlineManager,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { afterSettle, QUIET_CADENCE, settleDelay, useLibraryAuthority } from "../authority";
 import { libraryBrowseKeys } from "../browse";
@@ -282,6 +287,47 @@ describe("useLibraryAuthority", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(probes()).toHaveLength(1);
+  });
+
+  describe("a next page served at newer revisions", () => {
+    async function continueWith(next: LibraryBrowsePage, retired = vi.fn<() => void>()) {
+      const first = { ...page, next_cursor: "cursor-2" };
+      const app = renderApp(<Probe presentation={first} retired={retired} />, {
+        seed: [[libraryBrowseKeys.pages(params), { pages: [first], pageParams: [null] }]],
+        routes: { [revisionPath]: json(same) },
+      });
+      await settled();
+      const observer = new InfiniteQueryObserver<
+        LibraryBrowsePage,
+        Error,
+        InfiniteData<LibraryBrowsePage>,
+        readonly unknown[],
+        string | null
+      >(app.client, {
+        queryKey: libraryBrowseKeys.pages(params),
+        queryFn: async () => next,
+        initialPageParam: null,
+        getNextPageParam: (served) => served.next_cursor,
+      });
+      await act(async () => {
+        await observer.fetchNextPage();
+      });
+      const probes = app.requests().filter((request) => request.url.endsWith("/revision"));
+      return { probes, retired };
+    }
+
+    it("judges the list by the page's own revisions without another probe", async () => {
+      const { probes } = await continueWith({ ...page, browse_revision: "r2" });
+      expect(await screen.findByText("Refresh required")).toBeVisible();
+      expect(probes).toHaveLength(1);
+    });
+
+    it("retires private scope when the page names new access", async () => {
+      const { probes, retired } = await continueWith({ ...page, authorization_revision: "a2" });
+      await waitFor(() => expect(retired).toHaveBeenCalledOnce());
+      expect(screen.queryByText("Retained private model")).toBeNull();
+      expect(probes).toHaveLength(1);
+    });
   });
 
   it("checks authority when a next page names a different revision", async () => {

@@ -55,7 +55,43 @@ class BrowseReceipts {
   latestProbe: ProbeReceipt | null = null;
   /** What the newest completed probe observed, for the session it ran in. */
   latestAuthority: { authority: LibraryAuthority; sessionVersion: number } | null = null;
+  /** The newest observation, probed or served with a next page. */
+  latestObservation: LibraryAuthorityObservation | null = null;
   constructor(private client: QueryClient) {}
+  /**
+   * A next page the server just served is itself an observation: it names the
+   * revisions of the snapshot it was read in. Record it as the newest authority
+   * instead of probing again, which a scan otherwise does for every page.
+   *
+   * Only a fetched continuation qualifies. A first page is a new presentation
+   * with its own boundary, and locally published data was not served. A page
+   * filtered without extent names no geometry, so the last probed one stands
+   * until the next poll.
+   */
+  private observeServedPage(key: readonly unknown[]): boolean {
+    const latest = this.latestAuthority;
+    const sessionVersion = getSessionVersion();
+    if (!latest || latest.sessionVersion !== sessionVersion) return false;
+    const pages = this.client.getQueryData<InfiniteData<LibraryBrowsePage>>(key)?.pages ?? [];
+    const served = pages.at(-1);
+    if (pages.length < 2 || !served) return false;
+    const authority: LibraryAuthority = {
+      browse_revision: served.browse_revision,
+      authorization_revision: served.authorization_revision,
+      geometry_revision: served.geometry_revision ?? latest.authority.geometry_revision,
+    };
+    const observation: LibraryAuthorityObservation = {
+      authority,
+      requestSequence: nextSequence(),
+      receiptSequence: this.receipt,
+      sessionVersion,
+    };
+    this.latestProbe = observation;
+    this.latestAuthority = { authority, sessionVersion };
+    this.latestObservation = observation;
+    this.client.setQueryData(libraryBrowseKeys.authority, observation);
+    return true;
+  }
   /** A page carries the server's revisions at the moment it was served. When
    * every loaded page of a query names exactly the authority the latest probe
    * observed, the receipt cannot reveal a change: no new probe is needed. */
@@ -86,6 +122,7 @@ class BrowseReceipts {
         )
           return;
         if (this.confirmedByLatestProbe(key)) return;
+        if (!event.action.manual && this.observeServedPage(key)) return;
         // Includes structurally shared responses, prefetch and confirmed mutation
         // publication. Any other receipt conservatively requires one coalesced probe.
         this.receipt = nextSequence();
@@ -154,8 +191,13 @@ export function useLibraryAuthority(
       };
       owner.latestProbe = provenance;
       const authority = decodeLibraryAuthority(await getLibraryRevision({ signal }));
+      // A next page served while this probe was in flight observed later state.
+      const newer = owner.latestObservation;
+      if (newer && newer.requestSequence > provenance.requestSequence) return newer;
+      const observation = { authority, ...provenance };
       owner.latestAuthority = { authority, sessionVersion: provenance.sessionVersion };
-      return { authority, ...provenance };
+      owner.latestObservation = observation;
+      return observation;
     },
     enabled: active,
     staleTime: Infinity,

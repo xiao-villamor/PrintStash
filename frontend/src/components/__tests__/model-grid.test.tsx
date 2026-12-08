@@ -1461,6 +1461,36 @@ describe("ModelBrowser", () => {
       expect(await screen.findByText("Shelf brackets.")).toBeVisible();
     });
 
+    it("opens a folder without restoring the tree it already shows", async () => {
+      const user = userEvent.setup();
+      const { requests } = renderVault({
+        at: "/?c=parts%2Fbrackets",
+        collections: [
+          ...PARTS_TREE,
+          aCollection({ id: 3, name: "Shelf", path: "parts/brackets/shelf", parent_id: 2 }),
+        ],
+      });
+      await screen.findByRole("heading", { name: "Brackets", level: 1 });
+      const outliner = screen.getByPlaceholderText("Filter outliner...").closest("aside")!;
+      await within(outliner).findByTitle("Parts/Brackets");
+      const restores = () => requests().filter((call) => call.url.includes("/outliner/restore"));
+      const levels = () =>
+        requests().filter((call) => call.url.startsWith("/api/v1/outliner/collections"));
+      expect(restores()).toHaveLength(1);
+      const levelsBefore = levels().length;
+
+      await user.click(await folderCard("parts/brackets/shelf"));
+
+      expect(await screen.findByRole("heading", { name: "Shelf", level: 1 })).toBeVisible();
+      expect(await within(outliner).findByTitle("Parts/Brackets/Shelf")).toBeInTheDocument();
+      expect(restores()).toHaveLength(1);
+      // Only the newly opened level is read; the levels on screen stay put.
+      const read = levels()
+        .slice(levelsBefore)
+        .map((call) => new URL(call.url, "http://test").searchParams.get("parent_id"));
+      expect(read).toEqual(["2"]);
+    });
+
     it("does not re-warm the folder that is already open", async () => {
       // Its data is on screen; the sidebar row for it is the most-hovered one.
       const user = userEvent.setup();
@@ -5168,6 +5198,49 @@ describe("ModelBrowser", () => {
       expect(app.requests().some(({ url }) => url.includes("/collections/lookup?path=old"))).toBe(
         false,
       );
+    });
+
+    it("reads a known folder's children alongside its lookup", async () => {
+      const lookup = Promise.withResolvers<void>();
+      const app = renderVault({
+        at: "/?c=parts&cid=1",
+        collections: [aCollection()],
+        routes: {
+          "GET /api/v1/collections/lookup": () =>
+            lookup.promise.then(() => json({ collection: aCollectionNode(), ancestors: [] })),
+        },
+      });
+      await waitFor(() =>
+        expect(
+          app
+            .requests()
+            .some(
+              ({ url }) => url.includes("/collections/children?") && url.includes("parent_id=1"),
+            ),
+        ).toBe(true),
+      );
+      lookup.resolve();
+      expect(await screen.findByRole("heading", { name: "Parts", level: 1 })).toBeVisible();
+    });
+
+    it("waits for the lookup before reading the children of a folder named only by path", async () => {
+      const lookup = Promise.withResolvers<void>();
+      const app = renderVault({
+        at: "/?c=parts",
+        collections: [aCollection()],
+        routes: {
+          "GET /api/v1/collections/lookup": () =>
+            lookup.promise.then(() => json({ collection: aCollectionNode(), ancestors: [] })),
+        },
+      });
+      await waitFor(() =>
+        expect(
+          app.requests().some(({ url }) => url.includes("/collections/lookup?path=parts")),
+        ).toBe(true),
+      );
+      expect(app.requests().some(({ url }) => url.includes("/collections/children?"))).toBe(false);
+      lookup.resolve();
+      expect(await screen.findByRole("heading", { name: "Parts", level: 1 })).toBeVisible();
     });
 
     it.each([

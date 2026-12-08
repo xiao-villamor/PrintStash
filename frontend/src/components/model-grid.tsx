@@ -958,9 +958,13 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const folderSearch = useCollectionSearch(searchQuery ?? "", "view", {
     enabled: searchQuery !== undefined,
   });
-  const folderLevel = useCollectionChildren(selectedCollectionRow?.id ?? null, {
-    enabled:
-      searchQuery === undefined && (selectedCollection === null || selectedCollectionRow !== null),
+  // A destination named by id reads its children alongside the lookup instead of
+  // after it; the server authorizes the child page itself, and nothing renders
+  // until the lookup confirms the destination (`foldersReady`).
+  const folderParentId =
+    selectedCollection === null ? null : (selectedCollectionRow?.id ?? selectedCollectionId);
+  const folderLevel = useCollectionChildren(folderParentId, {
+    enabled: searchQuery === undefined && (selectedCollection === null || folderParentId !== null),
   });
   const folderPages = searchQuery !== undefined ? folderSearch : folderLevel;
   const foldersReady =
