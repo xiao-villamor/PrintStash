@@ -2267,6 +2267,7 @@
   "inbox.error.providerAuth": "Cults rejected these credentials. Check the username and password, then reconnect the provider in Settings.",
   "inbox.error.privateAddress": "PrintStash cannot download from private or local addresses. Download the file and attach it instead.",
   "inbox.error.stagingExpired": "These files expired before they could be imported. Capture the source again.",
+  "inbox.error.dataUnreadable": "This Pending Import's saved data is damaged, so it can't be imported. Delete it and capture the source again.",
   "inbox.error.resolve": "PrintStash could not read this source. Check access or attach a downloaded file.",
   "inbox.error.browserName": "A browser with this name is already paired. Choose a different name.",
   "inbox.error.reviewFiles": "Check the files and choose what to import.",

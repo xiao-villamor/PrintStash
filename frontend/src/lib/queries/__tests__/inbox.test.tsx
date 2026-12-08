@@ -19,6 +19,7 @@ const item: InboxItem = {
   manifest: { kind: "direct" },
   target_collection_id: null,
   requested_tags: [],
+  data_unreadable: false,
   job_id: null,
   resulting_model_id: null,
   results: [],

@@ -10226,6 +10226,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "data_unreadable": {
+            "default": false,
+            "title": "Data Unreadable",
+            "type": "boolean"
+          },
           "display_title": {
             "anyOf": [
               {

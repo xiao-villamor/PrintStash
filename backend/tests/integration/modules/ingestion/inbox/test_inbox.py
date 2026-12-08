@@ -1367,6 +1367,49 @@ class TestBeginImportThroughJob:
         assert exc.value.kind is ErrorKind.FORBIDDEN
 
 
+class TestDamagedPendingImport:
+    def test_begin_import_refuses_without_overwriting_the_manifest(
+        self, db_session: Session
+    ) -> None:
+        owner = _make_user(db_session, "damaged-begin")
+        row = _make_item(
+            db_session, owner, state=InboxItemState.REVIEW, manifest_json="{damaged"
+        )
+
+        with pytest.raises(OperationError) as raised:
+            inbox.begin_import(db_session, row, [])
+
+        assert raised.value.code == "pending_import_data_unreadable"
+        db_session.refresh(row)
+        assert row.manifest_json == "{damaged"
+        assert row.state == InboxItemState.REVIEW
+
+    def test_import_job_fails_a_manifest_damaged_after_queueing(
+        self, db_session: Session, work_engine: InlineJobEngine
+    ) -> None:
+        owner = _make_user(db_session, "damaged-job")
+        row = _make_item(
+            db_session,
+            owner,
+            state=InboxItemState.REVIEW,
+            manifest_json=json.dumps({"kind": "direct"}),
+        )
+        job_id = inbox.begin_import(db_session, row, [])
+        row.manifest_json = "{damaged"
+        db_session.add(row)
+        db_session.commit()
+
+        inbox.run_import_job(row.id, build_job_context(job_id or ""))
+
+        status = jobs.get(job_id or "")
+        assert status is not None and status.state == "failed"
+        assert status.error == "pending_import_data_unreadable"
+        db_session.refresh(row)
+        assert row.state == InboxItemState.FAILED
+        assert row.error_code == "pending_import_data_unreadable"
+        assert row.retryable is False
+
+
 class TestRunImportJob:
     def test_cancels_a_job_whose_item_moved_on(
         self, db_session: Session, work_engine: InlineJobEngine
@@ -1926,17 +1969,46 @@ class TestDismiss:
 
 
 class TestJsonDict:
-    def test_json_dict_returns_empty_on_bad_json(self) -> None:
-        assert inbox._json_dict("not json") == {}
-        assert inbox._json_dict("[]") == {}  # valid JSON but not a dict
+    def test_json_dict_reads_an_empty_column_as_an_empty_manifest(self) -> None:
         assert inbox._json_dict("") == {}
+
+    @pytest.mark.parametrize("raw", ["not json", "[]", "null"])
+    def test_json_dict_refuses_damaged_json(self, raw: str) -> None:
+        with pytest.raises(OperationError) as raised:
+            inbox._json_dict(raw)
+
+        assert raised.value.code == "pending_import_data_unreadable"
+        assert raised.value.kind is ErrorKind.UNPROCESSABLE
 
 
 class TestRequestedTags:
-    def test_requested_tags_returns_empty_on_bad_json(self) -> None:
-        assert inbox.requested_tags("not json") == []
-        assert inbox.requested_tags("{}") == []  # valid JSON but not a list
+    def test_requested_tags_reads_stored_tags(self) -> None:
         assert inbox.requested_tags(json.dumps(["a", "b"])) == ["a", "b"]
+        assert inbox.requested_tags("") == []
+
+    @pytest.mark.parametrize("raw", ["not json", "{}", "null"])
+    def test_requested_tags_refuses_damaged_json(self, raw: str) -> None:
+        with pytest.raises(OperationError) as raised:
+            inbox.requested_tags(raw)
+
+        assert raised.value.code == "pending_import_data_unreadable"
+
+
+class TestCaptureProviderLabel:
+    def test_labels_metrics_with_the_manifest_provider(self) -> None:
+        item = InboxItem(
+            owner_user_id=1,
+            manifest_json=json.dumps({"source": {"provider": "printables"}}),
+        )
+
+        assert inbox._capture_provider_label(item) == "printables"
+
+    @pytest.mark.parametrize("raw", ["not json", "{}"])
+    def test_damaged_or_missing_source_is_unknown(self, raw: str) -> None:
+        # Runs after the upload committed, so it must not raise.
+        item = InboxItem(owner_user_id=1, manifest_json=raw)
+
+        assert inbox._capture_provider_label(item) == "unknown"
 
 
 class TestInboxRead:
@@ -1964,6 +2036,38 @@ class TestInboxRead:
             "selected_ids": [],
             "schema_version": 1,
         }
+
+    @pytest.mark.parametrize(
+        ("raw", "unreadable"),
+        [
+            ("{}", False),
+            ('{"schema_version": 2}', False),
+            ("not json", True),
+            ("null", True),
+            (
+                '{"schema_version": 2, "kind": "model_files", "files": [], '
+                '"selected_ids": []}',
+                True,
+            ),
+        ],
+        ids=["unresolved", "missing-kind", "malformed", "null", "v2-missing-source"],
+    )
+    def test_read_marks_a_damaged_manifest_unreadable(
+        self, make_user, make_inbox_item, raw: str, unreadable: bool
+    ) -> None:
+        item = make_inbox_item(make_user(), manifest_json=raw)
+
+        assert inbox.read(item).data_unreadable is unreadable
+
+    def test_read_marks_damaged_requested_tags_unreadable(
+        self, make_user, make_inbox_item
+    ) -> None:
+        item = make_inbox_item(make_user(), requested_tags_json='["a",')
+
+        result = inbox.read(item)
+
+        assert result.data_unreadable is True
+        assert result.requested_tags == []
 
     def test_read_preserves_corrupt_persisted_manifest(
         self, db_session: Session, make_user, make_inbox_item

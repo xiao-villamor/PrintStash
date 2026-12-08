@@ -96,6 +96,8 @@ export interface InboxItem {
   manifest: InboxManifest;
   target_collection_id: number | null;
   requested_tags: string[];
+  /** The stored manifest or tags are damaged; import, edit, and retry refuse the item. */
+  data_unreadable: boolean;
   job_id: string | null;
   resulting_model_id: number | null;
   results: InboxItemResult[];

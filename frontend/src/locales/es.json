@@ -2267,6 +2267,7 @@
   "inbox.error.providerAuth": "Cults rechazó las credenciales. Comprueba el nombre de usuario y la contraseña y vuelve a conectar el proveedor en Configuración.",
   "inbox.error.privateAddress": "PrintStash no puede descargar desde direcciones privadas o locales. Descarga el archivo y adjúntalo.",
   "inbox.error.stagingExpired": "Estos archivos caducaron antes de poder importarse. Vuelve a capturar la fuente.",
+  "inbox.error.dataUnreadable": "Los datos guardados de esta importación pendiente están dañados, así que no se puede importar. Elimínala y vuelve a capturar la fuente.",
   "inbox.error.resolve": "PrintStash no pudo leer la fuente. Comprueba el acceso o adjunta un archivo descargado.",
   "inbox.error.browserName": "Ya hay un navegador vinculado con este nombre. Elige otro nombre.",
   "inbox.error.reviewFiles": "Revisa los archivos y elige cuáles importar.",

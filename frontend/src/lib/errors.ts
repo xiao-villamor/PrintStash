@@ -189,6 +189,7 @@ const ERROR_MESSAGES = {
   url_dns_resolution_failed: "Couldn't resolve that host.",
   url_target_not_public: "inbox.error.privateAddress",
   staging_expired: "inbox.error.stagingExpired",
+  pending_import_data_unreadable: "inbox.error.dataUnreadable",
   resolve_failed: "inbox.error.resolve",
   browser_device_name_in_use: "inbox.error.browserName",
   files_need_review: "inbox.error.reviewFiles",
