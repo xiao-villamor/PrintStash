@@ -1,4 +1,4 @@
-"""Sample printer telemetry at five-second occurrences through the reconciler."""
+"""Sample printer telemetry at the chosen interval through the reconciler."""
 
 import asyncio
 from collections.abc import Callable, Sequence
@@ -7,7 +7,6 @@ from datetime import datetime
 from printstash_core.printers.models import PrinterSnapshot, ProviderError
 from sqlmodel import Session, col, select
 
-from app.core.config import settings
 from app.db.models import (
     AnalyticsTelemetryStart,
     JobKind,
@@ -19,13 +18,13 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.analytics.configuration import configured_analytics
-from app.modules.analytics.layout import SAMPLE_SECONDS
 from app.modules.analytics.retention import retention_days
 from app.modules.analytics.telemetry import (
     TelemetrySample,
     append_duckdb,
     from_snapshot,
 )
+from app.modules.analytics.telemetry_sampling import current_sampling
 from app.modules.printing.jobs import provider_builder
 from app.modules.printing.printer_provider import PrinterProviderClient
 from app.modules.work import events
@@ -33,14 +32,20 @@ from app.modules.work.async_steps import run_async
 from app.modules.work.contracts import JobContext, JobDefinition, Step
 from app.modules.work.sources import ScheduleSource
 
-_CADENCE = f"* * * * * */{SAMPLE_SECONDS}"
+# With no printer to sample, a pass only applies retention to what is stored,
+# which an hourly pass keeps within an hour of exact.
+_RETENTION_ONLY = "0 * * * *"
 _NETWORK_TIMEOUT = 3
 
 
-def _schedule(_session: Session) -> str | None:
-    if not settings.analytics_telemetry_enabled or configured_analytics() is None:
+def _schedule(session: Session) -> str | None:
+    if configured_analytics() is None:
         return None
-    return _CADENCE
+    sampling = current_sampling(session)
+    if not sampling.enabled:
+        return None
+    has_printer = session.exec(select(Printer.id).where(live(Printer))).first()
+    return sampling.interval.cron if has_printer is not None else _RETENTION_ONLY
 
 
 async def sample_printers(
@@ -72,11 +77,14 @@ async def sample_printers(
 
 def _sample(ctx: JobContext) -> None:
     config = configured_analytics()
-    if config is None or not settings.analytics_telemetry_enabled:
+    if config is None:
         return
     _, occurrence = ctx.subject_key.split("@", 1)
     sampled_at = datetime.fromisoformat(occurrence)
     with get_session_factory().scoped_session() as session:
+        sampling = current_sampling(session)
+        if not sampling.enabled:
+            return
         printers = list(session.exec(select(Printer).where(live(Printer))))
         active_rows = session.exec(
             select(col(PrintJob.printer_id), col(PrintJob.id))
@@ -105,7 +113,9 @@ def _sample(ctx: JobContext) -> None:
     with get_session_factory().scoped_session() as session:
         retention = retention_days(session)
     config.path.parent.mkdir(parents=True, exist_ok=True)
-    append_duckdb(config.path, samples, retention, at=sampled_at)
+    append_duckdb(
+        config.path, samples, retention, interval=sampling.interval, at=sampled_at
+    )
     if samples:
         with get_session_factory().scoped_session() as session:
             if session.get(AnalyticsTelemetryStart, 1) is None:

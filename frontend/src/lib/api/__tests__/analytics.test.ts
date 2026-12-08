@@ -13,6 +13,7 @@ import {
   getMetricReport,
   getTelemetrySeries,
   saveTelemetryRetention,
+  saveTelemetrySampling,
 } from "@/lib/api/analytics";
 
 import { fetchMock, lastBody, lastCall, respondWith } from "./_wire";
@@ -149,6 +150,16 @@ describe("saveTelemetryRetention", () => {
       expected,
       confirm_reduction: true,
     });
+  });
+});
+
+describe("saveTelemetrySampling", () => {
+  it("writes the whole choice", async () => {
+    await saveTelemetrySampling({ enabled: false, interval: "60s" });
+
+    expect(lastCall().url).toBe("/api/v1/analytics/telemetry/sampling");
+    expect(lastCall().init.method).toBe("PUT");
+    expect(lastBody()).toEqual({ enabled: false, interval: "60s" });
   });
 });
 

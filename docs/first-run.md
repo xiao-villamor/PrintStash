@@ -49,7 +49,9 @@ registration has closed and offers sign-in instead of resubmitting creation.
 
 After you create your account, **Getting started** opens with the options to upload
 files or connect an existing folder. You can revisit **Customize previews** from
-the guide and choose whether to add the sample collection.
+the guide and choose whether to add the sample collection. **Record printer
+telemetry** turns telemetry sampling on or off and sets how often printers are
+sampled, from every 5 to every 60 seconds.
 
 Upload files with the existing uploader, or explicitly enable Library sources and
 connect an existing folder. Locations are paths visible to the API process. A

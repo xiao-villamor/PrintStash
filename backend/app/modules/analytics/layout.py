@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from app.core.telemetry_sampling import LEGACY_SAMPLE_SECONDS
+
 
 @dataclass(frozen=True)
 class ColumnLayout:
@@ -107,7 +109,9 @@ PRINT_FACT = (
     string("failure_category"),
 )
 
-SAMPLE_SECONDS = 5
+# Coverage is counted in slots of this length, the interval every sample had
+# before it became configurable; every interval is a whole number of slots.
+SAMPLE_SECONDS = LEGACY_SAMPLE_SECONDS
 TELEMETRY_TARGET_COLUMNS = ("nozzle_target_c", "bed_target_c")
 
 TELEMETRY_LEDGER = (
@@ -127,6 +131,9 @@ TELEMETRY_LEDGER = (
             *TELEMETRY_TARGET_COLUMNS,
         )
     ),
+    # How long this sample covers: the sampling interval when it was taken.
+    # Null on rows from before the interval was configurable, which were 5 s.
+    integer("cadence_seconds"),
 )
 
 

@@ -187,6 +187,10 @@ test.describe("Browser onboarding", () => {
           .getByRole("navigation", { name: "Breadcrumbs" })
           .getByRole("link", { name: "Library" }),
       ).toHaveAttribute("href", "/");
+      await expect(page.getByRole("link", { name: "Record printer telemetry" })).toHaveAttribute(
+        "href",
+        "/setup-telemetry",
+      );
       await page.getByRole("link", { name: "Customize previews" }).click();
       await expect(page).toHaveURL(/\/setup-appearance$/);
       await expect(page.getByRole("heading", { name: "Customize previews" })).toBeVisible();

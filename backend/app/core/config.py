@@ -24,6 +24,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.host_cpus import default_native_jobs
 from app.core.telemetry_retention import MAX_DAYS, RetentionText
+from app.core.telemetry_sampling import DEFAULT_TELEMETRY_INTERVAL, TelemetryInterval
 
 # ---------------------------------------------------------------------------
 # Shared overlay dict — written by runtime_config, read by ConfigResolver.
@@ -225,6 +226,7 @@ class Settings(BaseSettings):
     api_runs_jobs: bool = True
     analytics_url: SecretStr = SecretStr("")
     analytics_telemetry_enabled: bool = False
+    analytics_telemetry_interval: TelemetryInterval = DEFAULT_TELEMETRY_INTERVAL
     analytics_telemetry_retention: RetentionText | None = None
     analytics_telemetry_retention_days: int = Field(default=90, ge=1, le=MAX_DAYS)
     executor_id: str | None = Field(default=None, min_length=1, max_length=128)

@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.core.telemetry_sampling import TelemetryInterval
 from app.core.time import ensure_utc, utcnow
 from app.db.models import DerivativeKind, FileType, InsightKind, PrintJobState
 from app.modules.administration import runtime_config
@@ -68,6 +69,7 @@ class TestFleetImbalance:
                 if not gap or seconds != 20
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
 
         results = evaluate_operations(db_session, path)

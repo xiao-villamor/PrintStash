@@ -4,12 +4,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
+from app.core.telemetry_sampling import LONGEST_SAMPLE_SECONDS
 from app.core.time import ensure_utc
 from app.modules.analytics.duckdb_state_rollups import (
     STATE_ROLLUP_TABLE,
     has_state_rollups,
 )
-from app.modules.analytics.layout import SAMPLE_SECONDS
+from app.modules.analytics.duckdb_telemetry import sample_seconds
 from app.modules.analytics.telemetry import TelemetryPrinterState
 
 if TYPE_CHECKING:
@@ -59,13 +60,15 @@ class PrinterUtilization:
 
 # Existing vaults keep serving the same intervals until their next telemetry
 # write builds the derived table. Include a possible preceding observation.
+# Each sample covers its own interval; the lookback reaches a sample taken at
+# the longest interval before the range that still covers its start.
 _RAW_SPANS = """
     SELECT t.printer_id, t.sampled_at AS starts_at,
-           least(t.sampled_at + $cadence::INTERVAL, lead(t.sampled_at) OVER w) AS ends_at,
+           least(t.sampled_at + to_seconds({seconds}), lead(t.sampled_at) OVER w) AS ends_at,
            t.state
     FROM printer_telemetry t
     JOIN requested p USING (printer_id)
-    WHERE sampled_at > $start_at::TIMESTAMP - $cadence::INTERVAL
+    WHERE sampled_at > $start_at::TIMESTAMP - $lookback::INTERVAL
       AND sampled_at < $end_at::TIMESTAMP
     WINDOW w AS (PARTITION BY t.printer_id ORDER BY sampled_at)
 """
@@ -223,8 +226,8 @@ def _read_intervals(
         "SELECT 1 FROM information_schema.tables "
         "WHERE table_schema = 'main' AND table_name = 'printer_telemetry'"
     ).fetchone():
-        observed = _RAW_SPANS
-        bindings["cadence"] = timedelta(seconds=SAMPLE_SECONDS)
+        observed = _RAW_SPANS.format(seconds=sample_seconds(engine, "t."))
+        bindings["lookback"] = timedelta(seconds=LONGEST_SAMPLE_SECONDS)
     else:
         observed = _EMPTY_SPANS
     return engine.execute(
