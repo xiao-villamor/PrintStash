@@ -64,8 +64,10 @@ def acquire(
                 session.commit()
                 session.refresh(existing)
                 return existing
+            # Rollback expires the row, which its holder may release meanwhile.
+            holder = existing.holder
             session.rollback()
-            raise FenceHeld(name, existing.holder)
+            raise FenceHeld(name, holder)
         fence = WorkFence(
             name=name,
             holder=holder,
