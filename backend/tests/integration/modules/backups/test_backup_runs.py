@@ -9,7 +9,7 @@ import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
 import app.modules.backups.retry_commands as backup_retry_retry_commands
 from app.db.models import StorageConnectionPurpose
-from tests.factories import build_storage_connection
+from tests.factories import build_backup_run, build_storage_connection
 
 
 def _retry_now(result_id: str) -> dict:
@@ -769,3 +769,19 @@ class TestUnavailableRetryBindings:
             result.kind = "s3"
         with pytest.raises(RetryRefused, match=reason):
             binding_for(result)
+
+
+class TestExecutionHealth:
+    def test_reports_the_highest_run_id_among_tied_creations(self, db_session):
+        from app.core.time import utcnow
+        from app.modules.backups.backup_runs import execution_health
+
+        tied = utcnow()
+        build_backup_run(db_session, id="run-tied-a", created_at=tied, outcome="failed")
+        build_backup_run(
+            db_session, id="run-tied-b", created_at=tied, outcome="completed"
+        )
+
+        health = execution_health()
+
+        assert (health["latest_run_id"], health["ok"]) == ("run-tied-b", True)

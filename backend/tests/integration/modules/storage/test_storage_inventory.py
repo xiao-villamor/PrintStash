@@ -467,6 +467,32 @@ class TestInventory:
             1,
         ]
 
+    def test_capacity_activity_lists_tied_denials_newest_id_first(self, db_session):
+        from app.db.models import CapacityAdmissionEvent
+
+        tied = utcnow()
+        for index in range(3):
+            db_session.add(
+                CapacityAdmissionEvent(
+                    occurred_at=tied,
+                    operation_kind="artifact-upload",
+                    decision="deny",
+                    reason="insufficient_capacity",
+                    required_bytes=index + 1,
+                    reserved_bytes=0,
+                    headroom_bytes=0,
+                )
+            )
+        db_session.commit()
+
+        payload = capacity_activity(db_session).model_dump()
+
+        assert [row["required_bytes"] for row in payload["recent_denials"]] == [
+            3,
+            2,
+            1,
+        ]
+
 
 class TestRetiredPublicationInventory:
     def test_excludes_retired_history_from_current_byte_totals(

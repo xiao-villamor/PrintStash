@@ -813,6 +813,27 @@ class TestDeliverySource:
         # One channel's rate limit and ordering never hold up another's.
         assert notifications._channel_partition(item.subject_key) == str(ch.id)
 
+    def test_due_deliveries_sharing_a_retry_time_are_taken_by_id(self, db_session):
+        from app.core.time import utcnow
+
+        ch = _channel(db_session, events=[NotificationEventType.PRINTER_OFFLINE])
+        due = utcnow()
+        rows = [
+            _delivery(
+                db_session,
+                ch,
+                status=NotificationDeliveryStatus.PENDING,
+                next_retry_at=due,
+            )
+            for _ in range(3)
+        ]
+
+        items = self._pending(db_session, now=due, limit=2)
+
+        assert [item.subject_key for item in items] == [
+            f"channel/{ch.id}/delivery/{row.id}" for row in rows[:2]
+        ]
+
     def test_a_delivery_backing_off_is_not_yet_pending(self, db_session):
         from datetime import timedelta
 
