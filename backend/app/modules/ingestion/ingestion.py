@@ -26,7 +26,7 @@ from typing import (
     TypeVar,
 )
 
-from sqlalchemy import case, func, or_, update
+from sqlalchemy import case, exists, func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
@@ -35,6 +35,7 @@ from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import (
+    ArchiveMember,
     ArtifactMaterialRequirement,
     Collection,
     CollectionRole,
@@ -462,6 +463,24 @@ class ExternalIndexed:
     source_version_id: str | None = None
 
 
+@dataclass(frozen=True, kw_only=True)
+class ExternalArchived(ExternalIndexed):
+    """A model file inside an archive of an external library, indexed in place.
+
+    ``path`` and ``source_key`` name it with each archive as a folder. The
+    member is never extracted to be indexed: the scan streamed it through its
+    digest, so ``size`` is given here and the command's staged path is not
+    read. The Artifact's ``ArchiveMember`` row commits with it.
+    """
+
+    size: int
+    archive_key: str
+    chain: tuple[str, ...]
+    archive_size: int
+    archive_mtime: float | None = None
+    archive_etag: str | None = None
+
+
 Destination = VaultDestination | ExternalWriteback | ExternalIndexed
 
 
@@ -641,7 +660,9 @@ def _publish(
         # NAS path, not a key in the active vault backend (which may be
         # S3/WebDAV), so never ask that backend to stat it.
         return _Published(
-            command.staged_path.stat().st_size,
+            destination.size
+            if isinstance(destination, ExternalArchived)
+            else command.staged_path.stat().st_size,
             destination.source_mtime
             if destination.source_mtime is not None
             else _mtime(reserved.key),
@@ -782,6 +803,18 @@ def _record(
             session, command.direct_print, command.direct_printer_id, file_row.id
         )
 
+    if isinstance(destination, ExternalArchived):
+        session.add(
+            ArchiveMember(
+                file_id=file_row.id,
+                library_id=destination.library_id,
+                archive_key=destination.archive_key,
+                chain=list(destination.chain),
+                archive_size=destination.archive_size,
+                archive_mtime=destination.archive_mtime,
+                archive_etag=destination.archive_etag,
+            )
+        )
     retirements: tuple[Any, ...] = ()
     if command.provenance_context is not None:
         # The File id exists, but the Artifact has not yet become visible.
@@ -1039,15 +1072,23 @@ def resolve_write_target(
         return vault
 
     library_id: int | None = None
+    archived = exists().where(col(ArchiveMember.file_id) == col(File.id))
     existing_ext = session.exec(
         select(File).where(
             File.model_id == model.id,
             File.is_external == True,  # noqa: E712
             live(File),
+            ~archived,
         )
     ).first()
     if existing_ext is not None and existing_ext.external_library_id is not None:
         library_id = existing_ext.external_library_id
+    elif session.exec(
+        select(File.id).where(File.model_id == model.id, live(File), archived)
+    ).first():
+        # A Model found inside a source's archive keeps that archive as it
+        # is: what is added to it lives in the vault.
+        return vault
     elif target_library_id is not None:
         library_id = target_library_id
 

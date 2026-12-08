@@ -19,6 +19,7 @@ from printstash_core.mesh.preview_profile import ThumbnailSupersample
 from app.core.config import _overlay
 from app.modules.media import mesh_render, native_render
 from app.modules.media.mesh_telemetry import NativeRenderState
+from tests.fixtures.native_extension import importable
 from tests.fixtures.native_extension import (
     native_extension_dir as native_extension_dir,
 )
@@ -314,3 +315,30 @@ class TestGpuRoute:
 
         assert image == core.encode_rendered_pixels(frame, output_format="WEBP")
         assert native_render.stats()["state"] is None
+
+
+class TestImportable:
+    """The import scope native tests use must not outlive them (#730)."""
+
+    def test_unloads_a_module_imported_inside_it(self, monkeypatch, tmp_path):
+        (tmp_path / "printstash_native.py").write_text("ABI = -1\n")
+        monkeypatch.delitem(sys.modules, "printstash_native", raising=False)
+
+        with pytest.MonkeyPatch.context() as scoped:
+            with importable(scoped, tmp_path):
+                import printstash_native  # noqa: F401
+
+        assert "printstash_native" not in sys.modules
+
+    def test_restores_a_module_loaded_before_it(self, monkeypatch, tmp_path):
+        (tmp_path / "printstash_native.py").write_text("ABI = -1\n")
+        earlier = ModuleType("printstash_native")
+        monkeypatch.setitem(sys.modules, "printstash_native", earlier)
+
+        with pytest.MonkeyPatch.context() as scoped:
+            with importable(scoped, tmp_path):
+                import printstash_native
+
+                assert printstash_native is not earlier
+
+        assert sys.modules["printstash_native"] is earlier

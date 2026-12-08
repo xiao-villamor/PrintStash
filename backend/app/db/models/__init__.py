@@ -309,6 +309,12 @@ from .similarity import SimilarityReviewDecision as SimilarityReviewDecision
 from .similarity import SimilarityRun as SimilarityRun
 from .similarity import SimilarityRunPair as SimilarityRunPair
 from .sources import (
+    ArchiveIndexSkip as ArchiveIndexSkip,
+)
+from .sources import (
+    ArchiveMember as ArchiveMember,
+)
+from .sources import (
     ExternalLibrary as ExternalLibrary,
 )
 from .sources import (
@@ -358,6 +364,9 @@ from .types import (
     SUFFIX_TO_FILE_TYPE as SUFFIX_TO_FILE_TYPE,
 )
 from .types import ApiKeyAccess as ApiKeyAccess
+from .types import (
+    ArchiveSkipReason as ArchiveSkipReason,
+)
 from .types import ArtifactUploadState as ArtifactUploadState
 from .types import (
     CaptureProvider as CaptureProvider,

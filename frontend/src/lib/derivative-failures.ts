@@ -18,6 +18,10 @@ export type DerivativeFailureCause =
   | "storage_authentication_failed"
   | "storage_access_denied"
   | "storage_signature_invalid"
+  | "not_a_slicer_project"
+  | "sliced_project"
+  | "signed_project"
+  | "unsupported_project_setting"
   | "unknown";
 
 const CAUSES = {
@@ -45,6 +49,11 @@ const CAUSES = {
   storage_authentication_failed: "storage_authentication_failed",
   storage_access_denied: "storage_access_denied",
   storage_signature_invalid: "storage_signature_invalid",
+  not_a_slicer_project: "not_a_slicer_project",
+  sliced_project: "sliced_project",
+  signed_project: "signed_project",
+  invalid_project_profile: "file",
+  unsupported_project_setting: "unsupported_project_setting",
 } as const satisfies Record<string, DerivativeFailureCause>;
 
 function isKnownReason(reason: string): reason is keyof typeof CAUSES {
@@ -80,6 +89,22 @@ export function derivativeFailureDetail(cause: DerivativeFailureCause): MessageD
     case "storage":
       return uiMessage(
         "PrintStash couldn't read or save this file in storage. Check that the storage is reachable, then try again.",
+      );
+    case "not_a_slicer_project":
+      return uiMessage(
+        "Only projects saved by OrcaSlicer or Bambu Studio can be converted for the other slicer.",
+      );
+    case "sliced_project":
+      return uiMessage(
+        "This project already holds sliced G-code, which can't be moved to another slicer. Download the original instead.",
+      );
+    case "signed_project":
+      return uiMessage(
+        "This project is signed, and converting it would break the signature. Download the original instead.",
+      );
+    case "unsupported_project_setting":
+      return uiMessage(
+        "This project uses a setting that can't be translated safely, such as a per-object override or nozzles of different sizes. Download the original instead.",
       );
     case "unknown":
       return uiMessage(

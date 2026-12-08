@@ -56,6 +56,7 @@ class TestFileProjectProfile:
                 "wall_loops": None,
                 "infill_percent": None,
                 "plates": [],
+                "slicer": None,
             },
         }
 

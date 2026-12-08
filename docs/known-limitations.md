@@ -76,6 +76,9 @@ for published builds. Anything marked beta here remains beta.
   separate pool defaults.
 
 - Docker Compose is the recommended install path.
+- The container image bundles SQLite 3.54.1. A source install uses its Python's
+  SQLite; versions before 3.51.3 carry the upstream
+  [WAL-reset corruption race](https://sqlite.org/wal.html#walresetbug).
 - SQLite and local disk are the default path and the best-tested path for home
   installs.
 - Local data and thumbnail roots are bound to the installation with a role-specific
@@ -261,6 +264,12 @@ for published builds. Anything marked beta here remains beta.
   devices, and names that are not UTF-8 are refused. Compressed RAR members need `bsdtar`, which the container image
   includes; uncompressed members are read without it. Browser captures and
   Pending Imports accept ZIP only.
+- A Library source that indexes the models inside its archives reads each
+  archive again whenever its size or modification time changes, and opening
+  one of its models extracts that model from the archive each time. On a remote
+  source both download the whole archive first, and an archive over 2 GiB is
+  skipped. Multi-volume archives and links inside archives are not read. A model
+  trashed from such an archive stays out until the archive itself changes.
 - The G-code toolpath viewer is a browser-side visualization aid. It is not a
   slicer-grade simulator and does not validate firmware-specific macros,
   acceleration, pressure advance, or printer safety. Previews retain all printable

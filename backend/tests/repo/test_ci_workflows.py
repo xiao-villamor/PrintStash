@@ -194,6 +194,21 @@ class TestQuickGate:
             assert command in commands
         assert not job.get("needs") and not job.get("if")
 
+    def test_checks_the_canonical_3mf_crate_with_the_image_toolchain(self) -> None:
+        job = _workflow("ci.yml")["jobs"]["native-kernels"]
+        (step,) = [
+            step
+            for step in job["steps"]
+            if step.get("working-directory") == "backend/packages/printstash-3mf"
+        ]
+
+        for command in (
+            "cargo fmt --check",
+            "cargo clippy --locked --all-targets -- -D warnings",
+            "cargo test --locked",
+        ):
+            assert command in step["run"]
+
     def test_frontend_app_partitions_cover_every_shard_once(self) -> None:
         job = _workflow("ci.yml")["jobs"]["frontend-tests"]
         commands = _commands(job)

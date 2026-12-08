@@ -28,6 +28,8 @@ import type { FileRead } from "@/types";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 
 const SLICER_URL = "/api/v1/files/20/download?token=not-a-real-token&name=cube.stl";
+const ORIGINAL = { url: SLICER_URL, converted_for: null };
+const CONVERTED_URL = "/api/v1/files/20/slicer/t/project-conversion/bracket%20(Bambu%20Studio).3mf";
 
 const realLocation = window.location;
 
@@ -44,7 +46,7 @@ function captureNavigation() {
 function renderButton(options: RenderAppOptions & { fileType?: string } = {}) {
   const { fileType = "stl", routes = {}, ...rest } = options;
   return renderApp(<SlicerOpenButton fileId={20} fileType={fileType} />, {
-    routes: { "GET /api/v1/files/20/slicer-url": json({ url: SLICER_URL }), ...routes },
+    routes: { "GET /api/v1/files/20/slicer-url": json(ORIGINAL), ...routes },
     ...rest,
   });
 }
@@ -56,6 +58,7 @@ beforeEach(() => {
 afterEach(() => {
   Object.defineProperty(window, "location", { configurable: true, value: realLocation });
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("SlicerOpenButton", () => {
@@ -157,6 +160,126 @@ describe("SlicerOpenButton", () => {
         ),
       ).toBeInTheDocument();
     });
+  });
+});
+
+describe("SlicerOpenButton project conversion", () => {
+  // An OrcaSlicer project opened in Bambu Studio (or the reverse) is converted
+  // on the server first, and the slicer receives the converted project.
+  it("names the slicer so the server can convert a foreign project", async () => {
+    const user = userEvent.setup();
+    captureNavigation();
+    const { requests } = renderButton({ fileType: "3mf" });
+    await user.click(screen.getByRole("button", { name: "Open in slicer" }));
+
+    await user.click(screen.getByRole("menuitem", { name: "Bambu Studio" }));
+
+    await waitFor(() =>
+      expect(requests().map((call) => call.url)).toContainEqual(
+        expect.stringContaining("/slicer-url?slicer=bambu_studio"),
+      ),
+    );
+  });
+
+  it("opens the converted project once it is ready", async () => {
+    const user = userEvent.setup();
+    const assign = captureNavigation();
+    let asked = 0;
+    renderButton({
+      fileType: "3mf",
+      routes: {
+        "GET /api/v1/files/20/slicer-url": () =>
+          (asked += 1) === 1
+            ? json({ kind: "project_conversion", state: "queued" }, 202)
+            : json({ url: CONVERTED_URL, converted_for: "bambu_studio" }),
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "Open in slicer" }));
+
+    await user.click(screen.getByRole("menuitem", { name: "Bambu Studio" }));
+
+    expect(await screen.findByText("Preparing this project for Bambu Studio…")).toBeVisible();
+    await waitFor(
+      () =>
+        expect(assign).toHaveBeenCalledWith(
+          expect.stringContaining(encodeURIComponent("project-conversion")),
+        ),
+      { timeout: 3000 },
+    );
+  });
+
+  it("hands a slow conversion back as a button to press", async () => {
+    // A browser only launches a slicer shortly after the click that asked for
+    // it, so a long wait ends with a button the user presses again.
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => (clock += 5000));
+    const user = userEvent.setup();
+    const assign = captureNavigation();
+    let asked = 0;
+    renderButton({
+      fileType: "3mf",
+      routes: {
+        "GET /api/v1/files/20/slicer-url": () =>
+          (asked += 1) === 1
+            ? json({ kind: "project_conversion", state: "running" }, 202)
+            : json({ url: CONVERTED_URL, converted_for: "bambu_studio" }),
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "Open in slicer" }));
+    await user.click(screen.getByRole("menuitem", { name: "Bambu Studio" }));
+
+    const open = await screen.findByRole(
+      "button",
+      { name: "Open in Bambu Studio" },
+      { timeout: 3000 },
+    );
+    expect(screen.getByText("Project ready for Bambu Studio")).toBeVisible();
+    expect(assign).not.toHaveBeenCalled();
+
+    await user.click(open);
+
+    expect(assign).toHaveBeenCalledWith(
+      expect.stringContaining(encodeURIComponent("project-conversion")),
+    );
+  });
+
+  it("explains a project it could not convert", async () => {
+    const user = userEvent.setup();
+    const assign = captureNavigation();
+    renderButton({
+      fileType: "3mf",
+      routes: {
+        "GET /api/v1/files/20/slicer-url": json(
+          { kind: "project_conversion", state: "failed", detail: "signed_project" },
+          422,
+        ),
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "Open in slicer" }));
+
+    await user.click(screen.getByRole("menuitem", { name: "Bambu Studio" }));
+
+    expect(
+      await screen.findByText(
+        "This project is signed, and converting it would break the signature. Download the original instead.",
+      ),
+    ).toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("asks for the original in a slicer whose projects are not converted", async () => {
+    const user = userEvent.setup();
+    captureNavigation();
+    const { requests } = renderButton({ fileType: "3mf" });
+    await user.click(screen.getByRole("button", { name: "Open in slicer" }));
+
+    await user.click(screen.getByRole("menuitem", { name: "PrusaSlicer" }));
+
+    await waitFor(() =>
+      expect(requests().map((call) => call.url)).toContainEqual(
+        expect.stringMatching(/\/slicer-url$/),
+      ),
+    );
   });
 });
 

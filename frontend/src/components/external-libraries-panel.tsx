@@ -14,6 +14,7 @@ import {
 } from "@/components/settings-card";
 import { Switch } from "@/components/ui/switch";
 import { describeSourceLocation } from "@/lib/library-source-location";
+import { ARCHIVE_SKIP_REASONS, isArchiveSkipReason } from "@/lib/archive-skip-reasons";
 import {
   REMOTE_STORAGE_KINDS,
   isLibrarySourceKind,
@@ -53,6 +54,7 @@ import type {
   ExternalLibrary,
   ExternalLibraryCollectionMode,
   ExternalLibraryCreate,
+  ExternalLibraryScanSummary,
   ExternalLibraryWatchMode,
   LibrarySourceKind,
 } from "@/types";
@@ -297,6 +299,45 @@ function ScheduleControl({
         />
       )}
     </div>
+  );
+}
+
+/** What an indexing scan could not open inside the source's archives. */
+function ArchiveSkips({ summary }: { summary: ExternalLibraryScanSummary }) {
+  const counts = Object.entries(summary.archive_skips ?? {}).filter(([, count]) => count > 0);
+  if (counts.length === 0) return null;
+  const total = counts.reduce((sum, [, count]) => sum + count, 0);
+  const sample = summary.archive_skip_sample ?? [];
+  return (
+    <SettingsNotice
+      tone="info"
+      role="status"
+      className="mt-2"
+      title={uiText("{value1} parts of archives were not indexed", { value1: String(total) })}
+    >
+      <p>
+        {counts
+          .map(([reason, count]) =>
+            uiText("{value1}: {value2}", {
+              value1: isArchiveSkipReason(reason) ? uiText(ARCHIVE_SKIP_REASONS[reason]) : reason,
+              value2: String(count),
+            }),
+          )
+          .join(" · ")}
+      </p>
+      {sample.length > 0 && (
+        <ul className="mt-1 font-mono">
+          {sample.map((line) => (
+            <li key={line} className="truncate">
+              {line}
+            </li>
+          ))}
+          {total > sample.length && (
+            <li>{uiText("and {value1} more", { value1: String(total - sample.length) })}</li>
+          )}
+        </ul>
+      )}
+    </SettingsNotice>
   );
 }
 
@@ -958,7 +999,11 @@ function AdminLibrarySourcesPanel({
                             lib.collection_mode === "mirror"
                               ? uiText("Mirrors subfolders → collections")
                               : uiText("Single collection"),
-                            lib.archive_mode === "list" ? uiText("Lists archives") : null,
+                            lib.archive_mode === "list"
+                              ? uiText("Lists archives")
+                              : lib.archive_mode === "index"
+                                ? uiText("Indexes archives")
+                                : null,
                             describeSchedule(lib.scan_schedule),
                             watchStatus(lib),
                             uiText("Last scan {date}", { date: formatDate(lib.last_scanned_at) }),
@@ -990,6 +1035,8 @@ function AdminLibrarySourcesPanel({
                                 : ""}
                             </p>
                           )}
+                        {(lib.last_scan_status === "ok" || lib.last_scan_status === "partial") &&
+                          s && <ArchiveSkips summary={s} />}
                         {lib.last_scan_status === "error" && pending === null && (
                           <p className="text-xs text-destructive">
                             {s?.error || uiText("Last scan failed")}
