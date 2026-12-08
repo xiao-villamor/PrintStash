@@ -29937,6 +29937,11 @@
             "title": "Storage Provider Config",
             "type": "object"
           },
+          "storage_provider_unreadable": {
+            "default": false,
+            "title": "Storage Provider Unreadable",
+            "type": "boolean"
+          },
           "storage_tier": {
             "default": "unguarded",
             "title": "Storage Tier",

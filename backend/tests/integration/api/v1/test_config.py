@@ -612,6 +612,57 @@ class TestUpdateConfig:
         assert provider["host_key"] == "nas.example.test ssh-ed25519 AAAA"
         assert provider["secret_fields_set"] == ["password"]
 
+    @staticmethod
+    def _corrupt_sftp_secrets(db_session: Session) -> SystemConfig:
+        config = runtime_config.get_or_create(db_session)
+        config.storage_provider = "sftp"
+        config.storage_provider_config_json = json.dumps(
+            {
+                "provider": "sftp",
+                "host": "nas.example.test",
+                "username": "printstash",
+                "root": "models",
+            }
+        )
+        config.storage_provider_secret_json = '{"password": '
+        db_session.add(config)
+        db_session.commit()
+        return config
+
+    def test_flags_an_unreadable_stored_provider_on_read(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        self._corrupt_sftp_secrets(db_session)
+
+        response = client.get("/api/v1/config", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert response.json()["storage_provider"] == "sftp"
+        assert response.json()["storage_provider_unreadable"] is True
+        assert response.json()["storage_provider_config"] == {}
+
+    def test_refuses_an_edit_that_would_merge_into_an_unreadable_provider(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        config = self._corrupt_sftp_secrets(db_session)
+
+        response = client.put(
+            "/api/v1/config",
+            headers=auth_headers,
+            json={
+                "storage_provider": "sftp",
+                "storage_provider_config": {
+                    "provider": "sftp",
+                    "host_key": "nas.example.test ssh-ed25519 AAAA",
+                },
+            },
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "stored_provider_configuration_invalid"
+        db_session.refresh(config)
+        assert config.storage_provider_secret_json == '{"password": '
+
     def test_rejects_a_new_sftp_config_without_a_host_key(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:

@@ -216,7 +216,11 @@ export function StorageConfigCard({
             phase: "required",
             problem: status === 412 || status === 428 ? "conflict" : "unconfirmed",
           });
-        setErrorMsg(parseApiError(error).message);
+        setErrorMsg(
+          parseApiError(error).code === "stored_provider_configuration_invalid"
+            ? t("settings.storageProviderUnreadableSave")
+            : parseApiError(error).message,
+        );
       }
     }
   }
@@ -434,6 +438,22 @@ export function StorageConfigCard({
               </div>
             )}
 
+          {cfg?.storage_provider_unreadable && (
+            <div
+              role="alert"
+              className="flex items-start gap-3 rounded-lg border border-border bg-card p-3"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+              <div>
+                <p className="text-sm font-semibold text-foreground">
+                  {t("settings.storageProviderUnreadableTitle")}
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  {t("settings.storageProviderUnreadableDescription")}
+                </p>
+              </div>
+            </div>
+          )}
           {storageHealth && !storageHealth.ok && (
             <div
               role="alert"
