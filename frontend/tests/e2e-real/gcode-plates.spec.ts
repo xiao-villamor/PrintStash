@@ -484,7 +484,11 @@ test.describe("Sliced G-code plates", () => {
       ).toBeChecked();
       await send.getByRole("button", { name: "Destination", exact: true }).click();
       const destination = page.getByRole("dialog", { name: "Destination", exact: true });
-      await destination.getByRole("option", { name: new RegExp(`^${name}-printer\\b`) }).click();
+      const printerOption = destination.getByRole("option", {
+        name: new RegExp(`^${name}-printer\\b`),
+      });
+      if ((await printerOption.getAttribute("aria-selected")) !== "true")
+        await printerOption.click();
       await destination.getByRole("button", { name: "Done", exact: true }).click();
       await send.getByRole("checkbox", { name: "Start print immediately" }).check();
       await page.screenshot({ path: test.info().outputPath("sliced-revision-send.png") });

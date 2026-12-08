@@ -35,6 +35,8 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Changed
 
+- Prepare print preselects the sole eligible printer for sending or manually queueing a revision.
+
 - The browser extension's Settings tab groups its preferences like PrintStash Settings. The page button's style and corner sit beside a live preview and dim while the button is off. Its switches match the app's.
 
 ### Fixed

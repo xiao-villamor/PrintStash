@@ -723,7 +723,7 @@ describe("SendToButtons sliced archives", () => {
     await userEvent.click(screen.getByRole("radio", { name: /^Plate 02/ }));
     expect(screen.getByRole("radio", { name: /^Plate 02/ })).toBeChecked();
   });
-  it("carries the preview plate into Prepare print while requiring a printer", async () => {
+  it("carries the preview plate and sole printer into Prepare print", async () => {
     const onDelivered = vi.fn<(fileId: number, message: string) => void>();
     renderPanel({
       open: true,
@@ -735,8 +735,33 @@ describe("SendToButtons sliced archives", () => {
     expect(
       await screen.findByRole("radio", { name: /Plate 10.*Selected in preview/ }),
     ).toBeChecked();
+    expect(screen.getByRole("button", { name: "Destination" })).toHaveTextContent("Farm printer");
+    expect(screen.getByRole("button", { name: "Send to printer" })).toBeEnabled();
+    expect(sendToPrinter).not.toHaveBeenCalled();
+  });
+
+  it("preselects the sole eligible printer for a manual queue", () => {
+    renderPanel({ open: true, onDelivered: vi.fn(), initialDeliveryMode: "queue" });
+    expect(screen.getByRole("button", { name: "Printer" })).toHaveTextContent("Farm printer");
+    expect(enqueueFleetJob).not.toHaveBeenCalled();
+  });
+
+  it("asks for a destination when several printers accept the revision", () => {
+    renderPanel({
+      open: true,
+      onDelivered: vi.fn(),
+      printers: [printer, { ...printer, id: 8, name: "Other printer" }],
+    });
     expect(screen.getByText("Choose a printer to continue.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+  });
+
+  it("keeps a cleared destination after the printer list refreshes", async () => {
+    const { client } = renderPanel({ open: true, onDelivered: vi.fn() });
+    await userEvent.click(screen.getByRole("button", { name: "Remove Farm printer" }));
+    act(() => client.setQueryData(queryKeys.printers, [{ ...printer, name: "Renamed printer" }]));
+    expect(screen.getByText("Choose a printer to continue.")).toBeVisible();
+    expect(sendToPrinter).not.toHaveBeenCalled();
   });
 
   it("requires a choice when several plates exist", async () => {
