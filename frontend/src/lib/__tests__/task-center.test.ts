@@ -1429,10 +1429,48 @@ describe("createImportJobSynchronizer", () => {
     socket.deliver({ type: "job", job_id: "burst-job", state: "running" });
     await vi.advanceTimersByTimeAsync(100);
     socket.deliver({ type: "job", job_id: "burst-job", state: "completed" });
+    await vi.advanceTimersByTimeAsync(100);
+    socket.deliver({ type: "job", job_id: "burst-job", state: "completed" });
     await vi.advanceTimersByTimeAsync(150);
 
     expect(listJobs).toHaveBeenCalledTimes(2);
     expect(tc.listTasks()).toMatchObject([{ jobId: "burst-job", status: "completed" }]);
+    stop();
+  });
+
+  it("refreshes a running Job's progress at most every two seconds", async () => {
+    listJobs.mockResolvedValue([aJob({ job_id: "scan-job", state: "running", progress: 10 })]);
+    const stop = tc.startImportJobSync();
+    onTestFinished(stop);
+    await handshake();
+    expect(listJobs).toHaveBeenCalledTimes(1);
+    listJobs.mockResolvedValue([aJob({ job_id: "scan-job", state: "running", progress: 40 })]);
+
+    // A scan reports progress several times a second.
+    for (let elapsed = 0; elapsed < 4000; elapsed += 100) {
+      socket.deliver({ type: "job", job_id: "scan-job", state: "running" });
+      await vi.advanceTimersByTimeAsync(100);
+    }
+
+    expect(listJobs).toHaveBeenCalledTimes(3);
+    expect(tc.listTasks()).toMatchObject([{ jobId: "scan-job", progress: 40 }]);
+    stop();
+  });
+
+  it("refreshes a running Job's change of state within the batch window", async () => {
+    listJobs.mockResolvedValue([aJob({ job_id: "scan-job", state: "running" })]);
+    const stop = tc.startImportJobSync();
+    onTestFinished(stop);
+    await handshake();
+    socket.deliver({ type: "job", job_id: "scan-job", state: "running" });
+    await vi.advanceTimersByTimeAsync(100);
+    listJobs.mockResolvedValue([aJob({ job_id: "scan-job", state: "completed" })]);
+
+    socket.deliver({ type: "job", job_id: "scan-job", state: "completed" });
+    await vi.advanceTimersByTimeAsync(250);
+
+    expect(listJobs).toHaveBeenCalledTimes(2);
+    expect(tc.listTasks()).toMatchObject([{ jobId: "scan-job", status: "completed" }]);
     stop();
   });
 
