@@ -118,6 +118,112 @@ class TestResolveCollections:
         assert revived.deleted_at is None
 
 
+class TestConcurrentCreation:
+    """Two imports creating the same new collection or tag at once (benchmark C).
+
+    The other writer commits between this writer's lookup and its insert, so
+    the insert meets the unique index. The loser must adopt the winner's row
+    instead of failing its import.
+    """
+
+    @staticmethod
+    def _commit_first_from_another_session(session, row_for) -> None:
+        from sqlalchemy import event
+
+        from app.db.session import get_session_factory
+
+        @event.listens_for(session, "before_flush", once=True)
+        def _other_writer_wins(*_args) -> None:
+            with get_session_factory().session() as other:
+                other.add(row_for())
+                other.commit()
+
+    def test_collection_adopts_the_row_another_writer_created(
+        self, threaded_hub_db
+    ) -> None:
+        from sqlmodel import func, select
+
+        from app.db.models import Collection
+        from app.db.session import get_session_factory
+        from app.modules.library.taxonomy import resolve_or_create_collection
+
+        with get_session_factory().session() as session:
+            self._commit_first_from_another_session(
+                session,
+                lambda: Collection(name="Brackets", slug="brackets", path="brackets"),
+            )
+            resolved = resolve_or_create_collection(session, "Brackets")
+
+            assert resolved is not None
+            assert resolved.path == "brackets"
+            count = session.exec(
+                select(func.count()).where(Collection.path == "brackets")
+            ).one()
+            assert count == 1
+
+    def test_collection_in_transaction_adopts_the_row_another_writer_created(
+        self, threaded_hub_db
+    ) -> None:
+        from sqlmodel import func, select
+
+        from app.db.models import Collection
+        from app.db.session import get_session_factory
+        from app.modules.library.taxonomy import (
+            resolve_or_create_collection_in_transaction,
+        )
+
+        with get_session_factory().session() as session:
+            self._commit_first_from_another_session(
+                session,
+                lambda: Collection(name="Brackets", slug="brackets", path="brackets"),
+            )
+            resolved = resolve_or_create_collection_in_transaction(session, "Brackets")
+            session.commit()
+
+            assert resolved is not None
+            count = session.exec(
+                select(func.count()).where(Collection.path == "brackets")
+            ).one()
+            assert count == 1
+
+    def test_tag_in_transaction_adopts_the_row_another_writer_created(
+        self, threaded_hub_db
+    ) -> None:
+        from sqlmodel import func, select
+
+        from app.db.models import Tag
+        from app.db.session import get_session_factory
+        from app.modules.library.taxonomy import resolve_or_create_tags_in_transaction
+
+        with get_session_factory().session() as session:
+            self._commit_first_from_another_session(
+                session, lambda: Tag(name="PLA", slug="pla")
+            )
+            resolved = resolve_or_create_tags_in_transaction(session, ["PLA"])
+            session.commit()
+
+            assert [tag.slug for tag in resolved] == ["pla"]
+            count = session.exec(select(func.count()).where(Tag.slug == "pla")).one()
+            assert count == 1
+
+    def test_tag_adopts_the_row_another_writer_created(self, threaded_hub_db) -> None:
+        from sqlmodel import func, select
+
+        from app.db.models import Tag
+        from app.db.session import get_session_factory
+        from app.modules.library.taxonomy import resolve_or_create_tags
+
+        with get_session_factory().session() as session:
+            self._commit_first_from_another_session(
+                session, lambda: Tag(name="PLA", slug="pla")
+            )
+            resolved = resolve_or_create_tags(session, ["PLA"])
+
+            assert [tag.slug for tag in resolved] == ["pla"]
+            count = session.exec(select(func.count()).where(Tag.slug == "pla")).one()
+            assert count == 1
+
+
 class TestResolveCollectionInTransaction:
     def test_creates_hierarchy_without_committing(self, db_session) -> None:
         from app.modules.library.taxonomy import (
