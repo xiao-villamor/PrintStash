@@ -6833,5 +6833,10 @@
   "removal_approval_stale": "The number of missing files changed since you reviewed it. Review the removals again.",
   "root_path_missing_or_unreadable": "The library folder is missing or unreadable. Check its path, mount, and permissions.",
   "root_changed_during_scan": "The library folder was replaced during the scan. Nothing was changed; scan again once the mount is stable.",
-  "New revisions will be saved in the “{value1}” folder instead of the vault. PrintStash adds one small marker file there, so the folder must be writable.": "New revisions will be saved in the “{value1}” folder instead of the vault. PrintStash adds one small marker file there, so the folder must be writable."
+  "New revisions will be saved in the “{value1}” folder instead of the vault. PrintStash adds one small marker file there, so the folder must be writable.": "New revisions will be saved in the “{value1}” folder instead of the vault. PrintStash adds one small marker file there, so the folder must be writable.",
+  "Index models inside archives": "Index models inside archives",
+  "Models inside ZIP, 7z, RAR and tar files, and inside the archives they hold, are indexed where they lie. Archives are read, never extracted or copied.": "Models inside ZIP, 7z, RAR and tar files, and inside the archives they hold, are indexed where they lie. Archives are read, never extracted or copied.",
+  "Indexes archives": "Indexes archives",
+  "{value1} parts of archives were not indexed": "{value1} parts of archives were not indexed",
+  "{value1}: {value2}": "{value1}: {value2}"
 }

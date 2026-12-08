@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from itertools import batched
 from pathlib import Path, PurePosixPath
 from time import monotonic
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 
 from croniter import croniter
 from printstash_core.files import slugify
@@ -37,6 +37,8 @@ from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     SUFFIX_TO_FILE_TYPE,
+    ArchiveMember,
+    ArchiveSkipReason,
     Collection,
     ExternalLibrary,
     ExternalLibraryArchiveMode,
@@ -50,10 +52,12 @@ from app.db.models import (
     JobKind,
     LibrarySourceKind,
     Model,
+    SourceArchive,
 )
 from app.db.projections import content_changed
 from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
+from app.modules.ingestion.archive_walk import RefusedArchive
 from app.modules.ingestion.ingestion import (
     ArtifactCommand,
     ExternalIndexed,
@@ -79,8 +83,14 @@ from app.modules.storage.root_markers import (
 from app.modules.work.contracts import JobContext, JobOutcome
 from app.modules.work.jobs import failure_of
 
-from . import source_archives
+from . import archived_models, source_archives
 from .absence_guard import AbsenceEvidence, AbsenceVerdict, judge_absences
+from .linked_files import (
+    follow_moved_models,
+    invalidate_derivatives,
+    move_linked_file,
+    remove_linked_file,
+)
 from .root_binding import (
     ExternalRootBindingError,
     assert_root_binding,
@@ -174,6 +184,10 @@ class ScanSummary:
     moved: int = 0
     # Archive files the scan listed (sources that list archives).
     archives: int = 0
+    # Parts of archives that were not read, by reason, and some of them
+    # (sources that index archives); they describe the archives as they are.
+    archive_skips: dict[str, int] = field(default_factory=dict)
+    archive_skip_sample: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     error: Optional[str] = None
     aborted: bool = False
@@ -190,6 +204,8 @@ class ScanSummary:
             "skipped": self.skipped,
             "moved": self.moved,
             "archives": self.archives,
+            "archive_skips": self.archive_skips,
+            "archive_skip_sample": self.archive_skip_sample,
             "errors": self.errors,
             "error": self.error,
             "aborted": self.aborted,
@@ -214,24 +230,6 @@ class _RemovalJudgement:
     """
 
     pending: int | None
-
-
-def _content_changed(session: Session, file_row: File) -> None:
-    """Bytes behind an indexed Artifact changed: its derivatives are stale.
-
-    A derivative is a function of an Artifact's bytes, and an external
-    Artifact's row survives an in-place edit on the NAS. Forgetting every kind
-    at its current recipe makes the derivative sources re-derive it; the old
-    outputs stay visible until the new ones are ready.
-    """
-    from app.modules.derivatives import records
-    from app.modules.derivatives.jobs import nudge_for
-    from app.modules.derivatives.kinds import recipes_for
-
-    records.invalidate(session, file_row, list(recipes_for(file_row)))
-    session.commit()
-    session.refresh(file_row)
-    nudge_for(session, file_row)
 
 
 _DIRECTORY_FLAGS = (
@@ -408,15 +406,17 @@ def _walk_pinned(
 def _descriptor_path(fd: int) -> Path:
     """A path that reopens exactly the pinned descriptor ``fd``.
 
-    ``/proc/self/fd`` on Linux; ``/dev/fd`` elsewhere (macOS), where opening
-    it duplicates the same open file.
+    ``/proc/<pid>/fd`` on Linux, which a helper process (an archive
+    extractor) can open too; ``/dev/fd`` elsewhere (macOS), where opening it
+    duplicates the same open file.
     """
-    proc = Path(f"/proc/self/fd/{fd}")
+    proc = Path(f"/proc/{os.getpid()}/fd/{fd}")
     return proc if proc.parent.is_dir() else Path(f"/dev/fd/{fd}")
 
 
 @contextmanager
-def _open_pinned_file(snapshot: _PinnedSnapshot, entry: _PinnedFile):
+def _open_pinned_file(snapshot: _PinnedSnapshot, entry: _PinnedFile) -> Iterator[Path]:
+    """Pin the walked file, refusing one that changed; yields a path to it."""
     fd = os.open(
         entry.name,
         os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
@@ -436,7 +436,7 @@ def _open_pinned_file(snapshot: _PinnedSnapshot, entry: _PinnedFile):
         current[entry.path] = _descriptor_path(fd)
         token = _PINNED_READ_PATHS.set(current)
         try:
-            yield
+            yield current[entry.path]
         finally:
             _PINNED_READ_PATHS.reset(token)
     finally:
@@ -676,68 +676,8 @@ def _reindex_changed(
     session.add(file_row)
     # One commit: a new signature is only ever confirmed together with the
     # invalidation of what was derived from the old bytes.
-    _content_changed(session, file_row)
+    invalidate_derivatives(session, file_row)
     return True
-
-
-def _move_external_file(
-    session: Session,
-    file_row: File,
-    *,
-    path: str,
-    source_key: str,
-    source_mtime: float | None,
-) -> None:
-    """Point an indexed Artifact at the new location of its unchanged bytes.
-
-    A file moved or renamed inside its source keeps its File: its id, its
-    derivatives (a function of the bytes, which are the same) and every link
-    to it. Only the location changes.
-    """
-    file_row.path = path
-    file_row.source_key = source_key
-    file_row.original_filename = PurePosixPath(source_key).name
-    file_row.source_mtime = source_mtime
-    file_row.source_verified_at = utcnow()
-    session.add(file_row)
-    content_changed(session, "model", [file_row.model_id])
-    session.commit()
-
-
-def _follow_moved_models(
-    session: Session,
-    library: ExternalLibrary,
-    model_ids: set[int],
-    collection_for: Callable[[str], Collection | None],
-) -> None:
-    """File a moved Model under the mirrored folder that now holds it.
-
-    Only when every live file of the Model in this source shares one folder:
-    a Model split across folders keeps the collection it has, and so does one
-    whose folder maps to no collection. ``collection_for`` maps one of the
-    files' source keys to its mirrored collection.
-    """
-    if library.collection_mode != ExternalLibraryCollectionMode.MIRROR:
-        return
-    for model_id in sorted(model_ids):
-        keys = session.exec(
-            select(File.source_key).where(
-                File.model_id == model_id,
-                File.external_library_id == library.id,
-                live(File),
-            )
-        ).all()
-        present = [key for key in keys if key]
-        if len({PurePosixPath(key).parent for key in present}) != 1:
-            continue
-        model = session.get(Model, model_id)
-        collection = collection_for(present[0])
-        if model is None or collection is None or model.collection_id == collection.id:
-            continue
-        model.collection_id = collection.id
-        session.add(model)
-        content_changed(session, "model", [model_id])
-        session.commit()
 
 
 def _mounted_collection(session: Session, source_key: str) -> Collection | None:
@@ -792,64 +732,113 @@ def _remote_archive_home(
     return home
 
 
-def _list_mounted_archives(
+@dataclass
+class _ArchiveMoves:
+    """Archives found at a new key holding what a vanished archive held."""
+
+    # New archive key -> the vanished archive's key.
+    origins: dict[str, str] = field(default_factory=dict)
+    # Readings made to compare, kept so the archive is not read twice.
+    readings: dict[str, archived_models.ArchiveReading] = field(default_factory=dict)
+
+
+def _find_archive_moves(
+    snapshot: _PinnedSnapshot,
+    listed: dict[str, _PinnedFile],
+    indexed: dict[str, archived_models.IndexedArchive],
+) -> _ArchiveMoves:
+    """Match new archives to vanished indexed ones by size, then by contents.
+
+    Only a new archive of a vanished one's size is read here, and its reading
+    is kept for indexing, so detecting a move reads nothing indexing would
+    not. An archive that cannot be read is left to indexing, which records
+    the error.
+    """
+    moves = _ArchiveMoves()
+    vanished = {key: archive for key, archive in indexed.items() if key not in listed}
+    sizes = {archive.size for archive in vanished.values()}
+    for key, entry in listed.items():
+        if key in indexed or entry.size not in sizes:
+            continue
+        try:
+            with _open_pinned_file(snapshot, entry) as read_path:
+                reading = archived_models.read_archive(read_path, key)
+        except OSError, ExternalRootBindingError:
+            continue
+        moves.readings[key] = reading
+        origin = archived_models.find_move(
+            key,
+            archived_models.ArchiveSignature(entry.size, entry.mtime),
+            reading,
+            {
+                old: archive
+                for old, archive in vanished.items()
+                if old not in moves.origins.values()
+            },
+        )
+        if origin is not None:
+            moves.origins[key] = origin
+    return moves
+
+
+def _index_mounted_archives(
     session: Session,
     library: ExternalLibrary,
-    root: Path,
-    scope: tuple[str, ...],
-    archives: dict[str, _PinnedFile],
-    *,
-    scan: str,
-    homes: _ScanHomes,
-) -> int:
-    """Mirror a completed mounted listing's archives into the catalog.
+    snapshot: _PinnedSnapshot,
+    listed: dict[str, _PinnedFile],
+    readings: dict[str, archived_models.ArchiveReading],
+    placement: archived_models.ArchivePlacement,
+    outcome: archived_models.ArchiveOutcome,
+    summary: ScanSummary,
+) -> None:
+    """Read each listed archive not indexed at its signature, and apply it.
 
-    A source that does not list archives has none in its listing, so its
-    rows (if it listed them before) are removed.
+    An archive that cannot be read this time keeps the models it had: the
+    failure is the scan's error, not evidence of what the archive holds.
     """
-    sightings = [
-        source_archives.ArchiveSighting(
-            Path(path).relative_to(root).as_posix(), entry.size, entry.mtime
-        )
-        for path, entry in archives.items()
-    ]
-    listed = source_archives.record_archives(
-        session,
-        library,
-        sightings,
-        scan=scan,
-        home=_mounted_archive_home(session, library, homes),
-        remark=False,
-    )
-    source_archives.forget_absent(
-        session,
-        int(library.id),  # type: ignore[arg-type]
-        present={sighting.source_key for sighting in sightings},
-        scope="/".join(scope) if scope else None,
-    )
-    return listed
+    indexed_rows = {
+        row.source_key: row
+        for row in session.exec(
+            select(SourceArchive).where(SourceArchive.library_id == library.id)
+        ).all()
+    }
+    for key, entry in listed.items():
+        signature = archived_models.ArchiveSignature(entry.size, entry.mtime)
+        try:
+            reading = readings.get(key)
+            if reading is None:
+                if archived_models.indexed_at(indexed_rows.get(key), signature):
+                    continue
+                with _open_pinned_file(snapshot, entry) as read_path:
+                    reading = archived_models.read_archive(read_path, key)
+            archived_models.apply_reading(
+                session, library, key, signature, reading, placement, outcome
+            )
+        except Exception as exc:  # noqa: BLE001 — per-archive boundary
+            session.rollback()
+            logger.exception("scan[lib=%s] failed on archive %s", library.id, key)
+            summary.errors.append(f"{entry.path}: {exc}")
 
 
-def _remove_external_file(session: Session, file_row: File) -> None:
-    """Soft-delete a file whose on-disk source is gone; trash the model if it
-    becomes empty. NAS bytes are never touched (the file is already gone)."""
-    now = utcnow()
-    file_row.deleted_at = now
-    session.add(file_row)
-    content_changed(session, "model", [file_row.model_id])
-    session.commit()
-
-    remaining = session.exec(
-        select(File).where(File.model_id == file_row.model_id, live(File))
-    ).first()
-    if remaining is None:
-        model = session.get(Model, file_row.model_id)
-        if model is not None and model.deleted_at is None:
-            model.deleted_at = now
-            model.updated_at = now
-            session.add(model)
-            content_changed(session, "model", [model.id])
-            session.commit()
+def _report_archives(
+    session: Session,
+    library_id: int,
+    summary: ScanSummary,
+    outcome: archived_models.ArchiveOutcome,
+    indexing: bool,
+) -> None:
+    """Fold what indexing archives changed, and skipped, into the summary."""
+    summary.added += outcome.added
+    summary.updated += outcome.updated
+    summary.removed += outcome.removed
+    summary.skipped += outcome.skipped
+    summary.moved += outcome.moved
+    if indexing:
+        report = archived_models.skip_report(session, library_id)
+        summary.archive_skips = report.counts
+        summary.archive_skip_sample = report.sample
+    else:
+        archived_models.forget_index(session, library_id)
 
 
 def _finish(
@@ -919,7 +908,7 @@ def _index_remote_file(
         collection_path = _remote_collection_path(library, entry.key)
         previous = moved_from(blob_hash)
         if previous is not None:
-            _move_external_file(
+            move_linked_file(
                 session,
                 previous,
                 path=_remote_uri(library, entry.key),
@@ -930,7 +919,7 @@ def _index_remote_file(
             previous.source_version_id = content.entry.version_id
             session.add(previous)
             session.commit()
-            _follow_moved_models(
+            follow_moved_models(
                 session,
                 library,
                 {previous.model_id},
@@ -1078,6 +1067,112 @@ def _remote_markers_unchanged(file_row: File, entry: SourceEntry) -> bool:
     return usable
 
 
+def _archived():
+    """Whether a File is a model inside an archive (reconciled per archive)."""
+    return exists().where(col(ArchiveMember.file_id) == col(File.id))
+
+
+def _remote_signature(entry: SourceEntry) -> archived_models.ArchiveSignature:
+    return archived_models.ArchiveSignature(
+        entry.size, source_timestamp(entry.modified_at), entry.etag
+    )
+
+
+def _remote_placement(
+    session: Session, library: ExternalLibrary
+) -> archived_models.ArchivePlacement:
+    """How a remote source names and files the models inside its archives."""
+
+    def tombstoned(key: str) -> bool:
+        return (
+            session.exec(
+                select(ExternalLibraryTombstone.id).where(
+                    ExternalLibraryTombstone.library_id == library.id,
+                    ExternalLibraryTombstone.source_key == key,
+                    ExternalLibraryTombstone.cleared_at == None,  # noqa: E711
+                )
+            ).first()
+            is not None
+        )
+
+    def taken(key: str) -> bool:
+        return (
+            session.exec(
+                select(File.id).where(
+                    File.external_library_id == library.id,
+                    File.source_key == key,
+                    live(File),
+                    ~_archived(),
+                )
+            ).first()
+            is not None
+        )
+
+    return archived_models.ArchivePlacement(
+        uri=lambda key: _remote_uri(library, key),
+        home=_remote_archive_home(session, library),
+        tombstoned=tombstoned,
+        taken=taken,
+    )
+
+
+def _index_remote_archive(
+    session: Session,
+    library: ExternalLibrary,
+    source: LibrarySource,
+    entry: SourceEntry,
+    epoch: str,
+    listed_keys: set[str],
+    placement: archived_models.ArchivePlacement,
+    outcome: archived_models.ArchiveOutcome,
+) -> None:
+    """Index one remote archive's models unless they are at its signature.
+
+    A new archive holding exactly what an indexed one not seen this epoch
+    held is that archive moved (the same rule, and caveat, as a moved file:
+    see :func:`_remote_move_origin`).
+    """
+    library_id = int(library.id)  # type: ignore[arg-type]
+    signature = _remote_signature(entry)
+    row = session.exec(
+        select(SourceArchive).where(
+            SourceArchive.library_id == library_id,
+            SourceArchive.source_key == entry.key,
+        )
+    ).first()
+    if archived_models.indexed_at(row, signature):
+        return
+    with source.materialize(entry.key, expected=entry) as content:
+        reading = archived_models.read_archive(content.path, entry.key)
+    indexed = archived_models.indexed_archives(session, library_id)
+    if entry.key not in indexed:
+        seen = set(
+            session.exec(
+                select(SourceArchive.source_key).where(
+                    SourceArchive.library_id == library_id,
+                    SourceArchive.observed_scan == epoch,
+                )
+            ).all()
+        )
+        origin = archived_models.find_move(
+            entry.key,
+            signature,
+            reading,
+            {
+                key: archive
+                for key, archive in indexed.items()
+                if key not in seen and key not in listed_keys
+            },
+        )
+        if origin is not None:
+            outcome.moved += archived_models.move_archive(
+                session, library, origin, entry.key, indexed[origin], placement
+            )
+    archived_models.apply_reading(
+        session, library, entry.key, signature, reading, placement, outcome
+    )
+
+
 def _remote_checkpoint(
     session: Session, library: ExternalLibrary
 ) -> ExternalLibraryCheckpoint:
@@ -1171,8 +1266,15 @@ def scan_remote_library(
                 selected: list[SourceEntry] = []
                 bytes_in_slice = 0
                 consumed = 0
+                indexing = library.archive_mode == ExternalLibraryArchiveMode.INDEX
                 for index, entry in enumerate(page.entries):
-                    supported = Path(entry.key).suffix.lower() in SUFFIX_TO_FILE_TYPE
+                    # An archive to index is read like a file; one larger than
+                    # a whole slice is refused as too large without reading.
+                    supported = Path(entry.key).suffix.lower() in SUFFIX_TO_FILE_TYPE or (
+                        indexing
+                        and source_archives.archive_format(entry.key) is not None
+                        and entry.size <= _REMOTE_SLICE_MAX_BYTES
+                    )
                     if (
                         supported
                         and bytes_in_slice + entry.size > _REMOTE_SLICE_MAX_BYTES
@@ -1191,7 +1293,7 @@ def scan_remote_library(
                         bytes_in_slice += entry.size
                 # Archives first: a restart resumes after the last committed
                 # file's cursor, which must not skip an archive before it.
-                if library.archive_mode == ExternalLibraryArchiveMode.LIST:
+                if library.archive_mode != ExternalLibraryArchiveMode.IGNORE:
                     summary.archives = source_archives.record_archives(
                         session,
                         library,
@@ -1231,9 +1333,27 @@ def scan_remote_library(
                         File.external_library_id == library_id,
                         live(File),
                         File.source_key.in_(page_keys),
+                        ~_archived(),
                     )
                 ).all()
                 by_key = {row.source_key: row for row in live_files if row.source_key}
+                placement = _remote_placement(session, library)
+                outcome = archived_models.ArchiveOutcome()
+                if indexing:
+                    for entry in page.entries[:consumed]:
+                        if (
+                            source_archives.archive_format(entry.key) is not None
+                            and entry.size > _REMOTE_SLICE_MAX_BYTES
+                        ):
+                            archived_models.apply_reading(
+                                session,
+                                library,
+                                entry.key,
+                                _remote_signature(entry),
+                                RefusedArchive(ArchiveSkipReason.TOO_LARGE),
+                                placement,
+                                outcome,
+                            )
                 from app.modules.sources.remote_discovery import key_hash
 
                 observation_time = utcnow()
@@ -1244,7 +1364,21 @@ def scan_remote_library(
                     if monotonic() - scan_started >= _REMOTE_SLICE_MAX_SECONDS:
                         raise LibrarySourceError("remote_scan_slice_deadline")
                     existing = by_key.get(entry.key)
-                    if entry.key in tombstones:
+                    if (
+                        indexing
+                        and source_archives.archive_format(entry.key) is not None
+                    ):
+                        _index_remote_archive(
+                            session,
+                            library,
+                            source,
+                            entry,
+                            checkpoint.epoch,
+                            listed_keys,
+                            placement,
+                            outcome,
+                        )
+                    elif entry.key in tombstones:
                         summary.skipped += 1
                     elif existing is None:
                         existing, moved = _index_remote_file(
@@ -1317,10 +1451,34 @@ def scan_remote_library(
                             live(File),
                             File.source_key != None,  # noqa: E711
                             ~suppressed,
+                            ~_archived(),
                         )
                     )
                     total = session.exec(indexed_rows).one()
                     missing_count = session.exec(indexed_rows.where(~seen)).one()
+                    # An archive this epoch did not see is one absence,
+                    # however many models it held.
+                    indexed = archived_models.indexed_archives(session, library_id)
+                    gone_archives = (
+                        sorted(
+                            set(indexed)
+                            - set(
+                                session.exec(
+                                    select(SourceArchive.source_key).where(
+                                        SourceArchive.library_id == library_id,
+                                        SourceArchive.observed_scan
+                                        == checkpoint.epoch,
+                                    )
+                                ).all()
+                            )
+                        )
+                        if indexing
+                        else []
+                    )
+                    if indexing:
+                        total += len(indexed)
+                    plain_missing = missing_count
+                    missing_count += len(gone_archives)
                     observed_count = session.exec(
                         select(func.count())
                         .select_from(ExternalLibraryObservation)
@@ -1341,31 +1499,43 @@ def scan_remote_library(
                             File.source_key != None,  # noqa: E711
                             ~seen,
                             ~suppressed,
+                            ~_archived(),
                         )
                         .order_by(col(File.source_key))
                         .limit(
                             _MISSING_SAMPLE
                             if verdict is AbsenceVerdict.BLOCK
-                            else missing_count
+                            else plain_missing
                         )
                     ).all()
                     library.approved_removal_count = None
                     if verdict is AbsenceVerdict.BLOCK:
                         summary.block_removals(
                             [row.source_key for row in missing if row.source_key]
+                            + gone_archives
                         )
                         summary.pending_removals = missing_count
                         library.pending_removal_count = missing_count
                     else:
                         library.pending_removal_count = None
                         for row in missing:
-                            _remove_external_file(session, row)
+                            remove_linked_file(session, row)
                             summary.removed += 1
+                        outcome.removed += archived_models.remove_archived(
+                            session,
+                            (
+                                row
+                                for key, archive in indexed.items()
+                                if not indexing or key in gone_archives
+                                for row in archive.files.values()
+                            ),
+                        )
                         # Every archive this epoch saw carries its stamp.
                         source_archives.forget_absent(
                             session, library_id, scan=checkpoint.epoch
                         )
                     checkpoint.completed_at = utcnow()
+                _report_archives(session, library_id, summary, outcome, indexing)
                 session.add(checkpoint)
                 library.last_scanned_at = utcnow()
                 library.last_scan_status = (
@@ -1691,7 +1861,7 @@ def scan_library(
                     expected_marker=expected_root_marker(library)
                     if library.writeback_enabled
                     else None,
-                    archives=library.archive_mode == ExternalLibraryArchiveMode.LIST,
+                    archives=library.archive_mode != ExternalLibraryArchiveMode.IGNORE,
                 )
                 snapshot.assert_root_unchanged(root)
                 if library.writeback_enabled:
@@ -1699,13 +1869,20 @@ def scan_library(
             except ExternalRootBindingError as exc:
                 return abort(failure_of(exc))
             disk = snapshot.files
+            indexing = library.archive_mode == ExternalLibraryArchiveMode.INDEX
+            # Models inside archives are reconciled per archive, below.
+            archived_ids = archived_models.archived_file_ids(session, library_id)
 
-            live_files = session.exec(
-                select(File).where(
-                    File.external_library_id == library_id,
-                    live(File),
-                )
-            ).all()
+            live_files = [
+                row
+                for row in session.exec(
+                    select(File).where(
+                        File.external_library_id == library_id,
+                        live(File),
+                    )
+                ).all()
+                if row.id not in archived_ids
+            ]
             if scope:
                 prefix = str(root.joinpath(*scope)) + os.sep
                 live_files = [row for row in live_files if row.path.startswith(prefix)]
@@ -1732,12 +1909,40 @@ def scan_library(
             moves = _find_moves(snapshot, new_paths, absent)
             moved_ids = {row.id for row in moves.files.values()}
             missing = [row for row in absent if row.id not in moved_ids]
+            listed_archives = {
+                key_of(path): entry for path, entry in snapshot.archives.items()
+            }
+            indexed = archived_models.indexed_archives(
+                session, library_id, under="/".join(scope) if scope else None
+            )
+            archive_moves = (
+                _find_archive_moves(snapshot, listed_archives, indexed)
+                if indexing
+                else _ArchiveMoves()
+            )
+            # An archive gone from the source is one absence, however many
+            # models it held. Without indexing they all go, by choice.
+            gone_archives = (
+                [
+                    key
+                    for key in indexed
+                    if key not in listed_archives
+                    and key not in archive_moves.origins.values()
+                ]
+                if indexing
+                else []
+            )
             verdict = judge_absences(
-                AbsenceEvidence(indexed=len(db_by_path), absent=len(missing)),
+                AbsenceEvidence(
+                    indexed=len(db_by_path) + (len(indexed) if indexing else 0),
+                    absent=len(missing) + len(gone_archives),
+                ),
                 approved=None if scope else library.approved_removal_count,
             )
             if verdict is AbsenceVerdict.BLOCK:
-                summary.block_removals([row.source_key or row.path for row in missing])
+                summary.block_removals(
+                    [row.source_key or row.path for row in missing] + gone_archives
+                )
                 logger.warning(
                     "scan[lib=%s] blocked: %d of %d indexed files absent",
                     library_id,
@@ -1753,12 +1958,15 @@ def scan_library(
 
                     nudge(JobKind.SOURCES_SCAN)
                     return result
-                return abort(None, judgement=_RemovalJudgement(len(missing)))
+                return abort(
+                    None,
+                    judgement=_RemovalJudgement(len(missing) + len(gone_archives)),
+                )
 
             moved_models: set[int] = set()
             for path, row in moves.files.items():
                 del db_by_path[row.path]
-                _move_external_file(
+                move_linked_file(
                     session,
                     row,
                     path=path,
@@ -1768,12 +1976,34 @@ def scan_library(
                 db_by_path[path] = row
                 moved_models.add(row.model_id)
                 summary.moved += 1
-            _follow_moved_models(
+            follow_moved_models(
                 session,
                 library,
                 moved_models,
                 lambda key: _mounted_collection(session, key),
             )
+            homes = _ScanHomes()
+            summary.archives = source_archives.record_archives(
+                session,
+                library,
+                [
+                    source_archives.ArchiveSighting(key, entry.size, entry.mtime)
+                    for key, entry in listed_archives.items()
+                ],
+                scan=claim_token,
+                home=_mounted_archive_home(session, library, homes),
+                remark=False,
+            )
+            placement = archived_models.ArchivePlacement(
+                uri=lambda key: str(root / key),
+                home=_mounted_archive_home(session, library, homes),
+                tombstoned=lambda key: key in tombstones,
+            )
+            outcome = archived_models.ArchiveOutcome()
+            for new_key, old_key in archive_moves.origins.items():
+                outcome.moved += archived_models.move_archive(
+                    session, library, old_key, new_key, indexed[old_key], placement
+                )
 
             if job_context is not None:
                 job_context.update(
@@ -1783,7 +2013,6 @@ def scan_library(
                 )
             progress_updates = _ScanProgressCoalescer(total=len(disk))
             observation_time = utcnow()
-            homes = _ScanHomes()
 
             for index, (path, entry) in enumerate(disk.items(), start=1):
                 if job_context is not None and progress_updates.should_flush(index):
@@ -1840,6 +2069,18 @@ def scan_library(
                     logger.exception("scan[lib=%s] failed on %s", library_id, path)
                     summary.errors.append(f"{path}: {exc}")
 
+            if indexing:
+                _index_mounted_archives(
+                    session,
+                    library,
+                    snapshot,
+                    listed_archives,
+                    archive_moves.readings,
+                    placement,
+                    outcome,
+                    summary,
+                )
+
             # The listing is applied as absence only while the root is still
             # the directory that was walked.
             try:
@@ -1848,20 +2089,27 @@ def scan_library(
                     assert_root_binding(library)
             except ExternalRootBindingError as exc:
                 return abort(failure_of(exc))
-            summary.archives = _list_mounted_archives(
+            source_archives.forget_absent(
                 session,
-                library,
-                root,
-                scope,
-                snapshot.archives,
-                scan=claim_token,
-                homes=homes,
+                library_id,
+                present=set(listed_archives),
+                scope="/".join(scope) if scope else None,
             )
             if library.collection_mode == ExternalLibraryCollectionMode.MIRROR:
                 _repair_mirrored_collection_names(session, root, set(disk), db_by_path)
             for file_row in missing:
-                _remove_external_file(session, file_row)
+                remove_linked_file(session, file_row)
                 summary.removed += 1
+            outcome.removed += archived_models.remove_archived(
+                session,
+                (
+                    row
+                    for key, archive in indexed.items()
+                    if not indexing or key in gone_archives
+                    for row in archive.files.values()
+                ),
+            )
+            _report_archives(session, library_id, summary, outcome, indexing)
 
             # A clean run is OK; a run that completed but had per-file failures is
             # PARTIAL so the green status never hides a persistent error.

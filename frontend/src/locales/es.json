@@ -6833,5 +6833,10 @@
   "removal_approval_stale": "El número de archivos ausentes cambió desde que lo revisaste. Vuelve a revisar las eliminaciones.",
   "root_path_missing_or_unreadable": "La carpeta de la biblioteca no existe o no se puede leer. Comprueba su ruta, montaje y permisos.",
   "root_changed_during_scan": "La carpeta de la biblioteca se sustituyó durante el análisis. No se cambió nada; vuelve a analizar cuando el montaje sea estable.",
-  "New revisions will be saved in the “{value1}” folder instead of the vault. PrintStash adds one small marker file there, so the folder must be writable.": "Las nuevas revisiones se guardarán en la carpeta «{value1}» en lugar de en la bóveda. PrintStash añade ahí un pequeño archivo marcador, así que la carpeta debe admitir escritura."
+  "New revisions will be saved in the “{value1}” folder instead of the vault. PrintStash adds one small marker file there, so the folder must be writable.": "Las nuevas revisiones se guardarán en la carpeta «{value1}» en lugar de en la bóveda. PrintStash añade ahí un pequeño archivo marcador, así que la carpeta debe admitir escritura.",
+  "Index models inside archives": "Indexar los modelos dentro de los archivos comprimidos",
+  "Models inside ZIP, 7z, RAR and tar files, and inside the archives they hold, are indexed where they lie. Archives are read, never extracted or copied.": "Los modelos dentro de archivos ZIP, 7z, RAR y tar, y dentro de los archivos comprimidos que contienen, se indexan donde están. Los archivos comprimidos se leen, nunca se extraen ni se copian.",
+  "Indexes archives": "Indexa archivos comprimidos",
+  "{value1} parts of archives were not indexed": "{value1} partes de archivos comprimidos no se indexaron",
+  "{value1}: {value2}": "{value1}: {value2}"
 }
