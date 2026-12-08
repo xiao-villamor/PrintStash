@@ -482,7 +482,7 @@ describe("PrintHistorySection", () => {
       );
     });
 
-    it("offers every printer that keeps a history, and only those", async () => {
+    it("offers only the printers that keep a history", async () => {
       // History import is a provider capability, not a Moonraker feature: a
       // Centauri Carbon keeps one, a PrusaLink printer does not.
       const user = userEvent.setup();
