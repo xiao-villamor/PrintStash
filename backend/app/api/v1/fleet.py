@@ -27,7 +27,7 @@ from app.db.models import (
 from app.db.session import get_session
 from app.modules.analytics.queue_advice import QueueAdvice, read_queue_advice
 from app.modules.identity import printer_rbac, rbac
-from app.modules.printing import fleet, materials, print_options
+from app.modules.printing import fleet, materials, print_options, print_spools
 from app.modules.printing.jobs import wake_dispatch
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import reproducibility_payload
@@ -50,6 +50,7 @@ from app.schemas.fleet import (
 )
 from app.schemas.materials import CompatibilityRead, CompatibilityRequest
 from app.schemas.print_options import PrintCostBasis, PrintOptionsRead
+from app.schemas.print_spools import PrintJobSpoolsRead
 from app.schemas.printers import PrintJobRead
 
 router = APIRouter(prefix="/fleet", tags=["fleet"])
@@ -329,6 +330,23 @@ def _require_queue_job_role(
         raise HTTPException(status_code=404, detail="queue_job_not_found")
     printer_rbac.require_printer_role(session, current_user, job.printer_id, minimum)
     return job
+
+
+@router.get(
+    "/queue/{job_id}/spools",
+    response_model=PrintJobSpoolsRead,
+    summary="Read an attempt's planned and printer-reported spools",
+)
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
+def get_job_spools(
+    job_id: int,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> PrintJobSpoolsRead:
+    """The previous selection a repeat of this attempt starts from."""
+    _require_queue_job_role(session, current_user, job_id, PrinterRole.VIEW)
+    spools = print_spools.spools_for_jobs(session, [job_id])
+    return PrintJobSpoolsRead.of(spools.get(job_id, print_spools.EMPTY))
 
 
 @router.patch("/queue/{job_id}", response_model=PrintJobRead)

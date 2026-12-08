@@ -177,6 +177,19 @@ describe("ModelCard", () => {
       expect(onIntent).toHaveBeenLastCalledWith(1);
     });
 
+    it("ignores a card that scrolls under a still pointer", () => {
+      const onIntent = vi.fn<(id: number | null) => void>();
+      renderModelCard(<ModelCard model={model} onIntent={onIntent} />);
+      const link = screen.getByRole("link", { name: /Cam Holder v4/ });
+
+      // A scroll stopping under the cursor enters the card without moving it.
+      fireEvent.pointerEnter(link);
+      expect(onIntent).not.toHaveBeenCalled();
+
+      fireEvent.pointerMove(link);
+      expect(onIntent).toHaveBeenLastCalledWith(1);
+    });
+
     it("reports that the pointer left", async () => {
       const user = userEvent.setup();
       const onIntent = vi.fn<(id: number | null) => void>();

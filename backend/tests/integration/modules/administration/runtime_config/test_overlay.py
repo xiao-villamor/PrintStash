@@ -269,6 +269,39 @@ class TestApplyOverlay:
         assert "storage_provider" not in _overlay
         assert "stale" not in _overlay
 
+    def test_apply_overlay_reports_unreadable_stored_provider_secrets(
+        self, db_session: Session
+    ) -> None:
+        # A corrupt secret column must stop the provider, not bind it without
+        # credentials as if no secret had ever been stored.
+        # The passphrase is optional, so an empty secret map still validates.
+        runtime_config.update_storage_provider(
+            db_session,
+            provider="sftp",
+            raw_config={
+                "provider": "sftp",
+                "host": "nas.example.test",
+                "username": "fake-user",
+                "host_key": "ssh-ed25519 AAAA",
+                "private_key_path": "/run/keys/fake_ed25519",
+                "passphrase": "fake-passphrase",
+                "root": "models",
+            },
+        )
+        config = runtime_config.get_or_create(db_session)
+        config.storage_provider_secret_json = '{"passphrase": '
+        db_session.add(config)
+        db_session.commit()
+        for key in ("storage_provider", "storage_provider_config", "storage_backend"):
+            _overlay.pop(key, None)
+
+        runtime_config.apply_overlay(db_session)
+
+        assert "storage_provider" not in _overlay
+        assert _overlay["storage_provider_error"] == (
+            "stored_provider_configuration_invalid"
+        )
+
     def test_apply_overlay_ignores_a_provider_without_persisted_json(
         self, db_session: Session
     ) -> None:
@@ -414,6 +447,23 @@ class TestApplyEnvironmentStorageProvider:
             "storage_provider_configuration_conflict"
         )
 
+    def test_reports_unreadable_environment_provider_json(
+        self, db_session: Session, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings._frozen, "storage_provider", "local")  # noqa: SLF001
+        monkeypatch.setattr(  # noqa: SLF001
+            settings._frozen, "storage_provider_config", '{"provider":"local",'
+        )
+        monkeypatch.setattr(settings._frozen, "storage_provider_secrets", "")  # noqa: SLF001
+        _overlay.pop("storage_provider", None)
+
+        runtime_config.apply_environment_storage_provider(db_session)
+
+        assert "storage_provider" not in _overlay
+        assert _overlay["storage_provider_error"] == (
+            "environment_provider_configuration_invalid"
+        )
+
     def test_ignores_a_mismatched_environment_provider(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -470,8 +520,15 @@ class TestActivateConfig:
 
 
 class TestJsonObject:
-    def test_json_object_returns_an_empty_mapping_for_invalid_json(self) -> None:
-        assert runtime_config._json_object("not-json") == {}  # noqa: SLF001
+    def test_json_object_reads_an_absent_column_as_an_empty_mapping(self) -> None:
+        assert runtime_config._json_object(None, code="unused") == {}  # noqa: SLF001
+        assert runtime_config._json_object("", code="unused") == {}  # noqa: SLF001
 
-    def test_json_object_returns_an_empty_mapping_for_non_object_json(self) -> None:
-        assert runtime_config._json_object("[]") == {}  # noqa: SLF001
+    @pytest.mark.parametrize("value", ["not-json", "[]", "null", '"text"'])
+    def test_json_object_raises_the_callers_code_for_unreadable_json(
+        self, value: str
+    ) -> None:
+        with pytest.raises(ValueError, match="stored_provider_configuration_invalid"):
+            runtime_config._json_object(  # noqa: SLF001
+                value, code="stored_provider_configuration_invalid"
+            )

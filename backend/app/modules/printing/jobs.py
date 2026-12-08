@@ -140,7 +140,7 @@ def scheduler_snapshot() -> dict[str, object]:
         latest = session.exec(
             select(Job)
             .where(Job.kind == JobKind.PRINTING_DISPATCH)
-            .order_by(col(Job.updated_at).desc())
+            .order_by(col(Job.updated_at).desc(), col(Job.id).desc())
             .limit(1)
         ).first()
         result = json.loads(latest.status_json).get("result") or {} if latest else {}

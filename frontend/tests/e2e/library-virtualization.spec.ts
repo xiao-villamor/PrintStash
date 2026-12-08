@@ -60,6 +60,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: start + count < 192 ? String(start + count) : null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       });
     });
@@ -105,6 +106,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -153,6 +155,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -196,7 +199,7 @@ test.describe("Loaded Library surfaces", () => {
       .toEqual({ anchorVisible: true, fitsWidth: true, rowsOverlap: false });
   });
 
-  test("keeps focus when 120 native entries become 144 virtual entries", async ({ page }) => {
+  test("keeps focus when 60 native entries become 80 virtual entries", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.route("**/api/v1/collections/children?**", (route) =>
       route.fulfill({ json: { items: [], next_cursor: null } }),
@@ -206,17 +209,18 @@ test.describe("Loaded Library surfaces", () => {
       const start = cursor === null ? 0 : Number(cursor);
       return route.fulfill({
         json: {
-          items: Array.from({ length: 24 }, (_, index) => ({
+          items: Array.from({ length: 20 }, (_, index) => ({
             kind: "model",
             model: aModelListItem({
               id: 100 + start + index,
               name: `Threshold Model ${start + index + 1}`,
             }),
           })),
-          total: 144,
-          next_cursor: start + 24 < 144 ? String(start + 24) : null,
+          total: 80,
+          next_cursor: start + 20 < 80 ? String(start + 20) : null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       });
     });
@@ -224,10 +228,10 @@ test.describe("Loaded Library surfaces", () => {
     const anchor = page.getByRole("link", { name: /Threshold Model 1\b/ }).first();
     await expect(page.locator('[data-library-renderer="native"]')).toBeVisible();
     await anchor.focus();
-    for (let pages = 2; pages <= 5; pages += 1) {
+    for (let pages = 2; pages <= 3; pages += 1) {
       await scrollLibrary(page, "end");
       await expect(
-        page.locator(`[data-library-key="/models/${100 + pages * 24 - 1}"]`),
+        page.locator(`[data-library-key="/models/${100 + pages * 20 - 1}"]`),
       ).toBeAttached();
     }
     await expect(page.locator('[data-library-renderer="native"]')).toBeVisible();
@@ -256,6 +260,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -296,6 +301,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -381,6 +387,7 @@ test.describe("Loaded Library surfaces", () => {
             next_cursor: end < 216 ? `${rejectedCursor ? "fresh-" : ""}${end}` : null,
             browse_revision: "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
           },
         });
       });
@@ -459,6 +466,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -493,6 +501,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );

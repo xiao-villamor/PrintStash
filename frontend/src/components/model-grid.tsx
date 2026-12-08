@@ -52,11 +52,17 @@ import { getSessionVersion, requireSessionVersion } from "@/lib/session-transpor
 import {
   libraryBrowseOptions,
   libraryBrowseKeys,
+  uniqueEntries,
   useLibraryBrowse,
 } from "@/features/library/browse";
 import { useLibraryThumbnails } from "@/features/library/thumbnails";
 import { modelSelection } from "@/components/library-collection-selection";
-import { useLibraryAuthority } from "@/features/library/authority";
+import {
+  QUIET_CADENCE,
+  afterSettle,
+  settleDelay,
+  useLibraryAuthority,
+} from "@/features/library/authority";
 import { listLibraryPage } from "@/lib/api/library-browse";
 import type { LibraryBrowseParams } from "@/types/library-browse";
 
@@ -952,9 +958,13 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const folderSearch = useCollectionSearch(searchQuery ?? "", "view", {
     enabled: searchQuery !== undefined,
   });
-  const folderLevel = useCollectionChildren(selectedCollectionRow?.id ?? null, {
-    enabled:
-      searchQuery === undefined && (selectedCollection === null || selectedCollectionRow !== null),
+  // A destination named by id reads its children alongside the lookup instead of
+  // after it; the server authorizes the child page itself, and nothing renders
+  // until the lookup confirms the destination (`foldersReady`).
+  const folderParentId =
+    selectedCollection === null ? null : (selectedCollectionRow?.id ?? selectedCollectionId);
+  const folderLevel = useCollectionChildren(folderParentId, {
+    enabled: searchQuery === undefined && (selectedCollection === null || folderParentId !== null),
   });
   const folderPages = searchQuery !== undefined ? folderSearch : folderLevel;
   const foldersReady =
@@ -1006,13 +1016,11 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const browseReady = projectionReady && currentRefresh === null;
   const orderedItems = useMemo<LibraryItem[]>(
     () =>
-      modelQuery.data?.pages.flatMap((page) =>
-        page.items.map((entry): LibraryItem =>
-          entry.kind === "model"
-            ? { kind: "model", value: entry.model }
-            : { kind: "multipart", value: entry.multipart },
-        ),
-      ) ?? [],
+      uniqueEntries(modelQuery.data?.pages ?? []).map((entry): LibraryItem =>
+        entry.kind === "model"
+          ? { kind: "model", value: entry.model }
+          : { kind: "multipart", value: entry.multipart },
+      ),
     [modelQuery.data],
   );
   // A filter lists matching Models from the whole subtree, so the open folder's
@@ -1214,8 +1222,11 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     }
   }
 
-  const refreshRequired =
-    authority.refreshRequired || modelQuery.refreshRequired || currentRefresh !== null;
+  // A continuation reads after the last card shown, so a catalog change alone
+  // (a scan) never stops scrolling; the settle below refreshes the rows above.
+  // An access change or a refresh replacing the pages does.
+  const continuationBlocked =
+    modelQuery.refreshRequired || currentRefresh !== null || authority.authorizationChanged;
   const libraryItems = snapshot?.items ?? [];
   const visibleModels = libraryItems.flatMap((item) => (item.kind === "model" ? [item.value] : []));
   const visibleMultipartModels = libraryItems.flatMap((item) =>
@@ -1561,8 +1572,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   useThumbnailArrivals(visibleModels, thumbnails.refresh);
 
   function loadMore() {
-    if (hasMore && !loadingMore && !refreshRequired && !authority.authorizationChanged)
-      void modelQuery.loadMore();
+    if (hasMore && !loadingMore && !continuationBlocked) void modelQuery.loadMore();
   }
   // Reconcile changed pages in the background, including stale continuations.
   // Reading-position recovery reloads only the previously visited pages and
@@ -1572,7 +1582,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     !authority.authorizationChanged &&
     ((currentRefresh === null && (authority.refreshRequired || modelQuery.refreshRequired)) ||
       currentRefresh?.status === "stale");
-  const lastSettled = useRef(0);
+  const settleCadence = useRef(QUIET_CADENCE);
   // The timer must survive re-renders, so it reads the latest refresh through a
   // ref instead of depending on an object that is new on every render.
   const settleNow = useRef<() => void>(() => undefined);
@@ -1584,9 +1594,9 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   });
   useEffect(() => {
     if (!settlesByItself) return;
-    const wait = Math.max(800, lastSettled.current + 4000 - Date.now());
+    const { interval, wait } = settleDelay(settleCadence.current, Date.now());
     const timer = setTimeout(() => {
-      lastSettled.current = Date.now();
+      settleCadence.current = afterSettle(interval, Date.now());
       settleNow.current();
     }, wait);
     return () => clearTimeout(timer);
@@ -4145,7 +4155,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                     />
                     <LoadMore
                       paused={reading.status === "restoring" || !browseReady}
-                      hasMore={hasMore && !refreshRequired}
+                      hasMore={hasMore && !continuationBlocked}
                       loading={loadingMore}
                       failed={modelQuery.isFetchNextPageError}
                       onClick={loadMore}

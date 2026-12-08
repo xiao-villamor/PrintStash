@@ -76,6 +76,7 @@ async function library(page: Page, previews: ModelPreviews = views, count = 1, h
         next_cursor: null,
         browse_revision: "r1",
         authorization_revision: "a1",
+        geometry_revision: null,
       },
     }),
   );

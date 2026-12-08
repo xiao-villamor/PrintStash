@@ -12,7 +12,8 @@ from typing import Any
 
 import pytest
 
-from printstash_core.printers import HistoryPage, ProviderRun, RunOutcome
+from printstash_core.printers import HistoryPage, ProviderRun, RunOutcome, RunSpools
+from printstash_core.printers.history import MAX_RUN_SPOOLS
 
 START = datetime(2026, 1, 1, 12, tzinfo=UTC)
 
@@ -53,6 +54,15 @@ class TestProviderRun:
             ({"total_duration_s": float("inf")}, "total duration"),
             ({"filament_used_mm": float("nan")}, "filament use"),
             ({"energy_kwh": -0.5}, "energy"),
+            (
+                {
+                    "spools": (
+                        RunSpools("spoolman", (1,)),
+                        RunSpools("spoolman", (2,)),
+                    )
+                },
+                "each spool provider once",
+            ),
         ],
     )
     def test_rejects_an_impossible_run(
@@ -60,6 +70,30 @@ class TestProviderRun:
     ) -> None:
         with pytest.raises(ValueError, match=message):
             _run(**overrides)
+
+
+class TestRunSpools:
+    def test_keeps_the_reported_order(self) -> None:
+        assert RunSpools("spoolman", [15, 12]).spool_ids == (15, 12)
+
+    @pytest.mark.parametrize(
+        ("provider", "spool_ids", "message"),
+        [
+            ("", (1,), "provider"),
+            (" spoolman", (1,), "provider"),
+            ("p" * 65, (1,), "provider"),
+            ("spoolman", (), "1-64 spools"),
+            ("spoolman", tuple(range(1, MAX_RUN_SPOOLS + 2)), "1-64 spools"),
+            ("spoolman", (0,), "positive integers"),
+            ("spoolman", (True,), "positive integers"),
+            ("spoolman", (3, 3), "once per provider"),
+        ],
+    )
+    def test_rejects_an_impossible_report(
+        self, provider: str, spool_ids: tuple[int, ...], message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            RunSpools(provider, spool_ids)
 
 
 class TestHistoryPage:

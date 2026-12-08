@@ -5,7 +5,8 @@ the printer runs a Library G-code file while PrintStash is not connected, the
 way it does while PrintStash is stopped. When the printer comes online the hub
 requests a history read; the ``printing.history_sync`` Job reads the
 printer's own history over its real HTTP API and records the run, and the
-printer's Statistics count it against the revision it printed.
+printer's Statistics count it against the revision it printed, with the
+spool Moonraker's Spoolman component reported for the run.
 """
 
 from __future__ import annotations
@@ -51,6 +52,7 @@ class TestPrinterHistorySync:
                 created_at=utcnow() - timedelta(hours=1),
             )
             artifact = a_gcode_artifact(e2e_db, "unwatched")
+            state.set_active_spool(12)
             _run_to_completion(state, artifact.original_filename)
 
             # What the hub does when the printer comes online.
@@ -62,6 +64,13 @@ class TestPrinterHistorySync:
                 headers=superuser_headers,
                 params={"period": "7d"},
             )
+            e2e_db.expire_all()
+            [job] = (
+                e2e_db.query(PrintJob).filter(PrintJob.printer_id == printer.id).all()
+            )
+            spools = await api.get(
+                f"/api/v1/fleet/queue/{job.id}/spools", headers=superuser_headers
+            )
         finally:
             running.stop()
 
@@ -70,6 +79,9 @@ class TestPrinterHistorySync:
         assert body["totals"]["completed"] == 1
         [revision] = body["revisions"]
         assert revision["revision"]["file_id"] == artifact.id
-        e2e_db.expire_all()
-        [job] = e2e_db.query(PrintJob).filter(PrintJob.printer_id == printer.id).all()
         assert (job.source, job.provider_job_id) == ("printer_history", "000001")
+        assert spools.status_code == 200, spools.text
+        assert [
+            (spool["provider"], spool["spool_id"])
+            for spool in spools.json()["reported"]
+        ] == [("spoolman", 12)]

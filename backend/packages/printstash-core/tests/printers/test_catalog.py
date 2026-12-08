@@ -31,12 +31,12 @@ import json
 
 import pytest
 
+from printstash_core.printers.bambu import BambuClient
 from printstash_core.printers.catalog import (
     PROVIDER_DEFINITIONS,
     SETUP_OPTIONS,
     catalog_document,
 )
-from printstash_core.printers.bambu import BambuClient
 from printstash_core.printers.elegoo_centauri import ElegooCentauriClient
 from printstash_core.printers.models import Capability, ProviderId
 from printstash_core.printers.moonraker import MoonrakerClient

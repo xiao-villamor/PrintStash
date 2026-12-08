@@ -14,7 +14,7 @@ from sqlmodel import create_engine
 from alembic import command
 from app.db.migrate import _alembic_config
 
-PREVIOUS = "71d58707672e"
+PREVIOUS = "b5309b468df9"
 REVISION = "81ce51ddd9a4"
 
 
@@ -89,7 +89,7 @@ class TestProviderHistoryMigration:
         assert tuple(row) == ("completed", "41", None, None)
         assert syncs == 0
 
-    def test_downgrade_keeps_attempts_and_statistics_triggers(
+    def test_downgrade_restores_the_previous_schema_intact(
         self, tmp_path: Path
     ) -> None:
         url = _recorded_vault(tmp_path)

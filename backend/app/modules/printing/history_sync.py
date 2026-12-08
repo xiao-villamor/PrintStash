@@ -278,9 +278,10 @@ def sync_printer(printer_id: int, build_client) -> SyncReport:
             total = page.total_runs if page.total_runs is not None else total
             runs: tuple[ProviderRun, ...] = page.runs
             if runs:
+                spoolman = run_async(job_import.spoolman_labels(runs))
                 with get_session_factory().scoped_session() as session:
                     results = job_import.import_runs(
-                        session, printer_id=printer_id, runs=runs
+                        session, printer_id=printer_id, runs=runs, spoolman=spoolman
                     )
                 read += len(runs)
                 imported += sum(result.imported for result in results)

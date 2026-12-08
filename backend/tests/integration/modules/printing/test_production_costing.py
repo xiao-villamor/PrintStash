@@ -192,7 +192,9 @@ class TestMeasuredEnergy:
             print_duration_s=1800.0,
             energy_kwh=0.4,
         )
-        job_import.import_runs(db_session, printer_id=printer.id, runs=[run])
+        job_import.import_runs(
+            db_session, printer_id=printer.id, runs=[run], spoolman={}
+        )
         db_session.refresh(job)
 
     def test_measured_energy_replaces_the_estimated_share(

@@ -25,6 +25,7 @@ import {
   telemetryCursor,
   useTelemetryRefresh,
 } from "@/features/printers/telemetry";
+import { userMessage } from "@/lib/errors";
 import { parseApiInstant } from "@/lib/format";
 import { Link } from "@/lib/link";
 import type { PrintJobRead } from "@/types";
@@ -632,7 +633,7 @@ export function PrinterTelemetryHistory({
       </div>
       {query.isError && (
         <ErrorState
-          message={query.error.message}
+          message={userMessage(query.error)}
           onRetry={() => void query.refetch()}
           retryLabel={uiText("Retry")}
         />

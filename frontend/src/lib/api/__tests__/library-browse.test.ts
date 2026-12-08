@@ -17,6 +17,7 @@ describe("listLibraryPage", () => {
       next_cursor: null,
       browse_revision: "42",
       authorization_revision: "7",
+      geometry_revision: null,
     };
     respondWith(page);
 

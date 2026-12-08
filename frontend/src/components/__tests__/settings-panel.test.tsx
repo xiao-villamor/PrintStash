@@ -2568,7 +2568,9 @@ describe("SettingsPanel", () => {
       await user.click(screen.getByRole("button", { name: "Create preview" }));
 
       expect(
-        await screen.findByText("This request could not be completed. Try again."),
+        await screen.findByText(
+          "This request could not be completed. Try again. Error: gc_plan_active",
+        ),
       ).toBeVisible();
       expect(screen.queryByText("Preview ready")).not.toBeInTheDocument();
     });
@@ -3887,7 +3889,9 @@ describe("Settings account intent", () => {
     });
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(
-      await screen.findByText("The server had a problem. Try again in a moment."),
+      await screen.findByText(
+        "The server had a problem. Try again in a moment. Error: User creation unavailable",
+      ),
     ).toBeVisible();
     expect(username).toHaveValue("retry-maker");
     expect(screen.getByLabelText("Initial password")).toHaveValue("FakePassword123");
@@ -4201,7 +4205,9 @@ describe("Settings resource access recovery", () => {
     await userEvent.selectOptions(within(card).getByLabelText("Role"), "edit");
     await userEvent.click(within(card).getByRole("button", { name: "Grant" }));
     expect(
-      await screen.findByText("The server had a problem. Try again in a moment."),
+      await screen.findByText(
+        "The server had a problem. Try again in a moment. Error: Permission command unavailable",
+      ),
     ).toBeVisible();
     expect(within(card).getByLabelText("User")).toHaveValue("2");
     expect(within(card).getByLabelText("Role")).toHaveValue("edit");

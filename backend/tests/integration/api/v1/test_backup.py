@@ -718,7 +718,7 @@ class TestDownloadBackup:
         assert response.status_code == 404, response.text
         assert response.json()["detail"] == "backup_not_found"
 
-    def test_surfaces_an_unexpected_failure(
+    def test_reports_an_unexpected_failure_without_its_cause(
         self,
         client: TestClient,
         a_backup: backup_contracts.BackupMeta,
@@ -735,7 +735,8 @@ class TestDownloadBackup:
         )
 
         assert response.status_code == 500, response.text
-        assert "disk on fire" in response.json()["detail"]
+        assert response.json()["detail"] == "backup_download_failed"
+        assert "disk on fire" not in response.text
 
     def test_rejects_a_non_superuser(
         self, client: TestClient, backup_env: BackupEnv, a_backup
@@ -1211,7 +1212,7 @@ class TestRestoreBackup:
         assert response.status_code == 501, response.text
         assert response.json()["detail"] == "database_backup_not_supported"
 
-    def test_surfaces_an_unexpected_failure(
+    def test_reports_an_unexpected_failure_without_its_cause(
         self,
         client: TestClient,
         admin_headers: dict[str, str],
@@ -1228,7 +1229,8 @@ class TestRestoreBackup:
         )
 
         assert response.status_code == 500, response.text
-        assert "kaboom" in response.json()["detail"]
+        assert response.json()["detail"] == "backup_restore_failed"
+        assert "kaboom" not in response.text
 
     def test_rejects_a_non_superuser(
         self, client: TestClient, backup_env: BackupEnv, a_backup

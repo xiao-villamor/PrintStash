@@ -852,6 +852,11 @@ class LibraryRevision(SQLModel, table=True):
     revision: int = Field(
         default=0, sa_column=Column(BigInteger, nullable=False, server_default="0")
     )
+    # Advanced by derived mesh measurements (library_browse_v5). Only a view
+    # that filters by measured extent depends on it; ``revision`` ignores them.
+    geometry_revision: int = Field(
+        default=0, sa_column=Column(BigInteger, nullable=False, server_default="0")
+    )
 
 
 # Capture the database incarnation in the same SELECT as each editing version.

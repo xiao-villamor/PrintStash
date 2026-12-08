@@ -1612,8 +1612,13 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/source-archives") {
+    // No mocked Library source lists archive files.
+    sendJson(res, { items: [], total: 0 });
+    return;
+  }
   if (url.pathname === "/api/v1/models/browse/revision") {
-    sendJson(res, { browse_revision: "r1", authorization_revision: "a1" });
+    sendJson(res, { browse_revision: "r1", authorization_revision: "a1", geometry_revision: "g1" });
     return;
   }
   if (url.pathname === "/api/v1/models/browse/collection-preview") {
@@ -1642,6 +1647,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       total: items.length,
       browse_revision: "r1",
       authorization_revision: "a1",
+      geometry_revision: null,
     });
     return;
   }
@@ -1836,6 +1842,20 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
           filament_cost: null,
           spool_id: payload.spool_id ?? null,
           spool_name: payload.spool_name ?? null,
+          planned_spools:
+            payload.spool_id == null
+              ? []
+              : [
+                  {
+                    tool_index: null,
+                    spool_id: payload.spool_id,
+                    spool_name: payload.spool_name ?? null,
+                    spool_filament_id: payload.spool_filament_id ?? null,
+                  },
+                ],
+          reported_spools: [],
+          plate_index: null,
+          batch_id: null,
           started_at: payload.started_at ?? null,
           finished_at: payload.finished_at ?? null,
           created_at: createdAt,

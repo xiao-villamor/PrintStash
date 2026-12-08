@@ -281,6 +281,21 @@ class TestSetupStatus:
 
         assert body["current_data_dir"] == str(_overlay["data_dir"])
 
+    def test_an_unreadable_stored_provider_only_loses_the_prefill(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        config = runtime_config.get_or_create(db_session)
+        config.storage_provider = "s3"
+        config.storage_provider_config_json = '{"provider": "s3",'
+        db_session.add(config)
+        db_session.commit()
+
+        response = client.get("/api/v1/setup/status")
+
+        assert response.status_code == 200, response.text
+        assert response.json()["current_storage_provider"] == "s3"
+        assert "current_storage_provider_config" not in response.json()
+
     def test_closes_setup_for_existing_users(
         self, client: TestClient, db_session: Session
     ) -> None:

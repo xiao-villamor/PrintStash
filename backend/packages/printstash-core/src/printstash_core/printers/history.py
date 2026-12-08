@@ -28,6 +28,45 @@ class RunOutcome(StrEnum):
     FAILED = "failed"
 
 
+# Bounds on one run's spool report: it is printer data, so it is capped like
+# any other untrusted input before it reaches storage.
+MAX_RUN_SPOOLS = 64
+MAX_SPOOL_PROVIDER_LENGTH = 64
+
+
+@dataclass(frozen=True)
+class RunSpools:
+    """The spools one inventory provider tracked during a run.
+
+    ``provider`` names the inventory the IDs belong to (``spoolman`` for
+    Moonraker's Spoolman component); IDs of different providers are
+    unrelated. ``spool_ids`` are in the order the active spool changed, each
+    once. Providers track only the active spool, so there is no tool.
+    """
+
+    provider: str
+    spool_ids: tuple[int, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "spool_ids", tuple(self.spool_ids))
+        provider = self.provider
+        if (
+            not provider.strip()
+            or provider != provider.strip()
+            or len(provider) > MAX_SPOOL_PROVIDER_LENGTH
+        ):
+            raise ValueError("spool provider must be a trimmed name of 1-64 chars")
+        if not self.spool_ids or len(self.spool_ids) > MAX_RUN_SPOOLS:
+            raise ValueError(f"a run reports 1-{MAX_RUN_SPOOLS} spools per provider")
+        # ``bool`` is an ``int`` subclass and never a spool ID.
+        if any(
+            type(spool_id) is not int or spool_id <= 0 for spool_id in self.spool_ids
+        ):
+            raise ValueError("spool IDs must be positive integers")
+        if len(set(self.spool_ids)) != len(self.spool_ids):
+            raise ValueError("a spool is reported once per provider")
+
+
 def _finite_or_none(value: float | None, name: str) -> None:
     if value is not None and (not isfinite(value) or value < 0):
         raise ValueError(f"run {name} must be a finite, non-negative number")
@@ -58,6 +97,8 @@ class ProviderRun:
     filament_used_mm: float | None = None
     # Measured by a sensor the printer host reads, when it has one.
     energy_kwh: float | None = None
+    # The spools each inventory provider tracked, at most one entry each.
+    spools: tuple[RunSpools, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.filename.strip():
@@ -75,6 +116,10 @@ class ProviderRun:
         _finite_or_none(self.total_duration_s, "total duration")
         _finite_or_none(self.filament_used_mm, "filament use")
         _finite_or_none(self.energy_kwh, "energy")
+        object.__setattr__(self, "spools", tuple(self.spools))
+        providers = [entry.provider for entry in self.spools]
+        if len(set(providers)) != len(providers):
+            raise ValueError("a run reports each spool provider once")
 
 
 @dataclass(frozen=True)

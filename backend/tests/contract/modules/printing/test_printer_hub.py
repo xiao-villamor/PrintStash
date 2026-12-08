@@ -71,6 +71,44 @@ class TestMoonrakerEmulator:
         finally:
             running.stop()
 
+    def test_resetting_the_file_clears_a_finished_print(self) -> None:
+        app, state = create_app(total_mm=100.0, total_seconds=1.0, print_seconds=0.05)
+        running = start_server(app)
+        try:
+            httpx.post(
+                f"{running.base_url}/printer/print/start", params={"filename": REMOTE}
+            )
+            time.sleep(0.1)
+
+            reset = httpx.post(
+                f"{running.base_url}/printer/gcode/script",
+                params={"script": "SDCARD_RESET_FILE"},
+            )
+
+            assert reset.status_code == 200
+            assert (state.sim.state, state.sim.filename) == ("standby", "")
+            assert [run["filename"] for run in state.history] == [REMOTE]
+        finally:
+            running.stop()
+
+    def test_resetting_the_file_is_refused_while_printing(self) -> None:
+        app, state = create_app(total_mm=100.0, total_seconds=600.0, print_seconds=60.0)
+        running = start_server(app)
+        try:
+            httpx.post(
+                f"{running.base_url}/printer/print/start", params={"filename": REMOTE}
+            )
+
+            reset = httpx.post(
+                f"{running.base_url}/printer/gcode/script",
+                params={"script": "SDCARD_RESET_FILE"},
+            )
+
+            assert reset.status_code == 400
+            assert state.sim.state == "printing"
+        finally:
+            running.stop()
+
 
 def _seed(db_session: Session, base_url: str) -> tuple[int, int]:
     model = build_model(db_session, name="Mock", slug="mock-model", hash="z" * 64)

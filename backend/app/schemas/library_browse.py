@@ -5,7 +5,12 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.models import ModelFilters, ModelListItem, ModelSort
+from app.schemas.models import (
+    ModelBoundingBoxRead,
+    ModelFilters,
+    ModelListItem,
+    ModelSort,
+)
 from app.schemas.multipart_models import MultipartModelListItem
 from app.schemas.previews import ModelPreviewRead
 
@@ -57,12 +62,18 @@ class BrowsePage(BaseModel):
     )
     browse_revision: str
     authorization_revision: str
+    geometry_revision: str | None = Field(
+        description="Derived-geometry revision the page depends on; set only when it filters by measured extent."
+    )
     effective_direct: bool
 
 
 class BrowseRevisionRead(BaseModel):
     browse_revision: str
     authorization_revision: str
+    geometry_revision: str = Field(
+        description="Advanced by derived mesh measurements, which browse_revision ignores."
+    )
 
 
 class BrowseThumbnailQuery(BaseModel):
@@ -73,6 +84,8 @@ class BrowseThumbnail(BaseModel):
     previews: ModelPreviewRead
     model_id: int
     thumbnail_url: str | None
+    # Measured with the previews; browse_revision ignores measurements.
+    bounding_box: ModelBoundingBoxRead | None
 
 
 class BrowseThumbnailsRead(BaseModel):

@@ -93,7 +93,13 @@ class TestSQLiteImage:
     def test_python_loads_exactly_the_pinned_library(self) -> None:
         base = _stage("base")
 
-        assert "COPY --from=sqlite-builder /opt/sqlite/lib/ /usr/local/lib/" in base
+        # ldconfig reads /etc/ld.so.conf.d alphabetically. /usr/local/lib
+        # (libc.conf) precedes x86_64-linux-gnu.conf but follows
+        # aarch64-linux-gnu.conf, so arm64 loaded Debian's 3.46.1. A directory
+        # registered by a file that sorts first wins on every architecture.
+        assert "COPY --from=sqlite-builder /opt/sqlite/lib/ /opt/sqlite/lib/" in base
+        assert "/opt/sqlite/lib > /etc/ld.so.conf.d/00-printstash-sqlite.conf" in base
+        assert "/usr/local/lib/libsqlite3" not in base
         assert "ldconfig" in base
         assert "sqlite3.sqlite_version == os.environ['SQLITE_VERSION']" in base, (
             "the base stage must fail when Python loads another SQLite"

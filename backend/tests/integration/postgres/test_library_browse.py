@@ -16,9 +16,11 @@ from app.db.models import CollectionRole, FileType, Model, PrintJobState, User
 from app.db.url import normalize_database_url
 from app.modules.library import multipart_models
 from app.modules.library.edit_preconditions import EditPrecondition, claim
-from app.modules.library.model_views.browse import page_items
+from app.modules.library.model_views.browse import page_items, revision
 from app.schemas.library_browse import BrowseQuery
+from app.schemas.models import ModelSort
 from app.schemas.multipart_models import MultipartChoiceWrite, MultipartPartWrite
+from tests._browse_orders import build_ordered_library, entry, walk
 from tests.containers import fresh_postgres_database
 from tests.factories import (
     build_collection,
@@ -253,19 +255,148 @@ class TestLibraryBrowse:
                 for row in page.items
             ] == ["Zebra", "Éclair", "éclair"]
 
-    def test_requires_refresh_after_committed_write(self, pg_library):
+    @pytest.mark.parametrize("sort", list(ModelSort), ids=lambda sort: sort.value)
+    def test_walks_every_order_without_repeats_or_gaps(self, pg_library, sort):
         with Session(pg_library) as session:
             user = build_user(session, superuser=True)
-            model = build_model(session, "First")
-            build_model(session, "Second")
-            page = page_items(session, user, BrowseQuery(limit=1))
+            build_ordered_library(session)
+            whole = page_items(session, user, BrowseQuery(sort=sort, limit=100))
+
+            walked = walk(session, user, BrowseQuery(sort=sort, limit=1))
+
+            assert walked == [entry(item) for item in whole.items]
+            assert len(walked) == whole.total == 8
+
+    def test_continues_after_committed_write(self, pg_library):
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            shown = build_model(session, "B")
+            rest = build_model(session, "C")
+            page = page_items(session, user, BrowseQuery(sort="name-asc", limit=1))
             session.execute(
-                text("UPDATE models SET name='Changed' WHERE id=:id"), {"id": model.id}
+                text("UPDATE models SET name='D' WHERE id=:id"), {"id": shown.id}
             )
             session.commit()
 
-            with pytest.raises(OperationError, match="browse_refresh_required"):
-                page_items(session, user, BrowseQuery(limit=1, cursor=page.next_cursor))
+            continued = page_items(
+                session,
+                user,
+                BrowseQuery(sort="name-asc", limit=1, cursor=page.next_cursor),
+            )
+
+            assert [entry(item) for item in continued.items] == [("model", rest.id)]
+            assert continued.browse_revision != page.browse_revision
+
+    def test_measurements_bind_only_an_extent_filtered_view(self, pg_library):
+        from app.modules.library.model_views.browse import revision
+        from app.schemas.models import ModelDimensionRange
+        from tests.factories import build_metadata
+
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            files = []
+            for name in ("First", "Second"):
+                file = build_file(
+                    session, build_model(session, name), file_type=FileType.STL
+                )
+                build_metadata(session, file, bbox_x_mm=10, bbox_y_mm=10, bbox_z_mm=10)
+                files.append(file.id)
+            session.commit()
+            filtered = BrowseQuery(limit=1, extent_x=ModelDimensionRange(max_mm=20))
+            before = revision(session)
+            plain = page_items(session, user, BrowseQuery(limit=1))
+            extent = page_items(session, user, filtered)
+
+            session.execute(
+                text("UPDATE metadata SET bbox_x_mm=15 WHERE file_id=:id"),
+                {"id": files[0]},
+            )
+            session.commit()
+
+            after = revision(session)
+            assert after.browse_revision == before.browse_revision
+            assert after.geometry_revision != before.geometry_revision
+            page_items(session, user, BrowseQuery(limit=1, cursor=plain.next_cursor))
+            continued = page_items(
+                session,
+                user,
+                filtered.model_copy(update={"cursor": extent.next_cursor}),
+            )
+            assert plain.geometry_revision is None
+            assert continued.geometry_revision == after.geometry_revision
+            assert extent.geometry_revision == before.geometry_revision
+            session.execute(
+                text("UPDATE metadata SET material_type='PLA' WHERE file_id=:id"),
+                {"id": files[0]},
+            )
+            session.commit()
+            assert revision(session).browse_revision != after.browse_revision
+
+    def test_serves_the_snapshot_a_catalog_commit_races(self, pg_library):
+        # A scan commits dozens of times a second. The page reads one
+        # repeatable-read snapshot, so a commit during it neither mixes states
+        # nor rejects the read: the page is the state of the revision it names.
+        from sqlalchemy import event
+
+        with Session(pg_library) as reader:
+            user = build_user(reader, superuser=True)
+            model = build_model(reader, "Original")
+            model_id = model.id
+            before = revision(reader).browse_revision
+            race = {"committed": False}
+
+            def writer(_conn, _cursor, statement, _parameters, _context, _many):
+                if "browse_entries" in statement and not race["committed"]:
+                    race["committed"] = True
+                    with Session(pg_library) as other:
+                        other.execute(
+                            text("UPDATE models SET name='During read' WHERE id=:id"),
+                            {"id": model_id},
+                        )
+                        other.commit()
+
+            event.listen(pg_library, "after_cursor_execute", writer)
+            try:
+                page = page_items(reader, user, BrowseQuery())
+            finally:
+                event.remove(pg_library, "after_cursor_execute", writer)
+
+        assert race["committed"] is True
+        assert [item.model.name for item in page.items] == ["Original"]
+        assert page.browse_revision == before
+
+    def test_rejects_access_revoked_during_page_read(self, pg_library):
+        from sqlalchemy import event
+
+        from app.db.models import CollectionPermission
+
+        with Session(pg_library) as reader:
+            folder = build_collection(reader, "Shared")
+            member = build_user(reader)
+            build_model(reader, "Shared part", collection=folder)
+            grant_collection_role(reader, member, folder)
+            race = {"committed": False}
+
+            def writer(_conn, _cursor, statement, _parameters, _context, _many):
+                if "browse_entries" in statement and not race["committed"]:
+                    race["committed"] = True
+                    with Session(pg_library) as other:
+                        other.execute(
+                            text(
+                                f"DELETE FROM {CollectionPermission.__tablename__} "
+                                "WHERE user_id=:id"
+                            ),
+                            {"id": member.id},
+                        )
+                        other.commit()
+
+            event.listen(pg_library, "after_cursor_execute", writer)
+            try:
+                with pytest.raises(OperationError, match="browse_refresh_required"):
+                    page_items(reader, member, BrowseQuery())
+            finally:
+                event.remove(pg_library, "after_cursor_execute", writer)
+        assert race["committed"] is True
 
     @pytest.mark.parametrize(
         "kind, entity, factory",

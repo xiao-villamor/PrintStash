@@ -39,3 +39,21 @@ class TestBrowseColumns:
             "if v2 is released) — unclassified "
             f"{sorted(columns - watched - ignored)}, gone {sorted((watched | ignored) - columns)}"
         )
+
+
+class TestMetadataColumns:
+    def test_every_column_is_watched_or_a_measurement(self) -> None:
+        from app.db import library_browse_v5
+
+        columns = {
+            column.name for column in SQLModel.metadata.tables["metadata"].columns
+        }
+        watched = set(library_browse_v5.WATCHED_FIELDS)
+        geometry = set(library_browse_v5.GEOMETRY_FIELDS)
+
+        assert not watched & geometry
+        assert columns == watched | geometry, (
+            "metadata: classify new columns in library_browse_v5 (a new contract "
+            "version if v5 is released) — unclassified "
+            f"{sorted(columns - watched - geometry)}, gone {sorted((watched | geometry) - columns)}"
+        )

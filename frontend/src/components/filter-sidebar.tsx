@@ -723,7 +723,8 @@ function CollectionTreeRow({
               {...listeners}
               type="button"
               onPointerDown={(e) => e.stopPropagation()}
-              onPointerEnter={() => onIntent?.(node.path)}
+              // Movement, not entry: see useIntentPrefetch.
+              onPointerMove={() => onIntent?.(node.path)}
               onFocus={() => onIntent?.(node.path)}
               onPointerLeave={() => onIntent?.(null)}
               onBlur={() => onIntent?.(null)}

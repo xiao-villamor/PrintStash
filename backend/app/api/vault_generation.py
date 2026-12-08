@@ -8,6 +8,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.modules.storage.storage_backend import generations
+from app.modules.storage.storage_backend.runtime import StorageBackendNotBound
 from app.runtime.maintenance import (
     begin_mutating_operation,
     end_mutating_operation,
@@ -74,9 +75,7 @@ class VaultGenerationMiddleware:
 
             admission.add_done_callback(release_admission)
             raise
-        except RuntimeError as exc:
-            if "storage_backend_not_bound" not in str(exc):
-                raise
+        except StorageBackendNotBound:
             await self.app(scope, receive, send)
             return
         with generations.use(pinned):

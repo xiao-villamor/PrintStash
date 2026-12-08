@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from printstash_core.printers.history import RunOutcome
+from printstash_core.printers.history import MAX_RUN_SPOOLS, RunOutcome, RunSpools
 from printstash_core.printers.moonraker_runs import (
     HistoryEntryError,
     RunTracker,
@@ -122,6 +122,86 @@ class TestRunFromHistoryJob:
     ) -> None:
         with pytest.raises(HistoryEntryError):
             run_from_history_job(_job(**overrides))
+
+
+def _spool_field(provider: object, value: object, name: str = "spool_ids") -> dict:
+    return {"provider": provider, "name": name, "value": value, "units": None}
+
+
+def _spools(auxiliary: object) -> tuple[RunSpools, ...]:
+    run = run_from_history_job(_job(auxiliary_data=auxiliary))
+    assert run is not None
+    return run.spools
+
+
+class TestReportedSpools:
+    """The spools a run used, from Moonraker's ``spool_ids`` auxiliary field.
+
+    Moonraker records one field per provider: a flat list of IDs in the order
+    the active spool changed, with no tool. It is untrusted printer data that
+    only enriches the run, so a malformed field yields nothing rather than
+    failing the run.
+    """
+
+    def test_reads_each_providers_spools(self) -> None:
+        auxiliary = [_spool_field("spoolman", [12, 15]), _spool_field("filaman", [3])]
+
+        assert _spools(auxiliary) == (
+            RunSpools("spoolman", (12, 15)),
+            RunSpools("filaman", (3,)),
+        )
+
+    def test_says_a_run_without_auxiliary_data_reported_nothing(self) -> None:
+        run = run_from_history_job(_job())
+
+        assert run is not None
+        assert run.spools == ()
+
+    def test_ignores_other_auxiliary_fields(self) -> None:
+        assert _spools([_spool_field("spoolman", 4.2, name="filament_used")]) == ()
+
+    def test_keeps_the_reported_order_once_per_spool(self) -> None:
+        assert _spools([_spool_field("spoolman", [15, 12, 15])]) == (
+            RunSpools("spoolman", (15, 12)),
+        )
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param([0, -3], id="non-positive"),
+            pytest.param([True, False], id="booleans"),
+            pytest.param(["12", 12.0, None, {"id": 12}], id="not-integers"),
+        ],
+    )
+    def test_drops_values_that_are_not_spool_ids(self, value: list) -> None:
+        assert _spools([_spool_field("spoolman", [*value, 7])]) == (
+            RunSpools("spoolman", (7,)),
+        )
+
+    @pytest.mark.parametrize(
+        "auxiliary",
+        [
+            pytest.param({"spool_ids": [1]}, id="not-a-list"),
+            pytest.param(["spool_ids"], id="field-not-an-object"),
+            pytest.param([_spool_field(None, [1])], id="no-provider"),
+            pytest.param([_spool_field("   ", [1])], id="blank-provider"),
+            pytest.param([_spool_field("p" * 65, [1])], id="provider-too-long"),
+            pytest.param([_spool_field("spoolman", 1)], id="value-not-a-list"),
+            pytest.param([_spool_field("spoolman", [])], id="empty-list"),
+        ],
+    )
+    def test_skips_a_malformed_field(self, auxiliary: object) -> None:
+        assert _spools(auxiliary) == ()
+
+    def test_trims_the_provider_name(self) -> None:
+        assert _spools([_spool_field(" spoolman ", [1])]) == (
+            RunSpools("spoolman", (1,)),
+        )
+
+    def test_bounds_one_providers_report(self) -> None:
+        [report] = _spools([_spool_field("spoolman", list(range(1, 200)))])
+
+        assert report.spool_ids == tuple(range(1, MAX_RUN_SPOOLS + 1))
 
 
 class TestRunTracker:

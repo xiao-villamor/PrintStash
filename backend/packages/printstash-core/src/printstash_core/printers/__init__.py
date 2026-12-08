@@ -17,7 +17,7 @@ from .contracts import (
     ProviderFactory,
     SnapshotCallback,
 )
-from .history import HistoryPage, ProviderRun, RunOutcome
+from .history import HistoryPage, ProviderRun, RunOutcome, RunSpools
 from .models import (
     BambuConfig,
     Capability,
@@ -73,6 +73,7 @@ __all__ = [
     "ProviderRun",
     "PrusaLinkConfig",
     "RunOutcome",
+    "RunSpools",
     "SETUP_OPTIONS",
     "SetupOption",
     "SnapshotCallback",

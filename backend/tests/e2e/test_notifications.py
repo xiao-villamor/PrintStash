@@ -146,7 +146,8 @@ class TestNotificationDelivery:
         assert len(deliveries) == 4
         statuses = {d.event_type: d.status for d in deliveries}
         assert all(d.status == NotificationDeliveryStatus.SENT for d in deliveries), [
-            (d.id, d.status, d.last_error) for d in deliveries
+            (d.id, d.status, d.last_failure, d.last_failure_http_status)
+            for d in deliveries
         ]
         assert statuses  # non-empty
 
@@ -195,7 +196,7 @@ class TestNotificationDelivery:
 
         e2e_db.expire_all()
         d = e2e_db.exec(select(NotificationDelivery)).one()
-        assert d.status == NotificationDeliveryStatus.SENT, d.last_error
+        assert d.status == NotificationDeliveryStatus.SENT, d.last_failure
 
     @pytest.mark.asyncio
     async def test_ntfy_title_with_non_ascii_is_accepted(
@@ -225,4 +226,4 @@ class TestNotificationDelivery:
 
         e2e_db.expire_all()
         d = e2e_db.exec(select(NotificationDelivery)).one()
-        assert d.status == NotificationDeliveryStatus.SENT, d.last_error
+        assert d.status == NotificationDeliveryStatus.SENT, d.last_failure

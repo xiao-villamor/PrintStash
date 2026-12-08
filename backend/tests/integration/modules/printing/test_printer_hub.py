@@ -28,7 +28,7 @@ from app.db.models import (
 from app.db.session import get_session_factory
 from app.modules.printing import printer_hub as printer_hub_module
 from app.modules.printing.printer_hub import PrinterHub
-from app.modules.printing.spoolman import SpoolmanError
+from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
 from app.runtime.realtime import InProcessBus
 from tests.factories import (
     a_gcode_artifact,
@@ -1416,7 +1416,9 @@ class TestPrinterHubSyncActiveJob:
             async def get_spool(spool_id: int) -> dict[str, object]:
                 if spool_id == 7:
                     return resolved
-                raise SpoolmanError("missing")
+                raise SpoolmanError(
+                    "missing", code=SpoolmanFailure.HTTP, http_status=404
+                )
 
             with (
                 patch.object(

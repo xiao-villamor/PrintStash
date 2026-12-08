@@ -1,7 +1,7 @@
 "use client";
 
 import { uiMessage } from "@/lib/locale";
-import { userMessage } from "@/lib/errors";
+import { parseApiError, userMessage } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
@@ -101,7 +101,8 @@ export function AddGcodeRevisionModal({
     } catch (e: any) {
       setError(userMessage(e));
       updateTask(taskId, {
-        detail: e.message || uiMessage("Revision upload failed"),
+        // A failed task's detail is a code; the task list words it.
+        detail: parseApiError(e).code,
         status: "failed",
         progress: 100,
       });

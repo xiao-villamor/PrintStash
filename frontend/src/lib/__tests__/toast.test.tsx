@@ -87,6 +87,19 @@ describe("toast.error", () => {
         await screen.findByText("The library folder is unavailable. Check its path and mount."),
       ).toBeInTheDocument();
     });
+
+    it("shows the reference of an unexpected server failure", async () => {
+      // "It failed" cannot be reported; the reference finds the cause in the server log.
+      raise(new ApiError(500, "internal_server_error", "", "3f9a1c2b4d5e"));
+
+      expect(await screen.findByText(/Reference: 3f9a1c2b4d5e/)).toBeInTheDocument();
+    });
+
+    it("names a code it has no sentence for", async () => {
+      raise("future_error_code");
+
+      expect(await screen.findByText(/Error: future_error_code/)).toBeInTheDocument();
+    });
   });
 
   describe("something else entirely", () => {
@@ -235,7 +248,7 @@ describe("a notice with an id", () => {
   it("shows a server fault as a server problem", async () => {
     raise(new ApiError(503, "503", "down"));
     expect(
-      await screen.findByText("The server had a problem. Try again in a moment."),
+      await screen.findByText("The server had a problem. Try again in a moment. Error: HTTP 503"),
     ).toBeVisible();
   });
 });

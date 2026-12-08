@@ -33,6 +33,7 @@ from app.api.command_actor import (
 )
 from app.api.command_execution import bounded_command, run_command
 from app.core.config import settings
+from app.core.logging import get_logger
 from app.core.security import require_auth, require_user
 from app.db.models import (
     CaptureUploadSlotState,
@@ -67,6 +68,7 @@ from app.schemas.inbox import (
     InboxItemUpdate,
 )
 
+logger = get_logger(__name__)
 router = APIRouter(prefix="/inbox", tags=["pending imports"])
 
 
@@ -508,8 +510,11 @@ def _cleanup_capture_slot_staging(slot_id: str) -> None:
         try:
             if staging_leases.remove_capture_slot_staging(session, slot_id=slot_id):
                 session.commit()
-        except Exception:
+        except Exception:  # noqa: BLE001 - cleanup must not mask the upload outcome
             session.rollback()
+            logger.warning(
+                "capture slot staging cleanup failed slot_id=%s", slot_id, exc_info=True
+            )
 
 
 @router.post("/{item_id}/capture-upload-finalize", response_model=InboxItemRead)

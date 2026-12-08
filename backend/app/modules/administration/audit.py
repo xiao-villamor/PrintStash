@@ -154,20 +154,20 @@ def insert_audited_rows(
 
     RETURNING order varies by dialect. Use the returned business key to tie
     each create diff to its database-assigned identity without reloading it.
-    Returns each row's identity by its correlation key, for callers that write
-    dependent rows.
+    Returns that key-to-ID mapping so callers can stage dependent rows.
     """
     if not rows:
         return {}
     table = correlation_key.class_
-    identities = dict(
-        session.execute(
+    identities: dict[Any, int] = {
+        key: identity
+        for key, identity in session.execute(
             insert(table)
             .returning(correlation_key, table.id)
             .execution_options(render_nulls=True),
             [row.model_dump(exclude={"id"}) for row in rows],
         ).all()
-    )
+    }
     if len(identities) != len(rows):
         raise ValueError("bulk create requires distinct correlation keys")
     if _installed and not getattr(table, "__audit_exclude__", False):

@@ -20,7 +20,13 @@ from datetime import UTC, datetime
 from math import isfinite
 from typing import Any
 
-from .history import ProviderRun, RunOutcome
+from .history import (
+    MAX_RUN_SPOOLS,
+    MAX_SPOOL_PROVIDER_LENGTH,
+    ProviderRun,
+    RunOutcome,
+    RunSpools,
+)
 
 # Moonraker's terminal history statuses. ``in_progress`` is not an outcome.
 _OUTCOMES = {
@@ -36,6 +42,39 @@ IN_PROGRESS = "in_progress"
 _ACTIVE_PRINT_STATES = frozenset({"printing", "paused"})
 _FINISHED_PRINT_STATES = frozenset({"complete", "cancelled", "error"})
 _ENERGY_UNITS = {"kwh": 1.0, "wh": 0.001}
+# The auxiliary field Moonraker's ``spoolman`` component registers for the
+# spools a run used; any other provider may report the same field.
+_SPOOL_IDS_FIELD = "spool_ids"
+
+
+def _run_spools(auxiliary: object) -> tuple[RunSpools, ...]:
+    """The spools each provider tracked during one history job.
+
+    Moonraker stores them as ``auxiliary_data`` fields named ``spool_ids``: a
+    flat list of IDs in the order the active spool changed. They only enrich
+    the run, so a malformed field is skipped rather than failing it: only
+    positive integers are kept, once each, in reported order, up to the bound.
+    """
+    if not isinstance(auxiliary, list):
+        return ()
+    reports: dict[str, list[int]] = {}
+    for item in auxiliary:
+        if not isinstance(item, Mapping) or item.get("name") != _SPOOL_IDS_FIELD:
+            continue
+        provider, value = item.get("provider"), item.get("value")
+        if not isinstance(provider, str) or not isinstance(value, list):
+            continue
+        provider = provider.strip()
+        if not provider or len(provider) > MAX_SPOOL_PROVIDER_LENGTH:
+            continue
+        ids = reports.setdefault(provider, [])
+        for spool_id in value:
+            if type(spool_id) is int and spool_id > 0 and spool_id not in ids:
+                ids.append(spool_id)
+        del ids[MAX_RUN_SPOOLS:]
+    return tuple(
+        RunSpools(provider, tuple(ids)) for provider, ids in reports.items() if ids
+    )
 
 
 class HistoryEntryError(ValueError):
@@ -104,6 +143,7 @@ def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
         total_duration_s=_number(job.get("total_duration")),
         filament_used_mm=_number(job.get("filament_used")),
         energy_kwh=_energy_kwh(job.get("auxiliary_data")),
+        spools=_run_spools(job.get("auxiliary_data")),
     )
 
 

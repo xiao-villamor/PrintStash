@@ -118,6 +118,8 @@ export interface VaultConfigRead extends EditingBase, PreviewAppearance {
   storage_backend: string;
   storage_provider: string;
   storage_provider_config: StorageProviderConfigValues;
+  /** The stored provider row is damaged; storage stays offline until it is repaired. */
+  storage_provider_unreadable: boolean;
   storage_tier: StorageTier;
   storage_operations?: StorageOperations;
   storage_warnings: string[];

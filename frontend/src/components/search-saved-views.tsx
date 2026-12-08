@@ -48,6 +48,13 @@ export function SearchSavedViews({
   return (
     <>
       <SavedViewSelector
+        readState={
+          views.isError
+            ? { status: "error", retry: () => void views.refetch() }
+            : views.isPending
+              ? { status: "loading" }
+              : { status: "ready" }
+        }
         views={views.data ?? []}
         activeId={null}
         onSelect={(view) => onSelect(view.filters)}
