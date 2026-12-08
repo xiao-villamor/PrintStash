@@ -48,6 +48,8 @@ export interface VaultAuditFinding {
   repair_action: string | null;
   state: "open" | "resolved" | "ignored";
   details: VaultAuditFindingDetails;
+  /** The stored details are damaged: `details` is empty and repair is refused. */
+  details_unreadable: boolean;
   created_at: string;
   resolved_at: string | null;
   resolved_by: number | null;

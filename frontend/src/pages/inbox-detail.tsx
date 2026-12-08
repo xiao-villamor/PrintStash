@@ -297,6 +297,9 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
   };
   const title = capturedTitle(item) || item.source_hostname || t("inbox.pendingImport");
   const sourceUrl = item.source_url ? safeHttpUrl(item.source_url) : null;
+  // A damaged item may have no failure code yet; it still cannot be imported.
+  const problem =
+    item.error_code ?? (item.data_unreadable ? "pending_import_data_unreadable" : null);
   const selectedFiles = choices.filter((file) => selected.includes(file.id));
   const selectedBytes = selectedFiles.reduce((total, file) => total + (file.size ?? 0), 0);
   const allSelected = choices.length > 0 && selected.length === choices.length;
@@ -383,13 +386,13 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
             </Button>
           </div>
         </div>
-        {item.error_code && (
+        {problem && (
           <div
             role="alert"
             className="mx-5 mb-5 flex flex-wrap items-center gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
           >
             <span className="min-w-0 flex-1">
-              {getErrorMessage(item.error_code)}
+              {getErrorMessage(problem)}
               {item.error_code === "staging_expired" && sourceUrl && (
                 <a className="ml-2 underline" href={sourceUrl} target="_blank" rel="noreferrer">
                   {uiText("Return to the source and capture the files again")}
@@ -582,6 +585,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                     size="sm"
                     onClick={() => void importSelected()}
                     disabled={
+                      item.data_unreadable ||
                       selected.length === 0 ||
                       collectionNameMissing ||
                       destination === PICK_COLLECTION

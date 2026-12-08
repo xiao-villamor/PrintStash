@@ -911,11 +911,14 @@ class TestParseCorsOrigins:
 
 class TestUnhandledExceptionHandler:
     @pytest.mark.asyncio
-    async def test_unhandled_exception_handler_logs_traceback_in_debug(
+    @pytest.mark.parametrize("level", ["DEBUG", "INFO"])
+    async def test_logs_the_traceback_at_every_log_level(
         self,
         caplog: pytest.LogCaptureFixture,
+        level: str,
     ) -> None:
-        _overlay["log_level"] = "DEBUG"
+        # A production log at INFO must still say where the request failed.
+        _overlay["log_level"] = level
         try:
             request = _fake_request(path="/boom")
             with caplog.at_level(logging.ERROR, logger=lifecycle.logger.name):
@@ -925,28 +928,7 @@ class TestUnhandledExceptionHandler:
         finally:
             _overlay.pop("log_level", None)
         assert response.status_code == 500
-        # DEBUG branch logs with a traceback (exc_info); confirm it actually ran
-        # logger.exception, not just logger.error.
         assert any(record.exc_info for record in caplog.records)
-
-    @pytest.mark.asyncio
-    async def test_unhandled_exception_handler_logs_summary_outside_debug(
-        self,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        _overlay["log_level"] = "INFO"
-        try:
-            request = _fake_request(path="/boom")
-            with caplog.at_level(logging.ERROR, logger=lifecycle.logger.name):
-                response = await app_main.unhandled_exception_handler(
-                    request, ValueError("boom")
-                )
-        finally:
-            _overlay.pop("log_level", None)
-        assert response.status_code == 500
-        # Non-debug branch logs the error class name, no traceback.
-        assert not any(record.exc_info for record in caplog.records)
-        assert any("ValueError" in record.getMessage() for record in caplog.records)
 
 
 class TestBindAuditContext:

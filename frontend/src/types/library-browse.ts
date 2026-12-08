@@ -1,5 +1,11 @@
 import type { ModelPreviews } from "./previews";
-import type { LibraryViewMode, ListModelsParams, ModelListItem, ModelSort } from "./models";
+import type {
+  LibraryViewMode,
+  ListModelsParams,
+  ModelBoundingBoxRead,
+  ModelListItem,
+  ModelSort,
+} from "./models";
 import type { MultipartModelListItem } from "./multipart-models";
 
 export type LibraryBrowseEntry =
@@ -9,9 +15,13 @@ export type LibraryBrowseEntry =
 export interface LibraryAuthority {
   browse_revision: string;
   authorization_revision: string;
+  /** Advanced by derived mesh measurements, which browse_revision ignores. */
+  geometry_revision: string;
 }
 
-export interface LibraryBrowsePage extends LibraryAuthority {
+export interface LibraryBrowsePage extends Omit<LibraryAuthority, "geometry_revision"> {
+  /** Set only when the view filters by measured extent: its membership depends on it. */
+  geometry_revision: string | null;
   /** Absent on servers predating automatic folder scope. */
   effective_direct?: boolean;
   items: LibraryBrowseEntry[];
@@ -28,7 +38,12 @@ export interface LibraryBrowseParams extends Omit<ListModelsParams, "offset" | "
 }
 
 export interface LibraryThumbnailProjection {
-  items: { model_id: number; thumbnail_url: string | null; previews: ModelPreviews }[];
+  items: {
+    model_id: number;
+    thumbnail_url: string | null;
+    previews: ModelPreviews;
+    bounding_box: ModelBoundingBoxRead | null;
+  }[];
   authorization_revision: string;
 }
 

@@ -18,6 +18,8 @@ import { useSpoolmanStatus, useSpools } from "@/lib/queries";
 import { getSessionVersion } from "@/lib/session-transport";
 import { formatGrams } from "@/lib/format";
 import { parseApiError, userMessage } from "@/lib/errors";
+import { spoolmanErrorMessage, spoolmanFailureMessage } from "@/lib/spoolman-failures";
+import { ErrorState } from "@/components/ui/error-state";
 import type { SpoolmanStatus } from "@/types";
 import { Localized } from "@/components/ui/localized";
 import { Button } from "@/components/ui/button";
@@ -45,7 +47,8 @@ export function SpoolmanConnectCard({
   const status = denied ? undefined : query.data;
   const isLoading = query.isLoading;
   const enabled = !!status?.enabled;
-  const { data: spools } = useSpools({ enabled: enabled && canEdit });
+  const spoolsQuery = useSpools({ enabled: enabled && canEdit });
+  const spools = spoolsQuery.data;
 
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -200,7 +203,12 @@ export function SpoolmanConnectCard({
             value1: String(res.version ? ` — Spoolman v${res.version}` : ""),
           }),
         );
-      else setError(res.error || uiText("Spoolman did not respond."));
+      else
+        setError(
+          res.error
+            ? spoolmanFailureMessage(res.error, res.http_status)
+            : uiText("Spoolman did not respond."),
+        );
     } catch (e) {
       if (current(session)) setError(userMessage(e));
     } finally {
@@ -314,6 +322,9 @@ export function SpoolmanConnectCard({
                   {enabled && (
                     <span className="mt-1 block text-xs text-muted-foreground">
                       {uiText(connected ? "Connected" : "Not connected")}
+                      {!connected && status.error
+                        ? ` · ${spoolmanFailureMessage(status.error, status.http_status)}`
+                        : null}
                     </span>
                   )}
                 </span>
@@ -433,6 +444,17 @@ export function SpoolmanConnectCard({
               )}
 
               {/* Inventory */}
+              {enabled && connected && spoolsQuery.isError && (
+                <div className="pt-3 border-t border-border">
+                  <ErrorState
+                    title={uiText("Couldn't load the Spoolman inventory.")}
+                    message={spoolmanErrorMessage(spoolsQuery.error)}
+                    retryLabel={uiText("Retry")}
+                    onRetry={() => void spoolsQuery.refetch()}
+                    retrying={spoolsQuery.isFetching}
+                  />
+                </div>
+              )}
               {enabled && connected && spools && spools.length > 0 && (
                 <div className="pt-1 border-t border-border">
                   <h4 className="pb-2 pt-3 text-field font-medium text-foreground">

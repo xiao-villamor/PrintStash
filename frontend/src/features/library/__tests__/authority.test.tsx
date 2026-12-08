@@ -2,9 +2,14 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { focusManager, onlineManager } from "@tanstack/react-query";
+import {
+  focusManager,
+  InfiniteQueryObserver,
+  onlineManager,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useLibraryAuthority } from "../authority";
+import { afterSettle, QUIET_CADENCE, settleDelay, useLibraryAuthority } from "../authority";
 import { libraryBrowseKeys } from "../browse";
 import { acquireAssetUrl, peekCachedAssetUrl } from "@/lib/asset-cache";
 import { getJson } from "@/lib/api/request";
@@ -32,10 +37,11 @@ const page: LibraryBrowsePage = {
   total: 1,
   browse_revision: "r1",
   authorization_revision: "a1",
+  geometry_revision: null,
 };
 const params = { view: "all", sort: "name-asc", limit: 24 } as const;
 const revisionPath = "GET /api/v1/models/browse/revision";
-const same = { browse_revision: "r1", authorization_revision: "a1" };
+const same = { browse_revision: "r1", authorization_revision: "a1", geometry_revision: "g1" };
 let socket: Socket;
 
 function Probe({
@@ -143,6 +149,23 @@ describe("useLibraryAuthority", () => {
 
   it("preserves a list when its browse revision changes", async () => {
     renderApp(<Probe />, { routes: { [revisionPath]: json({ ...same, browse_revision: "r2" }) } });
+    expect(await screen.findByText("Refresh required")).toBeVisible();
+    expect(screen.getByText("Retained private model")).toBeVisible();
+  });
+
+  it("keeps an unfiltered list when only derived measurements change", async () => {
+    renderApp(<Probe />, {
+      routes: { [revisionPath]: json({ ...same, geometry_revision: "g2" }) },
+    });
+    await settled();
+    expect(screen.queryByText("Refresh required")).toBeNull();
+    expect(screen.getByText("Retained private model")).toBeVisible();
+  });
+
+  it("refreshes a list filtered by extent when measurements change", async () => {
+    renderApp(<Probe presentation={{ ...page, geometry_revision: "g1" }} />, {
+      routes: { [revisionPath]: json({ ...same, geometry_revision: "g2" }) },
+    });
     expect(await screen.findByText("Refresh required")).toBeVisible();
     expect(screen.getByText("Retained private model")).toBeVisible();
   });
@@ -264,6 +287,64 @@ describe("useLibraryAuthority", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(probes()).toHaveLength(1);
+  });
+
+  describe("a next page served at newer revisions", () => {
+    async function continueWith(next: LibraryBrowsePage, retired = vi.fn<() => void>()) {
+      const first = { ...page, next_cursor: "cursor-2" };
+      const app = renderApp(<Probe presentation={first} retired={retired} />, {
+        seed: [[libraryBrowseKeys.pages(params), { pages: [first], pageParams: [null] }]],
+        routes: { [revisionPath]: json(same) },
+      });
+      await settled();
+      const observer = new InfiniteQueryObserver<
+        LibraryBrowsePage,
+        Error,
+        InfiniteData<LibraryBrowsePage>,
+        readonly unknown[],
+        string | null
+      >(app.client, {
+        queryKey: libraryBrowseKeys.pages(params),
+        queryFn: async () => next,
+        initialPageParam: null,
+        getNextPageParam: (served) => served.next_cursor,
+      });
+      await act(async () => {
+        await observer.fetchNextPage();
+      });
+      const probes = app.requests().filter((request) => request.url.endsWith("/revision"));
+      return { probes, retired };
+    }
+
+    it("judges the list by the page's own revisions without another probe", async () => {
+      const { probes } = await continueWith({ ...page, browse_revision: "r2" });
+      expect(await screen.findByText("Refresh required")).toBeVisible();
+      expect(probes).toHaveLength(1);
+    });
+
+    it("retires private scope when the page names new access", async () => {
+      const { probes, retired } = await continueWith({ ...page, authorization_revision: "a2" });
+      await waitFor(() => expect(retired).toHaveBeenCalledOnce());
+      expect(screen.queryByText("Retained private model")).toBeNull();
+      expect(probes).toHaveLength(1);
+    });
+
+    it("learns newer revisions from another view's prefetched page", async () => {
+      const app = renderApp(<Probe />, {
+        seed: [[libraryBrowseKeys.pages(params), { pages: [page], pageParams: [null] }]],
+        routes: { [revisionPath]: json(same) },
+      });
+      await settled();
+      await act(async () => {
+        await app.client.prefetchInfiniteQuery({
+          queryKey: libraryBrowseKeys.pages({ ...params, collection: "parts" }),
+          queryFn: async () => ({ ...page, browse_revision: "r2" }),
+          initialPageParam: null,
+        });
+      });
+      expect(await screen.findByText("Refresh required")).toBeVisible();
+      expect(app.requests().filter((request) => request.url.endsWith("/revision"))).toHaveLength(1);
+    });
   });
 
   it("checks authority when a next page names a different revision", async () => {
@@ -503,5 +584,41 @@ describe("useLibraryAuthority", () => {
     const app = renderApp(<Probe presentation={presentation} enabled={enabled} />);
     await settled();
     expect(app.requests()).toHaveLength(0);
+  });
+});
+
+describe("settle cadence", () => {
+  /** Settle times when every settle is followed by another change ``lag`` later. */
+  function busy(first: number, settles: number, lag: number) {
+    let cadence = QUIET_CADENCE;
+    let now = first;
+    const at: number[] = [];
+    for (let index = 0; index < settles; index++) {
+      const next = settleDelay(cadence, now);
+      cadence = afterSettle(next.interval, now + next.wait);
+      at.push(cadence.at);
+      now = cadence.at + lag;
+    }
+    return at;
+  }
+
+  it("settles a first change promptly", () => {
+    expect(settleDelay(QUIET_CADENCE, 60_000).wait).toBe(800);
+  });
+
+  it("backs off to thirty-two seconds while the catalog keeps changing", () => {
+    const at = busy(60_000, 6, 1000);
+
+    expect(at[0]).toBe(60_800);
+    expect(at.slice(1).map((time, index) => time - at[index])).toEqual([
+      4000, 8000, 16_000, 32_000, 32_000,
+    ]);
+  });
+
+  it("settles promptly again after a quiet period", () => {
+    const cadence = { at: 100_000, interval: 32_000 };
+
+    expect(settleDelay(cadence, 164_001)).toEqual({ at: 100_000, interval: 2000, wait: 800 });
+    expect(settleDelay(cadence, 164_000)).toEqual({ at: 100_000, interval: 32_000, wait: 800 });
   });
 });

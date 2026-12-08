@@ -65,6 +65,29 @@ class TestVaultAuditPolicy:
         finding.details_json = '{"ownership_id":43}'
         assert finding_identity(finding) != identity
 
+    def test_unreadable_details_identify_the_finding_by_its_reference(self):
+        from app.db.models import VaultAuditFinding, VaultAuditSeverity
+        from app.modules.administration.vault_audit_results import finding_identity
+
+        damaged = VaultAuditFinding(
+            run_id=1,
+            code="thumbnail_missing",
+            severity=VaultAuditSeverity.WARNING,
+            resource_type="model",
+            resource_identifier="Benchy",
+            details_json="{not json",
+        )
+        readable = VaultAuditFinding(
+            run_id=1,
+            code="thumbnail_missing",
+            severity=VaultAuditSeverity.WARNING,
+            resource_type="model",
+            resource_identifier="Benchy",
+            details_json="{}",
+        )
+
+        assert finding_identity(damaged) == finding_identity(readable)
+
     @pytest.mark.parametrize(
         "base, expected",
         [

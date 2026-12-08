@@ -208,7 +208,7 @@ def _merge_config_overlay(config: SystemConfig) -> None:
         if provider is not None:
             _project_provider_overlay(provider)
         else:
-            _overlay["storage_provider_error"] = "stored_provider_configuration_invalid"
+            _overlay["storage_provider_error"] = _STORED_PROVIDER_INVALID
     if config.storage_identity:
         _overlay["storage_identity"] = config.storage_identity
     if config.data_dir and not config.storage_provider:
@@ -297,10 +297,15 @@ def apply_environment_storage_provider(session: Session) -> None:
     )
     if not has_db_storage and settings.storage_provider:
         try:
-            nonsecret = _json_object(str(settings.storage_provider_config))
+            nonsecret = _json_object(
+                settings.storage_provider_config, code=_ENVIRONMENT_PROVIDER_INVALID
+            )
             secrets_map = {
                 str(k): str(v)
-                for k, v in _json_object(str(settings.storage_provider_secrets)).items()
+                for k, v in _json_object(
+                    settings.storage_provider_secrets,
+                    code=_ENVIRONMENT_PROVIDER_INVALID,
+                ).items()
                 if v
             }
             typed = _typed_environment_provider_config()
@@ -460,7 +465,7 @@ def publish_config_edit(config: SystemConfig, fields: frozenset[str]) -> None:
     if fields & {"storage_provider", "storage_provider_config"}:
         provider = _stored_provider_config(config)
         if provider is None:
-            raise ValueError("stored_provider_configuration_invalid")
+            raise ValueError(_STORED_PROVIDER_INVALID)
         _project_provider_overlay(provider)
     if fields & {
         "storage_backend",
@@ -472,22 +477,56 @@ def publish_config_edit(config: SystemConfig, fields: frozenset[str]) -> None:
         ensure_dirs()
 
 
-def _json_object(value: str | None) -> dict[str, Any]:
-    try:
-        parsed = json.loads(value or "{}")
-    except TypeError, ValueError:
+_STORED_PROVIDER_INVALID = "stored_provider_configuration_invalid"
+_ENVIRONMENT_PROVIDER_INVALID = "environment_provider_configuration_invalid"
+
+
+def _json_object(value: str | None, *, code: str) -> dict[str, Any]:
+    """Read a provider JSON column; an absent one is empty, a corrupt one raises.
+
+    Reading corrupt JSON as ``{}`` would bind a provider without its secrets or
+    drop them on the next edit, so the caller's ``code`` reports it instead.
+    """
+    if not value:
         return {}
-    return parsed if isinstance(parsed, dict) else {}
+    try:
+        parsed = json.loads(value)
+    except ValueError as exc:
+        raise ValueError(code) from exc
+    if not isinstance(parsed, dict):
+        raise ValueError(code)
+    return parsed
+
+
+class StoredProviderUnreadable(ValueError):
+    """The persisted provider JSON is corrupt, so its fields and secrets are unknown."""
+
+    def __init__(self, provider: str) -> None:
+        super().__init__(_STORED_PROVIDER_INVALID)
+        self.provider = provider
+
+
+def _stored_provider_json(
+    config: SystemConfig,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """The stored non-secret fields and non-empty secrets of the provider row."""
+    try:
+        nonsecret = _json_object(
+            config.storage_provider_config_json, code=_STORED_PROVIDER_INVALID
+        )
+        secrets_json = _json_object(
+            config.storage_provider_secret_json, code=_STORED_PROVIDER_INVALID
+        )
+    except ValueError as exc:
+        raise StoredProviderUnreadable(config.storage_provider) from exc
+    return nonsecret, {str(k): str(v) for k, v in secrets_json.items() if v}
 
 
 def _stored_provider_config(config: SystemConfig) -> StorageProviderConfig | None:
     if not config.storage_provider or not config.storage_provider_config_json:
         return None
-    nonsecret = _json_object(config.storage_provider_config_json)
-    secrets_json = _json_object(config.storage_provider_secret_json)
-    secrets_map = {str(k): str(v) for k, v in secrets_json.items() if v}
     try:
-        return merge_provider_secrets(nonsecret, secrets_map)
+        return merge_provider_secrets(*_stored_provider_json(config))
     except ValueError:
         logger.exception("stored provider configuration is invalid")
         return None
@@ -573,9 +612,17 @@ def resolve_requested_storage_provider(
 ) -> StorageProviderConfig:
     from app.modules.storage.storage_providers import provider_transport
 
-    prior_config = _json_object(config.storage_provider_config_json)
-    prior_secrets = _json_object(config.storage_provider_secret_json)
     if config.storage_provider == provider:
+        # Omitted fields keep their stored values. A damaged store has none to
+        # keep, so only a complete re-entry or another provider replaces it.
+        try:
+            prior_config, prior_secrets = _stored_provider_json(config)
+        except StoredProviderUnreadable as damaged:
+            try:
+                return parse_provider_config(raw_config)
+            except ValueError:
+                # Keep the decoding failure as the cause, not the partial edit.
+                raise damaged from damaged.__cause__
         merged = {**prior_config, **prior_secrets, **raw_config}
         if provider_transport(provider) == "sftp":
             if raw_config.get("password"):
@@ -669,6 +716,10 @@ def storage_namespace_change_requires_migration(
         requested = resolve_requested_storage_provider(
             config, provider=storage_provider, raw_config=storage_provider_config
         )
+        if config.storage_provider == storage_provider:
+            # A same-provider edit keeps the namespace only if it repeats the
+            # stored one, which a damaged row cannot show.
+            _stored_provider_json(config)
         current = _stored_provider_config(config)
         changed_legacy = current is None or (
             storage_provider_signature(current) != storage_provider_signature(requested)
@@ -699,15 +750,14 @@ def get_sanitized_storage_provider(
 def sanitized_storage_provider(
     config: SystemConfig | None,
 ) -> tuple[str, dict[str, object]] | None:
-    """Sanitize the provider from the same row snapshot as its editing base."""
+    """Sanitize the provider from the same row snapshot as its editing base.
+
+    Raises ``StoredProviderUnreadable`` rather than presenting a corrupt row as a
+    provider with no fields or secrets.
+    """
     if config is None or not config.storage_provider:
         return None
-    nonsecret = _json_object(config.storage_provider_config_json)
-    secrets_map = {
-        str(k): str(v)
-        for k, v in _json_object(config.storage_provider_secret_json).items()
-        if v
-    }
+    nonsecret, secrets_map = _stored_provider_json(config)
     return config.storage_provider, sanitized_provider_config(nonsecret, secrets_map)
 
 
@@ -1297,7 +1347,15 @@ def read_editing_snapshot(session: Session) -> tuple[EditingBase, dict]:
     )
     for name in SettingName:
         values[name.value] = effective_setting(config, name)
-    provider = sanitized_storage_provider(config)
+    try:
+        provider = sanitized_storage_provider(config)
+    except StoredProviderUnreadable as exc:
+        # Keep the rest of Settings readable; the flag is the visible error and
+        # the overlay already keeps storage offline.
+        logger.exception("stored provider configuration is unreadable")
+        values["storage_provider"] = exc.provider
+        values["storage_provider_unreadable"] = True
+        return base, values
     if provider is not None:
         values["storage_provider"], values["storage_provider_config"] = provider
     return base, values

@@ -759,7 +759,10 @@ class CapacityManager:
             overflow = list(
                 session.exec(
                     select(CapacityAdmissionEvent)
-                    .order_by(col(CapacityAdmissionEvent.occurred_at).desc())
+                    .order_by(
+                        col(CapacityAdmissionEvent.occurred_at).desc(),
+                        col(CapacityAdmissionEvent.id).desc(),
+                    )
                     .offset(100)
                 )
             )

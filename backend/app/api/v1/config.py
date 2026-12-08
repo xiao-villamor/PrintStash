@@ -121,6 +121,9 @@ class VaultConfigRead(EditingBase):
     storage_unverified_acknowledged: bool = False
     storage_provider: str = ""
     storage_provider_config: dict[str, object] = Field(default_factory=dict)
+    # The stored provider row is corrupt: storage stays offline and edits of
+    # the same provider are refused instead of guessing its secrets.
+    storage_provider_unreadable: bool = False
 
 
 class VaultConfigUpdate(BaseModel):

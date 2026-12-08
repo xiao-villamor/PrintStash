@@ -226,6 +226,7 @@ function renderVault(
         "GET /api/v1/models/browse/revision": json({
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: "g1",
         }),
         "GET /api/v1/models/browse": (url) =>
           json({
@@ -239,6 +240,7 @@ function renderVault(
             next_cursor: null,
             browse_revision: "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
           }),
         "GET /api/v1/models/outliner": json([]),
         "GET /api/v1/models": json(models),
@@ -696,6 +698,7 @@ describe("ModelBrowser", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       );
       expect(await screen.findByText("Ready bracket")).toBeVisible();
@@ -1195,6 +1198,7 @@ describe("ModelBrowser", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         });
       renderVault({
         at: "/?c=parts",
@@ -1234,6 +1238,7 @@ describe("ModelBrowser", () => {
               next_cursor: null,
               browse_revision: "r1",
               authorization_revision: "a1",
+              geometry_revision: null,
             });
           },
         },
@@ -1261,6 +1266,7 @@ describe("ModelBrowser", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       );
       expect(await screen.findByText("Bracket piece")).toBeVisible();
@@ -1294,6 +1300,7 @@ describe("ModelBrowser", () => {
               next_cursor: null,
               browse_revision: "r1",
               authorization_revision: "a1",
+              geometry_revision: null,
             });
           },
         },
@@ -1326,6 +1333,7 @@ describe("ModelBrowser", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       );
       expect(screen.getByRole("heading", { name: "Parts" })).toBeVisible();
@@ -1343,6 +1351,7 @@ describe("ModelBrowser", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       );
       await screen.findByText("Current bracket");
@@ -1365,6 +1374,17 @@ describe("ModelBrowser", () => {
       expect(requestsFor(requests, "/api/v1/models/facets", "parts/brackets")).toHaveLength(0);
     });
 
+    it("leaves a folder alone that scrolls under a still pointer", async () => {
+      const { requests } = renderVault({ at: "/?c=parts", collections: PARTS_TREE });
+      await screen.findByRole("heading", { name: "Parts" });
+
+      // A scroll stopping under the cursor enters the card without moving it.
+      fireEvent.pointerEnter(await folderCard("parts/brackets"));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+
+      expect(requestsFor(requests, "/api/v1/models/browse", "parts/brackets")).toHaveLength(0);
+    });
+
     // No direct entries. The server resolves automatic scope on its first page.
     const autoScopeBrowse = {
       "GET /api/v1/models/browse": json({
@@ -1373,6 +1393,7 @@ describe("ModelBrowser", () => {
         next_cursor: null,
         browse_revision: "r1",
         authorization_revision: "a1",
+        geometry_revision: null,
         effective_direct: false,
       }),
     };
@@ -1449,6 +1470,36 @@ describe("ModelBrowser", () => {
       ).toHaveLength(0);
       await user.click(await folderCard("parts/brackets"));
       expect(await screen.findByText("Shelf brackets.")).toBeVisible();
+    });
+
+    it("opens a folder without restoring the tree it already shows", async () => {
+      const user = userEvent.setup();
+      const { requests } = renderVault({
+        at: "/?c=parts%2Fbrackets",
+        collections: [
+          ...PARTS_TREE,
+          aCollection({ id: 3, name: "Shelf", path: "parts/brackets/shelf", parent_id: 2 }),
+        ],
+      });
+      await screen.findByRole("heading", { name: "Brackets", level: 1 });
+      const outliner = screen.getByPlaceholderText("Filter outliner...").closest("aside")!;
+      await within(outliner).findByTitle("Parts/Brackets");
+      const restores = () => requests().filter((call) => call.url.includes("/outliner/restore"));
+      const levels = () =>
+        requests().filter((call) => call.url.startsWith("/api/v1/outliner/collections"));
+      expect(restores()).toHaveLength(1);
+      const levelsBefore = levels().length;
+
+      await user.click(await folderCard("parts/brackets/shelf"));
+
+      expect(await screen.findByRole("heading", { name: "Shelf", level: 1 })).toBeVisible();
+      expect(await within(outliner).findByTitle("Parts/Brackets/Shelf")).toBeInTheDocument();
+      expect(restores()).toHaveLength(1);
+      // Only the newly opened level is read; the levels on screen stay put.
+      const read = levels()
+        .slice(levelsBefore)
+        .map((call) => new URL(call.url, "http://test").searchParams.get("parent_id"));
+      expect(read).toEqual(["2"]);
     });
 
     it("does not re-warm the folder that is already open", async () => {
@@ -2392,6 +2443,7 @@ describe("ModelBrowser", () => {
               next_cursor: empty ? "last" : cursor ? null : "next",
               browse_revision: "r1",
               authorization_revision: "a1",
+              geometry_revision: null,
             });
           },
         },
@@ -2438,6 +2490,7 @@ describe("ModelBrowser", () => {
               next_cursor: selecting ? "stale" : null,
               browse_revision: "r1",
               authorization_revision: "a1",
+              geometry_revision: null,
             });
           },
         },
@@ -3608,6 +3661,7 @@ describe("ModelBrowser", () => {
               next_cursor: continuation ? null : "next",
               browse_revision: "r1",
               authorization_revision: "a1",
+              geometry_revision: null,
             });
           },
         },
@@ -3672,6 +3726,7 @@ describe("ModelBrowser", () => {
               next_cursor: url.includes("cursor=") ? null : "next",
               browse_revision: "r1",
               authorization_revision: "a1",
+              geometry_revision: null,
             }),
         },
       });
@@ -3697,6 +3752,7 @@ describe("ModelBrowser", () => {
               next_cursor: url.includes("cursor=") ? null : "next",
               browse_revision: "r1",
               authorization_revision: "a1",
+              geometry_revision: null,
             }),
         },
       });
@@ -3740,6 +3796,7 @@ describe("ModelBrowser", () => {
             items: [{ kind: "model", model: aModelListItem({ name: "Benchy" }) }],
             browse_revision: "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
             total: 120,
             next_cursor: "next",
           }),
@@ -3753,7 +3810,11 @@ describe("ModelBrowser", () => {
     });
   });
   describe("Library refresh projection", () => {
-    const changedRevision = json({ browse_revision: "r2", authorization_revision: "a1" });
+    const changedRevision = json({
+      browse_revision: "r2",
+      authorization_revision: "a1",
+      geometry_revision: "g1",
+    });
     function modelPage(name: string) {
       return json({
         items: [{ kind: "model", model: aModelListItem({ name }) }],
@@ -3761,6 +3822,7 @@ describe("ModelBrowser", () => {
         total: 1,
         browse_revision: "r2",
         authorization_revision: "a1",
+        geometry_revision: null,
       });
     }
     function folderPage(name: string, id = 1) {
@@ -4302,6 +4364,7 @@ describe("ModelBrowser", () => {
             next_cursor: continuation ? null : "next",
             browse_revision: "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
           });
         },
       };
@@ -4369,6 +4432,7 @@ describe("ModelBrowser", () => {
                 total: 2,
                 browse_revision: changed ? "r2" : "r1",
                 authorization_revision: "a1",
+                geometry_revision: null,
               });
             },
           },
@@ -4379,7 +4443,9 @@ describe("ModelBrowser", () => {
 
         changed = true;
         await act(async () => {
-          revision.resolve(json({ browse_revision: "r2", authorization_revision: "a1" }));
+          revision.resolve(
+            json({ browse_revision: "r2", authorization_revision: "a1", geometry_revision: "g1" }),
+          );
         });
 
         expect(await screen.findByText("Current second", {}, { timeout: 7000 })).toBeVisible();
@@ -4395,6 +4461,54 @@ describe("ModelBrowser", () => {
       10_000,
     );
 
+    it("keeps scrolling while only the catalog changes", async () => {
+      const nextPage = observePagination();
+      const revision = Promise.withResolvers<Response>();
+      const app = renderVault({
+        routes: {
+          "GET /api/v1/models/browse/revision": () => revision.promise,
+          "GET /api/v1/models/browse": (url) => {
+            const continuation = url.includes("cursor=");
+            return json({
+              items: continuation
+                ? [
+                    { kind: "model", model: aModelListItem({ id: 2, name: "Scanned next" }) },
+                    // Renamed past the position during the scan: shown once.
+                    { kind: "model", model: aModelListItem({ id: 1, name: "Renamed first" }) },
+                  ]
+                : [{ kind: "model", model: aModelListItem({ id: 1, name: "Shown first" }) }],
+              next_cursor: continuation ? null : "after-first",
+              total: 2,
+              browse_revision: continuation ? "r2" : "r1",
+              authorization_revision: "a1",
+              geometry_revision: null,
+            });
+          },
+        },
+      });
+      await screen.findByText("Shown first");
+      await act(async () => {
+        revision.resolve(
+          json({ browse_revision: "r2", authorization_revision: "a1", geometry_revision: "g1" }),
+        );
+      });
+
+      await nextPage();
+
+      expect(await screen.findByText("Scanned next")).toBeVisible();
+      expect(screen.getByText("Shown first")).toBeVisible();
+      expect(screen.queryByText("Renamed first")).toBeNull();
+      // The continuation is served before any background refresh rereads the
+      // first page: the stale catalog did not hold the reader back.
+      const pages = app
+        .requests()
+        .filter(
+          (request) => new URL(request.url, "http://test").pathname === "/api/v1/models/browse",
+        )
+        .map((request) => new URL(request.url, "http://test").searchParams.get("cursor"));
+      expect(pages.slice(0, 2)).toEqual([null, "after-first"]);
+    });
+
     it("keeps displayed rows until a change settles on its own", async () => {
       const app = renderVault({
         models: [aModelListItem({ name: "Original bracket" })],
@@ -4402,6 +4516,7 @@ describe("ModelBrowser", () => {
           "GET /api/v1/models/browse/revision": json({
             browse_revision: "r2",
             authorization_revision: "a1",
+            geometry_revision: "g1",
           }),
         },
       });
@@ -4423,6 +4538,7 @@ describe("ModelBrowser", () => {
           total: 1,
           browse_revision: "r2",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       });
 
@@ -4448,10 +4564,13 @@ describe("ModelBrowser", () => {
           total: 1,
           browse_revision: "r2",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       });
       await act(async () => {
-        revision.resolve(json({ browse_revision: "r2", authorization_revision: "a1" }));
+        revision.resolve(
+          json({ browse_revision: "r2", authorization_revision: "a1", geometry_revision: "g1" }),
+        );
       });
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -4474,6 +4593,7 @@ describe("ModelBrowser", () => {
           "GET /api/v1/models/browse/revision": json({
             browse_revision: "r2",
             authorization_revision: "a1",
+            geometry_revision: "g1",
           }),
         },
       });
@@ -4491,6 +4611,7 @@ describe("ModelBrowser", () => {
           total: 1,
           browse_revision: "r2",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       });
       await user.click(screen.getByRole("button", { name: "Retry" }));
@@ -4511,6 +4632,7 @@ describe("ModelBrowser", () => {
                   total: 2,
                   browse_revision: "r1",
                   authorization_revision: "a1",
+                  geometry_revision: null,
                 }),
         },
       });
@@ -4524,6 +4646,7 @@ describe("ModelBrowser", () => {
           total: 1,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       });
 
@@ -4546,7 +4669,9 @@ describe("ModelBrowser", () => {
         routes: { "GET /api/v1/models/browse/revision": () => authority.promise },
       });
       await screen.findByText("Private bracket");
-      authority.resolve(json({ browse_revision: "r2", authorization_revision: "a2" }));
+      authority.resolve(
+        json({ browse_revision: "r2", authorization_revision: "a2", geometry_revision: "g1" }),
+      );
       await waitFor(() => expect(screen.queryByText("Private bracket")).not.toBeInTheDocument());
       expect(screen.queryByText("Private folder")).not.toBeInTheDocument();
     });
@@ -4563,6 +4688,7 @@ describe("ModelBrowser", () => {
         "GET /api/v1/models/browse/revision": json({
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: "g1",
         }),
       });
 
@@ -5083,6 +5209,49 @@ describe("ModelBrowser", () => {
       expect(app.requests().some(({ url }) => url.includes("/collections/lookup?path=old"))).toBe(
         false,
       );
+    });
+
+    it("reads a known folder's children alongside its lookup", async () => {
+      const lookup = Promise.withResolvers<void>();
+      const app = renderVault({
+        at: "/?c=parts&cid=1",
+        collections: [aCollection()],
+        routes: {
+          "GET /api/v1/collections/lookup": () =>
+            lookup.promise.then(() => json({ collection: aCollectionNode(), ancestors: [] })),
+        },
+      });
+      await waitFor(() =>
+        expect(
+          app
+            .requests()
+            .some(
+              ({ url }) => url.includes("/collections/children?") && url.includes("parent_id=1"),
+            ),
+        ).toBe(true),
+      );
+      lookup.resolve();
+      expect(await screen.findByRole("heading", { name: "Parts", level: 1 })).toBeVisible();
+    });
+
+    it("waits for the lookup before reading the children of a folder named only by path", async () => {
+      const lookup = Promise.withResolvers<void>();
+      const app = renderVault({
+        at: "/?c=parts",
+        collections: [aCollection()],
+        routes: {
+          "GET /api/v1/collections/lookup": () =>
+            lookup.promise.then(() => json({ collection: aCollectionNode(), ancestors: [] })),
+        },
+      });
+      await waitFor(() =>
+        expect(
+          app.requests().some(({ url }) => url.includes("/collections/lookup?path=parts")),
+        ).toBe(true),
+      );
+      expect(app.requests().some(({ url }) => url.includes("/collections/children?"))).toBe(false);
+      lookup.resolve();
+      expect(await screen.findByRole("heading", { name: "Parts", level: 1 })).toBeVisible();
     });
 
     it.each([

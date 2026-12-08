@@ -6,9 +6,13 @@ import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion, withSessionRequest } from "@/lib/session-transport";
 import type { ManualMaterialStateUpdate, PrinterMaterialStateRead } from "@/types";
 
+export function printerMaterialsKey(id: number) {
+  return ["printers", id, "material-state"] as const;
+}
+
 export function printerMaterialsOptions(id: number) {
   return queryOptions({
-    queryKey: ["printers", id, "material-state"],
+    queryKey: printerMaterialsKey(id),
     queryFn: ({ signal }) => getPrinterMaterialState(id, { signal }),
     retry: false,
   });

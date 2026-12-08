@@ -139,8 +139,95 @@ class TestResolveRequestedStorageProvider:
         assert isinstance(parsed, SFTPProviderConfig)
         assert parsed.password == "old-password"
 
+    def test_unreadable_stored_secrets_are_not_merged_as_empty(
+        self, db_session: Session
+    ) -> None:
+        # Omitted auth means "keep what is stored"; a corrupt store cannot say
+        # what that is, so the edit is refused instead of dropping the password.
+        config = runtime_config.get_or_create(db_session)
+        config.storage_provider = "sftp"
+        config.storage_provider_secret_json = '{"password": '
+        db_session.add(config)
+        db_session.commit()
+
+        with pytest.raises(ValueError, match="stored_provider_configuration_invalid"):
+            runtime_config.resolve_requested_storage_provider(
+                config,
+                provider="sftp",
+                raw_config={
+                    "provider": "sftp",
+                    "host": "nas.example.test",
+                    "username": "fake-user",
+                    "root": "models",
+                },
+            )
+
+    def test_a_complete_reentry_replaces_an_unreadable_stored_one(
+        self, db_session: Session
+    ) -> None:
+        # Every value comes from the edit, so nothing is read from the damaged store.
+        config = runtime_config.get_or_create(db_session)
+        config.storage_provider = "sftp"
+        config.storage_provider_secret_json = '{"password": '
+        db_session.add(config)
+        db_session.commit()
+
+        parsed = runtime_config.resolve_requested_storage_provider(
+            config,
+            provider="sftp",
+            raw_config={
+                "provider": "sftp",
+                "host": "nas.example.test",
+                "username": "fake-user",
+                "password": "new-password",
+                "root": "models",
+            },
+        )
+
+        assert isinstance(parsed, SFTPProviderConfig)
+        assert parsed.password == "new-password"
+
+    def test_a_different_provider_replaces_an_unreadable_stored_one(
+        self, db_session: Session
+    ) -> None:
+        config = runtime_config.get_or_create(db_session)
+        config.storage_provider = "sftp"
+        config.storage_provider_config_json = "not-json"
+        config.storage_provider_secret_json = "not-json"
+        db_session.add(config)
+        db_session.commit()
+
+        parsed = runtime_config.resolve_requested_storage_provider(
+            config,
+            provider="webdav",
+            raw_config={
+                "provider": "webdav",
+                "endpoint_url": "https://dav.example.test",
+                "username": "fake-user",
+                "password": "fake-password",
+                "root": "models",
+            },
+        )
+
+        assert parsed.provider == "webdav"
+
 
 class TestSanitizedStorageProvider:
+    def test_unreadable_stored_provider_is_a_clear_error(
+        self, db_session: Session
+    ) -> None:
+        config = runtime_config.get_or_create(db_session)
+        config.storage_provider = "s3"
+        config.storage_provider_config_json = '{"provider": "s3",'
+        db_session.add(config)
+        db_session.commit()
+
+        with pytest.raises(runtime_config.StoredProviderUnreadable) as raised:
+            runtime_config.get_sanitized_storage_provider(db_session)
+
+        assert str(raised.value) == "stored_provider_configuration_invalid"
+        assert raised.value.provider == "s3"
+
     def test_returns_sanitized_provider_fields(self, db_session: Session) -> None:
         runtime_config.update_storage_provider(
             db_session,

@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useMemo, useRef, useState } from "react";
 import { LibraryItems } from "@/components/library-items";
+import { NATIVE_RENDER_LIMIT } from "@/components/library-items-rendering";
 import { PANE_SETTLED_EVENT } from "@/components/use-collections-pane-motion";
 import { InspectorWillMoveEvent } from "@/components/use-inspector-motion";
 import type { LibraryReadingRenderer } from "@/features/library/reading-position";
@@ -118,15 +119,23 @@ describe("LibraryItems", () => {
     expect(screen.getByRole("link", { name: "Card 1" })).toHaveFocus();
   });
 
+  it("windows a folder once it holds more than four pages of cards", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+    const view = render(<Grid count={60} virtualize />);
+    expect(document.querySelector("[data-library-renderer=virtual]")).toBeNull();
+    view.rerender(<Grid count={61} virtualize />);
+    expect(document.querySelector("[data-library-renderer=virtual]")).not.toBeNull();
+  });
+
   it("retains the focused card across the virtualization threshold", () => {
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
-    const view = render(<Grid count={120} virtualize />);
+    const view = render(<Grid count={NATIVE_RENDER_LIMIT} virtualize />);
     act(() => screen.getByRole("link", { name: "Card 0" }).focus());
     expect(screen.getByRole("link", { name: "Card 0" })).toHaveFocus();
-    view.rerender(<Grid count={144} virtualize />);
+    view.rerender(<Grid count={NATIVE_RENDER_LIMIT + 24} virtualize />);
     expect(document.querySelector("[data-library-renderer=virtual]")).not.toBeNull();
     expect(screen.getByRole("link", { name: "Card 0" })).toHaveFocus();
-    view.rerender(<Grid count={120} virtualize />);
+    view.rerender(<Grid count={NATIVE_RENDER_LIMIT} virtualize />);
     expect(screen.getByRole("link", { name: "Card 0" })).toHaveFocus();
   });
 
@@ -135,7 +144,7 @@ describe("LibraryItems", () => {
     const view = render(
       <>
         <button>Outside</button>
-        <Grid count={120} virtualize />
+        <Grid count={NATIVE_RENDER_LIMIT} virtualize />
       </>,
     );
     act(() => screen.getByRole("link", { name: "Card 0" }).focus());
@@ -143,7 +152,7 @@ describe("LibraryItems", () => {
     view.rerender(
       <>
         <button>Outside</button>
-        <Grid count={144} virtualize />
+        <Grid count={NATIVE_RENDER_LIMIT + 24} virtualize />
       </>,
     );
     expect(screen.getByRole("button", { name: "Outside" })).toHaveFocus();

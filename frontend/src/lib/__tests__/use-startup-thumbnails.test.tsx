@@ -5,14 +5,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useStartupThumbnails } from "@/lib/use-startup-thumbnails";
 import { renderApp } from "@/test-support/render";
 
-function Probe({ state }: { state: "pending" | "ready" | "missing" }) {
+function Probe({ state, cards = 1 }: { state: "pending" | "ready" | "missing"; cards?: number }) {
   const root = useRef<HTMLDivElement>(null);
   useStartupThumbnails(root, true);
   return (
     <div ref={root}>
-      <div data-library-thumbnail={state}>
-        {state === "ready" && <img alt="Bracket" src="/thumb.webp" />}
-      </div>
+      {Array.from({ length: cards }, (_, index) => (
+        <div key={index} data-library-key={`/models/${index + 1}`}>
+          <div data-library-thumbnail={state}>
+            {state === "ready" && <img alt={`Bracket ${index + 1}`} src="/thumb.webp" />}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -59,5 +63,20 @@ describe("startup thumbnail observation", () => {
     renderApp(<Probe state="ready" />);
     await frame();
     expect(mark).not.toHaveBeenCalled();
+  });
+  it("stops measuring cards once startup media has settled", async () => {
+    const mark = observed();
+    const view = renderApp(<Probe state="ready" />);
+    await waitFor(() => expect(mark).toHaveBeenCalledWith("printstash:library-thumbnails"));
+    const measure = vi.mocked(Element.prototype.getBoundingClientRect);
+    measure.mockClear();
+
+    // A long scroll mounts and loads many more cards.
+    view.rerender(<Probe state="ready" cards={60} />);
+    for (const image of document.querySelectorAll("img"))
+      image.dispatchEvent(new Event("load", { bubbles: false }));
+    await frame();
+
+    expect(measure).not.toHaveBeenCalled();
   });
 });

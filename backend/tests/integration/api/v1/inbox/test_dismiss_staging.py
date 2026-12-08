@@ -308,6 +308,55 @@ class TestStagingItCannotProveItOwns:
         assert db_session.get(InboxItem, row.id).state == InboxItemState.REVIEW
 
 
+class TestExpiredJobLease:
+    def test_refuses_with_the_expiry_named(
+        self,
+        client: TestClient,
+        db_session: Session,
+        tmp_path: Path,
+        make_user,
+        headers_for,
+        make_job,
+    ) -> None:
+        owner = make_user("dismiss-expired-job-lease")
+        job = make_job(
+            kind=JobKind.INGESTION_INBOX_IMPORT, state=JobState.FAILED, owner=owner
+        )
+        path = tmp_path / "expired.stl"
+        path.write_bytes(b"staged-expired")
+        stat = path.stat()
+        db_session.add(
+            StagingLease(
+                id="expired-job-lease",
+                path=str(path),
+                owner_user_id=owner.id,
+                job_id=job.id,
+                size_bytes=stat.st_size,
+                sha256="d" * 64,
+                device=stat.st_dev,
+                inode=stat.st_ino,
+                ctime_ns=stat.st_ctime_ns,
+                expires_at=utcnow() - timedelta(minutes=1),
+            )
+        )
+        row = InboxItem(
+            owner_user_id=owner.id,
+            source_url=CANONICAL_URL,
+            source_hostname="makerworld.com",
+            source_kind=InboxSourceKind.BROWSER,
+            state=InboxItemState.FAILED,
+            job_id=job.id,
+            staging_key=None,
+        )
+        db_session.add(row)
+        db_session.commit()
+
+        response = client.delete(f"/api/v1/inbox/{row.id}", headers=headers_for(owner))
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "staging_expired"
+
+
 class TestAmbiguousJobLeases:
     @pytest.fixture
     def two_leases(

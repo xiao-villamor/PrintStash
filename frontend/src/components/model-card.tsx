@@ -288,7 +288,8 @@ function ModelCardInner({
               draggable={false}
               data-menu-trigger
               className="flex min-w-0 flex-col overflow-hidden focus-visible:outline-none"
-              onPointerEnter={() => !selectable && onIntent?.(model.id)}
+              // Movement, not entry: see useIntentPrefetch.
+              onPointerMove={() => !selectable && onIntent?.(model.id)}
               onFocus={() => !selectable && onIntent?.(model.id)}
               onPointerLeave={() => onIntent?.(null)}
               onBlur={() => onIntent?.(null)}

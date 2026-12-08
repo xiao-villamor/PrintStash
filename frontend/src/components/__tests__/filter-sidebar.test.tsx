@@ -404,6 +404,19 @@ describe("FilterSidebar", () => {
   });
 
   describe("the folder tree", () => {
+    it("ignores a folder that scrolls under a still pointer", async () => {
+      const onCollectionIntent = vi.fn<(path: string | null) => void>();
+      renderSidebar({ onCollectionIntent });
+      const folder = await screen.findByRole("treeitem", { name: "Parts" });
+
+      // A scroll stopping under the cursor enters the row without moving it.
+      fireEvent.pointerEnter(folder);
+      expect(onCollectionIntent).not.toHaveBeenCalled();
+
+      fireEvent.pointerMove(folder);
+      expect(onCollectionIntent).toHaveBeenLastCalledWith("parts");
+    });
+
     it.each([
       { label: "folders only", models: [] },
       {

@@ -4,7 +4,7 @@ import threading
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.core.security import require_superuser
@@ -309,7 +309,7 @@ def list_audit(
 ) -> list[dict]:
     stmt = (
         select(AuditLog)
-        .order_by(AuditLog.created_at.desc())
+        .order_by(col(AuditLog.created_at).desc(), col(AuditLog.id).desc())
         .offset(offset)
         .limit(limit)
     )

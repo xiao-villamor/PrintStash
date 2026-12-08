@@ -60,6 +60,7 @@ const reviewItem: InboxItem = {
   },
   target_collection_id: null,
   requested_tags: [],
+  data_unreadable: false,
   job_id: "job-7",
   resulting_model_id: null,
   results: [],
@@ -160,6 +161,20 @@ describe("InboxDetailPage", () => {
     expect(action).toBeEnabled();
     await user.click(action);
     await waitFor(() => expect(api.importPendingImport).toHaveBeenCalledWith(7, ["direct"]));
+  });
+
+  it("explains a damaged capture without offering an import", async () => {
+    vi.mocked(api.getPendingImport).mockResolvedValue({
+      ...reviewItem,
+      manifest: { kind: "model_files", files: [], selected_ids: [] },
+      data_unreadable: true,
+    });
+    renderPage();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This Pending Import's saved data is damaged, so it can't be imported. Delete it and capture the source again.",
+    );
+    expect(screen.getByRole("button", { name: "Import" })).toBeDisabled();
   });
 
   it("defaults a new collection to the capture title and creates it on import", async () => {

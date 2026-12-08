@@ -25,9 +25,9 @@ import {
   LIBRARY_INSPECTOR_MAX_WIDTH,
   LIBRARY_INSPECTOR_MIN_WIDTH,
 } from "./use-inspector-motion";
+import { NATIVE_RENDER_LIMIT } from "./library-items-rendering";
 import "./library-items.css";
 
-const NATIVE_RENDER_LIMIT = 120;
 /** Narrowest card a column may hold. Columns share the row's measured width. */
 const CARD_WIDTH = 280;
 const COMPACT_CARD_WIDTH = 280;
@@ -173,8 +173,8 @@ export function LibraryItems<T>({
     () => (singleRow ? items.slice(0, columns) : items),
     [columns, items, singleRow],
   );
-  // Production-card measurements favor native rows for short loaded snapshots.
-  // Larger snapshots bound their DOM while retaining the same row/card identities.
+  // Native rows suit short snapshots (see NATIVE_RENDER_LIMIT). Larger snapshots
+  // bound their DOM while retaining the same row/card identities.
   const virtual =
     virtualize && displayedItems.length > NATIVE_RENDER_LIMIT && "ResizeObserver" in globalThis;
   useLayoutEffect(() => {

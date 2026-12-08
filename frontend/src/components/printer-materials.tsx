@@ -12,6 +12,8 @@ import "./printer-detail-content.css";
 
 import { usePrinterMaterials } from "@/features/printers/materials";
 import { parseApiError } from "@/lib/errors";
+import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
+import { ErrorState } from "@/components/ui/error-state";
 import { useSpoolmanStatus, useSpools } from "@/lib/queries";
 import { toast } from "@/lib/toast";
 import type { MaterialSlotRead, PrinterMaterialStateRead, PrinterRead } from "@/types";
@@ -99,7 +101,11 @@ function MaterialEditor({
   const [loadedTarget, setLoadedTarget] = useState<DraftSlot | null>(null);
 
   const spoolmanEnabled = useSpoolmanStatus().data?.enabled ?? false;
-  const spools = useSpools({ enabled: spoolmanEnabled }).data ?? [];
+  const spoolsQuery = useSpools({ enabled: spoolmanEnabled });
+  const spools = spoolsQuery.data ?? [];
+  // While Spoolman can't be read, a saved spool keeps the name and filament it
+  // already has instead of being cleared for want of the inventory.
+  const spoolsUnavailable = spoolsQuery.isError;
 
   function adopt(next: PrinterMaterialStateRead) {
     setState(next);
@@ -165,6 +171,11 @@ function MaterialEditor({
         slots: nextSlots.map((slot) => {
           const spool =
             slot.spool_id == null ? undefined : spools.find((row) => row.id === slot.spool_id);
+          const kept = spoolsUnavailable
+            ? state.slots.find(
+                (row) => row.slot_key === slot.slot_key && row.spool_id === slot.spool_id,
+              )
+            : undefined;
           return {
             slot_key: slot.slot_key,
             label: slot.label,
@@ -178,8 +189,8 @@ function MaterialEditor({
               ? spool.filament_name ||
                 spool.name ||
                 uiText("Spool {value1}", { value1: String(spool.id) })
-              : null,
-            spool_filament_id: spool?.filament_id ?? null,
+              : (kept?.spool_name ?? null),
+            spool_filament_id: spool ? spool.filament_id : (kept?.spool_filament_id ?? null),
           };
         }),
       });
@@ -539,29 +550,45 @@ function MaterialEditor({
                   </div>
                 </label>
                 {spoolmanEnabled && (
-                  <label className="block space-y-2 text-field font-medium">
-                    {uiText("Tracked spool")}
-                    <select
-                      className={selectClassName}
-                      value={editing.spool_id ?? ""}
-                      disabled={disabled}
-                      onChange={(event) =>
-                        setEditing({
-                          ...editing,
-                          spool_id: event.target.value ? Number(event.target.value) : null,
-                        })
-                      }
-                    >
-                      <option value="">{uiText("No tracked spool")}</option>
-                      {spools.map((spool) => (
-                        <option key={spool.id} value={spool.id}>
-                          {spool.filament_name ||
-                            spool.name ||
-                            uiText("Spool {value1}", { value1: String(spool.id) })}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <div className="space-y-2">
+                    <label className="block space-y-2 text-field font-medium">
+                      {uiText("Tracked spool")}
+                      <select
+                        className={selectClassName}
+                        value={editing.spool_id ?? ""}
+                        disabled={disabled}
+                        onChange={(event) =>
+                          setEditing({
+                            ...editing,
+                            spool_id: event.target.value ? Number(event.target.value) : null,
+                          })
+                        }
+                      >
+                        <option value="">{uiText("No tracked spool")}</option>
+                        {editing.spool_id !== null &&
+                          !spools.some((spool) => spool.id === editing.spool_id) && (
+                            <option value={editing.spool_id}>
+                              {uiText("Spool {value1}", { value1: String(editing.spool_id) })}
+                            </option>
+                          )}
+                        {spools.map((spool) => (
+                          <option key={spool.id} value={spool.id}>
+                            {spool.filament_name ||
+                              spool.name ||
+                              uiText("Spool {value1}", { value1: String(spool.id) })}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {spoolsUnavailable && (
+                      <ErrorState
+                        message={spoolmanErrorMessage(spoolsQuery.error)}
+                        retryLabel={uiText("Retry")}
+                        onRetry={() => void spoolsQuery.refetch()}
+                        retrying={spoolsQuery.isFetching}
+                      />
+                    )}
+                  </div>
                 )}
               </div>
             </fieldset>

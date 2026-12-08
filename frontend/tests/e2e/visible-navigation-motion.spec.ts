@@ -90,6 +90,7 @@ test.describe("Visible navigation reveals", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       });
     });

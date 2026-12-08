@@ -31,7 +31,8 @@ as an advisory only.
   integration. PrintStash resolves material/color only when the same spool is
   available from PrintStash's configured Spoolman inventory. This state is
   labelled externally tracked because it is operator/macro managed, not a
-  physical filament sensor.
+  physical filament sensor. While Spoolman is enabled but unreachable, spool
+  lists show an error with Retry and saved spool assignments are kept.
 - PrusaLink, OctoPrint, and Elegoo feeds are manual in this release.
 
 Provider synchronization can be disabled per printer. Manual state is never
@@ -54,8 +55,13 @@ and the current target is shown separately. Fan percentage is the reported outpu
 with no speed displayed when the printer omits it. Add to queue opens the
 saved-Revision picker with this printer fixed as its destination. The usual
 format, material compatibility, routing holds and printer permissions apply.
-For an eligible completed Vault print, **Queue again** in Jobs preselects the
-same Revision, plate and printer for review before submission.
+For an eligible finished Vault print (completed, failed or cancelled), **Queue
+again** in the printer's Jobs or the Model's Activity preselects the same
+Revision, plate and printer for review before submission. With Spoolman
+enabled, the dialog also offers the spool each tool used last time, or the one
+spool the printer reported when no plan was recorded. It flags a spool that is
+no longer in the inventory or not loaded on the printer. Nothing is recorded
+until the new attempt is submitted.
 
 ### Recorded telemetry
 
@@ -353,6 +359,16 @@ or a manual log. An unattributed live capture of the run moves to the matched
 G-code revision, so Statistics counts the run once. PrintStash recognizes a run
 by its time on the printer rather than Moonraker's job ID, which restarts when
 history is reset. The printer and PrintStash clocks must agree within 15 seconds.
+
+Each attempt keeps two spool records apart. The planned spools are the ones
+chosen when it was sent, queued or logged, per G-code tool or for the whole
+print. The reported spools are the `spool_ids` a Moonraker history entry lists
+in its auxiliary data, recorded per provider on import. Spoolman's report is
+labelled from the Spoolman inventory. Another provider's report, such as
+FilaMan's, is kept as IDs only and never fills a plan or a filament draw-down.
+A report does not say which tool used which spool. Re-importing a run replaces
+that provider's report and leaves the plan alone. Runs PrintStash uploaded under
+a Vault name are not matched by the import, so they carry only their plan.
 
 ## Storage And Library-source Compatibility
 

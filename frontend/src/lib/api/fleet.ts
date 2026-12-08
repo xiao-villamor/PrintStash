@@ -17,6 +17,7 @@ import type {
   BatchCreate,
   CompatibilityRead,
   PrintBatchRead,
+  PrintJobSpoolsRead,
 } from "@/types";
 
 export function getFleetSummary(options: GetJsonOptions = {}): Promise<FleetSummary> {
@@ -33,6 +34,14 @@ export function listFleetQueue(
     history_offset: String(historyOffset),
   });
   return getJson<PrintJobRead[]>(`/api/v1/fleet/queue?${params}`, options);
+}
+
+/** The planned and printer-reported spools of one attempt, to repeat it from. */
+export function getPrintJobSpools(
+  jobId: number,
+  options: GetJsonOptions = {},
+): Promise<PrintJobSpoolsRead> {
+  return getJson<PrintJobSpoolsRead>(`/api/v1/fleet/queue/${jobId}/spools`, options);
 }
 
 export function enqueueFleetJob(payload: QueueJobCreate): Promise<PrintJobRead> {
