@@ -204,6 +204,15 @@ export default function GettingStartedPage() {
                 <div hidden={!folder}>
                   <SetupFolder
                     locations={locations}
+                    locationsUnavailable={
+                      discovery.isError
+                        ? {
+                            error: discovery.error,
+                            retry: () => void discovery.refetch(),
+                            retrying: discovery.isFetching,
+                          }
+                        : undefined
+                    }
                     onBusyChange={setFolderBusy}
                     onIndexed={async (complete) => {
                       const count = await refresh();

@@ -462,6 +462,9 @@ from .types import (
     NotificationEventType as NotificationEventType,
 )
 from .types import (
+    NotificationFailure as NotificationFailure,
+)
+from .types import (
     NotificationTarget as NotificationTarget,
 )
 from .types import (

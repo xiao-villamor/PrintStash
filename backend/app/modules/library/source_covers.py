@@ -11,6 +11,7 @@ from typing import Iterator
 
 from sqlmodel import Session, select
 
+from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import (
     ModelProvenanceSource,
@@ -50,6 +51,8 @@ from app.modules.storage.storage_publication import (
     lock_publication_locator,
     same_creation,
 )
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -694,6 +697,10 @@ def _prepare_absent_cover(session, backend, *, cover, lease):
     try:
         info = backend.object_info(identity.key)
     except Exception:
+        # Unknown is not absent: the cover stays and the next sweep asks again.
+        logger.warning(
+            "source cover absence probe failed cover_id=%s", cover.id, exc_info=True
+        )
         return None
     return _AbsentCoverRecovery(identity, proofs) if info is None else None
 
@@ -824,6 +831,12 @@ def expire_pending_many(
                     session, backend, cover=cover, lease=lease
                 )
             except Exception:
+                # Retryable: the lease stays, so the next sweep tries again.
+                logger.warning(
+                    "source cover recovery deferred cover_id=%s",
+                    cover.id,
+                    exc_info=True,
+                )
                 continue
             if receipt is None:
                 prepared = _prepare_absent_cover(

@@ -370,6 +370,31 @@ class TestRepairFinding:
             != VaultAuditFindingState.RESOLVED
         ), "a refused repair must not claim the damage is gone"
 
+    def test_refuses_a_finding_with_damaged_details(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        make_run,
+        make_finding,
+    ) -> None:
+        run = make_run()
+        finding = make_finding(
+            run.id, repair_action="reparse_metadata", details_json="{not json"
+        )
+
+        response = client.post(
+            f"/api/v1/maintenance/findings/{finding.id}/repair", headers=auth_headers
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "audit_finding_details_unreadable"
+        db_session.expire_all()
+        assert (
+            db_session.get(VaultAuditFinding, finding.id).state
+            == VaultAuditFindingState.OPEN
+        )
+
     def test_reports_an_unknown_finding_as_not_found(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:

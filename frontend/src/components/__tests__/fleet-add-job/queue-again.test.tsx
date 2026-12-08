@@ -390,6 +390,36 @@ describe("Queue again with spools", () => {
     expect(app.requestsWithMethod("POST").some((r) => r.url.endsWith("/fleet/queue"))).toBe(false);
   });
 
+  it("offers a retry when the spool list cannot be read", async () => {
+    let reads = 0;
+    setup(
+      completed,
+      spoolRoutes({
+        "GET /api/v1/spoolman/spools": () =>
+          ++reads === 1
+            ? json(
+                {
+                  detail: { code: "spoolman_unavailable", reason: "http", http_status: 401 },
+                },
+                503,
+              )
+            : json([red, blue]),
+      }),
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Queue again" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Queue again" }));
+
+    expect(await screen.findByText("Couldn't load Spoolman spools.")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Spools" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    const spools = await screen.findByRole("group", { name: "Spools" });
+    await waitFor(() =>
+      expect(within(spools).getByRole("button", { name: /Tool 0/ })).toHaveTextContent("PLA Red"),
+    );
+    expect(screen.queryByText("Couldn't load Spoolman spools.")).toBeNull();
+  });
+
   it("leaves the spool section out when Spoolman is off", async () => {
     const app = setup(
       completed,

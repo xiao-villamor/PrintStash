@@ -16,7 +16,7 @@ copied. Downgrading drops the table: single-spool attempts keep their legacy
 columns, multi-spool plans and printer reports are lost.
 
 Revision ID: fa4507a7874c
-Revises: 71d58707672e
+Revises: f11edbbc54ed
 Create Date: 2026-12-08 07:22:11.860001
 
 """
@@ -28,7 +28,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = 'fa4507a7874c'
-down_revision: Union[str, Sequence[str], None] = '71d58707672e'
+down_revision: Union[str, Sequence[str], None] = 'f11edbbc54ed'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

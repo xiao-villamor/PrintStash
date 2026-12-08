@@ -401,7 +401,12 @@ async function parseError(res: Response, context?: ResponseContext): Promise<Api
   });
   context?.assertCurrent();
   if (!context && res.status === 401) emitUnauthorized();
-  return new ApiError(res.status, errorCode(res.status, text), text);
+  return new ApiError(
+    res.status,
+    errorCode(res.status, text),
+    text,
+    res.headers.get("X-Request-ID"),
+  );
 }
 
 export async function handleResponse<T>(res: Response, context?: ResponseContext): Promise<T> {

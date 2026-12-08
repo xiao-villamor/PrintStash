@@ -41,17 +41,31 @@ function aStatus(over: Partial<SpoolmanStatus> = {}): SpoolmanStatus {
     connected: true,
     version: "0.18.0",
     error: null,
+    http_status: null,
     native_hook_detected: false,
     ...over,
   };
 }
 
 function renderCard(
-  options: RenderAppOptions & { status?: SpoolmanStatus; canEdit?: boolean } = {},
+  options: RenderAppOptions & {
+    status?: SpoolmanStatus;
+    canEdit?: boolean;
+    /** Off to make the card read the inventory instead of starting with one. */
+    seedSpools?: boolean;
+  } = {},
 ) {
-  const { status = aStatus(), canEdit = true, seed = [], routes = {}, ...rest } = options;
+  const {
+    status = aStatus(),
+    canEdit = true,
+    seed = [],
+    routes = {},
+    seedSpools = true,
+    ...rest
+  } = options;
+  const spoolSeed: [readonly unknown[], unknown][] = seedSpools ? [[queryKeys.spools, []]] : [];
   return renderApp(<SpoolmanConnectCard canEdit={canEdit} />, {
-    seed: [[queryKeys.spoolmanStatus, status], [queryKeys.spools, []], ...seed],
+    seed: [[queryKeys.spoolmanStatus, status], ...spoolSeed, ...seed],
     routes: {
       "GET /api/v1/spoolman": json(status),
       "GET /api/v1/spoolman/spools": json([]),
@@ -103,6 +117,17 @@ describe("SpoolmanConnectCard", () => {
       act(() => client.setQueryData(queryKeys.spoolmanStatus, aStatus({ connected: false })));
       await screen.findByText("Not connected");
       await waitFor(() => expect(input).toHaveValue("http://draft.test:7912"));
+    });
+    it("says why Spoolman is not connected", async () => {
+      renderCard({
+        status: aStatus({ connected: false, error: "unreachable", version: null }),
+      });
+
+      expect(
+        await screen.findByText(
+          "Not connected · Couldn't connect to Spoolman. Check the address and that it's running.",
+        ),
+      ).toBeInTheDocument();
     });
     it("retains a rejected connection draft", async () => {
       renderCard({ routes: { "PUT /api/v1/spoolman": json({ detail: "edit_conflict" }, 412) } });
@@ -404,7 +429,8 @@ describe("SpoolmanConnectCard", () => {
           "POST /api/v1/spoolman/test": json({
             connected: false,
             version: null,
-            error: "401 Unauthorized",
+            error: "http",
+            http_status: 401,
           }),
         },
       });
@@ -412,7 +438,7 @@ describe("SpoolmanConnectCard", () => {
 
       await user.click(screen.getByRole("button", { name: /Test connection/ }));
 
-      expect(await screen.findByText("401 Unauthorized")).toBeInTheDocument();
+      expect(await screen.findByText("Spoolman answered HTTP 401.")).toBeInTheDocument();
     });
   });
 
@@ -486,6 +512,34 @@ describe("SpoolmanConnectCard", () => {
       });
 
       expect(await screen.findByText(/800g left/)).toBeInTheDocument();
+    });
+
+    it("shows an inventory Spoolman could not answer as an error, not as no spools", async () => {
+      const user = userEvent.setup();
+      const outage = json(
+        { detail: { code: "spoolman_unavailable", reason: "timeout", http_status: null } },
+        503,
+      );
+      const { route, requestsWithMethod } = renderCard({
+        seedSpools: false,
+        routes: { "GET /api/v1/spoolman/spools": outage },
+      });
+
+      expect(await screen.findByText("Couldn't load the Spoolman inventory.")).toBeInTheDocument();
+      expect(screen.getByText("Spoolman didn't answer in time.")).toBeInTheDocument();
+
+      route({
+        "GET /api/v1/spoolman/spools": json([
+          { id: 7, filament_name: "PETG black", remaining_weight: 800 },
+        ]),
+      });
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+
+      expect(await screen.findByText(/PETG black/)).toBeInTheDocument();
+      expect(screen.queryByText("Couldn't load the Spoolman inventory.")).toBeNull();
+      expect(
+        requestsWithMethod("GET").filter(({ url }) => url.includes("/spoolman/spools")),
+      ).toHaveLength(2);
     });
 
     it("lists nothing while the integration is off", async () => {

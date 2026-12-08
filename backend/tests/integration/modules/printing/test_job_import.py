@@ -39,7 +39,7 @@ from app.modules.administration import runtime_config
 from app.modules.analytics.monthly_prints import monthly_printer_totals
 from app.modules.printing import job_import, print_spools
 from app.modules.printing.moonraker import MoonrakerError
-from app.modules.printing.spoolman import SpoolmanError
+from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from tests.containers import fresh_postgres_database
 
@@ -567,7 +567,9 @@ class TestReportedSpools:
     def test_keeps_reported_ids_when_spoolman_is_unreachable(
         self, db_session, gcode, printer
     ):
-        outage = SpoolmanError("transport error: refused", code="transport")
+        outage = SpoolmanError(
+            "transport error: refused", code=SpoolmanFailure.TRANSPORT
+        )
         with _spoolman_inventory(db_session, outage):
             report = _import(
                 db_session, gcode, printer, [_run(spools={"spoolman": [12]})]

@@ -21,7 +21,7 @@ from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database
 from tests.factories.migration_rows import seed_schema_row
 
-PREVIOUS = "71d58707672e"
+PREVIOUS = "f11edbbc54ed"
 REVISION = "fa4507a7874c"
 
 _PLANNED = text(

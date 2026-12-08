@@ -298,6 +298,7 @@ test.describe("settings", () => {
           active_reservations: [
             {
               operation_kind: "backup",
+              unreadable: false,
               required_bytes: 8 * 1024 ** 2,
               roles: ["backups"],
               durable: false,

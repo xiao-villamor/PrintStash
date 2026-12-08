@@ -37,5 +37,10 @@ export function useScopeChoices(windows: OverviewWindows | null): ScopeChoices {
     })),
     materials: [...new Set(observed)].sort((left, right) => left.localeCompare(right)),
     admin: user?.is_superuser ?? false,
+    failures: {
+      printers: printers.isError ? () => void printers.refetch() : undefined,
+      collections: collections.isError ? () => void collections.refetch() : undefined,
+      materials: materials.isError ? () => void materials.refetch() : undefined,
+    },
   };
 }

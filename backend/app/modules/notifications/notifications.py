@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List, Optional
@@ -50,6 +51,7 @@ from app.db.models import (
     NotificationDelivery,
     NotificationDeliveryStatus,
     NotificationEventType,
+    NotificationFailure,
     NotificationTarget,
     Printer,
     PrintJob,
@@ -280,16 +282,64 @@ def enqueue_for_event(
 # --------------------------------------------------------------------------- #
 
 
+@dataclass(frozen=True)
+class SendFailure:
+    """A failed send as it is stored and shown: a closed code, never provider text."""
+
+    code: NotificationFailure
+    http_status: Optional[int] = None
+
+
+class NotificationChannelNotFound(LookupError):
+    """The channel was deleted before its test send could load it."""
+
+
+def _http_failure(resp: httpx.Response, *, subject: str) -> SendFailure:
+    # The body can echo webhook URLs or tokens, so it goes to the log only.
+    logger.warning(
+        "notification %s answered HTTP %s: %s",
+        subject,
+        resp.status_code,
+        (resp.text or "")[:200],
+    )
+    return SendFailure(NotificationFailure.HTTP, resp.status_code)
+
+
+def _send_exception_failure(exc: Exception, *, subject: str) -> SendFailure:
+    if isinstance(exc, httpx.TimeoutException):
+        code = NotificationFailure.TIMEOUT
+    elif isinstance(exc, httpx.ConnectError):
+        code = NotificationFailure.UNREACHABLE
+    else:
+        code = NotificationFailure.TRANSPORT
+    logger.warning(
+        "notification %s failed to send: %s", subject, code.value, exc_info=exc
+    )
+    return SendFailure(code)
+
+
+def _render_failure(exc: renderers.RenderError, *, subject: str) -> SendFailure:
+    logger.warning("notification %s could not be rendered: %s", subject, exc)
+    return SendFailure(NotificationFailure.RENDER_FAILED)
+
+
+def _blocked_failure(url: str, *, subject: str) -> SendFailure:
+    host = urlsplit(url).hostname or url
+    logger.warning("notification %s blocked: %s is not a public host", subject, host)
+    return SendFailure(NotificationFailure.BLOCKED_HOST)
+
+
 def _record_result(
     delivery_id: int,
     channel_id: int,
     *,
-    success: bool,
-    error: Optional[str],
+    failure: Optional[SendFailure],
     permanent: bool = False,
     retry_after: Optional[int] = None,
 ) -> None:
     """Persist a delivery attempt's outcome + the channel's last-status (thread-side).
+
+    ``failure`` is ``None`` for a delivered notification.
 
     ``permanent`` marks a non-transient failure (e.g. invalid channel config or
     a blocked URL) that retrying cannot fix, so the delivery fails immediately
@@ -308,11 +358,12 @@ def _record_result(
         if delivery is None:
             return
         delivery.updated_at = now
-        if success:
+        delivery.last_failure = failure.code if failure else None
+        delivery.last_failure_http_status = failure.http_status if failure else None
+        if failure is None:
             delivery.attempts += 1
             delivery.status = NotificationDeliveryStatus.SENT
             delivery.delivered_at = now
-            delivery.last_error = None
         elif retry_after is not None and not permanent:
             # Rate-limited: honour the server's delay, keep the row PENDING, and
             # do not spend an attempt.
@@ -320,10 +371,8 @@ def _record_result(
             delivery.next_retry_at = now + timedelta(
                 seconds=min(retry_after, _MAX_RETRY_AFTER_SECONDS)
             )
-            delivery.last_error = (error or "")[:1024]
         else:
             delivery.attempts += 1
-            delivery.last_error = (error or "")[:1024]
             delay = None if permanent else next_retry_delay(delivery.attempts)
             if delay is None:
                 delivery.status = NotificationDeliveryStatus.FAILED
@@ -333,9 +382,10 @@ def _record_result(
         session.add(delivery)
         if channel is not None:
             channel.last_status = delivery.status.value
-            channel.last_error = None if success else (error or "")[:1024]
+            channel.last_failure = delivery.last_failure
+            channel.last_failure_http_status = delivery.last_failure_http_status
             channel.updated_at = now
-            if success:
+            if failure is None:
                 channel.last_delivered_at = now
                 channel.consecutive_failures = 0
             elif delivery.status == NotificationDeliveryStatus.FAILED:
@@ -344,11 +394,9 @@ def _record_result(
                     channel.enabled
                     and channel.consecutive_failures >= _CIRCUIT_BREAKER_THRESHOLD
                 ):
+                    # The UI reads a disabled channel with failures as auto-disabled;
+                    # the last failure stays the reason.
                     channel.enabled = False
-                    channel.last_error = (
-                        f"auto-disabled after {channel.consecutive_failures} "
-                        f"consecutive failures: {error or ''}"
-                    )[:1024]
                     logger.warning(
                         "notification channel %s auto-disabled after %d failures",
                         channel_id,
@@ -381,6 +429,7 @@ async def _send_one(item: Dict[str, Any]) -> None:
     """Render and send a single delivery, then record the outcome."""
     delivery_id = item["delivery_id"]
     channel_id = item["channel_id"]
+    subject = f"delivery {delivery_id}"
     try:
         req = renderers.render(item["target"], item["context"], item["config"])
     except renderers.RenderError as exc:
@@ -389,8 +438,7 @@ async def _send_one(item: Dict[str, Any]) -> None:
             _record_result,
             delivery_id,
             channel_id,
-            success=False,
-            error=str(exc),
+            failure=_render_failure(exc, subject=subject),
             permanent=True,
         )
         return
@@ -402,13 +450,11 @@ async def _send_one(item: Dict[str, Any]) -> None:
     try:
         target = await asyncio.to_thread(resolve_public_target, req.url)
     except UnsafeUrlError:
-        host = urlsplit(req.url).hostname or req.url
         await asyncio.to_thread(
             _record_result,
             delivery_id,
             channel_id,
-            success=False,
-            error=f"blocked: {host} is not a public host",
+            failure=_blocked_failure(req.url, subject=subject),
             permanent=True,
         )
         return
@@ -430,7 +476,7 @@ async def _send_one(item: Dict[str, Any]) -> None:
             )
         if 200 <= resp.status_code < 300:
             await asyncio.to_thread(
-                _record_result, delivery_id, channel_id, success=True, error=None
+                _record_result, delivery_id, channel_id, failure=None
             )
         else:
             retry_after = (
@@ -438,18 +484,19 @@ async def _send_one(item: Dict[str, Any]) -> None:
                 if resp.status_code in (429, 503)
                 else None
             )
-            body = (resp.text or "")[:200]
             await asyncio.to_thread(
                 _record_result,
                 delivery_id,
                 channel_id,
-                success=False,
-                error=f"HTTP {resp.status_code}: {body}",
+                failure=_http_failure(resp, subject=subject),
                 retry_after=retry_after,
             )
     except Exception as exc:  # noqa: BLE001 — network boundary
         await asyncio.to_thread(
-            _record_result, delivery_id, channel_id, success=False, error=str(exc)
+            _record_result,
+            delivery_id,
+            channel_id,
+            failure=_send_exception_failure(exc, subject=subject),
         )
 
 
@@ -503,7 +550,9 @@ def _claim_delivery(delivery_id: int) -> Dict[str, Any] | None:
                 )
             ):
                 delivery.status = NotificationDeliveryStatus.FAILED
-                delivery.last_error = "insight_subscription_withdrawn"
+                delivery.last_failure = (
+                    NotificationFailure.INSIGHT_SUBSCRIPTION_WITHDRAWN
+                )
                 delivery.updated_at = now
                 session.add(delivery)
                 session.commit()
@@ -555,7 +604,9 @@ class DeliverySource:
                     & (NotificationDelivery.updated_at < stuck_cutoff),
                 )
             )
-            .order_by(NotificationDelivery.next_retry_at)  # type: ignore[arg-type]
+            .order_by(
+                col(NotificationDelivery.next_retry_at), col(NotificationDelivery.id)
+            )
             .limit(limit)
         ).all()
         return [
@@ -590,7 +641,7 @@ def _cancel_delivery(session: Session, subject: str) -> None:
         NotificationDeliveryStatus.SENDING,
     }:
         delivery.status = NotificationDeliveryStatus.FAILED
-        delivery.last_error = "cancelled"
+        delivery.last_failure = NotificationFailure.CANCELLED
         session.add(delivery)
 
 
@@ -706,7 +757,8 @@ def serialize_channel(
         "events": events,
         "printer_ids": printer_ids,
         "last_status": channel.last_status,
-        "last_error": channel.last_error,
+        "last_failure": channel.last_failure,
+        "last_failure_http_status": channel.last_failure_http_status,
         "last_delivered_at": (
             channel.last_delivered_at.isoformat() if channel.last_delivered_at else None
         ),
@@ -885,7 +937,10 @@ def list_recent_deliveries(
 ) -> List[Dict[str, Any]]:
     rows = session.exec(
         select(NotificationDelivery)
-        .order_by(NotificationDelivery.created_at.desc())  # type: ignore[attr-defined]
+        .order_by(
+            col(NotificationDelivery.created_at).desc(),
+            col(NotificationDelivery.id).desc(),
+        )
         .limit(limit)
     ).all()
     out: List[Dict[str, Any]] = []
@@ -898,7 +953,8 @@ def list_recent_deliveries(
                 "printer_id": d.printer_id,
                 "status": d.status.value,
                 "attempts": d.attempts,
-                "last_error": d.last_error,
+                "last_failure": d.last_failure,
+                "last_failure_http_status": d.last_failure_http_status,
                 "created_at": d.created_at.isoformat() if d.created_at else None,
                 "delivered_at": d.delivered_at.isoformat() if d.delivered_at else None,
             }
@@ -918,7 +974,7 @@ _SAMPLE_CONTEXT_EXTRA = {
 
 
 async def send_test(channel_id: int) -> Dict[str, Any]:
-    """Render and send a synthetic event to one channel; return ``{ok, error}``.
+    """Send a synthetic event to one channel; return ``{ok, failure, http_status}``.
 
     Used by the channel "Test" button. Sends immediately (no queue) so the UI
     gets instant feedback, and updates the channel's last-status like a real
@@ -938,7 +994,8 @@ async def send_test(channel_id: int) -> Dict[str, Any]:
 
     loaded = await asyncio.to_thread(_load)
     if loaded is None:
-        return {"ok": False, "error": "channel not found"}
+        raise NotificationChannelNotFound(channel_id)
+    subject = f"channel {channel_id} test"
 
     context = {
         "event": NotificationEventType.PRINT_COMPLETED.value,
@@ -950,16 +1007,14 @@ async def send_test(channel_id: int) -> Dict[str, Any]:
     try:
         req = renderers.render(loaded["target"], context, loaded["config"])
     except renderers.RenderError as exc:
-        await asyncio.to_thread(_record_channel_test, channel_id, False, str(exc))
-        return {"ok": False, "error": str(exc)}
+        return await _finish_test(channel_id, _render_failure(exc, subject=subject))
     # Same SSRF guard as live delivery — the Test button must not be an escape.
     try:
         target = await asyncio.to_thread(resolve_public_target, req.url)
     except UnsafeUrlError:
-        host = urlsplit(req.url).hostname or req.url
-        err = f"blocked: {host} is not a public host"
-        await asyncio.to_thread(_record_channel_test, channel_id, False, err)
-        return {"ok": False, "error": err}
+        return await _finish_test(
+            channel_id, _blocked_failure(req.url, subject=subject)
+        )
     try:
         async with _client_for(target) as client:
             resp = await client.request(
@@ -970,24 +1025,35 @@ async def send_test(channel_id: int) -> Dict[str, Any]:
                 content=req.data.encode("utf-8") if req.data is not None else None,
             )
         if 200 <= resp.status_code < 300:
-            await asyncio.to_thread(_record_channel_test, channel_id, True, None)
-            return {"ok": True, "error": None}
-        err = f"HTTP {resp.status_code}: {(resp.text or '')[:200]}"
-        await asyncio.to_thread(_record_channel_test, channel_id, False, err)
-        return {"ok": False, "error": err}
+            return await _finish_test(channel_id, None)
+        return await _finish_test(channel_id, _http_failure(resp, subject=subject))
     except Exception as exc:  # noqa: BLE001 — network boundary
-        await asyncio.to_thread(_record_channel_test, channel_id, False, str(exc))
-        return {"ok": False, "error": str(exc)}
+        return await _finish_test(
+            channel_id, _send_exception_failure(exc, subject=subject)
+        )
 
 
-def _record_channel_test(channel_id: int, ok: bool, error: Optional[str]) -> None:
+async def _finish_test(
+    channel_id: int, failure: Optional[SendFailure]
+) -> Dict[str, Any]:
+    await asyncio.to_thread(_record_channel_test, channel_id, failure)
+    return {
+        "ok": failure is None,
+        "failure": failure.code.value if failure else None,
+        "http_status": failure.http_status if failure else None,
+    }
+
+
+def _record_channel_test(channel_id: int, failure: Optional[SendFailure]) -> None:
     now = utcnow()
+    ok = failure is None
     with get_session_factory().session() as session:
         channel = session.get(NotificationChannel, channel_id)
         if channel is None:
             return
         channel.last_status = "sent" if ok else "failed"
-        channel.last_error = None if ok else (error or "")[:1024]
+        channel.last_failure = failure.code if failure else None
+        channel.last_failure_http_status = failure.http_status if failure else None
         if ok:
             channel.last_delivered_at = now
         channel.updated_at = now

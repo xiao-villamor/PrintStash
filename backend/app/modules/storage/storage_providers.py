@@ -453,6 +453,8 @@ def render_storage_provider_docs() -> str:
             "",
             "Secrets are write-only: configuration reads expose only which secret fields are set. SFTP accepts exactly one authentication mode: password, or a mounted private-key path with an optional passphrase. Inline private-key material is rejected. New and updated SFTP configurations require `host_key` as either a mounted known-hosts path or an OpenSSH known-host entry; legacy rows without it remain readable but cannot activate until it is added.",
             "",
+            "If the saved provider configuration or its secrets can no longer be read, storage stays offline with `stored_provider_configuration_invalid` instead of starting without them. Settings explains it and refuses same-provider edits, because the damaged row cannot show which values they would keep or whether the root is unchanged; first-run setup accepts a complete re-entry. A malformed `VAULT_STORAGE_PROVIDER_CONFIG` reports `environment_provider_configuration_invalid`.",
+            "",
             "PrintStash never creates an S3 bucket or changes its lifecycle policy. Grant data-plane access plus read-only bucket/versioning/lifecycle inspection; remove `s3:CreateBucket` and `s3:PutLifecycleConfiguration` from older policies.",
             "",
             "Large direct browser uploads also require bucket CORS for `PUT`, the\n`content-type` and `x-amz-checksum-sha256` request headers, and the exposed\n`ETag` response header. Use only the exact configured frontend origins. See\n[Resumable Artifact uploads](./artifact-uploads.md#s3-bucket-cors) for the rule\nand fallback behavior.",

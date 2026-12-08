@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { PrintSpoolPlanField } from "@/components/print-spool-plan";
 import { QueueHistoryAdvice } from "@/components/queue-advice";
 import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import { OptionPicker } from "@/components/ui/option-picker";
 import { RadioOption } from "@/components/ui/radio-option";
 import {
@@ -48,6 +49,7 @@ import { userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { useSpoolmanStatus, useSpools } from "@/lib/queries";
+import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
@@ -482,6 +484,15 @@ function AddJobForm({
               )}
             </>
           )}
+          {spoolPlan.inventoryFailed && (
+            <ErrorState
+              title={uiText("Couldn't load Spoolman spools.")}
+              message={spoolmanErrorMessage(spoolPlan.inventory.error)}
+              retryLabel={uiText("Retry")}
+              onRetry={() => void spoolPlan.inventory.refetch()}
+              retrying={spoolPlan.inventory.isFetching}
+            />
+          )}
           {spoolPlan.field && <PrintSpoolPlanField {...spoolPlan.field} />}
           <QueuePriorityField value={priority} onChange={setPriority} />
           <QueueCompatibilityField
@@ -597,8 +608,10 @@ function useSpoolPlan({
         : new Map<string, SpoolPlanEntry>(),
     [rows, inventory.data, previous.data, loaded],
   );
+  // A failed inventory read is shown with Retry; the rest of the form still queues.
+  const inventoryFailed = active && inventory.isError;
   if (!active || !rows || !inventory.data || inventory.data.length === 0)
-    return { field: null, submitted: [], reset: () => setEdits({}) };
+    return { field: null, submitted: [], reset: () => setEdits({}), inventory, inventoryFailed };
 
   const selection: Record<string, number | null> = {};
   const notices: Record<string, SpoolPlanNotice | null> = {};
@@ -629,5 +642,7 @@ function useSpoolPlan({
     },
     submitted: planToSubmit(rows, selection, inventory.data),
     reset: () => setEdits({}),
+    inventory,
+    inventoryFailed,
   };
 }

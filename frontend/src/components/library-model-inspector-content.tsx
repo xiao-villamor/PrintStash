@@ -787,6 +787,15 @@ export function InspectorContent({
             modelName={model.name}
             gcodeFiles={revisions}
             printerFiles={printerFiles.data ?? []}
+            printerFilesUnavailable={
+              printerFiles.isError
+                ? {
+                    error: printerFiles.error,
+                    retry: () => void printerFiles.refetch(),
+                    retrying: printerFiles.isFetching,
+                  }
+                : undefined
+            }
             open
             onOpenChange={setSendOpen}
             preselectFileId={file?.id}

@@ -472,6 +472,29 @@ class TestSigningKey:
         key = oidc._signing_key({"keys": [broken_jwk, public_jwk]}, token)  # noqa: SLF001
         assert key is not None
 
+    def test_signing_key_propagates_a_failure_unrelated_to_the_key(
+        self, monkeypatch
+    ) -> None:
+        private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        public_jwk = json.loads(
+            jwt.algorithms.RSAAlgorithm.to_jwk(private_key.public_key())
+        )
+        public_jwk["kid"] = "matching-kid"
+        token = jwt.encode(
+            {"sub": "x"},
+            private_key,
+            algorithm="RS256",
+            headers={"kid": "matching-kid"},
+        )
+
+        def unavailable(*_args, **_kwargs):
+            raise RuntimeError("crypto backend unavailable")
+
+        monkeypatch.setattr(jwt.PyJWK, "from_dict", unavailable)
+
+        with pytest.raises(RuntimeError, match="crypto backend unavailable"):
+            oidc._signing_key({"keys": [public_jwk]}, token)  # noqa: SLF001
+
 
 class TestExchangeCode:
     def test_exchange_code_raises_when_id_token_missing(self, monkeypatch) -> None:

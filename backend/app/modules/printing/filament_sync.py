@@ -28,7 +28,11 @@ from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import FilamentProfile
 from app.modules.administration import runtime_config
-from app.modules.printing.spoolman import SpoolmanError, get_spoolman_client
+from app.modules.printing.spoolman import (
+    SpoolmanError,
+    SpoolmanFailure,
+    get_spoolman_client,
+)
 
 logger = get_logger(__name__)
 
@@ -99,7 +103,7 @@ async def sync_from_spoolman(session: Session) -> SyncResult:
     surface a clear message; never partially commits a single filament.
     """
     if not runtime_config.spoolman_enabled(session):
-        raise SpoolmanError("Spoolman is not enabled", code="disabled")
+        raise SpoolmanError("Spoolman is not enabled", code=SpoolmanFailure.DISABLED)
 
     client = get_spoolman_client(session)
     filaments = await client.list_filaments()

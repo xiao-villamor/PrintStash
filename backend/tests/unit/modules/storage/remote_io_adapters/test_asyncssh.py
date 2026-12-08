@@ -304,6 +304,50 @@ class TestAsyncSSHSFTPOperator:
         assert client.created_dirs == []
         assert client.opened_modes == []
 
+    @staticmethod
+    def _racing_client(*, created_by_other: bool) -> _AsyncClient:
+        class _RacingClient(_AsyncClient):
+            async def stat(self, path: str) -> SimpleNamespace:
+                if path == "vault/nested":
+                    raise asyncssh.SFTPNoSuchFile(path)
+                return await super().stat(path)
+
+            async def mkdir(self, path: str) -> None:
+                # SFTPv3 servers report an existing directory as a bare failure.
+                raise asyncssh.SFTPFailure("Failure")
+
+            async def isdir(self, path: str) -> bool:
+                return created_by_other and path == "vault/nested"
+
+        return _RacingClient()
+
+    def test_accepts_a_parent_another_publisher_created_first(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        operator = _async_operator()
+        client = self._racing_client(created_by_other=True)
+        monkeypatch.setattr(
+            operator, "_run", lambda operation: asyncio.run(operation(client))
+        )
+
+        operator.write_exclusive("nested/file", BytesIO(b"payload"))
+
+        assert client.opened_modes == ["xb"]
+
+    def test_propagates_a_parent_failure_that_left_no_directory(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        operator = _async_operator()
+        client = self._racing_client(created_by_other=False)
+        monkeypatch.setattr(
+            operator, "_run", lambda operation: asyncio.run(operation(client))
+        )
+
+        with pytest.raises(asyncssh.SFTPFailure):
+            operator.write_exclusive("nested/file", BytesIO(b"payload"))
+
+        assert client.opened_modes == []
+
     def test_maps_generic_exclusive_failure_only_when_destination_exists(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

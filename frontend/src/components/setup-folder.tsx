@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
 import { useI18n } from "@/lib/i18n";
 import { vaultConfigOptions, useVaultConfigCommand } from "@/lib/queries/settings-config";
@@ -24,10 +25,13 @@ type ActivationReview =
 /** A first mounted source uses the same source and ingestion contracts as Settings. */
 export function SetupFolder({
   locations,
+  locationsUnavailable,
   onIndexed,
   onBusyChange,
 }: {
   locations: string[];
+  /** Set when the suggested folders could not be read; typing a path still works. */
+  locationsUnavailable?: { error: unknown; retry: () => void; retrying: boolean };
   onIndexed: (complete: boolean) => Promise<number | null>;
   onBusyChange: (busy: boolean) => void;
 }) {
@@ -173,6 +177,15 @@ export function SetupFolder({
         <p>{t("setup.folderHelp")}</p>
       </div>
       <fieldset disabled={busy || source !== null} className="space-y-4">
+        {locationsUnavailable && (
+          <ErrorState
+            title={uiText("Couldn't load suggested folders.")}
+            message={userMessage(locationsUnavailable.error)}
+            retryLabel={uiText("Retry")}
+            onRetry={locationsUnavailable.retry}
+            retrying={locationsUnavailable.retrying}
+          />
+        )}
         {locations.length > 0 && (
           <div className="space-y-2">
             <p className="text-xs font-medium text-muted-foreground">

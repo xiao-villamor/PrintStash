@@ -17,6 +17,7 @@ Probe error branches — the ones a real dependency cannot produce on demand —
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,8 @@ from app.db.models import (
     ExternalLibraryScanStatus,
     File,
     FileType,
+    JobKind,
+    JobState,
     Model,
     Printer,
     PrinterProvider,
@@ -45,6 +48,7 @@ from app.db.models import (
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import (
     build_file,
+    build_job,
     build_model,
     build_print_job,
     printer_config,
@@ -502,6 +506,24 @@ class TestFleetSchedulerProbe:
         out = health_mod._fleet_scheduler_probe()
 
         assert set(out) >= {"running", "last_tick_at", "last_dispatch_at", "last_error"}
+
+    def test_reports_the_highest_dispatch_job_id_among_tied_updates(
+        self, db_session: Session
+    ) -> None:
+        tied = utcnow()
+        for suffix in ("a", "b"):
+            build_job(
+                db_session,
+                id=f"dispatch-tied-{suffix}",
+                kind=JobKind.PRINTING_DISPATCH,
+                state=JobState.COMPLETED,
+                updated_at=tied,
+                status_json=json.dumps({"result": {"last_error": f"error-{suffix}"}}),
+            )
+
+        out = health_mod._fleet_scheduler_probe()
+
+        assert out["last_error"] == "error-b"
 
 
 class TestExternalLibrariesProbe:

@@ -124,7 +124,6 @@ export function aPrinterDiagnostics(override?: Partial<PrinterDiagnostics>): Pri
   };
 }
 
-/** A reachable Moonraker printer the caller may fully operate. */
 /** A Spoolman connection that is on and reachable. */
 export function aSpoolmanStatus(
   override: Partial<import("@/types").SpoolmanStatus> = {},
@@ -140,6 +139,7 @@ export function aSpoolmanStatus(
     connected: true,
     version: "0.18.0",
     error: null,
+    http_status: null,
     native_hook_detected: false,
     ...override,
   };
@@ -165,6 +165,8 @@ export function aSpool(
     ...override,
   };
 }
+
+/** A reachable Moonraker printer the caller may fully operate. */
 
 export function aPrinter(override?: Partial<PrinterRead>): PrinterRead {
   return {
@@ -906,6 +908,7 @@ export function aVaultConfig(
       data_dir: "/data/files",
       thumb_dir: "/data/thumbs",
     },
+    storage_provider_unreadable: false,
     storage_tier: "verified",
     storage_warnings: [],
     storage_unverified_acknowledged: false,

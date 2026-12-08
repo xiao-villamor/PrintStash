@@ -438,10 +438,15 @@ export function MaintenancePanel() {
                             {isUnlinked && (
                               <p className="text-xs text-muted-foreground">{metadata}</p>
                             )}
+                            {finding.details_unreadable && (
+                              <p className="text-xs text-warning">
+                                {t("settings.auditDetailsUnreadable")}
+                              </p>
+                            )}
                           </div>
                           {finding.state === "open" ? (
                             <div className="flex gap-2">
-                              {finding.repair_action && (
+                              {finding.repair_action && !finding.details_unreadable && (
                                 <Button
                                   size="sm"
                                   disabled={busy || history.isError}
