@@ -235,6 +235,12 @@ export type {
   SpoolmanTestResult,
   SpoolRead,
 } from "./spoolman";
+export type {
+  PlannedSpoolRead,
+  PlannedSpoolWrite,
+  PrintJobSpoolsRead,
+  ReportedSpoolRead,
+} from "./print-spools";
 
 export type {
   VaultAuditFinding,

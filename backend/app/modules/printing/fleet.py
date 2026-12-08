@@ -44,6 +44,7 @@ from app.db.models import (
 from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE, ACTIVE_PRINT_STATES
 from app.db.scopes import live
 from app.modules.media.sliced_gcode import selected_plate
+from app.modules.printing import print_spools
 from app.modules.printing.failure_categories import clear_failure_category
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
 from app.modules.printing.printer_files import build_traceable_remote_filename
@@ -546,6 +547,8 @@ def enqueue_job(
     if artifact.file_type != FileType.GCODE:
         raise FleetError("file_not_gcode")
     plate_index = selected_plate(artifact, payload.plate_index)
+    plan = payload.requested_plan()
+    print_spools.check_plan(session, int(artifact.id), plan)
     snapshot = build_routing_snapshot(session, {int(artifact.id)})
     printer, blocked_reason = choose_printer(
         session,
@@ -594,9 +597,6 @@ def enqueue_job(
             if payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
             else None
         ),
-        spool_id=payload.spool_id,
-        spool_name=payload.spool_name,
-        spool_filament_id=payload.spool_filament_id,
         requested_by=current_user.id,
         enqueue_request_key=key,
         enqueue_request_fingerprint=fingerprint,
@@ -607,6 +607,8 @@ def enqueue_job(
     )
     session.add(job)
     try:
+        session.flush()
+        print_spools.stage_plan(session, job, plan)
         session.commit()
     except IntegrityError:
         session.rollback()
@@ -634,6 +636,9 @@ def create_batch(
     if artifact.file_type != FileType.GCODE:
         raise FleetError("file_not_gcode")
     plate_index = selected_plate(artifact, payload.plate_index)
+    requested_plan = print_spools.plan_from_legacy(
+        payload.spool_id, payload.spool_name, payload.spool_filament_id
+    )
     now = utcnow()
     batch = PrintBatch(
         file_id=int(artifact.id),
@@ -673,10 +678,12 @@ def create_batch(
         if blocked == "material_mismatch_confirmation_required":
             session.rollback()
             raise FleetError(blocked)
-        tracking = (
-            _unambiguous_tracking_spool(printer, int(artifact.id), snapshot)
+        plan = (
+            print_spools.plan_from_legacy(
+                *_unambiguous_tracking_spool(printer, int(artifact.id), snapshot)
+            )
             if printer is not None and payload.strategy != RoutingStrategy.MANUAL
-            else (payload.spool_id, payload.spool_name, payload.spool_filament_id)
+            else requested_plan
         )
         position += 1
         job = PrintJob(
@@ -701,9 +708,6 @@ def create_batch(
             target_group=payload.target_group,
             compatibility_policy=payload.compatibility_policy,
             blocked_reason=blocked,
-            spool_id=tracking[0],
-            spool_name=tracking[1],
-            spool_filament_id=tracking[2],
             requested_by=current_user.id,
             material_override_by=(
                 current_user.id
@@ -721,6 +725,8 @@ def create_batch(
             updated_at=now,
         )
         session.add(job)
+        session.flush()
+        print_spools.stage_plan(session, job, plan)
         jobs.append(job)
         if printer is not None and printer.id is not None:
             printer_id = int(printer.id)

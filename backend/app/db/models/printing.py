@@ -36,6 +36,7 @@ from .types import (
     PrinterProvider,
     PrinterStatus,
     PrintJobState,
+    PrintSpoolRole,
     RoutingStrategy,
 )
 
@@ -552,6 +553,63 @@ class PrintFailure(SQLModel, table=True):
     category: FailureCategory = Field(
         sa_column=Column(EnumText(FailureCategory), nullable=False)
     )
+
+
+class PrintJobSpool(SQLModel, table=True):
+    """One spool in a print attempt's plan or in its printer report.
+
+    A planned row may name the G-code tool it feeds (``tool_index``), or no
+    tool when the operator chose one spool for the whole print. A reported
+    row carries the provider that tracked it and never a tool: Moonraker's
+    ``spool_ids`` history is a flat list. ``spool_name`` and
+    ``spool_filament_id`` are snapshots so history stays readable after the
+    spool is renamed, archived or removed from the inventory.
+    ``app.modules.printing.print_spools`` is the only writer.
+    """
+
+    __tablename__ = "print_job_spools"
+    __table_args__ = (
+        enum_check("role", PrintSpoolRole),
+        CheckConstraint("spool_id > 0", name="spool_id_positive"),
+        CheckConstraint(
+            "tool_index IS NULL OR tool_index >= 0", name="tool_index_non_negative"
+        ),
+        CheckConstraint(
+            "(role = 'planned' AND provider IS NULL)"
+            " OR (role = 'reported' AND provider IS NOT NULL AND tool_index IS NULL)",
+            name="role_fields",
+        ),
+        Index(
+            "uq_print_job_spools_planned_tool",
+            "print_job_id",
+            "tool_index",
+            unique=True,
+            sqlite_where=text("role = 'planned'"),
+            postgresql_where=text("role = 'planned'"),
+        ),
+        Index(
+            "uq_print_job_spools_reported_spool",
+            "print_job_id",
+            "provider",
+            "spool_id",
+            unique=True,
+            sqlite_where=text("role = 'reported'"),
+            postgresql_where=text("role = 'reported'"),
+        ),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    print_job_id: int = Field(
+        foreign_key="print_jobs.id", ondelete="CASCADE", index=True
+    )
+    role: PrintSpoolRole = Field(
+        sa_column=Column(EnumText(PrintSpoolRole), nullable=False)
+    )
+    tool_index: Optional[int] = None
+    provider: Optional[str] = Field(default=None, max_length=64)
+    spool_id: int
+    spool_name: Optional[str] = Field(default=None, max_length=256)
+    spool_filament_id: Optional[int] = None
 
 
 class PrinterMaintenanceWindow(SQLModel, table=True):

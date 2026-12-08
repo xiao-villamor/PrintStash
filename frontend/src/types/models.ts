@@ -1,6 +1,7 @@
 import type { JobProductionCost, PrinterExpenses } from "./production-costing";
 import type { ModelPreviews } from "./previews";
 import type { EditingBase } from "./editing";
+import type { PlannedSpoolRead, ReportedSpoolRead } from "./print-spools";
 import type { PreviewLook } from "./config";
 import type {
   PrintJobIdentityRead,
@@ -234,6 +235,10 @@ export interface ModelPrintJobRead {
   production_cost?: JobProductionCost | null;
   spool_id: number | null;
   spool_name: string | null;
+  planned_spools: PlannedSpoolRead[];
+  reported_spools: ReportedSpoolRead[];
+  plate_index: number | null;
+  batch_id: number | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;

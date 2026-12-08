@@ -6,19 +6,17 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.db.models import CompatibilityPolicy, JobPriority, RoutingStrategy
+from app.schemas.print_spools import SpoolPlanRequest
 from app.schemas.printers import PrintJobRead
 
 
-class QueueJobCreate(BaseModel):
+class QueueJobCreate(SpoolPlanRequest):
     model_config = ConfigDict(extra="forbid")
 
     file_id: int = Field(gt=0)
     plate_index: int | None = Field(default=None, ge=0)
     strategy: RoutingStrategy = RoutingStrategy.MANUAL
     printer_id: Optional[int] = Field(default=None, gt=0)
-    spool_id: Optional[int] = None
-    spool_name: Optional[str] = Field(default=None, max_length=256)
-    spool_filament_id: Optional[int] = None
     priority: JobPriority = JobPriority.NORMAL
     target_group: Optional[str] = Field(default=None, max_length=128)
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE

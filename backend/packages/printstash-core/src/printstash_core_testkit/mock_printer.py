@@ -72,6 +72,11 @@ class MockState:
         self.config_save_unconfirmed = False
         self.history: list[dict] = []
         self._job_id = 0
+        self._job_started_at = 0.0
+        # Moonraker's ``spoolman`` component: the active spool, and every spool
+        # made active while the current job ran (reported as ``spool_ids``).
+        self.active_spool_id: int | None = None
+        self._job_spool_ids: list[int] = []
         self.position = [0.0, 0.0, 0.0, 0.0]
         self.origin = [0.0, 0.0, 0.0, 0.0]
         self.axis_minimum = [0.0, 0.0, 0.0, 0.0]
@@ -115,6 +120,19 @@ class MockState:
 
     def start(self, filename: str) -> None:
         self.sim.start(filename)
+        self._job_started_at = time.time()
+        self._job_spool_ids = []
+        self._track_spool()
+
+    def set_active_spool(self, spool_id: int | None) -> None:
+        self.active_spool_id = spool_id
+        if self.sim.is_active():
+            self._track_spool()
+
+    def _track_spool(self) -> None:
+        spool_id = self.active_spool_id
+        if spool_id is not None and spool_id not in self._job_spool_ids:
+            self._job_spool_ids.append(spool_id)
 
     def pause(self) -> None:
         self.sim.pause()
@@ -142,6 +160,10 @@ class MockState:
                     self.origin[index] = 0.0
             case ["G1", target]:
                 self._move(target)
+            case ["SDCARD_RESET_FILE"]:
+                # Latch a finished run into history before its state is cleared.
+                self.status()
+                self.sim.reset_file()
             case ["M104", target]:
                 self.heater_targets["extruder"] = self._gcode_value(target, "S")
             case ["M140", target]:
@@ -204,7 +226,19 @@ class MockState:
                 "filament_used": self.sim.total_mm,
                 "print_duration": self.sim.total_seconds,
                 "total_duration": self.sim.total_seconds,
+                "start_time": self._job_started_at,
                 "end_time": time.time(),
+                "auxiliary_data": [
+                    {
+                        "provider": "spoolman",
+                        "name": "spool_ids",
+                        "value": list(self._job_spool_ids),
+                        "description": "Spool IDs used",
+                        "units": None,
+                    }
+                ]
+                if self._job_spool_ids
+                else [],
             },
         )
 
@@ -472,6 +506,23 @@ def create_app(
         except ValueError as exc:
             return JSONResponse({"error": {"message": str(exc)}}, status_code=400)
         return ok("ok")
+
+    @app.get("/server/spoolman/spool_id")
+    async def spoolman_spool_id() -> JSONResponse:
+        return ok({"spool_id": state.active_spool_id})
+
+    @app.post("/server/spoolman/spool_id")
+    async def set_spoolman_spool_id(request: Request) -> JSONResponse:
+        body = await request.json()
+        spool_id = body.get("spool_id") if isinstance(body, dict) else None
+        if spool_id is not None and (
+            type(spool_id) is not int or spool_id not in state.spools
+        ):
+            return JSONResponse(
+                {"error": {"message": "Unknown spool"}}, status_code=400
+            )
+        state.set_active_spool(spool_id)
+        return ok({"spool_id": state.active_spool_id})
 
     @app.get("/server/history/list")
     async def history_list(limit: int = 50) -> JSONResponse:
