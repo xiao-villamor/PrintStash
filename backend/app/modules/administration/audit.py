@@ -147,7 +147,9 @@ def _write_entries(session: SASession, rows: list[AuditLog]) -> None:
         )
 
 
-def insert_audited_rows(session: SASession, rows: list, correlation_key) -> None:
+def insert_audited_rows(
+    session: SASession, rows: list, correlation_key, *extra_keys
+) -> None:
     """Insert one type of new row; the caller's key is unique within this batch.
 
     RETURNING order varies by dialect. Use the returned business key to tie
@@ -156,14 +158,16 @@ def insert_audited_rows(session: SASession, rows: list, correlation_key) -> None
     if not rows:
         return
     table = correlation_key.class_
-    identities = dict(
-        session.execute(
+    keys = (correlation_key, *extra_keys)
+    identities = {
+        result[:-1]: result[-1]
+        for result in session.execute(
             insert(table)
-            .returning(correlation_key, table.id)
+            .returning(*keys, table.id)
             .execution_options(render_nulls=True),
             [row.model_dump(exclude={"id"}) for row in rows],
         ).all()
-    )
+    }
     if len(identities) != len(rows):
         raise ValueError("bulk create requires distinct correlation keys")
     if _installed and not getattr(table, "__audit_exclude__", False):
@@ -176,7 +180,9 @@ def insert_audited_rows(session: SASession, rows: list, correlation_key) -> None
                     ip=ip,
                     action="create",
                     resource_type=table.__tablename__,
-                    resource_id=identities[getattr(row, correlation_key.key)],
+                    resource_id=identities[
+                        tuple(getattr(row, key.key) for key in keys)
+                    ],
                     diff_json=json.dumps(_diff_for_obj(row), default=str),
                 )
                 for row in rows

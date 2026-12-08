@@ -13,10 +13,12 @@ from typing import Any, List
 
 from sqlmodel import Session, col, select
 
+from app.core.time import ensure_utc
 from app.db.models import (
     File,
     FileType,
     Metadata,
+    Printer,
     PrintJob,
     PrintJobState,
 )
@@ -35,11 +37,18 @@ _STATE_MAP = {
     "completed": PrintJobState.COMPLETED,
     "cancelled": PrintJobState.CANCELLED,
     "error": PrintJobState.FAILED,
+    "klippy_shutdown": PrintJobState.FAILED,
+    "klippy_disconnect": PrintJobState.FAILED,
+    "interrupted": PrintJobState.FAILED,
 }
 
 
 def _ts(t: float | None) -> datetime | None:
-    return datetime.fromtimestamp(t, tz=timezone.utc) if t else None
+    return (
+        datetime.fromtimestamp(t, tz=timezone.utc).replace(tzinfo=None)
+        if t is not None
+        else None
+    )
 
 
 async def import_print_jobs_from_printer(
@@ -51,10 +60,8 @@ async def import_print_jobs_from_printer(
 ) -> List[ImportedPrintJobRead]:
     """Fetch a printer's print history and import entries matching this model's G-code files.
 
-    Dedup compares filenames case-insensitively on both sides — printers
-    (notably Moonraker after a firmware update) can report a filename with
-    different casing across polls than what was originally uploaded, and a
-    case-sensitive comparison would re-import the entire history.
+    Moonraker identifies runs separately from files. The reported start
+    time distinguishes runs if a reset reuses a job ID.
     """
     client = MoonrakerClient(moonraker_url, moonraker_api_key)
     try:
@@ -87,6 +94,16 @@ def _import_history_with_session(
     model_id: int,
     printer_id: int,
 ) -> List[ImportedPrintJobRead]:
+    # Serialize concurrent imports for this printer before reading the
+    # already imported attempts (row lock on PostgreSQL, writer on SQLite).
+    begin_write(session, immediate=True)
+    printer = session.exec(
+        select(col(Printer.id))
+        .where(Printer.id == printer_id, live(Printer))
+        .with_for_update()
+    ).one_or_none()
+    if printer is None:
+        return []
     gcode_files = session.exec(
         select(col(File.id), col(File.original_filename))
         .where(File.model_id == model_id)
@@ -96,26 +113,32 @@ def _import_history_with_session(
     ).all()
     filenames = {name.lower(): file_id for file_id, name in gcode_files}
 
-    existing_remote = {
-        row.lower()
-        for row in session.exec(
-            select(PrintJob.remote_filename)
-            .where(PrintJob.printer_id == printer_id)
-            .where(PrintJob.model_id == model_id)
-            .where(live(PrintJob))
-        ).all()
-    }
+    existing_runs: set[tuple[str, datetime | None]] = set()
+    existing_starts: set[tuple[str, datetime]] = set()
+    legacy_starts: set[tuple[str, datetime]] = set()
+    existing_names: set[str] = set()
+    for filename, remote_id, started_at in session.exec(
+        select(PrintJob.remote_filename, PrintJob.provider_job_id, PrintJob.started_at)
+        .where(PrintJob.printer_id == printer_id)
+        .where(PrintJob.model_id == model_id)
+        .where(live(PrintJob))
+    ):
+        name = filename.lower()
+        existing_names.add(name)
+        if started_at is not None:
+            started_at = ensure_utc(started_at).replace(tzinfo=None)
+            existing_starts.add((name, started_at))
+        if remote_id is not None:
+            existing_runs.add((remote_id, started_at))
+        elif started_at is not None:
+            legacy_starts.add((name, started_at))
 
     results: List[ImportedPrintJobRead] = []
     newly_completed_file_ids: set[int] = set()
     new_jobs = []
     profiles = None
     requested = {entry.get("filename", "").lower() for entry in history}
-    matched_ids = {
-        filenames[name]
-        for name in requested.difference(existing_remote)
-        if name in filenames
-    }
+    matched_ids = {filenames[name] for name in requested if name in filenames}
     metadata = (
         {
             row.file_id: row
@@ -127,14 +150,27 @@ def _import_history_with_session(
         else {}
     )
     for entry in history:
+        raw_status = entry.get("status", "")
+        state = _STATE_MAP.get(raw_status)
+        if state is None:
+            continue
         fname = entry.get("filename", "")
-        file_id = filenames.get(fname.lower())
-        already_imported = fname.lower() in existing_remote
+        name = fname.lower()
+        file_id = filenames.get(name)
+        start_ts = entry.get("start_time")
+        started_at = _ts(start_ts)
+        remote_id = entry.get("job_id")
+        remote_id = remote_id if isinstance(remote_id, str) and remote_id else None
+        if remote_id is not None:
+            already_imported = (remote_id, started_at) in existing_runs or (
+                started_at is not None and (name, started_at) in legacy_starts
+            )
+        elif started_at is not None:
+            already_imported = (name, started_at) in existing_starts
+        else:
+            already_imported = name in existing_names
 
         if file_id is not None and not already_imported:
-            raw_status = entry.get("status", "completed")
-            state = _STATE_MAP.get(raw_status, PrintJobState.COMPLETED)
-            start_ts = entry.get("start_time")
             end_ts = entry.get("end_time")
             duration = entry.get("print_duration")
             used_mm = entry.get("filament_used")
@@ -145,9 +181,10 @@ def _import_history_with_session(
                 file_id=file_id,
                 model_id=model_id,
                 remote_filename=fname,
+                provider_job_id=remote_id,
                 state=state,
                 source="printer_history",
-                started_at=_ts(start_ts),
+                started_at=started_at,
                 finished_at=_ts(end_ts),
                 actual_duration_s=int(duration) if duration else None,
                 filament_used_mm=float(used_mm) if used_mm else None,
@@ -164,7 +201,13 @@ def _import_history_with_session(
                 newly_completed_file_ids.add(file_id)
 
             new_jobs.append(job)
-            existing_remote.add(fname.lower())
+            existing_names.add(name)
+            if started_at is not None:
+                existing_starts.add((name, started_at))
+            if remote_id is not None:
+                existing_runs.add((remote_id, started_at))
+            elif started_at is not None:
+                legacy_starts.add((name, started_at))
 
             results.append(
                 ImportedPrintJobRead(
@@ -187,7 +230,13 @@ def _import_history_with_session(
                 )
             )
 
-    insert_audited_rows(session, new_jobs, PrintJob.remote_filename)
+    insert_audited_rows(
+        session,
+        new_jobs,
+        PrintJob.remote_filename,
+        PrintJob.provider_job_id,
+        PrintJob.started_at,
+    )
     session.commit()
 
     if newly_completed_file_ids and auto_mark_known_good_enabled(session):
