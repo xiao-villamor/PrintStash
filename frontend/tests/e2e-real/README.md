@@ -35,6 +35,8 @@ caption conflict handling remains covered by the caption API and component suite
 `account.spec.ts` verifies password confirmation, password visibility, optional email,
 account deletion across reloads, and the API key receipt.
 
+`print-spools.spec.ts` prints a revision on the Moonraker emulator with a Spoolman spool active, imports the run, checks the reported spool in Model Activity, and queues a repeat whose confirmed spool plan is stored on a new attempt.
+
 `settings.spec.ts` verifies that shortening printer telemetry retention requires confirmation and that the confirmed policy survives reload.
 
 `batch.spec.ts` reveals a Model checkbox on hover before starting selection and applying real tags, deletes and moves, including undo and viewer permission checks.

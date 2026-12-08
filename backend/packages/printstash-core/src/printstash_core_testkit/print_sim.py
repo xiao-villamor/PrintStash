@@ -83,6 +83,16 @@ class PrintSim:
             self._started = None
             self.state = CANCELLED
 
+    def reset_file(self) -> None:
+        """Clear a finished print, as Klipper's ``SDCARD_RESET_FILE`` does."""
+        if self.is_active():
+            raise ValueError("Cannot reset the file while printing")
+        self._accumulated = 0.0
+        self._started = None
+        self.state = STANDBY
+        self.filename = ""
+        self.message = ""
+
     def emergency_stop(self) -> None:
         """Drop the current print as firmware would after an emergency stop."""
         self._accumulated = self.elapsed()

@@ -1840,6 +1840,20 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
           filament_cost: null,
           spool_id: payload.spool_id ?? null,
           spool_name: payload.spool_name ?? null,
+          planned_spools:
+            payload.spool_id == null
+              ? []
+              : [
+                  {
+                    tool_index: null,
+                    spool_id: payload.spool_id,
+                    spool_name: payload.spool_name ?? null,
+                    spool_filament_id: payload.spool_filament_id ?? null,
+                  },
+                ],
+          reported_spools: [],
+          plate_index: null,
+          batch_id: null,
           started_at: payload.started_at ?? null,
           finished_at: payload.finished_at ?? null,
           created_at: createdAt,

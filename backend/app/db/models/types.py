@@ -90,6 +90,20 @@ class FailureCategory(StrEnum):
     UNKNOWN = "unknown"
 
 
+class PrintSpoolRole(StrEnum):
+    """Which record of a print attempt a spool row belongs to.
+
+    ``PLANNED`` is the operator's selection when starting or logging the
+    attempt. ``REPORTED`` is what the printer's own history says it tracked
+    during the run. The two are kept apart because a flat provider report
+    does not say which tool used which spool, and a reimport must never
+    rewrite what the operator chose.
+    """
+
+    PLANNED = "planned"
+    REPORTED = "reported"
+
+
 class VaultAuditMode(str, Enum):
     QUICK = "quick"
     FULL = "full"

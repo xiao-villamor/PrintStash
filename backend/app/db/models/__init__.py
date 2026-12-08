@@ -272,6 +272,9 @@ from .printing import (
 from .printing import (
     PrintJob as PrintJob,
 )
+from .printing import (
+    PrintJobSpool as PrintJobSpool,
+)
 from .provenance import (
     ArtifactProvenanceLink as ArtifactProvenanceLink,
 )
@@ -479,6 +482,9 @@ from .types import (
 )
 from .types import (
     PrintJobState as PrintJobState,
+)
+from .types import (
+    PrintSpoolRole as PrintSpoolRole,
 )
 from .types import (
     RoutingStrategy as RoutingStrategy,
