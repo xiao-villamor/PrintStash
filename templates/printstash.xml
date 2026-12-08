@@ -24,7 +24,7 @@
   <DonateLink/>
   <Date>2026-10-22</Date>
   <MinVer>6.10</MinVer>
-  <License>AGPL-3.0</License>
+  <License>Elastic-2.0</License>
   <Requires>Choose how the first administrator is created with First-run setup. With trusted_network (the default), leave the administrator fields blank and open the WebUI from your local network (tower.local or the server's LAN IP) to register in the browser; the first person to register becomes administrator, and registration through Tailscale, a VPN, a reverse proxy or a domain is refused. With environment, fill in the administrator username and password and PrintStash creates that account at first start. If the two do not fit together, setup stays closed and the WebUI explains what to change. When moving from the old two-container install, record the old API data owner first, then stop both old containers. Set PUID and PGID to that same owner (the old image usually used 10001:10001); otherwise existing Library sources can become unreadable. Follow the migration guide.</Requires>
   <Config Name="WebUI Port" Target="3000" Default="3000" Mode="tcp" Description="Port to open PrintStash in your browser." Type="Port" Display="always" Required="true" Mask="false">3000</Config>
   <Config Name="Appdata" Target="/data" Default="/mnt/user/appdata/printstash" Mode="rw" Description="Dedicated persistent folder for everything PrintStash keeps: database, managed files, thumbnails, staging, backups, and caches. Keep it on one pool and add no second mapping for a subfolder of /data; imports then copy each file instead of using a hard-link. Do not map an existing model library here." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/printstash</Config>

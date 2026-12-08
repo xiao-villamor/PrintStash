@@ -1,6 +1,6 @@
 # PrintStash on Unraid
 
-PrintStash is an [open-source, self-hosted 3D print library and G-code vault](https://www.printstash.org)
+PrintStash is a [source-available, self-hosted 3D print library and G-code vault](https://www.printstash.org)
 for keeping models, sliced revisions, printer copies, and real print outcomes in
 one searchable place on your Unraid server. It is a private alternative to
 scattered download folders and cloud-only model lockers: your files remain on

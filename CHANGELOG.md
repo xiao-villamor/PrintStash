@@ -39,6 +39,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 ### Changed
 
 - **Printer telemetry is sampled every 30 seconds by default, instead of every 5.** First-run setup has a **Record printer telemetry** step, and Settings → Maintenance → **Printer telemetry sampling**, to turn telemetry off or sample every 5, 15, 30 or 60 seconds (`VAULT_ANALYTICS_TELEMETRY_INTERVAL`). A longer interval stores a sixth of the readings and runs a sixth of the background Jobs; charts, coverage and thermal summaries account for the interval each reading was taken at, so earlier 5-second history reads as before. Without a printer that reports live status, sampling stops and only retention runs, hourly. See [UPGRADE.md](UPGRADE.md#printer-telemetry-interval).
+- **PrintStash is now licensed under the Elastic License 2.0** instead of the GNU AGPL-3.0. Self-hosting, including inside a business, and modifying PrintStash stay allowed; offering it to others as a hosted or managed service does not. Earlier releases keep the AGPL-3.0 they were published under. Pull requests now require an issue a maintainer has accepted; see [CONTRIBUTING.md](CONTRIBUTING.md#pull-request-policy).
 - The browser extension's Settings tab groups its preferences like PrintStash Settings. The page button's style and corner sit beside a live preview and dim while the button is off. Its switches match the app's.
 
 ### Fixed

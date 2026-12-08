@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.91"
 description = "Standalone bounded reader and canonical writer of 3MF Core geometry for PrintStash."
-license = "AGPL-3.0-only"
+license = "Elastic-2.0"
 publish = false
 
 [[bin]]
