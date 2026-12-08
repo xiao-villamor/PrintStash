@@ -71,6 +71,22 @@ class TestFleetSummaryAttention:
 
         assert scoped["attention_jobs"] == 0
 
+    def test_shows_nothing_to_a_caller_with_no_printer_roles(
+        self, db_session: Session, printer: Printer, artifact: File
+    ) -> None:
+        build_print_job(
+            db_session, artifact, printer=printer, state=PrintJobState.FAILED
+        )
+        build_print_job(db_session, artifact, printer=printer)
+
+        summary = fleet.fleet_summary(db_session, set())
+
+        assert (
+            summary["printers"],
+            summary["queued_jobs"],
+            summary["attention_jobs"],
+        ) == ([], 0, 0)
+
     def test_omits_a_trashed_failed_print_from_attention(
         self, db_session: Session, printer: Printer, artifact: File
     ) -> None:
