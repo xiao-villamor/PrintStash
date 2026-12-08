@@ -16,7 +16,7 @@ from app.db.models import CollectionRole, FileType, Model, PrintJobState, User
 from app.db.url import normalize_database_url
 from app.modules.library import multipart_models
 from app.modules.library.edit_preconditions import EditPrecondition, claim
-from app.modules.library.model_views.browse import page_items
+from app.modules.library.model_views.browse import page_items, revision
 from app.schemas.library_browse import BrowseQuery
 from app.schemas.models import ModelSort
 from app.schemas.multipart_models import MultipartChoiceWrite, MultipartPartWrite
@@ -332,15 +332,17 @@ class TestLibraryBrowse:
             session.commit()
             assert revision(session).browse_revision != after.browse_revision
 
-    def test_rejects_catalog_commit_during_page_read(self, pg_library):
-        # Read committed holds no snapshot, so the full revision re-read
-        # still rejects a page that may mix catalog states.
+    def test_serves_the_snapshot_a_catalog_commit_races(self, pg_library):
+        # A scan commits dozens of times a second. The page reads one
+        # repeatable-read snapshot, so a commit during it neither mixes states
+        # nor rejects the read: the page is the state of the revision it names.
         from sqlalchemy import event
 
         with Session(pg_library) as reader:
             user = build_user(reader, superuser=True)
             model = build_model(reader, "Original")
             model_id = model.id
+            before = revision(reader).browse_revision
             race = {"committed": False}
 
             def writer(_conn, _cursor, statement, _parameters, _context, _many):
@@ -353,10 +355,48 @@ class TestLibraryBrowse:
                         )
                         other.commit()
 
-            event.listen(reader.connection(), "after_cursor_execute", writer)
-            with pytest.raises(OperationError, match="browse_refresh_required"):
-                page_items(reader, user, BrowseQuery())
-            assert race["committed"] is True
+            event.listen(pg_library, "after_cursor_execute", writer)
+            try:
+                page = page_items(reader, user, BrowseQuery())
+            finally:
+                event.remove(pg_library, "after_cursor_execute", writer)
+
+        assert race["committed"] is True
+        assert [item.model.name for item in page.items] == ["Original"]
+        assert page.browse_revision == before
+
+    def test_rejects_access_revoked_during_page_read(self, pg_library):
+        from sqlalchemy import event
+
+        from app.db.models import CollectionPermission
+
+        with Session(pg_library) as reader:
+            folder = build_collection(reader, "Shared")
+            member = build_user(reader)
+            build_model(reader, "Shared part", collection=folder)
+            grant_collection_role(reader, member, folder)
+            race = {"committed": False}
+
+            def writer(_conn, _cursor, statement, _parameters, _context, _many):
+                if "browse_entries" in statement and not race["committed"]:
+                    race["committed"] = True
+                    with Session(pg_library) as other:
+                        other.execute(
+                            text(
+                                f"DELETE FROM {CollectionPermission.__tablename__} "
+                                "WHERE user_id=:id"
+                            ),
+                            {"id": member.id},
+                        )
+                        other.commit()
+
+            event.listen(pg_library, "after_cursor_execute", writer)
+            try:
+                with pytest.raises(OperationError, match="browse_refresh_required"):
+                    page_items(reader, member, BrowseQuery())
+            finally:
+                event.remove(pg_library, "after_cursor_execute", writer)
+        assert race["committed"] is True
 
     @pytest.mark.parametrize(
         "kind, entity, factory",

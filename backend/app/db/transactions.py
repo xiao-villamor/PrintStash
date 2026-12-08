@@ -4,6 +4,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from sqlalchemy import text
 from sqlmodel import Session
 
 from app.core.execution_scope import current_execution
@@ -54,21 +55,31 @@ def begin_write(session: Session, *, immediate: bool = False) -> None:
 
 @contextmanager
 def read_snapshot(session: Session) -> Iterator[bool]:
-    """Hold one SQLite WAL read snapshot for the block; yield whether it is held.
+    """Hold one read snapshot for the block; yield whether it is held.
 
-    sqlite3's legacy mode runs each SELECT in its own implicit transaction, so
-    two reads in one request can observe different commits. A deferred BEGIN
-    makes the block's first read pin a WAL snapshot that every later read in
-    the block shares. The block ends that transaction, so a pooled connection
-    never keeps an old snapshot or holds back checkpoints.
+    A read built from several statements must see one catalog state while a
+    scan commits dozens of times a second. The block ends its transaction, so a
+    pooled connection never keeps an old snapshot. It is read-only: a write
+    inside it raises. A caller transaction that has written keeps its own
+    consistency checks and gets no new snapshot (False).
 
-    The block is read-only: ending it rolls back, so a write inside it would be
-    lost, and one raises instead. Other engines, and a caller that already owns
-    a driver transaction, get no new snapshot (False) and keep their own
-    consistency checks.
+    SQLite: sqlite3's legacy mode runs each SELECT in its own implicit
+    transaction. A deferred BEGIN makes the block's first read pin a WAL
+    snapshot that every later read in the block shares.
+
+    PostgreSQL: read committed gives each statement its own snapshot. The block
+    runs in a REPEATABLE READ, READ ONLY transaction instead. A caller
+    transaction that only read (authentication loads the user through the
+    request's session) is ended first; committing it changes nothing, and its
+    loaded objects are kept rather than expired.
     """
+    dialect = session.get_bind().dialect.name
+    if dialect == "postgresql":
+        with _postgres_snapshot(session) as held:
+            yield held
+        return
     connection = session.connection()
-    if connection.dialect.name != "sqlite":
+    if dialect != "sqlite":
         yield False
         return
     driver = connection.connection.driver_connection
@@ -87,6 +98,50 @@ def read_snapshot(session: Session) -> Iterator[bool]:
             connection.exec_driver_sql("ROLLBACK")
         if wrote:
             raise RuntimeError("read_snapshot_write")
+
+
+@contextmanager
+def _postgres_snapshot(session: Session) -> Iterator[bool]:
+    if (
+        session.new
+        or session.dirty
+        or session.deleted
+        or session.in_nested_transaction()
+    ):
+        yield False
+        return
+    if session.in_transaction():
+        wrote = session.execute(
+            text("SELECT txid_current_if_assigned() IS NOT NULL")
+        ).scalar_one()
+        if wrote:
+            yield False
+            return
+        _end_read_transaction(session)
+    session.connection(
+        execution_options={
+            "isolation_level": "REPEATABLE READ",
+            "postgresql_readonly": True,
+        }
+    )
+    try:
+        yield True
+    except BaseException:
+        session.rollback()
+        raise
+    # Read-only: the commit only ends the snapshot and returns the connection,
+    # whose isolation and read-only mode the pool resets.
+    _end_read_transaction(session)
+
+
+def _end_read_transaction(session: Session) -> None:
+    """Commit a transaction that wrote nothing, keeping its loaded objects."""
+    expire = session.expire_on_commit
+    session.expire_on_commit = False
+    try:
+        session.commit()
+    finally:
+        session.expire_on_commit = expire
 
 
 def _record_writer_wait(seconds: float) -> None:

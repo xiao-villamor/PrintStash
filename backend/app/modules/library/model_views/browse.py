@@ -11,13 +11,15 @@ probe. Only search relevance, whose rank depends on the whole corpus, keeps its
 cursor bound to the catalog revision. Any cursor is bound to the authorization
 revision, so an access change still requires a refresh.
 
-Every query and projection of one page must observe the same authority. On SQLite a page or
-preview is built inside one WAL read snapshot (``read_snapshot``), so catalog
-commits during construction, dozens per second while a library scan runs,
-cannot mix states and do not reject the read. An access change committed during
-the read still rejects it: the authorization revision is read again after the
-snapshot ends, since the snapshot alone would publish rows the reader just
-lost. Under read-committed engines a second full revision read rejects any race.
+Every query and projection of one page must observe the same authority. A page
+or preview is built inside one read snapshot (``read_snapshot``: a WAL snapshot
+on SQLite, a repeatable-read transaction on PostgreSQL), so catalog commits
+during construction, dozens per second while a library scan runs, cannot mix
+states and do not reject the read. An access change committed during the read
+still rejects it: the authorization revision is read again after the snapshot
+ends, since the snapshot alone would publish rows the reader just lost. When the
+caller's transaction has already written, no snapshot is taken and a second full
+revision read rejects any race.
 
 Derived mesh measurements advance ``geometry_revision`` instead of the catalog
 revision (``library_browse_v5``). Only a view that filters by measured extent
