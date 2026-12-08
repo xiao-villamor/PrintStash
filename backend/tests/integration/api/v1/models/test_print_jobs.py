@@ -94,6 +94,53 @@ class TestModelPrinterFiles:
 
 
 class TestListModelPrintJobs:
+    def test_persists_four_planned_spools(
+        self, client: TestClient, auth_headers, a_gcode_artifact, make_printer
+    ) -> None:
+        artifact = a_gcode_artifact()
+        printer = make_printer()
+        plan = [{"spool_id": index + 10, "tool_key": f"T{index}"} for index in range(4)]
+
+        response = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={
+                "file_id": artifact.id,
+                "printer_id": printer.id,
+                "planned_spools": plan,
+            },
+        )
+        assert response.is_success, response.text
+        job = client.get(
+            f"/api/v1/models/{artifact.model_id}/print-jobs", headers=auth_headers
+        ).json()[0]
+
+        assert [
+            (row["tool_key"], row["spool_id"]) for row in job["planned_spools"]
+        ] == [(row["tool_key"], row["spool_id"]) for row in plan]
+
+    def test_rejects_duplicate_planned_tool(
+        self, client: TestClient, auth_headers, a_gcode_artifact, make_printer
+    ) -> None:
+        artifact = a_gcode_artifact()
+        printer = make_printer()
+        response = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={
+                "file_id": artifact.id,
+                "printer_id": printer.id,
+                "planned_spools": [
+                    {"spool_id": 10, "tool_key": "T0"},
+                    {"spool_id": 11, "tool_key": "T0"},
+                ],
+            },
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json()["errors"][0]["loc"] == ["body", "planned_spools"]
+        assert "duplicate tool" in response.json()["errors"][0]["msg"]
+
     def test_says_a_model_has_never_been_printed(
         self, client: TestClient, auth_headers, model: Model
     ) -> None:

@@ -46,6 +46,7 @@ from app.db.scopes import live
 from app.modules.media.sliced_gcode import selected_plate
 from app.modules.printing.failure_categories import clear_failure_category
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
+from app.modules.printing.print_spools import snapshot_selections
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_provider import capabilities_for_provider
 from app.modules.printing.production_costing import finish_job_cost
@@ -536,7 +537,11 @@ def enqueue_job(
     key = fingerprint = None
     if request_id is not None:
         key = sha256(f"{current_user.id}:{request_id}".encode()).hexdigest()
-        fingerprint = sha256(payload.model_dump_json().encode()).hexdigest()
+        # Keep pre-upgrade request fingerprints valid for existing clients.
+        omitted = {"planned_spools"} if payload.planned_spools is None else None
+        fingerprint = sha256(
+            payload.model_dump_json(exclude=omitted).encode()
+        ).hexdigest()
         existing = _queued_request(session, key, fingerprint)
         if existing is not None:
             return existing
@@ -597,6 +602,7 @@ def enqueue_job(
         spool_id=payload.spool_id,
         spool_name=payload.spool_name,
         spool_filament_id=payload.spool_filament_id,
+        planned_spools=snapshot_selections(session, payload.planned_spools),
         requested_by=current_user.id,
         enqueue_request_key=key,
         enqueue_request_fingerprint=fingerprint,

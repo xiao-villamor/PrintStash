@@ -33,6 +33,7 @@ from app.db.models import (
 from app.modules.identity import printer_rbac, rbac
 from app.modules.media.sliced_gcode import selected_plate
 from app.modules.printing import materials, production_costing
+from app.modules.printing.print_spools import snapshot_selections
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
@@ -148,6 +149,7 @@ async def send_to_printer(
         spool_id=payload.spool_id,
         spool_name=payload.spool_name,
         spool_filament_id=payload.spool_filament_id,
+        planned_spools=snapshot_selections(session, payload.planned_spools),
         compatibility_policy=payload.compatibility_policy,
         material_override_by=(
             current_user.id

@@ -6,6 +6,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.db.models import CompatibilityPolicy, JobPriority, RoutingStrategy
+from app.schemas.print_spools import PlannedSpoolSelections
 from app.schemas.printers import PrintJobRead
 
 
@@ -19,6 +20,7 @@ class QueueJobCreate(BaseModel):
     spool_id: Optional[int] = None
     spool_name: Optional[str] = Field(default=None, max_length=256)
     spool_filament_id: Optional[int] = None
+    planned_spools: PlannedSpoolSelections | None = None
     priority: JobPriority = JobPriority.NORMAL
     target_group: Optional[str] = Field(default=None, max_length=128)
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE

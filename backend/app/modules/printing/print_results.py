@@ -136,6 +136,8 @@ def record_spool_usage(session: Session, job: PrintJob) -> bool:
 
     if job.spool_id is None or not job.filament_used_g:
         return False
+    if len(job.planned_spools or ()) > 1 or len(job.reported_spools or ()) > 1:
+        return False
     if not runtime_config.spoolman_enabled(session):
         return False
     if not runtime_config.spoolman_write_enabled(session):

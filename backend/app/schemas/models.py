@@ -20,6 +20,7 @@ from app.schemas.editing import EditingBase
 from app.schemas.mesh_measurements import VolumeMeasurementRead
 from app.schemas.orca import OrcaNativeContext
 from app.schemas.previews import ModelPreviewRead
+from app.schemas.print_spools import PlannedPrintSpool, ReportedPrintSpool
 from app.schemas.printers import (
     PrintJobIdentityRead,
     PrintJobReportedMetadataRead,
@@ -256,6 +257,9 @@ class ModelPrintJobRead(BaseModel):
     production_cost: JobProductionCost | None = None
     spool_id: Optional[int] = None
     spool_name: Optional[str] = None
+    planned_spools: list[PlannedPrintSpool] | None = None
+    reported_spools: list[ReportedPrintSpool] | None = None
+    filament_used_mm: float | None = None
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
     created_at: datetime

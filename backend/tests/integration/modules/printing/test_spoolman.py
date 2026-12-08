@@ -221,6 +221,23 @@ class TestRecordSpoolUsage:
             args = mock_use.call_args.args
             assert args[2] == 3 and args[3] == 10.0
 
+    def test_does_not_write_back_multispool_plan(self, db_session: Session):
+        self._enable(db_session)
+        runtime_config.set_spoolman_write_force(db_session, True)
+        job = print_job_config(
+            state=PrintJobState.COMPLETED,
+            spool_id=3,
+            filament_used_g=10.0,
+            planned_spools=[
+                {"tool_key": "T0", "spool_id": 3},
+                {"tool_key": "T1", "spool_id": 4},
+            ],
+        )
+
+        with patch("app.modules.printing.spoolman.use_spool_weight_sync") as write:
+            assert print_results.record_spool_usage(db_session, job) is False
+            write.assert_not_called()
+
     def test_skips_when_native_hook_active(self, db_session: Session):
         # Moonraker's native hook is decrementing the active spool — PrintStash
         # must not write its own decrement (would double-count).

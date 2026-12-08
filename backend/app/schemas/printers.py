@@ -17,6 +17,11 @@ from app.db.models import (
     RoutingStrategy,
 )
 from app.schemas.editing import EditingBase
+from app.schemas.print_spools import (
+    PlannedPrintSpool,
+    PlannedSpoolSelections,
+    ReportedPrintSpool,
+)
 from app.schemas.production_costing import JobProductionCost
 
 
@@ -288,6 +293,7 @@ class SendToPrinter(BaseModel):
     spool_id: Optional[int] = None
     spool_name: Optional[str] = Field(default=None, max_length=256)
     spool_filament_id: Optional[int] = None
+    planned_spools: PlannedSpoolSelections | None = None
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE
 
     @field_validator("remote_filename")
@@ -455,6 +461,8 @@ class PrintJobRead(BaseModel):
     operator_decided_at: Optional[datetime] = None
     spool_id: Optional[int] = None
     spool_name: Optional[str] = None
+    planned_spools: list[PlannedPrintSpool] | None = None
+    reported_spools: list[ReportedPrintSpool] | None = None
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
     created_at: datetime

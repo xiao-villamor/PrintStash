@@ -128,6 +128,7 @@ from app.modules.media.source_cover_processing import MAX_SOURCE_COVER_BYTES
 from app.modules.printing import job_import, print_results
 from app.modules.printing.failure_categories import set_failure_category
 from app.modules.printing.moonraker import MoonrakerError
+from app.modules.printing.print_spools import read_planned_spools, read_reported_spools
 from app.modules.printing.printer_jobs import reproducibility_payload
 from app.modules.storage import storage
 from app.modules.storage.storage_backend.runtime import get_backend
@@ -1474,6 +1475,9 @@ def get_model_print_jobs(
             ),
             spool_id=job.spool_id,
             spool_name=job.spool_name,
+            planned_spools=read_planned_spools(job),
+            reported_spools=read_reported_spools(job),
+            filament_used_mm=job.filament_used_mm,
             started_at=job.started_at,
             finished_at=job.finished_at,
             created_at=job.created_at,

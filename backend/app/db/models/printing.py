@@ -1,6 +1,6 @@
 """Printers, materials, print history and multipart manufacturing records."""
 
-from typing import ClassVar, Optional
+from typing import Any, ClassVar, Optional
 from uuid import uuid4
 
 from pydantic import NaiveDatetime
@@ -530,6 +530,12 @@ class PrintJob(SQLModel, table=True):
     # without a live Spoolman call at the finishing tick.
     spool_filament_id: Optional[int] = Field(default=None, index=True)
 
+    planned_spools: list[dict[str, Any]] | None = Field(
+        default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
+    )
+    reported_spools: list[dict[str, Any]] | None = Field(
+        default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
+    )
     deleted_at: Optional[NaiveDatetime] = Field(default=None)
     deleted_by: Optional[int] = Field(default=None, foreign_key="users.id")
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
