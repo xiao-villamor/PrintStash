@@ -38,6 +38,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Fixed
 
+- Moonraker history import records each run of a G-code file as its own attempt, so reprints appear on the Model and count in Statistics. Importing again, or importing a run PrintStash already tracked, no longer adds a duplicate. An unattributed live capture of the run moves onto the Model instead. Runs still in progress wait for a later import, and Klipper shutdowns or disconnects record as failures instead of completions.
 - The container image runs SQLite 3.54.1 instead of Debian's 3.46.1, which carries the WAL-reset corruption race fixed upstream in 3.51.3. The build keeps Debian's compile options and connection defaults and refuses to build if Python would load any other SQLite.
 - Exclude prints from Statistics while their printer, Model, Artifact, or collection is in Trash. Restoring those records restores their contribution to the totals.
 

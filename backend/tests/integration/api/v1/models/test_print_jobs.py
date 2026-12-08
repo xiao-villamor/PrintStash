@@ -385,6 +385,8 @@ class TestImportPrintJobsFromPrinter:
                 {
                     "filename": file.original_filename.lower(),
                     "status": "cancelled" if i % 4 == 3 else "completed",
+                    "start_time": 1_700_000_000.0 + i * 1000,
+                    "end_time": 1_700_000_500.0 + i * 1000,
                 }
                 for i, file in enumerate(files)
             ]

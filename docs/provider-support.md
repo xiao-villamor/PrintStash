@@ -345,8 +345,14 @@ secrets.
 ## Model-Level History
 
 Moonraker print-history import is model-scoped. PrintStash matches recent
-Moonraker history entries to the model's known G-code filenames, records new
-matches as `printer_history` jobs, and skips already-imported remote filenames.
+Moonraker history entries to the model's known G-code filenames and records each
+finished run as its own attempt, so reprints of one file are kept apart. Runs
+still in progress wait for a later import. A run PrintStash already recorded on
+that printer is not added again. This includes a dispatch, an earlier import,
+or a manual log. An unattributed live capture of the run moves to the matched
+G-code revision, so Statistics counts the run once. PrintStash recognizes a run
+by its time on the printer rather than Moonraker's job ID, which restarts when
+history is reset. The printer and PrintStash clocks must agree within 15 seconds.
 
 ## Storage And Library-source Compatibility
 
