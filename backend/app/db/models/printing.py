@@ -353,6 +353,14 @@ ACTIVE_PRINT_STATES = (
 ACTIVE_PRINT_STATE_PREDICATE = text(
     "state IN (" + ", ".join(f"'{state.name}'" for state in ACTIVE_PRINT_STATES) + ")"
 )
+# Failures stay in the Printers page's attention count for as long as they are
+# live, so counting them must not visit the rest of the history. The reader
+# repeats this literal with the live scope so SQLite can use the partial index.
+FAILED_PRINT_STATE_PREDICATE = text(f"state = '{PrintJobState.FAILED.name}'")
+LIVE_FAILURE_PREDICATE = text(
+    f"{FAILED_PRINT_STATE_PREDICATE.text} AND deleted_at IS NULL "
+    "AND dedupe_absorbed_at IS NULL"
+)
 
 
 class PrintJob(SQLModel, table=True):
@@ -389,6 +397,27 @@ class PrintJob(SQLModel, table=True):
             "deleted_at",
             sqlite_where=text("deleted_at IS NOT NULL"),
             postgresql_where=text("deleted_at IS NOT NULL"),
+        ),
+        # Like deleted history, absorbed rows stay findable. A full index would
+        # also serve the live scope's "IS NULL", which matches nearly every
+        # row, and SQLite without planner statistics rates it as selective as
+        # the active queue's index, so live reads could walk the whole history.
+        Index(
+            "ix_print_jobs_absorbed_history",
+            "dedupe_absorbed_at",
+            sqlite_where=text("dedupe_absorbed_at IS NOT NULL"),
+            postgresql_where=text("dedupe_absorbed_at IS NOT NULL"),
+        ),
+        # Every column the count reads is in the index, so the count never
+        # visits a print_jobs row; the predicate keeps the index to failures.
+        Index(
+            "ix_print_jobs_live_failures",
+            "state",
+            "deleted_at",
+            "dedupe_absorbed_at",
+            "printer_id",
+            sqlite_where=LIVE_FAILURE_PREDICATE,
+            postgresql_where=LIVE_FAILURE_PREDICATE,
         ),
         UniqueConstraint("batch_id", "copy_index", name="uq_print_jobs_batch_copy"),
         Index("uq_print_jobs_enqueue_request_key", "enqueue_request_key", unique=True),
@@ -494,7 +523,7 @@ class PrintJob(SQLModel, table=True):
     # Rows absorbed by the Bambu identity repair remain for audit/rollback and
     # are excluded by the live() scope. The survivor is intentionally the
     # earliest row in the identity group.
-    dedupe_absorbed_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    dedupe_absorbed_at: Optional[NaiveDatetime] = None
     dedupe_survivor_id: Optional[int] = Field(default=None, index=True)
 
     # Measured outcome, captured from Moonraker when the print finishes.
