@@ -3894,6 +3894,7 @@
   "Known size: {size}. Unknown sizes: {count}.": "Tamaño conocido: {size}. Tamaños desconocidos: {count}.",
   "Capacity activity": "Actividad de capacidad",
   "Active reservations": "Reservas activas",
+  "settings.storageReservationUnreadable": "tamaño ilegible",
   "No active reservations.": "No hay reservas activas.",
   "Recent blocked operations": "Operaciones bloqueadas recientes",
   "No recent blocked operations.": "No hay operaciones bloqueadas recientes.",

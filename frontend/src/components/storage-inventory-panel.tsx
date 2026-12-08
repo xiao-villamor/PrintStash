@@ -963,7 +963,9 @@ export function StorageInventoryPanel() {
                           >
                             {t("{operation} · {size}", {
                               operation: reservation.operation_kind,
-                              size: bytes(reservation.required_bytes, locale),
+                              size: reservation.unreadable
+                                ? t("settings.storageReservationUnreadable")
+                                : bytes(reservation.required_bytes, locale),
                             })}
                           </li>
                         ))}

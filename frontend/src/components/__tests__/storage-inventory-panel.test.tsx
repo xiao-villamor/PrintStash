@@ -321,9 +321,19 @@ describe("Storage insights", () => {
             active_reservations: [
               {
                 operation_kind: "backup",
+                unreadable: false,
                 required_bytes: 1024,
                 roles: ["backup archive"],
                 durable: false,
+                created_at: "2026-09-07T00:00:00Z",
+                expires_at: "2026-09-07T01:00:00Z",
+              },
+              {
+                operation_kind: "artifact-upload",
+                unreadable: true,
+                required_bytes: null,
+                roles: [],
+                durable: null,
                 created_at: "2026-09-07T00:00:00Z",
                 expires_at: "2026-09-07T01:00:00Z",
               },
@@ -345,6 +355,7 @@ describe("Storage insights", () => {
 
     expect(await view.findByRole("region", { name: "Recent storage activity" })).toBeVisible();
     expect(await view.findByText("backup · 1 KB")).toBeVisible();
+    expect(view.getByText("artifact-upload · size unreadable")).toBeVisible();
     expect(await view.findByText(/Private collection name/)).toBeVisible();
     expect(view.getByText("2 KB")).toBeVisible();
     expect(view.queryByRole("button", { name: "Next page" })).not.toBeInTheDocument();

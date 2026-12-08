@@ -302,6 +302,19 @@ class TestInventory:
             sample.owned_bytes for sample in reversed(samples)
         ]
 
+    @pytest.mark.parametrize("evidence_json", ["{not json", "{}"])
+    def test_history_marks_unreadable_evidence_without_inventing_categories(
+        self, db_session, make_storage_inventory_sample, evidence_json
+    ):
+        make_storage_inventory_sample(
+            target_ref="damaged-target", owned_bytes=50, evidence_json=evidence_json
+        )
+
+        (row,) = history(db_session, "damaged-target")
+
+        assert row["owned_bytes"] == 50
+        assert row["categories"] is None
+
     def test_history_separates_growth_categories(
         self, db_session, make_model, make_file, make_owned_storage_object
     ):
@@ -466,6 +479,29 @@ class TestInventory:
             2,
             1,
         ]
+
+    @pytest.mark.parametrize(
+        "resources_json", ["{not json", '[{"domain_id": "quota:test"}]']
+    )
+    def test_capacity_activity_marks_an_unreadable_reservation(
+        self, db_session, make_capacity_reservation, resources_json
+    ):
+        make_capacity_reservation(operation_id="artifact-upload:ok")
+        make_capacity_reservation(
+            operation_id="artifact-upload:damaged",
+            resources_json=resources_json,
+            created_at=utcnow() + timedelta(seconds=1),
+        )
+
+        damaged, readable = capacity_activity(db_session).model_dump()[
+            "active_reservations"
+        ]
+
+        assert damaged["unreadable"] is True
+        assert damaged["required_bytes"] is None
+        assert damaged["durable"] is None
+        assert readable["unreadable"] is False
+        assert readable["required_bytes"] == 10
 
     def test_capacity_activity_lists_tied_denials_newest_id_first(self, db_session):
         from app.db.models import CapacityAdmissionEvent
