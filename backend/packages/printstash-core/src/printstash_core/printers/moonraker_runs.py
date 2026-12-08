@@ -1,0 +1,180 @@
+"""Moonraker's job history, translated to provider-neutral runs.
+
+Moonraker records one history job per run (``server.history``). Its
+``job_id`` is a SQLite rowid printed as hex and is reused after the newest
+entries are deleted, so it identifies a run only together with the run's
+start time and file.
+
+Klipper's ``print_stats`` carries no job ID. :class:`RunTracker` pairs the
+live status with the history job Moonraker announces in
+``notify_history_changed`` and reports the ID only when both describe the
+same run: a reprint of the same file must never inherit the previous run's ID
+while Moonraker has not yet announced the new one.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from math import isfinite
+from typing import Any
+
+from .history import ProviderRun, RunOutcome
+
+# Moonraker's terminal history statuses. ``in_progress`` is not an outcome.
+_OUTCOMES = {
+    "completed": RunOutcome.COMPLETED,
+    "cancelled": RunOutcome.CANCELLED,
+    "error": RunOutcome.FAILED,
+    "klippy_shutdown": RunOutcome.FAILED,
+    "klippy_disconnect": RunOutcome.FAILED,
+    "server_exit": RunOutcome.FAILED,
+    "interrupted": RunOutcome.FAILED,
+}
+IN_PROGRESS = "in_progress"
+_ACTIVE_PRINT_STATES = frozenset({"printing", "paused"})
+_FINISHED_PRINT_STATES = frozenset({"complete", "cancelled", "error"})
+_ENERGY_UNITS = {"kwh": 1.0, "wh": 0.001}
+
+
+class HistoryEntryError(ValueError):
+    """A history job lacks a fact every run must have."""
+
+
+def _number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if isfinite(value) and value >= 0 else None
+
+
+def _instant(value: object) -> datetime | None:
+    seconds = _number(value)
+    return None if seconds is None else datetime.fromtimestamp(seconds, tz=UTC)
+
+
+def _energy_kwh(auxiliary: object) -> float | None:
+    """The run's energy from a power or energy sensor Moonraker tracked.
+
+    Moonraker's ``[sensor]`` section can record an energy field per job. Its
+    units come from configuration, so only units this code can convert count.
+    """
+    if not isinstance(auxiliary, list):
+        return None
+    for item in auxiliary:
+        if not isinstance(item, Mapping):
+            continue
+        factor = _ENERGY_UNITS.get(str(item.get("units") or "").strip().lower())
+        value = _number(item.get("value"))
+        if factor is not None and value is not None:
+            return value * factor
+    return None
+
+
+def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
+    """One finished run, or None for a run still in progress or unknown.
+
+    Raises :class:`HistoryEntryError` for a finished job without a filename
+    or start time: those facts cannot be guessed.
+    """
+    status = str(job.get("status") or "")
+    outcome = _OUTCOMES.get(status)
+    if outcome is None:
+        return None
+    filename = job.get("filename")
+    started_at = _instant(job.get("start_time"))
+    if not isinstance(filename, str) or not filename.strip():
+        raise HistoryEntryError("Moonraker history job has no filename")
+    if started_at is None:
+        raise HistoryEntryError(
+            f"Moonraker history job for {filename!r} has no start_time"
+        )
+    finished_at = _instant(job.get("end_time"))
+    if finished_at is not None and finished_at < started_at:
+        finished_at = None
+    job_id = job.get("job_id")
+    return ProviderRun(
+        filename=filename,
+        started_at=started_at,
+        outcome=outcome,
+        status=status,
+        run_id=str(job_id) if job_id not in (None, "") else None,
+        finished_at=finished_at,
+        print_duration_s=_number(job.get("print_duration")),
+        total_duration_s=_number(job.get("total_duration")),
+        filament_used_mm=_number(job.get("filament_used")),
+        energy_kwh=_energy_kwh(job.get("auxiliary_data")),
+    )
+
+
+@dataclass(frozen=True)
+class _AnnouncedRun:
+    run_id: str
+    filename: str
+    started_at: float | None
+    in_progress: bool
+
+
+class RunTracker:
+    """Report the run ID only while status and history agree on the run.
+
+    Feed it every status delta and history announcement; ``changed()`` returns
+    the ``print_stats`` fields to send when the reported run changes.
+    """
+
+    def __init__(self) -> None:
+        self._state: str | None = None
+        self._filename: str | None = None
+        self._run: _AnnouncedRun | None = None
+        self._reported: tuple[str | None, float | None] = (None, None)
+
+    def observe_status(self, status: Mapping[str, Any]) -> None:
+        print_stats = status.get("print_stats")
+        if not isinstance(print_stats, Mapping):
+            return
+        if "state" in print_stats:
+            self._state = str(print_stats.get("state") or "").lower() or None
+        if "filename" in print_stats:
+            filename = print_stats.get("filename")
+            self._filename = filename if isinstance(filename, str) else None
+
+    @property
+    def has_file(self) -> bool:
+        """Whether the status names a file a history job could describe.
+
+        Without one there is no run to identify, so reading history for it
+        would only cost a request.
+        """
+        return bool(self._filename)
+
+    def observe_history_job(self, job: object) -> None:
+        if not isinstance(job, Mapping):
+            return
+        job_id = job.get("job_id")
+        filename = job.get("filename")
+        if job_id in (None, "") or not isinstance(filename, str):
+            return
+        self._run = _AnnouncedRun(
+            run_id=str(job_id),
+            filename=filename,
+            started_at=_number(job.get("start_time")),
+            in_progress=job.get("status") == IN_PROGRESS,
+        )
+
+    def _current(self) -> tuple[str | None, float | None]:
+        run = self._run
+        if run is None or not self._filename or run.filename != self._filename:
+            return (None, None)
+        if self._state in _ACTIVE_PRINT_STATES:
+            # A finished job cannot describe a run that is printing now.
+            return (run.run_id, run.started_at) if run.in_progress else (None, None)
+        if self._state in _FINISHED_PRINT_STATES:
+            return (run.run_id, run.started_at)
+        return (None, None)
+
+    def changed(self) -> dict[str, Any] | None:
+        current = self._current()
+        if current == self._reported:
+            return None
+        self._reported = current
+        return {"run_id": current[0], "run_started_at": current[1]}

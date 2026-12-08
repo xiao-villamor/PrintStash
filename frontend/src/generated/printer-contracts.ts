@@ -16,7 +16,8 @@ export const SHARED_PRINTER_CONTRACT = {
     "server_info",
     "server_config",
     "printer_config",
-    "material_state"
+    "material_state",
+    "print_history"
   ],
   "printArtifactFormats": [
     "gcode_text",
@@ -39,7 +40,8 @@ export const SHARED_PRINTER_CONTRACT = {
         "server_info",
         "server_config",
         "printer_config",
-        "material_state"
+        "material_state",
+        "print_history"
       ],
       "supportLevel": "stable",
       "supportNotes": [],
@@ -175,13 +177,15 @@ export const SHARED_PRINTER_CONTRACT = {
         "cancel",
         "live_status",
         "upload",
-        "server_info"
+        "server_info",
+        "print_history"
       ],
       "supportLevel": "beta",
       "supportNotes": [
         "Centauri Carbon uses local SDCP; Carbon 2 uses local authenticated MQTT.",
         "Upload runs over plain HTTP, independent of the SDCP/MQTT control channel.",
-        "File inventory, deletion, and print-history import remain unavailable."
+        "Print history is read only while the printer is not printing.",
+        "File inventory and deletion remain unavailable."
       ],
       "requiresReadyBeforeSend": false,
       "acceptedPrintFormats": [
@@ -227,12 +231,14 @@ export const SHARED_PRINTER_CONTRACT = {
         "upload",
         "list_files",
         "delete_file",
-        "server_info"
+        "server_info",
+        "print_history"
       ],
       "supportLevel": "beta",
       "supportNotes": [
         "OctoPrint support is beta pending broader hardware validation.",
-        "Raw G-code controls and measured filament consumption are unavailable."
+        "Raw G-code controls and measured filament consumption are unavailable.",
+        "Print history keeps only the latest run of each file, and counts a cancel as a failure."
       ],
       "requiresReadyBeforeSend": false,
       "acceptedPrintFormats": [

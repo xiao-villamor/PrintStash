@@ -47,9 +47,18 @@ for published builds. Anything marked beta here remains beta.
   [conversion limits](bgcode-preview.md). Prusa Connect cloud, SLA printers, raw G-code controls, and measured filament
   consumption are not.
 - Elegoo Neptune 4, 4 Pro, 4 Plus, and 4 Max use Moonraker. Centauri Carbon and
-  Carbon 2 have beta local status/control support and beta chunked HTTP
-  upload, but no file inventory, deletion, or print-history import. Neptune
-  2/3, OrangeStorm, and SLA models are not covered.
+  Carbon 2 have beta local status/control support, beta chunked HTTP
+  upload, and print history read while the printer is not printing, but no
+  file inventory or deletion. Neptune 2/3, OrangeStorm, and SLA models are not
+  covered.
+- Printer history sync records runs a printer finished while PrintStash was
+  not watching only for providers that keep a history: Moonraker, OctoPrint
+  and Elegoo Centauri. PrusaLink and Bambu LAN keep none, so a run that starts
+  and ends while PrintStash is away is not recorded. OctoPrint keeps only the
+  latest run of each file and reports a cancel as a failure. Runs a printer
+  only counts carry no file, time or outcome; the difference is logged, not
+  recorded. Statistics has no separate energy chart yet; measured energy
+  appears in a run's production cost.
 - Provider behavior still needs more real-world hardware validation across
   printers, firmware versions, networks, and auth setups. In particular, the
   0.11.0 protocol corrections — the Moonraker `server.connection.identify`

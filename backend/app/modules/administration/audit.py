@@ -147,14 +147,18 @@ def _write_entries(session: SASession, rows: list[AuditLog]) -> None:
         )
 
 
-def insert_audited_rows(session: SASession, rows: list, correlation_key) -> None:
+def insert_audited_rows(
+    session: SASession, rows: list, correlation_key
+) -> dict[Any, int]:
     """Insert one type of new row; the caller's key is unique within this batch.
 
     RETURNING order varies by dialect. Use the returned business key to tie
     each create diff to its database-assigned identity without reloading it.
+    Returns each row's identity by its correlation key, for callers that write
+    dependent rows.
     """
     if not rows:
-        return
+        return {}
     table = correlation_key.class_
     identities = dict(
         session.execute(
@@ -182,6 +186,7 @@ def insert_audited_rows(session: SASession, rows: list, correlation_key) -> None
                 for row in rows
             ],
         )
+    return identities
 
 
 def install_audit_listeners() -> None:

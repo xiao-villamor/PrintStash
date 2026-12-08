@@ -25,7 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PrintHistorySection } from "@/components/model-detail/print-history-section";
 import { queryKeys } from "@/lib/query-client";
-import { aPrinter } from "@/test-support/factories";
+import { aPrinter, printerCapabilities } from "@/test-support/factories";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import type { FileRead, ModelPrintJobRead } from "@/types";
 
@@ -343,6 +343,37 @@ describe("PrintHistorySection", () => {
           requestsWithMethod("POST").some((call) => call.url.includes("import-printer/4")),
         ).toBe(true),
       );
+    });
+
+    it("offers every printer that keeps a history, and only those", async () => {
+      // History import is a provider capability, not a Moonraker feature: a
+      // Centauri Carbon keeps one, a PrusaLink printer does not.
+      const user = userEvent.setup();
+      const printers = [
+        aPrinter({ id: 4, name: "Voron" }),
+        aPrinter({
+          id: 5,
+          name: "Carbon",
+          provider: "elegoo_centauri",
+        }),
+        aPrinter({
+          id: 6,
+          name: "Mini",
+          provider: "prusalink",
+          capabilities: printerCapabilities({ can_import_history: false }),
+        }),
+      ];
+      renderHistory({
+        seed: [[queryKeys.printers, printers]],
+        routes: { "GET /api/v1/printers": json(printers) },
+      });
+      await user.click(screen.getByRole("button", { name: "Import from printer" }));
+
+      await user.click(await screen.findByRole("button", { name: /^Printer$/ }));
+
+      expect(screen.getByRole("option", { name: "Voron" })).toBeVisible();
+      expect(screen.getByRole("option", { name: "Carbon" })).toBeVisible();
+      expect(screen.queryByRole("option", { name: "Mini" })).toBeNull();
     });
 
     it("offers manual entry when no printer can supply history", async () => {

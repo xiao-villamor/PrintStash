@@ -38,6 +38,7 @@ class Capability(StrEnum):
     SERVER_CONFIG = "server_config"
     PRINTER_CONFIG = "printer_config"
     MATERIAL_STATE = "material_state"
+    PRINT_HISTORY = "print_history"
 
 
 class PrintArtifactFormat(StrEnum):
@@ -189,6 +190,10 @@ class ProviderCapabilities:
         return self.supports(Capability.MATERIAL_STATE)
 
     @property
+    def can_import_history(self) -> bool:
+        return self.supports(Capability.PRINT_HISTORY)
+
+    @property
     def unsupported_actions(self) -> tuple[str, ...]:
         return tuple(
             capability.value
@@ -208,6 +213,7 @@ class ProviderCapabilities:
             "can_send_gcode": self.can_send_gcode,
             "can_measure_consumption": self.can_measure_consumption,
             "can_report_material_state": self.can_report_material_state,
+            "can_import_history": self.can_import_history,
         }
 
     def as_api_dict(self) -> dict[str, object]:
@@ -387,6 +393,8 @@ _PRINT_FIELDS = frozenset(
         "external_current_layer",
         "external_total_layers",
         "external_nozzle_diameter",
+        "run_id",
+        "run_started_at",
     }
 )
 _STORAGE_FIELDS = frozenset({"progress", "file_position", "file_size"})
@@ -458,6 +466,10 @@ class PrintSnapshot:
     external_current_layer: int | None = None
     external_total_layers: int | None = None
     external_nozzle_diameter: int | float | None = None
+    # The provider's identifier for the run this report describes, and the
+    # run's start on the printer's clock (epoch seconds), when it reports them.
+    run_id: str | None = None
+    run_started_at: int | float | None = None
     extra: Mapping[str, FrozenValue] = field(default_factory=dict)
     storage_extra: Mapping[str, FrozenValue] = field(default_factory=dict)
 
@@ -648,6 +660,8 @@ class PrinterSnapshot:
             external_nozzle_diameter=_optional_number(
                 print_stats.get("external_nozzle_diameter")
             ),
+            run_id=_optional_str(print_stats.get("run_id")),
+            run_started_at=_optional_number(print_stats.get("run_started_at")),
             extra=_extra(print_stats, _PRINT_FIELDS),
             storage_extra=_extra(storage, _STORAGE_FIELDS),
         )
@@ -748,6 +762,8 @@ class PrinterSnapshot:
             external_current_layer=self.print.external_current_layer,
             external_total_layers=self.print.external_total_layers,
             external_nozzle_diameter=self.print.external_nozzle_diameter,
+            run_id=self.print.run_id,
+            run_started_at=self.print.run_started_at,
         )
         if print_stats:
             status["print_stats"] = print_stats

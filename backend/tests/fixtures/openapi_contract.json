@@ -11072,6 +11072,7 @@
           "notifications.deliver",
           "notifications.retention",
           "printing.dispatch",
+          "printing.history_sync",
           "search.caption",
           "search.caption_queue",
           "search.expand",
@@ -21157,6 +21158,11 @@
           },
           "can_cancel": {
             "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "can_import_history": {
+            "default": false,
+            "title": "Can Import History",
             "type": "boolean"
           },
           "can_list_files": {
@@ -49051,7 +49057,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Fetch and import matching print history from a Moonraker printer",
+        "summary": "Fetch and import matching print history from a printer",
         "tags": [
           "models"
         ]

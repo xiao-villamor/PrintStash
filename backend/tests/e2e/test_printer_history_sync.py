@@ -1,0 +1,75 @@
+"""E2E: a print the printer ran unwatched still reaches Statistics.
+
+Live tracking records a run only while PrintStash watches the printer. Here
+the printer runs a Library G-code file while PrintStash is not connected, the
+way it does while PrintStash is stopped. When the printer comes online the hub
+requests a history read; the ``printing.history_sync`` Job reads the
+printer's own history over its real HTTP API and records the run, and the
+printer's Statistics count it against the revision it printed.
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import timedelta
+
+import pytest
+
+from app.core.time import utcnow
+from app.db.models import PrinterStatus, PrintJob
+from app.modules.printing import history_sync
+from tests.factories import a_gcode_artifact, build_printer
+from tests.fakes.mock_printer import create_app
+from tests.fakes.server import start_server
+
+
+def _run_to_completion(state, filename: str, timeout: float = 10.0) -> None:
+    state.start(filename)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        # Reading status is what latches the finished run into history.
+        state.status()
+        if state.history:
+            return
+        time.sleep(0.05)
+    raise AssertionError("the emulator never finished its print")
+
+
+class TestPrinterHistorySync:
+    @pytest.mark.asyncio
+    async def test_a_run_finished_while_unwatched_reaches_statistics(
+        self, api, superuser_headers, e2e_db, work_engine
+    ) -> None:
+        emulator, state = create_app(total_seconds=600.0, print_seconds=0.3)
+        running = start_server(emulator)
+        try:
+            printer = build_printer(
+                e2e_db,
+                name="Unwatched",
+                moonraker_url=running.base_url,
+                status=PrinterStatus.READY,
+                created_at=utcnow() - timedelta(hours=1),
+            )
+            artifact = a_gcode_artifact(e2e_db, "unwatched")
+            _run_to_completion(state, artifact.original_filename)
+
+            # What the hub does when the printer comes online.
+            history_sync.request_for(printer.id)
+            work_engine.drain()
+
+            response = await api.get(
+                f"/api/v1/models/stats/prints/printers/{printer.id}",
+                headers=superuser_headers,
+                params={"period": "7d"},
+            )
+        finally:
+            running.stop()
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["totals"]["completed"] == 1
+        [revision] = body["revisions"]
+        assert revision["revision"]["file_id"] == artifact.id
+        e2e_db.expire_all()
+        [job] = e2e_db.query(PrintJob).filter(PrintJob.printer_id == printer.id).all()
+        assert (job.source, job.provider_job_id) == ("printer_history", "000001")

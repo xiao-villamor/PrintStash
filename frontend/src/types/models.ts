@@ -565,6 +565,7 @@ export type JobKind =
   | "notifications.deliver"
   | "notifications.retention"
   | "printing.dispatch"
+  | "printing.history_sync"
   | "search.caption"
   | "search.caption_queue"
   | "search.expand"

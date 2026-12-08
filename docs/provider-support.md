@@ -114,6 +114,9 @@ Current behavior:
 - sync remote G-code file inventory
 - start an already-present remote G-code file
 - import matching print-history entries into a model's print history
+- read the printer's job history after it reconnects, so runs it finished
+  while PrintStash was stopped or unreachable are recorded, with energy from a
+  configured Moonraker power sensor
 
 Pause automatic routing to the printer and use one controlling application
 during manual motion. PrintStash checks fresh firmware state, and Moonraker
@@ -193,10 +196,12 @@ When a Bambu report has no usable task, subtask or project ID (missing or `0`),
 PrintStash matches the filename to an identityless external job on that printer.
 Repeated terminal reports reuse the recorded history, including after restart.
 An observed new printing or paused run creates a new row after the previous run
-finished. If an entire reprint happens while PrintStash is disconnected and only
-the same identityless terminal report is observed, it cannot be distinguished
-from the previous completion. Typed external-job identities are never replaced
-by this filename fallback. Existing duplicate history is not automatically merged.
+finished. When the printer reports the run's start (`gcode_start_time`), a
+terminal report with a different start is a reprint finished while PrintStash
+was disconnected and becomes its own row. Without that start, such a reprint
+cannot be distinguished from the previous completion. Typed external-job
+identities are never replaced by this filename fallback. Existing duplicate
+history is not automatically merged.
 
 External-job recovery is deliberately evidence-based. MQTT does not provide a
 complete slicer profile, so PrintStash never invents scale, orientation, wall,
@@ -229,6 +234,9 @@ send printer credentials or jobs through Prusa Connect cloud. Supported:
 - pause, resume, and cancel controls
 
 Raw G-code commands and measured filament consumption are not supported.
+PrusaLink's job ID tells a reprint finished while PrintStash was disconnected
+apart from the previous run of the same file. PrusaLink keeps no job history, so
+a run that starts and ends while PrintStash is away is not recorded.
 BGCODE is validated locally before transfer, keeps its `.bgcode` suffix, and is
 uploaded as `application/octet-stream`; upload never implies start. Other
 providers remain plain-text-only until their capability contract declares
@@ -244,12 +252,18 @@ Support level: beta.
 PrintStash connects to an OctoPrint/OctoPi instance on the local network
 using an `X-Api-Key`. Supported:
 
-- polled printer/job status and temperatures
+- pushed printer/job status and temperatures over OctoPrint's socket, falling
+  back to polling where the socket is unavailable
 - G-code upload and explicit start of an existing file
 - remote G-code inventory and deletion
 - pause, resume, and cancel controls
+- print history from each file's latest run
 
 Raw G-code commands and measured filament consumption are not supported.
+The socket reports OctoPrint's brief cancelling state and its print-done,
+cancelled and failed events, so a cancelled print is recorded as cancelled.
+OctoPrint keeps only the latest run of each file and counts a cancel as a
+failure, so history recovers at most one run per file, as completed or failed.
 Physical-printer coverage is still expanding, so supervise first prints after
 adding or updating an OctoPrint device.
 
@@ -279,8 +293,12 @@ Support level: beta.
   chunked PUT with `Content-Range`), independent of the SDCP/MQTT control
   channel used for status and print control.
 
-File inventory/deletion, raw G-code, print-history import, and measured
-consumption are not advertised. Original Carbon file-list probes can terminate
+Both models keep a task history. PrintStash reads it only while the printer is
+not printing (CC1: SDCP commands 320 and 321; CC2: method 1036), and each
+task's ID tells a reprint apart from the previous run.
+
+File inventory/deletion, raw G-code, and measured consumption are not
+advertised. Original Carbon file-list probes can terminate
 its printer daemon when sent with an empty payload; Carbon 2's documented
 file-list request does not answer on validated firmware. PrintStash therefore
 never probes those operations.
@@ -342,17 +360,34 @@ The response reports provider support level, capabilities, unsupported actions,
 configuration checks, and live-status connectivity checks without returning stored
 secrets.
 
-## Model-Level History
+## Printer History
 
-Moonraker print-history import is model-scoped. PrintStash matches recent
-Moonraker history entries to the model's known G-code filenames and records each
-finished run as its own attempt, so reprints of one file are kept apart. Runs
-still in progress wait for a later import. A run PrintStash already recorded on
-that printer is not added again. This includes a dispatch, an earlier import,
-or a manual log. An unattributed live capture of the run moves to the matched
-G-code revision, so Statistics counts the run once. PrintStash recognizes a run
-by its time on the printer rather than Moonraker's job ID, which restarts when
-history is reset. The printer and PrintStash clocks must agree within 15 seconds.
+Moonraker, OctoPrint and Elegoo Centauri printers keep their own record of
+finished runs. PrintStash reads it in the **Printer history sync** background
+Job when a printer comes online, when one of its prints ends, and hourly. Each
+finished run becomes one attempt, so a run the printer finished while
+PrintStash was stopped or unreachable still counts in Statistics. A run whose
+file is a single Library G-code revision is attributed to it; any other run is
+recorded as an unattributed attempt, like a print started outside PrintStash.
+The first read of a printer starts when it was added to PrintStash, so older
+history does not appear in Statistics at once.
+
+A run PrintStash already recorded on that printer is not added again. This
+includes a dispatch, live tracking, an earlier import, or a manual log. The
+history completes the recorded attempt instead: it adds the measured duration,
+filament and energy the attempt lacks, and the outcome of an attempt PrintStash
+saw start but not end. An unattributed live capture of the run moves to the
+matched G-code revision, so Statistics counts the run once. PrintStash
+recognizes a run by its time on the printer and, where the provider has one,
+its run ID. Neither is a key alone: Moonraker reuses job IDs after history is
+cleared. A live attempt PrintStash timed on its own clock matches when the
+printer and PrintStash clocks agree within 15 seconds.
+
+The per-Model **Import from printer** action reads a printer's whole history
+for that Model's G-code files, including runs from before the printer was
+added. When a printer reports more runs than PrintStash recorded (for example
+OctoPrint's earlier runs of a file), the difference is logged; runs known only
+as a count carry no file, time or outcome to record.
 
 ## Storage And Library-source Compatibility
 

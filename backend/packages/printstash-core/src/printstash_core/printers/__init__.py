@@ -13,9 +13,11 @@ from .contracts import (
     ArtifactCaptureClient,
     MachineControlClient,
     PrinterClient,
+    PrintHistoryClient,
     ProviderFactory,
     SnapshotCallback,
 )
+from .history import HistoryPage, ProviderRun, RunOutcome
 from .models import (
     BambuConfig,
     Capability,
@@ -48,6 +50,7 @@ __all__ = [
     "ConfigValueKind",
     "ElegooCentauriConfig",
     "GcodeMoveSnapshot",
+    "HistoryPage",
     "MachineControlClient",
     "MachineControlError",
     "MoonrakerConfig",
@@ -55,6 +58,7 @@ __all__ = [
     "MaterialSlotSnapshot",
     "OctoPrintConfig",
     "PrintArtifactFormat",
+    "PrintHistoryClient",
     "PROVIDER_DEFINITIONS",
     "PrinterClient",
     "PrinterConfig",
@@ -66,7 +70,9 @@ __all__ = [
     "ProviderFactory",
     "ProviderId",
     "ProviderRegistry",
+    "ProviderRun",
     "PrusaLinkConfig",
+    "RunOutcome",
     "SETUP_OPTIONS",
     "SetupOption",
     "SnapshotCallback",

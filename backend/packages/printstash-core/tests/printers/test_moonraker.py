@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,7 @@ import httpx
 import pytest
 
 from printstash_core.printers.contracts import PrinterClient
+from printstash_core.printers.history import RunOutcome
 from printstash_core.printers.models import (
     MachineControlConflict,
     MachineControlError,
@@ -1107,34 +1109,263 @@ class TestMaintenanceReads:
         assert seen == [("GET", endpoint)]
 
 
-class TestGetPrintHistory:
-    @pytest.mark.asyncio
-    async def test_returns_the_reported_jobs(self) -> None:
-        client = _client(
-            lambda _request: httpx.Response(
-                200, json={"result": {"jobs": [{"filename": "cube.gcode"}]}}
+def _history_job(
+    job_id: str = "000001",
+    *,
+    filename: str = "cube.gcode",
+    status: str = "completed",
+    start: float = 1_700_000_000.0,
+    end: float | None = 1_700_000_600.0,
+) -> dict[str, Any]:
+    return {
+        "job_id": job_id,
+        "filename": filename,
+        "status": status,
+        "start_time": start,
+        "end_time": end,
+        "print_duration": 540.0,
+        "total_duration": 600.0,
+        "filament_used": 1234.5,
+        "auxiliary_data": [],
+    }
+
+
+def _history_client(
+    jobs: list[dict[str, Any]],
+    *,
+    total: int | None = 7,
+    seen: list[httpx.URL] | None = None,
+) -> MoonrakerClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if seen is not None:
+            seen.append(request.url)
+        if request.url.path == "/server/history/totals":
+            if total is None:
+                return httpx.Response(404, text="history disabled")
+            return httpx.Response(
+                200, json={"result": {"job_totals": {"total_jobs": total}}}
             )
+        return httpx.Response(200, json={"result": {"count": len(jobs), "jobs": jobs}})
+
+    return _client(handler)
+
+
+class TestPrintHistory:
+    @pytest.mark.asyncio
+    async def test_reads_finished_runs_oldest_first_after_the_cursor(self) -> None:
+        seen: list[httpx.URL] = []
+        since = datetime(2023, 11, 14, tzinfo=UTC)
+        client = _history_client(
+            [
+                _history_job("000002", start=1_700_001_000.0, end=1_700_001_500.0),
+                _history_job("000001"),
+            ],
+            seen=seen,
         )
         try:
-            assert await client.get_print_history() == [{"filename": "cube.gcode"}]
+            page = await client.print_history(since=since, limit=50)
+        finally:
+            await client.aclose()
+
+        listing = next(url for url in seen if url.path == "/server/history/list")
+        assert listing.params["order"] == "asc"
+        assert listing.params["limit"] == "50"
+        assert float(listing.params["since"]) == since.timestamp()
+        # Sorted even when the server answers out of order.
+        assert [run.run_id for run in page.runs] == ["000001", "000002"]
+        first = page.runs[0]
+        assert first.outcome is RunOutcome.COMPLETED
+        assert first.started_at == datetime.fromtimestamp(1_700_000_000, tz=UTC)
+        assert first.print_duration_s == 540.0
+        assert first.filament_used_mm == 1234.5
+        assert page.complete is True
+        assert page.total_runs == 7
+
+    @pytest.mark.asyncio
+    async def test_a_full_page_is_reported_incomplete(self) -> None:
+        client = _history_client(
+            [
+                _history_job("000001"),
+                _history_job("000002", start=1_700_001_000.0, end=None),
+            ]
+        )
+        try:
+            page = await client.print_history(since=None, limit=2)
+        finally:
+            await client.aclose()
+
+        assert page.complete is False
+
+    @pytest.mark.asyncio
+    async def test_a_run_still_in_progress_is_not_reported(self) -> None:
+        client = _history_client(
+            [
+                _history_job("000001"),
+                _history_job(
+                    "000002", status="in_progress", start=1_700_001_000.0, end=None
+                ),
+            ]
+        )
+        try:
+            page = await client.print_history(since=None, limit=10)
+        finally:
+            await client.aclose()
+
+        assert [run.run_id for run in page.runs] == ["000001"]
+
+    @pytest.mark.asyncio
+    async def test_missing_totals_do_not_fail_the_read(self) -> None:
+        client = _history_client([_history_job()], total=None)
+        try:
+            page = await client.print_history(since=None, limit=10)
+        finally:
+            await client.aclose()
+
+        assert page.total_runs is None
+        assert len(page.runs) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_finished_run_without_a_start_is_refused(self) -> None:
+        job = _history_job()
+        job["start_time"] = None
+        client = _history_client([job])
+        try:
+            with pytest.raises(MoonrakerError, match="no start_time"):
+                await client.print_history(since=None, limit=10)
         finally:
             await client.aclose()
 
     @pytest.mark.asyncio
-    async def test_passes_the_requested_limit(self) -> None:
-        seen: list[httpx.URL] = []
+    async def test_rejects_a_non_positive_limit(self) -> None:
+        client = _history_client([])
+        try:
+            with pytest.raises(ValueError):
+                await client.print_history(since=None, limit=0)
+        finally:
+            await client.aclose()
+
+
+class TestInvalidHistory:
+    @pytest.mark.parametrize(
+        ("result", "message"),
+        [
+            ({"jobs": "none"}, "expected a job list"),
+            ({"jobs": ["junk"]}, "expected job objects"),
+            ({"jobs": [{"status": "completed", "filename": "a.gcode"}]}, "start_time"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_refuses_history_it_cannot_read(
+        self, result: dict[str, Any], message: str
+    ) -> None:
+        client = _client(lambda _r: httpx.Response(200, json={"result": result}))
+        try:
+            with pytest.raises(MoonrakerError, match=message):
+                await client.print_history(since=None, limit=10)
+        finally:
+            await client.aclose()
+
+
+class TestQueryStatusRunIdentity:
+    @staticmethod
+    def _client(
+        state: str, filename: str, latest: dict[str, Any] | None
+    ) -> MoonrakerClient:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/server/history/list":
+                if latest is None:
+                    return httpx.Response(404, text="no history component")
+                return httpx.Response(200, json={"result": {"jobs": [latest]}})
+            if request.url.path == "/server/spoolman/spool_id":
+                return httpx.Response(200, json={"result": {"spool_id": None}})
+            return httpx.Response(
+                200,
+                json={
+                    "result": {
+                        "status": {
+                            "print_stats": {"state": state, "filename": filename}
+                        }
+                    }
+                },
+            )
+
+        return _client(handler)
+
+    @pytest.mark.asyncio
+    async def test_reports_the_running_job_id(self) -> None:
+        client = self._client(
+            "printing",
+            "cube.gcode",
+            _history_job("00000A", status="in_progress", end=None),
+        )
+        try:
+            status = await client.query_status()
+        finally:
+            await client.aclose()
+
+        print_stats = status["result"]["status"]["print_stats"]
+        assert print_stats["run_id"] == "00000A"
+        assert print_stats["run_started_at"] == 1_700_000_000.0
+
+    @pytest.mark.asyncio
+    async def test_a_finished_job_never_names_a_new_print(self) -> None:
+        # The printer reprints cube.gcode; history still names the last run.
+        client = self._client("printing", "cube.gcode", _history_job("00000A"))
+        try:
+            status = await client.query_status()
+        finally:
+            await client.aclose()
+
+        assert "run_id" not in status["result"]["status"]["print_stats"]
+
+    @pytest.mark.asyncio
+    async def test_live_status_survives_a_missing_history_component(self) -> None:
+        client = self._client("printing", "cube.gcode", None)
+        try:
+            status = await client.query_status()
+        finally:
+            await client.aclose()
+
+        assert status["result"]["status"]["print_stats"]["state"] == "printing"
+
+    @pytest.mark.asyncio
+    async def test_an_idle_printer_does_not_read_history(self) -> None:
+        paths: list[str] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
-            seen.append(request.url)
-            return httpx.Response(200, json={"result": {"jobs": []}})
+            paths.append(request.url.path)
+            if request.url.path == "/server/spoolman/spool_id":
+                return httpx.Response(200, json={"result": {"spool_id": None}})
+            status = {"print_stats": {"state": "standby", "filename": ""}}
+            return httpx.Response(200, json={"result": {"status": status}})
 
         client = _client(handler)
         try:
-            await client.get_print_history(limit=5)
+            status = await client.query_status()
         finally:
             await client.aclose()
 
-        assert seen[0].params["limit"] == "5"
+        # No file is loaded, so there is no run to name.
+        assert "/server/history/list" not in paths
+        assert "run_id" not in status["result"]["status"]["print_stats"]
+
+    @pytest.mark.asyncio
+    async def test_an_empty_history_names_no_run(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/server/history/list":
+                return httpx.Response(200, json={"result": {"jobs": []}})
+            if request.url.path == "/server/spoolman/spool_id":
+                return httpx.Response(200, json={"result": {"spool_id": None}})
+            status = {"print_stats": {"state": "printing", "filename": "cube.gcode"}}
+            return httpx.Response(200, json={"result": {"status": status}})
+
+        client = _client(handler)
+        try:
+            status = await client.query_status()
+        finally:
+            await client.aclose()
+
+        assert "run_id" not in status["result"]["status"]["print_stats"]
 
 
 class TestWsUrl:
@@ -1165,6 +1396,94 @@ class TestWsUrl:
 
 
 class TestSubscribe:
+    @pytest.mark.asyncio
+    async def test_names_the_run_once_history_announces_it(self) -> None:
+        stop = asyncio.Event()
+        new_job = _history_job("00000B", status="in_progress", end=None)
+        websocket = _FakeWebSocket(
+            [
+                _subscribe_result(
+                    1, {"print_stats": {"state": "printing", "filename": "cube.gcode"}}
+                ),
+                {
+                    "jsonrpc": "2.0",
+                    "method": "notify_history_changed",
+                    "params": [{"action": "added", "job": new_job}],
+                },
+            ]
+        )
+        client = MoonrakerClient(
+            MoonrakerConfig(BASE_URL, None),
+            websocket_connector=_connector(websocket),
+            # History is unavailable at connect, so the first status names no run.
+            http_client_factory=lambda: httpx.AsyncClient(
+                transport=httpx.MockTransport(lambda _r: httpx.Response(404))
+            ),
+        )
+        received: list[dict[str, Any]] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            received.append(status)
+            if len(received) == 2:
+                stop.set()
+
+        await client.subscribe(on_status, stop_event=stop)
+        await client.aclose()
+
+        assert "run_id" not in received[0]["print_stats"]
+        assert received[1] == {
+            "print_stats": {"run_id": "00000B", "run_started_at": 1_700_000_000.0}
+        }
+
+    @pytest.mark.asyncio
+    async def test_names_the_run_history_already_holds_at_connect(self) -> None:
+        stop = asyncio.Event()
+        running = _history_job("00000C", status="in_progress", end=None)
+        websocket = _FakeWebSocket(
+            [
+                _subscribe_result(
+                    1, {"print_stats": {"state": "printing", "filename": "cube.gcode"}}
+                ),
+                # Malformed or repeated notifications change nothing.
+                {"jsonrpc": "2.0", "method": "notify_status_update", "params": []},
+                {"jsonrpc": "2.0", "method": "notify_status_update", "params": ["x"]},
+                {"jsonrpc": "2.0", "method": "notify_proc_stat_update", "params": []},
+                {"jsonrpc": "2.0", "method": "notify_history_changed", "params": "x"},
+                {
+                    "jsonrpc": "2.0",
+                    "method": "notify_history_changed",
+                    "params": [{"action": "added", "job": running}],
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "method": "notify_status_update",
+                    "params": [{"print_stats": {"state": "complete"}}],
+                },
+            ]
+        )
+        history = {"result": {"jobs": [running]}}
+        client = MoonrakerClient(
+            MoonrakerConfig(BASE_URL, None),
+            websocket_connector=_connector(websocket),
+            http_client_factory=lambda: httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda _r: httpx.Response(200, json=history)
+                )
+            ),
+        )
+        received: list[dict[str, Any]] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            received.append(status)
+            if len(received) == 2:
+                stop.set()
+
+        await client.subscribe(on_status, stop_event=stop)
+        await client.aclose()
+
+        assert received[0]["print_stats"]["run_id"] == "00000C"
+        assert received[1]["print_stats"]["state"] == "complete"
+
     @pytest.mark.asyncio
     async def test_subscribes_to_every_object_it_polls(self) -> None:
         stop = asyncio.Event()
