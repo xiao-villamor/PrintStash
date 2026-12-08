@@ -10,7 +10,7 @@ partial active-queue index and could walk the whole history for live work.
 Like deleted history, it becomes a partial index over absorbed rows.
 
 Revision ID: e5e579148856
-Revises: 71d58707672e
+Revises: b5309b468df9
 Create Date: 2026-12-08 09:28:56.343099
 
 """
@@ -23,7 +23,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "e5e579148856"
-down_revision: Union[str, Sequence[str], None] = "71d58707672e"
+down_revision: Union[str, Sequence[str], None] = "b5309b468df9"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
