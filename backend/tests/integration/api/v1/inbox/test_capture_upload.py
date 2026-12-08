@@ -147,19 +147,23 @@ def slots(client: TestClient, staging):
 
 
 @pytest.fixture
-def unsigned_capture_inode(
+def unsigned_filesystem_identities(
     local_storage, staging, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Simulate high-bit inodes on the test volume for staging and publication."""
-    device = staging.stat().st_dev
+    """Report every device and inode number with the unsigned high bit set.
 
-    def with_unsigned_inode(read_stat):
+    Some volumes (FUSE, NFS and union filesystems among them) hand out 64-bit
+    identities for files, directories and lock files alike. Flipping the bit
+    on every stat result keeps comparisons consistent while making any
+    identity column that cannot hold an unsigned value overflow.
+    """
+
+    def with_unsigned_identity(read_stat):
         @wraps(read_stat)
         def read(*args, **kwargs):
             info = read_stat(*args, **kwargs)
-            if info.st_dev != device or not stat.S_ISREG(info.st_mode):
-                return info
             fields = list(info)
+            fields[stat.ST_DEV] = info.st_dev | (1 << 63)
             fields[stat.ST_INO] = info.st_ino | (1 << 63)
             return os.stat_result(
                 fields,
@@ -172,9 +176,9 @@ def unsigned_capture_inode(
 
         return read
 
-    monkeypatch.setattr(os, "lstat", with_unsigned_inode(os.lstat))
-    monkeypatch.setattr(os, "stat", with_unsigned_inode(os.stat))
-    monkeypatch.setattr(os, "fstat", with_unsigned_inode(os.fstat))
+    monkeypatch.setattr(os, "lstat", with_unsigned_identity(os.lstat))
+    monkeypatch.setattr(os, "stat", with_unsigned_identity(os.stat))
+    monkeypatch.setattr(os, "fstat", with_unsigned_identity(os.fstat))
 
 
 class TestCreateCaptureUploadSlots:
@@ -409,7 +413,7 @@ class TestCreateCaptureUploadSlots:
 
 class TestPutCaptureUploadSlot:
     def test_finalizes_a_whole_upload_with_an_unsigned_inode(
-        self, client: TestClient, user_headers, slots, unsigned_capture_inode
+        self, client: TestClient, user_headers, slots, unsigned_filesystem_identities
     ) -> None:
         headers = user_headers("unsigned-inode-whole")
         item_id, opened = slots(headers)
@@ -428,13 +432,75 @@ class TestPutCaptureUploadSlot:
         assert finalized.status_code == 200, finalized.text
         assert finalized.json()["state"] == "review"
 
+    @pytest.mark.parametrize(
+        ("filename", "content"),
+        [
+            pytest.param("bracket.stl", "stl", id="mesh"),
+            pytest.param("plate.3mf", "3mf", id="project"),
+        ],
+    )
+    def test_imports_a_reviewed_capture_with_unsigned_identities(
+        self,
+        client: TestClient,
+        user_headers,
+        work_engine,
+        unsigned_filesystem_identities,
+        filename,
+        content,
+    ) -> None:
+        from tests.factories.content import binary_stl, three_mf
+
+        body = binary_stl() if content == "stl" else three_mf()
+        payload = _create_payload(body)
+        payload["files"][0].update(id="package", filename=filename)
+        headers = user_headers(f"unsigned-identity-{content}", is_superuser=True)
+        created = client.post(
+            "/api/v1/inbox/capture-upload-slots", headers=headers, json=payload
+        )
+        assert created.status_code == 201, created.text
+        item_id = created.json()["item"]["id"]
+        slot = created.json()["slots"][0]
+        uploaded = client.put(
+            f"/api/v1/inbox/capture-upload-slots/{slot['id']}",
+            headers={**headers, **OCTET},
+            content=body,
+        )
+        assert uploaded.status_code == 200, uploaded.text
+        finalized = client.post(
+            f"/api/v1/inbox/{item_id}/capture-upload-finalize", headers=headers
+        )
+        assert finalized.status_code == 200, finalized.text
+        assert finalized.json()["state"] == "review"
+
+        imported = client.post(
+            f"/api/v1/inbox/{item_id}/import",
+            headers=headers,
+            json={"selected_ids": ["package"]},
+        )
+        assert imported.status_code == 200, imported.text
+        work_engine.drain()
+
+        receipt = client.get(f"/api/v1/inbox/{item_id}", headers=headers).json()
+        assert receipt["state"] == "completed", (
+            receipt["error_code"],
+            receipt["results"],
+        )
+        [result] = receipt["results"]
+        assert result["state"] == "imported", result
+        assert result["error_code"] is None
+        stored = client.get(
+            f"/api/v1/files/{result['file_id']}/download", headers=headers
+        )
+        assert stored.status_code == 200, stored.text
+        assert stored.content == body
+
     def test_removes_a_canceled_upload_with_an_unsigned_inode(
         self,
         client: TestClient,
         db_session,
         user_headers,
         slots,
-        unsigned_capture_inode,
+        unsigned_filesystem_identities,
     ) -> None:
         headers = user_headers("unsigned-inode-cancel")
         item_id, opened = slots(headers)
@@ -893,7 +959,7 @@ class TestCaptureUploadParts:
         )
 
     def test_resumes_an_upload_with_an_unsigned_inode(
-        self, client: TestClient, user_headers, slots, unsigned_capture_inode
+        self, client: TestClient, user_headers, slots, unsigned_filesystem_identities
     ) -> None:
         headers = user_headers("unsigned-inode-parts")
         item_id, opened = slots(headers, self.DATA)
