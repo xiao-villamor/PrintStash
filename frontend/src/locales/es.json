@@ -2483,7 +2483,7 @@
   "settings.storageUnavailableTitle": "El almacenamiento es de solo lectura",
   "settings.storageUnavailableDescription": "PrintStash no puede verificar la raíz de almacenamiento configurada. Comprueba la ruta montada y su marcador .printstash-storage-root.json y reinicia la aplicación. No aceptes esta advertencia para activar las escrituras.",
   "settings.storageProviderUnreadableDescription": "El almacenamiento sigue sin conexión porque los ajustes guardados del proveedor están dañados. PrintStash no adivinará sus valores ni sus secretos. El registro del servidor indica el problema.",
-  "settings.storageProviderUnreadableSave": "Los ajustes de almacenamiento guardados están dañados, así que este cambio no puede conservar el resto de valores. El registro del servidor indica el problema.",
+  "settings.storageProviderUnreadableSave": "Los ajustes de almacenamiento guardados están dañados, así que PrintStash no puede saber qué sustituiría este cambio. El registro del servidor indica el problema.",
   "settings.storageProviderUnreadableTitle": "No se pueden leer los ajustes de almacenamiento guardados",
   "settings.storageWarningTitle": "El almacenamiento necesita atención",
   "settings.storageWarningDescription": "Algunas operaciones de almacenamiento no están disponibles hasta montar y verificar la raíz configurada.",

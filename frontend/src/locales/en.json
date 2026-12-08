@@ -2483,7 +2483,7 @@
   "settings.storageUnavailableTitle": "Storage is read-only",
   "settings.storageUnavailableDescription": "PrintStash cannot verify the configured storage root. Check the mounted path and its .printstash-storage-root.json sentinel, then restart the application. Do not acknowledge this warning to enable writes.",
   "settings.storageProviderUnreadableDescription": "Storage stays offline because the saved provider settings are damaged. PrintStash won't guess their values or secrets. The server log names the problem.",
-  "settings.storageProviderUnreadableSave": "The saved storage settings are damaged, so this change can't keep their other values. The server log names the problem.",
+  "settings.storageProviderUnreadableSave": "The saved storage settings are damaged, so PrintStash can't tell what this change would replace. The server log names the problem.",
   "settings.storageProviderUnreadableTitle": "Saved storage settings can't be read",
   "settings.storageWarningTitle": "Storage needs attention",
   "settings.storageWarningDescription": "Some storage operations are unavailable until the configured root is mounted and verified.",

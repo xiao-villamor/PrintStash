@@ -663,6 +663,33 @@ class TestUpdateConfig:
         db_session.refresh(config)
         assert config.storage_provider_secret_json == '{"password": '
 
+    def test_refuses_a_complete_reentry_over_an_unreadable_provider(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        # The damaged row cannot show whether the re-entry keeps the vault's root.
+        config = self._corrupt_sftp_secrets(db_session)
+
+        response = client.put(
+            "/api/v1/config",
+            headers=auth_headers,
+            json={
+                "storage_provider": "sftp",
+                "storage_provider_config": {
+                    "provider": "sftp",
+                    "host": "nas.example.test",
+                    "username": "printstash",
+                    "password": "fake-password",
+                    "host_key": "nas.example.test ssh-ed25519 AAAA",
+                    "root": "models",
+                },
+            },
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "stored_provider_configuration_invalid"
+        db_session.refresh(config)
+        assert config.storage_provider_secret_json == '{"password": '
+
     def test_rejects_a_new_sftp_config_without_a_host_key(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:

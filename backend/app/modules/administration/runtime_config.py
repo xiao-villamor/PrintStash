@@ -613,9 +613,16 @@ def resolve_requested_storage_provider(
     from app.modules.storage.storage_providers import provider_transport
 
     if config.storage_provider == provider:
-        # Omitted fields keep their stored values, so a corrupt store raises
-        # here. Choosing another provider ignores it and is the way out.
-        prior_config, prior_secrets = _stored_provider_json(config)
+        # Omitted fields keep their stored values. A damaged store has none to
+        # keep, so only a complete re-entry or another provider replaces it.
+        try:
+            prior_config, prior_secrets = _stored_provider_json(config)
+        except StoredProviderUnreadable as damaged:
+            try:
+                return parse_provider_config(raw_config)
+            except ValueError:
+                # Keep the decoding failure as the cause, not the partial edit.
+                raise damaged from damaged.__cause__
         merged = {**prior_config, **prior_secrets, **raw_config}
         if provider_transport(provider) == "sftp":
             if raw_config.get("password"):
@@ -709,6 +716,10 @@ def storage_namespace_change_requires_migration(
         requested = resolve_requested_storage_provider(
             config, provider=storage_provider, raw_config=storage_provider_config
         )
+        if config.storage_provider == storage_provider:
+            # A same-provider edit keeps the namespace only if it repeats the
+            # stored one, which a damaged row cannot show.
+            _stored_provider_json(config)
         current = _stored_provider_config(config)
         changed_legacy = current is None or (
             storage_provider_signature(current) != storage_provider_signature(requested)

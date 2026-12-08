@@ -617,7 +617,7 @@ Evidence: transport contracts only; this is not hardware or hosted-account certi
 
 ## Credentials and upgrades
 
-Secrets are write-only: configuration reads expose only which secret fields are set. SFTP accepts exactly one authentication mode: password, or a mounted private-key path with an optional passphrase. Inline private-key material is rejected. New and updated SFTP configurations require `host_key` as either a mounted known-hosts path or an OpenSSH known-host entry; legacy rows without it remain readable but cannot activate until it is added.
+Secrets are write-only: configuration reads expose only which secret fields are set. If the saved provider configuration or its secrets can no longer be read, storage stays offline with `stored_provider_configuration_invalid` instead of starting without them. Settings explains it and refuses same-provider edits, because the damaged row cannot show which values they would keep or whether the root is unchanged; first-run setup accepts a complete re-entry. A malformed `VAULT_STORAGE_PROVIDER_CONFIG` reports `environment_provider_configuration_invalid`. SFTP accepts exactly one authentication mode: password, or a mounted private-key path with an optional passphrase. Inline private-key material is rejected. New and updated SFTP configurations require `host_key` as either a mounted known-hosts path or an OpenSSH known-host entry; legacy rows without it remain readable but cannot activate until it is added.
 
 PrintStash never creates an S3 bucket or changes its lifecycle policy. Grant data-plane access plus read-only bucket/versioning/lifecycle inspection; remove `s3:CreateBucket` and `s3:PutLifecycleConfiguration` from older policies.
 

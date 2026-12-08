@@ -553,7 +553,7 @@ describe("StorageConfigCard", () => {
 
       expect(
         await screen.findByText(
-          "The saved storage settings are damaged, so this change can't keep their other values. The server log names the problem.",
+          "The saved storage settings are damaged, so PrintStash can't tell what this change would replace. The server log names the problem.",
         ),
       ).toBeVisible();
     });

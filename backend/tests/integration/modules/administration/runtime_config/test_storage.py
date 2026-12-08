@@ -162,6 +162,31 @@ class TestResolveRequestedStorageProvider:
                 },
             )
 
+    def test_a_complete_reentry_replaces_an_unreadable_stored_one(
+        self, db_session: Session
+    ) -> None:
+        # Every value comes from the edit, so nothing is read from the damaged store.
+        config = runtime_config.get_or_create(db_session)
+        config.storage_provider = "sftp"
+        config.storage_provider_secret_json = '{"password": '
+        db_session.add(config)
+        db_session.commit()
+
+        parsed = runtime_config.resolve_requested_storage_provider(
+            config,
+            provider="sftp",
+            raw_config={
+                "provider": "sftp",
+                "host": "nas.example.test",
+                "username": "fake-user",
+                "password": "new-password",
+                "root": "models",
+            },
+        )
+
+        assert isinstance(parsed, SFTPProviderConfig)
+        assert parsed.password == "new-password"
+
     def test_a_different_provider_replaces_an_unreadable_stored_one(
         self, db_session: Session
     ) -> None:
