@@ -11,6 +11,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
 from pathlib import Path
+from threading import Timer
 from urllib.parse import urlsplit
 
 import orca
@@ -289,6 +290,7 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
         self._project_worker = None
         self._current_save: tuple[Path, Path, bool] | None = None
         self._project_stopped = False
+        self._print_retry = None
 
     def _queue(self):
         if self._project_queue is None:
@@ -314,8 +316,9 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
         self._project_stopped = False
         try:
             config = parse_config(self.get_config())
-            if config["enabled"] and self._queue().pending(
-                config["url"], config["username"]
+            who = (config["url"], config["username"])
+            if config["enabled"] and (
+                self._queue().pending(*who) or self._queue().pending_prints(*who)
             ):
                 self._schedule_project_upload(config)
         except Exception as error:  # noqa: BLE001 — keep Orca callbacks usable
@@ -327,6 +330,9 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
     def on_unload(self):
         self._project_stopped = True
         self._current_save = None
+        if self._print_retry is not None:
+            self._print_retry.cancel()
+            self._print_retry = None
         if self._project_worker is not None:
             self._project_worker.shutdown(wait=False, cancel_futures=True)
             self._project_worker = None
@@ -359,6 +365,7 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
             return False
 
     def _upload_projects(self, queue, config):
+        self._upload_prints(queue, config)
         try:
             saves = queue.pending(config["url"], config["username"])
             if not saves or self._project_stopped:
@@ -394,6 +401,79 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
         else:
             self._notify_project("Project versions saved.")
 
+    def _retry_prints(self):
+        self._print_retry = None
+        self._retry_project_upload()
+
+    def _upload_prints(self, queue, config):
+        if self._project_stopped:
+            return
+        pending = queue.pending_prints(config["url"], config["username"])
+        if not pending:
+            return
+        try:
+            client = self._project_client(config)
+            for print_copy in pending:
+                if self._project_stopped:
+                    return
+                client.upload_print(print_copy)
+                queue.confirm_print(print_copy)
+        except Exception as error:  # noqa: BLE001 — preserve the snapshot for retry
+            if not self._project_stopped and self._print_retry is None:
+                print(
+                    f"PrintStash: sliced plate pending ({type(error).__name__})",
+                    file=sys.stderr,
+                )
+                self._print_retry = Timer(30, self._retry_prints)
+                self._print_retry.daemon = True
+                self._print_retry.start()
+
+    def _capture_print(self, ctx):
+        remote = getattr(ctx, "remote_path", "")
+        project = getattr(ctx, "project_path", "")
+        # Moonraker's native package bypasses the existing plain G-code hook.
+        if not project or not remote.lower().endswith(".gcode.3mf") or ctx.index < 0:
+            return
+        try:
+            config = parse_config(self.get_config())
+            if not config["enabled"] or self._project_stopped:
+                return
+            queue = self._queue()
+            source = queue.lookup(Path(project))
+            if source is None or (source.server, source.account) != (
+                config["url"],
+                config["username"],
+            ):
+                return
+            if (
+                not ctx.device_id
+                or ctx.remote_modified is None
+                or ctx.remote_size is None
+            ):
+                self._notify_project(
+                    "Printer did not confirm the uploaded file's identity."
+                )
+                return
+            queue.enqueue_print(
+                source,
+                Path(ctx.file_path),
+                {
+                    "source_id": source.source_id,
+                    "plate_index": ctx.index + 1,
+                    "plate_name": ctx.plate_name[:96],
+                    "printer_origin": ctx.device_id,
+                    "remote_filename": remote,
+                    "remote_modified": ctx.remote_modified,
+                    "remote_size": ctx.remote_size,
+                },
+            )
+            self._schedule_project_upload(config)
+        except Exception as error:  # noqa: BLE001 — printing remains independent
+            print(
+                f"PrintStash: could not archive sliced plate ({type(error).__name__})",
+                file=sys.stderr,
+            )
+
     def _open_project(self, request: OpenRequest, queue: ProjectQueue, config):
         destination = None
         opened = False
@@ -423,6 +503,9 @@ class PrintStashUpload(orca.slicing.SlicingPipelineCapabilityBase):
 
     def on_lifecycle_event(self, event, ctx):
         events = orca.LifecycleEvent
+        if event == getattr(events, "UploadFinished", None):
+            self._capture_print(ctx)
+            return
         if event == events.ProjectClosed or event == events.NewProject:
             self._current_save = None
             return

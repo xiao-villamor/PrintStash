@@ -115,6 +115,22 @@ Current behavior:
 - start an already-present remote G-code file
 - import matching print-history entries into a model's print history
 
+### Direct prints from linked OrcaSlicer projects
+
+Open a source project from PrintStash in an OrcaSlicer build with the upload
+receipt API and the PrintStash plugin enabled. When the selected printer uses
+sliced 3MF uploads, OrcaSlicer sends the package to Moonraker. The plugin
+archives it as a revision on the source Model. The printer must be registered
+in PrintStash under the same host and port, and the plugin account needs edit
+access to the project and print access to the printer.
+
+Activity follows Moonraker's history. Upload-only creates a revision, with a
+history entry appearing when the printer starts. Reprinting the same stored
+package creates another attempt linked to that revision. This requires the
+controller to return the uploaded filename, size and modification time and to
+retain those facts in its history. Acknowledgements and history that cannot
+be matched leave the attempt unattributed.
+
 Pause automatic routing to the printer and use one controlling application
 during manual motion. PrintStash checks fresh firmware state, and Moonraker
 can accept other commands between the state check and the move. Klipper

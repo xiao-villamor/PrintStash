@@ -256,6 +256,49 @@ def test_project_save_events_publish_only_edited_projects(
     assert queue.lookup(edited) == source
 
 
+def test_upload_finished_archives_the_project_from_the_queued_context(
+    configured, host, tmp_path
+):
+    from enum import Enum
+
+    from printstash_orca_project_sync import ProjectQueue, ProjectSource
+
+    events = Enum("LifecycleEvent", "UploadFinished NewProject")
+    host.bindings.LifecycleEvent = events
+    queue = ProjectQueue(tmp_path / "queue")
+    selected = tmp_path / "selected.3mf"
+    opened_later = tmp_path / "new.3mf"
+    selected.write_bytes(b"selected")
+    opened_later.write_bytes(b"new project")
+    export = tmp_path / "sent.gcode.3mf"
+    export.write_bytes(b"printer payload")
+    source = ProjectSource("https://printstash.example.test", "test-user", 7)
+    queue.bind(selected, source)
+    queue.bind(opened_later, ProjectSource(source.server, source.account, 8))
+    configured._project_queue = queue
+    configured._schedule_project_upload = lambda _config: None
+    host.bindings.host = SimpleNamespace(
+        plater=lambda: SimpleNamespace(project_path=lambda: str(opened_later))
+    )
+    configured.on_lifecycle_event(
+        events.UploadFinished,
+        SimpleNamespace(
+            project_path=str(selected),
+            file_path=str(export),
+            index=1,
+            plate_name="Wall mount",
+            device_id="http://printer.example:7125",
+            remote_path="prints/accepted.gcode.3mf",
+            remote_modified=1700000000.25,
+            remote_size=len(b"printer payload"),
+        ),
+    )
+    (snapshot,) = queue.pending_prints(source.server, source.account)
+    assert snapshot.details["source_id"] == 7
+    assert snapshot.details["plate_index"] == 2
+    assert snapshot.path.read_bytes() == b"printer payload"
+
+
 def test_failed_source_does_not_delay_another_project(configured, tmp_path):
     from printstash_orca_project_sync import ProjectQueue, ProjectSource
 

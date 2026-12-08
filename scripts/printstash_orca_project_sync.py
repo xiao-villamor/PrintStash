@@ -88,6 +88,13 @@ class PendingSave:
     path: Path
 
 
+@dataclass(frozen=True)
+class PendingPrint:
+    source: ProjectSource
+    path: Path
+    details: dict
+
+
 def _digest(path: Path) -> str:
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
@@ -223,6 +230,49 @@ class ProjectQueue:
             self._write(state)
             (self.root / f"{UUID(save.operation_id).hex}.3mf").unlink(missing_ok=True)
 
+    def enqueue_print(self, source: ProjectSource, export: Path, details: dict) -> None:
+        with self._lock:
+            state = self._read()
+            identifier = uuid4().hex
+            snapshot = self.root / f"print-{identifier}.bin"
+            try:
+                with export.open("rb") as original, snapshot.open("xb") as copy:
+                    shutil.copyfileobj(original, copy, length=1024 * 1024)
+                    copy.flush()
+                    os.fsync(copy.fileno())
+                state.setdefault("prints", []).append(
+                    {
+                        "id": identifier,
+                        "source": asdict(source),
+                        "details": details,
+                    }
+                )
+                self._write(state)
+            except Exception:
+                snapshot.unlink(missing_ok=True)
+                raise
+
+    def pending_prints(self, server: str, account: str) -> list[PendingPrint]:
+        with self._lock:
+            items = []
+            for entry in self._read().get("prints", []):
+                source = ProjectSource(**entry["source"])
+                if (source.server, source.account) == (server, account):
+                    path = self.root / f"print-{UUID(entry['id']).hex}.bin"
+                    items.append(PendingPrint(source, path, entry["details"]))
+            return items
+
+    def confirm_print(self, item: PendingPrint) -> None:
+        with self._lock:
+            state = self._read()
+            state["prints"] = [
+                entry
+                for entry in state.get("prints", [])
+                if f"print-{entry['id']}.bin" != item.path.name
+            ]
+            self._write(state)
+            item.path.unlink(missing_ok=True)
+
 
 def _project_filename(disposition: str) -> str:
     message = Message()
@@ -324,19 +374,42 @@ class ProjectClient:
     def upload(self, save: PendingSave) -> int:
         if _origin(save.source.server) != self.origin:
             raise ValueError("Queued project belongs to another PrintStash server")
+        return self._upload_artifact(
+            f"/api/v1/files/{save.source.source_id}/project-versions",
+            save.path,
+            _safe_project_filename(save.filename),
+            "operation_id",
+            save.operation_id,
+        )
+
+    def upload_print(self, item: PendingPrint) -> int:
+        if _origin(item.source.server) != self.origin:
+            raise ValueError("Queued print belongs to another PrintStash server")
+        remote = item.details["remote_filename"].lower()
+        filename = "plate.gcode.3mf" if remote.endswith(".gcode.3mf") else "plate.gcode"
+        return self._upload_artifact(
+            "/api/v1/ingest/orca",
+            item.path,
+            filename,
+            "direct_print",
+            json.dumps(item.details, separators=(",", ":")),
+        )
+
+    def _upload_artifact(
+        self, route: str, path: Path, filename: str, field: str, value: str
+    ) -> int:
         boundary = uuid4().hex
-        filename = _safe_project_filename(save.filename)
         head = (
             f"--{boundary}\r\n"
-            'Content-Disposition: form-data; name="operation_id"\r\n\r\n'
-            f"{save.operation_id}\r\n"
+            f'Content-Disposition: form-data; name="{field}"\r\n\r\n'
+            f"{value}\r\n"
             f"--{boundary}\r\n"
             f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
             "Content-Type: model/3mf\r\n\r\n"
         ).encode()
         tail = f"\r\n--{boundary}--\r\n".encode("ascii")
 
-        with save.path.open("rb") as snapshot:
+        with path.open("rb") as snapshot:
 
             def body():
                 yield head
@@ -344,7 +417,7 @@ class ProjectClient:
                 yield tail
 
             response = self._json(
-                f"/api/v1/files/{save.source.source_id}/project-versions",
+                route,
                 data=body(),
                 headers={
                     "Content-Type": f"multipart/form-data; boundary={boundary}",

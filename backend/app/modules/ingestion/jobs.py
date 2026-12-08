@@ -102,6 +102,8 @@ def _typed(cls: Any, values: list[dict[str, Any]]) -> list[Any]:
 
 
 def _upload(ctx: JobContext) -> None:
+    from app.modules.printing.direct_print import DirectPrint
+
     with _job_input(ctx) as staged:
         request = _request(ctx)
         selection = requests.selection(request)
@@ -134,6 +136,12 @@ def _upload(ctx: JobContext) -> None:
                 ),
                 received_sha256=received,
                 project_source_id=selection.get("project_source_id"),
+                direct_print=(
+                    DirectPrint.model_validate(selection["direct_print"])
+                    if selection.get("direct_print") is not None
+                    else None
+                ),
+                direct_printer_id=selection.get("direct_printer_id"),
             ),
             actor_user_id=request.owner_user_id,
             ingestion_key=selection.get("ingestion_key"),

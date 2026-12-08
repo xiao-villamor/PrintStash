@@ -68,6 +68,26 @@ def test_replaced_file_does_not_recover_stale_binding(project_sync, tmp_path):
     assert queue.lookup(filename) is None
 
 
+def test_acknowledged_print_snapshot_survives_orca_removing_the_temporary_file(
+    project_sync, tmp_path
+):
+    store = tmp_path / "queue"
+    exporter = tmp_path / "export.3mf"
+    exporter.write_bytes(b"selected plate bytes")
+    details = {"source_id": 7, "plate_index": 2, "remote_filename": "file.gcode.3mf"}
+    source = project_sync.ProjectSource("https://vault.example", "maker", 7)
+    project_sync.ProjectQueue(store).enqueue_print(source, exporter, details)
+    exporter.unlink()
+
+    queue = project_sync.ProjectQueue(store)
+    assert queue.pending_prints("https://vault.example", "someone-else") == []
+    (pending,) = queue.pending_prints("https://vault.example", "maker")
+    assert pending.path.read_bytes() == b"selected plate bytes"
+    assert pending.details == details
+    queue.confirm_print(pending)
+    assert queue.pending_prints("https://vault.example", "maker") == []
+
+
 def test_queue_is_scoped_to_server_and_account(project_sync, tmp_path):
     filename = tmp_path / "project.3mf"
     filename.write_bytes(b"bound")

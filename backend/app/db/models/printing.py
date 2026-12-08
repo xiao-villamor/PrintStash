@@ -588,6 +588,23 @@ class PrinterMaintenanceLog(SQLModel, table=True):
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
+class OrcaPrintReceipt(SQLModel, table=True):
+    """One acknowledged upload of immutable revision bytes to a printer."""
+
+    __tablename__ = "orca_print_receipts"
+    key: str = Field(primary_key=True, max_length=64)
+    printer_id: int = Field(foreign_key="printers.id", ondelete="CASCADE", index=True)
+    source_id: int | None = Field(
+        default=None, foreign_key="files.id", ondelete="SET NULL"
+    )
+    file_id: int = Field(foreign_key="files.id", ondelete="CASCADE", index=True)
+    plate_index: int
+    printer_origin: str = Field(max_length=512)
+    remote_filename: str = Field(max_length=512)
+    remote_modified: float
+    remote_size: int = Field(sa_type=BigInteger)
+
+
 class PrinterFile(SQLModel, table=True):
     __tablename__ = "printer_files"
 

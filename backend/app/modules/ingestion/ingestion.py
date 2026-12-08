@@ -60,6 +60,7 @@ from app.modules.identity import rbac
 from app.modules.ingestion import project_versions
 from app.modules.library import taxonomy
 from app.modules.library.volume_metadata import apply_volume, incoming_volume
+from app.modules.printing import direct_print as direct
 from app.modules.storage import storage
 from app.modules.storage.hashing import sha256_file
 from app.modules.storage.storage_backend.contracts import (
@@ -221,7 +222,7 @@ def unique_model_slug(session: Session, name: str) -> str:
         taken = set(
             session.exec(
                 select(Model.slug).where(
-                    or_(Model.slug == base, col(Model.slug).startswith(f"{base}-"))
+                    or_(col(Model.slug) == base, col(Model.slug).startswith(f"{base}-"))
                 )
             ).all()
         )
@@ -502,6 +503,8 @@ class ArtifactCommand:
     batch_commit: BatchCommitReference | None = None
     project_source_id: int | None = None
     project_actor_id: int | None = None
+    direct_print: direct.DirectPrint | None = None
+    direct_printer_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -773,6 +776,11 @@ def _record(
         session.add(
             ProjectVersion(file_id=file_row.id, source_id=command.project_source_id)
         )
+    if command.direct_print is not None:
+        assert command.direct_printer_id is not None
+        direct.store_receipt(
+            session, command.direct_print, command.direct_printer_id, file_row.id
+        )
 
     retirements: tuple[Any, ...] = ()
     if command.provenance_context is not None:
@@ -866,6 +874,15 @@ def persist_artifact(
             select(File).where(File.ingestion_key == command.ingestion_key)
         ).first()
         if existing_ingestion is not None:
+            if command.direct_print is not None:
+                assert command.direct_printer_id is not None
+                direct.verify_replay(
+                    session,
+                    existing_ingestion,
+                    command.direct_print,
+                    command.direct_printer_id,
+                    command.blob_hash,
+                )
             if command.project_source_id is not None:
                 project_versions.verify_replay(
                     session,
@@ -1126,6 +1143,8 @@ class StagedArtifact:
     # Without it the commit hashes the file.
     received_sha256: str | None = None
     project_source_id: int | None = None
+    direct_print: direct.DirectPrint | None = None
+    direct_printer_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1167,27 +1186,49 @@ def commit_staged_artifact(
         artifact = replace(artifact, file_type=FileType.GCODE)
     session_factory = session_factory or get_session_factory()
     received_hash = artifact.received_sha256
-    if artifact.project_source_id is not None and received_hash is None:
+    source_id = artifact.project_source_id
+    if artifact.direct_print is not None:
+        source_id = artifact.direct_print.source_id
+    if source_id is not None and received_hash is None:
         received_hash = sha256_file(artifact.staged_path, on_chunk=checkpoint)
 
     def project_model(session: Session) -> Model:
-        assert artifact.project_source_id is not None
+        assert source_id is not None
         actor = session.get(User, actor_user_id) if actor_user_id is not None else None
         if actor is None:
             raise OperationError(
                 "project_source_access_denied", kind=ErrorKind.FORBIDDEN
             )
+        if artifact.direct_print is not None:
+            printer_id = direct.resolve_printer(
+                session, actor, artifact.direct_print.printer_origin
+            )
+            if printer_id != artifact.direct_printer_id:
+                raise OperationError(
+                    "orca_direct_printer_changed", kind=ErrorKind.CONFLICT
+                )
         return project_versions.require_source(
-            session, artifact.project_source_id, actor, CollectionRole.EDIT
+            session, source_id, actor, CollectionRole.EDIT
         )
 
     with session_factory.scoped_session() as recovery:
-        if artifact.project_source_id is not None:
+        if source_id is not None:
             project_model(recovery)
         committed = recovery.exec(
             select(File).where(File.ingestion_key == ingestion_key)
         ).first()
         if committed is not None:
+            if artifact.direct_print is not None:
+                assert (
+                    artifact.direct_printer_id is not None and received_hash is not None
+                )
+                direct.verify_replay(
+                    recovery,
+                    committed,
+                    artifact.direct_print,
+                    artifact.direct_printer_id,
+                    received_hash,
+                )
             if artifact.project_source_id is not None:
                 assert received_hash is not None
                 project_versions.verify_replay(
@@ -1271,7 +1312,7 @@ def commit_staged_artifact(
             if not artifact.collection
             else _resolved_once(session, artifact.collection)
         )
-        if artifact.project_source_id is not None:
+        if source_id is not None:
             model, created = project_model(session), False
             destination = VaultDestination()
         else:
@@ -1326,6 +1367,8 @@ def commit_staged_artifact(
                 batch_commit=batch_commit,
                 project_source_id=artifact.project_source_id,
                 project_actor_id=actor_user_id,
+                direct_print=artifact.direct_print,
+                direct_printer_id=artifact.direct_printer_id,
             ),
             session_factory=session_factory,
         )
@@ -1408,7 +1451,9 @@ def ingest_staged_file(
             report=job_context.update,
         )
     except Exception as exc:  # noqa: BLE001 - the Job records the failure
-        if artifact.project_source_id is not None and isinstance(exc, OperationError):
+        if (
+            artifact.project_source_id is not None or artifact.direct_print is not None
+        ) and isinstance(exc, OperationError):
             job_context.finish(
                 JobOutcome.FAILED, error=failure_of(exc), retryable=False
             )

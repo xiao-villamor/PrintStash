@@ -154,6 +154,99 @@ def _microfaceted_stl(columns: int = 420, rows: int = 420) -> bytes:
 
 
 class TestOrcaLineage:
+    @pytest.mark.asyncio
+    async def test_direct_print_archives_the_selected_plate_as_a_revision(
+        self, api, tmp_path, db_session
+    ):
+        from app.modules.printing.printer_hub import PrinterHub
+        from app.modules.printing.printer_provider import MoonrakerProvider
+        from tests.factories import build_printer
+
+        headers = await _setup_and_login(api, tmp_path)
+        printer = build_printer(db_session, moonraker_url="http://printer.example:7125")
+        accepted = await api.post(
+            "/api/v1/ingest/model",
+            files={"file": ("project.3mf", build_multi_plate_project(), "model/3mf")},
+            data={"model_name": "Source project"},
+            headers=headers,
+        )
+        source = await _await_job(api, headers, accepted.json()["job_id"])
+        sliced = build_sliced_project()
+        data = {
+            "direct_print": json.dumps(
+                {
+                    "source_id": source["file_id"],
+                    "plate_index": 2,
+                    "plate_name": "Wall mount",
+                    "printer_origin": "http://printer.example:7125",
+                    "remote_filename": "prints/renamed.gcode.3mf",
+                    "remote_modified": 1700000000.25,
+                    "remote_size": len(sliced),
+                }
+            )
+        }
+
+        async def archive():
+            response = await api.post(
+                "/api/v1/ingest/orca",
+                files={"file": ("requested.gcode.3mf", sliced, "model/3mf")},
+                data=data,
+                headers=headers,
+            )
+            assert response.status_code == 202, response.text
+            return await _await_job(api, headers, response.json()["job_id"])
+
+        revision = await archive()
+        retry = await archive()
+        assert revision["state"] == "completed", revision
+        assert revision["model_id"] == source["model_id"]
+        assert revision["file_id"] != source["file_id"]
+        assert retry["file_id"] == revision["file_id"]
+        activity = f"/api/v1/models/{source['model_id']}/print-jobs"
+        assert (await api.get(activity, headers=headers)).json() == []
+
+        first = {
+            "job_id": "000001",
+            "filename": "prints/renamed.gcode.3mf",
+            "start_time": 1700000010.25,
+            "end_time": 1700000020.25,
+            "print_duration": 10,
+            "status": "cancelled",
+            "metadata": {"modified": 1700000000.25, "size": len(sliced)},
+        }
+        replay = {
+            **first,
+            "job_id": "000002",
+            "start_time": 1700000030.25,
+            "end_time": 1700000090.25,
+            "print_duration": 60,
+            "status": "completed",
+        }
+        history = [first, replay]
+
+        def moonraker(request):
+            assert request.url.path == "/server/history/list"
+            assert request.url.params["limit"] == "100"
+            return httpx.Response(200, json={"result": {"jobs": history}})
+
+        hub = PrinterHub()
+        provider = MoonrakerProvider(printer.moonraker_url)
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(moonraker)
+        ) as upstream:
+            provider.client._http_client = upstream
+            await hub._refresh_direct_history(printer.id, provider)
+            await hub._refresh_direct_history(printer.id, provider)
+
+        jobs = (await api.get(activity, headers=headers)).json()
+        assert len(jobs) == 2
+        assert {
+            (row["file_id"], row["state"], row["actual_duration_s"]) for row in jobs
+        } == {
+            (revision["file_id"], "cancelled", 10),
+            (revision["file_id"], "completed", 60),
+        }
+
     @pytest.mark.critical
     @pytest.mark.asyncio
     async def test_a_slice_becomes_a_revision_of_its_native_source(

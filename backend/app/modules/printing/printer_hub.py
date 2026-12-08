@@ -48,9 +48,11 @@ from app.modules.administration.runtime_config import auto_mark_known_good_enabl
 from app.modules.analytics.jobs import nudge_projection
 from app.modules.ingestion import ingestion
 from app.modules.notifications import notifications
+from app.modules.printing import direct_print as direct
 from app.modules.printing import failure_categories, print_results, production_costing
 from app.modules.printing import filament as filament_svc
 from app.modules.printing.printer_provider import (
+    MoonrakerProvider,
     PrinterProviderClient,
     ProviderError,
 )
@@ -424,10 +426,23 @@ class PrinterHub:
                     reconnect_delay = min(reconnect_delay * 2, 30.0)
                     continue
 
+            next_history_check = 0.0
+
             async def on_status(
-                status: Dict[str, Any], provider_client: Any = client
+                status: Dict[str, Any], provider_client: PrinterProviderClient = client
             ) -> None:
-                await self._handle_status(printer_id, status, client=provider_client)
+                nonlocal next_history_check
+                history_changed = "moonraker_history" in status
+                if status and not history_changed:
+                    await self._handle_status(
+                        printer_id, status, client=provider_client
+                    )
+                now = time.monotonic()
+                if isinstance(provider_client, MoonrakerProvider) and (
+                    history_changed or now >= next_history_check
+                ):
+                    next_history_check = now + 30
+                    await self._refresh_direct_history(printer_id, provider_client)
 
             # Bootstrap with a one-shot status query so we can:
             # 1) seed current state quickly on startup/reconfigure
@@ -437,6 +452,9 @@ class PrinterHub:
                 initial_status = initial.get("result", {}).get("status", {})
                 if isinstance(initial_status, dict) and initial_status:
                     await self._handle_status(printer_id, initial_status, client=client)
+                if isinstance(client, MoonrakerProvider):
+                    next_history_check = time.monotonic() + 30
+                    await self._refresh_direct_history(printer_id, client)
             except Exception as exc:  # noqa: BLE001 - provider-specific failures
                 await self._provider_offline(printer_id, str(exc))
                 logger.warning(
@@ -458,6 +476,52 @@ class PrinterHub:
                 await self._provider_offline(printer_id, str(exc))
                 await asyncio.sleep(reconnect_delay)
                 reconnect_delay = min(reconnect_delay * 2, 30.0)
+
+    async def _refresh_direct_history(
+        self, printer_id: int, provider: MoonrakerProvider
+    ) -> None:
+        def since():
+            with self._session_factory.scoped_session() as session:
+                return direct.reconcile_since(session, printer_id)
+
+        def apply(rows):
+            with self._session_factory.scoped_session() as session:
+                return direct.apply_history(session, printer_id, rows)
+
+        try:
+            earliest = await asyncio.to_thread(since)
+            if earliest is None:
+                return
+            offset = 0
+            seen = set()
+            while True:
+                page = await provider.client.get_print_history(
+                    limit=100,
+                    start=offset,
+                    since=earliest - 1,
+                )
+                fingerprint = tuple(
+                    (str(row.get("job_id")), str(row.get("start_time"))) for row in page
+                )
+                if not page or fingerprint in seen:
+                    break
+                seen.add(fingerprint)
+                if not begin_mutating_operation():
+                    return
+                try:
+                    if await asyncio.to_thread(apply, page):
+                        nudge_projection()
+                finally:
+                    end_mutating_operation()
+                if len(page) < 100:
+                    break
+                offset += len(page)
+        except Exception:
+            logger.warning(
+                "printer hub: direct history reconciliation failed for %s",
+                printer_id,
+                exc_info=True,
+            )
 
     async def _provider_offline(self, printer_id: int, error: str) -> None:
         self.snapshots.pop(printer_id, None)
