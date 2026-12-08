@@ -21,7 +21,10 @@ def spoolman_offline(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.modules.printing.filament_sync import SyncResult
 
     async def offline(self, *args: object, **kwargs: object) -> None:
-        raise spoolman_mod.SpoolmanError("spoolman is offline in this test")
+        raise spoolman_mod.SpoolmanError(
+            "spoolman is offline in this test",
+            code=spoolman_mod.SpoolmanFailure.UNREACHABLE,
+        )
 
     async def no_sync(session: object) -> SyncResult:
         return SyncResult()
@@ -96,14 +99,18 @@ class TestGetStatus:
         # filament tracking itself, which changes what PrintStash offers to do.
         assert resp.json()["native_hook_detected"] is True
 
-    def test_probe_reports_error_on_spoolman_error(
+    def test_probe_reports_the_failure_without_spoolmans_own_text(
         self, client: TestClient, auth_headers, monkeypatch
     ):
         import app.modules.printing.spoolman as spoolman_mod
-        from app.modules.printing.spoolman import SpoolmanError
+        from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
 
         async def fake_health_check(self):
-            raise SpoolmanError("connection refused")
+            raise SpoolmanError(
+                "spoolman 401: token=hunter2 rejected",
+                code=SpoolmanFailure.HTTP,
+                http_status=401,
+            )
 
         monkeypatch.setattr(
             spoolman_mod.SpoolmanClient, "health_check", fake_health_check
@@ -119,7 +126,8 @@ class TestGetStatus:
         assert resp.status_code == 200
         body = resp.json()
         assert body["connected"] is False
-        assert "connection refused" in body["error"]
+        assert (body["error"], body["http_status"]) == ("http", 401)
+        assert "hunter2" not in resp.text
 
 
 class TestUpdateStatus:
@@ -215,10 +223,10 @@ class TestUpdateStatus:
         self, client: TestClient, auth_headers, monkeypatch
     ):
         import app.api.v1.spoolman as mod
-        from app.modules.printing.spoolman import SpoolmanError
+        from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
 
         async def fake_sync(session):
-            raise SpoolmanError("unreachable")
+            raise SpoolmanError("unreachable", code=SpoolmanFailure.UNREACHABLE)
 
         monkeypatch.setattr(mod.filament_sync, "sync_from_spoolman", fake_sync)
         resp = client.put(
@@ -246,20 +254,50 @@ class TestSyncFilaments:
         assert resp.status_code == 200
         assert resp.json() == {"created": 1, "updated": 2, "adopted": 3, "unlinked": 4}
 
-    def test_sync_filaments_endpoint_error(
+    def test_refuses_a_sync_while_spoolman_is_switched_off(
         self, client: TestClient, auth_headers, monkeypatch
     ):
         import app.api.v1.spoolman as mod
-        from app.modules.printing.spoolman import SpoolmanError
+        from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
 
         async def fake_sync(session):
-            raise SpoolmanError("spoolman disabled")
+            raise SpoolmanError(
+                "Spoolman is not enabled", code=SpoolmanFailure.DISABLED
+            )
 
         monkeypatch.setattr(mod.filament_sync, "sync_from_spoolman", fake_sync)
         resp = client.post("/api/v1/spoolman/sync-filaments", headers=auth_headers)
 
         assert resp.status_code == 400
-        assert "spoolman disabled" in resp.json()["detail"]
+        assert resp.json()["detail"] == {
+            "code": "spoolman_unavailable",
+            "reason": "disabled",
+            "http_status": None,
+        }
+
+    def test_reports_a_failed_sync_without_spoolmans_response_body(
+        self, client: TestClient, auth_headers, monkeypatch
+    ):
+        import app.api.v1.spoolman as mod
+        from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
+
+        async def fake_sync(session):
+            raise SpoolmanError(
+                "spoolman 502: <html>proxy at 10.0.0.5 api_key=hunter2</html>",
+                code=SpoolmanFailure.HTTP,
+                http_status=502,
+            )
+
+        monkeypatch.setattr(mod.filament_sync, "sync_from_spoolman", fake_sync)
+        resp = client.post("/api/v1/spoolman/sync-filaments", headers=auth_headers)
+
+        assert resp.status_code == 503
+        assert resp.json()["detail"] == {
+            "code": "spoolman_unavailable",
+            "reason": "http",
+            "http_status": 502,
+        }
+        assert "hunter2" not in resp.text
 
 
 class TestTestConnection:
@@ -408,11 +446,11 @@ class TestListSpools:
         assert body[0]["location"] == "CANVAS-1"
         assert body[0]["cost_per_kg"] == 20.0
 
-    def test_list_spools_degrades_on_spoolman_error(
+    def test_reports_an_outage_instead_of_an_empty_inventory(
         self, client: TestClient, auth_headers, monkeypatch
     ):
         import app.api.v1.spoolman as mod
-        from app.modules.printing.spoolman import SpoolmanError
+        from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
 
         client.put(
             "/api/v1/spoolman",
@@ -421,13 +459,17 @@ class TestListSpools:
         )
 
         async def fake_list_spools(self, *, include_archived=False):
-            raise SpoolmanError("timed out")
+            raise SpoolmanError("timed out", code=SpoolmanFailure.TIMEOUT)
 
         monkeypatch.setattr(mod.SpoolmanClient, "list_spools", fake_list_spools)
         resp = client.get("/api/v1/spoolman/spools", headers=auth_headers)
 
-        assert resp.status_code == 200
-        assert resp.json() == []
+        assert resp.status_code == 503
+        assert resp.json()["detail"] == {
+            "code": "spoolman_unavailable",
+            "reason": "timeout",
+            "http_status": None,
+        }
 
     def test_spools_empty_when_disabled(self, client: TestClient, auth_headers):
         # Even with a base URL set, a disabled integration returns no inventory and

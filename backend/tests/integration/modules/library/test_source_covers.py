@@ -1029,6 +1029,35 @@ class TestExpirePending:
         assert db_session.get(ModelSourceCover, cover.id) is not None
         assert db_session.get(StagingLease, lease.id) is not None
 
+    def test_logs_the_recovery_it_defers(
+        self, db_session: Session, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # A deferred recovery retries on every sweep. Without a log line an operator
+        # sees a lease that never expires and nothing to say why.
+        cover, lease = _expired_cover_lease(db_session)
+        lease.receipt_json = json.dumps(
+            {
+                "key": cover.storage_key,
+                "size": lease.size_bytes,
+                "token": "staged",
+                "backend": "fake",
+                "namespace": "test",
+            }
+        )
+        db_session.add(lease)
+        db_session.commit()
+        backend = _backend()
+        backend.creation_matches.side_effect = RuntimeError("object store unreachable")
+
+        with caplog.at_level("WARNING", logger="app.modules.library.source_covers"):
+            source_covers.expire_pending(db_session, backend, lease=lease)
+
+        [record] = [
+            r for r in caplog.records if r.name == "app.modules.library.source_covers"
+        ]
+        assert f"cover_id={cover.id}" in record.getMessage()
+        assert record.exc_info is not None
+
 
 class TestPruneExpired:
     """The staging sweep meeting a cover intent it did not create.
@@ -1113,6 +1142,43 @@ class TestPruneExpired:
         assert db_session.get(ModelSourceCover, cover.id) is not None
         assert db_session.get(StagingLease, lease.id) is not None
         backend.rollback_create.assert_not_called()
+
+    def test_logs_a_storage_probe_that_does_not_answer(
+        self, db_session: Session, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        source = _source(db_session)
+        db_session.commit()
+        cover = ModelSourceCover(
+            provenance_source_id=source.id,
+            storage_key="opaque/covers/unanswered.webp",
+            size_bytes=4,
+        )
+        db_session.add(cover)
+        db_session.flush()
+        lease = staging_leases.create_cover_lease(
+            db_session,
+            model_source_cover_id=cover.id or 0,
+            owner_user_id=None,
+            destination_key=cover.storage_key,
+            size_bytes=4,
+            sha256="c" * 64,
+        )
+        lease.expires_at = lease.created_at
+        db_session.commit()
+        backend = _backend()
+        backend.adopt_existing.side_effect = NotImplementedError
+        backend.object_info.side_effect = RuntimeError("storage unavailable")
+
+        with caplog.at_level("WARNING", logger="app.modules.library.source_covers"):
+            staging_cleanup.prune_expired(
+                db_session, now=lease.expires_at, backend=backend
+            )
+
+        [record] = [
+            r for r in caplog.records if r.name == "app.modules.library.source_covers"
+        ]
+        assert f"cover_id={cover.id}" in record.getMessage()
+        assert record.exc_info is not None
 
     def test_expired_replacement_intent_keeps_existing_cover_when_old_bytes_remain(
         self,

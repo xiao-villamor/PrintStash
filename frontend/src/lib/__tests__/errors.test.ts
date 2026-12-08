@@ -101,10 +101,26 @@ describe("getErrorMessage", () => {
     }
   });
 
-  it("gives unknown codes neutral recovery guidance", () => {
+  it("names an unknown code so a report can quote it", () => {
     expect(getErrorMessage("future_error_code")).toBe(
-      "This request could not be completed. Try again.",
+      "This request could not be completed. Try again. Error: future_error_code",
     );
+  });
+
+  it("quotes a recorded failure reason that is not a code", () => {
+    expect(getErrorMessage("list index out of range")).toBe(
+      "This request could not be completed. Try again. Error: list index out of range",
+    );
+  });
+
+  it("names a bare HTTP status as one", () => {
+    expect(getErrorMessage("502")).toBe(
+      "This request could not be completed. Try again. Error: HTTP 502",
+    );
+  });
+
+  it("adds nothing when there is no reason to quote", () => {
+    expect(getErrorMessage("unknown")).toBe("This request could not be completed. Try again.");
   });
 
   it("explains an unreadable mounted library folder", () => {
@@ -265,8 +281,34 @@ describe("getErrorMessage", () => {
     expect(getErrorMessage("staging_capacity_exceeded")).toMatch(/Free space/);
   });
 
-  it("gives unknown codes a localized recovery message", () => {
-    expect(getErrorMessage("some_new_code")).toBe(getErrorMessage("unknown"));
+  it("gives unknown codes the localized recovery message", () => {
+    expect(getErrorMessage("some_new_code")).toMatch(/^This request could not be completed\./);
+  });
+
+  it("gives an unexpected server failure its reference", () => {
+    expect(userMessage(new ApiError(500, "internal_server_error", "", "3f9a1c2b4d5e"))).toBe(
+      "The server had a problem. Try again in a moment. Reference: 3f9a1c2b4d5e",
+    );
+  });
+
+  it("names an unexplained server failure's code", () => {
+    expect(userMessage(new ApiError(503, "index_rebuild_unavailable", ""))).toBe(
+      "The server had a problem. Try again in a moment. Error: index_rebuild_unavailable",
+    );
+  });
+
+  it("adds the reference to an explained server failure", () => {
+    expect(userMessage(new ApiError(500, "backup_download_failed", "", "3f9a1c2b4d5e"))).toMatch(
+      / Reference: 3f9a1c2b4d5e$/,
+    );
+  });
+
+  it("reads the reference from a server error body", () => {
+    expect(
+      parseApiError(
+        new Error('HTTP 500: {"detail":"internal_server_error","request_id":"3f9a1c2b4d5e"}'),
+      ).requestId,
+    ).toBe("3f9a1c2b4d5e");
   });
 
   it("userMessage parses then maps in one step", () => {
@@ -295,7 +337,10 @@ describe("localized error recovery", () => {
       expect(getErrorMessage("storage_ownership_unverified")).toMatch(/almacenamiento/);
       expect(getErrorMessage("storage_risk_confirmation_required")).toMatch(/confirmar/);
       expect(getErrorMessage("future_backend_code")).toBe(
-        "No se pudo completar esta solicitud. Inténtalo de nuevo.",
+        "No se pudo completar esta solicitud. Inténtalo de nuevo. Error: future_backend_code",
+      );
+      expect(userMessage(new ApiError(500, "internal_server_error", "", "3f9a1c2b4d5e"))).toBe(
+        "El servidor tuvo un problema. Inténtalo de nuevo en un momento. Referencia: 3f9a1c2b4d5e",
       );
     } finally {
       localStorage.removeItem("printstash.locale");

@@ -15,7 +15,7 @@ from sqlmodel import Session
 
 from app.api.edit_preconditions import edit_precondition
 from app.core.security import require_superuser
-from app.db.models import NotificationTarget, User
+from app.db.models import NotificationFailure, NotificationTarget, User
 from app.db.session import get_session
 from app.modules.administration import config_repository, runtime_config
 from app.modules.notifications import editing, notifications
@@ -68,7 +68,8 @@ class ChannelRead(EditingBase):
     events: List[str]
     printer_ids: Optional[List[int]]
     last_status: Optional[str]
-    last_error: Optional[str]
+    last_failure: Optional[NotificationFailure]
+    last_failure_http_status: Optional[int]
     last_delivered_at: Optional[str]
     consecutive_failures: int
 
@@ -227,7 +228,10 @@ async def test_channel(
 ) -> Dict[str, Any]:
     if notifications.get_channel(session, channel_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "channel not found")
-    return await notifications.send_test(channel_id)
+    try:
+        return await notifications.send_test(channel_id)
+    except notifications.NotificationChannelNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "channel not found") from exc
 
 
 @router.get(

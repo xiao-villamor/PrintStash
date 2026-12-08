@@ -15,6 +15,8 @@ from contextlib import ExitStack
 from sqlmodel import Session, col, select
 
 import app.runtime.maintenance as backup_maintenance
+from app.core.logging import get_logger
+from app.core.provider_redaction import redact_exception
 from app.core.time import utcnow
 from app.db.models import (
     BackupDestinationResult,
@@ -25,6 +27,8 @@ from app.db.models import (
 from app.db.session import get_session_factory
 
 from .backup_runs import finish_run, update_result
+
+logger = get_logger(__name__)
 
 _OPEN = ("queued", "running")
 
@@ -154,7 +158,19 @@ def run_retry(attempt_id: str) -> dict:
                             path = resources.enter_context(
                                 verified_survivor(survivor, run)
                             )
-                        except Exception:
+                        except Exception as exc:
+                            # The next survivor may still seed the retry. If none
+                            # does, the user sees only "new backup required"; this
+                            # line keeps the reason each copy was refused.
+                            logger.warning(
+                                "backup retry survivor refused result_id=%s "
+                                "survivor_id=%s reason=%s",
+                                result.id,
+                                survivor.id,
+                                str(exc)
+                                if isinstance(exc, RetryRefused)
+                                else redact_exception(exc),
+                            )
                             continue
                         _record_source(attempt_id, survivor.id)
                         publish_retry(result, run, path)

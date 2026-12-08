@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import mmap
 import os
 import posixpath
@@ -15,7 +16,7 @@ from io import BufferedReader, RawIOBase
 from itertools import islice
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Awaitable, BinaryIO, Iterator, TypeVar
+from typing import Any, Awaitable, BinaryIO, Callable, Iterator, TypeVar
 from urllib.parse import quote, urlsplit, urlunsplit
 
 from app.modules.storage.access_errors import raise_storage_access_error
@@ -160,6 +161,19 @@ class _RemoteAdapter:
                 f"webdav_move_failed:{response.status_code}"
             )
 
+    def _webdav_write_temporary(self, temporary: str, data: bytes | memoryview) -> None:
+        try:
+            self._operator.write(temporary, data)
+        except Exception as exc:
+            raise_storage_access_error(exc)
+            # OpenDAL creates the root collection on a first write, and WsgiDAV
+            # answers 500 to the loser of two racing MKCOLs although the
+            # collection now exists. The temporary key belongs to this call, so
+            # confirm the root and write it once more.
+            if not self._operator.exists("/"):
+                raise
+            self._operator.write(temporary, data)
+
     def _webdav_ensure_parent(self, relative: str) -> None:
         """Create destination collections before the atomic MOVE."""
 
@@ -222,12 +236,12 @@ class _RemoteAdapter:
                             )
                             view = memoryview(mapped)
                             try:
-                                self._operator.write(temporary, view)
+                                self._webdav_write_temporary(temporary, view)
                             finally:
                                 view.release()
                                 mapped.close()
                         else:
-                            self._operator.write(temporary, b"")
+                            self._webdav_write_temporary(temporary, b"")
                     self._webdav_ensure_parent(destination)
                     self._webdav_move_create_only(temporary, destination)
                 finally:
@@ -331,6 +345,14 @@ class _RemoteAdapter:
             modified_at=getattr(metadata, "last_modified", None),
         )
 
+    def _confirmed_absent(self, relative: str) -> bool:
+        """Whether a typed stat reports ``relative`` absent after an untyped failure."""
+        try:
+            self._io_operator.stat(relative)
+        except Exception as exc:
+            return _is_not_found(exc)
+        return False
+
     def read_bytes(self, key: str) -> bytes:
         try:
             return bytes(self._io_operator.read(self._relative(key)))
@@ -429,10 +451,17 @@ class _RemoteAdapter:
             except Exception as exc:
                 operation_timeout()
                 raise_storage_access_error(exc)
-                if _is_not_found(exc):
+                if _is_not_found(exc) or self._confirmed_absent(self._relative(key)):
                     raise FileNotFoundError(key) from exc
                 raise StorageConfigurationError("remote_storage_read_failed") from exc
-            normalized = resources.enter_context(BufferedReader(_RemoteReader(reader)))
+            relative = self._relative(key)
+            normalized = resources.enter_context(
+                BufferedReader(
+                    _RemoteReader(
+                        reader, key, absent=lambda: self._confirmed_absent(relative)
+                    )
+                )
+            )
             yield normalized
 
     def stream_chunks(
@@ -533,11 +562,17 @@ class _RemoteAdapter:
 
 
 class _RemoteReader(RawIOBase):
-    """Normalize transport reads without intercepting exceptions from the consumer."""
+    """Normalize transport reads without intercepting exceptions from the consumer.
 
-    def __init__(self, reader) -> None:
+    OpenDAL opens readers lazily, so a missing object fails on the first read
+    as a bare ``OSError``; ``absent`` confirms that with a typed stat.
+    """
+
+    def __init__(self, reader, key: str, *, absent: Callable[[], bool]) -> None:
         super().__init__()
         self.reader = reader
+        self.key = key
+        self.absent = absent
 
     def readable(self) -> bool:
         return True
@@ -552,6 +587,8 @@ class _RemoteReader(RawIOBase):
         except Exception as exc:
             operation_timeout()
             raise_storage_access_error(exc)
+            if _is_not_found(exc) or self.absent():
+                raise FileNotFoundError(self.key) from exc
             raise StorageConfigurationError("remote_storage_read_failed") from exc
         buffer[: len(chunk)] = chunk
         return len(chunk)
@@ -626,22 +663,47 @@ def opendal_transport_available(kind: TransportKind) -> bool:
     return opendal_available()
 
 
+def _binding_errors(module: str, *names: str) -> tuple[type[BaseException], ...]:
+    """Exception types from an optional binding, or none when it is not installed."""
+    try:
+        imported = importlib.import_module(module)
+    except ImportError:
+        return ()
+    return tuple(getattr(imported, name) for name in names)
+
+
 def _is_collision(exc: Exception) -> bool:
-    """Recognize protocol precondition failures without masking transport errors."""
-    text = str(exc).lower()
-    return isinstance(exc, FileExistsError) or any(
-        marker in text
-        for marker in ("412", "precondition", "already exists", "file exists")
+    """A create-only write the provider refused because the target exists.
+
+    Classified by type only: a provider message can quote "412" or "already
+    exists" from a proxy or path, and reading that as a collision would hide a
+    transport failure. Real S3 refusals arrive as ``ConditionNotMatch``.
+    """
+    return isinstance(
+        exc,
+        (
+            FileExistsError,
+            *_binding_errors(
+                "opendal.exceptions", "AlreadyExists", "ConditionNotMatch"
+            ),
+        ),
     )
 
 
 def _is_not_found(exc: Exception) -> bool:
-    """Normalize provider-specific absence into the StorageBackend contract."""
-    text = str(exc).lower()
-    return (
-        isinstance(exc, (FileNotFoundError, KeyError))
-        or exc.__class__.__name__ == "NotFound"
-        or "404 not found" in text
+    """Provider absence as the StorageBackend contract's ``FileNotFoundError``.
+
+    OpenDAL's operator calls raise a typed ``NotFound`` and AsyncSSH raises
+    ``SFTPNoSuchFile``. OpenDAL's file API raises a bare ``OSError`` instead;
+    ``_RemoteAdapter._confirmed_absent`` covers that case with a typed stat.
+    """
+    return isinstance(
+        exc,
+        (
+            FileNotFoundError,
+            *_binding_errors("opendal.exceptions", "NotFound"),
+            *_binding_errors("asyncssh", "SFTPNoSuchFile"),
+        ),
     )
 
 
@@ -719,6 +781,8 @@ class _ChunkReader(RawIOBase):
             except Exception as exc:
                 operation_timeout()
                 raise_storage_access_error(exc)
+                if _is_not_found(exc):
+                    raise FileNotFoundError(str(exc)) from exc
                 raise StorageConfigurationError("remote_storage_read_failed") from exc
         count = min(len(buffer), len(self._pending))
         buffer[:count] = self._pending[:count]
@@ -927,7 +991,13 @@ class _AsyncSSHSFTPOperator:
             try:
                 await client.stat(current)
             except asyncssh.SFTPNoSuchFile:
-                await client.mkdir(current)
+                try:
+                    await client.mkdir(current)
+                except (asyncssh.SFTPFailure, asyncssh.SFTPFileAlreadyExists):
+                    # Another publisher can create it between the stat and the
+                    # mkdir, which SFTPv3 servers report as a bare failure.
+                    if not await client.isdir(current):
+                        raise
 
     def rename(self, source: str, destination: str) -> None:
         async def operation(client) -> None:

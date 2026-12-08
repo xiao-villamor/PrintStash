@@ -99,7 +99,7 @@ def _file_backed_size(src: IO[bytes]) -> int | None:
     try:
         position = src.tell()
         info = os.fstat(src.fileno())
-    except (AttributeError, OSError, io.UnsupportedOperation):
+    except AttributeError, OSError, io.UnsupportedOperation:
         return None
     if not stat_module.S_ISREG(info.st_mode):
         return None
@@ -394,6 +394,9 @@ class S3StorageBackend(StorageBackend):
         try:
             response = self._client.head_object(Bucket=self._bucket, Key=handle.key)
         except Exception:
+            logger.warning(
+                "S3 completion recovery probe failed key=%s", handle.key, exc_info=True
+            )
             return None
         metadata = response.get("Metadata", {})
         if metadata.get("printstash-create-token") != handle.ownership_token:

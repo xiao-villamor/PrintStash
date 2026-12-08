@@ -296,6 +296,23 @@ describe("getJson", () => {
     },
   );
 
+  it("keeps the server's request id on a failure so it can be reported", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ detail: "internal_server_error", request_id: "3f9a1c2b4d5e" }),
+        {
+          status: 500,
+          headers: { "content-type": "application/json", "X-Request-ID": "3f9a1c2b4d5e" },
+        },
+      ),
+    );
+
+    await expect(getJson("/api/v1/tags")).rejects.toMatchObject({
+      status: 500,
+      requestId: "3f9a1c2b4d5e",
+    });
+  });
+
   it("returns fresh JSON on every transport read", async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ id: 1 }))

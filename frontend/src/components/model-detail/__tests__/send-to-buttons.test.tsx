@@ -24,6 +24,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SendToButtons, type SendToCommands } from "@/components/model-detail/send-to-buttons";
 import { clearLogin } from "@/lib/auth-store";
+import { ApiError } from "@/lib/errors";
 import { storeLogin } from "@/lib/auth";
 import { aRevision, aPrinter, aMetadata } from "@/test-support/factories";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
@@ -176,6 +177,7 @@ function spoolmanStatus(enabled: boolean): SpoolmanStatus {
     connected: enabled,
     version: null,
     error: null,
+    http_status: null,
     native_hook_detected: false,
   };
 }
@@ -189,6 +191,9 @@ interface PanelOptions {
   /** Slicer metadata on the single G-code revision the panel offers. */
   metadata?: MetadataRead | null;
   spools?: SpoolRead[];
+  /** Spoolman is on but its spool list is read over the (stubbed) network. */
+  readSpools?: boolean;
+  printerFilesUnavailable?: ComponentProps<typeof SendToButtons>["printerFilesUnavailable"];
   filename?: string;
   plates?: number[];
   files?: ComponentProps<typeof SendToButtons>["gcodeFiles"];
@@ -203,6 +208,8 @@ function renderPanel({
   onDelivered,
   metadata = null,
   spools,
+  readSpools = false,
+  printerFilesUnavailable,
   filename = "cube.gcode",
   plates,
   files,
@@ -216,8 +223,8 @@ function renderPanel({
   });
   if (plates !== undefined) client.setQueryData(["gcode-plates", 42], { plates });
   client.setQueryData(queryKeys.printers, printers);
-  client.setQueryData(queryKeys.spoolmanStatus, spoolmanStatus(spools !== undefined));
-  client.setQueryData(queryKeys.spools, spools ?? []);
+  client.setQueryData(queryKeys.spoolmanStatus, spoolmanStatus(readSpools || spools !== undefined));
+  if (!readSpools) client.setQueryData(queryKeys.spools, spools ?? []);
 
   const rendered = render(
     <TestRouter>
@@ -247,6 +254,7 @@ function renderPanel({
               ]
             }
             printerFiles={[]}
+            printerFilesUnavailable={printerFilesUnavailable}
           />
         </AuthContext.Provider>
       </QueryClientProvider>
@@ -367,8 +375,8 @@ describe("SendToQueue", () => {
     await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
     await userEvent.click(screen.getAllByRole("button", { name: "Send to printer" }).at(-1)!);
     await act(async () => clearLogin());
-    await act(async () => pending.reject(new Error("printer offline")));
-    expect(screen.queryByText(/Farm printer: printer offline/)).not.toBeInTheDocument();
+    await act(async () => pending.reject(new ApiError(502, "printer_unreachable", "")));
+    expect(screen.queryByText(/Farm printer: /)).not.toBeInTheDocument();
   });
   it("uses provider format capabilities for BGCODE actions", async () => {
     const textOnly = aPrinter({
@@ -412,6 +420,20 @@ describe("SendToQueue", () => {
     );
     expect(app.client.getQueryState(queryKeys.fleetSummary)?.isInvalidated).toBe(true);
   });
+  it("explains a queue the server refused with its code", async () => {
+    enqueueFleetJob.mockRejectedValue(new ApiError(409, "fleet_queue_closed", ""));
+    renderPanel();
+
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Add to queue" }));
+    await userEvent.click(screen.getAllByRole("button", { name: "Add to queue" }).at(-1)!);
+
+    expect(
+      await screen.findByText(
+        "This request could not be completed. Try again. Error: fleet_queue_closed",
+      ),
+    ).toBeInTheDocument();
+  });
   it("adds selected G-code to least-busy fleet queue", async () => {
     renderPanel();
 
@@ -428,6 +450,58 @@ describe("SendToQueue", () => {
         }),
       ),
     );
+  });
+
+  it("shows a spool list Spoolman could not answer as an error with Retry", async () => {
+    const outage = {
+      detail: { code: "spoolman_unavailable", reason: "http", http_status: 401 },
+    };
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(outage), {
+          status: 503,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ id: 3, name: "Galaxy black", remaining_weight: 900 }]), {
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetch);
+    try {
+      renderPanel({ readSpools: true });
+
+      await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+      expect(await screen.findByText("Couldn't load Spoolman spools.")).toBeInTheDocument();
+      expect(screen.getByText("Spoolman answered HTTP 401.")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(await screen.findByRole("radio", { name: /Galaxy black/ })).toBeInTheDocument();
+      expect(screen.queryByText("Couldn't load Spoolman spools.")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("says when it could not check which files are already on the printers", async () => {
+    const retry = vi.fn<() => void>();
+    renderPanel({
+      printerFilesUnavailable: {
+        error: new Error('HTTP 500: {"detail": "boom"}'),
+        retry,
+        retrying: false,
+      },
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+    expect(
+      await screen.findByText("Couldn't check which files are already on the printers."),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
   });
 
   it("warns when the selected spool doesn't have enough filament left, but doesn't block sending", async () => {
@@ -585,13 +659,19 @@ describe("SendToQueue", () => {
   it("reports which printer a partly-failed send did not reach", async () => {
     // "Sent" over a fleet where one machine refused is how somebody walks away
     // from a print that never started.
-    sendToPrinter.mockRejectedValue(new Error("printer offline"));
+    // Each reason is the localized message with its code and reference, so a
+    // report can say what the printer answered.
+    sendToPrinter.mockRejectedValue(new ApiError(502, "printer_unreachable", "", "3f9a1c2b4d5e"));
     renderPanel();
 
     await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
     await userEvent.click(screen.getAllByRole("button", { name: "Send to printer" }).at(-1)!);
 
-    expect(await screen.findByText(/Farm printer: printer offline/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        /Farm printer: The server had a problem\. Try again in a moment\. Error: printer_unreachable Reference: 3f9a1c2b4d5e/,
+      ),
+    ).toBeInTheDocument();
   });
 
   it("will not send once the user deselects every printer", async () => {

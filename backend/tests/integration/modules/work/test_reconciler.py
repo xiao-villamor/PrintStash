@@ -210,6 +210,29 @@ class TestRepair:
 
         assert len(transactions) == 1
 
+    def test_a_bounded_repair_takes_tied_jobs_in_id_order(
+        self,
+        engine: InlineJobEngine,
+        make_job,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setitem(_overlay, "jobs_reconcile_batch", 2)
+        engine.catalog.lanes[PROBE_LANE] = Lane(PROBE_LANE, 10)
+        tied = utcnow() - timedelta(minutes=1)
+        for job_id in ("job-tie-c", "job-tie-a", "job-tie-b"):
+            make_job(kind=REQUESTED, id=job_id, updated_at=tied)
+
+        reconciler_module._repair(
+            _definition(REQUESTED), now=utcnow(), result=reconciler_module.PassResult()
+        )
+
+        attempts = {
+            job_id: _row(db_session, job_id).attempts
+            for job_id in ("job-tie-a", "job-tie-b", "job-tie-c")
+        }
+        assert attempts == {"job-tie-a": 1, "job-tie-b": 1, "job-tie-c": 0}
+
     def test_submits_the_first_attempt_of_a_queued_job(
         self, engine: InlineJobEngine, make_job, db_session: Session
     ) -> None:

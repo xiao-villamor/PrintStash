@@ -22,6 +22,7 @@ import {
   renameBrowserDevice,
   revokeBrowserDevice,
 } from "@/lib/api";
+import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -268,7 +269,7 @@ export function ProviderConnectionsPanel({
                     variant="outline"
                     size="sm"
                     onClick={() => {
-                      void navigator.clipboard?.writeText(pairing.code).then(
+                      void copyText(pairing.code).then(
                         () => toast.success(uiText("Copied")),
                         () => toast.error(uiText("Could not copy.")),
                       );

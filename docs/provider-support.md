@@ -31,7 +31,8 @@ as an advisory only.
   integration. PrintStash resolves material/color only when the same spool is
   available from PrintStash's configured Spoolman inventory. This state is
   labelled externally tracked because it is operator/macro managed, not a
-  physical filament sensor.
+  physical filament sensor. While Spoolman is enabled but unreachable, spool
+  lists show an error with Retry and saved spool assignments are kept.
 - PrusaLink, OctoPrint, and Elegoo feeds are manual in this release.
 
 Provider synchronization can be disabled per printer. Manual state is never

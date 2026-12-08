@@ -20,6 +20,21 @@ describe("SourceSummary", () => {
     expect(screen.getByText("Not recorded")).toBeVisible();
   });
 
+  it("reports an unavailable source read instead of an unrecorded license", async () => {
+    renderApp(
+      <ModelSourceSummary
+        modelId={1}
+        sourceUrl="https://example.test/cube"
+        onAddSource={() => {}}
+      />,
+      { routes: { "GET /api/v1/models/1/provenance": json({ detail: "server_error" }, 500) } },
+    );
+
+    expect(await screen.findByText("Could not load source details.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+    expect(screen.queryByText("Not recorded")).not.toBeInTheDocument();
+  });
+
   it("normalizes safe source links", () => {
     renderApp(<ModelSourceSummary modelId={1} sourceUrl="HTTPS://EXAMPLE.TEST/cube" />);
     expect(screen.getByRole("link", { name: /Source model/ })).toHaveAttribute(

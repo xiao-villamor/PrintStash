@@ -366,5 +366,50 @@ describe("ShareDialog", () => {
         expect(await navigator.clipboard.readText()).toContain("/share/abc123"),
       );
     });
+
+    it("says the new link was not copied when the clipboard refuses", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+      const original = document.execCommand;
+      document.execCommand = () => false;
+      try {
+        renderShare();
+        await screen.findByRole("dialog");
+        await user.click(screen.getByRole("button", { name: /Create link|Create/ }));
+
+        expect(await screen.findByText("Share link created.")).toBeVisible();
+        expect(
+          screen.getByText("Copy failed. Select the text and copy it manually."),
+        ).toBeVisible();
+        expect(screen.queryByText("Share link created and copied.")).toBeNull();
+      } finally {
+        document.execCommand = original;
+        vi.restoreAllMocks();
+      }
+    });
+
+    it("reports a refused copy of the shown link instead of confirming it", async () => {
+      const user = userEvent.setup();
+      renderShare();
+      await screen.findByRole("dialog");
+      await user.click(screen.getByRole("button", { name: /Create link|Create/ }));
+      await screen.findByDisplayValue(/\/share\/abc123/);
+      vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+      const original = document.execCommand;
+      document.execCommand = () => false;
+      try {
+        // SAFETY: the sibling is the icon-only copy button of the created-link row.
+        await user.click(
+          screen.getByDisplayValue(/\/share\/abc123/).nextElementSibling as HTMLElement,
+        );
+
+        expect(
+          await screen.findByText("Copy failed. Select the text and copy it manually."),
+        ).toBeVisible();
+      } finally {
+        document.execCommand = original;
+        vi.restoreAllMocks();
+      }
+    });
   });
 });

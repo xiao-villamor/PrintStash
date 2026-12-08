@@ -8,6 +8,7 @@ import time
 
 from sqlmodel import Session, col, select
 
+from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     File,
@@ -25,13 +26,32 @@ from app.modules.administration.vault_audit_policy import SAFE_REPAIR_ACTIONS, n
 from app.modules.notifications.notifications import enqueue_storage_event
 from app.modules.storage.storage_backend.runtime import get_backend
 
+logger = get_logger(__name__)
+
 
 class AutoRepairStopped(Exception):
     """The operator or policy window stopped repair after the audit result committed."""
 
 
+def finding_details(row: VaultAuditFinding) -> dict[str, object] | None:
+    """The finding's stored details, or ``None`` when the JSON is not an object.
+
+    One damaged row must not stop a run's summary or the findings list, so
+    callers mark it unreadable and keep going; repair refuses it.
+    """
+    try:
+        value = json.loads(row.details_json)
+    except ValueError:
+        value = None
+    if not isinstance(value, dict):
+        logger.error("vault audit finding %s has unreadable details", row.id)
+        return None
+    return value
+
+
 def finding_identity(row: VaultAuditFinding) -> str:
-    details = json.loads(row.details_json)
+    # Unreadable details identify the finding by its display reference.
+    details = finding_details(row) or {}
     identity = next(
         (
             str(details[key])

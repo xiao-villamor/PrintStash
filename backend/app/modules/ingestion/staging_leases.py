@@ -100,6 +100,10 @@ class StagingLeaseNotFoundError(StagingLeaseError):
     """No lease exists for the requested owner."""
 
 
+class StagingLeaseExpired(StagingLeaseError):
+    """The lease's review window ended before the requested transition."""
+
+
 class StagingLeaseAmbiguousError(StagingLeaseError):
     """Multiple leases exist for an owner that requires exactly one."""
 
@@ -998,7 +1002,7 @@ def return_inbox_lease_to_review(
     # expiry validation and the renewed deadline share the same instant.
     current = ensure_utc(now or utcnow())
     if ensure_utc(lease.expires_at) <= current:
-        raise StagingLeaseError("staging lease expired")
+        raise StagingLeaseExpired("staging lease expired")
     lease.job_id = None
     lease.inbox_item_id = inbox_item_id
     lease.expires_at = current + timedelta(days=settings.staging_review_lease_days)
