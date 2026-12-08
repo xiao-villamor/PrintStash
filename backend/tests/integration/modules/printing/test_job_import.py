@@ -146,6 +146,40 @@ def printer(make_printer) -> Printer:
 
 
 class TestRunIdentity:
+    def test_preserves_reports_across_reused_job_id(self, db_session, gcode, printer):
+        first = _run()
+        second = _run(SECOND_START, SECOND_END)
+        first["auxiliary_data"] = [
+            {"provider": "filaman", "name": "spool_ids", "value": [56, None, 56, 19]}
+        ]
+        second["auxiliary_data"] = [
+            {"provider": "spoolman", "name": "spool_ids", "value": [22]}
+        ]
+
+        _import(db_session, gcode, printer, [second, first])
+        _import(db_session, gcode, printer, [second, first])
+
+        assert [
+            [row["spool_id"] for row in job.reported_spools or []]
+            for job in _attempts(db_session, gcode)
+        ] == [[56, 19], [22]]
+
+    def test_keeps_report_without_catalog(self, db_session, gcode, printer):
+        source = _run()
+        source["auxiliary_data"] = [
+            {"provider": "filaman", "name": "spool_ids", "value": [12]}
+        ]
+        _import(db_session, gcode, printer, [_run()])
+        _import(db_session, gcode, printer, [source])
+        [job] = _attempts(db_session, gcode)
+        [spool] = job.reported_spools or []
+
+        assert (spool["spool_id"], spool["provider"], spool["tool_key"]) == (
+            12,
+            "filaman",
+            None,
+        )
+
     def test_imports_each_run_of_one_file(self, db_session, gcode, printer):
         history = [
             _run(SECOND_START, SECOND_END, job_id="000002"),

@@ -36,7 +36,14 @@ from app.modules.printing import filament as filament_svc
 from app.modules.printing import print_results
 from app.modules.printing.costing import cost_profiles
 from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
+from app.modules.printing.spool_history import (
+    SpoolIdentity,
+    apply_reported_spools,
+    catalog_spools_for_history,
+    reported_spools_from_history,
+)
 from app.schemas.models import ImportedPrintJobRead
+from app.schemas.print_spools import ReportedPrintSpool
 
 # Moonraker's terminal history statuses. ``in_progress`` is not an outcome
 # yet: the run is imported once a later report carries its result.
@@ -194,16 +201,25 @@ async def import_print_jobs_from_printer(
         history,
         model_id=model_id,
         printer_id=printer_id,
+        catalog_spools=await catalog_spools_for_history(client, history),
     )
 
 
 def _import_history(
-    history: list[dict[str, Any]], *, model_id: int, printer_id: int
+    history: list[dict[str, Any]],
+    *,
+    model_id: int,
+    printer_id: int,
+    catalog_spools: dict[SpoolIdentity, ReportedPrintSpool],
 ) -> List[ImportedPrintJobRead]:
     """Persist fetched history in a worker-owned synchronous session."""
     with get_session_factory().scoped_session() as session:
         return _import_history_with_session(
-            session, history, model_id=model_id, printer_id=printer_id
+            session,
+            history,
+            model_id=model_id,
+            printer_id=printer_id,
+            catalog_spools=catalog_spools,
         )
 
 
@@ -213,6 +229,7 @@ def _import_history_with_session(
     *,
     model_id: int,
     printer_id: int,
+    catalog_spools: dict[SpoolIdentity, ReportedPrintSpool] | None = None,
 ) -> List[ImportedPrintJobRead]:
     # Serialize imports for this printer before reading its recorded
     # attempts: the writer lock on SQLite, the printer row on PostgreSQL.
@@ -310,6 +327,37 @@ def _import_history_with_session(
         entry = run.entry
         md = metadata.get(run.file_id)
         recorded_job = pairs.get(run.index)
+        reports = reported_spools_from_history(entry.get("auxiliary_data"))
+        if catalog_spools:
+            reports = [
+                catalog_spools.get((row.provider, row.spool_id), row) for row in reports
+            ]
+        printer_job_id = entry.get("job_id")
+        if not isinstance(printer_job_id, str) or not 0 < len(printer_job_id) <= 255:
+            printer_job_id = None
+        if (
+            recorded_job is not None
+            and reports
+            and recorded_job.source != "manual"
+            and _measured_match(run, recorded_job) is not None
+            and recorded_job.provider_job_id in (None, printer_job_id)
+            and (
+                recorded_job.file_id == run.file_id
+                or recorded_job.model_id == sentinel_model_id
+            )
+            and sum(
+                candidate.source != "manual"
+                and candidate.remote_filename.lower() == run.name
+                and candidate.provider_job_id in (None, printer_job_id)
+                and _measured_match(run, candidate) is not None
+                for candidate in recorded
+            )
+            == 1
+        ):
+            if apply_reported_spools(recorded_job, reports):
+                recorded_job.provider_job_id = printer_job_id
+                recorded_job.updated_at = utcnow()
+                session.add(recorded_job)
         if recorded_job is not None and recorded_job.model_id != sentinel_model_id:
             results[run.index] = ImportedPrintJobRead(
                 filename=entry.get("filename", ""),
@@ -338,6 +386,7 @@ def _import_history_with_session(
                 remote_filename=entry.get("filename", ""),
                 state=run.state,
                 source="printer_history",
+                provider_job_id=printer_job_id,
                 started_at=run.started_at,
                 finished_at=run.finished_at,
                 actual_duration_s=int(duration) if duration else None,
@@ -345,9 +394,10 @@ def _import_history_with_session(
                 filament_used_g=filament_svc.mm_to_grams(
                     used_mm, md.material_type if md else None
                 )
-                if used_mm
+                if used_mm and len(reports) <= 1
                 else None,
             )
+            apply_reported_spools(job, reports)
             new_jobs.append(job)
         if job.state == PrintJobState.COMPLETED:
             if profiles is None:
