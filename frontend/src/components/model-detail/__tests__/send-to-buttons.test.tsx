@@ -741,7 +741,11 @@ describe("SendToButtons sliced archives", () => {
   });
 
   it("preselects the sole eligible printer for a manual queue", () => {
-    renderPanel({ open: true, onDelivered: vi.fn(), initialDeliveryMode: "queue" });
+    renderPanel({
+      open: true,
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+      initialDeliveryMode: "queue",
+    });
     expect(screen.getByRole("button", { name: "Printer" })).toHaveTextContent("Farm printer");
     expect(enqueueFleetJob).not.toHaveBeenCalled();
   });
@@ -749,7 +753,7 @@ describe("SendToButtons sliced archives", () => {
   it("asks for a destination when several printers accept the revision", () => {
     renderPanel({
       open: true,
-      onDelivered: vi.fn(),
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
       printers: [printer, { ...printer, id: 8, name: "Other printer" }],
     });
     expect(screen.getByText("Choose a printer to continue.")).toBeVisible();
@@ -757,7 +761,10 @@ describe("SendToButtons sliced archives", () => {
   });
 
   it("keeps a cleared destination after the printer list refreshes", async () => {
-    const { client } = renderPanel({ open: true, onDelivered: vi.fn() });
+    const { client } = renderPanel({
+      open: true,
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+    });
     await userEvent.click(screen.getByRole("button", { name: "Remove Farm printer" }));
     act(() => client.setQueryData(queryKeys.printers, [{ ...printer, name: "Renamed printer" }]));
     expect(screen.getByText("Choose a printer to continue.")).toBeVisible();
