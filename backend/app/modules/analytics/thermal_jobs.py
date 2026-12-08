@@ -125,7 +125,7 @@ def _summarize(ctx: JobContext) -> None:
 def definition() -> JobDefinition:
     return JobDefinition(
         name=JobKind.ANALYTICS_TELEMETRY_SUMMARY,
-        lane=LaneName.MAINTENANCE,
+        lane=LaneName.PERIODIC,
         steps=(Step("analytics.telemetry.summarize_print", _summarize),),
         source=ThermalSummarySource(),
         label="Print telemetry summary",

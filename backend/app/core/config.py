@@ -298,6 +298,10 @@ class Settings(BaseSettings):
     jobs_notify_rate_per_minute: int = Field(default=30, ge=1, le=6000)
     jobs_printing_concurrency: int = Field(default=1, ge=1, le=16)
     jobs_maintenance_concurrency: int = Field(default=1, ge=1, le=16)
+    # Short scheduled upkeep (telemetry samples and summaries, Job housekeeping)
+    # has its own lane, so a long scan or backup on the maintenance lane never
+    # holds a sample back.
+    jobs_periodic_concurrency: int = Field(default=1, ge=1, le=16)
     # AI Search: projection and indexing, captions, and sparse expansion each
     # have their own lane, so a slow caption never holds indexing back.
     jobs_search_concurrency: int = Field(default=1, ge=1, le=16)

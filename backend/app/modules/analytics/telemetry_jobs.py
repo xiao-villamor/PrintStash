@@ -129,7 +129,7 @@ def _sample(ctx: JobContext) -> None:
 def definition() -> JobDefinition:
     return JobDefinition(
         name=JobKind.ANALYTICS_TELEMETRY,
-        lane=LaneName.MAINTENANCE,
+        lane=LaneName.PERIODIC,
         steps=(Step("analytics.telemetry.sample", _sample),),
         source=ScheduleSource(JobKind.ANALYTICS_TELEMETRY, _schedule),
         label="Printer telemetry samples",
