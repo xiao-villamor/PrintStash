@@ -47,7 +47,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - Loading more cards or hovering folders during a scan no longer sends an extra revision check for every page. Each page already names the library state it was read from, and the view uses that to decide whether to refresh.
 - Scrolling a large folder pauses less. The library now windows its grid after 60 cards instead of 120; laying out the extra cards natively made each page that loaded take up to ~400 ms of the browser's time.
 - Moonraker history import records each run of a G-code file as its own attempt, so reprints appear on the Model and count in Statistics. Importing again, or importing a run PrintStash already tracked, no longer adds a duplicate. An unattributed live capture of the run moves onto the Model instead. Runs still in progress wait for a later import, and Klipper shutdowns or disconnects record as failures instead of completions.
-- The container image runs SQLite 3.54.1 instead of Debian's 3.46.1, which carries the WAL-reset corruption race fixed upstream in 3.51.3. The build keeps Debian's compile options and connection defaults and refuses to build if Python would load any other SQLite.
+- The container image runs SQLite 3.54.1 on amd64 and arm64 instead of Debian's 3.46.1, which carries the WAL-reset corruption race fixed upstream in 3.51.3. The build keeps Debian's compile options and connection defaults and refuses to build if Python would load any other SQLite.
 - Exclude prints from Statistics while their printer, Model, Artifact, or collection is in Trash. Restoring those records restores their contribution to the totals.
 
 - Fix browser-extension uploads returning a server error on filesystems that use unsigned 64-bit inode numbers.

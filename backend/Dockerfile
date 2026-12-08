@@ -144,9 +144,12 @@ RUN apt-get update \
     libarchive-tools \
  && rm -rf /var/lib/apt/lists/*
 
-# /usr/local/lib precedes Debian's library directory in the loader cache.
-COPY --from=sqlite-builder /opt/sqlite/lib/ /usr/local/lib/
-RUN ldconfig \
+# ldconfig reads /etc/ld.so.conf.d alphabetically, and aarch64-linux-gnu.conf
+# sorts before libc.conf (/usr/local/lib). A directory registered by a file that
+# sorts first precedes Debian's libsqlite3 on every architecture.
+COPY --from=sqlite-builder /opt/sqlite/lib/ /opt/sqlite/lib/
+RUN echo /opt/sqlite/lib > /etc/ld.so.conf.d/00-printstash-sqlite.conf \
+ && ldconfig \
  && SQLITE_VERSION="$SQLITE_VERSION" python3 -c "import os, sqlite3; \
 assert sqlite3.sqlite_version == os.environ['SQLITE_VERSION'], sqlite3.sqlite_version"
 
