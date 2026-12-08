@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "printstash-core"
 version = "0.0.0"
 description = "Framework-neutral contracts for PrintStash integrations"
-license = "AGPL-3.0-only"
+license = "Elastic-2.0"
 requires-python = ">=3.14"
 dependencies = []
 

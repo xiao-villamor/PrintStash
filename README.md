@@ -9,7 +9,7 @@ A self-hosted library for your 3D printing workflow. Browse models from local fo
 [![Release](https://img.shields.io/github/v/release/xiao-villamor/PrintStash?style=flat&label=Release&labelColor=252c36&color=414b5b)](https://github.com/xiao-villamor/PrintStash/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/xiao-villamor/PrintStash/ci.yml?branch=main&style=flat&label=CI&labelColor=252c36)](https://github.com/xiao-villamor/PrintStash/actions/workflows/ci.yml)
 [![Docker on GHCR](https://img.shields.io/badge/Docker-GHCR-414b5b?style=flat&labelColor=252c36&logo=docker&logoColor=white)](https://github.com/xiao-villamor/PrintStash/pkgs/container/printstash)
-[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-414b5b?style=flat&labelColor=252c36)](./LICENSE)
+[![License: Elastic-2.0](https://img.shields.io/badge/License-Elastic--2.0-414b5b?style=flat&labelColor=252c36)](./LICENSE)
 [![Core: stable](https://img.shields.io/badge/Core-Stable-225b48?style=flat&labelColor=252c36)](#project-status--roadmap)
 [![Integrations: beta](https://img.shields.io/badge/Integrations-Beta-714b27?style=flat&labelColor=252c36)](#printer-compatibility)
 
@@ -125,7 +125,8 @@ for the database changes and rollback steps.
 
 ## Contributing
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for development and contribution guidelines.
+See [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull request. Code
+contributions require an issue a maintainer has accepted first.
 [Report bugs](https://github.com/xiao-villamor/PrintStash/issues),
 [discuss ideas](https://github.com/xiao-villamor/PrintStash/discussions), or help
 with translations, documentation, and printer testing.
@@ -136,11 +137,17 @@ Report vulnerabilities through [SECURITY.md](./SECURITY.md).
 
 ## License
 
-[GNU AGPL-3.0](./LICENSE).
+PrintStash is source-available under the [Elastic License 2.0](./LICENSE)
+(ELv2). You may use, copy, modify, and self-host it, including inside your
+business. You may not provide PrintStash to third parties as a hosted or
+managed service, or remove or circumvent its license keys and notices.
+
+Releases published before this change remain available under the GNU AGPL-3.0
+they were released with.
 
 ## Trademark
 
-PrintStash is the name and mark of this self-hosted, open-source project,
+PrintStash is the name and mark of this self-hosted, source-available project,
 published at [xiao-villamor/PrintStash](https://github.com/xiao-villamor/PrintStash)
 and [printstash.org](https://www.printstash.org). It is not affiliated with,
 endorsed by, or connected to any separately hosted service using the same name.

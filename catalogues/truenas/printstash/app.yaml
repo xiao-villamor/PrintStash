@@ -4,7 +4,7 @@ categories:
 - productivity
 changelog_url: https://github.com/xiao-villamor/PrintStash/releases
 date_added: '2026-10-21'
-description: Open-source, self-hosted library for 3D printing. Organize your models,
+description: Source-available, self-hosted library for 3D printing. Organize your models,
   keep the G-code that works, and manage your printers from one web app.
 home: https://printstash.org
 host_mounts: []
