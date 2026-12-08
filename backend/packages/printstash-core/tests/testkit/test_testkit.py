@@ -135,7 +135,7 @@ class TestPrintSim:
 
 
 class TestMoonrakerHistory:
-    def test_reports_when_a_completed_run_started_and_ended(self) -> None:
+    def test_reports_when_a_completed_run_started(self) -> None:
         now = [10.0]
         state = MockState(total_mm=100.0, total_seconds=20.0, print_seconds=10.0)
         state.sim = _sim(now)

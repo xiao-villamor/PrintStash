@@ -1374,6 +1374,17 @@ describe("ModelBrowser", () => {
       expect(requestsFor(requests, "/api/v1/models/facets", "parts/brackets")).toHaveLength(0);
     });
 
+    it("leaves a folder alone that scrolls under a still pointer", async () => {
+      const { requests } = renderVault({ at: "/?c=parts", collections: PARTS_TREE });
+      await screen.findByRole("heading", { name: "Parts" });
+
+      // A scroll stopping under the cursor enters the card without moving it.
+      fireEvent.pointerEnter(await folderCard("parts/brackets"));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+
+      expect(requestsFor(requests, "/api/v1/models/browse", "parts/brackets")).toHaveLength(0);
+    });
+
     // No direct entries. The server resolves automatic scope on its first page.
     const autoScopeBrowse = {
       "GET /api/v1/models/browse": json({
