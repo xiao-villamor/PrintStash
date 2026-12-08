@@ -1386,7 +1386,12 @@ test.describe("model detail route", () => {
           slots,
           tools: [
             {
-              requirement: { tool_index: 1, material_type: "PETG", color_hex: "#FF4949" },
+              requirement: {
+                tool_index: 1,
+                material_type: "PETG",
+                color_hex: "#FF4949",
+                weight_g: 93.72,
+              },
               match: { state: "matched", slot: slots[1] },
             },
           ],
@@ -1424,6 +1429,103 @@ test.describe("model detail route", () => {
       start_print: false,
       spool_id: null,
       spool_plan: [{ tool_index: 1, spool_id: 4 }],
+    });
+  });
+
+  test("Prepare print confirms a newly insufficient spool before sending", async ({ page }) => {
+    const printer = aPrinter({ id: 7, name: "Workshop printer" });
+    const slots = [0, 1, 2, 3].map((index) => ({
+      key: String(index),
+      label: `Box slot ${index + 1}`,
+      state: index === 3 ? "empty" : "loaded",
+      spool_id: index === 1 ? 4 : null,
+      spool_name: index === 1 ? "Grey" : null,
+      spool_filament_id: index === 1 ? 8 : null,
+      material: index === 1 ? "PETG" : null,
+      color_hex: index === 1 ? "#808080" : null,
+      remaining_weight_g: index === 1 ? 150 : null,
+    }));
+    await page.route("**/api/v1/printers", (route) => route.fulfill({ json: [printer] }));
+    let remaining = 150;
+    await page.route("**/api/v1/printers/7/prepare-print?*", (route) => {
+      const slot = { ...slots[1], remaining_weight_g: remaining };
+      return route.fulfill({
+        json: {
+          slots: slots.map((entry, index) => (index === 1 ? slot : entry)),
+          tools: [
+            {
+              requirement: {
+                tool_index: 1,
+                material_type: "PETG",
+                color_hex: "#FF4949",
+                weight_g: 63.72,
+              },
+              match: { state: "matched", slot },
+            },
+            {
+              requirement: {
+                tool_index: 2,
+                material_type: "PETG",
+                color_hex: "#808080",
+                weight_g: 30,
+              },
+              match: { state: "matched", slot },
+            },
+          ],
+        },
+      });
+    });
+    await page.route("**/api/v1/spoolman", (route) =>
+      route.fulfill({ json: { enabled: true, connected: true } }),
+    );
+    await page.route("**/api/v1/fleet/compatibility", (route) =>
+      route.fulfill({ json: { file_id: 2, requirements: [], printers: [] } }),
+    );
+    let sends = 0;
+    await page.route("**/api/v1/printers/7/send", (route) => {
+      sends++;
+      return route.fulfill({ status: 409, json: { detail: "printer_unreachable" } });
+    });
+    await page.goto("/models/1");
+    await collapseNavigationSidebar(page);
+    await page.getByRole("button", { name: "Prepare print", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Prepare print", exact: true });
+    await dialog.getByRole("button", { name: "Destination", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "Destination", exact: true });
+    const option = picker.getByRole("option", { name: /^Workshop printer/ });
+    if ((await option.getAttribute("aria-selected")) !== "true") await option.click();
+    await picker.getByRole("button", { name: "Done" }).click();
+    const setup = dialog.getByRole("region", { name: "Loaded printer slots" });
+    await expect(setup.getByText("Box slot 4")).toBeVisible();
+    await expect(setup.getByText("Grey · #4 · PETG · 150g")).toBeVisible();
+    await expect(setup.getByText(/T1 · PETG.*Box slot 2 · Grey · #4/)).toBeVisible();
+    await expect(setup.getByText("Sliced color #FF4949 · Loaded color #808080")).toBeVisible();
+    remaining = 70;
+    const send = dialog.getByRole("button", { name: "Send to printer", exact: true });
+    const warning = page.getByRole("dialog", { name: "Not enough filament" });
+    await send.click();
+    await expect(warning.getByText(/Workshop printer.*Box slot 2.*Grey.*#4/)).toBeVisible();
+    await expect(warning.getByText(/Need 93.72.*70.*23.72/)).toBeVisible();
+    await warning.getByRole("button", { name: "Cancel" }).click();
+    await expect(warning).toBeHidden();
+    expect(sends).toBe(0);
+    await send.click();
+    await expect(warning).toBeVisible();
+    remaining = 60;
+    await warning.getByRole("button", { name: "Send anyway" }).click();
+    await expect(warning.getByText(/Need 93.72.*60.*33.72/)).toBeVisible();
+    expect(sends).toBe(0);
+    const sent = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().endsWith("/printers/7/send"),
+    );
+    await warning.getByRole("button", { name: "Send anyway" }).click();
+    expect((await sent).postDataJSON()).toMatchObject({
+      start_print: false,
+      spool_id: null,
+      spool_plan: [
+        { tool_index: 1, spool_id: 4 },
+        { tool_index: 2, spool_id: 4 },
+      ],
     });
   });
 

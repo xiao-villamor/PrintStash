@@ -349,7 +349,12 @@ export interface PrepareLoadedSlot {
 export interface PreparePrintRead {
   slots: PrepareLoadedSlot[];
   tools: Array<{
-    requirement: { tool_index: number; material_type: string; color_hex: string | null };
+    requirement: {
+      tool_index: number;
+      material_type: string;
+      color_hex: string | null;
+      weight_g?: number | null;
+    };
     match: {
       state: "matched" | "unmapped" | "unavailable" | "material_mismatch" | "unknown_spool";
       slot: PrepareLoadedSlot | null;

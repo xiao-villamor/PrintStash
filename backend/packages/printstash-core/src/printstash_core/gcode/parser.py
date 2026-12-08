@@ -135,6 +135,11 @@ _USED_SLOTS_RE = re.compile(
     r"^;[ \t]*filament:[ \t]*([\d,; \t]+?)[ \t]*\r?$", re.MULTILINE
 )
 
+_PER_TOOL_WEIGHT_RE = re.compile(
+    rf"^;[ 	]*filament used \[g\][ 	]*=[ 	]*{_NUMBER_LIST}[ 	]*\r?$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
 _FILAMENT_COLOR_PATTERNS = (
     re.compile(r";\s*filament_colou?r\s*=\s*([^\r\n]+)", re.IGNORECASE),
     re.compile(r";\s*filament colou?r\s*[:=]\s*([^\r\n]+)", re.IGNORECASE),
@@ -283,6 +288,34 @@ def _used_slots(text: str, slot_count: int) -> tuple[int, ...] | None:
     return in_range if in_range and len(in_range) == len(slots) else None
 
 
+def _tool_weights(
+    text: str, used: tuple[int, ...] | None, slot_count: int, plate_weight: float | None
+) -> dict[int, float]:
+    if used is None:
+        return {}
+    match = _PER_TOOL_WEIGHT_RE.search(text)
+    if match:
+        values = match.group(1).split(",")
+        if len(values) == slot_count:
+            try:
+                weights = [float(value) for value in values]
+            except ValueError:
+                return {}
+            if all(
+                math.isfinite(weight) and weight > 0
+                for weight in (weights[i] for i in used)
+            ):
+                return {index: weights[index] for index in used}
+    if (
+        len(used) == 1
+        and plate_weight is not None
+        and math.isfinite(plate_weight)
+        and plate_weight > 0
+    ):
+        return {used[0]: plate_weight}
+    return {}
+
+
 def _slot_value(values: list[str], slot: int) -> str | None:
     if len(values) == 1:
         # One value is a setting shared by every slot, not a per-slot list.
@@ -340,6 +373,8 @@ def parse(path: Path) -> GcodeMetadata:
     brand_values = _split_slicer_list(_value(text, "material_brand"))
     used = _used_slots(text, len(material_values))
     slots = used if used is not None else tuple(range(len(material_values)))
+    plate_weight = _to_total(_value(text, "filament_weight_g"))
+    weights = _tool_weights(text, used, len(material_values), plate_weight)
     color_text = _first_match(text, _FILAMENT_COLOR_PATTERNS)
     if color_text is None and used is not None and not is_bgcode(path):
         # Long Orca footers can put the color outside the compact summary window.
@@ -353,6 +388,7 @@ def parse(path: Path) -> GcodeMetadata:
             MaterialRequirement(
                 tool_index=index,
                 material_type=material_values[index],
+                weight_g=weights.get(index),
                 color_hex=(
                     _normalise_color(color_values[index])
                     if index < len(color_values)
@@ -391,7 +427,7 @@ def parse(path: Path) -> GcodeMetadata:
         estimated_time_s=(
             parse_duration(estimated_time) if estimated_time is not None else None
         ),
-        filament_weight_g=_to_total(_value(text, "filament_weight_g")),
+        filament_weight_g=plate_weight,
         filament_length_mm=filament_length_mm,
         filament_cost=_to_float(_value(text, "filament_cost")),
         # A plate mixing materials reports its first used slot; the per-tool

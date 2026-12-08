@@ -693,3 +693,19 @@ class TestParseWindow:
         # Cura reports metres while every other slicer reports millimetres, and
         # the stored field is millimetres.
         assert parser.parse(path).filament_length_mm == 1500
+
+
+def test_per_tool_weight_prefers_indexed_usage_to_plate_total(tmp_path: Path):
+    path = tmp_path / "plate.gcode"
+    path.write_text(
+        "; filament: 2, 3\n"
+        "; filament_type = PLA;PETG;PETG\n"
+        "; total filament used [g] = 110.97\n"
+        "; filament used [g] = 0,93.72,17.25\n"
+    )
+    requirements = parse(path).material_requirements
+    assert requirements is not None
+    assert [(r.tool_index, r.weight_g) for r in requirements] == [
+        (1, 93.72),
+        (2, 17.25),
+    ]

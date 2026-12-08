@@ -16,6 +16,7 @@ class MaterialRequirement:
     tool_index: int
     material_type: str
     color_hex: str | None = None
+    weight_g: float | None = None
 
     def to_legacy_dict(self) -> LegacyMaterialRequirement:
         """Serialize to the mapping consumed by the existing application."""

@@ -10,6 +10,7 @@ import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { getPreparePrint } from "@/lib/api/printers";
 import type { PreparePrintRead } from "@/types/printers";
 import { LoadedSpoolReview } from "./loaded-spool-review";
+import { loadedSpoolWeightWarnings } from "./loaded-spool-weight";
 import { refreshFleet } from "@/features/printers/queries";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 
@@ -30,7 +31,7 @@ import {
   sendToPrinter,
 } from "@/lib/api";
 import { usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
-import { formatGrams } from "@/lib/format";
+import { formatGrams, formatNumber } from "@/lib/format";
 import { displayModelName } from "@/lib/display-name";
 import { createTask, updateTask } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
@@ -65,6 +66,10 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Localized } from "@/components/ui/localized";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
+
+function formatSpoolWeight(weight: number) {
+  return formatNumber(weight, { style: "unit", unit: "gram", maximumFractionDigits: 4 });
+}
 
 function loadedSpoolPlan(setup: PreparePrintRead | undefined) {
   return (
@@ -227,6 +232,11 @@ export function SendToButtons({
   const deliveryModeName = useId();
   const [compatibility, setCompatibility] = useState<CompatibilityRead | null>(null);
   const [confirmMismatch, setConfirmMismatch] = useState(false);
+  const [confirmWeight, setConfirmWeight] = useState<{
+    scope: string;
+    allowMismatch: boolean;
+    warnings: ReturnType<typeof loadedSpoolWeightWarnings>;
+  } | null>(null);
   useEffect(() => {
     if (user && !user.is_superuser) setRoutingStrategy("manual");
   }, [user]);
@@ -368,7 +378,7 @@ export function SendToButtons({
     else toast.success(message);
   }
 
-  async function send(allowMismatch = false) {
+  async function send(allowMismatch = false, acceptedWarnings?: string) {
     if (sending || checkingSpools) return;
     const session = getSessionVersion();
     if (!selectedFile || !plateReady || (deliveryMode === "queue" && !validQuantity)) return;
@@ -396,17 +406,25 @@ export function SendToButtons({
         return;
       }
     }
-    if (loadedPlan) {
+    const checkLoadedWeight = deliveryMode === "send" && proposedPlan.length > 0;
+    if (loadedPlan || checkLoadedWeight) {
       setSending(true);
       try {
         const current = await setup.refetch();
         requireSessionVersion(session);
         if (
           current.isError ||
-          JSON.stringify(loadedSpoolPlan(current.data)) !== JSON.stringify(loadedPlan)
+          JSON.stringify(loadedSpoolPlan(current.data)) !== JSON.stringify(proposedPlan)
         ) {
           setError(uiText("Loaded spools changed. Review the plate before sending."));
           return;
+        }
+        if (checkLoadedWeight) {
+          const warnings = loadedSpoolWeightWarnings(current.data);
+          if (warnings.length > 0 && JSON.stringify(warnings) !== acceptedWarnings) {
+            setConfirmWeight({ scope: setupScope, allowMismatch, warnings });
+            return;
+          }
         }
       } catch (e: unknown) {
         if (session === getSessionVersion()) setError(userMessage(e));
@@ -698,6 +716,8 @@ export function SendToButtons({
         }`
       : null;
 
+  const weightWarning = showSend && confirmWeight?.scope === setupScope ? confirmWeight : null;
+
   return (
     <Localized>
       <>
@@ -714,6 +734,39 @@ export function SendToButtons({
           )}
           confirmLabel={uiText("Print anyway")}
         />
+        <ConfirmModal
+          open={weightWarning !== null}
+          onClose={() => setConfirmWeight(null)}
+          onConfirm={() => {
+            if (!weightWarning) return;
+            setConfirmWeight(null);
+            void send(weightWarning.allowMismatch, JSON.stringify(weightWarning.warnings));
+          }}
+          title={
+            weightWarning?.warnings.some(({ missing }) => missing !== null)
+              ? uiText("Not enough filament")
+              : uiText("Could not verify filament weight")
+          }
+          description={uiText("Check the loaded spools before sending this plate.")}
+          confirmLabel={uiText("Send anyway")}
+        >
+          <ul className="space-y-2 text-sm">
+            {weightWarning?.warnings.map(({ id, label, usage, remaining, missing }) => (
+              <li key={id}>
+                <div className="font-medium">{[selectedPrinters[0]?.name, label].join(" · ")}</div>
+                <div className="text-muted-foreground">
+                  {missing === null || usage === null || remaining === null
+                    ? uiText("Estimated usage or remaining weight is unknown.")
+                    : uiText("Need {value1} · Remaining {value2} · Short by {value3}", {
+                        value1: formatSpoolWeight(usage),
+                        value2: formatSpoolWeight(remaining),
+                        value3: formatSpoolWeight(missing),
+                      })}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </ConfirmModal>
         {showPrinterStatus && (
           <div className={compact ? "detail-printer-status" : "space-y-3"}>
             {compact ? (
