@@ -19,7 +19,7 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
-from opendal.exceptions import NotFound
+from opendal.exceptions import NotFound, Unexpected
 
 from app.modules.storage import remote_io_adapters, storage_opendal
 from app.modules.storage.remote_io import RemoteEntry
@@ -940,6 +940,68 @@ class TestOpenDALStorageBackend:
 
         assert receipt.size == 0
         assert operator.objects["thumbs/31.webp"] == b""
+
+    @staticmethod
+    def _root_race(
+        monkeypatch: pytest.MonkeyPatch, operator: _MemoryOperator, *, root_exists: bool
+    ) -> list[str]:
+        """Fail the first temporary write as WsgiDAV does for a lost MKCOL race."""
+        attempts: list[str] = []
+        write = operator.write
+
+        def racing_write(key: str, data: bytes | memoryview) -> None:
+            attempts.append(key)
+            if len(attempts) == 1:
+                raise Unexpected("Unexpected (temporary) at write => 500")
+            write(key, data)
+
+        monkeypatch.setattr(operator, "write", racing_write)
+        monkeypatch.setattr(
+            operator,
+            "exists",
+            lambda key: root_exists if key == "/" else key in operator.objects,
+        )
+        return attempts
+
+    def test_writes_the_temporary_again_after_a_confirmed_root_race(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        operator = _MemoryOperator()
+        backend = _backend(
+            _spec(options={"endpoint_url": "https://dav.example", "root": "vault"}),
+            operator=operator,
+        )
+        monkeypatch.setattr(backend, "_webdav_ensure_parent", lambda _relative: None)
+        attempts = self._root_race(monkeypatch, operator, root_exists=True)
+
+        def request(_method: str, *_args, **_kwargs) -> httpx.Response:
+            temporary = next(
+                key for key in operator.objects if key.startswith(".printstash-tmp-")
+            )
+            operator.objects["thumbs/36.webp"] = operator.objects.pop(temporary)
+            return httpx.Response(201)
+
+        monkeypatch.setattr(httpx, "request", request)
+        backend.create_bytes(b"http", backend.thumbnail_key(36))
+
+        assert operator.objects["thumbs/36.webp"] == b"http"
+        assert len(attempts) == 2
+
+    def test_propagates_a_temporary_write_failure_without_a_root(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        operator = _MemoryOperator()
+        backend = _backend(
+            _spec(options={"endpoint_url": "https://dav.example", "root": "vault"}),
+            operator=operator,
+        )
+        monkeypatch.setattr(backend, "_webdav_ensure_parent", lambda _relative: None)
+        attempts = self._root_race(monkeypatch, operator, root_exists=False)
+
+        with pytest.raises(Unexpected):
+            backend.create_bytes(b"http", backend.thumbnail_key(37))
+
+        assert len(attempts) == 1
 
     def test_preserves_http_publication_failure_when_cleanup_fails(
         self, monkeypatch: pytest.MonkeyPatch

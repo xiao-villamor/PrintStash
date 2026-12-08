@@ -161,6 +161,19 @@ class _RemoteAdapter:
                 f"webdav_move_failed:{response.status_code}"
             )
 
+    def _webdav_write_temporary(self, temporary: str, data: bytes | memoryview) -> None:
+        try:
+            self._operator.write(temporary, data)
+        except Exception as exc:
+            raise_storage_access_error(exc)
+            # OpenDAL creates the root collection on a first write, and WsgiDAV
+            # answers 500 to the loser of two racing MKCOLs although the
+            # collection now exists. The temporary key belongs to this call, so
+            # confirm the root and write it once more.
+            if not self._operator.exists("/"):
+                raise
+            self._operator.write(temporary, data)
+
     def _webdav_ensure_parent(self, relative: str) -> None:
         """Create destination collections before the atomic MOVE."""
 
@@ -223,12 +236,12 @@ class _RemoteAdapter:
                             )
                             view = memoryview(mapped)
                             try:
-                                self._operator.write(temporary, view)
+                                self._webdav_write_temporary(temporary, view)
                             finally:
                                 view.release()
                                 mapped.close()
                         else:
-                            self._operator.write(temporary, b"")
+                            self._webdav_write_temporary(temporary, b"")
                     self._webdav_ensure_parent(destination)
                     self._webdav_move_create_only(temporary, destination)
                 finally:
@@ -978,7 +991,13 @@ class _AsyncSSHSFTPOperator:
             try:
                 await client.stat(current)
             except asyncssh.SFTPNoSuchFile:
-                await client.mkdir(current)
+                try:
+                    await client.mkdir(current)
+                except (asyncssh.SFTPFailure, asyncssh.SFTPFileAlreadyExists):
+                    # Another publisher can create it between the stat and the
+                    # mkdir, which SFTPv3 servers report as a bare failure.
+                    if not await client.isdir(current):
+                        raise
 
     def rename(self, source: str, destination: str) -> None:
         async def operation(client) -> None:
