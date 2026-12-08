@@ -803,14 +803,19 @@ function ModelDetailPresentation({
         f.file_type === "fbx" ||
         f.file_type === "step"),
   );
-  const meshFile =
-    meshCandidates.find((file) => file.id === requestedArtifact) ?? meshCandidates[0];
-  const geometryMeasurement = useMeshGeometryMeasurement(meshFile ?? null);
-  const hasGcode = gcodeFiles.length > 0;
-  const sliceableFile = sourceFiles.find((file) => ["stl", "3mf", "obj"].includes(file.file_type));
   const editableSource = sourceFiles.find(
     (file) => file.file_type === "3mf" && !file.is_external && file.project_source_id === undefined,
   );
+  const latestProject = editableProjectTarget(editableSource, sourceFiles, true);
+  const meshFile =
+    meshCandidates.find((file) => file.id === requestedArtifact) ??
+    meshCandidates.find(
+      (file) => file.id === latestProject?.fileId && file.project_source_id !== undefined,
+    ) ??
+    meshCandidates[0];
+  const geometryMeasurement = useMeshGeometryMeasurement(meshFile ?? null);
+  const hasGcode = gcodeFiles.length > 0;
+  const sliceableFile = sourceFiles.find((file) => ["stl", "3mf", "obj"].includes(file.file_type));
   const { sources: toolpathFiles, availability: toolpathAvailability } =
     useToolpathSources(sortedFiles);
   const hasToolpathPreview = toolpathAvailability === "available";
@@ -1704,11 +1709,7 @@ function ModelDetailPresentation({
                       profiles={summaryProfiles?.filter((item) => item.model_id === model.id)}
                       jobs={canViewPrinters && printJobQuery.isSuccess ? printJobs : null}
                       source={sliceableFile}
-                      orcaProject={
-                        canEditModel
-                          ? editableProjectTarget(editableSource, sourceFiles, true)
-                          : undefined
-                      }
+                      orcaProject={canEditModel ? latestProject : undefined}
                       onReview={inspectRecommended}
                       onMarkKnownGood={
                         canEditModel &&

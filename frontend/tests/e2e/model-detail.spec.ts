@@ -1934,6 +1934,31 @@ test.describe("model detail route", () => {
 });
 
 test.describe("Orca project history", () => {
+  test("previews the latest Orca project by default and honors an explicit file", async ({
+    page,
+  }) => {
+    const source = aRevision({ id: 7, file_type: "3mf", version: 1 });
+    const older = aRevision({ id: 8, file_type: "3mf", version: 2, project_source_id: 7 });
+    const latest = aRevision({ id: 9, file_type: "3mf", version: 3, project_source_id: 7 });
+    await page.route("**/api/v1/models/1", (route) =>
+      route.fulfill({ json: aModel({ files: [source, older, latest] }) }),
+    );
+    await page.route(/\/api\/v1\/files\/[789]\/stl$/, (route) =>
+      route.fulfill({ status: 404, json: { detail: "No preview in test fixture" } }),
+    );
+
+    for (const [url, fileId] of [
+      ["/models/1", 9],
+      ["/models/1?artifact=7", 7],
+      ["/models/1?artifact=8", 8],
+    ] as const) {
+      await page.goto("about:blank");
+      const requested = page.waitForRequest(/\/api\/v1\/files\/[789]\/stl$/, { timeout: 10000 });
+      await page.goto(url);
+      expect(new URL((await requested).url()).pathname).toBe(`/api/v1/files/${fileId}/stl`);
+    }
+  });
+
   test("opens the current Orca project or an explicit version from Model details", async ({
     page,
   }, testInfo) => {
