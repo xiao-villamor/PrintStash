@@ -2448,6 +2448,7 @@
   "settings.auditFileMetadataModified": "{type} · Size unavailable · Modified {modified}",
   "settings.auditFileMetadataUnavailable": "{type} · Size and modification time unavailable",
   "settings.auditMarkReviewed": "Mark reviewed",
+  "settings.auditDetailsUnreadable": "This finding's stored details can't be read, so it can't be repaired automatically. Mark it reviewed and run the audit again.",
   "settings.auditMarkedReviewed": "Marked as reviewed. No files were changed.",
   "settings.auditReviewed": "Reviewed",
   "settings.providerConnections.title": "Provider connections",

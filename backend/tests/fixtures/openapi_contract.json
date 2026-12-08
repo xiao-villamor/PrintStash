@@ -29394,6 +29394,11 @@
             "title": "Details",
             "type": "object"
           },
+          "details_unreadable": {
+            "default": false,
+            "title": "Details Unreadable",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "integer"

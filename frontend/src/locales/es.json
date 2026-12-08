@@ -2448,6 +2448,7 @@
   "settings.auditFileMetadataModified": "{type} · Tamaño no disponible · Modificado {modified}",
   "settings.auditFileMetadataUnavailable": "{type} · Tamaño y fecha de modificación no disponibles",
   "settings.auditMarkReviewed": "Marcar como revisado",
+  "settings.auditDetailsUnreadable": "Los detalles guardados de este hallazgo no se pueden leer, así que no se puede reparar automáticamente. Márcalo como revisado y vuelve a ejecutar la auditoría.",
   "settings.auditMarkedReviewed": "Marcado como revisado. No se modificó ningún archivo.",
   "settings.auditReviewed": "Revisado",
   "settings.providerConnections.title": "Conexiones de proveedores",

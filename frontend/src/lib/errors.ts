@@ -127,6 +127,7 @@ const ERROR_MESSAGES = {
   model_not_found: "This model no longer exists.",
   storage_ownership_unverified:
     "This item was not deleted because storage ownership could not be verified. Check Storage health before retrying.",
+  audit_finding_details_unreadable: "settings.auditDetailsUnreadable",
   storage_risk_confirmation_required:
     "Permanent deletion needs storage-risk confirmation. Refresh this page and review the confirmation before retrying.",
   // Background work

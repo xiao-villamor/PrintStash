@@ -14,6 +14,7 @@ from sqlmodel import Session, col, select
 
 import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
+from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
@@ -41,6 +42,7 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.administration import audit
+from app.modules.administration.vault_audit_results import finding_details
 from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_utils import OwnedBlob, ownership_snapshot
@@ -89,15 +91,19 @@ def _unowned_storage_details(key: str) -> dict[str, int | str]:
     return details
 
 
-def _details(row: VaultAuditFinding) -> dict:
-    try:
-        value = json.loads(row.details_json or "{}")
-    except TypeError, ValueError:
-        return {}
-    return value if isinstance(value, dict) else {}
+_DETAILS_UNREADABLE = "audit_finding_details_unreadable"
+
+
+def _repair_target(details: dict[str, object] | None, key: str) -> int:
+    """The row id a repair acts on; damaged details refuse instead of guessing."""
+    value = None if details is None else details.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise OperationError(_DETAILS_UNREADABLE, kind=ErrorKind.UNPROCESSABLE)
+    return value
 
 
 def finding_read(row: VaultAuditFinding) -> VaultAuditFindingRead:
+    details = finding_details(row)
     return VaultAuditFindingRead(
         id=row.id,
         run_id=row.run_id,
@@ -107,7 +113,8 @@ def finding_read(row: VaultAuditFinding) -> VaultAuditFindingRead:
         resource_identifier=row.resource_identifier,
         repair_action=row.repair_action,
         state=row.state,
-        details=_details(row),
+        details={} if details is None else details,
+        details_unreadable=details is None,
         created_at=row.created_at,
         resolved_at=row.resolved_at,
         resolved_by=row.resolved_by,
@@ -1146,16 +1153,16 @@ def repair_finding(
         return None
     if row.state == VaultAuditFindingState.RESOLVED:
         return row
-    details = _details(row)
+    details = finding_details(row)
     ok = False
     if row.repair_action == "regenerate_thumbnail":
-        ok = _regenerate_thumbnail(session, int(details["model_id"]))
+        ok = _regenerate_thumbnail(session, _repair_target(details, "model_id"))
     elif row.repair_action == "restore_recommended_revision":
-        ok = _restore_recommended(session, int(details["model_id"]))
+        ok = _restore_recommended(session, _repair_target(details, "model_id"))
     elif row.repair_action == "reparse_metadata":
-        ok = _reparse_metadata(session, int(details["file_id"]))
+        ok = _reparse_metadata(session, _repair_target(details, "file_id"))
     elif row.repair_action == "retry_pending_import":
-        item = session.get(InboxItem, int(details["inbox_item_id"]))
+        item = session.get(InboxItem, _repair_target(details, "inbox_item_id"))
         if item is not None and item.state in {
             InboxItemState.FAILED,
             InboxItemState.RESOLVING,
@@ -1175,7 +1182,7 @@ def repair_finding(
     elif row.repair_action == "rescan_external_library":
         from app.modules.sources.external_library import scan_library
 
-        summary = scan_library(int(details["library_id"]))
+        summary = scan_library(_repair_target(details, "library_id"))
         ok = not bool(summary.get("aborted_unmounted"))
     if not ok:
         return row

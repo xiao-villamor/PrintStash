@@ -16,6 +16,7 @@ import app.modules.backups.backup.catalogue as backup_catalogue
 import app.modules.backups.backup.contracts as backup_contracts
 import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
+from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.models import (
     Collection,
@@ -677,17 +678,64 @@ class TestReadRun:
         assert summary.findings == []
 
 
+def _finding_with_details(
+    session: Session, details_json: str, *, repair_action: str | None = None
+) -> VaultAuditFinding:
+    user = _make_user(session, "details-owner")
+    run = _make_run(session, user)
+    finding = VaultAuditFinding(
+        run_id=run.id,
+        code="thumbnail_missing",
+        severity=VaultAuditSeverity.WARNING,
+        resource_type="model",
+        resource_identifier="damaged",
+        repair_action=repair_action,
+        details_json=details_json,
+    )
+    session.add(finding)
+    session.commit()
+    session.refresh(finding)
+    return finding
+
+
 class TestDetails:
-    def test_details_malformed_json_returns_empty_dict(self) -> None:
-        finding = VaultAuditFinding(
-            run_id=1,
-            code="x",
-            severity=VaultAuditSeverity.INFO,
-            resource_type="file",
-            resource_identifier="x",
-            details_json="{not valid json",
+    @pytest.mark.parametrize("details_json", ["{not valid json", "[]", "null"])
+    def test_finding_read_marks_unreadable_details(
+        self, db_session: Session, details_json: str
+    ) -> None:
+        finding = _finding_with_details(db_session, details_json)
+
+        read = vault_audit.finding_read(finding)
+
+        assert read.details_unreadable is True
+        assert read.details == {}
+
+    def test_finding_read_keeps_readable_details(self, db_session: Session) -> None:
+        finding = _finding_with_details(db_session, '{"model_id": 7}')
+
+        read = vault_audit.finding_read(finding)
+
+        assert read.details_unreadable is False
+        assert read.details == {"model_id": 7}
+
+    @pytest.mark.parametrize(
+        "details_json", ["{not valid json", "{}", '{"model_id": "seven"}']
+    )
+    def test_repair_refuses_details_without_the_repair_target(
+        self, db_session: Session, details_json: str
+    ) -> None:
+        finding = _finding_with_details(
+            db_session, details_json, repair_action="regenerate_thumbnail"
         )
-        assert vault_audit._details(finding) == {}
+        assert finding.id is not None
+
+        with pytest.raises(OperationError) as raised:
+            vault_audit.repair_finding(db_session, finding.id, 1)
+
+        assert raised.value.code == "audit_finding_details_unreadable"
+        assert raised.value.kind is ErrorKind.UNPROCESSABLE
+        db_session.refresh(finding)
+        assert finding.state == VaultAuditFindingState.OPEN
 
 
 class TestListRuns:

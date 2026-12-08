@@ -44,6 +44,7 @@ function aFinding(over: Partial<VaultAuditFinding> = {}): VaultAuditFinding {
     repair_action: "requeue",
     state: "open",
     details: {},
+    details_unreadable: false,
     created_at: FROZEN_NOW,
     resolved_at: null,
     resolved_by: null,
@@ -493,6 +494,44 @@ describe("MaintenancePanel", () => {
         ).toBe(true),
       );
       expect(await screen.findByText("Marked as reviewed. No files were changed.")).toBeVisible();
+    });
+
+    it("explains a finding whose stored details are damaged", async () => {
+      renderPanel({
+        audit: anAudit({ findings: [aFinding({ details_unreadable: true })] }),
+      });
+
+      expect(
+        await screen.findByText(
+          "This finding's stored details can't be read, so it can't be repaired automatically. Mark it reviewed and run the audit again.",
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: /Repair/ })).toBeNull();
+      expect(screen.getByRole("button", { name: "Mark reviewed" })).toBeEnabled();
+    });
+
+    it("explains a repair the server refused for damaged details", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        routes: {
+          "POST /api/v1/maintenance/findings/11/repair": json(
+            { detail: "audit_finding_details_unreadable" },
+            422,
+          ),
+        },
+      });
+      await screen.findByText("Owned Artifact is missing");
+      await user.click(screen.getByRole("button", { name: /Repair/ }));
+
+      await user.click(
+        within(await screen.findByRole("dialog")).getByRole("button", { name: "Repair" }),
+      );
+
+      expect(
+        await screen.findByText(
+          "This finding's stored details can't be read, so it can't be repaired automatically. Mark it reviewed and run the audit again.",
+        ),
+      ).toBeVisible();
     });
 
     it("offers no repair for a finding nothing can fix", async () => {
