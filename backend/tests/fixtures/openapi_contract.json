@@ -2382,6 +2382,18 @@
             "title": "Effective Direct",
             "type": "boolean"
           },
+          "geometry_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Derived-geometry revision the page depends on; set only when it filters by measured extent.",
+            "title": "Geometry Revision"
+          },
           "items": {
             "items": {
               "discriminator": {
@@ -2427,6 +2439,7 @@
           "total",
           "browse_revision",
           "authorization_revision",
+          "geometry_revision",
           "effective_direct"
         ],
         "title": "BrowsePage",
@@ -2441,17 +2454,33 @@
           "browse_revision": {
             "title": "Browse Revision",
             "type": "string"
+          },
+          "geometry_revision": {
+            "description": "Advanced by derived mesh measurements, which browse_revision ignores.",
+            "title": "Geometry Revision",
+            "type": "string"
           }
         },
         "required": [
           "browse_revision",
-          "authorization_revision"
+          "authorization_revision",
+          "geometry_revision"
         ],
         "title": "BrowseRevisionRead",
         "type": "object"
       },
       "BrowseThumbnail": {
         "properties": {
+          "bounding_box": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelBoundingBoxRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model_id": {
             "title": "Model Id",
             "type": "integer"
@@ -2489,7 +2518,8 @@
         "required": [
           "previews",
           "model_id",
-          "thumbnail_url"
+          "thumbnail_url",
+          "bounding_box"
         ],
         "title": "BrowseThumbnail",
         "type": "object"

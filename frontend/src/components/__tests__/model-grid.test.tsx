@@ -226,6 +226,7 @@ function renderVault(
         "GET /api/v1/models/browse/revision": json({
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: "g1",
         }),
         "GET /api/v1/models/browse": (url) =>
           json({
@@ -239,6 +240,7 @@ function renderVault(
             next_cursor: null,
             browse_revision: "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
           }),
         "GET /api/v1/models/outliner": json([]),
         "GET /api/v1/models": json(models),
@@ -696,6 +698,7 @@ describe("ModelBrowser", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       );
       expect(await screen.findByText("Ready bracket")).toBeVisible();
@@ -1195,6 +1198,7 @@ describe("ModelBrowser", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         });
       renderVault({
         at: "/?c=parts",
@@ -1234,6 +1238,7 @@ describe("ModelBrowser", () => {
               next_cursor: null,
               browse_revision: "r1",
               authorization_revision: "a1",
+              geometry_revision: null,
             });
           },
         },
@@ -1261,6 +1266,7 @@ describe("ModelBrowser", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       );
       expect(await screen.findByText("Bracket piece")).toBeVisible();
@@ -1294,6 +1300,7 @@ describe("ModelBrowser", () => {
               next_cursor: null,
               browse_revision: "r1",
               authorization_revision: "a1",
+              geometry_revision: null,
             });
           },
         },
@@ -1326,6 +1333,7 @@ describe("ModelBrowser", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       );
       expect(screen.getByRole("heading", { name: "Parts" })).toBeVisible();
@@ -1343,6 +1351,7 @@ describe("ModelBrowser", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       );
       await screen.findByText("Current bracket");
@@ -1373,6 +1382,7 @@ describe("ModelBrowser", () => {
         next_cursor: null,
         browse_revision: "r1",
         authorization_revision: "a1",
+        geometry_revision: null,
         effective_direct: false,
       }),
     };
@@ -2392,6 +2402,7 @@ describe("ModelBrowser", () => {
               next_cursor: empty ? "last" : cursor ? null : "next",
               browse_revision: "r1",
               authorization_revision: "a1",
+              geometry_revision: null,
             });
           },
         },
@@ -2438,6 +2449,7 @@ describe("ModelBrowser", () => {
               next_cursor: selecting ? "stale" : null,
               browse_revision: "r1",
               authorization_revision: "a1",
+              geometry_revision: null,
             });
           },
         },
@@ -3608,6 +3620,7 @@ describe("ModelBrowser", () => {
               next_cursor: continuation ? null : "next",
               browse_revision: "r1",
               authorization_revision: "a1",
+              geometry_revision: null,
             });
           },
         },
@@ -3672,6 +3685,7 @@ describe("ModelBrowser", () => {
               next_cursor: url.includes("cursor=") ? null : "next",
               browse_revision: "r1",
               authorization_revision: "a1",
+              geometry_revision: null,
             }),
         },
       });
@@ -3697,6 +3711,7 @@ describe("ModelBrowser", () => {
               next_cursor: url.includes("cursor=") ? null : "next",
               browse_revision: "r1",
               authorization_revision: "a1",
+              geometry_revision: null,
             }),
         },
       });
@@ -3740,6 +3755,7 @@ describe("ModelBrowser", () => {
             items: [{ kind: "model", model: aModelListItem({ name: "Benchy" }) }],
             browse_revision: "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
             total: 120,
             next_cursor: "next",
           }),
@@ -3753,7 +3769,11 @@ describe("ModelBrowser", () => {
     });
   });
   describe("Library refresh projection", () => {
-    const changedRevision = json({ browse_revision: "r2", authorization_revision: "a1" });
+    const changedRevision = json({
+      browse_revision: "r2",
+      authorization_revision: "a1",
+      geometry_revision: "g1",
+    });
     function modelPage(name: string) {
       return json({
         items: [{ kind: "model", model: aModelListItem({ name }) }],
@@ -3761,6 +3781,7 @@ describe("ModelBrowser", () => {
         total: 1,
         browse_revision: "r2",
         authorization_revision: "a1",
+        geometry_revision: null,
       });
     }
     function folderPage(name: string, id = 1) {
@@ -4302,6 +4323,7 @@ describe("ModelBrowser", () => {
             next_cursor: continuation ? null : "next",
             browse_revision: "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
           });
         },
       };
@@ -4369,6 +4391,7 @@ describe("ModelBrowser", () => {
                 total: 2,
                 browse_revision: changed ? "r2" : "r1",
                 authorization_revision: "a1",
+                geometry_revision: null,
               });
             },
           },
@@ -4379,7 +4402,9 @@ describe("ModelBrowser", () => {
 
         changed = true;
         await act(async () => {
-          revision.resolve(json({ browse_revision: "r2", authorization_revision: "a1" }));
+          revision.resolve(
+            json({ browse_revision: "r2", authorization_revision: "a1", geometry_revision: "g1" }),
+          );
         });
 
         expect(await screen.findByText("Current second", {}, { timeout: 7000 })).toBeVisible();
@@ -4402,6 +4427,7 @@ describe("ModelBrowser", () => {
           "GET /api/v1/models/browse/revision": json({
             browse_revision: "r2",
             authorization_revision: "a1",
+            geometry_revision: "g1",
           }),
         },
       });
@@ -4423,6 +4449,7 @@ describe("ModelBrowser", () => {
           total: 1,
           browse_revision: "r2",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       });
 
@@ -4448,10 +4475,13 @@ describe("ModelBrowser", () => {
           total: 1,
           browse_revision: "r2",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       });
       await act(async () => {
-        revision.resolve(json({ browse_revision: "r2", authorization_revision: "a1" }));
+        revision.resolve(
+          json({ browse_revision: "r2", authorization_revision: "a1", geometry_revision: "g1" }),
+        );
       });
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -4474,6 +4504,7 @@ describe("ModelBrowser", () => {
           "GET /api/v1/models/browse/revision": json({
             browse_revision: "r2",
             authorization_revision: "a1",
+            geometry_revision: "g1",
           }),
         },
       });
@@ -4491,6 +4522,7 @@ describe("ModelBrowser", () => {
           total: 1,
           browse_revision: "r2",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       });
       await user.click(screen.getByRole("button", { name: "Retry" }));
@@ -4511,6 +4543,7 @@ describe("ModelBrowser", () => {
                   total: 2,
                   browse_revision: "r1",
                   authorization_revision: "a1",
+                  geometry_revision: null,
                 }),
         },
       });
@@ -4524,6 +4557,7 @@ describe("ModelBrowser", () => {
           total: 1,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         }),
       });
 
@@ -4546,7 +4580,9 @@ describe("ModelBrowser", () => {
         routes: { "GET /api/v1/models/browse/revision": () => authority.promise },
       });
       await screen.findByText("Private bracket");
-      authority.resolve(json({ browse_revision: "r2", authorization_revision: "a2" }));
+      authority.resolve(
+        json({ browse_revision: "r2", authorization_revision: "a2", geometry_revision: "g1" }),
+      );
       await waitFor(() => expect(screen.queryByText("Private bracket")).not.toBeInTheDocument());
       expect(screen.queryByText("Private folder")).not.toBeInTheDocument();
     });
@@ -4563,6 +4599,7 @@ describe("ModelBrowser", () => {
         "GET /api/v1/models/browse/revision": json({
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: "g1",
         }),
       });
 

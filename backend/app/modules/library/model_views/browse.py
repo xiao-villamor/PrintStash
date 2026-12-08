@@ -8,6 +8,11 @@ cannot mix states and do not reject the read. An access change committed during
 the read still rejects it: the authorization revision is read again after the
 snapshot ends, since the snapshot alone would publish rows the reader just
 lost. Under read-committed engines a second full revision read rejects any race.
+
+Derived mesh measurements advance ``geometry_revision`` instead of the catalog
+revision (``library_browse_v5``). Only a view that filters by measured extent
+reads them for membership, so only its pages and cursors bind that revision; a
+card's displayed extent reaches a loaded page through the arrival read.
 """
 
 from __future__ import annotations
@@ -63,6 +68,7 @@ from .access import accessible_live_model_ids_stmt
 from .filters import filtered_with_rank
 from .listing import read_items_by_ids
 from .pagination import _sort_value_and_statement
+from .projections import mesh_facts
 from .thumbnails import thumb_url
 
 
@@ -75,6 +81,8 @@ class Cursor(BaseModel):
     total: int = Field(ge=0)
     # Older cursors carry only the explicitly requested scope.
     direct: bool | None = None
+    # Bound only by a view that filters by measured extent.
+    geometry: str | None = None
 
 
 def revision(session: Session) -> BrowseRevisionRead:
@@ -84,6 +92,7 @@ def revision(session: Session) -> BrowseRevisionRead:
             col(LibraryRevision.epoch),
             col(LibraryRevision.revision),
             col(LibraryRevision.authorization_revision),
+            col(LibraryRevision.geometry_revision),
         ).where(col(LibraryRevision.id) == 1)
     ).one_or_none()
     if row is None:
@@ -91,6 +100,26 @@ def revision(session: Session) -> BrowseRevisionRead:
     return BrowseRevisionRead(
         browse_revision=f"{row.epoch}:{row.revision}",
         authorization_revision=f"{row.epoch}:{row.authorization_revision}",
+        geometry_revision=f"{row.epoch}:{row.geometry_revision}",
+    )
+
+
+def _reads_geometry(filters: ModelFilters) -> bool:
+    """Whether membership depends on derived mesh measurements."""
+    return any(
+        extent is not None
+        for extent in (filters.extent_x, filters.extent_y, filters.extent_z)
+    )
+
+
+def _bound(
+    authority: BrowseRevisionRead, *, geometry: bool
+) -> tuple[str, str, str | None]:
+    """The revisions a read depends on; geometry only for an extent filter."""
+    return (
+        authority.browse_revision,
+        authority.authorization_revision,
+        authority.geometry_revision if geometry else None,
     )
 
 
@@ -308,6 +337,8 @@ def _page_items(
     authenticated_version = user.auth_version
     authority = revision(session)
     browse_revision = authority.browse_revision
+    reads_geometry = _reads_geometry(query)
+    geometry_revision = authority.geometry_revision if reads_geometry else None
     # Refresh authorization inside the authority window instead of relying on
     # the identity map populated by the earlier authentication dependency.
     session.refresh(user)
@@ -319,7 +350,9 @@ def _page_items(
         raise OperationError("admin_required", kind=ErrorKind.FORBIDDEN)
     key = _key(user, query)
     cursor = _decode(query.cursor, key) if query.cursor is not None else None
-    if cursor is not None and cursor.revision != browse_revision:
+    if cursor is not None and (
+        cursor.revision != browse_revision or cursor.geometry != geometry_revision
+    ):
         raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
     effective_direct = (
         cursor.direct
@@ -369,7 +402,9 @@ def _page_items(
         item.id: item
         for item in multipart_models.read_items_by_ids(session, user, group_ids)
     }
-    if not snapshot and revision(session) != authority:
+    if not snapshot and _bound(revision(session), geometry=reads_geometry) != _bound(
+        authority, geometry=reads_geometry
+    ):
         raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
     items = [
         BrowseModel(model=models[row.id])
@@ -385,6 +420,7 @@ def _page_items(
                 offset=offset + len(rows),
                 total=total,
                 direct=effective_direct,
+                geometry=geometry_revision,
             )
         )
         if has_more
@@ -396,6 +432,7 @@ def _page_items(
         total=total,
         browse_revision=browse_revision,
         authorization_revision=authority.authorization_revision,
+        geometry_revision=geometry_revision,
         effective_direct=effective_direct,
     )
 
@@ -403,7 +440,7 @@ def _page_items(
 def thumbnail_items(
     session: Session, user: User, model_ids: list[int]
 ) -> BrowseThumbnailsRead:
-    """Bounded image arrivals without recomputing displayed card membership.
+    """Bounded image and measurement arrivals without recomputing card membership.
 
     Ordinary catalog writes may happen during this read. Access changes require
     retiring the response, and clients must also compare this authorization
@@ -444,11 +481,13 @@ def thumbnail_items(
     from .previews import summaries as preview_summaries
 
     previews = preview_summaries(session, list(rows))
+    _, bounding_boxes = mesh_facts(session, list(models))
     items = [
         BrowseThumbnail(
             model_id=model_id,
             thumbnail_url=thumb_url(models[model_id]),
             previews=previews[model_id],
+            bounding_box=bounding_boxes.get(model_id),
         )
         for model_id in ids
         if model_id in models
@@ -500,7 +539,9 @@ def _collection_preview(
     )
     if isinstance(selection, ImageCover):
         assert custom_collection is not None and custom_collection.id is not None
-        if not snapshot and revision(session) != authority:
+        if not snapshot and _bound(revision(session), geometry=False) != _bound(
+            authority, geometry=False
+        ):
             raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
         return CollectionPreviewRead(
             items=[],
@@ -541,7 +582,9 @@ def _collection_preview(
         item.id: item.cover_thumbnail_url
         for item in multipart_models.read_items_by_ids(session, user, group_ids)
     }
-    if not snapshot and revision(session) != authority:
+    if not snapshot and _bound(revision(session), geometry=False) != _bound(
+        authority, geometry=False
+    ):
         raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
     return CollectionPreviewRead(
         items=[

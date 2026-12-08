@@ -32,10 +32,11 @@ const page: LibraryBrowsePage = {
   total: 1,
   browse_revision: "r1",
   authorization_revision: "a1",
+  geometry_revision: null,
 };
 const params = { view: "all", sort: "name-asc", limit: 24 } as const;
 const revisionPath = "GET /api/v1/models/browse/revision";
-const same = { browse_revision: "r1", authorization_revision: "a1" };
+const same = { browse_revision: "r1", authorization_revision: "a1", geometry_revision: "g1" };
 let socket: Socket;
 
 function Probe({
@@ -143,6 +144,23 @@ describe("useLibraryAuthority", () => {
 
   it("preserves a list when its browse revision changes", async () => {
     renderApp(<Probe />, { routes: { [revisionPath]: json({ ...same, browse_revision: "r2" }) } });
+    expect(await screen.findByText("Refresh required")).toBeVisible();
+    expect(screen.getByText("Retained private model")).toBeVisible();
+  });
+
+  it("keeps an unfiltered list when only derived measurements change", async () => {
+    renderApp(<Probe />, {
+      routes: { [revisionPath]: json({ ...same, geometry_revision: "g2" }) },
+    });
+    await settled();
+    expect(screen.queryByText("Refresh required")).toBeNull();
+    expect(screen.getByText("Retained private model")).toBeVisible();
+  });
+
+  it("refreshes a list filtered by extent when measurements change", async () => {
+    renderApp(<Probe presentation={{ ...page, geometry_revision: "g1" }} />, {
+      routes: { [revisionPath]: json({ ...same, geometry_revision: "g2" }) },
+    });
     expect(await screen.findByText("Refresh required")).toBeVisible();
     expect(screen.getByText("Retained private model")).toBeVisible();
   });

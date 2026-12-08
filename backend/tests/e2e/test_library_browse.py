@@ -85,6 +85,8 @@ class TestLibraryBrowse:
                         "source_images": [],
                         "cover_image_kind": "render",
                     },
+                    # Never measured: no mesh File.
+                    "bounding_box": None,
                 }
             ],
             "authorization_revision": displayed["authorization_revision"],

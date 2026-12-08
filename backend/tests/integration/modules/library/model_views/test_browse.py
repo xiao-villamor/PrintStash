@@ -6,6 +6,9 @@ cannot mix states and does not reject the read: the response is the state of
 the revision it reports. An access change committed during the read still
 rejects it, because a snapshot would otherwise publish rows the reader just
 lost. Thumbnail arrivals keep their per-read authorization check.
+
+Derived mesh measurements bind only a view filtered by measured extent; any
+other card receives its measured extent through the arrival read.
 """
 
 import pytest
@@ -13,7 +16,7 @@ from sqlalchemy import event, text
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.core.errors import OperationError
-from app.db.models import CollectionPermission, User
+from app.db.models import CollectionPermission, FileType, Model, User
 from app.db.session import _set_sqlite_pragmas
 from app.modules.library.model_views.browse import (
     collection_preview,
@@ -21,8 +24,11 @@ from app.modules.library.model_views.browse import (
     revision,
 )
 from app.schemas.library_browse import BrowseQuery
+from app.schemas.models import ModelBoundingBoxRead, ModelDimensionRange
 from tests.factories import (
     build_collection,
+    build_file,
+    build_metadata,
     build_model,
     build_user,
     grant_collection_role,
@@ -173,16 +179,15 @@ class TestThumbnailItems:
             result = thumbnail_items(reader, user, ids)
         assert len(result.items) == count
         # The source gallery adds one batch read; the selected mesh Artifact read is fixed
-        # per page (their derivative rows add one more only when meshes exist).
-        assert len(statements) == 6
+        # per page (their derivative rows add one more only when meshes exist). The
+        # measured extent is one batch read, never card hydration.
+        assert len(statements) == 7
         assert all(
             statement.lstrip().upper().startswith(("SELECT", "WITH"))
             for statement in statements
         )
-        assert not any(
-            "model_tags" in statement or "metadata" in statement
-            for statement in statements
-        )
+        assert not any("model_tags" in statement for statement in statements)
+        assert sum("metadata" in statement for statement in statements) == 1
 
     def test_rejects_permission_race(self, browse_database):
         from app.modules.library.model_views.browse import thumbnail_items
@@ -228,3 +233,75 @@ class TestThumbnailItems:
                 writer.commit()
             with pytest.raises(OperationError, match="collection_permission_denied"):
                 thumbnail_items(reader, user, [model_id])
+
+
+def _measure(session: Session, model_id: int, extent: float) -> int:
+    file = build_file(session, session.get_one(Model, model_id), file_type=FileType.STL)
+    build_metadata(session, file, bbox_x_mm=extent, bbox_y_mm=extent, bbox_z_mm=extent)
+    session.commit()
+    return int(file.id)
+
+
+def _remeasure(engine, file_id: int, extent: float) -> None:
+    with Session(engine) as other:
+        other.execute(
+            text("UPDATE metadata SET bbox_x_mm=:extent WHERE file_id=:id"),
+            {"id": file_id, "extent": extent},
+        )
+        other.commit()
+
+
+class TestDerivedMeasurements:
+    def test_continues_an_unfiltered_page_across_a_measurement(self, browse_database):
+        engine, user_id, model_id = browse_database
+        with Session(engine) as reader:
+            second = build_model(reader, "Second").id
+            file_id = _measure(reader, model_id, 10)
+            _measure(reader, second, 10)
+            user = reader.get_one(User, user_id)
+            first = page_items(reader, user, BrowseQuery(limit=1))
+            assert first.geometry_revision is None
+
+            _remeasure(engine, file_id, 50)
+            rest = page_items(
+                reader, user, BrowseQuery(limit=1, cursor=first.next_cursor)
+            )
+
+        assert rest.browse_revision == first.browse_revision
+        assert len(first.items) + len(rest.items) == 2
+
+    def test_rejects_an_extent_filtered_continuation_after_a_measurement(
+        self, browse_database
+    ):
+        engine, user_id, model_id = browse_database
+        query = BrowseQuery(limit=1, extent_x=ModelDimensionRange(max_mm=20))
+        with Session(engine) as reader:
+            second = build_model(reader, "Second").id
+            file_id = _measure(reader, model_id, 10)
+            _measure(reader, second, 10)
+            user = reader.get_one(User, user_id)
+            first = page_items(reader, user, query)
+            assert first.geometry_revision == revision(reader).geometry_revision
+
+            _remeasure(engine, file_id, 50)
+            with pytest.raises(OperationError, match="browse_refresh_required"):
+                page_items(
+                    reader, user, query.model_copy(update={"cursor": first.next_cursor})
+                )
+
+    def test_arrival_read_carries_a_measured_extent(self, browse_database):
+        from app.modules.library.model_views.browse import thumbnail_items
+
+        engine, user_id, model_id = browse_database
+        with Session(engine) as reader:
+            unmeasured = build_model(reader, "Unmeasured").id
+            _measure(reader, model_id, 12.5)
+            user = reader.get_one(User, user_id)
+
+            arrivals = thumbnail_items(reader, user, [model_id, unmeasured])
+
+        extents = {item.model_id: item.bounding_box for item in arrivals.items}
+        assert extents == {
+            model_id: ModelBoundingBoxRead(x_mm=12.5, y_mm=12.5, z_mm=12.5),
+            unmeasured: None,
+        }

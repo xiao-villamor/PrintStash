@@ -267,6 +267,49 @@ class TestLibraryBrowse:
             with pytest.raises(OperationError, match="browse_refresh_required"):
                 page_items(session, user, BrowseQuery(limit=1, cursor=page.next_cursor))
 
+    def test_measurements_bind_only_an_extent_filtered_view(self, pg_library):
+        from app.modules.library.model_views.browse import revision
+        from app.schemas.models import ModelDimensionRange
+        from tests.factories import build_metadata
+
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            files = []
+            for name in ("First", "Second"):
+                file = build_file(
+                    session, build_model(session, name), file_type=FileType.STL
+                )
+                build_metadata(session, file, bbox_x_mm=10, bbox_y_mm=10, bbox_z_mm=10)
+                files.append(file.id)
+            session.commit()
+            filtered = BrowseQuery(limit=1, extent_x=ModelDimensionRange(max_mm=20))
+            before = revision(session)
+            plain = page_items(session, user, BrowseQuery(limit=1))
+            extent = page_items(session, user, filtered)
+
+            session.execute(
+                text("UPDATE metadata SET bbox_x_mm=15 WHERE file_id=:id"),
+                {"id": files[0]},
+            )
+            session.commit()
+
+            after = revision(session)
+            assert after.browse_revision == before.browse_revision
+            assert after.geometry_revision != before.geometry_revision
+            page_items(session, user, BrowseQuery(limit=1, cursor=plain.next_cursor))
+            with pytest.raises(OperationError, match="browse_refresh_required"):
+                page_items(
+                    session,
+                    user,
+                    filtered.model_copy(update={"cursor": extent.next_cursor}),
+                )
+            session.execute(
+                text("UPDATE metadata SET material_type='PLA' WHERE file_id=:id"),
+                {"id": files[0]},
+            )
+            session.commit()
+            assert revision(session).browse_revision != after.browse_revision
+
     def test_rejects_catalog_commit_during_page_read(self, pg_library):
         # Read committed holds no snapshot, so the full revision re-read
         # still rejects a page that may mix catalog states.

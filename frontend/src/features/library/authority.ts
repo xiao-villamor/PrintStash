@@ -27,14 +27,25 @@ export interface LibraryAuthorityObservation extends ProbeReceipt {
 
 /** Decode the foreign revision response before treating it as authority. */
 function decodeLibraryAuthority(wire: LibraryAuthority): LibraryAuthority {
-  const tokens = [wire?.browse_revision, wire?.authorization_revision];
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- HTTP JSON is foreign input; this decoder establishes both required nonempty opaque string tokens, without coercion or a fallback authority.
+  const tokens = [wire?.browse_revision, wire?.authorization_revision, wire?.geometry_revision];
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- HTTP JSON is foreign input; this decoder establishes the required nonempty opaque string tokens, without coercion or a fallback authority.
   if (!tokens.every((token) => typeof token === "string" && token.length > 0))
     throw new Error("invalid_library_authority");
   return {
     browse_revision: wire.browse_revision,
     authorization_revision: wire.authorization_revision,
+    geometry_revision: wire.geometry_revision,
   };
+}
+
+/** A page names the revisions its membership depends on. Derived measurements
+ * matter only to a page filtered by measured extent; any other card receives its
+ * extent through the arrival read. */
+function catalogChanged(authority: LibraryAuthority, page: LibraryBrowsePage): boolean {
+  return (
+    authority.browse_revision !== page.browse_revision ||
+    (page.geometry_revision !== null && authority.geometry_revision !== page.geometry_revision)
+  );
 }
 
 class BrowseReceipts {
@@ -56,7 +67,7 @@ class BrowseReceipts {
       pages.length > 0 &&
       pages.every(
         (page) =>
-          page.browse_revision === latest.authority.browse_revision &&
+          !catalogChanged(latest.authority, page) &&
           page.authorization_revision === latest.authority.authorization_revision,
       )
     );
@@ -213,7 +224,7 @@ export function useLibraryAuthority(
     current &&
     presentation &&
     !authorizationChanged &&
-    observation.authority.browse_revision !== presentation.browse_revision,
+    catalogChanged(observation.authority, presentation),
   );
   const retired = useRef<number | null>(null);
   useEffect(() => {

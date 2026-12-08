@@ -25,12 +25,22 @@ function decodeProjection(wire: LibraryThumbnailProjection): LibraryThumbnailPro
         Number.isSafeInteger(item?.model_id) &&
         item.model_id > 0 &&
         (item.thumbnail_url === null || typeof item.thumbnail_url === "string") &&
+        isBoundingBox(item.bounding_box) &&
         isModelPreviews(item.previews),
     )
   )
     throw new Error("invalid_thumbnail_projection");
   // oxlint-enable anti-slop/no-runtime-typeof
   return wire;
+}
+
+function isBoundingBox(value: LibraryThumbnailProjection["items"][number]["bounding_box"]) {
+  return (
+    value === null ||
+    [value?.x_mm, value?.y_mm, value?.z_mm].every(
+      (extent) => Number.isFinite(extent) && extent >= 0,
+    )
+  );
 }
 
 /** A derivative arrival may fill a placeholder, never replace a browse snapshot. */
@@ -95,13 +105,17 @@ export function useLibraryThumbnails(
                 ? projected.previews
                 : item.model.previews;
             const thumbnail_url = item.model.thumbnail_url ?? projected.thumbnail_url;
+            // Measurements do not advance browse_revision, so a card measured
+            // after its page learns its extent here.
+            const bounding_box = item.model.bounding_box ?? projected.bounding_box;
             if (
               thumbnail_url === item.model.thumbnail_url &&
+              bounding_box === item.model.bounding_box &&
               JSON.stringify(previews) === JSON.stringify(item.model.previews)
             )
               return item;
             changed = true;
-            return { ...item, model: { ...item.model, thumbnail_url, previews } };
+            return { ...item, model: { ...item.model, thumbnail_url, previews, bounding_box } };
           });
           return { ...page, items };
         });

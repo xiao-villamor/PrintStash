@@ -36,6 +36,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 ### Fixed
 
 - The library grid and collection covers load while a large library is being scanned or imported. On SQLite each page is now read from one consistent snapshot, so catalog changes committed during the read no longer reject it and leave the grid on placeholders. A permission change during the read still requires a refresh.
+- The library stays scrollable while a newly added library's meshes are being measured, which takes hours for a large one. Each measured size used to count as a library change, so open views kept reloading their pages and refused to load more. Measurements now only refresh views filtered by size, and cards on screen pick up their size as it arrives, like thumbnails.
 - The container image runs SQLite 3.54.1 instead of Debian's 3.46.1, which carries the WAL-reset corruption race fixed upstream in 3.51.3. The build keeps Debian's compile options and connection defaults and refuses to build if Python would load any other SQLite.
 - Exclude prints from Statistics while their printer, Model, Artifact, or collection is in Trash. Restoring those records restores their contribution to the totals.
 

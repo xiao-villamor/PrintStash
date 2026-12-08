@@ -6,7 +6,11 @@ from sqlalchemy import and_, select, text, update
 from sqlmodel import Session, SQLModel
 
 from app.core.errors import OperationError
-from app.db import library_browse_v2, library_browse_v3, library_browse_v4
+from app.db import (
+    library_browse_v2,
+    library_browse_v3,
+    library_browse_v4,
+)
 from app.db.library_contracts_v1 import BROWSE_TABLES
 from app.db.models import User
 from app.modules.library import commands, multipart_models, provenance
@@ -127,6 +131,7 @@ NARROWED = {
     *library_browse_v2.SILENT_TABLES,
     *library_browse_v2.WATCHED_FIELDS,
     "index_generations",
+    "metadata",
 }
 V1_TABLES = tuple(table for table in BROWSE_TABLES if table not in NARROWED)
 
@@ -179,6 +184,13 @@ class TestInstall:
                 "ps_browse_files_insert_v1",
                 library_browse_v4.MARKER,
                 "ps_browse_files_delete_v1",
+            }
+        elif table == "metadata":
+            # Measurements advance the geometry revision (ps_geometry_*), not this one.
+            expected = {
+                "ps_browse_metadata_insert_v1",
+                "ps_browse_metadata_update_v5",
+                "ps_browse_metadata_delete_v1",
             }
         elif table in library_browse_v2.WATCHED_FIELDS:
             expected = {

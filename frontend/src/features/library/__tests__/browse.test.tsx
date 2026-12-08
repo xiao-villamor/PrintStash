@@ -37,6 +37,7 @@ describe("useLibraryBrowse", () => {
                 total: 1,
                 browse_revision: "2",
                 authorization_revision: "1",
+                geometry_revision: null,
               }),
       },
     });
@@ -96,6 +97,7 @@ describe("useLibraryBrowse", () => {
                   total: 2,
                   browse_revision: "1",
                   authorization_revision: "1",
+                  geometry_revision: null,
                 }
               : {
                   items: [{ kind: "multipart", multipart: aMultipartModel({ name: "Zeta" }) }],
@@ -103,6 +105,7 @@ describe("useLibraryBrowse", () => {
                   total: 2,
                   browse_revision: "1",
                   authorization_revision: "1",
+                  geometry_revision: null,
                 },
           ),
       },
@@ -126,6 +129,7 @@ describe("useLibraryBrowse", () => {
                   total: 1,
                   browse_revision: "1",
                   authorization_revision: "1",
+                  geometry_revision: null,
                 }
               : {
                   items: [],
@@ -133,6 +137,7 @@ describe("useLibraryBrowse", () => {
                   total: 1,
                   browse_revision: "1",
                   authorization_revision: "1",
+                  geometry_revision: null,
                 },
           ),
       },
@@ -156,6 +161,7 @@ describe("useLibraryBrowse", () => {
                 total: 2,
                 browse_revision: "1",
                 authorization_revision: "1",
+                geometry_revision: null,
               }),
       },
     });
@@ -185,6 +191,7 @@ describe("useLibraryBrowse", () => {
             total: 2,
             browse_revision: "1",
             authorization_revision: "1",
+            geometry_revision: null,
           });
         },
       },
@@ -204,6 +211,7 @@ describe("useLibraryBrowse", () => {
           total: 2,
           browse_revision: "1",
           authorization_revision: "1",
+          geometry_revision: null,
         }),
       ),
     );
@@ -232,6 +240,7 @@ describe("useLibraryBrowse", () => {
               total: 1,
               browse_revision: "1",
               authorization_revision: "1",
+              geometry_revision: null,
             }),
         },
       },
