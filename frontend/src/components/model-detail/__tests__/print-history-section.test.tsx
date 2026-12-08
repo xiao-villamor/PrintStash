@@ -135,6 +135,21 @@ afterEach(() => {
 });
 
 describe("PrintHistorySection", () => {
+  it("shows planned spools separately from reported spools", async () => {
+    renderHistory({
+      jobs: [
+        aPrintJob({
+          planned_spools: [{ spool_id: 10, tool_key: "T0", name: "Mint PLA" }],
+          reported_spools: [{ spool_id: 22, provider: "filaman", name: "Blue PLA" }],
+        }),
+      ],
+    });
+    expect(await screen.findByText("Planned spools")).toBeVisible();
+    expect(screen.getByText(/Mint PLA/)).toBeVisible();
+    expect(screen.getByText("Reported spools")).toBeVisible();
+    expect(screen.getByText(/Blue PLA/)).toBeVisible();
+  });
+
   it("labels a partial stopped-run cost in its original currency", async () => {
     renderHistory({
       jobs: [

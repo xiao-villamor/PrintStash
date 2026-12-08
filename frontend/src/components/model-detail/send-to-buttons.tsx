@@ -16,6 +16,9 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "@/lib/link";
 import { ExternalLink, Info, Loader2, Minus, Plus, Send, WifiOff, X } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
+import { PrintSpoolPlanFields } from "@/components/print-spool-plan";
+import { usePrintSpoolPlan } from "@/components/print-spool-plan-state";
+import { printerMaterialsOptions } from "@/features/printers/materials";
 
 import {
   checkFleetCompatibility,
@@ -204,9 +207,11 @@ export function SendToButtons({
     if (user && !user.is_superuser) setRoutingStrategy("manual");
   }, [user]);
   // Spoolman inventory — only surfaced when the integration is enabled.
-  const spoolmanEnabled = useSpoolmanStatus().data?.enabled ?? false;
+  const spoolman = useSpoolmanStatus().data;
+  const spoolmanEnabled = spoolman?.enabled ?? false;
   const spools = useSpools({ enabled: spoolmanEnabled }).data ?? [];
   const [selectedSpoolId, setSelectedSpoolId] = useState<number | "">("");
+  const [assignByTool, setAssignByTool] = useState(false);
   const printersQuery = usePrinters({ refetchOnWindowFocus: showSend ? "always" : true });
   // Stable ref so the default-select effect / memos below don't rerun each render.
   const printers = useMemo(() => printersQuery.data ?? [], [printersQuery.data]);
@@ -306,6 +311,34 @@ export function SendToButtons({
       (queuePrinterId === null && preselectPrinterId === undefined ? queuePrinters[0] : undefined));
   const missingGroup =
     preparingModel && routingStrategy !== "manual" && !groups.includes(targetGroup);
+  const planningPrinter =
+    deliveryMode === "send"
+      ? selectedPrinters.length === 1
+        ? selectedPrinters[0]
+        : undefined
+      : routingStrategy === "manual" && quantity === 1
+        ? queuePrinter
+        : undefined;
+  const advancedPlanning = preparingModel && Boolean(planningPrinter);
+  const useToolPlan = advancedPlanning && assignByTool && spoolmanEnabled;
+  const loaded = useQuery({
+    ...printerMaterialsOptions(planningPrinter?.id ?? 0),
+    enabled: showSend && useToolPlan,
+  });
+  const spoolPlan = usePrintSpoolPlan({
+    scope: `${selectedFile}:${plateIndex}:${planningPrinter?.id}`,
+    spools,
+    slots: loaded.data?.slots ?? [],
+    catalogKey: spoolman?.catalog_key,
+    toolKeys:
+      !sliced && compatibility?.file_id === selectedFile
+        ? compatibility.requirements.map(({ tool_index }) => `T${tool_index}`)
+        : [],
+  });
+
+  useEffect(() => {
+    if (!showSend) setAssignByTool(false);
+  }, [showSend]);
 
   function reportDelivery(message: string) {
     if (onDelivered) onDelivered(selectedFile, message);
@@ -316,6 +349,20 @@ export function SendToButtons({
     if (sending) return;
     const session = getSessionVersion();
     if (!selectedFile || !plateReady || (deliveryMode === "queue" && !validQuantity)) return;
+    const singleSpool = !useToolPlan && spools.find(({ id }) => id === selectedSpoolId);
+    const plannedSpools = useToolPlan
+      ? [...spoolPlan.selections.values()]
+      : singleSpool
+        ? [
+            {
+              tool_key: null,
+              spool_id: singleSpool.id,
+              name: singleSpool.filament_name || singleSpool.name,
+              material: singleSpool.material,
+              color_hex: singleSpool.color_hex,
+            },
+          ]
+        : undefined;
     const targetPrinterIds =
       deliveryMode === "send"
         ? selectedPrinters.map((printer) => printer.id)
@@ -342,10 +389,7 @@ export function SendToButtons({
     }
     if (deliveryMode === "queue") {
       if (missingGroup || (routingStrategy === "manual" && !queuePrinter)) return;
-      const spool =
-        selectedSpoolId !== ""
-          ? spools.find((candidate) => candidate.id === selectedSpoolId)
-          : undefined;
+      const spool = singleSpool || undefined;
       setSending(true);
       setError(null);
       try {
@@ -354,7 +398,7 @@ export function SendToButtons({
           plate_index: sliced ? plateIndex : undefined,
           strategy: routingStrategy,
           printer_id: routingStrategy === "manual" ? queuePrinter?.id : undefined,
-          spool_id: selectedSpoolId === "" ? null : selectedSpoolId,
+          spool_id: spool?.id ?? null,
           spool_name: spool
             ? spool.filament_name ||
               spool.name ||
@@ -375,7 +419,7 @@ export function SendToButtons({
             batch.spool_filament_id = null;
           }
           await commands.createFleetBatch(batch);
-        } else await commands.enqueueFleetJob(payload);
+        } else await commands.enqueueFleetJob({ ...payload, planned_spools: plannedSpools });
         requireSessionVersion(session);
         refreshFleet(commandClient, session);
         setShowSend(false);
@@ -417,19 +461,19 @@ export function SendToButtons({
       let completed = 0;
       const results = await Promise.allSettled(
         selectedPrinters.map(async (printer) => {
-          const spool =
-            selectedSpoolId !== "" ? spools.find((s) => s.id === selectedSpoolId) : undefined;
+          const spool = singleSpool || undefined;
           const job = await commands.sendToPrinter(printer.id, {
             file_id: selectedFile,
             plate_index: sliced ? plateIndex : undefined,
             start_print: startPrint,
-            spool_id: selectedSpoolId === "" ? null : selectedSpoolId,
+            spool_id: spool?.id ?? null,
             spool_name: spool
               ? spool.filament_name ||
                 spool.name ||
                 uiText("Spool {value1}", { value1: String(spool.id) })
               : null,
             spool_filament_id: spool ? spool.filament_id : null,
+            planned_spools: plannedSpools,
             compatibility_policy: allowMismatch ? "allow_mismatch" : "safe",
           });
           requireSessionVersion(session);
@@ -515,7 +559,9 @@ export function SendToButtons({
   }
 
   const selectedSpool =
-    selectedSpoolId !== "" ? spools.find((spool) => spool.id === selectedSpoolId) : undefined;
+    !useToolPlan && selectedSpoolId !== ""
+      ? spools.find((spool) => spool.id === selectedSpoolId)
+      : undefined;
   const advice = useQueueAdvice(
     showSend &&
       deliveryMode === "queue" &&
@@ -1013,7 +1059,20 @@ export function SendToButtons({
                         )}
                       </div>
                     )}
-                    {spoolmanEnabled && spools.length > 0 && (
+                    {advancedPlanning && spoolmanEnabled && spools.length > 0 && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setAssignByTool(!assignByTool)}
+                      >
+                        {assignByTool
+                          ? uiText("Select one spool")
+                          : uiText("Select spools by tool")}
+                      </Button>
+                    )}
+                    {useToolPlan && <PrintSpoolPlanFields {...spoolPlan} />}
+                    {!useToolPlan && spoolmanEnabled && spools.length > 0 && (
                       <ChoiceField<number | "">
                         label={uiText("Spool")}
                         inline

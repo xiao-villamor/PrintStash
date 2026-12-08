@@ -7,6 +7,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Added
 
+- **Keep spool selections with each print.** Model Activity shows the operator's choices and the spools reported in imported Moonraker history. *Queue again* offers the previous selection for the same revision and plate, ready to confirm or adjust. One attempt can record multiple tools and spools.
 - Statistics opens on a redesigned overview read from the analytics catalog: the period against the one before it, daily completed prints against the previous period, failure causes split by printer, and each printer against the fleet success rate. Members see the collections they can view. Without the analytics projection the previous overview remains.
 - Statistics Insights list the printers and Models with findings, most striking first and searchable, beside the selected one's findings. Each finding reads as a sentence with both sides' rates and counts, and the headline says how much more often the printer fails and against what. Failure causes say where each cause comes from instead of colouring a bar per printer, and every ranking and table can be sorted by any column, either way.
 - Insights flag a printer that fails more often than the rest of the fleet over the last 30 days, and headline the printer with that comparison. Fleet analytics fits the page at any width: utilization is a heatmap with a legend, and state history names its colours.

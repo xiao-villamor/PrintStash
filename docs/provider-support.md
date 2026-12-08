@@ -37,6 +37,16 @@ as an advisory only.
 Provider synchronization can be disabled per printer. Manual state is never
 deleted by a provider failure and remains valid until an operator changes it.
 
+### Spools in print history
+
+For any printer, operators can record a spool plan when preparing a print.
+Model Activity shows that selection alongside spool IDs imported with a Moonraker
+run through Spoolman or FilaMan. Those IDs reflect controller tracking during the
+run. They do not identify the slot or measure extrusion per spool. If a catalog
+cannot be matched, the history keeps the IDs with their provider names. When
+queueing the same revision and plate again, review the previous selection and
+the current spool locations before submitting the new job.
+
 ## Printer dashboard
 
 Fleet printer artwork uses [OrcaSlicer printer profile cover images](https://github.com/SoftFever/OrcaSlicer/tree/main/resources/profiles) when available.

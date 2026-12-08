@@ -1,11 +1,124 @@
 /** Printer inventory and history through the real backend and a loopback Moonraker emulator. */
-import type { PrinterRead, PrintJobRead } from "@/types";
+import type { PrinterRead, PrintJobRead, SpoolmanStatus } from "@/types";
 import { expect, test } from "./helpers";
 import { collapseNavigationSidebar, gcodeFor } from "./util";
 
 const emulator = `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? "7530"}`;
 
 test.describe("printer Files and Jobs", () => {
+  test("repeats a revision with confirmed spool selections", async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const suffix = Date.now();
+    const name = `Spool repeat ${suffix}`;
+    const previous = await page.request.get("/api/v1/spoolman");
+    expect(previous.ok()).toBe(true);
+    const config: SpoolmanStatus = await previous.json();
+    const configured = await page.request.put("/api/v1/spoolman", {
+      data: { enabled: true, base_url: `${emulator}/spoolman`, write_enabled: false },
+    });
+    expect(configured.ok(), await configured.text()).toBe(true);
+    try {
+      const upload = await page.request.post("/api/v1/ingest/orca", {
+        multipart: {
+          file: {
+            name: `spool-repeat-${suffix}.gcode`,
+            mimeType: "text/plain",
+            buffer: Buffer.from(gcodeFor(name)),
+          },
+          model_name: name,
+        },
+      });
+      expect(upload.status(), await upload.text()).toBe(202);
+      const { job_id } = await upload.json();
+      const jobPath = `/api/v1/jobs/${job_id}`;
+      await expect
+        .poll(async () => (await (await page.request.get(jobPath)).json()).state)
+        .toBe("completed");
+      const { file_id: fileId, model_id: modelId } = await (await page.request.get(jobPath)).json();
+      const registered = await page.request.post("/api/v1/printers", {
+        data: { name, provider: "moonraker", moonraker_url: emulator },
+      });
+      expect(registered.status()).toBe(201);
+      const { id: printerId }: PrinterRead = await registered.json();
+      const printerPath = `/api/v1/printers/${printerId}`;
+      try {
+        const sent = await page.request.post(`${printerPath}/send`, {
+          data: {
+            file_id: fileId,
+            start_print: true,
+            planned_spools: [
+              { tool_key: "T0", spool_id: 1, name: "Mock PLA Black" },
+              { tool_key: "T1", spool_id: 99, name: "Archived sample spool" },
+            ],
+          },
+        });
+        expect(sent.ok(), await sent.text()).toBe(true);
+        const original: PrintJobRead = await sent.json();
+        const historyPath = `/api/v1/models/${modelId}/print-jobs`;
+        await expect
+          .poll(
+            async () => {
+              const rows: PrintJobRead[] = await (await page.request.get(historyPath)).json();
+              return rows.find((row) => row.id === original.id)?.state;
+            },
+            { timeout: 30_000 },
+          )
+          .toBe("completed");
+
+        await page.goto(`/models/${modelId}`);
+        await collapseNavigationSidebar(page);
+        await page.getByRole("tab", { name: "Activity", exact: true }).click();
+        await page.getByRole("button", { name: "Queue again", exact: true }).click();
+        const dialog = page.getByRole("dialog", { name: "Add to queue" });
+        await expect(dialog.getByText(/Archived sample spool/)).toBeVisible();
+        await expect(dialog.getByRole("button", { name: "Spool for T0" })).toContainText(
+          "Mock PLA Black",
+        );
+        await expect(dialog.getByRole("button", { name: "Spool for T1" })).not.toContainText(
+          "Archived sample spool",
+        );
+        await expect(dialog.getByText("Previous spool could not be matched")).toBeVisible();
+        await expect(
+          dialog.getByRole("button", { name: "Add to queue", exact: true }),
+        ).toBeEnabled();
+        expect(await (await page.request.get(historyPath)).json()).toHaveLength(1);
+        await page.screenshot({ path: testInfo.outputPath("spool-plan-repeat.png") });
+
+        const created = page.waitForResponse(
+          (response) =>
+            response.url().endsWith("/api/v1/fleet/queue") &&
+            response.request().method() === "POST",
+        );
+        await dialog.getByRole("button", { name: "Add to queue", exact: true }).click();
+        const receipt = await created;
+        expect(receipt.ok(), await receipt.text()).toBe(true);
+        const repeat: PrintJobRead = await receipt.json();
+        expect(repeat.id).not.toBe(original.id);
+        expect(repeat.file_id).toBe(fileId);
+        expect(repeat.planned_spools?.map(({ spool_id }) => spool_id)).toEqual([1]);
+        const rows: PrintJobRead[] = await (await page.request.get(historyPath)).json();
+        expect(
+          rows
+            .find((row) => row.id === original.id)
+            ?.planned_spools?.map(({ spool_id }) => spool_id),
+        ).toEqual([1, 99]);
+        if (repeat.state === "queued")
+          await page.request.delete(`/api/v1/fleet/queue/${repeat.id}`);
+      } finally {
+        await page.request.delete(printerPath);
+        await page.request.delete(`/api/v1/models/${modelId}`);
+      }
+    } finally {
+      await page.request.put("/api/v1/spoolman", {
+        data: {
+          enabled: config.enabled,
+          base_url: config.base_url ?? "",
+          write_enabled: config.write_enabled,
+        },
+      });
+    }
+  });
+
   test("follows a file from its printer folder into print history", async ({
     page,
     request,

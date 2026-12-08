@@ -22,6 +22,7 @@ from app.db.models import User
 from app.db.session import get_session
 from app.modules.administration import config_repository, runtime_config
 from app.modules.printing import filament_sync, spoolman_editing
+from app.modules.printing.print_spools import spool_catalog_key
 from app.modules.printing.spoolman import (
     SpoolmanClient,
     SpoolmanError,
@@ -43,6 +44,7 @@ _SECRET_MASK = "********"
 class SpoolmanStatus(EditingBase):
     enabled: bool = False
     base_url: Optional[str] = None
+    catalog_key: str | None = None
     has_api_key: bool = False
     write_enabled: bool = False
     # Override the native-hook double-count guard (write back even when Spoolman
@@ -161,6 +163,9 @@ def _status_snapshot(session: Session) -> tuple[SpoolmanStatus, str | None]:
         **base.model_dump(),
         enabled=False if config is None else config.spoolman_enabled,
         base_url=None if config is None else config.spoolman_base_url,
+        catalog_key=None
+        if config is None
+        else spool_catalog_key(config.spoolman_base_url),
         has_api_key=bool(config and config.spoolman_api_key),
         write_enabled=False if config is None else config.spoolman_write_enabled,
         write_force=False if config is None else config.spoolman_write_force,

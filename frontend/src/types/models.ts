@@ -2,6 +2,7 @@ import type { JobProductionCost, PrinterExpenses } from "./production-costing";
 import type { ModelPreviews } from "./previews";
 import type { EditingBase } from "./editing";
 import type { PreviewLook } from "./config";
+import type { PrintSpoolHistory } from "./print-spools";
 import type {
   PrintJobIdentityRead,
   PrintJobReportedMetadataRead,
@@ -204,8 +205,9 @@ export type FailureCategory =
   | "user_cancelled"
   | "unknown";
 
-export interface ModelPrintJobRead {
+export interface ModelPrintJobRead extends PrintSpoolHistory {
   id: number;
+  batch_id?: number | null;
   printer_id: number | null;
   printer_name: string;
   file_id: number;
@@ -229,6 +231,7 @@ export interface ModelPrintJobRead {
   material_type: string | null;
   error: string | null;
   filament_used_g: number | null;
+  filament_used_mm?: number | null;
   actual_duration_s: number | null;
   filament_cost: number | null;
   production_cost?: JobProductionCost | null;

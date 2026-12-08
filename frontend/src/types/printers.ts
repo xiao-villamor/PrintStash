@@ -1,4 +1,5 @@
 import type { EditingBase } from "./editing";
+import type { PlannedSpoolSelection, PrintSpoolHistory } from "./print-spools";
 import type { JobProductionCost } from "./production-costing";
 
 /**
@@ -238,7 +239,7 @@ export interface PrinterUpdate {
   cost_profile_id?: number | null;
 }
 
-export interface PrintJobRead {
+export interface PrintJobRead extends PrintSpoolHistory {
   id: number;
   printer_id: number | null;
   file_id: number;
@@ -341,6 +342,7 @@ export interface SendToPrinter {
   spool_id?: number | null;
   spool_name?: string | null;
   spool_filament_id?: number | null;
+  planned_spools?: PlannedSpoolSelection[];
   compatibility_policy?: CompatibilityPolicy;
 }
 
@@ -459,6 +461,7 @@ export interface QueueJobCreate {
   spool_id?: number | null;
   spool_name?: string | null;
   spool_filament_id?: number | null;
+  planned_spools?: PlannedSpoolSelection[];
   priority?: JobPriority;
   target_group?: string | null;
   compatibility_policy?: CompatibilityPolicy;

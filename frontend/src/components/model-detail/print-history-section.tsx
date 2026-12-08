@@ -20,6 +20,8 @@ import {
 } from "@/components/print-failure-category";
 import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
 import { PrintJobCost } from "@/components/print-job-cost";
+import { PrintSpoolHistoryDetails } from "@/components/print-spool-history";
+import { FleetQueueAgainAction } from "@/components/fleet-add-job";
 import { printJobArtifactLabel } from "@/lib/print-job-reproducibility";
 
 import { formatPlateEstimate } from "./format-plate-estimate";
@@ -632,6 +634,7 @@ export function PrintHistorySection({
             ) : (
               visibleJobs.map((job) => {
                 const revision = gcodeFiles.find((file) => file.id === job.file_id);
+                const printer = printers.find((candidate) => candidate.id === job.printer_id);
                 const present = PRINT_JOB_PRESENTATION[job.state];
                 const outcomeDot =
                   job.state === "completed" || job.state === "failed" || job.state === "cancelled"
@@ -675,7 +678,9 @@ export function PrintHistorySection({
                           : ""}
                         {job.filament_used_g != null
                           ? ` · ${formatPlateEstimate("filament_weight_g", job.filament_used_g)}`
-                          : ""}
+                          : job.filament_used_mm != null
+                            ? ` · ${uiText("{value1} mm", { value1: new Intl.NumberFormat().format(job.filament_used_mm) })}`
+                            : ""}
                         {job.filament_cost != null && job.production_cost == null
                           ? ` · ${formatCost(job.filament_cost)}`
                           : ""}
@@ -691,11 +696,26 @@ export function PrintHistorySection({
                         presentation="history"
                       />
                       {job.production_cost && <PrintJobCost cost={job.production_cost} />}
-                      {job.spool_name && (
+                      <PrintSpoolHistoryDetails {...job} />
+                      {!job.planned_spools?.length && job.spool_name && (
                         <p className="text-sm text-muted-foreground">
                           {uiText("spool · {value1}", { value1: String(job.spool_name ?? "") })}
                         </p>
                       )}
+                      {revision &&
+                        printer &&
+                        (!!job.planned_spools?.length || !!job.reported_spools?.length) && (
+                          <div>
+                            <FleetQueueAgainAction
+                              printer={printer}
+                              job={{
+                                ...job,
+                                model_id: modelId,
+                                plate_index: job.identity?.plate_index ?? null,
+                              }}
+                            />
+                          </div>
+                        )}
                       {job.failure_category && (
                         <PrintFailureCategoryControl
                           jobId={job.id}

@@ -4,6 +4,8 @@ import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { QueueHistoryAdvice } from "@/components/queue-advice";
+import { PrintSpoolPlanFields } from "@/components/print-spool-plan";
+import { usePrintSpoolPlan } from "@/components/print-spool-plan-state";
 import { Button } from "@/components/ui/button";
 import { OptionPicker } from "@/components/ui/option-picker";
 import { RadioOption } from "@/components/ui/radio-option";
@@ -28,6 +30,7 @@ import { providerLabel } from "@/lib/printer-providers";
 import { knownUiText } from "@/lib/locale";
 import { Modal } from "@/components/ui/modal";
 import { refreshFleet } from "@/features/printers/queries";
+import { printerMaterialsOptions } from "@/features/printers/materials";
 import { checkFleetCompatibility, enqueueFleetJob } from "@/lib/api/fleet";
 import { onAuthChange } from "@/lib/auth-store";
 import { useAuth } from "@/lib/auth-context";
@@ -35,6 +38,7 @@ import { userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
+import { useSpoolmanStatus, useSpools } from "@/lib/queries";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import type {
@@ -45,18 +49,27 @@ import type {
   QueueJobCreate,
   RoutingStrategy,
 } from "@/types";
+import type { PrintSpoolHistory } from "@/types/print-spools";
 
-interface RepeatRevision extends RevisionSelection {
+interface RepeatRevision extends RevisionSelection, PrintSpoolHistory {
   plateIndex: number | null;
 }
 
-export function FleetQueueAgainAction({
-  job,
-  printer,
-}: {
-  job: PrintJobRead;
-  printer: PrinterRead;
-}) {
+type RepeatJob = Pick<
+  PrintJobRead,
+  | "printer_id"
+  | "state"
+  | "started_at"
+  | "source"
+  | "batch_id"
+  | "model_id"
+  | "file_id"
+  | "plate_index"
+  | "planned_spools"
+  | "reported_spools"
+> & { artifact_evidence: string };
+
+export function FleetQueueAgainAction({ job, printer }: { job: RepeatJob; printer: PrinterRead }) {
   const { user } = useAuth();
   if (
     !user ||
@@ -65,7 +78,7 @@ export function FleetQueueAgainAction({
     job.state !== "completed" ||
     // Upload-only transfers also report completed, without a print start.
     job.started_at === null ||
-    job.source !== "vault" ||
+    !["vault", "printer_history", "external"].includes(job.source) ||
     job.artifact_evidence !== "vault" ||
     // Build attempts are fleet batch copies with separate unit accounting.
     job.batch_id != null ||
@@ -77,7 +90,13 @@ export function FleetQueueAgainAction({
   return (
     <QueueAgainButton
       printer={printer}
-      revision={{ modelId: job.model_id, fileId: job.file_id, plateIndex: job.plate_index }}
+      revision={{
+        modelId: job.model_id,
+        fileId: job.file_id,
+        plateIndex: job.plate_index,
+        planned_spools: job.planned_spools,
+        reported_spools: job.reported_spools,
+      }}
     />
   );
 }
@@ -208,6 +227,22 @@ function AddJobForm({
     requestedPrinterId === null
       ? (targets.find((printer) => printer.is_default) ?? targets[0])
       : targets.find((printer) => printer.id === requestedPrinterId);
+  const showSpoolPlan = Boolean(
+    repeatRevision?.planned_spools?.length || repeatRevision?.reported_spools?.length,
+  );
+  const catalog = useSpoolmanStatus({ enabled: showSpoolPlan }).data;
+  const spools = useSpools({ enabled: showSpoolPlan && !!catalog?.enabled }).data ?? [];
+  const materialState = useQuery({
+    ...printerMaterialsOptions(target?.id ?? 0),
+    enabled: showSpoolPlan && !!target,
+  });
+  const spoolPlan = usePrintSpoolPlan({
+    scope: `${session}:${file?.id}:${repeatedPlate}:${target?.id}`,
+    spools: catalog?.enabled ? spools : [],
+    slots: materialState.data?.slots ?? [],
+    catalogKey: catalog?.catalog_key,
+    previous: repeatRevision,
+  });
   const enqueue = useMutation({
     retry: false,
     mutationFn: async (command: { payload: QueueJobCreate; session: number }) => {
@@ -256,6 +291,7 @@ function AddJobForm({
           target_group: group || null,
           priority,
           compatibility_policy: policy,
+          ...(showSpoolPlan && { planned_spools: [...spoolPlan.selections.values()] }),
         },
       });
       requireSessionVersion(session);
@@ -388,6 +424,7 @@ function AddJobForm({
               )}
             </fieldset>
           )}
+          {showSpoolPlan && <PrintSpoolPlanFields {...spoolPlan} />}
           {fixedPrinterId === undefined && (
             <>
               {administrator && (

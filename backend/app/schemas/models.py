@@ -224,6 +224,7 @@ class ModelPrintJobRead(BaseModel):
     """A print job belonging to a model, enriched for the history view."""
 
     id: int
+    batch_id: int | None = None
     printer_id: Optional[int] = None
     printer_name: str
     file_id: int

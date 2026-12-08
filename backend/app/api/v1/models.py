@@ -1450,6 +1450,7 @@ def get_model_print_jobs(
     return [
         ModelPrintJobRead(
             id=job.id,  # type: ignore[arg-type]
+            batch_id=job.batch_id,
             printer_id=job.printer_id,
             printer_name=(
                 printer.name

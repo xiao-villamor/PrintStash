@@ -14,7 +14,7 @@ class PrintSpool(BaseModel):
 
 
 class PlannedSpoolSelection(PrintSpool):
-    tool_key: str = Field(min_length=1, max_length=64)
+    tool_key: str | None = Field(min_length=1, max_length=64)
 
 
 class PlannedPrintSpool(PrintSpool):
@@ -27,8 +27,11 @@ class ReportedPrintSpool(PlannedPrintSpool):
 
 
 def _unique_tools(rows: list[PlannedSpoolSelection]) -> list[PlannedSpoolSelection]:
-    if len({row.tool_key for row in rows}) != len(rows):
+    tools = {row.tool_key for row in rows}
+    if len(tools) != len(rows):
         raise ValueError("duplicate tool in planned spools")
+    if None in tools and len(rows) > 1:
+        raise ValueError("multi-spool plans require a tool for each selected spool")
     return rows
 
 
