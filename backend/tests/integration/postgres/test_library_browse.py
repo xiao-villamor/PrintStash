@@ -18,7 +18,9 @@ from app.modules.library import multipart_models
 from app.modules.library.edit_preconditions import EditPrecondition, claim
 from app.modules.library.model_views.browse import page_items
 from app.schemas.library_browse import BrowseQuery
+from app.schemas.models import ModelSort
 from app.schemas.multipart_models import MultipartChoiceWrite, MultipartPartWrite
+from tests._browse_orders import build_ordered_library, entry, walk
 from tests.containers import fresh_postgres_database
 from tests.factories import (
     build_collection,
@@ -253,19 +255,37 @@ class TestLibraryBrowse:
                 for row in page.items
             ] == ["Zebra", "Éclair", "éclair"]
 
-    def test_requires_refresh_after_committed_write(self, pg_library):
+    @pytest.mark.parametrize("sort", list(ModelSort), ids=lambda sort: sort.value)
+    def test_walks_every_order_without_repeats_or_gaps(self, pg_library, sort):
         with Session(pg_library) as session:
             user = build_user(session, superuser=True)
-            model = build_model(session, "First")
-            build_model(session, "Second")
-            page = page_items(session, user, BrowseQuery(limit=1))
+            build_ordered_library(session)
+            whole = page_items(session, user, BrowseQuery(sort=sort, limit=100))
+
+            walked = walk(session, user, BrowseQuery(sort=sort, limit=1))
+
+            assert walked == [entry(item) for item in whole.items]
+            assert len(walked) == whole.total == 8
+
+    def test_continues_after_committed_write(self, pg_library):
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            shown = build_model(session, "B")
+            rest = build_model(session, "C")
+            page = page_items(session, user, BrowseQuery(sort="name-asc", limit=1))
             session.execute(
-                text("UPDATE models SET name='Changed' WHERE id=:id"), {"id": model.id}
+                text("UPDATE models SET name='D' WHERE id=:id"), {"id": shown.id}
             )
             session.commit()
 
-            with pytest.raises(OperationError, match="browse_refresh_required"):
-                page_items(session, user, BrowseQuery(limit=1, cursor=page.next_cursor))
+            continued = page_items(
+                session,
+                user,
+                BrowseQuery(sort="name-asc", limit=1, cursor=page.next_cursor),
+            )
+
+            assert [entry(item) for item in continued.items] == [("model", rest.id)]
+            assert continued.browse_revision != page.browse_revision
 
     def test_measurements_bind_only_an_extent_filtered_view(self, pg_library):
         from app.modules.library.model_views.browse import revision
@@ -297,12 +317,14 @@ class TestLibraryBrowse:
             assert after.browse_revision == before.browse_revision
             assert after.geometry_revision != before.geometry_revision
             page_items(session, user, BrowseQuery(limit=1, cursor=plain.next_cursor))
-            with pytest.raises(OperationError, match="browse_refresh_required"):
-                page_items(
-                    session,
-                    user,
-                    filtered.model_copy(update={"cursor": extent.next_cursor}),
-                )
+            continued = page_items(
+                session,
+                user,
+                filtered.model_copy(update={"cursor": extent.next_cursor}),
+            )
+            assert plain.geometry_revision is None
+            assert continued.geometry_revision == after.geometry_revision
+            assert extent.geometry_revision == before.geometry_revision
             session.execute(
                 text("UPDATE metadata SET material_type='PLA' WHERE file_id=:id"),
                 {"id": files[0]},

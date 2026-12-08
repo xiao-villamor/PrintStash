@@ -4420,6 +4420,54 @@ describe("ModelBrowser", () => {
       10_000,
     );
 
+    it("keeps scrolling while only the catalog changes", async () => {
+      const nextPage = observePagination();
+      const revision = Promise.withResolvers<Response>();
+      const app = renderVault({
+        routes: {
+          "GET /api/v1/models/browse/revision": () => revision.promise,
+          "GET /api/v1/models/browse": (url) => {
+            const continuation = url.includes("cursor=");
+            return json({
+              items: continuation
+                ? [
+                    { kind: "model", model: aModelListItem({ id: 2, name: "Scanned next" }) },
+                    // Renamed past the position during the scan: shown once.
+                    { kind: "model", model: aModelListItem({ id: 1, name: "Renamed first" }) },
+                  ]
+                : [{ kind: "model", model: aModelListItem({ id: 1, name: "Shown first" }) }],
+              next_cursor: continuation ? null : "after-first",
+              total: 2,
+              browse_revision: continuation ? "r2" : "r1",
+              authorization_revision: "a1",
+              geometry_revision: null,
+            });
+          },
+        },
+      });
+      await screen.findByText("Shown first");
+      await act(async () => {
+        revision.resolve(
+          json({ browse_revision: "r2", authorization_revision: "a1", geometry_revision: "g1" }),
+        );
+      });
+
+      await nextPage();
+
+      expect(await screen.findByText("Scanned next")).toBeVisible();
+      expect(screen.getByText("Shown first")).toBeVisible();
+      expect(screen.queryByText("Renamed first")).toBeNull();
+      // The continuation is served before any background refresh rereads the
+      // first page: the stale catalog did not hold the reader back.
+      const pages = app
+        .requests()
+        .filter(
+          (request) => new URL(request.url, "http://test").pathname === "/api/v1/models/browse",
+        )
+        .map((request) => new URL(request.url, "http://test").searchParams.get("cursor"));
+      expect(pages.slice(0, 2)).toEqual([null, "after-first"]);
+    });
+
     it("keeps displayed rows until a change settles on its own", async () => {
       const app = renderVault({
         models: [aModelListItem({ name: "Original bracket" })],

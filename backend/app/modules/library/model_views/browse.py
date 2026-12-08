@@ -1,7 +1,17 @@
-"""Authoritative mixed card pages with revision-checked continuation.
+"""Authoritative mixed card pages with keyset continuation.
 
-The cursor is a signed position within a revision, not a historical snapshot.
-Every query and projection must observe the same authority. On SQLite a page or
+A page is one consistent catalog state. Its cursor is a signed position in the
+view's total order, (value nulls last, value, kind, id): a continuation reads
+the rows after the last one shown under the current catalog. A library scan
+commits dozens of catalog writes per second, so a cursor bound to one revision
+expired before anyone could scroll; a position stays valid across inserts and
+deletes elsewhere, never repeating or skipping a row that did not move. The
+displayed list learns about rows added before the position from the authority
+probe. Only search relevance, whose rank depends on the whole corpus, keeps its
+cursor bound to the catalog revision. Any cursor is bound to the authorization
+revision, so an access change still requires a refresh.
+
+Every query and projection of one page must observe the same authority. On SQLite a page or
 preview is built inside one WAL read snapshot (``read_snapshot``), so catalog
 commits during construction, dozens per second while a library scan runs,
 cannot mix states and do not reject the read. An access change committed during
@@ -22,12 +32,16 @@ import binascii
 import hashlib
 import hmac
 import json
-from typing import Literal
+import re
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import Float, case, cast, func, literal, or_, select, union_all
+from sqlalchemy import Float, and_, case, cast, func, literal, or_, select, union_all
 from sqlalchemy.orm import lazyload
 from sqlalchemy.orm.attributes import set_committed_value
+from sqlalchemy.sql import Subquery
 from sqlmodel import Session, col
 
 from app.core.config import settings
@@ -72,17 +86,73 @@ from .projections import mesh_facts
 from .thumbnails import thumb_url
 
 
+class Position(BaseModel):
+    """The last row shown, in the view's order."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    value_type: Literal["null", "text", "number", "decimal", "datetime"]
+    value: str | float | None
+    kind: BrowseKind
+    id: int = Field(gt=0, le=2**63 - 1)
+
+
 class Cursor(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    version: Literal[1] = 1
+    version: Literal[2] = 2
     key: str
-    revision: str
-    offset: int = Field(gt=0, le=2**63 - 1)
+    authorization: str
+    # Set only for a corpus-relative order (search relevance).
+    revision: str | None
+    after: Position
     total: int = Field(ge=0)
-    # Older cursors carry only the explicitly requested scope.
-    direct: bool | None = None
-    # Bound only by a view that filters by measured extent.
-    geometry: str | None = None
+    direct: bool
+
+
+_LEGACY_OFFSET_CURSOR = re.compile(rb'^\{"version":1,')
+
+
+def _position(row) -> Position:
+    value = row.value
+    kind = BrowseKind(row.kind)
+    if value is None:
+        return Position(value_type="null", value=None, kind=kind, id=row.id)
+    if isinstance(value, datetime):
+        return Position(
+            value_type="datetime", value=value.isoformat(), kind=kind, id=row.id
+        )
+    if isinstance(value, str):
+        return Position(value_type="text", value=value, kind=kind, id=row.id)
+    if isinstance(value, Decimal):
+        # An exact aggregate (PostgreSQL avg) keeps its digits: a float would
+        # compare unequal to the stored value and repeat or skip the row.
+        return Position(value_type="decimal", value=str(value), kind=kind, id=row.id)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return Position(value_type="number", value=float(value), kind=kind, id=row.id)
+    raise TypeError(f"browse_sort_value_unsupported:{type(value).__name__}")
+
+
+def _after(session: Session, source, position: Position, *, descending: bool):
+    """Rows strictly after ``position`` in ``_page_items``' order."""
+    column = source.c.value
+    tie = or_(
+        source.c.kind > position.kind.value,
+        and_(source.c.kind == position.kind.value, source.c.id > position.id),
+    )
+    if position.value_type == "null":
+        return and_(column.is_(None), tie)
+    value: object = position.value
+    if position.value_type == "datetime":
+        value = datetime.fromisoformat(str(position.value))
+    elif position.value_type == "decimal":
+        value = Decimal(str(position.value))
+    elif position.value_type == "text":
+        # The order compares folded names under an explicit collation; the
+        # comparison must use the same one.
+        column = column.collate(
+            "C" if session.get_bind().dialect.name == "postgresql" else "BINARY"
+        )
+    beyond = column < value if descending else column > value
+    return or_(source.c.value.is_(None), beyond, and_(column == value, tie))
 
 
 def revision(session: Session) -> BrowseRevisionRead:
@@ -166,16 +236,23 @@ def _decode(token: str, key: str) -> Cursor:
         ).hexdigest()
         if not hmac.compare_digest(signature, expected):
             raise ValueError("signature")
-        parsed = Cursor.model_validate_json(
-            base64.b64decode(
-                data + "=" * (-len(data) % 4), altchars=b"-_", validate=True
-            )
+        payload = base64.b64decode(
+            data + "=" * (-len(data) % 4), altchars=b"-_", validate=True
         )
-        if parsed.key != key:
-            raise ValueError("binding")
-        return parsed
+        if _LEGACY_OFFSET_CURSOR.match(payload):
+            legacy = True
+        else:
+            legacy = False
+            parsed = Cursor.model_validate_json(payload)
+            if parsed.key != key:
+                raise ValueError("binding")
     except (ValueError, binascii.Error, ValidationError) as exc:
         raise OperationError("browse_cursor_invalid") from exc
+    if legacy:
+        # An offset cursor this server signed before keyset continuation: its
+        # list is still displayed, so the client reloads it instead of failing.
+        raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
+    return parsed
 
 
 def _fold(session: Session, expression):
@@ -285,7 +362,13 @@ def _multipart_statement(session: Session, user: User, filters: ModelFilters, vi
     return stmt
 
 
-def _source(session: Session, user: User, query: BrowseQuery):
+class _Source(NamedTuple):
+    entries: Subquery
+    # Ordered by search rank, which depends on the whole corpus.
+    ranked: bool
+
+
+def _source(session: Session, user: User, query: BrowseQuery) -> _Source:
     filters = query.filters()
     visible = _visible_collections(session, user)
     models, rank = filtered_with_rank(session, user, filters, visible=visible)
@@ -314,7 +397,10 @@ def _source(session: Session, user: User, query: BrowseQuery):
         literal(BrowseKind.MULTIPART.value).label("kind"),
         group_value.label("value"),
     )
-    return union_all(model_rows, groups).subquery("browse_entries")
+    return _Source(
+        union_all(model_rows, groups).subquery("browse_entries"),
+        ranked=query.sort is ModelSort.RELEVANCE and rank is not None,
+    )
 
 
 def _confirm_access(session: Session, authorization_revision: str) -> None:
@@ -350,27 +436,27 @@ def _page_items(
         raise OperationError("admin_required", kind=ErrorKind.FORBIDDEN)
     key = _key(user, query)
     cursor = _decode(query.cursor, key) if query.cursor is not None else None
-    if cursor is not None and (
-        cursor.revision != browse_revision or cursor.geometry != geometry_revision
-    ):
+    if cursor is not None and cursor.authorization != authority.authorization_revision:
         raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
-    effective_direct = (
-        cursor.direct
-        if cursor is not None and cursor.direct is not None
-        else query.direct
-    )
+    effective_direct = cursor.direct if cursor is not None else query.direct
     source = _source(
         session, user, query.model_copy(update={"direct": effective_direct})
     )
+    if cursor is not None and cursor.revision != (
+        browse_revision if source.ranked else None
+    ):
+        raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
+    entries = source.entries
     total = (
         cursor.total
         if cursor is not None
-        else session.execute(select(func.count()).select_from(source)).scalar_one()
+        else session.execute(select(func.count()).select_from(entries)).scalar_one()
     )
     if cursor is None and query.auto_scope and effective_direct and total == 0:
         effective_direct = False
         source = _source(session, user, query.model_copy(update={"direct": False}))
-        total = session.execute(select(func.count()).select_from(source)).scalar_one()
+        entries = source.entries
+        total = session.execute(select(func.count()).select_from(entries)).scalar_one()
     descending = query.sort in {
         ModelSort.DATE_DESC,
         ModelSort.NAME_DESC,
@@ -378,21 +464,18 @@ def _page_items(
         ModelSort.PRINTED_DESC,
         ModelSort.RELEVANCE,
     }
-    order = source.c.value.desc() if descending else source.c.value.asc()
-    offset = cursor.offset if cursor is not None else 0
-    rows = list(
-        session.execute(
-            select(source)
-            .order_by(
-                case((source.c.value.is_(None), 1), else_=0),
-                order,
-                source.c.kind.asc(),
-                source.c.id.asc(),
-            )
-            .offset(offset)
-            .limit(query.limit + 1)
-        )
+    order = entries.c.value.desc() if descending else entries.c.value.asc()
+    statement = select(entries).order_by(
+        case((entries.c.value.is_(None), 1), else_=0),
+        order,
+        entries.c.kind.asc(),
+        entries.c.id.asc(),
     )
+    if cursor is not None:
+        statement = statement.where(
+            _after(session, entries, cursor.after, descending=descending)
+        )
+    rows = list(session.execute(statement.limit(query.limit + 1)))
     has_more = len(rows) > query.limit
     rows = rows[: query.limit]
     model_ids = [row.id for row in rows if row.kind == BrowseKind.MODEL.value]
@@ -416,11 +499,11 @@ def _page_items(
         _encode(
             Cursor(
                 key=key,
-                revision=browse_revision,
-                offset=offset + len(rows),
+                authorization=authority.authorization_revision,
+                revision=browse_revision if source.ranked else None,
+                after=_position(rows[-1]),
                 total=total,
                 direct=effective_direct,
-                geometry=geometry_revision,
             )
         )
         if has_more
@@ -554,7 +637,7 @@ def _collection_preview(
     if isinstance(selection, ModelsCover):
         rows = [(BrowseKind.MODEL.value, model_id) for model_id in selection.model_ids]
     else:
-        source = _source(session, user, BrowseQuery(collection=collection))
+        source = _source(session, user, BrowseQuery(collection=collection)).entries
         rows = list(
             session.execute(
                 select(source.c.kind, source.c.id)

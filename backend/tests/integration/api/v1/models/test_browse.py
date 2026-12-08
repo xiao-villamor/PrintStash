@@ -139,26 +139,32 @@ class TestBrowseModels:
             lower.name,
         ]
 
-    def test_requires_refresh_after_committed_write(
-        self, client, auth_headers, make_model
-    ):
-        model = make_model("First")
-        make_model("Second")
-        first = client.get(BROWSE, params={"limit": 1}, headers=auth_headers)
+    def test_continues_after_a_committed_write(self, client, auth_headers, make_model):
+        renamed = make_model("B")
+        shown = make_model("C")
+        rest = make_model("D")
+        params = {"limit": 2, "sort": "name-asc"}
+        first = client.get(BROWSE, params=params, headers=auth_headers)
         assert first.status_code == 200, first.text
+        assert [row["model"]["id"] for row in first.json()["items"]] == [
+            renamed.id,
+            shown.id,
+        ]
         response = client.patch(
-            f"/api/v1/models/{model.id}", json={"name": "Changed"}, headers=auth_headers
+            f"/api/v1/models/{renamed.id}", json={"name": "E"}, headers=auth_headers
         )
         assert response.status_code == 200, response.text
 
         response = client.get(
             BROWSE,
-            params={"limit": 1, "cursor": first.json()["next_cursor"]},
+            params={**params, "cursor": first.json()["next_cursor"]},
             headers=auth_headers,
         )
 
-        assert response.status_code == 409, response.text
-        assert response.json()["detail"] == "browse_refresh_required"
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert page["browse_revision"] != first.json()["browse_revision"]
+        assert [row["model"]["id"] for row in page["items"]] == [rest.id, renamed.id]
 
     @pytest.mark.parametrize(
         "changed",

@@ -3,9 +3,10 @@ import "@testing-library/jest-dom/vitest";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { useLibraryBrowse } from "../browse";
+import { uniqueEntries, useLibraryBrowse } from "../browse";
 import { aModelListItem, aMultipartModel } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
+import type { LibraryBrowsePage } from "@/types/library-browse";
 
 function Probe({ limit = 24 }: { limit?: number }) {
   const query = useLibraryBrowse({ view: "all", sort: "name-asc", limit });
@@ -248,5 +249,42 @@ describe("useLibraryBrowse", () => {
 
     expect(await screen.findByText("Page size 1")).toBeVisible();
     expect(await screen.findByText("Page size 2")).toBeVisible();
+  });
+});
+
+describe("uniqueEntries", () => {
+  function page(items: LibraryBrowsePage["items"]): LibraryBrowsePage {
+    return {
+      items,
+      next_cursor: null,
+      total: items.length,
+      browse_revision: "r1",
+      authorization_revision: "a1",
+      geometry_revision: null,
+      effective_direct: false,
+    };
+  }
+
+  it("keeps a card renamed past the position where it was first shown", () => {
+    const first = aModelListItem({ id: 1, name: "B" });
+    const group = aMultipartModel({ id: 1, name: "C" });
+    const later = aModelListItem({ id: 2, name: "D" });
+
+    const entries = uniqueEntries([
+      page([
+        { kind: "model", model: first },
+        { kind: "multipart", multipart: group },
+      ]),
+      page([
+        { kind: "model", model: later },
+        { kind: "model", model: { ...first, name: "E" } },
+      ]),
+    ]);
+
+    expect(
+      entries.map(
+        (entry) => entry.kind + (entry.kind === "model" ? entry.model.name : entry.multipart.name),
+      ),
+    ).toEqual(["modelB", "multipartC", "modelD"]);
   });
 });

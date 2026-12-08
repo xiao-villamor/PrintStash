@@ -251,3 +251,34 @@ export function useLibraryAuthority(
     },
   };
 }
+
+/** When the displayed view last settled, and how long it waits before the next. */
+export interface SettleCadence {
+  at: number;
+  interval: number;
+}
+
+const SETTLE_MIN_MS = 4_000;
+const SETTLE_MAX_MS = 32_000;
+const SETTLE_FLOOR_MS = 800;
+
+export const QUIET_CADENCE: SettleCadence = { at: 0, interval: SETTLE_MIN_MS };
+
+/**
+ * The wait before rereading a view whose catalog changed at ``now``.
+ *
+ * A change after a quiet period settles promptly and the next one 4 s after
+ * it. A catalog that keeps changing (a scan) is then reread less and less
+ * often, up to every 32 s, so the replayed pages and outliner levels do not
+ * compete with the reader.
+ */
+export function settleDelay(cadence: SettleCadence, now: number): SettleCadence & { wait: number } {
+  // Halved so the settle's doubling makes the next wait the 4 s minimum.
+  const interval = now - cadence.at > cadence.interval * 2 ? SETTLE_MIN_MS / 2 : cadence.interval;
+  return { at: cadence.at, interval, wait: Math.max(SETTLE_FLOOR_MS, cadence.at + interval - now) };
+}
+
+/** The cadence after a settle at ``now`` that waited ``interval``. */
+export function afterSettle(interval: number, now: number): SettleCadence {
+  return { at: now, interval: Math.min(interval * 2, SETTLE_MAX_MS) };
+}

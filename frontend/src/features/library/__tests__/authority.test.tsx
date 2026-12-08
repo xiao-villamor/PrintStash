@@ -4,7 +4,7 @@ import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { focusManager, onlineManager } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useLibraryAuthority } from "../authority";
+import { afterSettle, QUIET_CADENCE, settleDelay, useLibraryAuthority } from "../authority";
 import { libraryBrowseKeys } from "../browse";
 import { acquireAssetUrl, peekCachedAssetUrl } from "@/lib/asset-cache";
 import { getJson } from "@/lib/api/request";
@@ -521,5 +521,41 @@ describe("useLibraryAuthority", () => {
     const app = renderApp(<Probe presentation={presentation} enabled={enabled} />);
     await settled();
     expect(app.requests()).toHaveLength(0);
+  });
+});
+
+describe("settle cadence", () => {
+  /** Settle times when every settle is followed by another change ``lag`` later. */
+  function busy(first: number, settles: number, lag: number) {
+    let cadence = QUIET_CADENCE;
+    let now = first;
+    const at: number[] = [];
+    for (let index = 0; index < settles; index++) {
+      const next = settleDelay(cadence, now);
+      cadence = afterSettle(next.interval, now + next.wait);
+      at.push(cadence.at);
+      now = cadence.at + lag;
+    }
+    return at;
+  }
+
+  it("settles a first change promptly", () => {
+    expect(settleDelay(QUIET_CADENCE, 60_000).wait).toBe(800);
+  });
+
+  it("backs off to thirty-two seconds while the catalog keeps changing", () => {
+    const at = busy(60_000, 6, 1000);
+
+    expect(at[0]).toBe(60_800);
+    expect(at.slice(1).map((time, index) => time - at[index])).toEqual([
+      4000, 8000, 16_000, 32_000, 32_000,
+    ]);
+  });
+
+  it("settles promptly again after a quiet period", () => {
+    const cadence = { at: 100_000, interval: 32_000 };
+
+    expect(settleDelay(cadence, 164_001)).toEqual({ at: 100_000, interval: 2000, wait: 800 });
+    expect(settleDelay(cadence, 164_000)).toEqual({ at: 100_000, interval: 32_000, wait: 800 });
   });
 });

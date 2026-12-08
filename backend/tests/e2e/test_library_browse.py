@@ -1,4 +1,8 @@
-"""Mixed Library continuation requires controlled refresh after a conditional edit."""
+"""Mixed Library continuation keeps scrolling across a conditional edit.
+
+The continuation reads after the last card shown, and its page reports the
+advanced revision so the client refreshes the rows above its position.
+"""
 
 import pytest
 
@@ -7,7 +11,7 @@ from tests.factories import build_model, build_multipart_model
 
 class TestLibraryBrowse:
     @pytest.mark.asyncio
-    async def test_refreshes_library_after_conditional_edit(
+    async def test_continues_library_across_conditional_edit(
         self, api, e2e_db, superuser_headers
     ):
         model = build_model(e2e_db, "A member")
@@ -36,7 +40,7 @@ class TestLibraryBrowse:
         )
         assert edited.status_code == 200, edited.text
 
-        stale = await api.get(
+        continued = await api.get(
             "/api/v1/models/browse",
             headers=superuser_headers,
             params={
@@ -46,8 +50,11 @@ class TestLibraryBrowse:
             },
         )
 
-        assert stale.status_code == 409, stale.text
-        assert stale.json()["detail"] == "browse_refresh_required"
+        assert continued.status_code == 200, continued.text
+        assert [
+            (row["kind"], row[row["kind"]]["id"]) for row in continued.json()["items"]
+        ] == [("multipart", group.id)]
+        assert continued.json()["browse_revision"] != first.json()["browse_revision"]
         refreshed = await api.get("/api/v1/models/browse", headers=superuser_headers)
         assert refreshed.status_code == 200, refreshed.text
         assert {
