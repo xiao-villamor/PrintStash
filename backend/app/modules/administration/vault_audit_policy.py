@@ -5,6 +5,7 @@ from __future__ import annotations
 import calendar
 import hashlib
 import json
+import sqlite3
 from datetime import UTC, date, datetime, time, timedelta
 from time import sleep
 from zoneinfo import ZoneInfo
@@ -228,6 +229,19 @@ def storage_generation(session: Session) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
+def _sqlite_contention(exc: OperationalError) -> bool:
+    """Whether SQLite refused the write because another writer holds the lock.
+
+    The driver's primary result code identifies contention; its message text
+    is not a contract and also appears in unrelated errors.
+    """
+    code = getattr(exc.orig, "sqlite_errorcode", None)
+    return code is not None and code & 0xFF in (
+        sqlite3.SQLITE_BUSY,
+        sqlite3.SQLITE_LOCKED,
+    )
+
+
 def admit_run(
     session: Session,
     actor_id: int,
@@ -244,11 +258,7 @@ def admit_run(
             )
         except OperationalError as exc:
             session.rollback()
-            if (
-                session.get_bind().dialect.name != "sqlite"
-                or "locked" not in str(exc).lower()
-                or attempt == 3
-            ):
+            if not _sqlite_contention(exc) or attempt == 3:
                 raise
             sleep(0.02 * (attempt + 1))
     raise RuntimeError("audit_admission_retry_exhausted")

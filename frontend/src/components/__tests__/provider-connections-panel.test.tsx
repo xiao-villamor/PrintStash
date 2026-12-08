@@ -18,6 +18,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { toast } from "@/lib/toast";
 import {
   ProviderConnectionsPanel,
   type ProviderConnectionsPanelDeps,
@@ -453,6 +454,28 @@ describe("ProviderConnectionsPanel", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Copy" }));
 
     expect(writeText).toHaveBeenCalledWith("PAIR-1234");
+  });
+
+  it("reports a failed pairing-code copy on an install without the Clipboard API", async () => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    const failure = vi.spyOn(toast, "error").mockImplementation(() => {});
+    const original = document.execCommand;
+    document.execCommand = () => false;
+    try {
+      vi.mocked(api.createBrowserPairing).mockResolvedValue({
+        code: "PAIR-1234",
+        expires_at: "2026-08-24T02:00:00Z",
+      });
+      renderPanel();
+      await userEvent.click(await screen.findByRole("button", { name: "Create pairing code" }));
+
+      await userEvent.click(await screen.findByRole("button", { name: "Copy" }));
+
+      await waitFor(() => expect(failure).toHaveBeenCalledWith("Could not copy."));
+    } finally {
+      document.execCommand = original;
+      failure.mockRestore();
+    }
   });
 
   it("refuses pairing receipts from an earlier session", async () => {

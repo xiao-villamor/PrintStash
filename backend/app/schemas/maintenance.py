@@ -28,6 +28,9 @@ class VaultAuditFindingRead(BaseModel):
     repair_action: str | None = None
     state: VaultAuditFindingState
     details: dict = Field(default_factory=dict)
+    # The stored details are not a JSON object: ``details`` is empty and a
+    # repair is refused rather than acting on a guessed target.
+    details_unreadable: bool = False
     created_at: datetime
     resolved_at: datetime | None = None
     resolved_by: int | None = None

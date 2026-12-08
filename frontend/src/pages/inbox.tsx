@@ -126,6 +126,11 @@ function ImportList({
                 <h3 className="line-clamp-2 break-words text-sm font-medium leading-5 text-foreground">
                   {title}
                 </h3>
+                {item.data_unreadable && item.error_code !== "pending_import_data_unreadable" && (
+                  <p className="mt-1 text-sm text-destructive">
+                    {getErrorMessage("pending_import_data_unreadable")}
+                  </p>
+                )}
                 {item.state === "failed" && (
                   <>
                     {item.error_code && (

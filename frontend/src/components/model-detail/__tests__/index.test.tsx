@@ -1542,7 +1542,9 @@ describe("ModelDetail", () => {
       );
 
       expect(
-        await screen.findByText("This request could not be completed. Try again."),
+        await screen.findByText(
+          "This request could not be completed. Try again. Error: model_in_use",
+        ),
       ).toBeInTheDocument();
       expect(screen.getByLabelText("Current detail location").textContent).toBe("/models/1");
     });

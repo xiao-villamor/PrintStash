@@ -2010,7 +2010,13 @@ describe("PrinterDetailPage", () => {
 
       await user.click(screen.getAllByRole("button", { name: /Save changes/ })[0]);
 
-      expect(await screen.findByText(/printer_unreachable/)).toBeInTheDocument();
+      // The form's own message is the localized one, not the raw "[502] code".
+      expect(
+        await screen.findByText(
+          "The server had a problem. Try again in a moment. Error: printer_unreachable",
+          { selector: "p[role='alert']" },
+        ),
+      ).toBeInTheDocument();
     });
   });
   describe("the live snapshot", () => {

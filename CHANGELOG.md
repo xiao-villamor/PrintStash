@@ -59,6 +59,18 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - Workers started together with a fresh API wait for first-run setup instead of running Jobs with the settings they found before it, which made library scans fail with `root_marker_mismatch` until the workers restarted.
 - Workers deriving G-code at the same time no longer fail when they detect the same printer or filament profile.
 - Vault migrations on PostgreSQL can record entering recovery; the audit entry no longer exceeds its column.
+- The share dialog says when copying the new link failed instead of reporting it as copied. Copy buttons for pairing codes, printer details and file hashes also work on installs served over plain HTTP.
+- A Model's source details, saved search views and per-collection storage show an error with Retry when they cannot load, instead of looking empty or unrecorded.
+- Removing a custom header row from an inference endpoint no longer moves the remaining headers' values into the wrong inputs.
+- A vault audit reports a cover image it could not read as unreadable instead of missing.
+- Failed backup downloads and restores return a stable error code instead of the internal error text.
+- The audit log, Jobs, notification deliveries, vault audit runs, backups and storage history keep a stable order when several entries share a timestamp, so paging no longer repeats or skips entries.
+- When Spoolman is enabled but unreachable, the spool list answers 503 `spoolman_unavailable` instead of an empty list. Spool, printer file, cost source, scope and suggested folder pickers show an error with Retry, and saving a printer's materials keeps its stored spool.
+- Spoolman and notification failures record a fixed reason and HTTP status instead of the provider's response text, which could repeat tokens or webhook URLs. Notification channels and deliveries return `last_failure` and `last_failure_http_status` in place of `last_error`; upgrading converts the stored text.
+- Damaged stored data is reported instead of read as empty. A damaged storage provider configuration keeps storage offline and is explained in Settings, an audit finding with damaged details can only be marked reviewed, a capacity reservation shows "size unreadable", and a damaged Pending Import cannot be imported or retried. The rest of each list still loads.
+- On S3, WebDAV and SFTP storage, an object that no longer exists is recognized from the provider's error type, so reading it reports it as missing instead of as a storage failure.
+- An unexpected server error tells you more than "something went wrong". The message adds a **Reference** to quote in a bug report, and the API log records the full traceback under `request_id=` with that same reference at every log level, not only `DEBUG`. A failure the app has no sentence for names its code or recorded reason, for example `Error: backup_retry_target_changed`. Printer settings, sending or queueing to a printer, telemetry history and revision uploads show this message instead of the raw `[502] printer_unreachable`.
+- Recovery steps that used to give up silently now log a warning naming the record and the failure: deferred source cover recovery, backup ownership probes, backup retry copies that could not seed a retry, and S3 upload completion probes. Backup and provider warnings name only the error type, never its text.
 
 ### Removed
 

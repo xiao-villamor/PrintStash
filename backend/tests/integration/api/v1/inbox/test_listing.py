@@ -38,6 +38,19 @@ class TestListItems:
             "schema_version": 1,
         }
 
+    def test_marks_a_damaged_item_while_listing_the_rest(
+        self, client, make_user, make_inbox_item, headers_for
+    ) -> None:
+        owner = make_user()
+        healthy = make_inbox_item(owner)
+        damaged = make_inbox_item(owner, manifest_json="{damaged")
+
+        response = client.get("/api/v1/inbox", headers=headers_for(owner))
+
+        assert response.status_code == 200, response.text
+        flags = {row["id"]: row["data_unreadable"] for row in response.json()}
+        assert flags == {healthy.id: False, damaged.id: True}
+
     def test_lists_the_callers_own_items(
         self, client: TestClient, make_user, headers_for, make_item
     ) -> None:

@@ -521,6 +521,19 @@ docker compose pull && docker compose up -d
 Read [UPGRADE.md](../UPGRADE.md) and make a backup before updating. Check health
 at `http://localhost:3000/api/v1/health` (use your chosen host/port).
 
+### Reporting an error
+
+When the app reports an unexpected server error, the message ends with
+**Reference: …**. The API log keeps the full traceback under that reference.
+Include the matching entry in a bug report:
+
+```bash
+docker compose logs printstash | grep -A40 'request_id=<reference>'
+```
+
+A message ending in **Error: …** names the code or recorded reason the app has
+no sentence for; quote it as shown.
+
 ### Connecting to printers
 
 The default bridge network reaches printers on your LAN without extra

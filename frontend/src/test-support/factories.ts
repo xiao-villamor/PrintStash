@@ -861,6 +861,7 @@ export function aVaultConfig(
       data_dir: "/data/files",
       thumb_dir: "/data/thumbs",
     },
+    storage_provider_unreadable: false,
     storage_tier: "verified",
     storage_warnings: [],
     storage_unverified_acknowledged: false,

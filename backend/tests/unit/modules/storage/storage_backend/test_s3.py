@@ -329,6 +329,37 @@ class TestS3NativeMultipart:
         assert recovered is not None and recovered.token == handle.ownership_token
         assert client.aborted == [handle.upload_id]
 
+    def test_logs_a_completion_probe_that_does_not_answer(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # "Not recovered" sends the upload back to the user; the log keeps why.
+        class Unreachable(_NativeCoverageS3Client):
+            def head_object(self, **_kwargs: object) -> dict[str, object]:
+                raise ConnectionError("endpoint unreachable")
+
+        backend, _client = _memory_s3_backend(monkeypatch, Unreachable())
+        handle = backend.begin_native_multipart(
+            session_id="session-1",
+            filename="part.stl",
+            media_type="model/stl",
+        )
+
+        with caplog.at_level(
+            "WARNING", logger="app.modules.storage.storage_backend.s3"
+        ):
+            recovered = backend.recover_native_multipart_completion(
+                handle, expected_size=8, expected_sha256=None
+            )
+
+        assert recovered is None
+        [record] = [
+            r
+            for r in caplog.records
+            if r.name == "app.modules.storage.storage_backend.s3"
+        ]
+        assert handle.key in record.getMessage()
+        assert record.exc_info is not None
+
     def test_rejects_invalid_native_envelopes(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

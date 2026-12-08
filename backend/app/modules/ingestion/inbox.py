@@ -26,12 +26,13 @@ from printstash_core.imports import (
 from printstash_core.imports.contracts import MAX_MANIFEST_BYTES, CaptureFile
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import update as sql_update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import Session, col, or_, select
 
 from app.core.cancellation import OperationCancelled, checkpoint
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
+from app.core.logging import get_logger
 from app.core.metrics import record_capture_operation
 from app.core.provider_redaction import redact_url
 from app.core.time import ensure_utc, utcnow
@@ -87,7 +88,10 @@ from app.modules.storage.storage_backend.contracts import (
     StorageBackend,
     StorageCollisionError,
 )
-from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_backend.runtime import (
+    StorageBackendNotBound,
+    get_backend,
+)
 from app.modules.storage.storage_deletion import (
     enqueue_prevalidated_receipt,
 )
@@ -119,6 +123,8 @@ from app.schemas.inbox import (
     InboxItemUpdate,
     InboxManifestRead,
 )
+
+logger = get_logger(__name__)
 
 _inbox_manifest_adapter = TypeAdapter(InboxManifestRead)
 
@@ -164,20 +170,43 @@ def _canonical_capture_source_url(
         raise importer.ImportError_("capture_source_url_not_canonical") from exc
 
 
-def _json_dict(value: str) -> dict:
+_DATA_UNREADABLE = "pending_import_data_unreadable"
+
+
+def _stored_json(value: str, default: str, kind: type) -> Any:
+    """Stored Pending Import JSON of ``kind``; damaged data raises, never reads empty.
+
+    Reading damaged JSON as empty would import the wrong files, rewrite the
+    manifest from nothing, or drop the requested tags, so actions refuse it.
+    """
     try:
-        result = json.loads(value or "{}")
-    except TypeError, ValueError:
-        return {}
-    return result if isinstance(result, dict) else {}
+        result = json.loads(value or default)
+    except ValueError:
+        result = None
+    if not isinstance(result, kind):
+        raise OperationError(_DATA_UNREADABLE, kind=ErrorKind.UNPROCESSABLE)
+    return result
+
+
+def _json_dict(value: str) -> dict:
+    return _stored_json(value, "{}", dict)
 
 
 def requested_tags(value: str) -> list[str]:
+    return [str(item) for item in _stored_json(value, "[]", list)]
+
+
+def _capture_provider_label(item: InboxItem | None) -> str:
+    """The provider label for capture metrics, recorded after the upload commits."""
+    if item is None:
+        return "unknown"
     try:
-        result = json.loads(value or "[]")
-    except TypeError, ValueError:
-        return []
-    return [str(item) for item in result] if isinstance(result, list) else []
+        source = _json_dict(item.manifest_json).get("source")
+    except OperationError:
+        logger.error("pending import %s has an unreadable manifest", item.id)
+        return "unknown"
+    provider = source.get("provider") if isinstance(source, dict) else None
+    return str(provider) if provider else "unknown"
 
 
 def selected_ids(value: str) -> list[str]:
@@ -253,15 +282,29 @@ def read(
         "selected_ids": [],
         "schema_version": 1,
     }
-    manifest_dict = _json_dict(row.manifest_json)
+    # Damaged stored data stays untouched for recovery. The read marks the
+    # row and returns a shape the Pending Imports client can safely render,
+    # so one damaged row never hides the rest of the list.
+    data_unreadable = False
+    try:
+        manifest_dict = _json_dict(row.manifest_json)
+    except OperationError:
+        data_unreadable = True
+        manifest_dict = empty_manifest
     if not manifest_dict.get("kind"):
         manifest_dict = empty_manifest
     try:
         manifest = _inbox_manifest_adapter.validate_python(manifest_dict)
     except ValidationError:
-        # Keep damaged persisted capture data available for recovery while
-        # returning a shape the Pending Imports client can safely render.
+        data_unreadable = True
         manifest = _inbox_manifest_adapter.validate_python(empty_manifest)
+    try:
+        tags = requested_tags(row.requested_tags_json)
+    except OperationError:
+        data_unreadable = True
+        tags = []
+    if data_unreadable:
+        logger.error("pending import %s has unreadable stored data", row.id)
     return InboxItemRead(
         id=row.id,
         owner_user_id=row.owner_user_id,
@@ -274,7 +317,8 @@ def read(
         review_reason=row.review_reason,
         manifest=manifest,
         target_collection_id=row.target_collection_id,
-        requested_tags=requested_tags(row.requested_tags_json),
+        requested_tags=tags,
+        data_unreadable=data_unreadable,
         job_id=row.job_id,
         resulting_model_id=row.resulting_model_id,
         results=result_reads,
@@ -1302,11 +1346,12 @@ def upload_capture_slot(
             session.commit()
             session.refresh(slot)
             item = session.get(InboxItem, slot.inbox_item_id)
-            manifest = _json_dict(item.manifest_json) if item is not None else {}
-            source = manifest.get("source")
-            provider = source.get("provider") if isinstance(source, dict) else "unknown"
             record_capture_operation(
-                str(provider), "upload_slots", "success", 0.0, uploaded_bytes=size
+                _capture_provider_label(item),
+                "upload_slots",
+                "success",
+                0.0,
+                uploaded_bytes=size,
             )
             return slot
         except Exception:
@@ -1320,8 +1365,13 @@ def upload_capture_slot(
             try:
                 if staging_leases.remove_capture_slot_staging(session, slot_id=slot.id):
                     session.commit()
-            except Exception:
+            except Exception:  # noqa: BLE001 - cleanup must not mask the upload outcome
                 session.rollback()
+                logger.warning(
+                    "capture slot staging cleanup failed slot_id=%s",
+                    slot.id,
+                    exc_info=True,
+                )
 
 
 def _receipt_json(receipt: CreationReceipt) -> str:
@@ -2279,7 +2329,13 @@ def run_import_job(item_id: int, job_context: JobContext) -> None:
         if row is None or row.state != InboxItemState.IMPORTING or row.job_id != job_id:
             job_context.finish(JobOutcome.CANCELLED, error="pending_import_moved_on")
             return
-        context = _import_context(session, row, job_id)
+        try:
+            context = _import_context(session, row, job_id)
+        except OperationError as exc:
+            # ``_failed`` moves the item to FAILED with this code.
+            logger.error("pending import %s has unreadable stored data", item_id)
+            job_context.finish(JobOutcome.FAILED, error=exc.code, retryable=False)
+            return
     run_async(_run_import(item_id, context, session_factory, job_context=job_context))
 
 
@@ -3725,15 +3781,11 @@ def _dismiss_browser_lease(session: Session, row: InboxItem) -> bool:
             return True
         except OSError:
             pass
-        detail = (
-            "staging_expired" if "expired" in str(exc) else "staging_cleanup_failed"
-        )
-        raise OperationError(detail, kind=ErrorKind.CONFLICT) from exc
+        raise OperationError("staging_cleanup_failed", kind=ErrorKind.CONFLICT) from exc
+    except staging_leases.StagingLeaseExpired as exc:
+        raise OperationError("staging_expired", kind=ErrorKind.CONFLICT) from exc
     except staging_leases.StagingLeaseError as exc:
-        detail = (
-            "staging_expired" if "expired" in str(exc) else "staging_cleanup_failed"
-        )
-        raise OperationError(detail, kind=ErrorKind.CONFLICT) from exc
+        raise OperationError("staging_cleanup_failed", kind=ErrorKind.CONFLICT) from exc
 
 
 def reconcile_interrupted_items() -> int:
@@ -3747,7 +3799,7 @@ def reconcile_interrupted_items() -> int:
         # use the same exact backend reconciliation seam.
         try:
             backend = get_backend()
-        except RuntimeError:
+        except StorageBackendNotBound:
             backend = None
         if backend is not None:
             _reconcile_storage_publications(session, backend)
@@ -3842,8 +3894,14 @@ def _recover_completed_capture_cleanups() -> int:
             session.add(row)
             try:
                 session.commit()
-            except Exception:
+            except SQLAlchemyError:
+                # The item stays retryable; the next recovery pass tries again.
                 session.rollback()
+                logger.warning(
+                    "capture upload cleanup recovery could not commit item_id=%s",
+                    item_id,
+                    exc_info=True,
+                )
                 continue
             recovered += 1
     return recovered
@@ -3959,7 +4017,8 @@ def _failed(session: Session, subject_key: str, reason: str) -> None:
         return
     row.state = InboxItemState.FAILED
     row.error_code = safe_error(reason) or "import_failed"
-    row.retryable = True
+    # Damaged stored data reads the same on every attempt.
+    row.retryable = row.error_code != _DATA_UNREADABLE
     row.updated_at = utcnow()
     session.add(row)
 

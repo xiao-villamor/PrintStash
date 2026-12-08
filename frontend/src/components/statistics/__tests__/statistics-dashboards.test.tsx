@@ -233,6 +233,26 @@ describe("StatisticsDashboards", () => {
     );
   });
 
+  it("reads the printer list again after a failed read", async () => {
+    const user = userEvent.setup();
+    const base = dashboard(1, "Quality", [CAUSES]);
+    const { route } = renderDashboards([base], {
+      "GET /api/v1/printers": json({ detail: "boom" }, 500),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Edit Failure causes" }));
+    await user.click(screen.getByRole("button", { name: "Printer: All printers" }));
+    expect(screen.queryByRole("menuitemradio", { name: "Voron" })).toBeNull();
+
+    route({ "GET /api/v1/printers": json([aPrinter({ id: 5, name: "Voron" })]) });
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Couldn't load this list. Retry" }),
+    );
+
+    expect(await screen.findByRole("menuitemradio", { name: "Voron" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Couldn't load this list. Retry" })).toBeNull();
+  });
+
   it("draws a trend as bars", async () => {
     const user = userEvent.setup();
     const base = dashboard(1, "Production", [PRINTS]);

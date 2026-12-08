@@ -159,7 +159,9 @@ def _signing_key(jwks: dict[str, Any], token: str) -> jwt.PyJWK:
         if isinstance(value, dict) and (kid is None or value.get("kid") == kid):
             try:
                 key = jwt.PyJWK.from_dict(value, algorithm=algorithm)
-            except Exception:
+            except jwt.PyJWTError:
+                # A provider may publish keys this server cannot use; a later
+                # entry with the same kid can still verify the token.
                 continue
             return key
     raise OIDCError("oidc_signing_key_not_found")

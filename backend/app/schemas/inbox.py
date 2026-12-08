@@ -247,6 +247,9 @@ class InboxItemRead(BaseModel):
     manifest: InboxManifestRead = Field(default_factory=LegacyInboxManifestRead)
     target_collection_id: int | None = None
     requested_tags: list[str] = Field(default_factory=list)
+    # The stored manifest or tags are damaged: they read as empty here, stay
+    # untouched in storage, and import, edit, and retry refuse the item.
+    data_unreadable: bool = False
     job_id: str | None = None
     resulting_model_id: int | None = None
     results: list[InboxItemResultRead] = Field(default_factory=list)

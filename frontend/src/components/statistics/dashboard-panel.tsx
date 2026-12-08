@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { Check, ChevronDown, GripVertical, MoreHorizontal, Pencil } from "lucide-react";
+import { Check, ChevronDown, GripVertical, MoreHorizontal, Pencil, RefreshCw } from "lucide-react";
 
 import { DashboardPanelBody } from "@/components/statistics/dashboard-panel-body";
 import { Button } from "@/components/ui/button";
@@ -46,7 +46,11 @@ export interface ScopeChoices {
   materials: readonly string[];
   /** Administrators also see the fleet metrics only they may read. */
   admin: boolean;
+  /** The lists that could not be read, each with a way to read it again. */
+  failures: ScopeFailures;
 }
+
+export type ScopeFailures = Partial<Record<"printers" | "collections" | "materials", () => void>>;
 
 const ORDERS = [
   [{ sort_by: "value", direction: "desc" }, "dashboards.largestFirst"],
@@ -97,6 +101,7 @@ function HeaderPicker<T extends string | number | null>({
   options,
   onChange,
   strong = false,
+  onRetry,
 }: {
   label: string;
   value: T;
@@ -104,6 +109,8 @@ function HeaderPicker<T extends string | number | null>({
   options: readonly { value: T; label: string; group?: string }[];
   onChange: (value: T) => void;
   strong?: boolean;
+  /** Set when the options could not be read: the menu says so and offers Retry. */
+  onRetry?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
@@ -158,6 +165,18 @@ function HeaderPicker<T extends string | number | null>({
           }}
         />,
       ])}
+      {onRetry && (
+        <MenuRow
+          key="retry"
+          label={
+            <span className="flex items-center gap-2 text-destructive">
+              <RefreshCw aria-hidden className="size-4" />
+              {uiText("Couldn't load this list. Retry")}
+            </span>
+          }
+          onSelect={onRetry}
+        />
+      )}
     </DropdownMenu>
   );
 }
@@ -374,6 +393,7 @@ function EditingHeader({
               uiText("dashboards.unknownPrinter"),
             )}
             onChange={(value) => onChange(withPrinter(panel, value))}
+            onRetry={choices.failures.printers}
           />
         </>
       )}
@@ -392,6 +412,7 @@ function EditingHeader({
               uiText("dashboards.unknownCollection"),
             )}
             onChange={(value) => onChange(withCollection(panel, value))}
+            onRetry={choices.failures.collections}
           />
         </>
       )}
@@ -408,6 +429,7 @@ function EditingHeader({
             panel.material_type ?? "",
           )}
           onChange={(value) => onChange(withMaterial(panel, value))}
+          onRetry={choices.failures.materials}
         />
       )}
       {panel.kind === "trend" && (

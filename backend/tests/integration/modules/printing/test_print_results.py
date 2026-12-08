@@ -296,13 +296,15 @@ class TestRecordSpoolUsage:
     def test_reports_a_spoolman_that_refuses_the_write(
         self, db_session: Session, monkeypatch
     ) -> None:
-        from app.modules.printing.spoolman import SpoolmanError
+        from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
 
         job = self._job(db_session, sha="5")
         self._enable(db_session, spoolman_write_enabled=True, spoolman_write_force=True)
 
         def refused(*_args: object, **_kwargs: object):
-            raise SpoolmanError("spool not found")
+            raise SpoolmanError(
+                "spool not found", code=SpoolmanFailure.HTTP, http_status=404
+            )
 
         monkeypatch.setattr(spoolman, "use_spool_weight_sync", refused)
 

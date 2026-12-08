@@ -424,6 +424,23 @@ class NotificationDeliveryStatus(str, Enum):
     FAILED = "failed"  # gave up after exhausting retries
 
 
+class NotificationFailure(str, Enum):
+    """Why the last notification attempt failed.
+
+    Stored instead of the receiver's own text, which can echo webhook URLs or
+    tokens. The UI translates each value; HTTP failures also keep the status.
+    """
+
+    RENDER_FAILED = "render_failed"  # the channel's config cannot build a message
+    BLOCKED_HOST = "blocked_host"  # the target resolves to a non-public address
+    HTTP = "http"  # the receiver answered with a non-2xx status
+    TIMEOUT = "timeout"
+    UNREACHABLE = "unreachable"  # the connection could not be opened
+    TRANSPORT = "transport"  # any other failure while sending
+    CANCELLED = "cancelled"
+    INSIGHT_SUBSCRIPTION_WITHDRAWN = "insight_subscription_withdrawn"
+
+
 class DocumentKind(str, Enum):
     MARKDOWN = "markdown"  # editable in-app, content in ``body``
     PDF = "pdf"  # binary blob under document_file_key
