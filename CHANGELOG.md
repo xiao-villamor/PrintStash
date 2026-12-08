@@ -90,6 +90,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - Render CPU covers with native kernels for the floor grid, hit ordering, normals and studio shading when the image includes them. Covers stay byte-identical, and the renderer falls back to NumPy when the module is missing or incompatible.
 - Reduce database work when listing Documents and profile usage, exporting assemblies and provenance, and preparing search index batches. Printer inventory sync now matches files in batches and commits a complete refresh together.
 - Scan libraries where many files share a name, such as `Base.stl` in every folder, without slowing down as the library grows. On a 16,000-file test library the previous code indexed 5,020 files in 20 minutes; the whole library now scans in 4 to 8 minutes. Scans also resolve each folder's collection once and write each new file in one commit, which makes a 16,000-file scan on PostgreSQL 20% faster (527 s to 423 s) with 23% fewer database statements.
+- The Printers page no longer reads the whole print history for its fleet summary, so it stays fast as history grows. With 100,000 recorded prints the summary takes about 12 ms to compute instead of about 9 s. Failed prints still count as needing attention.
 
 ## 0.16.0
 
