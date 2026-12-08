@@ -38,6 +38,16 @@ as an advisory only.
 Provider synchronization can be disabled per printer. Manual state is never
 deleted by a provider failure and remains valid until an operator changes it.
 
+**Prepare print** shows the selected printer's slot observations alongside the
+tools declared by the selected plate. It prefills a plan when every used tool
+has one verified slot in the configured catalog and the loaded material
+matches. Color differences are shown alongside the loaded and sliced colors.
+
+QIDI Box with FilaMan can report slot occupancy and spool IDs through
+Moonraker. Exact mapping requires a supported single box, known tool-selection
+macros, and the same FilaMan catalog on both sides. Other providers can show
+recorded slot state while leaving uncertain feed mappings open for review.
+
 ## Printer dashboard
 
 Fleet printer artwork uses [OrcaSlicer printer profile cover images](https://github.com/SoftFever/OrcaSlicer/tree/main/resources/profiles) when available.

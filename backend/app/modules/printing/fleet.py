@@ -52,6 +52,7 @@ from app.modules.media.sliced_gcode import selected_plate
 from app.modules.printing import print_spools
 from app.modules.printing.failure_categories import clear_failure_category
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
+from app.modules.printing.prepare_print import read_tool_requirements
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_provider import capabilities_for_provider
 from app.modules.printing.production_costing import finish_job_cost
@@ -553,7 +554,13 @@ def enqueue_job(
         raise FleetError("file_not_gcode")
     plate_index = selected_plate(artifact, payload.plate_index)
     plan = payload.requested_plan()
-    print_spools.check_plan(session, int(artifact.id), plan)
+    plate_tools = None
+    if plate_index is not None and any(entry.tool_index is not None for entry in plan):
+        requirements = read_tool_requirements(artifact, plate_index)
+        plate_tools = (
+            {item.tool_index for item in requirements} if requirements else None
+        )
+    print_spools.check_plan(session, int(artifact.id), plan, plate_tools=plate_tools)
     snapshot = build_routing_snapshot(session, {int(artifact.id)})
     printer, blocked_reason = choose_printer(
         session,

@@ -51,6 +51,7 @@ class GcodeMetadata:
     material_brand: str | None = None
     material_requirements: tuple[MaterialRequirement, ...] | None = None
     printer_preset_name: str | None = None
+    tool_use_confirmed: bool = False
 
     def to_legacy_dict(self) -> LegacyGcodeMetadata:
         """Serialize to the exact mapping shape used by the legacy parser."""

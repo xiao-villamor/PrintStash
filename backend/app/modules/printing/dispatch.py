@@ -8,7 +8,7 @@ separate durable phases; SQL cannot roll back an accepted printer command.
 from __future__ import annotations
 
 import asyncio
-from typing import Callable
+from typing import Callable, cast
 
 from printstash_core.gcode import declared_print_artifact_format
 from sqlalchemy import update
@@ -33,6 +33,7 @@ from app.db.models import (
 from app.modules.identity import printer_rbac, rbac
 from app.modules.media.sliced_gcode import selected_plate
 from app.modules.printing import materials, print_spools, production_costing
+from app.modules.printing.prepare_print import read_tool_requirements
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
@@ -91,7 +92,7 @@ async def send_to_printer(
     # Resolve and authorize the artifact before any provider I/O. Besides avoiding
     # unnecessary traffic, this guarantees unsupported/corrupt requests cannot
     # disclose a printer's live state or wake a device on the local network.
-    f = _require_row(session, File, payload.file_id, "file_not_found")
+    f = cast(File, _require_row(session, File, payload.file_id, "file_not_found"))
     if f.file_type != FileType.GCODE:
         raise OperationError("file_not_gcode", kind=ErrorKind.INVALID)
     artifact_format = declared_print_artifact_format(f.original_filename)
@@ -99,8 +100,14 @@ async def send_to_printer(
         raise OperationError("artifact_format_not_supported", kind=ErrorKind.CONFLICT)
     _require_file_role(session, current_user, f, CollectionRole.EDIT)
     plan = payload.requested_plan()
-    print_spools.check_plan(session, payload.file_id, plan)
     plate_index = await asyncio.to_thread(selected_plate, f, payload.plate_index)
+    plate_tools = None
+    if plate_index is not None and any(entry.tool_index is not None for entry in plan):
+        requirements = await asyncio.to_thread(read_tool_requirements, f, plate_index)
+        plate_tools = (
+            {item.tool_index for item in requirements} if requirements else None
+        )
+    print_spools.check_plan(session, payload.file_id, plan, plate_tools=plate_tools)
     await require_ready_before_send(provider)
     if payload.start_print:
         try:

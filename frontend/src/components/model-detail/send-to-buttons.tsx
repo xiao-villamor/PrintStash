@@ -7,6 +7,9 @@ import { parseApiError, userMessage } from "@/lib/errors";
 import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
+import { getPreparePrint } from "@/lib/api/printers";
+import type { PreparePrintRead } from "@/types/printers";
+import { LoadedSpoolReview } from "./loaded-spool-review";
 import { refreshFleet } from "@/features/printers/queries";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 
@@ -62,6 +65,24 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Localized } from "@/components/ui/localized";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
+
+function loadedSpoolPlan(setup: PreparePrintRead | undefined) {
+  return (
+    setup?.tools.flatMap(({ requirement, match }) => {
+      const slot = match.slot;
+      return match.state === "matched" && slot?.spool_id != null
+        ? [
+            {
+              tool_index: requirement.tool_index,
+              spool_id: slot.spool_id,
+              spool_name: slot.spool_name,
+              spool_filament_id: slot.spool_filament_id,
+            },
+          ]
+        : [];
+    }) ?? []
+  );
+}
 
 function printArtifactFormat(filename: string): "gcode_text" | "bgcode_binary" {
   return filename.toLowerCase().endsWith(".bgcode") ? "bgcode_binary" : "gcode_text";
@@ -310,6 +331,35 @@ export function SendToButtons({
     ? queuePrinters.find((printer) => printer.id === queuePrinterId)
     : (queuePrinters.find((printer) => printer.id === requestedQueuePrinterId) ??
       (queuePrinterId === null && preselectPrinterId === undefined ? queuePrinters[0] : undefined));
+  const reviewPrinterId =
+    deliveryMode === "send" && selectedPrinters.length === 1
+      ? selectedPrinters[0]?.id
+      : deliveryMode === "queue" && routingStrategy === "manual"
+        ? queuePrinter?.id
+        : undefined;
+  const setup = useQuery({
+    queryKey: ["prepare-print", reviewPrinterId, selectedFile, plateIndex],
+    queryFn: ({ signal }) =>
+      getPreparePrint(reviewPrinterId!, selectedFile, plateIndex, { signal }),
+    enabled: preparingModel && showSend && Boolean(reviewPrinterId && selectedFile) && plateReady,
+    staleTime: 0,
+    refetchOnMount: "always",
+    retry: false,
+  });
+  const setupScope = `${reviewPrinterId}:${selectedFile}:${plateIndex}`;
+  const [manualSpoolScope, setManualSpoolScope] = useState<string>();
+  const proposedPlan = loadedSpoolPlan(setup.data);
+  const useLoadedPlan =
+    spoolmanEnabled &&
+    (deliveryMode === "send" || quantity === 1) &&
+    manualSpoolScope !== setupScope &&
+    setup.isSuccess &&
+    proposedPlan.length > 0 &&
+    proposedPlan.length === setup.data?.tools.length;
+  const loadedPlan = useLoadedPlan ? proposedPlan : undefined;
+  const checkingSpools = Boolean(
+    preparingModel && reviewPrinterId && selectedFile && plateReady && setup.isFetching,
+  );
   const missingGroup =
     preparingModel && routingStrategy !== "manual" && !groups.includes(targetGroup);
 
@@ -319,7 +369,7 @@ export function SendToButtons({
   }
 
   async function send(allowMismatch = false) {
-    if (sending) return;
+    if (sending || checkingSpools) return;
     const session = getSessionVersion();
     if (!selectedFile || !plateReady || (deliveryMode === "queue" && !validQuantity)) return;
     const targetPrinterIds =
@@ -346,6 +396,25 @@ export function SendToButtons({
         return;
       }
     }
+    if (loadedPlan) {
+      setSending(true);
+      try {
+        const current = await setup.refetch();
+        requireSessionVersion(session);
+        if (
+          current.isError ||
+          JSON.stringify(loadedSpoolPlan(current.data)) !== JSON.stringify(loadedPlan)
+        ) {
+          setError(uiText("Loaded spools changed. Review the plate before sending."));
+          return;
+        }
+      } catch (e: unknown) {
+        if (session === getSessionVersion()) setError(userMessage(e));
+        return;
+      } finally {
+        if (session === getSessionVersion()) setSending(false);
+      }
+    }
     if (deliveryMode === "queue") {
       if (missingGroup || (routingStrategy === "manual" && !queuePrinter)) return;
       const spool =
@@ -360,7 +429,8 @@ export function SendToButtons({
           plate_index: sliced ? plateIndex : undefined,
           strategy: routingStrategy,
           printer_id: routingStrategy === "manual" ? queuePrinter?.id : undefined,
-          spool_id: selectedSpoolId === "" ? null : selectedSpoolId,
+          spool_id: loadedPlan || selectedSpoolId === "" ? null : selectedSpoolId,
+          spool_plan: loadedPlan,
           spool_name: spool
             ? spool.filament_name ||
               spool.name ||
@@ -429,7 +499,8 @@ export function SendToButtons({
             file_id: selectedFile,
             plate_index: sliced ? plateIndex : undefined,
             start_print: startPrint,
-            spool_id: selectedSpoolId === "" ? null : selectedSpoolId,
+            spool_id: loadedPlan || selectedSpoolId === "" ? null : selectedSpoolId,
+            spool_plan: loadedPlan,
             spool_name: spool
               ? spool.filament_name ||
                 spool.name ||
@@ -574,27 +645,29 @@ export function SendToButtons({
   const queuing = deliveryMode === "queue";
   const blockedReasonId = useId();
   // Say what is missing beside the disabled primary action instead of leaving it silent.
-  const blockedReason = !selectedFile
-    ? uiText("Choose revision")
-    : sliced && !plateReady
-      ? platesQuery.isPending
-        ? uiText("Loading sliced plates…")
-        : platesQuery.isError
-          ? uiText("Couldn’t load sliced plates")
-          : uiText("modelDetail.chooseSlicedPlate")
-      : queuing
-        ? missingGroup
-          ? uiText("Choose a target group to continue.")
-          : routingStrategy === "manual" && !queuePrinter
-            ? uiText("modelDetail.chooseQueuePrinter")
-            : !validQuantity
-              ? uiText("Enter a whole number of copies, at least 1.")
-              : null
-        : selectedPrinters.length === 0
-          ? uiText("modelDetail.choosePrinter")
-          : preparingModel && onlineCount !== selectedPrinters.length
-            ? uiText("Choose online printers to send now.")
-            : null;
+  const blockedReason = checkingSpools
+    ? uiText("Checking loaded spools…")
+    : !selectedFile
+      ? uiText("Choose revision")
+      : sliced && !plateReady
+        ? platesQuery.isPending
+          ? uiText("Loading sliced plates…")
+          : platesQuery.isError
+            ? uiText("Couldn’t load sliced plates")
+            : uiText("modelDetail.chooseSlicedPlate")
+        : queuing
+          ? missingGroup
+            ? uiText("Choose a target group to continue.")
+            : routingStrategy === "manual" && !queuePrinter
+              ? uiText("modelDetail.chooseQueuePrinter")
+              : !validQuantity
+                ? uiText("Enter a whole number of copies, at least 1.")
+                : null
+          : selectedPrinters.length === 0
+            ? uiText("modelDetail.choosePrinter")
+            : preparingModel && onlineCount !== selectedPrinters.length
+              ? uiText("Choose online printers to send now.")
+              : null;
   const queueDestination =
     routingStrategy === "manual"
       ? (queuePrinter?.name ?? uiText("Choose printer"))
@@ -1034,7 +1107,26 @@ export function SendToButtons({
                         retrying={spoolsQuery.isFetching}
                       />
                     )}
-                    {spoolmanEnabled && spools.length > 0 && (
+                    {setup.isSuccess && <LoadedSpoolReview setup={setup.data} />}
+                    {reviewPrinterId && setup.isError && (
+                      <p className="text-sm text-muted-foreground">
+                        {uiText("Slot state unavailable")}
+                      </p>
+                    )}
+                    {useLoadedPlan && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          setSelectedSpoolId("");
+                          setManualSpoolScope(setupScope);
+                        }}
+                      >
+                        {uiText("Choose a spool manually")}
+                      </Button>
+                    )}
+                    {!useLoadedPlan && spoolmanEnabled && spools.length > 0 && (
                       <ChoiceField<number | "">
                         label={uiText("Spool")}
                         inline

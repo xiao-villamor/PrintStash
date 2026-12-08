@@ -6898,5 +6898,16 @@
   "The connection to Spoolman failed.": "The connection to Spoolman failed.",
   "Spoolman refused the request.": "Spoolman refused the request.",
   "Spoolman answered HTTP {value1}.": "Spoolman answered HTTP {value1}.",
-  "Spoolman is unavailable right now.": "Spoolman is unavailable right now."
+  "Spoolman is unavailable right now.": "Spoolman is unavailable right now.",
+  "Loaded printer slots": "Loaded printer slots",
+  "Slot state unavailable": "Slot state unavailable",
+  "Used by this plate": "Used by this plate",
+  "Tool usage unavailable": "Tool usage unavailable",
+  "Spool mapping unconfirmed": "Spool mapping unconfirmed",
+  "Sliced color {value1} · Loaded color {value2}": "Sliced color {value1} · Loaded color {value2}",
+  "Choose a spool manually": "Choose a spool manually",
+  "Material mismatch": "Material mismatch",
+  "Checking loaded spools…": "Checking loaded spools…",
+  "Loaded spools changed. Review the plate before sending.": "Loaded spools changed. Review the plate before sending.",
+  "T{value1} · {value2}": "T{value1} · {value2}"
 }

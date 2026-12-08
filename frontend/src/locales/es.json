@@ -6898,5 +6898,16 @@
   "The connection to Spoolman failed.": "Falló la conexión con Spoolman.",
   "Spoolman refused the request.": "Spoolman rechazó la solicitud.",
   "Spoolman answered HTTP {value1}.": "Spoolman respondió HTTP {value1}.",
-  "Spoolman is unavailable right now.": "Spoolman no está disponible en este momento."
+  "Spoolman is unavailable right now.": "Spoolman no está disponible en este momento.",
+  "Loaded printer slots": "Ranuras cargadas de la impresora",
+  "Slot state unavailable": "Estado de las ranuras no disponible",
+  "Used by this plate": "Usado en esta placa",
+  "Tool usage unavailable": "Uso de herramientas no disponible",
+  "Spool mapping unconfirmed": "Asignación de bobina sin confirmar",
+  "Sliced color {value1} · Loaded color {value2}": "Color laminado {value1} · Color cargado {value2}",
+  "Choose a spool manually": "Elegir una bobina manualmente",
+  "Material mismatch": "Material incompatible",
+  "Checking loaded spools…": "Comprobando las bobinas cargadas…",
+  "Loaded spools changed. Review the plate before sending.": "Las bobinas cargadas cambiaron. Revisa la placa antes de enviarla.",
+  "T{value1} · {value2}": "T{value1} · {value2}"
 }

@@ -131,13 +131,21 @@ def validate_plan(plan: Sequence[PlannedSpool], tools: Collection[int]) -> None:
         raise SpoolPlanError("spool_plan_unknown_tool")
 
 
-def check_plan(session: Session, file_id: int, plan: Sequence[PlannedSpool]) -> None:
-    """Validate ``plan`` against the tools of the Artifact it will print."""
-    tools = (
-        artifact_tools(session, file_id)
-        if any(entry.tool_index is not None for entry in plan)
-        else frozenset()
-    )
+def check_plan(
+    session: Session,
+    file_id: int,
+    plan: Sequence[PlannedSpool],
+    *,
+    plate_tools: Collection[int] | None = None,
+) -> None:
+    """Validate the plan against the selected plate, or the revision's tools."""
+    tools = plate_tools
+    if tools is None:
+        tools = (
+            artifact_tools(session, file_id)
+            if any(entry.tool_index is not None for entry in plan)
+            else frozenset()
+        )
     validate_plan(plan, tools)
 
 

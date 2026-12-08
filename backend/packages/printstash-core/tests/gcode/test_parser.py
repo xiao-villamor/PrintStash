@@ -157,8 +157,7 @@ class TestParse:
     ) -> None:
         path = tmp_path / "temperatures.gcode"
         path.write_text(
-            "; curr_bed_type = Supertack Plate\n"
-            f"; supertack_plate_temp = {value}\n",
+            f"; curr_bed_type = Supertack Plate\n; supertack_plate_temp = {value}\n",
             encoding="utf-8",
         )
 
@@ -194,9 +193,7 @@ class TestParse:
         assert parse(path).bed_temperature_c == 60
 
     @pytest.mark.parametrize("plate", ["Future Plate", ""], ids=["unknown", "empty"])
-    def test_unknown_plate_has_no_temperature(
-        self, tmp_path: Path, plate: str
-    ) -> None:
+    def test_unknown_plate_has_no_temperature(self, tmp_path: Path, plate: str) -> None:
         path = tmp_path / "unknown.gcode"
         path.write_text(
             f"; curr_bed_type = {plate}\n"
@@ -294,14 +291,27 @@ class TestParse:
 
         assert metadata.material_type == "PLA"
         assert metadata.material_brand == "Brand PLA Matte"
+        assert metadata.tool_use_confirmed is True
         # Only the slot the plate prints with is required, at its own tool index.
         assert metadata.material_requirements == (
             MaterialRequirement(2, "PLA", "#333333"),
         )
 
-    def test_requires_every_used_slot_in_slot_order(
-        self, tmp_path: Path
-    ) -> None:
+    def test_reads_colors_from_the_slicer_settings_footer(self, tmp_path: Path) -> None:
+        path = tmp_path / "long-footer.gcode"
+        path.write_text(
+            "; filament: 2\n; filament_type = PETG;PETG\n"
+            + "; padding\n" * 11000
+            + "; filament_colour = #A878FF;#FF4949\n"
+            + "; padding\n" * 11000,
+            encoding="utf-8",
+        )
+
+        assert parse(path).material_requirements == (
+            MaterialRequirement(1, "PETG", "#FF4949"),
+        )
+
+    def test_requires_every_used_slot_in_slot_order(self, tmp_path: Path) -> None:
         path = tmp_path / "multi-used.gcode"
         path.write_text(
             "; filament: 4,2\n"
@@ -332,6 +342,7 @@ class TestParse:
 
         assert metadata.material_type == "PLA"
         assert metadata.material_brand == "A"
+        assert metadata.tool_use_confirmed is False
         assert metadata.material_requirements == (
             MaterialRequirement(0, "PLA"),
             MaterialRequirement(1, "PETG"),

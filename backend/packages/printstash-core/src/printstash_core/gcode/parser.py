@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .bgcode import is_bgcode, read_metadata_text
 from .models import GcodeMetadata, MaterialRequirement
+from .settings import capture_settings
 
 logger = logging.getLogger(__name__)
 
@@ -279,7 +280,7 @@ def _used_slots(text: str, slot_count: int) -> tuple[int, ...] | None:
         {int(part) - 1 for part in re.split(r"[;,\s]+", match.group(1)) if part}
     )
     in_range = tuple(slot for slot in slots if 0 <= slot < slot_count)
-    return in_range or None
+    return in_range if in_range and len(in_range) == len(slots) else None
 
 
 def _slot_value(values: list[str], slot: int) -> str | None:
@@ -339,7 +340,14 @@ def parse(path: Path) -> GcodeMetadata:
     brand_values = _split_slicer_list(_value(text, "material_brand"))
     used = _used_slots(text, len(material_values))
     slots = used if used is not None else tuple(range(len(material_values)))
-    color_values = _split_slicer_list(_first_match(text, _FILAMENT_COLOR_PATTERNS))
+    color_text = _first_match(text, _FILAMENT_COLOR_PATTERNS)
+    if color_text is None and used is not None and not is_bgcode(path):
+        # Long Orca footers can put the color outside the compact summary window.
+        try:
+            color_text = capture_settings(path).filament.get("filament_colour")
+        except OSError:
+            pass
+    color_values = _split_slicer_list(color_text)
     material_requirements = (
         tuple(
             MaterialRequirement(
@@ -392,4 +400,5 @@ def parse(path: Path) -> GcodeMetadata:
         material_brand=_slot_value(brand_values, slots[0] if slots else 0),
         material_requirements=material_requirements,
         printer_preset_name=_value(text, "printer_preset_name"),
+        tool_use_confirmed=used is not None,
     )
