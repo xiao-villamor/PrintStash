@@ -43,8 +43,8 @@ os.environ.setdefault(
     tempfile.mkdtemp(prefix="fleet-summary-", dir=os.environ.get("TMPDIR")),
 )
 
-from sqlalchemy import delete, event  # noqa: E402
-from sqlmodel import Session, create_engine, select  # noqa: E402
+from sqlalchemy import Integer, delete, event, text  # noqa: E402
+from sqlmodel import Session, SQLModel, create_engine, select  # noqa: E402
 
 from app.core.time import utcnow  # noqa: E402
 from app.db.migrate import run_migrations  # noqa: E402
@@ -82,6 +82,26 @@ WARMUPS = 2
 Snapshots = Mapping[int, Mapping[str, Mapping[str, object]]]
 
 
+def resume_sequences(session: Session) -> None:
+    """Move PostgreSQL's id sequences past the ids the scale builders wrote.
+
+    The builders insert explicit ids in bulk, so without this the next row a
+    factory adds through its sequence collides with the first of them.
+    """
+    if session.get_bind().dialect.name != "postgresql":
+        return
+    for table in SQLModel.metadata.sorted_tables:
+        if "id" not in table.c or not isinstance(table.c.id.type, Integer):
+            continue
+        session.exec(  # type: ignore[call-overload]
+            text(
+                f"SELECT setval(pg_get_serial_sequence('{table.name}', 'id'), "
+                f"coalesce(max(id), 1), max(id) IS NOT NULL) FROM {table.name}"
+            )
+        )
+    session.commit()
+
+
 def seed(session: Session, prints: int) -> tuple[int, int, Snapshots]:
     """Seed printers, a live working set and *prints* terminal jobs.
 
@@ -116,6 +136,7 @@ def seed(session: Session, prints: int) -> tuple[int, int, Snapshots]:
     if prints == 0:
         session.exec(delete(PrintJob))  # type: ignore[call-overload]
         session.commit()
+    resume_sequences(session)
     artifact = session.exec(select(File).order_by(File.id)).first()
     assert artifact is not None
     for index, printer in enumerate(printers):
