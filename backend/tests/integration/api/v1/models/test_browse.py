@@ -594,10 +594,14 @@ class TestBrowseRevision:
         response = client.get(BROWSE + "/revision", headers=auth_headers)
 
         assert response.status_code == 200, response.text
+        epoch = page.json()["browse_revision"].split(":")[0]
         assert response.json() == {
             "browse_revision": page.json()["browse_revision"],
             "authorization_revision": page.json()["authorization_revision"],
+            # Nothing measured yet; an unfiltered page does not bind it.
+            "geometry_revision": f"{epoch}:0",
         }
+        assert page.json()["geometry_revision"] is None
 
     def test_requires_authentication(self, client):
         response = client.get(BROWSE + "/revision")
@@ -610,7 +614,11 @@ class TestBrowseRevision:
         response = client.get(BROWSE + "/revision", headers=headers_for(user))
 
         assert response.status_code == 200, response.text
-        assert set(response.json()) == {"browse_revision", "authorization_revision"}
+        assert set(response.json()) == {
+            "browse_revision",
+            "authorization_revision",
+            "geometry_revision",
+        }
 
 
 class TestBrowseAccessRevision:
@@ -820,8 +828,14 @@ class TestBrowseThumbnails:
                 "model_id": second.id,
                 "thumbnail_url": "/api/v1/files/123/thumbnail",
                 "previews": {**NO_PREVIEWS, "cover_image_kind": "render"},
+                "bounding_box": None,
             },
-            {"model_id": first.id, "thumbnail_url": None, "previews": NO_PREVIEWS},
+            {
+                "model_id": first.id,
+                "thumbnail_url": None,
+                "previews": NO_PREVIEWS,
+                "bounding_box": None,
+            },
         ]
         authority = client.get(BROWSE + "/revision", headers=auth_headers).json()
         assert (
@@ -865,7 +879,12 @@ class TestBrowseThumbnails:
         )
         assert response.status_code == 200, response.text
         assert response.json()["items"] == [
-            {"model_id": allowed.id, "thumbnail_url": None, "previews": NO_PREVIEWS}
+            {
+                "model_id": allowed.id,
+                "thumbnail_url": None,
+                "previews": NO_PREVIEWS,
+                "bounding_box": None,
+            }
         ]
 
     def test_superuser_omits_models_in_trashed_folders(
@@ -906,6 +925,7 @@ class TestBrowseThumbnails:
                     "model_id": model.id,
                     "thumbnail_url": f"/api/v1/files/{file.id}/thumbnail?v={version}",
                     "previews": {**NO_PREVIEWS, "cover_image_kind": "render"},
+                    "bounding_box": None,
                 }
             ],
             "authorization_revision": original["authorization_revision"],
