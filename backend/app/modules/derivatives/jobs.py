@@ -148,12 +148,18 @@ def _hooks(derivative_group: DerivativeGroup):
 def _during_additions(name: JobKind) -> DuringAdditions:
     """How a derivative definition looks for work while Models are being added.
 
-    A viewer mesh is what opening a Model in 3D waits for; it never yields.
+    A viewer mesh is what opening a Model in 3D waits for, and a canonical 3MF
+    or a converted project what a download waits for; none of them yields.
     Mesh covers refill from committed Artifacts and accepted Job claims.
     Optional previews still look at a pace. The other groups wait for the last
     addition to settle, which stamps their sources.
     """
-    if name in {JobKind.DERIVATIVES_VIEWER_STL, JobKind.DERIVATIVES_MESH}:
+    if name in {
+        JobKind.DERIVATIVES_VIEWER_STL,
+        JobKind.DERIVATIVES_CANONICAL_3MF,
+        JobKind.DERIVATIVES_PROJECT_CONVERSION,
+        JobKind.DERIVATIVES_MESH,
+    }:
         return DuringAdditions.RUNS
     if name is JobKind.DERIVATIVES_PREVIEWS:
         return DuringAdditions.PACED
@@ -199,6 +205,16 @@ def definitions() -> list[JobDefinition]:
             JobKind.DERIVATIVES_VIEWER_STL,
             LaneName.DERIVE_NATIVE,
             producers.derive_viewer_stl,
+        ),
+        _definition(
+            JobKind.DERIVATIVES_CANONICAL_3MF,
+            LaneName.DERIVE_NATIVE,
+            producers.derive_canonical_3mf,
+        ),
+        _definition(
+            JobKind.DERIVATIVES_PROJECT_CONVERSION,
+            LaneName.DERIVE_NATIVE,
+            producers.derive_project_conversion,
         ),
         _definition(
             JobKind.DERIVATIVES_MESH, LaneName.DERIVE_NATIVE, producers.derive_mesh

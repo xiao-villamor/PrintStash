@@ -6702,7 +6702,9 @@
           "previews",
           "thumbnail",
           "toolpath",
-          "viewer_stl"
+          "viewer_stl",
+          "canonical_3mf",
+          "project_conversion"
         ],
         "title": "DerivativeKind",
         "type": "string"
@@ -11042,9 +11044,11 @@
           "backups.create",
           "backups.retry_destination",
           "backups.trash_gc",
+          "derivatives.canonical_3mf",
           "derivatives.gcode",
           "derivatives.mesh",
           "derivatives.previews",
+          "derivatives.project_conversion",
           "derivatives.plates",
           "derivatives.project_profile",
           "derivatives.toolpath",
@@ -23393,6 +23397,16 @@
             ],
             "title": "Printer"
           },
+          "slicer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSlicer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "wall_loops": {
             "anyOf": [
               {
@@ -23413,10 +23427,20 @@
           "layer_height_mm",
           "wall_loops",
           "infill_percent",
-          "plates"
+          "plates",
+          "slicer"
         ],
         "title": "ProjectProfile",
         "type": "object"
+      },
+      "ProjectSlicer": {
+        "description": "The slicers whose projects PrintStash can tell apart and convert.",
+        "enum": [
+          "bambu_studio",
+          "orca_slicer"
+        ],
+        "title": "ProjectSlicer",
+        "type": "string"
       },
       "ProvenanceCaptureSummaryRead": {
         "properties": {
@@ -26652,6 +26676,31 @@
         ],
         "title": "SlicedGeometry",
         "type": "string"
+      },
+      "SlicerLinkRead": {
+        "description": "A short-lived, login-free URL for \"Open in slicer\".\n\n``converted_for`` names the slicer the linked project was converted for;\n``None`` links the original Artifact.",
+        "properties": {
+          "converted_for": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSlicer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "converted_for"
+        ],
+        "title": "SlicerLinkRead",
+        "type": "object"
       },
       "SlicerProfilePage": {
         "properties": {
@@ -39204,6 +39253,52 @@
         ]
       }
     },
+    "/api/v1/files/{file_id}/canonical-3mf": {
+      "get": {
+        "description": "A geometry-only, Deflate-compressed 3MF in millimetres: one object per unique mesh and one build item per placement, without slicer settings, thumbnails or metadata. The first request records demand and returns 202 while a background Job prepares it; later requests return the package, or 422 with the reason it could not be made. The original stays unchanged. 501 means this server was built without the native 3MF writer.",
+        "operationId": "file_as_canonical_3mf_api_v1_files__file_id__canonical_3mf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download an STL or 3MF Artifact as a compact canonical 3MF",
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/v1/files/{file_id}/derivatives": {
       "get": {
         "description": "Every derivative kind that applies to the Artifact (metadata, thumbnail, toolpath, and requested viewer STL) with its state. `pending` means no attempt exists yet at the current recipe, so every value the kind supplies is still unknown.",
@@ -39749,6 +39844,52 @@
         ]
       }
     },
+    "/api/v1/files/{file_id}/project-conversion": {
+      "get": {
+        "description": "The project with its geometry, plates, embedded profiles and settings, rewriting the settings the two slicers represent differently. The first request records demand and returns 202 while a background Job prepares it; later requests return the project, or 422 with the reason it could not be converted (`not_a_slicer_project`, `sliced_project`, `signed_project`, `unsupported_project_setting`, …). The original stays unchanged. 501 means this server was built without the converter.",
+        "operationId": "file_as_project_conversion_api_v1_files__file_id__project_conversion_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download an OrcaSlicer or Bambu Studio project for the other slicer",
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/v1/files/{file_id}/project-profile": {
       "get": {
         "operationId": "file_project_profile_api_v1_files__file_id__project_profile_get",
@@ -39798,7 +39939,7 @@
     },
     "/api/v1/files/{file_id}/slicer-url": {
       "get": {
-        "description": "Returns a short-lived download URL the slicer (OrcaSlicer, Bambu Studio, …) can fetch without the user's login session. The token is in the path and the original filename is last, so the URL ends in the file's extension and the slicer detects the format.",
+        "description": "Returns a short-lived download URL the slicer (OrcaSlicer, Bambu Studio, …) can fetch without the user's login session. The token is in the path and the original filename is last, so the URL ends in the file's extension and the slicer detects the format. With `slicer`, an OrcaSlicer project opened in Bambu Studio, or a Bambu Studio project opened in OrcaSlicer, is converted first: 202 while the conversion is prepared, 422 with the reason it was refused, and `converted_for` names the slicer the URL's project was converted for.",
         "operationId": "slicer_download_url_api_v1_files__file_id__slicer_url_get",
         "parameters": [
           {
@@ -39809,6 +39950,22 @@
               "title": "File Id",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "slicer",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectSlicer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Slicer"
+            }
           }
         ],
         "responses": {
@@ -39816,10 +39973,68 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Slicer Download Url Api V1 Files  File Id  Slicer Url Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SlicerLinkRead"
                 }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "description": "The converted project is being prepared"
+          },
+          "422": {
+            "description": "The project could not be converted"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Signed, login-free download URL for opening in a slicer",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/files/{file_id}/slicer/{slicer_token}/project-conversion/{filename}": {
+      "get": {
+        "description": "Streams the OrcaSlicer or Bambu Studio project converted for the other slicer, as `slicer-url` hands it out. The token governs access as for the original; 404 means the conversion is not ready.",
+        "operationId": "slicer_project_conversion_download_api_v1_files__file_id__slicer__slicer_token__project_conversion__filename__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slicer_token",
+            "required": true,
+            "schema": {
+              "title": "Slicer Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "title": "Filename",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             },
             "description": "Successful Response"
@@ -39835,12 +40050,7 @@
             "description": "Validation Error"
           }
         },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "summary": "Signed, login-free download URL for opening in a slicer",
+        "summary": "Login-free download of a converted project for opening in a slicer",
         "tags": [
           "files"
         ]

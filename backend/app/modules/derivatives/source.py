@@ -197,8 +197,8 @@ class DerivativeSource:
 
     def _recency(self, now: datetime) -> tuple[Any, Any]:
         """The timestamp that orders this group's work, and the interactive test."""
-        if self.group.definition is JobKind.DERIVATIVES_VIEWER_STL:
-            timestamp = col(File.viewer_requested_at)
+        if self.group.demand is not None:
+            timestamp = col(getattr(File, self.group.demand))
             return timestamp, (timestamp.is_not(None) if self.interactive else false())
         timestamp = col(File.uploaded_at)
         if not self.interactive:
@@ -311,10 +311,7 @@ class DerivativeSource:
                 }
 
             # Freeze a whole old-library round; arrivals cannot extend its upper bound.
-            old_round_enabled = (
-                budget.backfill > 0
-                or self.group.definition is JobKind.DERIVATIVES_VIEWER_STL
-            )
+            old_round_enabled = budget.backfill > 0 or self.group.demand is not None
             if old_round_enabled and (
                 cursor.scan_high_water == 0
                 or cursor.scan_position >= cursor.scan_high_water

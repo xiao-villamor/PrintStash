@@ -152,6 +152,12 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --features python,prototypes -- -D warnings
       - run: cargo test --locked --features prototypes
+      - name: Check the canonical 3MF crate
+        working-directory: backend/packages/printstash-3mf
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
       - name: Smoke the prototype readers through PyO3
         run: |
           cargo build --locked --release --features python,prototypes --lib

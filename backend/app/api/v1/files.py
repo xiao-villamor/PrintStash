@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal
-from urllib.parse import quote
 
 from fastapi import (
     APIRouter,
@@ -58,6 +57,7 @@ from app.modules.media.three_mf_preview import (
     list_embedded_gcode_plates,
     read_embedded_gcode_path,
 )
+from app.modules.media.three_mf_profile import ProjectSlicer
 from app.modules.printing.production_costing import piece_costs
 from app.modules.storage.artifact_content import (
     ArtifactContentError,
@@ -81,6 +81,7 @@ from app.schemas.production_costing import (
     ProductionEstimate,
 )
 from app.schemas.project_profiles import FileProjectProfileRead
+from app.schemas.slicer_links import SlicerLinkRead
 
 logger = get_logger(__name__)
 
@@ -558,25 +559,57 @@ def slicer_download(
 
 
 @router.get(
+    "/{file_id}/slicer/{slicer_token}/project-conversion/{filename}",
+    summary="Login-free download of a converted project for opening in a slicer",
+    description=(
+        "Streams the OrcaSlicer or Bambu Studio project converted for the other "
+        "slicer, as `slicer-url` hands it out. The token governs access as for "
+        "the original; 404 means the conversion is not ready."
+    ),
+)
+def slicer_project_conversion_download(
+    file_id: int,
+    request: Request,
+    slicer_token: str,
+    filename: str,
+    session: Session = Depends(get_session),
+):
+    from app.api.project_conversion_response import slicer_conversion_response
+
+    if not auth.verify_file_download_token(slicer_token, file_id):
+        raise HTTPException(status_code=401, detail="not_authenticated")
+    return slicer_conversion_response(session, _live_file(session, file_id), request)
+
+
+@router.get(
     "/{file_id}/slicer-url",
+    response_model=SlicerLinkRead,
     summary="Signed, login-free download URL for opening in a slicer",
     description=(
         "Returns a short-lived download URL the slicer (OrcaSlicer, Bambu "
         "Studio, …) can fetch without the user's login session. The token is in "
         "the path and the original filename is last, so the URL ends in the "
-        "file's extension and the slicer detects the format."
+        "file's extension and the slicer detects the format. With `slicer`, an "
+        "OrcaSlicer project opened in Bambu Studio, or a Bambu Studio project "
+        "opened in OrcaSlicer, is converted first: 202 while the conversion is "
+        "prepared, 422 with the reason it was refused, and `converted_for` names "
+        "the slicer the URL's project was converted for."
     ),
+    responses={
+        202: {"description": "The converted project is being prepared"},
+        422: {"description": "The project could not be converted"},
+    },
 )
 @allow_scoped_api_key(ApiKeyOperation.READ)
 def slicer_download_url(
     file_id: int,
+    slicer: ProjectSlicer | None = None,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
-) -> dict:
-    f = _accessible_file(session, file_id, current_user)
-    token = auth.create_file_download_token(file_id)
-    name = quote(f.original_filename, safe="")
-    return {"url": f"/api/v1/files/{file_id}/slicer/{token}/{name}"}
+):
+    from app.api.project_conversion_response import slicer_url
+
+    return slicer_url(session, _accessible_file(session, file_id, current_user), slicer)
 
 
 @router.get(
@@ -678,6 +711,55 @@ def stl_response(
     from app.api.stl_response import derived_stl_response
 
     return derived_stl_response(session, f, request, purpose)
+
+
+@router.get(
+    "/{file_id}/canonical-3mf",
+    summary="Download an STL or 3MF Artifact as a compact canonical 3MF",
+    description=(
+        "A geometry-only, Deflate-compressed 3MF in millimetres: one object per "
+        "unique mesh and one build item per placement, without slicer settings, "
+        "thumbnails or metadata. The first request records demand and returns 202 "
+        "while a background Job prepares it; later requests return the package, or "
+        "422 with the reason it could not be made. The original stays unchanged. "
+        "501 means this server was built without the native 3MF writer."
+    ),
+)
+def file_as_canonical_3mf(
+    file_id: int,
+    request: Request,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+):
+    from app.api.canonical_3mf_response import canonical_3mf_response
+
+    f = _accessible_file(session, file_id, current_user)
+    return canonical_3mf_response(session, f, request, DeliveryPurpose.DOWNLOAD)
+
+
+@router.get(
+    "/{file_id}/project-conversion",
+    summary="Download an OrcaSlicer or Bambu Studio project for the other slicer",
+    description=(
+        "The project with its geometry, plates, embedded profiles and settings, "
+        "rewriting the settings the two slicers represent differently. The first "
+        "request records demand and returns 202 while a background Job prepares "
+        "it; later requests return the project, or 422 with the reason it could "
+        "not be converted (`not_a_slicer_project`, `sliced_project`, "
+        "`signed_project`, `unsupported_project_setting`, …). The original stays "
+        "unchanged. 501 means this server was built without the converter."
+    ),
+)
+def file_as_project_conversion(
+    file_id: int,
+    request: Request,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+):
+    from app.api.project_conversion_response import project_conversion_response
+
+    f = _accessible_file(session, file_id, current_user)
+    return project_conversion_response(session, f, request, DeliveryPurpose.DOWNLOAD)
 
 
 @router.get(
