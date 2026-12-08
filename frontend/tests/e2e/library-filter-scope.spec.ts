@@ -102,6 +102,7 @@ async function folderOfFolders(page: Page, { withModels = false } = {}) {
         next_cursor: null,
         browse_revision: "r1",
         authorization_revision: "a1",
+        geometry_revision: null,
       },
     });
   });
