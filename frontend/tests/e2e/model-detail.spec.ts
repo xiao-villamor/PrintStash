@@ -1408,7 +1408,8 @@ test.describe("model detail route", () => {
     const dialog = page.getByRole("dialog", { name: "Prepare print", exact: true });
     await dialog.getByRole("button", { name: "Destination", exact: true }).click();
     const picker = page.getByRole("dialog", { name: "Destination", exact: true });
-    await picker.getByRole("option", { name: /^Workshop printer/ }).click();
+    const option = picker.getByRole("option", { name: /^Workshop printer/ });
+    if ((await option.getAttribute("aria-selected")) !== "true") await option.click();
     await picker.getByRole("button", { name: "Done" }).click();
     const setup = dialog.getByRole("region", { name: "Loaded printer slots" });
     await expect(setup.getByText("Box slot 4")).toBeVisible();
