@@ -461,6 +461,51 @@ describe("ProductionCosting", () => {
     expect(form.getByRole("spinbutton", { name: "Pieces per print" })).toHaveValue(5);
   });
 
+  it("shows cost sources that failed to load as an error with Retry, not as none", async () => {
+    const app = renderApp(
+      <ProductionCosting
+        modelId={1}
+        files={[aRevision({ id: 2 })]}
+        initialFileId={2}
+        jobs={[]}
+        canEdit
+        admin={false}
+      />,
+      {
+        routes: {
+          "GET /api/v1/files/2/production-cost": json({
+            ...anEditingBase(),
+            currency: "USD",
+            estimate: null,
+            costs: null,
+          }),
+          "GET /api/v1/printer-profiles": json({ detail: "boom" }, 500),
+          "GET /api/v1/filament-profiles": json([]),
+          "GET /api/v1/pricing-templates": json([]),
+        },
+      },
+    );
+    const form = within(await screen.findByRole("form", { name: "Production estimate" }));
+
+    expect(await form.findByText("Couldn't load some cost sources.")).toBeInTheDocument();
+
+    app.route({
+      "GET /api/v1/printer-profiles": json([
+        {
+          id: 5,
+          name: "Workshop MK4",
+          printer_model: null,
+          nozzle_diameter_mm: null,
+          expenses: { power_watts: 120 },
+        },
+      ]),
+    });
+    await userEvent.setup().click(form.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(form.queryByText("Couldn't load some cost sources.")).toBeNull());
+    expect(form.getByRole("option", { name: "Workshop MK4" })).toBeInTheDocument();
+  });
+
   it("keeps the draft after a concurrent estimate edit", async () => {
     const url = "/api/v1/files/2/production-cost";
     const base: ArtifactCostingRead = {

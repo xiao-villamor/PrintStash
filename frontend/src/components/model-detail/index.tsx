@@ -2005,6 +2005,15 @@ function ModelDetailPresentation({
                 modelName={model.name}
                 gcodeFiles={gcodeFiles}
                 printerFiles={printerFiles}
+                printerFilesUnavailable={
+                  printerFileQuery.isError
+                    ? {
+                        error: printerFileQuery.error,
+                        retry: () => void printerFileQuery.refetch(),
+                        retrying: printerFileQuery.isFetching,
+                      }
+                    : undefined
+                }
                 open={sendOpen}
                 onOpenChange={setSendOpen}
                 preselectFileId={inspectedGcode?.id}

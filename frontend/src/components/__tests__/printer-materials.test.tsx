@@ -87,13 +87,26 @@ function saveFeed() {
 }
 
 function renderMaterials(
-  options: RenderAppOptions & { state?: PrinterMaterialStateRead; spoolman?: boolean } = {},
+  options: RenderAppOptions & {
+    state?: PrinterMaterialStateRead;
+    spoolman?: boolean;
+    /** Read the spool list through `routes` instead of starting with an empty one. */
+    readSpools?: boolean;
+  } = {},
 ) {
-  const { state = materialState(), spoolman = false, seed = [], routes = {}, ...rest } = options;
+  const {
+    state = materialState(),
+    spoolman = false,
+    readSpools = false,
+    seed = [],
+    routes = {},
+    ...rest
+  } = options;
+  const spools: [readonly unknown[], unknown][] = readSpools ? [] : [[queryKeys.spools, []]];
   return renderApp(<PrinterMaterials printer={aPrinter({ id: 4, name: "Voron" })} />, {
     seed: [
       [queryKeys.spoolmanStatus, { enabled: spoolman, url: null, reachable: spoolman }],
-      [queryKeys.spools, []],
+      ...spools,
       ...seed,
     ],
     routes: {
@@ -273,6 +286,62 @@ describe("PrinterMaterials", () => {
 
       await editFeed();
       await waitFor(() => expect(screen.queryAllByText(/PETG black/).length).toBeGreaterThan(0));
+    });
+  });
+
+  describe("while Spoolman can't be read", () => {
+    const tracked = materialState({
+      slots: [aSlot({ spool_id: 7, spool_name: "PETG black", spool_filament_id: 12 })],
+    });
+    const outage = json(
+      { detail: { code: "spoolman_unavailable", reason: "timeout", http_status: null } },
+      503,
+    );
+
+    it("says the spool list failed and offers Retry", async () => {
+      const user = userEvent.setup();
+      const { route } = renderMaterials({
+        state: tracked,
+        spoolman: true,
+        readSpools: true,
+        routes: { "GET /api/v1/spoolman/spools": outage },
+      });
+      await editFeed();
+
+      expect(await screen.findByText("Spoolman didn't answer in time.")).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: "Tracked spool" })).toHaveValue("7");
+
+      route({ "GET /api/v1/spoolman/spools": json([{ id: 7, name: "PETG black" }]) });
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+
+      await waitFor(() => expect(screen.queryByText("Spoolman didn't answer in time.")).toBeNull());
+    });
+
+    it("keeps the tracked spool's name and filament when saving", async () => {
+      // Saving without the inventory used to clear both, so the spool lost its
+      // name everywhere it is shown until someone edited the slot again.
+      const { requestsWithMethod } = renderMaterials({
+        state: tracked,
+        spoolman: true,
+        readSpools: true,
+        routes: { "GET /api/v1/spoolman/spools": outage },
+      });
+      await editFeed();
+      await screen.findByText("Spoolman didn't answer in time.");
+
+      await saveFeed();
+
+      await waitFor(() =>
+        expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toMatchObject({
+          slots: [
+            expect.objectContaining({
+              spool_id: 7,
+              spool_name: "PETG black",
+              spool_filament_id: 12,
+            }),
+          ],
+        }),
+      );
     });
   });
   describe("adding a manual feed", () => {

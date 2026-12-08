@@ -1,5 +1,14 @@
 import type { EditingBase } from "./editing";
 
+/** Why Spoolman could not be used: a closed set from the server. */
+export type SpoolmanFailure =
+  | "disabled"
+  | "not_configured"
+  | "timeout"
+  | "unreachable"
+  | "transport"
+  | "http";
+
 export interface SpoolmanStatus extends EditingBase {
   enabled: boolean;
   base_url: string | null;
@@ -9,7 +18,9 @@ export interface SpoolmanStatus extends EditingBase {
   write_force: boolean;
   connected: boolean;
   version: string | null;
-  error: string | null;
+  error: SpoolmanFailure | null;
+  /** Spoolman's HTTP status when `error` is "http". */
+  http_status: number | null;
   /** Moonraker's native Spoolman hook is already decrementing the active spool. */
   native_hook_detected: boolean;
 }
@@ -25,7 +36,9 @@ export interface SpoolmanUpdate {
 export interface SpoolmanTestResult {
   connected: boolean;
   version: string | null;
-  error: string | null;
+  error: SpoolmanFailure | null;
+  /** Spoolman's HTTP status when `error` is "http". */
+  http_status: number | null;
   native_hook_detected: boolean;
 }
 

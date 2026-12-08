@@ -2,6 +2,9 @@
 
 import { useQueueAdvice } from "@/lib/queries/insights";
 import { ReadFailure } from "@/components/read-failure";
+import { ErrorState } from "@/components/ui/error-state";
+import { userMessage } from "@/lib/errors";
+import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { refreshFleet } from "@/features/printers/queries";
@@ -87,6 +90,7 @@ export function SendToButtons({
   modelName,
   gcodeFiles,
   printerFiles,
+  printerFilesUnavailable,
   open,
   onOpenChange,
   preselectFileId,
@@ -112,6 +116,8 @@ export function SendToButtons({
     | "metadata"
   >[];
   printerFiles: ModelPrinterFileRead[];
+  /** Set when the copies already on printers could not be read. */
+  printerFilesUnavailable?: { error: unknown; retry: () => void; retrying: boolean };
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   preselectPlate?: number | null;
@@ -205,7 +211,8 @@ export function SendToButtons({
   }, [user]);
   // Spoolman inventory — only surfaced when the integration is enabled.
   const spoolmanEnabled = useSpoolmanStatus().data?.enabled ?? false;
-  const spools = useSpools({ enabled: spoolmanEnabled }).data ?? [];
+  const spoolsQuery = useSpools({ enabled: spoolmanEnabled });
+  const spools = spoolsQuery.data ?? [];
   const [selectedSpoolId, setSelectedSpoolId] = useState<number | "">("");
   const printersQuery = usePrinters({ refetchOnWindowFocus: showSend ? "always" : true });
   // Stable ref so the default-select effect / memos below don't rerun each render.
@@ -941,6 +948,15 @@ export function SendToButtons({
                         }))}
                       />
                     </QueueRevisionPanel>
+                    {printerFilesUnavailable && (
+                      <ErrorState
+                        title={uiText("Couldn't check which files are already on the printers.")}
+                        message={userMessage(printerFilesUnavailable.error)}
+                        retryLabel={uiText("Retry")}
+                        onRetry={printerFilesUnavailable.retry}
+                        retrying={printerFilesUnavailable.retrying}
+                      />
+                    )}
                     {preparingModel && !sliced && (
                       <SinglePlate label={uiText("Single plate")} facts={plateFacts} />
                     )}
@@ -1012,6 +1028,15 @@ export function SendToButtons({
                           />
                         )}
                       </div>
+                    )}
+                    {spoolmanEnabled && spoolsQuery.isError && (
+                      <ErrorState
+                        title={uiText("Couldn't load Spoolman spools.")}
+                        message={spoolmanErrorMessage(spoolsQuery.error)}
+                        retryLabel={uiText("Retry")}
+                        onRetry={() => void spoolsQuery.refetch()}
+                        retrying={spoolsQuery.isFetching}
+                      />
                     )}
                     {spoolmanEnabled && spools.length > 0 && (
                       <ChoiceField<number | "">

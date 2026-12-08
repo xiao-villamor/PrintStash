@@ -61,7 +61,8 @@ function aChannel(over: Partial<NotificationChannel> = {}): NotificationChannel 
     events: ["print_completed", "print_failed"],
     printer_ids: null,
     last_status: "sent",
-    last_error: null,
+    last_failure: null,
+    last_failure_http_status: null,
     last_delivered_at: FROZEN_NOW,
     consecutive_failures: 0,
     ...over,
@@ -76,7 +77,8 @@ function aDelivery(over: Partial<NotificationDelivery> = {}): NotificationDelive
     printer_id: 4,
     status: "sent",
     attempts: 1,
-    last_error: null,
+    last_failure: null,
+    last_failure_http_status: null,
     created_at: FROZEN_NOW,
     delivered_at: FROZEN_NOW,
     ...over,
@@ -104,7 +106,7 @@ function stubDeps(over: Partial<NotificationsPanelDeps> = {}): NotificationsPane
     deleteNotificationChannel: vi.fn<(id: number) => Promise<void>>().mockResolvedValue(undefined),
     testNotificationChannel: vi
       .fn<(id: number) => Promise<NotificationTestResult>>()
-      .mockResolvedValue({ ok: true, error: null }),
+      .mockResolvedValue({ ok: true, failure: null, http_status: null }),
     listNotificationDeliveries: vi
       .fn<(limit?: number) => Promise<NotificationDelivery[]>>()
       .mockResolvedValue([aDelivery()]),
@@ -990,11 +992,21 @@ describe("NotificationsPanel", () => {
         getNotificationsSettings: vi.fn<() => Promise<NotificationsSettings>>().mockResolvedValue({
           ...EDIT_BASE,
           enabled: true,
-          channels: [aChannel({ enabled: false, consecutive_failures: 5, last_error: "410" })],
+          channels: [
+            aChannel({
+              enabled: false,
+              consecutive_failures: 5,
+              last_failure: "http",
+              last_failure_http_status: 410,
+            }),
+          ],
         }),
       });
 
-      expect(await screen.findByText("Auto-disabled")).toBeInTheDocument();
+      expect(await screen.findByText("Auto-disabled")).toHaveAttribute(
+        "title",
+        "The receiver answered HTTP 410.",
+      );
     });
 
     it("marks a channel the operator turned off as simply disabled", async () => {
@@ -1020,14 +1032,17 @@ describe("NotificationsPanel", () => {
         getNotificationsSettings: vi.fn<() => Promise<NotificationsSettings>>().mockResolvedValue({
           ...EDIT_BASE,
           enabled: true,
-          channels: [aChannel({ last_status: "failed", last_error: "connection refused" })],
+          channels: [aChannel({ last_status: "failed", last_failure: "unreachable" })],
         }),
         listNotificationDeliveries: vi
           .fn<(limit?: number) => Promise<NotificationDelivery[]>>()
           .mockResolvedValue([]),
       });
 
-      expect(await screen.findByText("Failed")).toBeInTheDocument();
+      expect(await screen.findByText("Failed")).toHaveAttribute(
+        "title",
+        "Couldn't connect to the receiver.",
+      );
     });
 
     it("shows a channel that has never delivered anything", async () => {
@@ -1295,13 +1310,16 @@ describe("NotificationsPanel", () => {
       const { deps } = renderPanel({
         testNotificationChannel: vi
           .fn<(id: number) => Promise<NotificationTestResult>>()
-          .mockResolvedValue({ ok: false, error: "connection refused" }),
+          .mockResolvedValue({ ok: false, failure: "http", http_status: 401 }),
       });
 
       await user.click(await screen.findByTitle("Send a test notification"));
 
       await waitFor(() =>
-        expect(deps.toast.warning).toHaveBeenCalledWith("Test failed", "connection refused"),
+        expect(deps.toast.warning).toHaveBeenCalledWith(
+          "Test failed",
+          "The receiver answered HTTP 401.",
+        ),
       );
     });
 

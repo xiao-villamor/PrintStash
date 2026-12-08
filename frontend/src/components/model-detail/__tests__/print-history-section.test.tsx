@@ -84,9 +84,24 @@ function renderHistory(
   options: RenderAppOptions & {
     jobs?: ModelPrintJobRead[];
     initialEntry?: { fileId: number; state: "completed" | "failed" };
+    /** Spoolman is on and the form reads its spools through `routes`. */
+    readSpools?: boolean;
   } = {},
 ) {
-  const { jobs = [aPrintJob()], initialEntry, seed = [], routes = {}, ...rest } = options;
+  const {
+    jobs = [aPrintJob()],
+    initialEntry,
+    seed = [],
+    routes = {},
+    readSpools = false,
+    ...rest
+  } = options;
+  const spoolman: [readonly unknown[], unknown][] = readSpools
+    ? [[queryKeys.spoolmanStatus, { enabled: true, url: "http://spoolman.test", reachable: true }]]
+    : [
+        [queryKeys.spoolmanStatus, { enabled: false, url: null, reachable: false }],
+        [queryKeys.spools, []],
+      ];
   const onJobCreated = vi.fn<(job: ModelPrintJobRead) => void>();
   const result = renderApp(
     <PrintHistorySection
@@ -98,12 +113,7 @@ function renderHistory(
       onCategorySaved={() => {}}
     />,
     {
-      seed: [
-        [queryKeys.printers, [aPrinter({ id: 4, name: "Voron" })]],
-        [queryKeys.spoolmanStatus, { enabled: false, url: null, reachable: false }],
-        [queryKeys.spools, []],
-        ...seed,
-      ],
+      seed: [[queryKeys.printers, [aPrinter({ id: 4, name: "Voron" })]], ...spoolman, ...seed],
       routes: {
         "GET /api/v1/printers": json([aPrinter({ id: 4, name: "Voron" })]),
         "GET /api/v1/spoolman/status": json({ enabled: false, url: null, reachable: false }),
@@ -209,6 +219,31 @@ describe("PrintHistorySection", () => {
           true,
         ),
       );
+    });
+
+    it("shows a spool list Spoolman could not answer as an error with Retry", async () => {
+      const user = userEvent.setup();
+      const { route } = renderHistory({
+        readSpools: true,
+        routes: {
+          "GET /api/v1/spoolman/spools": json(
+            { detail: { code: "spoolman_unavailable", reason: "unreachable", http_status: null } },
+            503,
+          ),
+        },
+      });
+      await openForm(user);
+
+      expect(await screen.findByText("Couldn't load Spoolman spools.")).toBeInTheDocument();
+      expect(
+        screen.getByText("Couldn't connect to Spoolman. Check the address and that it's running."),
+      ).toBeInTheDocument();
+
+      route({ "GET /api/v1/spoolman/spools": json([{ id: 3, name: "Galaxy black" }]) });
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+
+      await waitFor(() => expect(screen.queryByText("Couldn't load Spoolman spools.")).toBeNull());
+      expect(screen.getAllByText(/Spool \(optional\)/).length).toBeGreaterThan(0);
     });
 
     it("validates the next required result field before saving", async () => {

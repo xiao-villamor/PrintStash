@@ -19,7 +19,7 @@ from app.modules.analytics.telemetry import (
     TelemetrySample,
     append_duckdb,
 )
-from app.modules.printing.spoolman import SpoolmanError
+from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
 from tests.factories import (
     build_derivative,
     build_file,
@@ -191,7 +191,9 @@ class TestSpoolShortageEvidence:
             db_session, build_model(db_session), metadata={"filament_weight_g": 60}
         )
         _queue(db_session, file)
-        spoolman().list_spools.side_effect = SpoolmanError("unreachable")
+        spoolman().list_spools.side_effect = SpoolmanError(
+            "unreachable", code=SpoolmanFailure.UNREACHABLE
+        )
 
         report = evaluate_operations(db_session, tmp_path / "ledger.duckdb")
 

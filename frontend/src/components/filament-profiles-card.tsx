@@ -17,6 +17,7 @@ import {
 } from "@/lib/queries/profiles";
 import { getSessionVersion } from "@/lib/session-transport";
 import { ApiError, parseApiError, userMessage } from "@/lib/errors";
+import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import { captureEditingBase } from "@/lib/api/editing";
 import {
   FilamentProfileRead,
@@ -768,8 +769,9 @@ export function FilamentProfilesCard() {
       toast.success(uiText('Filament preset "{value1}" saved', { value1: String(trimmedName) }));
     } catch (e) {
       if (getSessionVersion() !== session) return;
-      setError(userMessage(e));
-      toast.error(e);
+      const message = spoolmanErrorMessage(e);
+      setError(message);
+      toast.error(message);
     }
   }
 
@@ -831,8 +833,9 @@ export function FilamentProfilesCard() {
       );
     } catch (e) {
       if (getSessionVersion() !== session) return;
-      setError(userMessage(e));
-      toast.error(e);
+      const message = spoolmanErrorMessage(e);
+      setError(message);
+      toast.error(message);
     } finally {
       if (getSessionVersion() === session) setSyncing(false);
     }
@@ -971,8 +974,9 @@ export function FilamentProfilesCard() {
       setDeleteTarget(null);
     } catch (e) {
       if (getSessionVersion() !== session) return;
-      setError(userMessage(e));
-      toast.error(e);
+      const message = spoolmanErrorMessage(e);
+      setError(message);
+      toast.error(message);
     } finally {
       if (getSessionVersion() === session) setDeleteBusy(false);
     }
@@ -1013,8 +1017,9 @@ export function FilamentProfilesCard() {
       toast.success(uiText('Printer preset "{value1}" saved', { value1: String(trimmedName) }));
     } catch (e) {
       if (getSessionVersion() !== session) return;
-      setError(userMessage(e));
-      toast.error(e);
+      const message = spoolmanErrorMessage(e);
+      setError(message);
+      toast.error(message);
     }
   }
 

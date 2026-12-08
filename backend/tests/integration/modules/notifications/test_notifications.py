@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from sqlmodel import Session, select
 
@@ -21,6 +22,7 @@ from app.db.models import (
     NotificationDelivery,
     NotificationDeliveryStatus,
     NotificationEventType,
+    NotificationFailure,
     NotificationTarget,
     Printer,
     PrinterStatus,
@@ -383,7 +385,7 @@ class TestClaimDelivery:
 class TestRecordResult:
     def test_record_result_noop_when_delivery_missing(self):
         # Must not raise even though the delivery id doesn't exist.
-        notifications._record_result(999_999_999, 1, success=True, error=None)
+        notifications._record_result(999_999_999, 1, failure=None)
 
 
 class TestParseRetryAfter:
@@ -443,7 +445,9 @@ class TestSendOne:
         db_session.commit()
 
         client = MagicMock()
-        client.request = AsyncMock(side_effect=RuntimeError("connection reset"))
+        client.request = AsyncMock(
+            side_effect=httpx.ConnectError("connection reset, token=hunter2")
+        )
         client.__aenter__ = AsyncMock(return_value=client)
         client.__aexit__ = AsyncMock(return_value=False)
 
@@ -453,7 +457,10 @@ class TestSendOne:
         db_session.expire_all()
         d = _deliveries(db_session, ch.id)[0]
         assert d.status == NotificationDeliveryStatus.PENDING  # will retry
-        assert "connection reset" in (d.last_error or "")
+        assert (d.last_failure, d.last_failure_http_status) == (
+            NotificationFailure.UNREACHABLE,
+            None,
+        )
 
 
 class TestDeliveryJob:
@@ -545,7 +552,10 @@ class TestDeliveryJob:
         delivery = _deliveries(db_session, ch.id)[0]
         assert delivery.status == NotificationDeliveryStatus.PENDING  # will retry
         assert delivery.attempts == 1
-        assert "HTTP 500" in (delivery.last_error or "")
+        assert (delivery.last_failure, delivery.last_failure_http_status) == (
+            NotificationFailure.HTTP,
+            500,
+        )
         assert delivery.next_retry_at > delivery.created_at  # backed off
 
     def test_a_backed_off_delivery_waits_for_its_retry_time(
@@ -662,7 +672,7 @@ class TestDeliveryJob:
         db_session.expire_all()
         delivery = _deliveries(db_session, ch.id)[0]
         assert delivery.status == NotificationDeliveryStatus.FAILED  # permanent
-        assert "not a public host" in (delivery.last_error or "")
+        assert delivery.last_failure is NotificationFailure.BLOCKED_HOST
 
     def test_success_resets_consecutive_failures(self, printer: Printer, db_session):
         set_notifications_enabled(db_session, True)
@@ -707,7 +717,12 @@ class TestDeliveryJob:
         db_session.refresh(ch)
         assert ch.consecutive_failures >= notifications._CIRCUIT_BREAKER_THRESHOLD
         assert ch.enabled is False
-        assert "auto-disabled" in (ch.last_error or "")
+        # The panel reads a disabled channel with failures as auto-disabled;
+        # the stored reason stays the failure that tripped the breaker.
+        assert (ch.last_failure, ch.last_failure_http_status) == (
+            NotificationFailure.HTTP,
+            500,
+        )
 
     def test_stuck_sending_is_reclaimed(self, printer: Printer, db_session):
         set_notifications_enabled(db_session, True)
@@ -770,9 +785,9 @@ class TestDeliveryJob:
         client.request.assert_not_called()
         db_session.expire_all()
         delivery = _deliveries(db_session, ch.id)[0]
-        assert (delivery.status, delivery.last_error) == (
+        assert (delivery.status, delivery.last_failure) == (
             NotificationDeliveryStatus.FAILED,
-            "cancelled",
+            NotificationFailure.CANCELLED,
         )
 
 
@@ -1194,8 +1209,8 @@ class TestListRecentDeliveries:
 class TestSendTest:
     @pytest.mark.asyncio
     async def test_send_test_channel_not_found(self):
-        result = await notifications.send_test(999_999_999)
-        assert result == {"ok": False, "error": "channel not found"}
+        with pytest.raises(notifications.NotificationChannelNotFound):
+            await notifications.send_test(999_999_999)
 
     @pytest.mark.asyncio
     async def test_send_test_recovers_from_corrupt_config_json(self, db_session):
@@ -1217,8 +1232,7 @@ class TestSendTest:
             config={"bot_token": "t"},  # missing chat_id
         )
         result = await notifications.send_test(ch.id)
-        assert result["ok"] is False
-        assert result["error"]
+        assert result == {"ok": False, "failure": "render_failed", "http_status": None}
 
     @pytest.mark.asyncio
     async def test_send_test_blocked_non_public_host(self, db_session):
@@ -1229,20 +1243,37 @@ class TestSendTest:
             side_effect=UnsafeUrlError("url_target_not_public"),
         ):
             result = await notifications.send_test(ch.id)
-        assert result["ok"] is False
-        assert "not a public host" in result["error"]
+        assert result == {"ok": False, "failure": "blocked_host", "http_status": None}
 
     @pytest.mark.asyncio
     async def test_send_test_http_error_response(self, db_session):
         ch = _channel(db_session, events=[NotificationEventType.PRINT_COMPLETED])
-        client = _http_returning(500, "server exploded")
+        client = _http_returning(500, "server exploded, webhook token hunter2")
         with patch.object(notifications, "_client_for", new=_client_factory(client)):
             result = await notifications.send_test(ch.id)
-        assert result["ok"] is False
-        assert "HTTP 500" in result["error"]
+        assert result == {"ok": False, "failure": "http", "http_status": 500}
+        db_session.refresh(ch)
+        assert (ch.last_status, ch.last_failure, ch.last_failure_http_status) == (
+            "failed",
+            NotificationFailure.HTTP,
+            500,
+        )
 
     @pytest.mark.asyncio
     async def test_send_test_network_exception(self, db_session):
+        ch = _channel(db_session, events=[NotificationEventType.PRINT_COMPLETED])
+        client = MagicMock()
+        client.request = AsyncMock(side_effect=httpx.ReadTimeout("no answer"))
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        with patch.object(notifications, "_client_for", new=_client_factory(client)):
+            result = await notifications.send_test(ch.id)
+        assert result == {"ok": False, "failure": "timeout", "http_status": None}
+
+    @pytest.mark.asyncio
+    async def test_send_test_reports_an_unexpected_failure_as_transport(
+        self, db_session
+    ):
         ch = _channel(db_session, events=[NotificationEventType.PRINT_COMPLETED])
         client = MagicMock()
         client.request = AsyncMock(side_effect=RuntimeError("dns failure"))
@@ -1250,14 +1281,13 @@ class TestSendTest:
         client.__aexit__ = AsyncMock(return_value=False)
         with patch.object(notifications, "_client_for", new=_client_factory(client)):
             result = await notifications.send_test(ch.id)
-        assert result["ok"] is False
-        assert "dns failure" in result["error"]
+        assert result == {"ok": False, "failure": "transport", "http_status": None}
 
 
 class TestRecordChannelTest:
     def test_record_channel_test_noop_when_channel_missing(self):
         # Must not raise even though the channel id doesn't exist.
-        notifications._record_channel_test(999_999_999, True, None)
+        notifications._record_channel_test(999_999_999, None)
 
 
 class TestEvent:

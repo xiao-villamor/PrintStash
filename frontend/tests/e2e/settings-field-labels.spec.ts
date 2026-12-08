@@ -24,6 +24,7 @@ const spoolman = {
   connected: true,
   version: "0.18.0",
   error: null,
+  http_status: null,
   native_hook_detected: false,
 } satisfies SpoolmanStatus;
 

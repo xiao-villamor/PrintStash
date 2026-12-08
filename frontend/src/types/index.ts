@@ -225,9 +225,16 @@ export type {
   NotificationChannelUpdate,
   NotificationTestResult,
   NotificationDelivery,
+  NotificationFailure,
 } from "./notifications";
 
-export type { SpoolmanStatus, SpoolmanUpdate, SpoolmanTestResult, SpoolRead } from "./spoolman";
+export type {
+  SpoolmanFailure,
+  SpoolmanStatus,
+  SpoolmanUpdate,
+  SpoolmanTestResult,
+  SpoolRead,
+} from "./spoolman";
 
 export type {
   VaultAuditFinding,

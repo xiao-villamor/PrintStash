@@ -1,6 +1,8 @@
 "use client";
 
 import { ReadFailure } from "@/components/read-failure";
+import { ErrorState } from "@/components/ui/error-state";
+import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import { knownUiText } from "@/lib/locale";
 
 import { uiText } from "@/lib/locale";
@@ -125,7 +127,8 @@ export function PrintHistorySection({
 
   // Spoolman inventory — only surfaced when the integration is enabled.
   const spoolmanEnabled = useSpoolmanStatus().data?.enabled ?? false;
-  const spools = useSpools({ enabled: spoolmanEnabled }).data ?? [];
+  const spoolsQuery = useSpools({ enabled: spoolmanEnabled });
+  const spools = spoolsQuery.data ?? [];
 
   // Auto mode state
   const [importing, setImporting] = useState(false);
@@ -479,6 +482,15 @@ export function PrintHistorySection({
                     {formatPlateEstimate("filament_weight_g", estimatedFilament)} ·{" "}
                     {uiText("G-code estimate")}
                   </p>
+                )}
+                {spoolmanEnabled && spoolsQuery.isError && (
+                  <ErrorState
+                    title={uiText("Couldn't load Spoolman spools.")}
+                    message={spoolmanErrorMessage(spoolsQuery.error)}
+                    retryLabel={uiText("Retry")}
+                    onRetry={() => void spoolsQuery.refetch()}
+                    retrying={spoolsQuery.isFetching}
+                  />
                 )}
                 {spoolmanEnabled && spools.length > 0 && (
                   <OptionPicker<number | "none">

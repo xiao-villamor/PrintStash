@@ -4909,16 +4909,26 @@
             ],
             "title": "Last Delivered At"
           },
-          "last_error": {
+          "last_failure": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/NotificationFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_failure_http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Last Error"
+            "title": "Last Failure Http Status"
           },
           "last_status": {
             "anyOf": [
@@ -4965,7 +4975,8 @@
           "events",
           "printer_ids",
           "last_status",
-          "last_error",
+          "last_failure",
+          "last_failure_http_status",
           "last_delivered_at",
           "consecutive_failures"
         ],
@@ -17417,6 +17428,21 @@
         "title": "NotCalculatedVolumeRead",
         "type": "object"
       },
+      "NotificationFailure": {
+        "description": "Why the last notification attempt failed.\n\nStored instead of the receiver's own text, which can echo webhook URLs or\ntokens. The UI translates each value; HTTP failures also keep the status.",
+        "enum": [
+          "render_failed",
+          "blocked_host",
+          "http",
+          "timeout",
+          "unreachable",
+          "transport",
+          "cancelled",
+          "insight_subscription_withdrawn"
+        ],
+        "title": "NotificationFailure",
+        "type": "string"
+      },
       "NotificationSettingsRead": {
         "properties": {
           "channels": {
@@ -27132,6 +27158,19 @@
         "title": "SpoolShortageEvidence",
         "type": "object"
       },
+      "SpoolmanFailure": {
+        "description": "Why a Spoolman request failed: a closed set the API and UI can branch on.",
+        "enum": [
+          "disabled",
+          "not_configured",
+          "timeout",
+          "unreachable",
+          "transport",
+          "http"
+        ],
+        "title": "SpoolmanFailure",
+        "type": "string"
+      },
       "SpoolmanStatus": {
         "properties": {
           "base_url": {
@@ -27168,18 +27207,28 @@
           "error": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/SpoolmanFailure"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Error"
+            ]
           },
           "has_api_key": {
             "default": false,
             "title": "Has Api Key",
             "type": "boolean"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
           },
           "native_hook_detected": {
             "default": false,
