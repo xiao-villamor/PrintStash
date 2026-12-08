@@ -36,6 +36,7 @@ from printstash_core_testkit import (
     start_server,
 )
 from printstash_core_testkit.mock_octoprint import create_app as create_octoprint_app
+from printstash_core_testkit.mock_printer import MockState
 
 
 def _sim(now: list[float]) -> PrintSim:
@@ -131,6 +132,22 @@ class TestPrintSim:
         now[0] = 20.0
 
         assert sim.state == PRINTING
+
+
+class TestMoonrakerHistory:
+    def test_reports_when_a_completed_run_started_and_ended(self) -> None:
+        now = [10.0]
+        state = MockState(total_mm=100.0, total_seconds=20.0, print_seconds=10.0)
+        state.sim = _sim(now)
+        state.start("part.gcode")
+
+        now[0] = 30.0
+        state.status()
+
+        [run] = state.history
+        assert run["filename"] == "part.gcode"
+        assert run["status"] == "completed"
+        assert run["start_time"] <= run["end_time"]
 
 
 class TestRecorder:

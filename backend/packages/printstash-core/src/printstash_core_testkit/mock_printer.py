@@ -72,6 +72,7 @@ class MockState:
         self.config_save_unconfirmed = False
         self.history: list[dict] = []
         self._job_id = 0
+        self._started_at: float | None = None
         self.position = [0.0, 0.0, 0.0, 0.0]
         self.origin = [0.0, 0.0, 0.0, 0.0]
         self.axis_minimum = [0.0, 0.0, 0.0, 0.0]
@@ -115,6 +116,7 @@ class MockState:
 
     def start(self, filename: str) -> None:
         self.sim.start(filename)
+        self._started_at = time.time()
 
     def pause(self) -> None:
         self.sim.pause()
@@ -204,6 +206,9 @@ class MockState:
                 "filament_used": self.sim.total_mm,
                 "print_duration": self.sim.total_seconds,
                 "total_duration": self.sim.total_seconds,
+                # Moonraker reports every run's wall-clock start; importers
+                # identify a run by it.
+                "start_time": self._started_at,
                 "end_time": time.time(),
             },
         )
