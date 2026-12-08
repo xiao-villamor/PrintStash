@@ -1366,6 +1366,66 @@ test.describe("model detail route", () => {
     expect(problems).toEqual([]);
   });
 
+  test("Prepare print identifies the loaded spool for this plate", async ({ page }) => {
+    const printer = aPrinter({ id: 7, name: "Workshop printer" });
+    const slots = [0, 1, 2, 3].map((index) => ({
+      key: String(index),
+      label: `Box slot ${index + 1}`,
+      state: index === 3 ? "empty" : "loaded",
+      spool_id: index === 1 ? 4 : null,
+      spool_name: index === 1 ? "Grey" : null,
+      spool_filament_id: index === 1 ? 8 : null,
+      material: index === 1 ? "PETG" : null,
+      color_hex: index === 1 ? "#808080" : null,
+      remaining_weight_g: index === 1 ? 150 : null,
+    }));
+    await page.route("**/api/v1/printers", (route) => route.fulfill({ json: [printer] }));
+    await page.route("**/api/v1/printers/7/prepare-print?*", (route) =>
+      route.fulfill({
+        json: {
+          slots,
+          tools: [
+            {
+              requirement: { tool_index: 1, material_type: "PETG", color_hex: "#FF4949" },
+              match: { state: "matched", slot: slots[1] },
+            },
+          ],
+        },
+      }),
+    );
+    await page.route("**/api/v1/spoolman", (route) =>
+      route.fulfill({ json: { enabled: true, connected: true } }),
+    );
+    await page.route("**/api/v1/fleet/compatibility", (route) =>
+      route.fulfill({ json: { file_id: 2, requirements: [], printers: [] } }),
+    );
+    await page.route("**/api/v1/printers/7/send", (route) =>
+      route.fulfill({ status: 409, json: { detail: "printer_unreachable" } }),
+    );
+    await page.goto("/models/1");
+    await collapseNavigationSidebar(page);
+    await page.getByRole("button", { name: "Prepare print", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Prepare print", exact: true });
+    await dialog.getByRole("button", { name: "Destination", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "Destination", exact: true });
+    await picker.getByRole("option", { name: /^Workshop printer/ }).click();
+    await picker.getByRole("button", { name: "Done" }).click();
+    const setup = dialog.getByRole("region", { name: "Loaded printer slots" });
+    await expect(setup.getByText("Box slot 4")).toBeVisible();
+    await expect(setup.getByText("Grey · #4 · PETG · 150g")).toBeVisible();
+    await expect(setup.getByText(/T1 · PETG.*Box slot 2 · Grey · #4/)).toBeVisible();
+    await expect(setup.getByText("Sliced color #FF4949 · Loaded color #808080")).toBeVisible();
+    const sent = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().endsWith("/printers/7/send"),
+    );
+    await dialog.getByRole("button", { name: "Send to printer", exact: true }).click();
+    expect((await sent).postDataJSON()).toMatchObject({
+      start_print: false,
+      spool_id: null,
+      spool_plan: [{ tool_index: 1, spool_id: 4 }],
+    });
+  });
+
   test("keeps the library return URL when opening the captured source", async ({ page }) => {
     const destination = "/?c=examples&scope=here&sort=name-asc&cid=12";
     await page.goto(`/models/1?${new URLSearchParams({ return: destination })}`);
@@ -1631,66 +1691,6 @@ test.describe("model detail route", () => {
     );
     await page.keyboard.press("Escape");
     await expect(toolpathDialog).toHaveCount(0);
-  });
-
-  test("Prepare print identifies the loaded spool for this plate", async ({ page }) => {
-    const printer = aPrinter({ id: 7, name: "Workshop printer" });
-    const slots = [0, 1, 2, 3].map((index) => ({
-      key: String(index),
-      label: `Box slot ${index + 1}`,
-      state: index === 3 ? "empty" : "loaded",
-      spool_id: index === 1 ? 4 : null,
-      spool_name: index === 1 ? "Grey" : null,
-      spool_filament_id: index === 1 ? 8 : null,
-      material: index === 1 ? "PETG" : null,
-      color_hex: index === 1 ? "#808080" : null,
-      remaining_weight_g: index === 1 ? 150 : null,
-    }));
-    await page.route("**/api/v1/printers", (route) => route.fulfill({ json: [printer] }));
-    await page.route("**/api/v1/printers/7/prepare-print?*", (route) =>
-      route.fulfill({
-        json: {
-          slots,
-          tools: [
-            {
-              requirement: { tool_index: 1, material_type: "PETG", color_hex: "#FF4949" },
-              match: { state: "matched", slot: slots[1] },
-            },
-          ],
-        },
-      }),
-    );
-    await page.route("**/api/v1/spoolman", (route) =>
-      route.fulfill({ json: { enabled: true, connected: true } }),
-    );
-    await page.route("**/api/v1/fleet/compatibility", (route) =>
-      route.fulfill({ json: { file_id: 2, requirements: [], printers: [] } }),
-    );
-    await page.route("**/api/v1/printers/7/send", (route) =>
-      route.fulfill({ status: 409, json: { detail: "printer_unreachable" } }),
-    );
-    await page.goto("/models/1");
-    await collapseNavigationSidebar(page);
-    await page.getByRole("button", { name: "Prepare print", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Prepare print", exact: true });
-    await dialog.getByRole("button", { name: "Destination", exact: true }).click();
-    const picker = page.getByRole("dialog", { name: "Destination", exact: true });
-    await picker.getByRole("option", { name: /^Workshop printer/ }).click();
-    await picker.getByRole("button", { name: "Done" }).click();
-    const setup = dialog.getByRole("region", { name: "Loaded printer slots" });
-    await expect(setup.getByText("Box slot 4")).toBeVisible();
-    await expect(setup.getByText("Grey · #4 · PETG · 150g")).toBeVisible();
-    await expect(setup.getByText(/T1 · PETG.*Box slot 2 · Grey · #4/)).toBeVisible();
-    await expect(setup.getByText("Sliced color #FF4949 · Loaded color #808080")).toBeVisible();
-    const sent = page.waitForRequest(
-      (request) => request.method() === "POST" && request.url().endsWith("/printers/7/send"),
-    );
-    await dialog.getByRole("button", { name: "Send to printer", exact: true }).click();
-    expect((await sent).postDataJSON()).toMatchObject({
-      start_print: false,
-      spool_id: null,
-      spool_plan: [{ tool_index: 1, spool_id: 4 }],
-    });
   });
 
   test("model detail uses focused send dialog and compact actions", async ({ page }) => {
