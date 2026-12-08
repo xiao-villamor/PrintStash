@@ -1096,7 +1096,9 @@ describe("Storage configuration ownership", () => {
     await userEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Enroll root" }),
     );
-    await screen.findByText("This request could not be completed. Try again.");
+    await screen.findByText(
+      "This request could not be completed. Try again. Error: storage_root_enrollment_failed",
+    );
     await userEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Enroll root" }),
     );

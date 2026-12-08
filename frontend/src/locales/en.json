@@ -6714,6 +6714,8 @@
   "Enter a whole number of days, or -1 to keep items indefinitely.": "Enter a whole number of days, or -1 to keep items indefinitely.",
   "Enter a full URL such as http://spoolman.local:7912.": "Enter a full URL such as http://spoolman.local:7912.",
   "The server had a problem. Try again in a moment.": "The server had a problem. Try again in a moment.",
+  "Error: {reason}": "Error: {reason}",
+  "Reference: {reference}": "Reference: {reference}",
   "Enter a name.": "Enter a name.",
   "Add a model file to upload.": "Add a model file to upload.",
   "Choose a ZIP archive to prepare.": "Choose a ZIP archive to prepare.",

@@ -172,7 +172,9 @@ describe("MaintenancePanel", () => {
     });
     await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     expect(
-      await screen.findByText("The server had a problem. Try again in a moment."),
+      await screen.findByText(
+        "The server had a problem. Try again in a moment. Error: cancel_unavailable",
+      ),
     ).toBeVisible();
   });
   it("keeps failed repair confirmation open", async () => {
@@ -186,7 +188,9 @@ describe("MaintenancePanel", () => {
     const dialog = await screen.findByRole("dialog");
     await userEvent.click(within(dialog).getByRole("button", { name: "Repair" }));
     expect(
-      await screen.findByText("The server had a problem. Try again in a moment."),
+      await screen.findByText(
+        "The server had a problem. Try again in a moment. Error: repair_unavailable",
+      ),
     ).toBeVisible();
     expect(dialog).toBeVisible();
   });
