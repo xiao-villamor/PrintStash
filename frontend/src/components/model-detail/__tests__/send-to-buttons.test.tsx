@@ -723,7 +723,7 @@ describe("SendToButtons sliced archives", () => {
     await userEvent.click(screen.getByRole("radio", { name: /^Plate 02/ }));
     expect(screen.getByRole("radio", { name: /^Plate 02/ })).toBeChecked();
   });
-  it("carries the preview plate and sole printer into Prepare print", async () => {
+  it("prefills the sole printer for the inspected plate", async () => {
     const onDelivered = vi.fn<(fileId: number, message: string) => void>();
     renderPanel({
       open: true,
