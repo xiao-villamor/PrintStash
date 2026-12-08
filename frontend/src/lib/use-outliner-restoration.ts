@@ -1,8 +1,15 @@
 import { useState } from "react";
+import {
+  hashKey,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
 import { ancestorPaths } from "@/lib/collection-tree";
 import { useOutlinerRestore } from "@/lib/queries";
-import type { OutlinerParams } from "@/types/outliner";
+import { queryKeys } from "@/lib/query-client";
+import type { OutlinerCollectionPage, OutlinerParams } from "@/types/outliner";
 
 export const EXPANDED_KEY = "ps-filter-expanded";
 
@@ -37,7 +44,40 @@ export function restoredExpansions(
   return new Set([...others.slice(Math.max(0, others.length - limit)), ...ancestors]);
 }
 
-/** The drawer and visible tree share one restoration for each history entry. */
+/**
+ * Paths of the folders some cached tree level of this scope already lists.
+ *
+ * Such a folder's own level is read by its id, so only the unknown ones need
+ * the batched restoration.
+ */
+export function knownOutlinerPaths(client: QueryClient, params: OutlinerParams): Set<string> {
+  const { parent_id: _parent, reveal_id: _reveal, cursor: _cursor, ...scope } = params;
+  const scopeHash = hashKey([scope]);
+  const known = new Set<string>();
+  const levels = client.getQueriesData<InfiniteData<OutlinerCollectionPage>>({
+    queryKey: [...queryKeys.outliner, "collections"],
+  });
+  for (const [key, data] of levels) {
+    // SAFETY: `queryKeys.outlinerCollections` builds every key under
+    // ["outliner", "collections"], and its third element is the level's params.
+    const { parent_id: _p, reveal_id: _r, cursor: _c, ...levelScope } = key[2] as OutlinerParams;
+    if (hashKey([levelScope]) !== scopeHash) continue;
+    for (const page of data?.pages ?? []) {
+      for (const node of page.items) known.add(node.path);
+      if (page.revealed) known.add(page.revealed.path);
+    }
+  }
+  return known;
+}
+
+/**
+ * The drawer and visible tree share one restoration for each history entry.
+ *
+ * Restoration batches the levels of folders the tree does not know yet, as on
+ * a reload. Opening a folder the tree already lists restores nothing: it would
+ * reread every expanded level, discard the pages already cached and, while
+ * pending, pause every level so the stale ones refetch when it ends.
+ */
 export function useOutlinerRestoration(
   params: OutlinerParams,
   selectedCollection: string | null,
@@ -45,18 +85,22 @@ export function useOutlinerRestoration(
   expanded?: ReadonlySet<string>,
 ) {
   const location = useLocation();
-  const snapshot = () => ({
-    entry: location.state.__TSR_key,
-    expanded_paths: [
-      ...new Set([
-        ...(expanded ?? readExpandedPaths() ?? []),
-        ...ancestorPaths(selectedCollection ?? ""),
-      ]),
-    ]
-      .filter(Boolean)
-      .sort(),
-    selected_path: selectedCollection,
-  });
+  const client = useQueryClient();
+  const snapshot = () => {
+    const known = knownOutlinerPaths(client, params);
+    return {
+      entry: location.state.__TSR_key,
+      expanded_paths: [
+        ...new Set([
+          ...(expanded ?? readExpandedPaths() ?? []),
+          ...ancestorPaths(selectedCollection ?? ""),
+        ]),
+      ]
+        .filter((path) => path && !known.has(path))
+        .sort(),
+      selected_path: selectedCollection,
+    };
+  };
   const [target, setTarget] = useState(snapshot);
   if (target.entry !== location.state.__TSR_key) setTarget(snapshot());
   const { entry: _entry, ...restoreParams } = target;

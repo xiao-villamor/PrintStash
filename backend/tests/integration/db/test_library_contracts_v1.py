@@ -5,12 +5,15 @@ from printstash_core.search.passages import SearchSubject, SubjectType
 from sqlalchemy import and_, select, text, update
 from sqlmodel import Session, SQLModel
 
-from app.core.errors import OperationError
-from app.db import library_browse_v2, library_browse_v3, library_browse_v4
+from app.db import (
+    library_browse_v2,
+    library_browse_v3,
+    library_browse_v4,
+)
 from app.db.library_contracts_v1 import BROWSE_TABLES
 from app.db.models import User
 from app.modules.library import commands, multipart_models, provenance
-from app.modules.library.model_views.browse import _revision, page_items
+from app.modules.library.model_views.browse import _revision, page_items, revision
 from app.schemas.library_browse import BrowseQuery
 from app.schemas.multipart_models import MultipartChoiceWrite, MultipartPartWrite
 from tests.factories import (
@@ -127,17 +130,17 @@ NARROWED = {
     *library_browse_v2.SILENT_TABLES,
     *library_browse_v2.WATCHED_FIELDS,
     "index_generations",
+    "metadata",
 }
 V1_TABLES = tuple(table for table in BROWSE_TABLES if table not in NARROWED)
 
 
 class TestInstall:
     @pytest.mark.parametrize("table", V1_TABLES, ids=V1_TABLES)
-    def test_rejects_continuation_after_each_catalog_dependency_writer(
+    def test_advances_the_revision_after_each_catalog_dependency_writer(
         self, db_session: Session, table: str, catalog_writer: User
     ):
-        page = page_items(db_session, catalog_writer, BrowseQuery(limit=1))
-        assert page.next_cursor is not None
+        before = revision(db_session).browse_revision
         target = SQLModel.metadata.tables[table]
         keys = list(target.primary_key.columns)
         row = db_session.execute(select(*keys).limit(1)).one()
@@ -150,12 +153,7 @@ class TestInstall:
         assert result.rowcount == 1
         db_session.commit()
 
-        with pytest.raises(OperationError, match="browse_refresh_required"):
-            page_items(
-                db_session,
-                catalog_writer,
-                BrowseQuery(limit=1, cursor=page.next_cursor),
-            )
+        assert revision(db_session).browse_revision != before
 
     @pytest.mark.parametrize("table", BROWSE_TABLES, ids=BROWSE_TABLES)
     def test_covers_every_dependency_writer(self, db_session, table):
@@ -179,6 +177,13 @@ class TestInstall:
                 "ps_browse_files_insert_v1",
                 library_browse_v4.MARKER,
                 "ps_browse_files_delete_v1",
+            }
+        elif table == "metadata":
+            # Measurements advance the geometry revision (ps_geometry_*), not this one.
+            expected = {
+                "ps_browse_metadata_insert_v1",
+                "ps_browse_metadata_update_v5",
+                "ps_browse_metadata_delete_v1",
             }
         elif table in library_browse_v2.WATCHED_FIELDS:
             expected = {
@@ -223,7 +228,7 @@ class TestInstall:
         )
         assert next_page.total == 2
 
-    def test_rejects_a_continuation_after_index_version_changes(
+    def test_advances_the_revision_when_the_index_version_changes(
         self,
         db_session,
         make_user,
@@ -236,13 +241,11 @@ class TestInstall:
         make_model("Tail")
         generation = make_index_generation(make_embedding_space())
         page = page_items(db_session, user, BrowseQuery(limit=1))
-        assert page.next_cursor is not None
 
         generation.version_token = "new-index-version"
         db_session.commit()
 
-        with pytest.raises(OperationError, match="browse_refresh_required"):
-            page_items(db_session, user, BrowseQuery(limit=1, cursor=page.next_cursor))
+        assert revision(db_session).browse_revision != page.browse_revision
 
     @pytest.mark.parametrize(
         "operation", ["insert", "update", "delete"], ids=["insert", "update", "delete"]

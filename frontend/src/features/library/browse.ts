@@ -8,7 +8,11 @@ import { listLibraryPage } from "@/lib/api/library-browse";
 import { ApiError } from "@/lib/errors";
 import { markStartup } from "@/lib/startup-timing";
 import { acquireAssetUrl } from "@/lib/asset-cache";
-import type { LibraryBrowsePage, LibraryBrowseParams } from "@/types/library-browse";
+import type {
+  LibraryBrowseEntry,
+  LibraryBrowsePage,
+  LibraryBrowseParams,
+} from "@/types/library-browse";
 
 export const libraryBrowseKeys = {
   all: ["models", "browse"] as const,
@@ -88,4 +92,22 @@ export function useLibraryBrowse(params: LibraryBrowseParams, enabled = true, fi
     return query.fetchNextPage({ cancelRefetch: false });
   };
   return { ...query, refreshRequired, loadMore };
+}
+
+/**
+ * The cards of every loaded page, each once. A continuation reads after the
+ * last card shown, so a card renamed or re-dated past that position during a
+ * scan arrives again; the first position stays until the next refresh.
+ */
+export function uniqueEntries(pages: readonly LibraryBrowsePage[]): LibraryBrowseEntry[] {
+  const seen = new Set<string>();
+  const entries: LibraryBrowseEntry[] = [];
+  for (const page of pages)
+    for (const entry of page.items) {
+      const key = entry.kind === "model" ? `m${entry.model.id}` : `p${entry.multipart.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push(entry);
+    }
+  return entries;
 }

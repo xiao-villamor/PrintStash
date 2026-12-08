@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import type { InfiniteData } from "@tanstack/react-query";
 import { useLibraryThumbnails } from "../thumbnails";
 import { libraryBrowseKeys, useLibraryBrowse } from "../browse";
 import { clearLogin, getUser } from "@/lib/auth-store";
@@ -21,6 +22,7 @@ const page: LibraryBrowsePage = {
   total: 2,
   browse_revision: "r1",
   authorization_revision: "a1",
+  geometry_revision: null,
 };
 const arrived: ArtifactPreviews = {
   kind: "artifact",
@@ -90,7 +92,9 @@ describe("useLibraryThumbnails", () => {
       seed: [[libraryBrowseKeys.pages(params), { pages: [page], pageParams: [null] }]],
       routes: {
         "GET /api/v1/models/browse/thumbnails": json({
-          items: [{ model_id: 1, previews: NO_PREVIEWS, thumbnail_url: "/new.png" }],
+          items: [
+            { model_id: 1, previews: NO_PREVIEWS, thumbnail_url: "/new.png", bounding_box: null },
+          ],
           authorization_revision: "a1",
         }),
       },
@@ -103,6 +107,56 @@ describe("useLibraryThumbnails", () => {
     expect(app.client.getQueryData(libraryBrowseKeys.pages(params))).toMatchObject({
       pages: [{ next_cursor: "next", browse_revision: "r1", total: 2 }],
     });
+  });
+
+  it("fills a measured extent without replacing the browse snapshot", async () => {
+    const app = renderApp(<Probe />, {
+      seed: [[libraryBrowseKeys.pages(params), { pages: [page], pageParams: [null] }]],
+      routes: {
+        "GET /api/v1/models/browse/thumbnails": json({
+          items: [
+            {
+              model_id: 1,
+              previews: NO_PREVIEWS,
+              thumbnail_url: null,
+              bounding_box: { x_mm: 10, y_mm: 20, z_mm: 30 },
+            },
+          ],
+          authorization_revision: "a1",
+        }),
+      },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Thumbnail arrived" }));
+    await waitFor(() => {
+      const data = app.client.getQueryData<InfiniteData<LibraryBrowsePage>>(
+        libraryBrowseKeys.pages(params),
+      );
+      const card = data?.pages[0].items.find(
+        (item) => item.kind === "model" && item.model.id === 1,
+      );
+      expect(card).toMatchObject({ model: { bounding_box: { x_mm: 10, y_mm: 20, z_mm: 30 } } });
+    });
+    expect(app.client.getQueryData(libraryBrowseKeys.pages(params))).toMatchObject({
+      pages: [{ next_cursor: "next", browse_revision: "r1", total: 2 }],
+    });
+  });
+
+  it.each([
+    ["a negative extent", { x_mm: -1, y_mm: 2, z_mm: 3 }],
+    ["a missing axis", { x_mm: 1, y_mm: 2 }],
+  ])("refuses an arrival with %s", async (_label, bounding_box) => {
+    const app = renderApp(<Probe />, {
+      seed: [[libraryBrowseKeys.pages(params), { pages: [page], pageParams: [null] }]],
+      routes: {
+        "GET /api/v1/models/browse/thumbnails": json({
+          items: [{ model_id: 1, previews: NO_PREVIEWS, thumbnail_url: "/new.png", bounding_box }],
+          authorization_revision: "a1",
+        }),
+      },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Thumbnail arrived" }));
+    await waitFor(() => expect(app.requests()).toHaveLength(1));
+    expect(screen.queryByText("Zeta,Alpha:/new.png")).toBeNull();
   });
 
   it("preserves an already confirmed thumbnail", async () => {
@@ -136,7 +190,9 @@ describe("useLibraryThumbnails", () => {
     await act(async () =>
       pending.resolve(
         json({
-          items: [{ model_id: 1, previews: NO_PREVIEWS, thumbnail_url: "/old.png" }],
+          items: [
+            { model_id: 1, previews: NO_PREVIEWS, thumbnail_url: "/old.png", bounding_box: null },
+          ],
           authorization_revision: "a1",
         }),
       ),
@@ -167,7 +223,14 @@ describe("useLibraryThumbnails", () => {
     await act(async () =>
       pending.resolve(
         json({
-          items: [{ model_id: 1, previews: NO_PREVIEWS, thumbnail_url: "/private.png" }],
+          items: [
+            {
+              model_id: 1,
+              previews: NO_PREVIEWS,
+              thumbnail_url: "/private.png",
+              bounding_box: null,
+            },
+          ],
           authorization_revision: "a1",
         }),
       ),
@@ -211,7 +274,9 @@ describe("useLibraryThumbnails", () => {
       ],
       routes: {
         "GET /api/v1/models/browse/thumbnails": json({
-          items: [{ model_id: 1, previews: arrived, thumbnail_url: "/cover.png" }],
+          items: [
+            { model_id: 1, previews: arrived, thumbnail_url: "/cover.png", bounding_box: null },
+          ],
           authorization_revision: "a1",
         }),
       },
@@ -236,7 +301,9 @@ describe("useLibraryThumbnails", () => {
       ],
       routes: {
         "GET /api/v1/models/browse/thumbnails": json({
-          items: [{ model_id: 1, previews: arrived, thumbnail_url: "/cover.png" }],
+          items: [
+            { model_id: 1, previews: arrived, thumbnail_url: "/cover.png", bounding_box: null },
+          ],
           authorization_revision: "a1",
         }),
       },
@@ -251,7 +318,14 @@ describe("useLibraryThumbnails", () => {
       seed: [[libraryBrowseKeys.pages(params), { pages: [page], pageParams: [null] }]],
       routes: {
         "GET /api/v1/models/browse/thumbnails": json({
-          items: [{ model_id: 1, previews: { kind: "artifact" }, thumbnail_url: "/new.png" }],
+          items: [
+            {
+              model_id: 1,
+              previews: { kind: "artifact" },
+              thumbnail_url: "/new.png",
+              bounding_box: null,
+            },
+          ],
           authorization_revision: "a1",
         }),
       },

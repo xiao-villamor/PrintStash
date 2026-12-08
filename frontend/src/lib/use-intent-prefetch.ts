@@ -1,6 +1,12 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 
-/** One sustained pointer/focus intent; cancellation owns only its speculative work. */
+/**
+ * One sustained pointer/focus intent; cancellation owns only its speculative work.
+ *
+ * Report pointer intent on movement, not entry. Content scrolling under a still
+ * pointer enters each card it stops on, which made every pause in a scroll
+ * prefetch the card under the cursor.
+ */
 export function useIntentPrefetch(
   load: (path: string, signal: AbortSignal) => void,
   enabled: boolean,

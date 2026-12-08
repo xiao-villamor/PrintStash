@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+from sqlalchemy import event
 from sqlmodel import Session
 
 from app.core.config import settings
@@ -32,6 +33,24 @@ class TestAcquire:
 
         with pytest.raises(fences.FenceHeld) as error:
             fences.acquire(fences.BACKUP, holder="me", reason="backup")
+
+        assert (error.value.name, error.value.holder) == (fences.BACKUP, "them")
+
+    def test_refuses_a_fence_its_holder_releases_while_refusing(self) -> None:
+        # Seen during a PostgreSQL drain: the holder released between this
+        # read and the refusal, and naming it reloaded a deleted row.
+        fences.acquire(fences.BACKUP, holder="them", reason="backup")
+
+        def release_concurrently(_session: Session) -> None:
+            fences.release(fences.BACKUP, holder="them")
+
+        event.listen(Session, "after_rollback", release_concurrently, once=True)
+        try:
+            with pytest.raises(fences.FenceHeld) as error:
+                fences.acquire(fences.BACKUP, holder="me", reason="backup")
+        finally:
+            if event.contains(Session, "after_rollback", release_concurrently):
+                event.remove(Session, "after_rollback", release_concurrently)
 
         assert (error.value.name, error.value.holder) == (fences.BACKUP, "them")
 

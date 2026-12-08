@@ -16,6 +16,7 @@ const PAGE: LibraryBrowsePage = {
   total: 2,
   browse_revision: "r1",
   authorization_revision: "a1",
+  geometry_revision: null,
 };
 
 function Probe({

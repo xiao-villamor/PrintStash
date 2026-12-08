@@ -24,7 +24,11 @@ test.describe("Library navigation", () => {
     await page.routeWebSocket(/\/api\/v1\/events\/ws\?/, subscription.resolve);
     await page.route("**/api/v1/models/browse/revision", (route) => {
       return route.fulfill({
-        json: { browse_revision: importing ? "r2" : "r1", authorization_revision: "a1" },
+        json: {
+          browse_revision: importing ? "r2" : "r1",
+          authorization_revision: "a1",
+          geometry_revision: "g1",
+        },
       });
     });
     await page.route("**/api/v1/models/browse?**", (route) => {
@@ -48,6 +52,7 @@ test.describe("Library navigation", () => {
           next_cursor: null,
           browse_revision: importing ? "r2" : "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       });
     });
@@ -94,6 +99,7 @@ test.describe("Library navigation", () => {
               next_cursor: null,
               browse_revision: "r1",
               authorization_revision: "a1",
+              geometry_revision: null,
             },
           });
     });
@@ -129,6 +135,7 @@ test.describe("Library navigation", () => {
             next_cursor: null,
             browse_revision: "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
           },
         }),
       );
@@ -176,6 +183,7 @@ test.describe("Library navigation", () => {
             next_cursor: null,
             browse_revision: "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
           },
         }),
       );
@@ -274,6 +282,7 @@ test.describe("Library navigation", () => {
             next_cursor: cursor ? "unvisited-third-page" : rejectedCursor ? "second-new" : "second",
             browse_revision: "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
           },
         });
       });
@@ -349,6 +358,7 @@ test.describe("Library navigation", () => {
             next_cursor: null,
             browse_revision: "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
           },
         }),
       );
@@ -412,8 +422,9 @@ test.describe("Library navigation", () => {
       const first = Array.from({ length: 20 }, (_, index) =>
         aModelListItem({ id: 100 + index, name: `First ${index}` }),
       );
-      // Keep the next-page sentinel offscreen while refresh restores the anchor.
-      const second = Array.from({ length: 64 }, (_, index) =>
+      // Keep the next-page sentinel offscreen while refresh restores the anchor,
+      // and every loaded card native (60 at most) so the inserted one mounts.
+      const second = Array.from({ length: 39 }, (_, index) =>
         aModelListItem({ id: 200 + index, name: `Second ${index}` }),
       );
       let changed = false;
@@ -422,7 +433,11 @@ test.describe("Library navigation", () => {
       const refreshed: (string | null)[] = [];
       await page.route("**/api/v1/models/browse/revision", (route) =>
         route.fulfill({
-          json: { browse_revision: changed ? "r2" : "r1", authorization_revision: "a1" },
+          json: {
+            browse_revision: changed ? "r2" : "r1",
+            authorization_revision: "a1",
+            geometry_revision: "g1",
+          },
         }),
       );
       await page.route("**/api/v1/models/browse?**", (route) => {
@@ -444,6 +459,7 @@ test.describe("Library navigation", () => {
             next_cursor: cursor ? "unvisited-third" : changed ? "second-new" : "second-old",
             browse_revision: changed ? "r2" : "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
           },
         });
       });

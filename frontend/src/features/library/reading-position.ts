@@ -356,6 +356,13 @@ export function useLibraryReadingPosition(
     }
   }
 
+  // The listeners read the latest capture (it records the loaded page counts)
+  // without re-subscribing on every appended page: each re-subscription's
+  // cleanup scanned every mounted card for an anchor, which belongs to leaving.
+  const latestCapture = useRef(capturePosition);
+  useLayoutEffect(() => {
+    latestCapture.current = capturePosition;
+  });
   useLayoutEffect(() => {
     const main = mainRef.current;
     if (
@@ -369,6 +376,8 @@ export function useLibraryReadingPosition(
     )
       return;
     const list = listRef.current;
+    const capturePosition: typeof latestCapture.current = (...args) =>
+      latestCapture.current(...args);
     const capture = (event: Event) => {
       const captureAnchor = event.type !== "scroll";
       if (captureAnchor) preparedDeparture.current = null;
@@ -402,17 +411,7 @@ export function useLibraryReadingPosition(
       // A missing selected anchor must still reset on return, not adopt another row.
       capturePosition(!anchor || target !== null, target, { main, list });
     };
-  }, [
-    current,
-    entry,
-    layout,
-    recovery,
-    capturePosition,
-    mainRef,
-    listRef,
-    pagination.models.count,
-    pagination.folders.count,
-  ]);
+  }, [current, entry, layout, recovery, mainRef, listRef]);
   const rememberAnchor = useCallback(
     (key: string) => {
       if (

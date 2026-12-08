@@ -1610,8 +1610,13 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/source-archives") {
+    // No mocked Library source lists archive files.
+    sendJson(res, { items: [], total: 0 });
+    return;
+  }
   if (url.pathname === "/api/v1/models/browse/revision") {
-    sendJson(res, { browse_revision: "r1", authorization_revision: "a1" });
+    sendJson(res, { browse_revision: "r1", authorization_revision: "a1", geometry_revision: "g1" });
     return;
   }
   if (url.pathname === "/api/v1/models/browse/collection-preview") {
@@ -1640,6 +1645,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       total: items.length,
       browse_revision: "r1",
       authorization_revision: "a1",
+      geometry_revision: null,
     });
     return;
   }
