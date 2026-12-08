@@ -328,6 +328,23 @@ describe("useLibraryAuthority", () => {
       expect(screen.queryByText("Retained private model")).toBeNull();
       expect(probes).toHaveLength(1);
     });
+
+    it("learns newer revisions from another view's prefetched page", async () => {
+      const app = renderApp(<Probe />, {
+        seed: [[libraryBrowseKeys.pages(params), { pages: [page], pageParams: [null] }]],
+        routes: { [revisionPath]: json(same) },
+      });
+      await settled();
+      await act(async () => {
+        await app.client.prefetchInfiniteQuery({
+          queryKey: libraryBrowseKeys.pages({ ...params, collection: "parts" }),
+          queryFn: async () => ({ ...page, browse_revision: "r2" }),
+          initialPageParam: null,
+        });
+      });
+      expect(await screen.findByText("Refresh required")).toBeVisible();
+      expect(app.requests().filter((request) => request.url.endsWith("/revision"))).toHaveLength(1);
+    });
   });
 
   it("checks authority when a next page names a different revision", async () => {

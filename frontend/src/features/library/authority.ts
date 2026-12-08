@@ -59,22 +59,24 @@ class BrowseReceipts {
   latestObservation: LibraryAuthorityObservation | null = null;
   constructor(private client: QueryClient) {}
   /**
-   * A next page the server just served is itself an observation: it names the
-   * revisions of the snapshot it was read in. Record it as the newest authority
-   * instead of probing again, which a scan otherwise does for every page.
+   * A page the server just served is itself an observation: it names the
+   * global revisions of the snapshot it was read in. Record it as the newest
+   * authority instead of probing again, which a scan otherwise does for every
+   * next page and every prefetched folder.
    *
-   * Only a fetched continuation qualifies. A first page is a new presentation
-   * with its own boundary, and locally published data was not served. A page
-   * filtered without extent names no geometry, so the last probed one stands
-   * until the next poll.
+   * A page that becomes the presentation still gets its own probe, since its
+   * mount boundary is newer than this observation. Locally published data was
+   * not served and is not an observation. A page filtered without extent names
+   * no geometry, so the last probed one stands until the next poll.
    */
   private observeServedPage(key: readonly unknown[]): boolean {
     const latest = this.latestAuthority;
     const sessionVersion = getSessionVersion();
     if (!latest || latest.sessionVersion !== sessionVersion) return false;
     const pages = this.client.getQueryData<InfiniteData<LibraryBrowsePage>>(key)?.pages ?? [];
+    // Pages are read in order, so the last one was served last.
     const served = pages.at(-1);
-    if (pages.length < 2 || !served) return false;
+    if (!served) return false;
     const authority: LibraryAuthority = {
       browse_revision: served.browse_revision,
       authorization_revision: served.authorization_revision,
@@ -193,7 +195,12 @@ export function useLibraryAuthority(
       const authority = decodeLibraryAuthority(await getLibraryRevision({ signal }));
       // A next page served while this probe was in flight observed later state.
       const newer = owner.latestObservation;
-      if (newer && newer.requestSequence > provenance.requestSequence) return newer;
+      if (
+        newer &&
+        newer.sessionVersion === provenance.sessionVersion &&
+        newer.requestSequence > provenance.requestSequence
+      )
+        return newer;
       const observation = { authority, ...provenance };
       owner.latestAuthority = { authority, sessionVersion: provenance.sessionVersion };
       owner.latestObservation = observation;
