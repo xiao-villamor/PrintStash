@@ -20,8 +20,9 @@ from typing import BinaryIO, Callable, Iterator
 
 from app.core.cancellation import checkpoint
 from app.core.errors import ErrorKind, OperationError
-from app.db.models import ExternalLibrary, File, LibrarySourceKind
+from app.db.models import ArchiveMember, ExternalLibrary, File, LibrarySourceKind
 from app.db.session import get_session_factory
+from app.modules.sources import archive_member_content
 from app.modules.sources.library_source import (
     LibrarySourceError,
     SourceEntry,
@@ -120,15 +121,40 @@ class ArtifactHandle:
             # Mounted scans also retain source_key for reconciliation.
             with get_session_factory().scoped_session() as session:
                 library = session.get(ExternalLibrary, self.file.external_library_id)
+                member = (
+                    archive_member_content.archived_member(session, self.file.id)
+                    if self.file.id is not None
+                    else None
+                )
                 mounted = (
                     library is not None
                     and library.source_kind == LibrarySourceKind.MOUNTED
                 )
+            if member is not None:
+                return self._verified_archived_copy(member, library, directory)
             if mounted:
                 return self._verified_external_copy(directory)
         if self.file.source_key:
             return self._verified_remote_copy(directory)
         return self._verified_external_copy(directory)
+
+    def _verified_archived_copy(
+        self,
+        member: ArchiveMember,
+        library: ExternalLibrary | None,
+        directory: Path | None = None,
+    ) -> Path:
+        """A model inside a source's archive: only its member is extracted."""
+        if library is None:
+            raise ArtifactContentMissingError(self.file.path)
+        try:
+            return archive_member_content.materialize_member(
+                self.file, member, library, directory
+            )
+        except archive_member_content.ArchivedMemberMissing as exc:
+            raise ArtifactContentMissingError(self.file.path) from exc
+        except archive_member_content.ArchivedMemberChanged as exc:
+            raise ArtifactContentChangedError(self.file.path) from exc
 
     def _verified_external_copy(self, directory: Path | None = None) -> Path:
         source = Path(self.file.path)

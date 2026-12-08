@@ -44,10 +44,24 @@ def _runtime_capabilities() -> dict[str, bool | str]:
         "restart": bool(settings.restart_enabled),
         "browser": find_spec("patchright") is not None,
         "step": find_spec("cascadio") is not None,
+        "canonical_3mf": _canonical_3mf_available(),
+        "project_conversion": _project_conversion_available(),
         "thumbnails": all(
             find_spec(module) is not None for module in ("numpy", "PIL", "trimesh")
         ),
     }
+
+
+def _canonical_3mf_available() -> bool:
+    from app.modules.media import canonical_3mf
+
+    return canonical_3mf.available()
+
+
+def _project_conversion_available() -> bool:
+    from app.modules.media import project_conversion
+
+    return project_conversion.available()
 
 
 def _mark_degraded(out: dict) -> None:

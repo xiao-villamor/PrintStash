@@ -9,7 +9,8 @@ import { ChevronDown, ExternalLink } from "lucide-react";
 
 import { useAuth } from "@/lib/auth-context";
 import { getSessionVersion } from "@/lib/session-transport";
-import { downloadAuthenticatedFile, getJson } from "@/lib/api/request";
+import { downloadAuthenticatedFile } from "@/lib/api/request";
+import { slicerLink, type ProjectSlicer } from "@/lib/project-conversion";
 import { toast } from "@/lib/toast";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 
@@ -18,6 +19,8 @@ type Slicer = {
   scheme: string;
   // File extensions this slicer can actually open from a URL.
   types: ReadonlySet<string>;
+  // How the API names a slicer whose projects it converts for the other one.
+  project: ProjectSlicer | null;
 };
 
 // Which file types each slicer opens from a URL. Bambu Studio only loads 3MF
@@ -26,10 +29,18 @@ type Slicer = {
 // (prusa3d/PrusaSlicer#13752) but is kept listed as best-effort.
 const ORCA_TYPES = new Set(["stl", "3mf", "obj", "step", "gcode"]);
 const SLICERS: Slicer[] = [
-  { name: "OrcaSlicer", scheme: "orcaslicer", types: ORCA_TYPES },
-  { name: "Bambu Studio", scheme: "bambustudio", types: new Set(["3mf"]) },
-  { name: "PrusaSlicer", scheme: "prusaslicer", types: ORCA_TYPES },
+  { name: "OrcaSlicer", scheme: "orcaslicer", types: ORCA_TYPES, project: "orca_slicer" },
+  {
+    name: "Bambu Studio",
+    scheme: "bambustudio",
+    types: new Set(["3mf"]),
+    project: "bambu_studio",
+  },
+  { name: "PrusaSlicer", scheme: "prusaslicer", types: ORCA_TYPES, project: null },
 ];
+// A browser launches a slicer protocol only shortly after the click that asked
+// for it. A conversion that takes longer is handed back as a button to press.
+const LAUNCH_WINDOW_MS = 4000;
 
 function isMacOS() {
   if (!("navigator" in globalThis)) return false;
@@ -88,27 +99,7 @@ export function SlicerOpenButton({
     }
   }
 
-  async function openInSlicer(scheme: string) {
-    setOpen(false);
-    const session = getSessionVersion();
-    let fileUrl: string;
-    try {
-      // The slicer is a separate process with no login session, so it can't
-      // send our bearer token. The backend returns a short-lived, filename-
-      // bearing download URL (the path carries the extension so the slicer can
-      // detect the format) with a file-scoped token embedded.
-      const { url } = await getJson<{ url: string }>(`/api/v1/files/${fileId}/slicer-url`, {});
-      fileUrl = `${window.location.origin}${url}`;
-    } catch {
-      if (getSessionVersion() === session)
-        toast.error(
-          uiText("Could not prepare the slicer download. You can still download this Artifact."),
-        );
-      return;
-    }
-    if (getSessionVersion() !== session) return;
-    if (preferenceKey) localStorage.setItem(preferenceKey, scheme);
-    setPreference({ key: preferenceKey, scheme });
+  function launch(scheme: string, fileUrl: string) {
     try {
       window.location.assign(slicerHref(scheme, fileUrl));
       toast.info(
@@ -117,6 +108,51 @@ export function SlicerOpenButton({
     } catch {
       toast.error(uiText("The slicer protocol could not be launched. Download the file instead."));
     }
+  }
+
+  async function openInSlicer({ scheme, project, name }: Slicer) {
+    setOpen(false);
+    const session = getSessionVersion();
+    const notice = `slicer-conversion:${fileId}`;
+    let outcome;
+    try {
+      // The slicer is a separate process with no login session, so it can't
+      // send our bearer token. The backend returns a short-lived, filename-
+      // bearing download URL (the path carries the extension so the slicer can
+      // detect the format) with a file-scoped token embedded. Naming the
+      // slicer lets it convert a project the other slicer saved first.
+      outcome = await slicerLink(fileId, project, {
+        onPreparing: () =>
+          toast.progress(uiText("Preparing this project for {value1}…", { value1: name }), notice),
+      });
+    } catch {
+      if (getSessionVersion() === session)
+        toast.error(
+          uiText("Could not prepare the slicer download. You can still download this Artifact."),
+        );
+      return;
+    } finally {
+      toast.dismiss(notice);
+    }
+    if (getSessionVersion() !== session) return;
+    if (!outcome.ready) {
+      toast.error(outcome.message);
+      return;
+    }
+    if (preferenceKey) localStorage.setItem(preferenceKey, scheme);
+    setPreference({ key: preferenceKey, scheme });
+    const fileUrl = `${window.location.origin}${outcome.link.url}`;
+    if (outcome.waitedMs > LAUNCH_WINDOW_MS) {
+      toast.successAction(
+        uiText("Project ready for {value1}", { value1: name }),
+        uiText("Open in {value1}", { value1: name }),
+        () => launch(scheme, fileUrl),
+        // The dismissed progress notice keeps its id; a new one must not reuse it.
+        `${notice}:ready`,
+      );
+      return;
+    }
+    launch(scheme, fileUrl);
   }
 
   return (
@@ -167,16 +203,16 @@ export function SlicerOpenButton({
             )}
         {fileType === "3mf" && ` ${uiText("Opens the whole project, including all plates.")}`}
       </p>
-      {slicers.map(({ name, scheme }) => (
+      {slicers.map((slicer) => (
         <button
-          key={scheme}
+          key={slicer.scheme}
           type="button"
           role="menuitem"
-          onClick={() => openInSlicer(scheme)}
+          onClick={() => void openInSlicer(slicer)}
           className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover outline-none transition-colors"
         >
-          {name}
-          {scheme === preferred && <span className="sr-only">{uiText(" (preferred)")}</span>}
+          {slicer.name}
+          {slicer.scheme === preferred && <span className="sr-only">{uiText(" (preferred)")}</span>}
         </button>
       ))}
       <button

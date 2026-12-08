@@ -123,6 +123,11 @@ export const toast = {
     sonner.warning(message, { description, duration: 5000 });
   },
 
+  /** Show a spinner toast that stays until `dismiss(id)`. */
+  progress(message: string, id: string): void {
+    sonner.loading(message, { id });
+  },
+
   /** Show a neutral info toast. */
   info(message: string, description?: string, id?: string): void {
     sonner.info(message, { id, description, duration: 4000 });

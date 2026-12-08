@@ -1189,6 +1189,7 @@ export function aProjectProfile(
     wall_loops: null,
     infill_percent: null,
     plates: [],
+    slicer: null,
     ...override,
   };
 }

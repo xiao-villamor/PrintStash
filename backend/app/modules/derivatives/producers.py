@@ -15,7 +15,7 @@ import tempfile
 import time
 import zipfile
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -71,6 +71,7 @@ from app.modules.media.mesh_contracts import (
 )
 from app.modules.media.mesh_isolation import MeshWorkerError
 from app.modules.media.preview_contracts import PreviewImageKind
+from app.modules.media.project_conversion import ProjectConversionError
 from app.modules.media.sliced_archive import (
     SlicedArchive,
     SlicedGeometry,
@@ -79,6 +80,7 @@ from app.modules.media.sliced_archive import (
 )
 from app.modules.media.sliced_gcode import is_container, plate_toolpath
 from app.modules.media.source_preparation import reserve_sources
+from app.modules.media.stl_isolation import PreparedSTL
 from app.modules.media.three_mf_preview import (
     EmbeddedGcodeError,
     list_embedded_gcode_plates,
@@ -1460,3 +1462,204 @@ def _derive_viewer_stl(
 
 
 derive_viewer_stl = _announced(_derive_viewer_stl)
+
+
+def _derive_native_package(
+    file_id: int,
+    *,
+    execution: JobExecution | None,
+    definition: JobKind,
+    kind: DerivativeKind,
+    name: str,
+    output_limit: Callable[[int], int],
+    prepare: Callable[
+        [File, Path, Path], AbstractContextManager[tuple[PreparedSTL, dict[str, Any]]]
+    ],
+    deterministic: frozenset[str],
+) -> Outcome:
+    """Publish the package a native entry point writes for one Artifact.
+
+    ``prepare(file, source, workspace)`` converts the materialized source in a
+    supervised worker and yields the verified output with what the record
+    says about it; it refuses with :class:`MeshWorkerError` or
+    :class:`ProjectConversionError`. ``deterministic`` holds the reasons that a retry of
+    the same bytes cannot change. ``name`` spells the storage key and roles.
+    """
+    begun = _begin(file_id, definition, execution=execution)
+    if begun is None or kind not in begun[1]:
+        return Outcome({})
+    file, attempts = begun
+    attempt = attempts[kind]
+    started = time.monotonic()
+
+    def failed(reason: str, *, deterministic: bool) -> Outcome:
+        _fail(
+            attempt,
+            reason,
+            deterministic=deterministic,
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        return Outcome({kind: DerivativeState.FAILED})
+
+    def require_current_execution() -> None:
+        checkpoint(force=True)
+        if execution is not None:
+            with get_session_factory().scoped_session() as session:
+                records.require_execution(session, execution)
+
+    label = name.replace("-", " ")
+    limit = output_limit(file.size_bytes)
+    try:
+        with (
+            reserve_sources((resolve(file),), output_bytes=limit) as prepared,
+            CapacityManager(get_session_factory()).hold(
+                f"derive:{name}:{file_id}:{time.monotonic_ns()}",
+                [
+                    CapacityResource.for_path(
+                        prepared.directory,
+                        file.size_bytes + limit,
+                        role=f"{label} source preparation and conversion",
+                    ),
+                    vault_allocation(limit, role=f"{label} publication"),
+                ],
+                transient=True,
+            ),
+            prepared.materialize(capacity_claimed=True) as sources,
+        ):
+            (source,) = sources
+            require_current_execution()
+            with prepare(file, source, prepared.directory) as (output, described):
+                require_current_execution()
+                backend = get_backend()
+                key = backend.blob_key(
+                    "_derivatives",
+                    0,
+                    f"{file.sha256}-{name}-r{attempt.recipe}-{attempt.token}.3mf",
+                )
+                with get_session_factory().scoped_session() as session:
+                    candidate = prepare_stream(
+                        session,
+                        backend,
+                        key,
+                        output.stream,
+                        expected_size=output.size,
+                        sha256=output.sha256,
+                        object_kind=kind.value,
+                    )
+                    receipt = candidate.receipt
+                    output.verify()
+                    if receipt.size != output.size:
+                        raise MeshWorkerError(ThumbnailFailureReason.STORAGE)
+                    records.mark_ready(
+                        session,
+                        attempt,
+                        now=utcnow(),
+                        storage_key=receipt.key,
+                        output={"size": receipt.size, **described},
+                        duration_ms=int((time.monotonic() - started) * 1000),
+                    )
+                    session.flush()
+                    adopt_publication(session, candidate)
+                    session.commit()
+    except AdmissionTooLarge:
+        return failed(ThumbnailFailureReason.RESOURCE_LIMIT.value, deterministic=True)
+    except (MeshWorkerError, ProjectConversionError) as exc:
+        reason = exc.reason.value
+        return failed(reason, deterministic=reason in deterministic)
+    except ArtifactContentError:
+        return failed(ThumbnailFailureReason.INVALID_SOURCE.value, deterministic=True)
+    except OSError, StorageCollisionError:
+        return failed(ThumbnailFailureReason.STORAGE.value, deterministic=False)
+    return Outcome({kind: DerivativeState.READY})
+
+
+# A retry of the same bytes cannot change these; the others may pass later.
+_PACKAGE_DETERMINISTIC = frozenset(
+    reason.value
+    for reason in (
+        ThumbnailFailureReason.RESOURCE_LIMIT,
+        ThumbnailFailureReason.INVALID_SOURCE,
+        ThumbnailFailureReason.UNSUPPORTED_FORMAT,
+        ThumbnailFailureReason.UNSUPPORTED_CAPABILITY,
+        ThumbnailFailureReason.NO_GEOMETRY,
+    )
+)
+
+
+@contextmanager
+def _canonical_3mf_package(
+    file: File, source: Path, workspace: Path
+) -> Iterator[tuple[PreparedSTL, dict[str, Any]]]:
+    from app.modules.media import canonical_3mf
+
+    source_format = {
+        FileType.STL: canonical_3mf.SourceFormat.STL,
+        FileType.THREE_MF: canonical_3mf.SourceFormat.THREE_MF,
+    }[file.file_type]
+    with canonical_3mf.prepare(
+        source,
+        source_format=source_format,
+        expected_sha256=file.sha256,
+        workspace=workspace,
+    ) as output:
+        yield output, {}
+
+
+def _derive_canonical_3mf(
+    file_id: int, *, execution: JobExecution | None = None
+) -> Outcome:
+    from app.modules.media import canonical_3mf
+
+    return _derive_native_package(
+        file_id,
+        execution=execution,
+        definition=JobKind.DERIVATIVES_CANONICAL_3MF,
+        kind=DerivativeKind.CANONICAL_3MF,
+        name="canonical-3mf",
+        output_limit=canonical_3mf.output_limit,
+        prepare=_canonical_3mf_package,
+        deterministic=_PACKAGE_DETERMINISTIC,
+    )
+
+
+@contextmanager
+def _converted_project(
+    file: File, source: Path, workspace: Path
+) -> Iterator[tuple[PreparedSTL, dict[str, Any]]]:
+    from app.modules.media import project_conversion
+    from app.modules.media.three_mf_profile import ProfileError, read_slicer
+
+    try:
+        slicer = read_slicer(source)
+    except ProfileError:
+        raise ProjectConversionError(ThumbnailFailureReason.INVALID_SOURCE) from None
+    if slicer is None:
+        raise ProjectConversionError(
+            project_conversion.ConversionFailure.NOT_A_SLICER_PROJECT
+        )
+    with project_conversion.prepare(
+        source, slicer=slicer, expected_sha256=file.sha256, workspace=workspace
+    ) as output:
+        yield output, {"target": project_conversion.TARGETS[slicer].value}
+
+
+def _derive_project_conversion(
+    file_id: int, *, execution: JobExecution | None = None
+) -> Outcome:
+    from app.modules.media import project_conversion
+
+    return _derive_native_package(
+        file_id,
+        execution=execution,
+        definition=JobKind.DERIVATIVES_PROJECT_CONVERSION,
+        kind=DerivativeKind.PROJECT_CONVERSION,
+        name="project-conversion",
+        output_limit=project_conversion.output_limit,
+        prepare=_converted_project,
+        deterministic=_PACKAGE_DETERMINISTIC
+        | {failure.value for failure in project_conversion.ConversionFailure},
+    )
+
+
+derive_canonical_3mf = _announced(_derive_canonical_3mf)
+derive_project_conversion = _announced(_derive_project_conversion)

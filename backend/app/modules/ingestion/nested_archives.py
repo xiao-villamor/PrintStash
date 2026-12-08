@@ -27,7 +27,6 @@ import zlib
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass, field
-from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 
@@ -36,6 +35,8 @@ from printstash_core.files.archives import (
     ArchivePolicyError,
     inspect_archive,
 )
+
+from app.db.models.types import ArchiveSkipReason
 
 from . import archive_formats
 
@@ -65,22 +66,6 @@ UNSUPPORTED_ARCHIVE_SUFFIXES: tuple[str, ...] = (
     ".ace",
     ".zipx",
 )
-
-
-class ArchiveSkipReason(StrEnum):
-    """Why an inner archive stays a plain file instead of opening as a folder."""
-
-    LAYER_LIMIT = "layer_limit"
-    ENCRYPTED = "encrypted"
-    CORRUPT = "corrupt"
-    UNSUPPORTED_FORMAT = "unsupported_format"
-    FORMAT_UNAVAILABLE = "format_unavailable"
-    TOO_MANY_ENTRIES = "too_many_entries"
-    TOO_LARGE = "too_large"
-    COMPRESSION_RATIO = "compression_ratio"
-    PATH_TOO_DEEP = "path_too_deep"
-    UNSAFE_ENTRY = "unsafe_entry"
-    DUPLICATE_ENTRY = "duplicate_entry"
 
 
 _POLICY_REASONS: dict[str, ArchiveSkipReason] = {

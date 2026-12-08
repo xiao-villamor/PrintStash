@@ -1,15 +1,20 @@
 """A bounded projection of Bambu/Orca project settings, without executing G-code.
 
-Only the two named metadata members are read. Values describe the saved project,
-not effective per-object overrides, measured results, or printer compatibility.
-Unknown dialects and missing estimates are never filled from provider metadata.
+Only the two named metadata members are read, plus the opening of the root
+model part for the slicer that saved the project. Values describe the saved
+project, not effective per-object overrides, measured results, or printer
+compatibility. Unknown dialects and missing estimates are never filled from
+provider metadata.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import re
 import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -21,6 +26,27 @@ SLICE_INFO = "Metadata/slice_info.config"
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ITEMS = 64
 MAX_TEXT = 512
+# The model's metadata precedes its resources; the slicers write the
+# application within the first few hundred bytes.
+MAX_MODEL_HEAD_BYTES = 64 * 1024
+_APPLICATION = re.compile(
+    rb"<metadata\s+name\s*=\s*\"Application\"\s*>([^<]{0,128})</metadata>"
+)
+
+
+class ProjectSlicer(StrEnum):
+    """The slicers whose projects PrintStash can tell apart and convert."""
+
+    BAMBU_STUDIO = "bambu_studio"
+    ORCA_SLICER = "orca_slicer"
+
+
+# The application name before the version, as each slicer writes it
+# (``BambuStudio-02.09.02.62``, ``OrcaSlicer-2.3.0``).
+_APPLICATIONS = {
+    b"BambuStudio": ProjectSlicer.BAMBU_STUDIO,
+    b"OrcaSlicer": ProjectSlicer.ORCA_SLICER,
+}
 
 
 class ProfileFailure(StrEnum):
@@ -51,6 +77,8 @@ class ProjectProfile:
     wall_loops: int | None
     infill_percent: float | None
     plates: tuple[PlateEstimate, ...]
+    # The slicer that saved the project, when it is one PrintStash converts.
+    slicer: ProjectSlicer | None
 
 
 def _text(value: object) -> str | None:
@@ -160,8 +188,50 @@ def _plates(data: bytes) -> tuple[PlateEstimate, ...]:
     return tuple(sorted(result, key=lambda plate: plate.number))
 
 
-def read_profile(path: Path) -> ProjectProfile | None:
-    """Read explicit settings, or None when the recognized metadata is absent."""
+def _slicer(
+    archive: zipfile.ZipFile, names: dict[str, zipfile.ZipInfo]
+) -> ProjectSlicer | None:
+    """The slicer named by the root model part's ``Application`` metadata.
+
+    A package whose root part is ambiguous, or that names the application more
+    than once before its resources, names no slicer.
+    """
+    models = sorted(name for name in names if name.lower().endswith(".model"))
+    if not models:
+        return None
+    try:
+        root = names[package.root_part(archive, names, models)]
+    except package.Ambiguous:
+        return None
+    with archive.open(root) as stream:
+        head = stream.read(MAX_MODEL_HEAD_BYTES)
+    if package.declares_dtd(head):
+        raise ProfileError(ProfileFailure.MALFORMED)
+    resources = head.find(b"<resources")
+    if resources != -1:
+        head = head[:resources]
+    applications = _APPLICATION.findall(head)
+    if len(applications) != 1:
+        return None
+    name, _, _version = applications[0].strip().partition(b"-")
+    return _APPLICATIONS.get(name)
+
+
+_MALFORMED = (
+    zipfile.BadZipFile,
+    ValueError,
+    UnicodeError,
+    RecursionError,
+    RuntimeError,
+    NotImplementedError,
+)
+
+
+@contextmanager
+def _package(
+    path: Path,
+) -> Iterator[tuple[zipfile.ZipFile, dict[str, zipfile.ZipInfo]]]:
+    """The archive and its entries by name, inside the reader's envelope."""
     try:
         with zipfile.ZipFile(path) as archive:
             entries = archive.infolist()
@@ -170,18 +240,33 @@ def read_profile(path: Path) -> ProjectProfile | None:
             names = {entry.filename: entry for entry in entries}
             if len({name.casefold() for name in names}) != len(entries):
                 raise ProfileError(ProfileFailure.MALFORMED)
-            project = names.get(PROJECT_SETTINGS)
-            if project is None:
-                return None
-            settings = json.loads(
-                _read(archive, project),
-                object_pairs_hook=_object,
-                parse_constant=_invalid_constant,
-            )
-            if not isinstance(settings, dict):
-                raise ProfileError(ProfileFailure.MALFORMED)
-            slices = names.get(SLICE_INFO)
-            plates = _plates(_read(archive, slices)) if slices is not None else ()
+            yield archive, names
+    except _MALFORMED:
+        raise ProfileError(ProfileFailure.MALFORMED) from None
+
+
+def read_slicer(path: Path) -> ProjectSlicer | None:
+    """The slicer that saved the project at ``path``, if PrintStash knows it."""
+    with _package(path) as (archive, names):
+        return _slicer(archive, names)
+
+
+def read_profile(path: Path) -> ProjectProfile | None:
+    """Read explicit settings, or None when the recognized metadata is absent."""
+    with _package(path) as (archive, names):
+        project = names.get(PROJECT_SETTINGS)
+        if project is None:
+            return None
+        settings = json.loads(
+            _read(archive, project),
+            object_pairs_hook=_object,
+            parse_constant=_invalid_constant,
+        )
+        if not isinstance(settings, dict):
+            raise ProfileError(ProfileFailure.MALFORMED)
+        slices = names.get(SLICE_INFO)
+        plates = _plates(_read(archive, slices)) if slices is not None else ()
+        slicer = _slicer(archive, names)
         materials = tuple(
             material
             for item in _items(settings.get("filament_type"))
@@ -207,13 +292,5 @@ def read_profile(path: Path) -> ProjectProfile | None:
             wall_loops=int(walls) if walls is not None else None,
             infill_percent=_number(infill, maximum=100),
             plates=plates,
+            slicer=slicer,
         )
-    except (
-        zipfile.BadZipFile,
-        ValueError,
-        UnicodeError,
-        RecursionError,
-        RuntimeError,
-        NotImplementedError,
-    ):
-        raise ProfileError(ProfileFailure.MALFORMED) from None
