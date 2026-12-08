@@ -770,6 +770,12 @@ class BambuClient:
             value = print_report.get(source)
             if value is not None and value != "":
                 print_stats[target] = value
+        # The printer's own start of the current run (epoch seconds). Unlike
+        # task_id, which is 0 for plain G-code started on the LAN, it differs
+        # between two runs of the same file.
+        started = _telemetry_number(print_report.get("gcode_start_time"))
+        if started is not None and started > 0 and started.is_integer():
+            print_stats["run_started_at"] = int(started)
         for source, target in (
             ("layer_num", "external_current_layer"),
             ("total_layer_num", "external_total_layers"),

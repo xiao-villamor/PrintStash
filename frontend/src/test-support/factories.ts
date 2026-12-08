@@ -101,6 +101,7 @@ export function printerCapabilities(override?: Partial<PrinterCapabilities>): Pr
     can_list_files: true,
     can_send_gcode: true,
     can_measure_consumption: true,
+    can_import_history: true,
     support_level: "stable",
     support_notes: [],
     unsupported_actions: [],

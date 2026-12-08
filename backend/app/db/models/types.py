@@ -263,6 +263,7 @@ class JobKind(StrEnum):
     NOTIFICATIONS_DELIVER = "notifications.deliver"
     NOTIFICATIONS_RETENTION = "notifications.retention"
     PRINTING_DISPATCH = "printing.dispatch"
+    PRINTING_HISTORY_SYNC = "printing.history_sync"
     SEARCH_CAPTION = "search.caption"
     SEARCH_CAPTION_QUEUE = "search.caption_queue"
     SEARCH_EXPAND = "search.expand"

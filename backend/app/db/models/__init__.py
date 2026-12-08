@@ -252,6 +252,9 @@ from .printing import (
     PrinterFile as PrinterFile,
 )
 from .printing import (
+    PrinterHistorySync as PrinterHistorySync,
+)
+from .printing import (
     PrinterMaintenanceLog as PrinterMaintenanceLog,
 )
 from .printing import (

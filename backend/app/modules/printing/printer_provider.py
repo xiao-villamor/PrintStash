@@ -8,6 +8,7 @@ and applies product-level capability gates.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 from pathlib import Path
 from typing import (
     Any,
@@ -23,6 +24,7 @@ from typing import (
 from printstash_core.printers import (
     Capability,
     ElegooCentauriConfig,
+    HistoryPage,
     MoonrakerConfig,
     MotionAxis,
     OctoPrintConfig,
@@ -62,6 +64,7 @@ _METHOD_CAPABILITY: dict[str, Capability] = {
     "server_info": Capability.SERVER_INFO,
     "server_config": Capability.SERVER_CONFIG,
     "printer_config": Capability.PRINTER_CONFIG,
+    "print_history": Capability.PRINT_HISTORY,
 }
 
 
@@ -267,6 +270,9 @@ class DelegatingProvider(BaseProvider):
         stop_event: asyncio.Event | None = None,
     ) -> None:
         await self._call("subscribe_status", on_status, stop_event=stop_event)
+
+    async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
+        return await self._call("print_history", since=since, limit=limit)
 
 
 PROVIDERS: dict[PrinterProvider, type[Any]] = {}

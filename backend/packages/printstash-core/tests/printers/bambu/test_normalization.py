@@ -50,6 +50,24 @@ def slots_by_key(status: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 class TestNormalizeStatus:
+    @pytest.mark.parametrize("started", ["1700000000", 1_700_000_000])
+    def test_reports_the_printer_start_of_the_run(self, started: object) -> None:
+        # Plain G-code started on the LAN has task_id 0, so the printer's own
+        # start time is what tells two runs of one file apart.
+        status = make_client()._normalize_status(
+            {"print": {"gcode_state": "RUNNING", "gcode_start_time": started}}
+        )
+
+        assert status["print_stats"]["run_started_at"] == 1_700_000_000
+
+    @pytest.mark.parametrize("started", ["0", 0, "", "soon", 1.5, None])
+    def test_a_missing_start_is_not_reported(self, started: object) -> None:
+        status = make_client()._normalize_status(
+            {"print": {"gcode_state": "RUNNING", "gcode_start_time": started}}
+        )
+
+        assert "run_started_at" not in status["print_stats"]
+
     def test_normalizes_optional_machine_telemetry_independently(self):
         client = make_client()
         report = client._normalize_status(

@@ -1,0 +1,339 @@
+"""The ``printing.history_sync`` Job: runs PrintStash missed still count.
+
+Live tracking records a run only while PrintStash watches the printer. The
+history sync Job reads each printer's own history after a cursor, so a run
+that started and ended while PrintStash was stopped becomes an attempt.
+
+Intent is a ``printer_history_syncs`` row: the hub requests a read when a
+printer connects or a print ends, and every printer is read again after the
+resync interval. A printer that refuses to read now (a Centauri Carbon while
+printing) is deferred without failing the Job or retrying in a tight loop.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from printstash_core.printers import (
+    HistoryPage,
+    ProviderError,
+    ProviderRun,
+    RunOutcome,
+)
+from sqlmodel import Session, col, select
+
+from app.core.time import utcnow
+from app.db.models import (
+    Printer,
+    PrinterHistorySync,
+    PrinterProvider,
+    PrinterStatus,
+    PrintJob,
+    WorkPriority,
+)
+from app.modules.printing import history_sync
+from app.modules.work.contracts import JobOutcome
+from tests.factories import a_gcode_artifact, build_printer
+
+SOURCE = history_sync.HistorySyncSource()
+
+
+def _pending(session: Session, *, now: datetime | None = None, limit: int = 10):
+    return SOURCE.pending(session, now=now or utcnow(), limit=limit)
+
+
+def _run(start: datetime, *, filename: str = "cube.gcode") -> ProviderRun:
+    return ProviderRun(
+        filename=filename,
+        started_at=start.replace(tzinfo=UTC),
+        finished_at=start.replace(tzinfo=UTC) + timedelta(minutes=10),
+        outcome=RunOutcome.COMPLETED,
+        status="completed",
+    )
+
+
+@dataclass
+class _History:
+    """A printer's history, served in pages after a cursor."""
+
+    runs: list[ProviderRun] = field(default_factory=list)
+    total_runs: int | None = None
+    error: Exception | None = None
+    asked: list[datetime | None] = field(default_factory=list)
+
+    async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
+        self.asked.append(since)
+        if self.error is not None:
+            raise self.error
+        after = [run for run in self.runs if since is None or run.started_at > since]
+        return HistoryPage(
+            runs=tuple(after[:limit]),
+            complete=len(after) <= limit,
+            total_runs=self.total_runs,
+        )
+
+
+def _requested(session: Session, printer: Printer) -> PrinterHistorySync:
+    assert history_sync.request(session, printer)
+    session.commit()
+    return session.get_one(PrinterHistorySync, printer.id)
+
+
+def _sync(session: Session, printer: Printer, history: _History):
+    assert printer.id is not None
+    report = history_sync.sync_printer(printer.id, lambda _printer: history)
+    session.expire_all()
+    return report
+
+
+def _attempts(session: Session, printer: Printer) -> list[PrintJob]:
+    return list(
+        session.exec(
+            select(PrintJob)
+            .where(PrintJob.printer_id == printer.id)
+            .order_by(col(PrintJob.started_at))
+        ).all()
+    )
+
+
+@pytest.fixture
+def printer(db_session: Session) -> Printer:
+    return build_printer(
+        db_session, name="Voron", created_at=utcnow() - timedelta(days=1)
+    )
+
+
+class TestRequests:
+    def test_a_requested_printer_is_due(self, db_session, printer) -> None:
+        _requested(db_session, printer)
+
+        (item,) = _pending(db_session)
+
+        assert (item.subject_key, item.priority) == (
+            f"printer/{printer.id}",
+            WorkPriority.BACKFILL,
+        )
+        assert history_sync.printer_id_from_subject(item.subject_key) == printer.id
+
+    def test_a_provider_without_history_is_never_requested(self, db_session) -> None:
+        prusa = build_printer(db_session, provider=PrinterProvider.PRUSALINK)
+
+        assert history_sync.request(db_session, prusa) is False
+        assert db_session.get(PrinterHistorySync, prusa.id) is None
+
+    def test_an_offline_printer_waits(self, db_session, printer) -> None:
+        _requested(db_session, printer)
+        printer.status = PrinterStatus.OFFLINE
+        db_session.add(printer)
+        db_session.commit()
+
+        assert _pending(db_session) == []
+
+    def test_a_read_printer_waits_for_a_new_request(self, db_session, printer) -> None:
+        _requested(db_session, printer)
+        _sync(db_session, printer, _History())
+
+        assert _pending(db_session) == []
+
+        _requested(db_session, printer)
+        assert len(_pending(db_session)) == 1
+
+    def test_every_printer_is_read_again_after_the_interval(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+        _sync(db_session, printer, _History())
+        attempted = db_session.get_one(PrinterHistorySync, printer.id).attempted_at
+        assert attempted is not None
+
+        # The reconciler's clock is timezone-aware; stored times are naive UTC.
+        now = attempted.replace(tzinfo=UTC)
+        due = now + history_sync.RESYNC_INTERVAL
+        assert SOURCE.next_due(db_session, now=now) == due
+        assert SOURCE.next_due(db_session, now=due) is None
+        assert len(_pending(db_session, now=due)) == 1
+
+    def test_no_room_in_the_lane_reports_nothing(self, db_session, printer) -> None:
+        _requested(db_session, printer)
+
+        assert _pending(db_session, limit=0) == []
+
+    def test_rejects_a_subject_of_another_kind(self) -> None:
+        with pytest.raises(ValueError, match="printer history subject"):
+            history_sync.printer_id_from_subject("model/3")
+
+
+class TestSync:
+    def test_first_read_starts_when_the_printer_was_added(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+        history = _History()
+
+        _sync(db_session, printer, history)
+
+        assert history.asked == [printer.created_at.replace(tzinfo=UTC)]
+
+    def test_records_missed_runs_after_the_cursor(self, db_session, printer) -> None:
+        artifact = a_gcode_artifact(db_session, "Cube")
+        start = printer.created_at + timedelta(hours=1)
+        _requested(db_session, printer)
+        history = _History(
+            runs=[
+                _run(start, filename=artifact.original_filename),
+                _run(start + timedelta(hours=1), filename="elsewhere.gcode"),
+            ]
+        )
+
+        report = _sync(db_session, printer, history)
+
+        sync = db_session.get_one(PrinterHistorySync, printer.id)
+        assert (report.read, report.imported, report.error) == (2, 2, None)
+        assert sync.cursor == start + timedelta(hours=1)
+        assert sync.synced_at == sync.attempted_at
+        assert [
+            job.file_id == artifact.id for job in _attempts(db_session, printer)
+        ] == [
+            True,
+            False,
+        ]
+
+        _requested(db_session, printer)
+        again = _sync(db_session, printer, history)
+
+        assert (again.read, again.imported) == (0, 0)
+        assert history.asked[-1] == (start + timedelta(hours=1)).replace(tzinfo=UTC)
+
+    def test_a_long_backlog_continues_in_the_next_job(
+        self, db_session, printer, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(history_sync, "PAGE_SIZE", 1)
+        monkeypatch.setattr(history_sync, "MAX_PAGES", 2)
+        start = printer.created_at + timedelta(hours=1)
+        _requested(db_session, printer)
+        history = _History(
+            runs=[_run(start + timedelta(hours=hour)) for hour in range(3)]
+        )
+
+        report = _sync(db_session, printer, history)
+
+        assert (report.read, report.complete) == (2, False)
+        # Requested again, so the source picks it up without waiting.
+        assert len(_pending(db_session)) == 1
+
+        _sync(db_session, printer, history)
+        assert len(_attempts(db_session, printer)) == 3
+        assert _pending(db_session) == []
+
+    def test_reports_runs_the_printer_counted_but_never_listed(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+        history = _History(
+            runs=[_run(printer.created_at + timedelta(hours=1))], total_runs=5
+        )
+
+        report = _sync(db_session, printer, history)
+
+        assert (report.printer_total_runs, report.recorded_runs) == (5, 1)
+        assert (
+            db_session.get_one(PrinterHistorySync, printer.id).printer_total_runs == 5
+        )
+
+    def test_a_failed_read_keeps_what_it_recorded(self, db_session, printer) -> None:
+        _requested(db_session, printer)
+        history = _History(error=ProviderError("timed out", code="provider_timeout"))
+
+        report = _sync(db_session, printer, history)
+
+        sync = db_session.get_one(PrinterHistorySync, printer.id)
+        assert report.error == "provider_timeout"
+        assert (sync.last_error, sync.synced_at, sync.cursor) == (
+            "provider_timeout",
+            None,
+            None,
+        )
+        # Not read again until a new request or the interval.
+        assert _pending(db_session) == []
+
+    def test_an_unexpected_failure_is_recorded_not_raised(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+
+        report = _sync(db_session, printer, _History(error=RuntimeError("bug")))
+
+        assert report.error == "history_read_failed"
+
+    def test_a_trashed_printer_is_gone(self, db_session, printer) -> None:
+        _requested(db_session, printer)
+        printer.deleted_at = utcnow()
+        db_session.add(printer)
+        db_session.commit()
+
+        assert _sync(db_session, printer, _History()).error == "printer_gone"
+
+
+@dataclass
+class _Context:
+    subject_key: str
+    fields: dict[str, Any] = field(default_factory=dict)
+    outcome: JobOutcome | None = None
+
+    def update(self, **fields: Any) -> None:
+        self.fields.update(fields)
+
+    def finish(self, outcome: JobOutcome, **fields: Any) -> None:
+        self.outcome = outcome
+        self.fields.update(fields)
+
+
+class TestStep:
+    def test_a_busy_printer_is_deferred_without_failing(
+        self, db_session, printer
+    ) -> None:
+        _requested(db_session, printer)
+        busy = _History(
+            error=ProviderError("printing", code="provider_busy"),
+        )
+        ctx = _Context(subject_key=history_sync.subject_key(printer.id))
+
+        history_sync.run_step(ctx, lambda _printer: busy)  # type: ignore[arg-type]
+
+        assert ctx.outcome is None
+        assert ctx.fields["result"]["error"] == "provider_busy"
+
+    def test_an_unreachable_printer_fails_the_job(self, db_session, printer) -> None:
+        _requested(db_session, printer)
+        down = _History(error=ProviderError("refused", code="provider_unreachable"))
+        ctx = _Context(subject_key=history_sync.subject_key(printer.id))
+
+        history_sync.run_step(ctx, lambda _printer: down)  # type: ignore[arg-type]
+
+        assert ctx.outcome is JobOutcome.FAILED
+        assert ctx.fields["error"] == "provider_unreachable"
+
+    def test_reports_what_it_read(self, db_session, printer) -> None:
+        _requested(db_session, printer)
+        ctx = _Context(subject_key=history_sync.subject_key(printer.id))
+
+        history_sync.run_step(
+            ctx,  # type: ignore[arg-type]
+            lambda _printer: _History(
+                runs=[_run(printer.created_at + timedelta(hours=1))], total_runs=1
+            ),
+        )
+
+        assert ctx.outcome is None
+        assert ctx.fields["result"] == {
+            "runs_read": 1,
+            "runs_imported": 1,
+            "attempts_updated": 0,
+            "printer_total_runs": 1,
+            "recorded_runs": 1,
+            "complete": True,
+            "error": None,
+        }

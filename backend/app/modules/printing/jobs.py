@@ -1,4 +1,8 @@
-"""The ``printing.dispatch`` Job: route queued fleet work onto free printers.
+"""Printing Jobs: fleet dispatch and printer history sync.
+
+The ``printing.dispatch`` Job routes queued fleet work onto free printers.
+``printing.history_sync`` reads each printer's own history
+(:mod:`app.modules.printing.history_sync`).
 
 Dispatch is one drain over the whole queue, because routing is a fleet-wide
 decision (which printer, in what order). The lane is global with concurrency
@@ -148,7 +152,15 @@ def scheduler_snapshot() -> dict[str, object]:
         }
 
 
+def _sync_history(ctx: JobContext) -> None:
+    from app.modules.printing import history_sync
+
+    history_sync.run_step(ctx, provider_builder())
+
+
 def definitions() -> list[JobDefinition]:
+    from app.modules.printing.history_sync import HistorySyncSource
+
     return [
         JobDefinition(
             name=JobKind.PRINTING_DISPATCH,
@@ -158,5 +170,14 @@ def definitions() -> list[JobDefinition]:
             retry=lambda _session, _subject: True,
             label="Fleet dispatch",
             drain=True,
-        )
+        ),
+        # Printer I/O, one printer per Job: network-bound like URL imports,
+        # and kept off the single global dispatch lane.
+        JobDefinition(
+            name=JobKind.PRINTING_HISTORY_SYNC,
+            lane=LaneName.NETWORK,
+            steps=(Step(f"{JobKind.PRINTING_HISTORY_SYNC.value}.read", _sync_history),),
+            source=HistorySyncSource(),
+            label="Printer history sync",
+        ),
     ]
