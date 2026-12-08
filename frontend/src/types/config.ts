@@ -336,7 +336,7 @@ export interface StorageUseAvailability {
 export type ExternalLibraryCollectionMode = "mirror" | "single";
 
 /** ignore: archive files are left out; list: each is shown in its folder for download. */
-export type ExternalLibraryArchiveMode = "ignore" | "list";
+export type ExternalLibraryArchiveMode = "ignore" | "list" | "index";
 
 // auto: watch only on local filesystems; events: always watch; off: never watch.
 export type ExternalLibraryWatchMode = "auto" | "events" | "off";
@@ -379,6 +379,10 @@ export interface ExternalLibraryScanSummary {
   moved?: number;
   /** Archive files the scan listed; absent from summaries of older scans. */
   archives?: number;
+  /** Parts of indexed archives the scan could not open, counted by reason. */
+  archive_skips?: Record<string, number>;
+  /** Up to 20 sorted "archive/path: reason" lines from those skipped parts. */
+  archive_skip_sample?: string[];
   errors: string[];
   error: string | null;
   aborted: boolean;

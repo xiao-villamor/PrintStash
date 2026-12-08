@@ -134,6 +134,9 @@ def build_multi_plate_project(
     images: bool = True,
     model_settings: str | None = None,
     marker: str = "",
+    application: str = "BambuStudio-02.00.02.57",
+    project_settings: dict | None = None,
+    members: dict[str, str] | None = None,
 ) -> bytes:
     """A Bambu Studio project with one 10 mm cube per plate.
 
@@ -141,6 +144,8 @@ def build_multi_plate_project(
     ``placements[i]``; the defaults put each cube in the middle of its plate
     on a 256 mm bed (the second plate starts at 307.2 mm). ``model_settings``
     replaces the generated plate metadata; ``marker`` makes the bytes unique.
+    ``application`` names the slicer that saved it, ``project_settings`` adds
+    saved settings beside the bed, and ``members`` adds parts verbatim.
     """
     from tests.factories.content import png
 
@@ -155,7 +160,7 @@ def build_multi_plate_project(
     model = f"""<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="en-US"
        xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
-  <metadata name="Application">BambuStudio-02.00.02.57</metadata>
+  <metadata name="Application">{application}</metadata>
   <metadata name="Title">{marker}</metadata>
   <resources>{objects}</resources>
   <build>{items}</build>
@@ -193,17 +198,59 @@ def build_multi_plate_project(
         package.writestr("[Content_Types].xml", content_types)
         package.writestr("_rels/.rels", relationships)
         package.writestr("Metadata/model_settings.config", settings)
-        if printable_area is not None:
-            package.writestr(
-                "Metadata/project_settings.config",
-                json.dumps({"printable_area": list(printable_area)}),
-            )
+        saved = {
+            **(
+                {"printable_area": list(printable_area)}
+                if printable_area is not None
+                else {}
+            ),
+            **(project_settings or {}),
+        }
+        if saved:
+            package.writestr("Metadata/project_settings.config", json.dumps(saved))
+        for name, content in (members or {}).items():
+            package.writestr(name, content)
         if images:
             for index in range(len(names)):
                 package.writestr(
                     f"Metadata/plate_{index + 1}.png", png(width=4 + index, height=4)
                 )
     return archive.getvalue()
+
+
+# Saved settings the two slicers represent differently (``project.rs``).
+ORCA_SETTINGS = {
+    "nozzle_diameter": ["0.4"],
+    "skin_infill_line_width": "110%",
+    "skeleton_infill_line_width": "100%",
+    "top_color_penetration_layers": "0",
+    "bottom_color_penetration_layers": "0",
+    "top_shell_layers": "4",
+    "bottom_shell_layers": "3",
+    "ensure_vertical_shell_thickness": "ensure_all",
+}
+BAMBU_SETTINGS = {
+    "nozzle_diameter": ["0.4"],
+    "ensure_vertical_shell_thickness": "enabled",
+}
+
+
+def build_orca_project(**changes) -> bytes:
+    """An unsliced OrcaSlicer 2.3 project with settings Bambu Studio spells differently."""
+    return build_multi_plate_project(
+        application="OrcaSlicer-2.3.0",
+        project_settings={**ORCA_SETTINGS, **changes.pop("settings", {})},
+        **changes,
+    )
+
+
+def build_bambu_project(**changes) -> bytes:
+    """An unsliced Bambu Studio project with settings OrcaSlicer spells differently."""
+    return build_multi_plate_project(
+        application="BambuStudio-02.09.02.62",
+        project_settings={**BAMBU_SETTINGS, **changes.pop("settings", {})},
+        **changes,
+    )
 
 
 def build_sliced_project(

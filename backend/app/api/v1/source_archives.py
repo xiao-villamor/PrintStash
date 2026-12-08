@@ -1,6 +1,6 @@
 """Archive files Library sources hold, listed by folder and downloadable.
 
-A source lists its archives only when its ``archive_mode`` is ``list``. A
+A source lists its archives when its ``archive_mode`` is ``list`` or ``index``. A
 folder's archives follow its collection's access; those at the library root
 are visible to administrators only. A download streams the source's current
 bytes and is refused when they no longer match what the last scan recorded.

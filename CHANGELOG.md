@@ -28,6 +28,9 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - A scan that finds many indexed files missing, on a mounted or remote source, now stops and lists them in Settings. Approve that exact number to remove them; files moved to another folder of the source keep their Model and history.
 - Archive imports open archives inside the uploaded archive, such as a ZIP of per-part RAR or 7z files, as folders of the review, up to three layers by default (`VAULT_MAX_ARCHIVE_LAYERS`). Their models import into collections named after each archive. An inner archive that is password-protected, damaged, nested too deep, over a limit or in an unsupported format is listed with its reason while the rest stays importable.
 - Library sources can list the ZIP, 7z, RAR and tar files they hold. Choose **List archives for download** for a source in Settings; each folder then shows its archives, which download straight from the source without being copied into the vault.
+- **Download an STL or 3MF as a compact 3MF.** The file's menu in a Model's Files tab offers *Download compact 3MF*: a geometry-only package in millimetres with one object per unique mesh and one build item per placement, without slicer settings, thumbnails or metadata. An STL usually shrinks to a fifth of its size (3DBenchy: 11.3 MB → 2.2 MB) and keeps its float32 coordinates exactly. The original is never changed. Scripts use `GET /api/v1/files/{id}/canonical-3mf`, which answers 202 while a background Job prepares the package. See [3MF capabilities](docs/3mf-capabilities.md#compact-3mf-downloads).
+- **Move projects between OrcaSlicer and Bambu Studio.** PrintStash now knows which slicer saved a 3MF project. *Open in slicer* converts an OrcaSlicer project before opening it in Bambu Studio, and a Bambu Studio project before opening it in OrcaSlicer; the file's menu also offers *Download for Bambu Studio* or *Download for OrcaSlicer*. The conversion keeps plates, profiles and settings, rewrites the settings the two slicers save differently (infill line widths, paint penetration layers, the vertical shell rule), and refuses sliced, signed or ambiguous projects with the reason. The original is never changed. See [3MF capabilities](docs/3mf-capabilities.md#converting-projects-between-orcaslicer-and-bambu-studio).
+- Library sources can index the models inside their archives, and inside the archives those hold, without extracting anything into the source. Choose **Index models inside archives** for a mounted or remote source in Settings; each archive and its folders become collections, and a model opens or downloads by extracting just that file on demand. Unchanged archives are not read again, moved archives keep their Artifacts, and parts that cannot be opened (password-protected, damaged, too deep, over a limit) are listed with their reason in the scan summary.
 
 ### Changed
 
@@ -35,6 +38,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Fixed
 
+- The container image runs SQLite 3.54.1 instead of Debian's 3.46.1, which carries the WAL-reset corruption race fixed upstream in 3.51.3. The build keeps Debian's compile options and connection defaults and refuses to build if Python would load any other SQLite.
 - Exclude prints from Statistics while their printer, Model, Artifact, or collection is in Trash. Restoring those records restores their contribution to the totals.
 
 - Fix browser-extension uploads returning a server error on filesystems that use unsigned 64-bit inode numbers.

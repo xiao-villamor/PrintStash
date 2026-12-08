@@ -626,6 +626,29 @@ describe("ExternalLibrariesPanel", () => {
       );
     });
 
+    it("switches a source to index the models inside its archives", async () => {
+      const user = userEvent.setup();
+      const { api } = renderPanel();
+      await screen.findByText("NAS models");
+
+      await user.click(screen.getByRole("button", { name: "Edit source" }));
+      const dialog = await screen.findByRole("dialog");
+      await user.selectOptions(
+        within(dialog).getByRole("combobox", { name: "Archive files" }),
+        "index",
+      );
+      expect(within(dialog).getByText(/are indexed where they lie/)).toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() =>
+        expect(api.update).toHaveBeenCalledWith(
+          7,
+          { archive_mode: "index" },
+          expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        ),
+      );
+    });
+
     it("sends nothing when saved without a change", async () => {
       const user = userEvent.setup();
       const { api } = renderPanel();
@@ -691,6 +714,53 @@ describe("ExternalLibrariesPanel", () => {
       });
 
       expect(await screen.findByText(/· 4 archives listed/)).toBeInTheDocument();
+    });
+
+    it("says when a source indexes its archives", async () => {
+      renderPanel({
+        list: vi
+          .fn<() => Promise<ExternalLibrary[]>>()
+          .mockResolvedValue([aVolume({ archive_mode: "index" })]),
+      });
+
+      expect(await screen.findByText(/Indexes archives/)).toBeInTheDocument();
+    });
+
+    it("reports what the last scan could not open inside archives", async () => {
+      renderPanel({
+        list: vi.fn<() => Promise<ExternalLibrary[]>>().mockResolvedValue([
+          aVolume({
+            archive_mode: "index",
+            last_scan_status: "ok",
+            last_scan_summary: aSummary({
+              archive_skips: { encrypted: 2, layer_limit: 1 },
+              archive_skip_sample: ["kit.zip/locked.7z: encrypted"],
+            }),
+          }),
+        ]),
+      });
+
+      expect(await screen.findByText("3 parts of archives were not indexed")).toBeInTheDocument();
+      expect(
+        screen.getByText("Password-protected: 2 · Inside too many archives: 1"),
+      ).toBeInTheDocument();
+      expect(screen.getByText("kit.zip/locked.7z: encrypted")).toBeInTheDocument();
+      expect(screen.getByText("and 2 more")).toBeInTheDocument();
+    });
+
+    it("says nothing about archives when the last scan skipped no part", async () => {
+      renderPanel({
+        list: vi.fn<() => Promise<ExternalLibrary[]>>().mockResolvedValue([
+          aVolume({
+            archive_mode: "index",
+            last_scan_status: "ok",
+            last_scan_summary: aSummary({ archive_skips: {} }),
+          }),
+        ]),
+      });
+
+      await screen.findByText(/Indexes archives/);
+      expect(screen.queryByText(/parts of archives were not indexed/)).toBeNull();
     });
 
     it("labels a mounted source read-only by default", async () => {

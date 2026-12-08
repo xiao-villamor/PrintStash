@@ -19,7 +19,11 @@ function parseLayout(value: string): ExternalLibraryCollectionMode {
   return LAYOUTS.find((layout) => layout === value) ?? "mirror";
 }
 
-const ARCHIVE_MODES = ["ignore", "list"] as const satisfies readonly ExternalLibraryArchiveMode[];
+const ARCHIVE_MODES = [
+  "ignore",
+  "list",
+  "index",
+] as const satisfies readonly ExternalLibraryArchiveMode[];
 
 function parseArchiveMode(value: string): ExternalLibraryArchiveMode {
   const mode = ARCHIVE_MODES.find((candidate) => candidate === value);
@@ -143,11 +147,16 @@ export function EditLibrarySourceModal({
           >
             <option value="ignore">{uiText("Leave archives out")}</option>
             <option value="list">{uiText("List archives for download")}</option>
+            <option value="index">{uiText("Index models inside archives")}</option>
           </select>
           <span className="text-2xs">
-            {uiText(
-              "ZIP, 7z, RAR and tar files appear in their folders and download from the source. They are never opened or copied.",
-            )}
+            {archives === "index"
+              ? uiText(
+                  "Models inside ZIP, 7z, RAR and tar files, and inside the archives they hold, are indexed where they lie. Archives are read, never extracted or copied.",
+                )
+              : uiText(
+                  "ZIP, 7z, RAR and tar files appear in their folders and download from the source. They are never opened or copied.",
+                )}
           </span>
         </label>
         <div className="flex justify-end gap-2">

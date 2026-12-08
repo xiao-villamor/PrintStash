@@ -33,7 +33,7 @@ from tests.containers import (
     s3_endpoint,
     shutdown_containers,
 )
-from tests.paths import FIXTURES_DIR
+from tests.paths import BACKEND_DIR, FIXTURES_DIR
 
 IMAGE = ""
 VARIANT = ""
@@ -329,6 +329,66 @@ class TestRuntimeImageEntrypoint(unittest.TestCase):
             self.assertIn("Read-only file system", result.stderr)
             self.assertNotIn("migrate:", result.stderr)
             self.assertEqual(result.stdout, "")
+
+
+class TestRuntimeImageSQLite(unittest.TestCase):
+    """The shipped interpreter loads the pinned SQLite, not Debian's.
+
+    Debian trixie's 3.46.1 carries the WAL-reset corruption race fixed in
+    3.51.3; see tests/repo/test_sqlite_image.py for the build contract.
+    """
+
+    def test_loads_the_pinned_sqlite_with_debians_behaviour(self) -> None:
+        probe = """
+import json, sqlite3, tempfile
+from pathlib import Path
+database = Path(tempfile.mkdtemp()) / "probe.sqlite"
+connection = sqlite3.connect(database)
+journal = connection.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+connection.execute("CREATE VIRTUAL TABLE terms USING fts5(body)")
+connection.execute("INSERT INTO terms VALUES ('benchy hull')")
+print(json.dumps({
+    "version": sqlite3.sqlite_version,
+    "journal": journal,
+    "fts5": connection.execute(
+        "SELECT count(*) FROM terms WHERE terms MATCH 'benchy'"
+    ).fetchone()[0],
+    "recursive_triggers": connection.execute("PRAGMA recursive_triggers").fetchone()[0],
+    "secure_delete": connection.execute("PRAGMA secure_delete").fetchone()[0],
+}))
+"""
+        result = subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "-i",
+                "--entrypoint",
+                "/app/.venv/bin/python",
+                IMAGE,
+                "-",
+            ],
+            input=probe,
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=True,
+        )
+        report = json.loads(result.stdout.splitlines()[-1])
+
+        self.assertEqual(report["version"], _dockerfile_sqlite_version())
+        self.assertEqual(report["journal"], "wal")
+        self.assertEqual(report["fts5"], 1)
+        self.assertEqual(report["recursive_triggers"], 0)
+        self.assertEqual(report["secure_delete"], 1)
+
+
+def _dockerfile_sqlite_version() -> str:
+    dockerfile = (BACKEND_DIR / "Dockerfile").read_text()
+    for line in dockerfile.splitlines():
+        if line.startswith("ARG SQLITE_VERSION="):
+            return line.split("=", 1)[1]
+    raise AssertionError("Dockerfile does not pin ARG SQLITE_VERSION")
 
 
 class TestFullImageTransports(unittest.TestCase):
@@ -764,6 +824,7 @@ def main() -> int:
     IMAGE, VARIANT = arguments.image, arguments.variant
     classes = (
         TestRuntimeImageEntrypoint,
+        TestRuntimeImageSQLite,
         TestRuntimeImageAnalytics,
         TestRuntimeImageLibrarySource,
         *(

@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Iterator
 
 import pytest
@@ -58,6 +59,9 @@ from app.db.session import (  # noqa: E402
 from app.modules.printing.printer_hub import PrinterHub  # noqa: E402
 from tests import _column_lengths, containers  # noqa: E402
 from tests._statements import StatementLog  # noqa: E402
+from tests.fixtures.native_extension import (  # noqa: E402
+    native_extension_dir as native_extension_dir,
+)
 
 _TIER_MARKERS = {"contract": "contract", "e2e": "e2e"}
 _RESOURCE_DIRS = {"postgres": "postgres"}
@@ -718,6 +722,36 @@ def sql_statements() -> StatementLog:
     the largest bound-parameter count must not grow with the data.
     """
     return StatementLog()
+
+
+@pytest.fixture
+def native_3mf(native_extension_dir: Path, monkeypatch) -> Iterator[ModuleType]:
+    """The native 3MF entry points, for this test and the workers it starts.
+
+    Both the canonical 3MF writer and the slicer project converter load from
+    the module built here. Only these tests see it: it leaves ``sys.modules``,
+    ``sys.path`` and the workers' ``PYTHONPATH`` with the test, so every other
+    test keeps running without it, as the PR lanes' environment does.
+    """
+    import importlib
+
+    from app.modules.media import canonical_3mf, project_conversion
+    from tests.fixtures.native_extension import importable
+
+    with importable(monkeypatch, native_extension_dir):
+        module = importlib.import_module("printstash_native")
+        for entry in (canonical_3mf.WRITER, project_conversion.CONVERTER):
+            monkeypatch.setattr(entry, "_module", module)
+        yield module
+
+
+@pytest.fixture
+def without_native_3mf(monkeypatch) -> None:
+    """This test's process runs without a compatible native module."""
+    from app.modules.media import canonical_3mf, project_conversion
+
+    for entry in (canonical_3mf.WRITER, project_conversion.CONVERTER):
+        monkeypatch.setattr(entry, "_module", None)
 
 
 @pytest.fixture(scope="session")

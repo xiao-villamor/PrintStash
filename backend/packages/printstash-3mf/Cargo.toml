@@ -1,0 +1,18 @@
+[package]
+name = "printstash-3mf"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+description = "Standalone bounded reader and canonical writer of 3MF Core geometry for PrintStash."
+license = "AGPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "printstash-3mf"
+path = "src/main.rs"
+
+[dependencies]
+quick-xml = { version = "0.42.0", default-features = false }
+serde = "1.0.228"
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
