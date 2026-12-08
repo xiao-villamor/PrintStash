@@ -42,6 +42,8 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Fixed
 
+- Restarting with background work pending no longer logs `KeyError: <LaneName…>` tracebacks. Work the engine recovers while it starts now waits for its lane to be registered instead of failing.
+- Uploading several files into the same new collection at once no longer fails one of them with `UNIQUE constraint failed: collections.path`. An import that finds the collection or tag another import just created uses it.
 - A reprint finished while PrintStash was disconnected is recorded as its own attempt instead of being taken for the previous run of the same file, using PrusaLink's job ID, the Centauri task ID, the Moonraker history job and the run start Bambu and Moonraker report. A print just sent to a printer is no longer closed by the previous run's report of the same file.
 - OctoPrint status follows OctoPrint's push socket where it is available, so a cancelled print is recorded as cancelled instead of as a failed print that disappeared.
 - The library grid and collection covers load while a large library is being scanned or imported, on SQLite and PostgreSQL. Each page is now read from one consistent snapshot, so catalog changes committed during the read no longer reject it and leave the grid on placeholders; on PostgreSQL every page was rejected while a scan ran, so folders stayed empty until it finished. A permission change during the read still requires a refresh.
