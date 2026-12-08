@@ -3236,7 +3236,7 @@
   "Processing was interrupted. Retry this upload.": "El procesamiento se interrumpió. Reintenta esta carga.",
   "The upload was verified but could not be processed.": "La carga se verificó, pero no pudo procesarse.",
   "Direct upload is unavailable. Refresh to request a fallback plan.": "La carga directa no está disponible. Actualiza para solicitar un plan alternativo.",
-  "Upload staging is full. Free space or wait for active uploads.": "El área temporal de cargas está llena. Libera espacio o espera a que terminen cargas activas.",
+  "Too many uploads are in progress, or staging is out of space. Wait for current uploads to finish.": "Hay demasiadas cargas en curso o el área temporal no tiene espacio. Espera a que terminen las cargas actuales.",
   ".stl .3mf .obj .glb .gltf .ply .3dm .fbx .step .dxf": ".stl .3mf .obj .glb .gltf .ply .3dm .fbx .step .dxf",
   "DXF preview is not supported yet. Download the original file below.": "La vista previa de DXF aún no es compatible. Descarga el archivo original abajo.",
   ".gcode .g .gco .bgcode": ".gcode .g .gco .bgcode",

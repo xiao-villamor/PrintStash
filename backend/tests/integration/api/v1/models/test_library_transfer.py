@@ -23,10 +23,12 @@ import zipfile
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.core.config import _overlay
-from app.db.models import Job
+from app.db.models import Job, JobState, StagingLease
+from app.db.session import get_session_factory
 from tests.integration.api.v1._ingest_assertions import completed_job, drain_work
 
 
@@ -214,6 +216,29 @@ class TestImportLibraryArchive:
         # 429, not 503: one noisy user must not read as a server-wide outage.
         assert response.status_code == 429, response.text
         assert response.json()["detail"] == "staging_capacity_exceeded"
+
+    def test_a_failed_import_does_not_hold_this_users_slot(
+        self,
+        client: TestClient,
+        auth_headers,
+        local_storage,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setitem(_overlay, "staging_max_active_per_user", 1)
+        monkeypatch.setitem(_overlay, "staging_max_pending", 1)
+        _hold_one_lease(client, auth_headers)
+        drain_work()
+        with get_session_factory().scoped_session() as session:
+            assert session.exec(select(func.count(StagingLease.id))).one() == 1
+            assert {job.state for job in session.exec(select(Job))} == {JobState.FAILED}
+
+        response = client.post(
+            "/api/v1/models/library-import",
+            headers=auth_headers,
+            files={"file": ("archive.zip", _zip({"a.txt": "a"}), "application/zip")},
+        )
+
+        assert response.status_code == 202, response.text
 
     def test_refuses_when_there_is_no_room_left_to_stage(
         self,

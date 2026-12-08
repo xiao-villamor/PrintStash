@@ -28,7 +28,9 @@ need browser storage or provider-specific knowledge.
 
 `VAULT_MAX_UPLOAD_MB` limits one file. Staging admission also enforces
 `VAULT_STAGING_MAX_PENDING`, `VAULT_STAGING_MAX_ACTIVE_PER_USER`,
-`VAULT_STAGING_MAX_GB`, and `VAULT_STAGING_MIN_FREE_GB`. The API bounds chunk
+`VAULT_STAGING_MAX_GB`, and `VAULT_STAGING_MIN_FREE_GB`. The two count limits
+cover only work in flight; a failed import kept for a retry and a Pending Import
+awaiting review count only toward the byte budget. The API bounds chunk
 bodies and rate-limits session creation, plan refresh, part/chunk recording, and
 finalization.
 

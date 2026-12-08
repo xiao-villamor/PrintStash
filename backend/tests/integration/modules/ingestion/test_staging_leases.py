@@ -48,8 +48,9 @@ from sqlmodel import Session, select
 
 import app.modules.ingestion.staging_cleanup as staging_cleanup
 from alembic import command
+from app.core.config import _overlay
 from app.core.time import utcnow
-from app.db.models import InboxItem, JobKind, StagingLease, User
+from app.db.models import InboxItem, JobKind, JobState, StagingLease, User
 from app.modules.ingestion import staging_leases
 from tests.factories import build_job, build_user
 from tests.paths import ALEMBIC_DIR, ALEMBIC_INI
@@ -161,6 +162,100 @@ class TestTransfer:
             )
             db_session.commit()
         db_session.rollback()
+
+
+def _job_lease(
+    session: Session, user: User, tmp_path: Path, name: str, state: JobState
+) -> StagingLease:
+    staged = tmp_path / name
+    staged.write_bytes(b"staged")
+    job = build_job(session, kind=JobKind.INGESTION_UPLOAD, owner=user, state=state)
+    return staging_leases.create_job_lease(
+        session,
+        job_id=job.id,
+        owner_user_id=user.id,
+        path=staged,
+        size_bytes=6,
+        sha256="a" * 64,
+    )
+
+
+class TestSlotLimits:
+    """Which staged inputs count toward the per-user and instance slot limits.
+
+    The slot limits bound work in flight. Failed imports keep their input for a
+    retry, and Pending Imports wait for review, so neither is work in flight:
+    counting them let four ordinary failures block every upload by that user for
+    a day (benchmark A). The byte cap still counts every staged byte.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _two_slots(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setitem(_overlay, "staging_max_active_per_user", 2)
+        monkeypatch.setitem(_overlay, "staging_max_pending", 2)
+        # The test directory may sit on a small tmpfs; only the slots are tested.
+        monkeypatch.setitem(_overlay, "staging_min_free_gb", 0)
+
+    @pytest.mark.parametrize(
+        "state", [JobState.FAILED, JobState.COMPLETED, JobState.CANCELLED]
+    )
+    def test_a_settled_import_frees_its_slot(
+        self, db_session: Session, tmp_path: Path, state: JobState
+    ) -> None:
+        user = build_user(db_session, "slot-user")
+        _job_lease(db_session, user, tmp_path, "one.stl", state)
+        _job_lease(db_session, user, tmp_path, "two.stl", state)
+
+        lease = _job_lease(db_session, user, tmp_path, "three.stl", JobState.QUEUED)
+
+        assert lease.job_id is not None
+
+    def test_a_pending_import_awaiting_review_frees_its_slot(
+        self, db_session: Session, tmp_path: Path
+    ) -> None:
+        user = build_user(db_session, "slot-user")
+        for name in ("one.stl", "two.stl"):
+            staged = tmp_path / name
+            staged.write_bytes(b"staged")
+            staging_leases.create_review_lease(
+                db_session,
+                inbox_item_id=_inbox(db_session, user).id,
+                owner_user_id=user.id,
+                path=staged,
+                size_bytes=6,
+                sha256="b" * 64,
+            )
+
+        lease = _job_lease(db_session, user, tmp_path, "three.stl", JobState.QUEUED)
+
+        assert lease.job_id is not None
+
+    @pytest.mark.parametrize(
+        "state", [JobState.QUEUED, JobState.RUNNING, JobState.INTERRUPTED]
+    )
+    def test_an_import_in_flight_holds_its_slot(
+        self, db_session: Session, tmp_path: Path, state: JobState
+    ) -> None:
+        user = build_user(db_session, "slot-user")
+        _job_lease(db_session, user, tmp_path, "one.stl", state)
+        _job_lease(db_session, user, tmp_path, "two.stl", state)
+
+        with pytest.raises(staging_leases.StagingCapacityExceeded):
+            _job_lease(db_session, user, tmp_path, "three.stl", JobState.QUEUED)
+
+    def test_a_failed_import_still_counts_toward_the_byte_cap(
+        self, db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        user = build_user(db_session, "slot-user")
+        failed = _job_lease(db_session, user, tmp_path, "one.stl", JobState.FAILED)
+        db_session.exec(
+            text("UPDATE staging_leases SET size_bytes = :size WHERE id = :id"),
+            params={"size": 1024**3, "id": failed.id},
+        )
+        monkeypatch.setitem(_overlay, "staging_max_gb", 1)
+
+        with pytest.raises(staging_leases.StagingCapacityExceeded):
+            _job_lease(db_session, user, tmp_path, "two.stl", JobState.QUEUED)
 
 
 class TestCascade:

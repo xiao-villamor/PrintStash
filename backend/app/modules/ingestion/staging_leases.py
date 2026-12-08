@@ -24,13 +24,14 @@ from pathlib import Path
 from typing import BinaryIO, Iterator
 
 from printstash_core.files import PublicationStrategy, publish_staged_file
-from sqlalchemy import func
-from sqlmodel import Session, select
+from sqlalchemy import ColumnElement, and_, func, or_
+from sqlmodel import Session, col, select
 
 from app.core.cancellation import checkpoint as cancellation_checkpoint
 from app.core.config import settings
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
+    ACTIVE_JOB_STATES,
     CaptureUploadSlot,
     CaptureUploadSlotState,
     InboxItem,
@@ -1042,6 +1043,28 @@ def release_cover_lease(session: Session, *, model_source_cover_id: int) -> None
     session.flush()
 
 
+def holds_a_slot() -> ColumnElement[bool]:
+    """Whether a staging lease counts toward the staging slot limits.
+
+    ``staging_max_pending`` and ``staging_max_active_per_user`` bound work in
+    flight: an upload being received, a cover being fetched, an import queued,
+    running or about to be resubmitted. A failed or finished import keeps its
+    input for a retry or a review until its lease expires, and a Pending Import
+    waits for its owner; neither is work in flight. Counting them let four
+    ordinary failures refuse every upload by that user for a day. Every staged
+    byte still counts toward ``staging_max_gb`` and the free-space floor.
+    """
+    return and_(
+        col(StagingLease.inbox_item_id).is_(None),
+        or_(
+            col(StagingLease.job_id).is_(None),
+            col(StagingLease.job_id).in_(
+                select(Job.id).where(col(Job.state).in_(ACTIVE_JOB_STATES))
+            ),
+        ),
+    )
+
+
 def _ensure_capacity(
     session: Session,
     *,
@@ -1061,6 +1084,7 @@ def _ensure_capacity(
                 StagingLease.owner_user_id,
                 StagingLease.size_bytes,
                 CaptureUploadSlot.inbox_item_id,
+                holds_a_slot(),
             ).outerjoin(
                 CaptureUploadSlot,
                 CaptureUploadSlot.id
@@ -1073,7 +1097,10 @@ def _ensure_capacity(
         all_allocations = set()
         owner_allocations = set()
         used = 0
-        for lease_id, lease_owner, lease_size, capture_item_id in leases:
+        for lease_id, lease_owner, lease_size, capture_item_id, slot in leases:
+            used += lease_size
+            if not slot:
+                continue
             allocation = (
                 ("capture", capture_item_id)
                 if capture_item_id is not None
@@ -1082,7 +1109,6 @@ def _ensure_capacity(
             all_allocations.add(allocation)
             if lease_owner == owner_user_id:
                 owner_allocations.add(allocation)
-            used += lease_size
         candidate = (
             ("capture", capture_inbox_item_id)
             if capture_inbox_item_id is not None

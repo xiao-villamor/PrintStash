@@ -278,7 +278,7 @@ describe("getErrorMessage", () => {
     expect(getErrorMessage("collection_not_empty")).toMatch(/still has models/);
     expect(getErrorMessage("archive_blob_hash_mismatch")).toMatch(/Vault audit/);
     expect(getErrorMessage("artifact_upload_file_mismatch")).toMatch(/same file/);
-    expect(getErrorMessage("staging_capacity_exceeded")).toMatch(/Free space/);
+    expect(getErrorMessage("staging_capacity_exceeded")).toMatch(/uploads are in progress/);
   });
 
   it("gives unknown codes the localized recovery message", () => {

@@ -42,6 +42,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Fixed
 
+- Failed imports no longer block uploads. A failed import keeps its staged input for a retry, and it used to count toward the four uploads in flight a user may have, so four ordinary failures (for example archives over `VAULT_MAX_ARCHIVE_ENTRIES`) refused every upload by that user for 24 hours. Only uploads being received, queued or running now count toward `VAULT_STAGING_MAX_ACTIVE_PER_USER` and `VAULT_STAGING_MAX_PENDING`. Failed imports and Pending Imports awaiting review still count toward `VAULT_STAGING_MAX_GB`.
 - Restarting with background work pending no longer logs `KeyError: <LaneName…>` tracebacks. Work the engine recovers while it starts now waits for its lane to be registered instead of failing.
 - Uploading several files into the same new collection at once no longer fails one of them with `UNIQUE constraint failed: collections.path`. An import that finds the collection or tag another import just created uses it.
 - A reprint finished while PrintStash was disconnected is recorded as its own attempt instead of being taken for the previous run of the same file, using PrusaLink's job ID, the Centauri task ID, the Moonraker history job and the run start Bambu and Moonraker report. A print just sent to a printer is no longer closed by the previous run's report of the same file.
