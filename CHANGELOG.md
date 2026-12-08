@@ -54,6 +54,10 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - A vault audit reports a cover image it could not read as unreadable instead of missing.
 - Failed backup downloads and restores return a stable error code instead of the internal error text.
 - The audit log, Jobs, notification deliveries, vault audit runs, backups and storage history keep a stable order when several entries share a timestamp, so paging no longer repeats or skips entries.
+- When Spoolman is enabled but unreachable, the spool list answers 503 `spoolman_unavailable` instead of an empty list. Spool, printer file, cost source, scope and suggested folder pickers show an error with Retry, and saving a printer's materials keeps its stored spool.
+- Spoolman and notification failures record a fixed reason and HTTP status instead of the provider's response text, which could repeat tokens or webhook URLs. Notification channels and deliveries return `last_failure` and `last_failure_http_status` in place of `last_error`; upgrading converts the stored text.
+- Damaged stored data is reported instead of read as empty. A damaged storage provider configuration keeps storage offline and is explained in Settings, an audit finding with damaged details can only be marked reviewed, a capacity reservation shows "size unreadable", and a damaged Pending Import cannot be imported or retried. The rest of each list still loads.
+- On S3, WebDAV and SFTP storage, an object that no longer exists is recognized from the provider's error type, so reading it reports it as missing instead of as a storage failure.
 
 ### Removed
 
