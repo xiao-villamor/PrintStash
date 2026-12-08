@@ -38,7 +38,7 @@ class TestListItems:
             "schema_version": 1,
         }
 
-    def test_marks_a_damaged_item_and_keeps_listing_the_rest(
+    def test_marks_a_damaged_item_while_listing_the_rest(
         self, client, make_user, make_inbox_item, headers_for
     ) -> None:
         owner = make_user()

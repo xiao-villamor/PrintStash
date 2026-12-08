@@ -233,7 +233,7 @@ describe("StatisticsDashboards", () => {
     );
   });
 
-  it("says when the printer list could not be read and reads it again", async () => {
+  it("reads the printer list again after a failed read", async () => {
     const user = userEvent.setup();
     const base = dashboard(1, "Quality", [CAUSES]);
     const { route } = renderDashboards([base], {

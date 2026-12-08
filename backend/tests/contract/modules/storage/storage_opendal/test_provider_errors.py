@@ -117,7 +117,7 @@ class TestMissingObject:
 
 class TestDuplicateCreate:
     @pytest.mark.parametrize("provider", PROVIDERS)
-    def test_a_second_create_is_a_collision_and_keeps_the_original(
+    def test_a_second_create_collides_without_replacing_the_original(
         self, provider: str
     ) -> None:
         backend, root = _backend(provider)

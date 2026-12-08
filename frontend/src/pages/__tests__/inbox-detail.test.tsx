@@ -163,7 +163,7 @@ describe("InboxDetailPage", () => {
     await waitFor(() => expect(api.importPendingImport).toHaveBeenCalledWith(7, ["direct"]));
   });
 
-  it("explains a capture whose saved data is damaged and offers no import", async () => {
+  it("explains a damaged capture without offering an import", async () => {
     vi.mocked(api.getPendingImport).mockResolvedValue({
       ...reviewItem,
       manifest: { kind: "model_files", files: [], selected_ids: [] },

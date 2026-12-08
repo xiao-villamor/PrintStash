@@ -258,7 +258,7 @@ describe("Getting started", () => {
     expect(screen.getByLabelText("Folder path on the server")).toHaveValue("/libraries/models");
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
   });
-  it("says the suggested folders could not be read and reads them again", async () => {
+  it("reads the suggested folders again after a failed read", async () => {
     const guide = renderGuide({
       "GET /api/v1/libraries/locations": json({ detail: "boom" }, 500),
       "GET /api/v1/config": json(aVaultConfig({ external_libraries_enabled: false })),

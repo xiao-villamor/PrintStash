@@ -1,3 +1,9 @@
+/*
+ * Notification failures arrive as a closed reason plus an optional HTTP status,
+ * never the receiver's own text, which could echo a token or webhook URL. Each
+ * reason must read as a sentence an administrator can act on, and an outcome
+ * that did not fail must say nothing.
+ */
 import { describe, expect, it } from "vitest";
 
 import { notificationFailureMessage, notificationFailureTitle } from "@/lib/notification-failures";

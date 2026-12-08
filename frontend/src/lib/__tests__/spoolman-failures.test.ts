@@ -1,3 +1,9 @@
+/*
+ * Spoolman failures arrive as a closed reason plus an optional HTTP status, never
+ * Spoolman's own response text. Each known reason must read as a sentence, an
+ * unknown one must still say Spoolman is unavailable, and failures that are not
+ * Spoolman's must keep the shared error messages.
+ */
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@/lib/errors";

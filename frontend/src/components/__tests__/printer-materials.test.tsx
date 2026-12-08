@@ -298,7 +298,7 @@ describe("PrinterMaterials", () => {
       503,
     );
 
-    it("says the spool list failed and offers Retry", async () => {
+    it("offers Retry when the spool list fails", async () => {
       const user = userEvent.setup();
       const { route } = renderMaterials({
         state: tracked,
@@ -317,7 +317,7 @@ describe("PrinterMaterials", () => {
       await waitFor(() => expect(screen.queryByText("Spoolman didn't answer in time.")).toBeNull());
     });
 
-    it("keeps the tracked spool's name and filament when saving", async () => {
+    it("keeps the tracked spool's details when saving", async () => {
       // Saving without the inventory used to clear both, so the spool lost its
       // name everywhere it is shown until someone edited the slot again.
       const { requestsWithMethod } = renderMaterials({
