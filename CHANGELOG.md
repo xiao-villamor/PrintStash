@@ -15,6 +15,7 @@
 - Browser extension: on Linux, macOS and Firefox, **Choose file** and **Add cover image** in the toolbar popup open the import in a small PrintStash window, because the browser closes the popup when its file dialog opens and the chosen file was lost. The window keeps the attach step and the collection and tag suggestions.
 - Browser extension: Thingiverse imports keep every gallery image instead of one, and wait for the Files view on a slow page. A slow page reports a timeout instead of a block.
 - Importing a publication again into a Model that already has its gallery cover no longer fails with `storage_ownership_unverified` on storage without file identity (FUSE shares such as Unraid, NFS, SMB).
+- Importing a publication again with fewer images no longer keeps the earlier capture's extra images, so the gallery shows only the images you chose, each once.
 - PrintStash no longer restarts in a loop on x86-64 CPUs older than Haswell, such as Sandy Bridge and Ivy Bridge Xeons. DuckDB 2.0 publishes its x86-64 builds for newer CPUs only, so the analytics projection crashed the whole process with `Illegal instruction`. The amd64 image now also carries a DuckDB build for any x86-64 CPU and uses it automatically on an older one. Analytics keeps working there, slightly slower than on a newer CPU. An installation that runs from source on such a CPU pauses analytics instead of crashing.
 
 ## 0.17.0
