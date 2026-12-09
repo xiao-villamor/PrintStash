@@ -7,6 +7,10 @@ import { settleLibraryRead } from "../e2e/_library";
 import { openModelPage, modelCard, uploadGcodeModel } from "./util";
 import type { LibraryAuthority, LibraryBrowsePage } from "../../src/types/library-browse";
 
+// More Models than one browse page holds (up to 100 cards), so the target
+// that sorts last is on a later page.
+const PAGED_MODELS = 120;
+
 test.describe("Library navigation", () => {
   test("reuses the admitted shell through real Model detail navigation", async ({ page }) => {
     const name = `e2e-nav-connection-${Date.now()}`;
@@ -61,7 +65,7 @@ test.describe("Library navigation", () => {
       const seeded = JSON.parse(
         execFileSync(
           path.join(backend, ".venv/bin/python"),
-          ["-m", "tests.fakes.outliner_library", dataRoot, "--models", "16"],
+          ["-m", "tests.fakes.outliner_library", dataRoot, "--models", String(PAGED_MODELS)],
           { cwd: backend, encoding: "utf8" },
         ),
       );
@@ -143,7 +147,7 @@ test.describe("Library navigation", () => {
       const seeded = JSON.parse(
         execFileSync(
           path.join(backend, ".venv/bin/python"),
-          ["-m", "tests.fakes.outliner_library", dataRoot, "--models", "16"],
+          ["-m", "tests.fakes.outliner_library", dataRoot, "--models", String(PAGED_MODELS)],
           { cwd: backend, encoding: "utf8" },
         ),
       );

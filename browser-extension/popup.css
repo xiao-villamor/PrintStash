@@ -693,7 +693,7 @@ button:disabled,
 }
 
 #view-settings {
-  gap: var(--space-12);
+  gap: var(--space-8);
 }
 
 main:has(#view-settings:not([hidden])) {
@@ -788,7 +788,8 @@ main:has(#view-settings:not([hidden])) {
 }
 
 .settings-row {
-  padding-block: var(--space-12);
+  /* Tight rows keep Settings and its footer inside the 600px toolbar popup. */
+  padding-block: var(--space-8);
   border-bottom: 1px solid var(--border);
 }
 
