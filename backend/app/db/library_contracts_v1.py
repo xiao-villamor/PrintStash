@@ -80,6 +80,25 @@ def _execute_ddl(connection: Connection | MockConnection, statement: str) -> Non
     connection.execute(DDL(statement))
 
 
+def install_sqlite_browse_triggers(
+    connection: Connection | MockConnection, table: str
+) -> None:
+    """Create ``table``'s SQLite browse triggers, keeping any it still has.
+
+    SQLite drops a table's triggers when a migration rebuilds it, so such a
+    migration reinstalls them through here.
+    """
+    for action in ("INSERT", "UPDATE", "DELETE"):
+        _execute_ddl(
+            connection,
+            f"""CREATE TRIGGER IF NOT EXISTS ps_browse_{table}_{action.lower()}_v1 AFTER {action} ON {table}
+                BEGIN
+                    INSERT INTO library_revision (id,epoch,revision) VALUES (1,lower(hex(randomblob(16))),1)
+                    ON CONFLICT (id) DO UPDATE SET revision = revision + 1;
+                END""",
+        )
+
+
 def install(connection: Connection | MockConnection) -> None:
     dialect = connection.dialect.name
     if dialect not in {"sqlite", "postgresql"}:
@@ -116,15 +135,7 @@ def install(connection: Connection | MockConnection) -> None:
                 f"CREATE TRIGGER ps_browse_v1 AFTER INSERT OR UPDATE OR DELETE ON {table} FOR EACH STATEMENT EXECUTE FUNCTION ps_browse_{table}_v1()",
             )
         else:
-            for action in ("INSERT", "UPDATE", "DELETE"):
-                _execute_ddl(
-                    connection,
-                    f"""CREATE TRIGGER IF NOT EXISTS ps_browse_{table}_{action.lower()}_v1 AFTER {action} ON {table}
-                BEGIN
-                    INSERT INTO library_revision (id,epoch,revision) VALUES (1,lower(hex(randomblob(16))),1)
-                    ON CONFLICT (id) DO UPDATE SET revision = revision + 1;
-                END""",
-                )
+            install_sqlite_browse_triggers(connection, table)
     for table in AUTHORIZATION_TABLES:
         if dialect == "postgresql":
             _execute_ddl(
