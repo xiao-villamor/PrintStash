@@ -7,7 +7,7 @@ import {
 import { listLibraryPage } from "@/lib/api/library-browse";
 import { ApiError } from "@/lib/errors";
 import { markStartup } from "@/lib/startup-timing";
-import { acquireAssetUrl } from "@/lib/asset-cache";
+import { preloadThumbnail } from "@/lib/thumbnail-delivery";
 import type {
   LibraryBrowseEntry,
   LibraryBrowsePage,
@@ -50,21 +50,16 @@ export function libraryBrowseOptions(params: LibraryBrowseParams, firstRowSize =
         signal.throwIfAborted();
         page = await listLibraryPage(params, { signal });
       }
-      // The active grid already measured its first row. Start those authorized
-      // bytes before React renders the cards and waits for intersection delivery.
-      // Display consumers share the same leases; metadata-only prefetches and
+      // The active grid already measured its first row. Start those thumbnails
+      // before React renders the cards and waits for intersection delivery; the
+      // cards' images reuse the browser's requests. Metadata-only prefetches and
       // continuation pages retain viewport admission.
       signal.throwIfAborted();
       if (pageParam === null && firstRowSize > 0) {
         for (const item of page.items.slice(0, firstRowSize)) {
           const path =
             item.kind === "model" ? item.model.thumbnail_url : item.multipart.cover_thumbnail_url;
-          if (!path || path.startsWith("http://") || path.startsWith("https://")) continue;
-          const lease = acquireAssetUrl(path, signal);
-          void lease.url.then(
-            () => lease.release(),
-            () => lease.release(),
-          );
+          if (path) preloadThumbnail(path, signal);
         }
       }
       return page;

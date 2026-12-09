@@ -1,7 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { peekCachedAssetUrl, prioritizeSightedAsset, type AssetPriority } from "@/lib/asset-cache";
+import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
+import { peekCachedAssetUrl, type AssetPriority } from "@/lib/asset-cache";
+import { onAuthChange } from "@/lib/auth-store";
+import { getSessionVersion } from "@/lib/session-transport";
+import {
+  markThumbnailPresented,
+  thumbnailDelivery,
+  wasThumbnailPresented,
+  type ThumbnailDelivery,
+} from "@/lib/thumbnail-delivery";
 import { useAuthenticatedAsset } from "@/lib/use-authenticated-asset-url";
-import { useFirstSight, useViewportAdmission } from "@/lib/use-viewport-admission";
+import { useViewportAdmission } from "@/lib/use-viewport-admission";
 import { cn } from "@/lib/utils";
 
 /**
@@ -19,6 +27,21 @@ function onScreen(image: HTMLImageElement): Promise<boolean> {
     observer.observe(image);
   });
 }
+
+/** A source already in memory: its card paints it without waiting for admission. */
+function presentedSource(delivery: ThumbnailDelivery | null): string | null {
+  if (delivery?.kind === "direct") return wasThumbnailPresented(delivery.url) ? delivery.url : null;
+  if (delivery?.kind === "leased") return peekCachedAssetUrl(delivery.path);
+  return null;
+}
+
+// Direct images take the browser's own priority; leased ones queue in the asset cache.
+const fetchPriority = {
+  intent: "high",
+  primary: "auto",
+  background: "low",
+  speculative: "low",
+} as const;
 
 /** Viewport admission owns laziness; an admitted image decodes without another visibility gate. */
 export function ProtectedThumbnail({
@@ -50,58 +73,47 @@ export function ProtectedThumbnail({
   children?: ReactNode;
 }) {
   const { ref, admitted: inView } = useViewportAdmission();
-  const external = path?.startsWith("https://") || path?.startsWith("http://") ? path : null;
+  const delivery = path ? thumbnailDelivery(path) : null;
+  // A new session asks for direct images again, under its own cookie.
+  const session = useSyncExternalStore(onAuthChange, getSessionVersion, () => 0);
   // Capture reuse before admission starts a download. A remounted cached image
-  // stays visible; a replacement blob still gets its own reveal.
+  // stays visible; a replacement image still gets its own reveal.
   const [cachedSource, setCachedSource] = useState(() => ({
     path,
-    url: path && !external ? peekCachedAssetUrl(path) : null,
+    session,
+    url: presentedSource(delivery),
   }));
-  if (cachedSource.path !== path) {
-    setCachedSource({ path, url: path && !external ? peekCachedAssetUrl(path) : null });
+  // Bytes that decode while their frame is on screen fade in; bytes admitted
+  // ahead of the reader decode off screen and are simply there when it arrives.
+  // A grid scrolled at speed would otherwise run a fade per card it passes.
+  const [decoded, setDecoded] = useState<{ source: string; onScreen: boolean } | null>(null);
+  // The fade, once finished, leaves no transition and no cover behind it.
+  const [faded, setFaded] = useState<string | null>(null);
+  const [failedSource, setFailedSource] = useState<string | null>(null);
+  if (cachedSource.path !== path || cachedSource.session !== session) {
+    setCachedSource({ path, session, url: presentedSource(delivery) });
+    // The same URL under a new session is a new request with its own outcome.
+    if (cachedSource.session !== session) {
+      setDecoded(null);
+      setFaded(null);
+      setFailedSource(null);
+    }
   }
   // Admission gates downloads. Bytes already in memory need no gate: a card
   // remounted by a reflow paints its thumbnail in its first frame, not after
   // an intersection round trip that leaves a blank frame.
   const admitted = eager || inView || cachedSource.url !== null;
-  const asset = useAuthenticatedAsset(external ? null : path, admitted, priority);
-  // A cover that comes on screen still waiting for its bytes moves ahead of the
-  // covers admitted around it. Sight usually arrives with admission, before
-  // the download is queued, so the queued download is moved once it exists.
-  const sightPath = !external && !eager && priority === "primary" && path ? path : null;
-  const sighted = useRef<string | null>(null);
-  const sight = useCallback(() => {
-    if (!sightPath) return;
-    sighted.current = sightPath;
-    prioritizeSightedAsset(sightPath);
-  }, [sightPath]);
-  const sightRef = useFirstSight(sightPath && asset.status !== "ready" ? sight : null);
-  useEffect(() => {
-    if (admitted && sightPath && sighted.current === sightPath) prioritizeSightedAsset(sightPath);
-  }, [sightPath, admitted]);
-  const frame = useCallback(
-    (node: HTMLDivElement | null) => {
-      const admission = ref(node);
-      const sighting = sightRef(node);
-      return () => {
-        admission?.();
-        sighting?.();
-      };
-    },
-    [ref, sightRef],
+  const asset = useAuthenticatedAsset(
+    delivery?.kind === "leased" ? delivery.path : null,
+    admitted,
+    priority,
   );
-  const url = admitted ? (external ?? asset.url) : null;
-  // Bytes that decode while their frame is on screen fade in; bytes admitted
-  // ahead of the reader decode off screen and are simply there when it arrives.
-  // A grid scrolled at speed would otherwise run a fade per card it passes.
-  const [decoded, setDecoded] = useState<{ source: string; onScreen: boolean } | null>(null);
+  const directUrl = delivery?.kind === "direct" ? delivery.url : null;
+  const url = !admitted || !delivery ? null : delivery.kind === "leased" ? asset.url : delivery.url;
   const ready = url !== null && decoded?.source === url;
   const reveal = fade && url !== cachedSource.url;
-  // The fade, once finished, leaves no transition and no cover behind it.
-  const [faded, setFaded] = useState<string | null>(null);
   const fading = reveal && ready && decoded.onScreen && faded !== url;
   const covered = reveal && (!ready || fading);
-  const [failedSource, setFailedSource] = useState<string | null>(null);
   const failed = asset.status === "failed" || (url !== null && failedSource === url);
   const cover = path && !failed ? (loadingPlaceholder ?? placeholder) : placeholder;
 
@@ -117,6 +129,7 @@ export function ProtectedThumbnail({
           // Only a fading image asks where it is.
           const shown = fade && (await onScreen(image));
           if (!image.isConnected || image.getAttribute("src") !== source) return;
+          if (source === directUrl) markThumbnailPresented(source);
           setDecoded({ source, onScreen: shown });
           setFailedSource((failed) => (failed === source ? null : failed));
         }
@@ -127,7 +140,7 @@ export function ProtectedThumbnail({
           setFailedSource(source);
       }
     },
-    [fade],
+    [fade, directUrl],
   );
   const bindImage = useCallback(
     (image: HTMLImageElement | null) => {
@@ -142,18 +155,19 @@ export function ProtectedThumbnail({
 
   return (
     <div
-      ref={frame}
+      ref={ref}
       className={cn(fade && "relative", className)}
       data-library-thumbnail={!path ? "missing" : failed ? "failed" : ready ? "ready" : "pending"}
     >
       {url && !failed ? (
         <img
-          key={url}
+          key={`${session}:${url}`}
           src={url}
           alt={alt}
           data-preview-view={previewView}
           draggable={false}
           loading="eager"
+          fetchPriority={fetchPriority[priority]}
           decoding="async"
           className={cn(
             imageClassName,

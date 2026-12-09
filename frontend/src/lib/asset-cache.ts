@@ -10,14 +10,16 @@ const MAX_INACTIVE_BYTES = 32 * 1024 * 1024;
 // share that reader with the selected slide and need their own transfer slot.
 const ARCHIVE_IMAGE_PATH = /^\/api\/v1\/files\/\d+\/archive-images\//;
 
+/** Archive previews share one backend reader; the browser must not fetch them in parallel. */
+export function isArchiveImagePath(path: string): boolean {
+  return ARCHIVE_IMAGE_PATH.test(path);
+}
+
 type AssetStatus = "queued" | "loading" | "ready" | "retired";
 // Explicit preview intent takes the next slot. Visible covers and mosaics can
 // fill the rest before hover-initiated work takes its single speculative slot.
-// A cover that came on screen is "sighted": it loads before covers admitted
-// ahead of the reader. Only the queue assigns that tier.
-const priorityOrder = { intent: 0, sighted: 1, primary: 2, background: 3, speculative: 4 } as const;
-type QueuePriority = keyof typeof priorityOrder;
-export type AssetPriority = Exclude<QueuePriority, "sighted">;
+const priorityOrder = { intent: 0, primary: 1, background: 2, speculative: 3 } as const;
+export type AssetPriority = keyof typeof priorityOrder;
 interface AssetData {
   url: string;
   bytes: number;
@@ -29,7 +31,7 @@ class AssetEntry {
   readonly resolve: (url: string) => void;
   readonly reject: (reason: Error) => void;
   status: AssetStatus = "queued";
-  priority: QueuePriority = "background";
+  priority: AssetPriority = "background";
   data: AssetData | null = null;
   references = 0;
   counted = false;
@@ -37,7 +39,7 @@ class AssetEntry {
   readonly archiveImage: boolean;
 
   constructor(readonly path: string) {
-    this.archiveImage = ARCHIVE_IMAGE_PATH.test(path);
+    this.archiveImage = isArchiveImagePath(path);
     let resolve!: (url: string) => void;
     let reject!: (reason: Error) => void;
     this.promise = new Promise<string>((accept, refuse) => {
@@ -136,19 +138,18 @@ function pump(): void {
 }
 
 function enqueue(entry: AssetEntry): void {
-  // The newest intent or sighting goes first within its tier; the rest wait in
-  // arrival order.
-  const newestFirst = entry.priority === "intent" || entry.priority === "sighted";
-  const next = queue.findIndex((queued) =>
-    newestFirst
-      ? priorityOrder[queued.priority] >= priorityOrder[entry.priority]
-      : priorityOrder[queued.priority] > priorityOrder[entry.priority],
+  if (entry.priority === "intent") {
+    queue.unshift(entry);
+    return;
+  }
+  const next = queue.findIndex(
+    (queued) => priorityOrder[queued.priority] > priorityOrder[entry.priority],
   );
   if (next === -1) queue.push(entry);
   else queue.splice(next, 0, entry);
 }
 
-function promote(entry: AssetEntry, priority: QueuePriority): void {
+function promote(entry: AssetEntry, priority: AssetPriority): void {
   if (priorityOrder[priority] >= priorityOrder[entry.priority]) return;
   entry.priority = priority;
   const index = queue.indexOf(entry);
@@ -223,20 +224,6 @@ export function prioritizeCachedAsset(path: string): void {
   if (!entry) return;
   promote(entry, "intent");
   pump();
-}
-
-/**
- * A queued cover that came on screen downloads next, before the covers admitted
- * ahead of the reader and those the reader already scrolled past. After a fast
- * fling the screen it lands on waits for nothing it crossed.
- */
-export function prioritizeSightedAsset(path: string): void {
-  const entry = entries.get(path);
-  if (entry?.status !== "queued") return;
-  if (entry.priority !== "primary" && entry.priority !== "sighted") return;
-  queue.splice(queue.indexOf(entry), 1);
-  entry.priority = "sighted";
-  enqueue(entry);
 }
 
 /** Synchronous reuse; display consumers must still acquire a lease in their effect. */

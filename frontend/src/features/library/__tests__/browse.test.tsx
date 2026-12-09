@@ -2,14 +2,14 @@
 import "@testing-library/jest-dom/vitest";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { libraryPageSize, uniqueEntries, useLibraryBrowse } from "../browse";
 import { aModelListItem, aMultipartModel } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
 import type { LibraryBrowsePage } from "@/types/library-browse";
 
-function Probe({ limit = 24 }: { limit?: number }) {
-  const query = useLibraryBrowse({ view: "all", sort: "name-asc", limit });
+function Probe({ limit = 24, firstRowSize = 0 }: { limit?: number; firstRowSize?: number }) {
+  const query = useLibraryBrowse({ view: "all", sort: "name-asc", limit }, true, firstRowSize);
   return (
     <>
       <output>
@@ -84,6 +84,51 @@ describe("useLibraryBrowse", () => {
     await act(async () => pending.resolve(json({ detail: "browse_refresh_required" }, 409)));
     expect(signal?.aborted).toBe(true);
     expect(app.requests().filter((r) => r.url.includes("/models/browse"))).toHaveLength(1);
+  });
+
+  it("starts the measured first row's thumbnails with the first page", async () => {
+    const preloaded: string[] = [];
+    const create = document.createElement.bind(document);
+    vi.stubGlobal(
+      "Image",
+      class {
+        constructor() {
+          const image = create("img");
+          Object.defineProperty(image, "decode", { value: () => new Promise(() => {}) });
+          new MutationObserver(() => preloaded.push(image.getAttribute("src") ?? "")).observe(
+            image,
+            { attributeFilter: ["src"] },
+          );
+          return image;
+        }
+      },
+    );
+    try {
+      renderApp(<Probe firstRowSize={2} />, {
+        routes: {
+          "GET /api/v1/models/browse": () =>
+            json({
+              items: [
+                { kind: "model", model: aModelListItem({ name: "A", thumbnail_url: "/t/a" }) },
+                {
+                  kind: "multipart",
+                  multipart: aMultipartModel({ name: "B", cover_thumbnail_url: "/t/b" }),
+                },
+                { kind: "model", model: aModelListItem({ name: "C", thumbnail_url: "/t/c" }) },
+              ],
+              next_cursor: null,
+              total: 3,
+              browse_revision: "1",
+              authorization_revision: "1",
+              geometry_revision: null,
+            }),
+        },
+      });
+      await screen.findByText("A,B,C");
+      await waitFor(() => expect(preloaded).toEqual(["/t/a", "/t/b"]));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("appends the server sequence unchanged", async () => {

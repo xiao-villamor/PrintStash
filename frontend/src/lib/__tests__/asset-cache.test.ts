@@ -29,7 +29,6 @@ import {
   invalidateCachedAsset,
   peekCachedAssetUrl,
   prioritizeCachedAsset,
-  prioritizeSightedAsset,
 } from "@/lib/asset-cache";
 
 /** Complete a non-mounted test consumer through the production lease interface. */
@@ -519,63 +518,5 @@ describe("preview transfer scheduling", () => {
     first.release();
     other.release();
     destination.release();
-  });
-
-  it("downloads the most recently sighted cover before covers it passed or admitted ahead", async () => {
-    const release = Promise.withResolvers<void>();
-    vi.mocked(fetch).mockImplementation(async () => {
-      await release.promise;
-      return new Response("webp");
-    });
-    const active = Array.from({ length: 6 }, (_, i) => acquireAssetUrl(`/sight/active-${i}`));
-    const passed = acquireAssetUrl("/sight/passed");
-    const ahead = acquireAssetUrl("/sight/ahead");
-    const landed = acquireAssetUrl("/sight/landed");
-    const arrow = acquireAssetUrl("/sight/arrow", undefined, "speculative");
-    prioritizeSightedAsset("/sight/passed");
-    prioritizeSightedAsset("/sight/landed");
-    prioritizeCachedAsset("/sight/arrow");
-
-    release.resolve();
-    const leases = [...active, passed, ahead, landed, arrow];
-    await Promise.all(leases.map((lease) => lease.url));
-    expect(
-      vi
-        .mocked(fetch)
-        .mock.calls.slice(6)
-        .map(([url]) => String(url)),
-    ).toEqual([
-      expect.stringContaining("/sight/arrow"),
-      expect.stringContaining("/sight/landed"),
-      expect.stringContaining("/sight/passed"),
-      expect.stringContaining("/sight/ahead"),
-    ]);
-    leases.forEach((lease) => lease.release());
-  });
-
-  it("keeps a sighted collection mosaic behind card covers", async () => {
-    const release = Promise.withResolvers<void>();
-    vi.mocked(fetch).mockImplementation(async () => {
-      await release.promise;
-      return new Response("webp");
-    });
-    const active = Array.from({ length: 6 }, (_, i) => acquireAssetUrl(`/mosaic/active-${i}`));
-    const mosaic = acquireAssetUrl("/mosaic/sighted", undefined, "background");
-    const card = acquireAssetUrl("/mosaic/card");
-    prioritizeSightedAsset("/mosaic/sighted");
-
-    release.resolve();
-    const leases = [...active, mosaic, card];
-    await Promise.all(leases.map((lease) => lease.url));
-    expect(
-      vi
-        .mocked(fetch)
-        .mock.calls.slice(6)
-        .map(([url]) => String(url)),
-    ).toEqual([
-      expect.stringContaining("/mosaic/card"),
-      expect.stringContaining("/mosaic/sighted"),
-    ]);
-    leases.forEach((lease) => lease.release());
   });
 });
