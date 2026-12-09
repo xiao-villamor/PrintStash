@@ -90,25 +90,26 @@ export async function sourceGallery(pageUrl: string, raw: unknown): Promise<Sour
       !SOURCE_IMAGE_HOSTS[publication.code].includes(url.hostname)
     )
       continue;
-    // Thingiverse's resize URL wraps the original CDN image; retain that image once.
+    // Thingiverse's resize service wraps the original CDN image (as `url`, formerly `src`).
+    // Keep that original once; a resize URL without one has no image identity of its own.
     if (url.hostname === "resize.thingiverse.com") {
-      const original = url.searchParams.get("src");
-      if (original) {
-        try {
-          const candidate = new URL(original);
-          if (
-            candidate.protocol === "https:" &&
-            candidate.hostname === "cdn.thingiverse.com" &&
-            !candidate.port &&
-            !candidate.username &&
-            !candidate.password &&
-            !candidate.hash
-          )
-            url = candidate;
-        } catch {
-          continue;
-        }
+      const original = url.searchParams.get("url") ?? url.searchParams.get("src");
+      let candidate: URL;
+      try {
+        candidate = new URL(original ?? "");
+      } catch {
+        continue;
       }
+      if (
+        candidate.protocol !== "https:" ||
+        candidate.hostname !== "cdn.thingiverse.com" ||
+        candidate.port ||
+        candidate.username ||
+        candidate.password ||
+        candidate.hash
+      )
+        continue;
+      url = candidate;
     }
     let identity = `${url.origin}${url.pathname}`;
     if (publication.code === "thangs" && url.pathname === "/_next/image") {

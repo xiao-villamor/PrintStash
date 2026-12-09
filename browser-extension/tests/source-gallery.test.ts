@@ -18,6 +18,25 @@ describe("source gallery", () => {
       (await sourceGallery(page, ["https://cdn.thingiverse.com/a.jpg?token=rotated"]))[0].id,
     );
   });
+  it("keeps each Thingiverse image that the resize service wraps as url", async () => {
+    const images = await sourceGallery(page, [
+      "https://resize.thingiverse.com/?url=https://cdn.thingiverse.com/assets/1c/IMG_6322.jpeg&w=200&h=150&fit=inside",
+      "https://resize.thingiverse.com/?url=https://cdn.thingiverse.com/assets/80/IMG_6323.jpeg&w=200&h=150&fit=inside",
+      "https://resize.thingiverse.com/?url=https://cdn.thingiverse.com/assets/1c/IMG_6322.jpeg&w=1024&h=1024&fit=in",
+    ]);
+    expect(images.map((image) => image.url)).toEqual([
+      "https://cdn.thingiverse.com/assets/1c/IMG_6322.jpeg",
+      "https://cdn.thingiverse.com/assets/80/IMG_6323.jpeg",
+    ]);
+  });
+  it("drops a Thingiverse resize URL that wraps no CDN image", async () => {
+    expect(
+      await sourceGallery(page, [
+        "https://resize.thingiverse.com/?w=200",
+        "https://resize.thingiverse.com/?url=https://evil.test/a.jpeg",
+      ]),
+    ).toEqual([]);
+  });
   it("rejects arbitrary hosts and unsafe image URLs", async () => {
     expect(
       await sourceGallery(page, [
