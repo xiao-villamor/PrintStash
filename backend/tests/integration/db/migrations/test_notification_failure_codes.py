@@ -79,7 +79,7 @@ def legacy(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Legacy]:
                 "notification_deliveries",
                 channel_id=channel,
                 event_type="print_completed",
-                status="failed",
+                status="FAILED",
                 context_json=context,
                 last_error=error,
             )
