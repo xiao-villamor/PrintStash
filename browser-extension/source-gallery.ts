@@ -172,6 +172,16 @@ export async function downloadSourceImage(
   return { ...file, mediaType };
 }
 
+/** Older publications keep images under their numeric id, newer ones under a UUID folder. */
+function printablesImageFolder(filePath: string, itemId: string) {
+  const folder = /^media\/prints\/([^/]+)\/images\//.exec(filePath)?.[1];
+  return (
+    folder === itemId ||
+    (folder !== undefined &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(folder))
+  );
+}
+
 /** Printables publishes the complete image list separately from its lazy page thumbnails. */
 export async function readPrintablesGallery(
   pageUrl: string,
@@ -221,7 +231,7 @@ export async function readPrintablesGallery(
       !("filePath" in image) ||
       typeof image.filePath !== "string" ||
       image.filePath.length > 4096 ||
-      !image.filePath.startsWith(`media/prints/${publication.itemId}/images/`) ||
+      !printablesImageFolder(image.filePath, publication.itemId) ||
       /[?#\\]|(?:^|\/)\.\.(?:\/|$)|%(?:2e|2f|5c)/i.test(image.filePath)
     )
       throw new Error("Printables returned an invalid image path.");
