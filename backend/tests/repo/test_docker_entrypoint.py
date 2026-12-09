@@ -108,6 +108,11 @@ fi
     fake_python = _write_executable(
         tmp_path / "python",
         f"""#!/bin/sh
+if [ "$*" = "-m app.modules.analytics.duckdb_build" ]; then
+  printf 'duckdb-build:%s\\n' "$FAKE_UID" >> {command_log}
+  [ -z "${{FAKE_DUCKDB_BASELINE:-}}" ] || echo "$FAKE_DUCKDB_BASELINE"
+  exit 0
+fi
 printf 'migration:%s:%s:%s\\n' "$FAKE_UID" "$FAKE_GID" "$*" >> {command_log}
 """,
     )
@@ -143,6 +148,8 @@ def _run_entrypoint(
     }
     env.pop("VAULT_PROCESS_ROLE", None)
     env.pop("FAKE_READ_ONLY_ROOT", None)
+    env.pop("FAKE_DUCKDB_BASELINE", None)
+    env.pop("PYTHONPATH", None)
     if role is not None:
         env["VAULT_PROCESS_ROLE"] = role
     env["PATH"] = f"{fake_bin}:{env['PATH']}"
@@ -694,6 +701,54 @@ class TestDockerEntrypointGpu:
 
         env = _server_env(tmp_path)
         assert env["LD_LIBRARY_PATH"] == "/usr/lib/wsl/lib:/opt/extra"
+
+
+class TestDockerEntrypointDuckDBBuild:
+    """An older CPU loads the image's baseline DuckDB build (issue #769)."""
+
+    def test_puts_the_baseline_build_first_once(self, tmp_path: Path) -> None:
+        script, _log, fake_bin, server = _entrypoint_harness(tmp_path)
+
+        result = _run_entrypoint(
+            script,
+            fake_bin,
+            server,
+            tmp_path=tmp_path,
+            overrides={
+                "FAKE_DUCKDB_BASELINE": "/opt/duckdb/baseline",
+                "PYTHONPATH": "/opt/operator",
+            },
+        )
+
+        assert result.returncode == 0, result.stderr
+        # Root and the dropped identity both ask; the path is added once.
+        assert _server_env(tmp_path)["PYTHONPATH"] == (
+            "/opt/duckdb/baseline:/opt/operator"
+        )
+        assert result.stderr.count("baseline DuckDB build") == 1
+
+    def test_keeps_the_environment_on_a_current_cpu(self, tmp_path: Path) -> None:
+        script, _log, fake_bin, server = _entrypoint_harness(tmp_path)
+
+        result = _run_entrypoint(script, fake_bin, server, tmp_path=tmp_path)
+
+        assert result.returncode == 0, result.stderr
+        assert "PYTHONPATH" not in _server_env(tmp_path)
+        assert "DuckDB" not in result.stderr
+
+    def test_selects_before_the_migration_runs(self, tmp_path: Path) -> None:
+        script, log, fake_bin, server = _entrypoint_harness(tmp_path)
+
+        _run_entrypoint(
+            script,
+            fake_bin,
+            server,
+            tmp_path=tmp_path,
+            overrides={"FAKE_DUCKDB_BASELINE": "/opt/duckdb/baseline"},
+        )
+
+        steps = [line.split(":", 1)[0] for line in log.read_text().splitlines()]
+        assert steps.index("duckdb-build") < steps.index("migration")
 
 
 def _supplementary_groups(tmp_path: Path) -> list[str]:

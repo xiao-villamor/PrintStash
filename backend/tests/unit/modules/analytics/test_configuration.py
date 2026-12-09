@@ -4,7 +4,12 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.config import ProcessRole, _overlay
-from app.modules.analytics.configuration import DuckDBConfig, configured_analytics
+from app.modules.analytics.configuration import (
+    AnalyticsUnavailableReason,
+    DuckDBConfig,
+    analytics_configuration,
+    configured_analytics,
+)
 
 
 class TestConfiguredDuckDBPath:
@@ -68,6 +73,37 @@ class TestConfiguredDuckDBPath:
         )
 
         assert configured_analytics() is None
+
+    def test_pauses_on_a_cpu_the_importable_build_cannot_run(
+        self, monkeypatch, tmp_path
+    ):
+        """Importing DuckDB's x86-64-v3 wheel on an older CPU is SIGILL (#769)."""
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics/local.duckdb")
+        )
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setattr(
+            "app.modules.analytics.configuration.duckdb_runs_here", lambda: False
+        )
+
+        assert analytics_configuration() is AnalyticsUnavailableReason.UNSUPPORTED_CPU
+
+    def test_warns_at_startup_when_the_cpu_pauses_analytics(
+        self, monkeypatch, caplog, tmp_path
+    ):
+        from app.bootstrap.work import validate_topology
+
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics/local.duckdb")
+        )
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setattr(
+            "app.modules.analytics.configuration.duckdb_runs_here", lambda: False
+        )
+
+        validate_topology()
+
+        assert "x86-64-v3" in caplog.text
 
 
 class TestLegacyAnalyticsConfiguration:
