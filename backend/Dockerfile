@@ -124,6 +124,64 @@ RUN sh /tmp/build-bgcode.sh
 FROM scratch AS bgcode-binary
 COPY --from=bgcode-builder /opt/libbgcode/bin/bgcode /bgcode
 
+# DuckDB 2.x publishes its x86-64 wheels for x86-64-v3 only (duckdb/duckdb#24391):
+# AVX2, BMI2 and FMA run without runtime dispatch, so an older CPU dies with
+# SIGILL on first use (issue #769). The amd64 image also carries the same locked
+# release built for any x86-64 CPU; the entrypoint selects it on an older CPU
+# (app/modules/analytics/duckdb_build.py). tests/repo/test_duckdb_image.py keeps
+# the stage, the selector and the entrypoint in step.
+#
+# Only the DuckDB requirement, with every locked hash, reaches the build stage,
+# so an unrelated dependency change does not rebuild DuckDB.
+FROM python:3.14.10-slim-trixie AS duckdb-requirement
+COPY --from=ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d /uv /usr/local/bin/uv
+WORKDIR /src
+COPY --chmod=0644 pyproject.toml uv.lock ./
+COPY --chmod=0644 packages/printstash-core/pyproject.toml ./packages/printstash-core/pyproject.toml
+RUN uv export --frozen --no-dev --extra analytics --no-emit-project --no-emit-workspace \
+      --no-annotate --no-header --format requirements-txt \
+    | awk '/^duckdb==/ { keep = 1; print; next } keep && /^ / { print; next } { keep = 0 }' \
+      > /duckdb.txt \
+ && grep -q '^duckdb==' /duckdb.txt
+
+FROM python:3.14.10-slim-trixie AS duckdb-baseline
+ARG TARGETARCH
+COPY --from=ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d /uv /usr/local/bin/uv
+COPY --from=duckdb-requirement /duckdb.txt /tmp/duckdb.txt
+# The sdist's hash comes from uv.lock. DUCKDB_OPTIMIZATION_PROFILE=NONE drops
+# every -march flag, so the build runs on any x86-64 CPU, including virtual
+# CPUs below x86-64-v2. arm64 wheels already target plain armv8-a.
+RUN mkdir -p /opt/duckdb/baseline \
+ && if [ "$TARGETARCH" = amd64 ]; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends g++ make qemu-user \
+      && rm -rf /var/lib/apt/lists/* \
+      && UV_CACHE_DIR=/tmp/uv-cache uv pip install --python /usr/local/bin/python3 \
+           --target /opt/duckdb/baseline --no-deps --require-hashes --no-binary duckdb \
+           --config-settings-package 'duckdb:cmake.define.DUCKDB_OPTIMIZATION_PROFILE=NONE' \
+           -r /tmp/duckdb.txt \
+      && rm -rf /tmp/uv-cache \
+      && touch /opt/duckdb/baseline/PRINTSTASH_DUCKDB_BASELINE; \
+    fi
+# Prove on an emulated baseline CPU (QEMU's qemu64 has no SSSE3, SSE4, AVX or
+# BMI) that glibc reports it below x86-64-v3 in the format the selector parses,
+# and that this build imports and runs the locked release there. QEMU does not
+# follow exec, so the loader runs under it directly.
+COPY --chmod=0644 app/modules/analytics/duckdb_build.py /tmp/duckdb_build.py
+RUN if [ "$TARGETARCH" = amd64 ]; then \
+      qemu-x86_64 -cpu qemu64 /lib64/ld-linux-x86-64.so.2 --help \
+        | /usr/local/bin/python3 -I -c "import sys; sys.path.insert(0, '/tmp'); \
+from duckdb_build import supported_hwcaps; \
+levels = supported_hwcaps(sys.stdin.read()); \
+assert 'x86-64-v3' not in levels, levels" \
+      && locked="$(sed -n 's/^duckdb==\([^ ]*\).*/\1/p' /tmp/duckdb.txt)" \
+      && PYTHONPATH=/opt/duckdb/baseline qemu-x86_64 -cpu qemu64 /usr/local/bin/python3 -c "import duckdb, sys; \
+assert duckdb.__file__.startswith('/opt/duckdb/baseline/'), duckdb.__file__; \
+assert duckdb.__version__ == sys.argv[1], duckdb.__version__; \
+assert duckdb.sql('SELECT sum(i) FROM range(1000) t(i)').fetchall() == [(499500,)]" "$locked"; \
+    fi \
+ && rm -f /tmp/duckdb_build.py /opt/duckdb/baseline/.lock
+
 FROM python:3.14.10-slim-trixie AS base
 ARG SQLITE_VERSION
 
@@ -219,6 +277,14 @@ ENV VAULT_JOBS_SQLITE_QUEUE_NOTIFICATIONS=${PRINTSTASH_DBOS_NOTIFICATIONS}
 # Fresh guarded parsers share code bytes, never interpreter or parser state.
 # Runtime bytecode writes are disabled, so compile application sources at build.
 RUN .venv/bin/python -m compileall -q app
+# The baseline DuckDB build is empty on arm64; on amd64 it must be the venv's
+# locked release, so either build answers the same queries.
+COPY --from=duckdb-baseline /opt/duckdb /opt/duckdb
+RUN if [ -f /opt/duckdb/baseline/PRINTSTASH_DUCKDB_BASELINE ]; then \
+      venv="$(.venv/bin/python -c 'import duckdb; print(duckdb.__version__)')" \
+      && baseline="$(PYTHONPATH=/opt/duckdb/baseline .venv/bin/python -c 'import duckdb; print(duckdb.__version__)')" \
+      && [ "$venv" = "$baseline" ] || { echo "DuckDB baseline $baseline differs from the venv's $venv" >&2; exit 1; }; \
+    fi
 # Install the native module and prove this image loads and verifies its render
 # kernels and loads its canonical 3MF writer.
 COPY --from=native-builder /out/printstash_native.abi3.so /tmp/printstash_native.abi3.so
