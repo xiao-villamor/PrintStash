@@ -78,6 +78,16 @@ class SourceCoverCandidate:
     position: int = 0
 
 
+@dataclass(frozen=True)
+class StaleSourceImage:
+    """A gallery image the latest capture of its source no longer carries."""
+
+    provenance_source_id: int
+    cover_id: int
+    position: int
+    deletion: PreparedOwnedDeletion
+
+
 class SourceCoverChangedError(RuntimeError):
     """The observed cover no longer belongs to the preparation generation."""
 
@@ -212,6 +222,83 @@ def adopt_candidate(session: Session, candidate: SourceCoverCandidate) -> None:
             enqueue_prepared_owned_deletion(session, operation, required_proof=True)
         else:
             adopt_publication(session, operation)
+
+
+def prepare_stale_images(
+    session: Session,
+    backend: StorageBackend,
+    *,
+    provenance_source_id: int,
+    image_count: int,
+) -> list[StaleSourceImage]:
+    """Prove ownership of gallery images past a new capture's last position.
+
+    A capture replaces positions ``0..image_count-1`` in place. An earlier
+    capture with more images would otherwise keep its tail, so the gallery
+    shows images the user left out, some of them twice. Storage probes happen
+    here, before the caller takes its completion locks.
+    """
+    if image_count < 1:
+        raise ValueError("invalid_source_image_count")
+    with session.no_autoflush:
+        stale = session.exec(
+            select(ModelSourceCover)
+            .where(
+                ModelSourceCover.provenance_source_id == provenance_source_id,
+                ModelSourceCover.position >= image_count,
+            )
+            .order_by(ModelSourceCover.position)
+        ).all()
+        prepared: list[StaleSourceImage] = []
+        for cover in stale:
+            assert cover.id is not None
+            deletion = prepare_owned_key_deletion(
+                session,
+                backend,
+                cover.storage_key,
+                resource_kind="model_source_cover",
+                resource_id=cover.id,
+                required_proof=True,
+                allow_unverified=_verify_by_content(backend),
+            )
+            assert deletion is not None
+            prepared.append(
+                StaleSourceImage(
+                    provenance_source_id, cover.id, cover.position, deletion
+                )
+            )
+    return prepared
+
+
+def detach_stale_image(session: Session, stale: StaleSourceImage) -> None:
+    """Remove the gallery row under the caller's source and cover locks."""
+    begin_write(session, immediate=True)
+    cover = session.exec(
+        select(ModelSourceCover)
+        .where(ModelSourceCover.id == stale.cover_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+    if (
+        cover is None
+        or cover.provenance_source_id != stale.provenance_source_id
+        or cover.position != stale.position
+        or cover.storage_key != stale.deletion.receipt.key
+    ):
+        raise SourceCoverChangedError("source_cover_changed")
+    for lease in session.exec(
+        select(StagingLease)
+        .where(StagingLease.model_source_cover_id == cover.id)
+        .with_for_update()
+    ).all():
+        session.delete(lease)
+    session.delete(cover)
+    session.flush()
+
+
+def retire_stale_image(session: Session, stale: StaleSourceImage) -> None:
+    """Queue the removed image's bytes once its row is gone."""
+    enqueue_prepared_owned_deletion(session, stale.deletion, required_proof=True)
 
 
 class _ReceiptBindingError(RuntimeError):

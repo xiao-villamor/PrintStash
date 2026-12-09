@@ -1744,6 +1744,36 @@ def _attach_capture_cover(
     return result if isinstance(result, source_covers.SourceCoverCandidate) else True
 
 
+def _prepare_stale_gallery(
+    session: Session, cover_writes: list[source_covers.SourceCoverCandidate]
+) -> list[source_covers.StaleSourceImage]:
+    """Images an earlier capture left past this capture's gallery.
+
+    Only a source whose cover this capture replaced is trimmed: a capture that
+    carried no images leaves the earlier gallery in place.
+    """
+    counts: dict[int, int] = {}
+    for candidate in cover_writes:
+        source_id = candidate.provenance_source_id
+        counts[source_id] = max(counts.get(source_id, 0), candidate.position + 1)
+    replaced = {
+        candidate.provenance_source_id
+        for candidate in cover_writes
+        if candidate.position == 0
+    }
+    backend = get_backend()
+    return [
+        stale
+        for source_id in sorted(replaced)
+        for stale in source_covers.prepare_stale_images(
+            session,
+            backend,
+            provenance_source_id=source_id,
+            image_count=counts[source_id],
+        )
+    ]
+
+
 def finalize_capture_upload(session: Session, user: User, item_id: int) -> InboxItem:
     row = require_visible(session, user, item_id)
     if row.source_kind == InboxSourceKind.BROWSER and row.state in {
@@ -3449,6 +3479,7 @@ def _finish_import(
         if row is None:
             return
         cover_writes: list[source_covers.SourceCoverCandidate] = []
+        stale_images: list[source_covers.StaleSourceImage] = []
         # The cover intent uses a separate engine-bound transaction. Keep this
         # terminalization session in ``no_autoflush`` until that intent commit
         # is complete; otherwise result upserts or Inbox state assignment can
@@ -3533,6 +3564,8 @@ def _finish_import(
                                 image_result, source_covers.SourceCoverCandidate
                             ):
                                 cover_writes.append(image_result)
+                    if not row.retryable:
+                        stale_images = _prepare_stale_gallery(session, cover_writes)
                 # Byte publication above precedes the short authority transaction.
                 # Never clean staging or commit completion across a retry.
                 if not _lock_import_completion(session, item_id, execution):
@@ -3551,6 +3584,8 @@ def _finish_import(
                         row.retryable = True
                 for cover_write in cover_writes:
                     source_covers.attach_candidate(session, cover_write)
+                for stale in stale_images:
+                    source_covers.detach_stale_image(session, stale)
                 if not row.retryable and not _cleanup_capture_slots(
                     session,
                     row,
@@ -3578,6 +3613,8 @@ def _finish_import(
             session.flush()
             for cover_write in cover_writes:
                 source_covers.adopt_candidate(session, cover_write)
+            for stale in stale_images:
+                source_covers.retire_stale_image(session, stale)
             session.commit()
         except Exception:
             session.rollback()

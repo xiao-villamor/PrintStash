@@ -1641,3 +1641,79 @@ class TestGalleryPublishing:
             source_covers.get(db_session, source.id, position=i).storage_key
             for i in range(3)
         ] == keys
+
+
+class TestStaleGalleryImages:
+    """A new capture with fewer images drops the earlier capture's tail."""
+
+    def _gallery(self, session, backend, source, colors):
+        for position, color in enumerate(colors):
+            candidate = source_covers.prepare_candidate(
+                session,
+                backend,
+                provenance_source_id=source.id,
+                actor_id=None,
+                data=_png(color),
+                content_type="image/png",
+                position=position,
+            )
+            source_covers.attach_candidate(session, candidate)
+            source_covers.adopt_candidate(session, candidate)
+            session.commit()
+
+    def test_a_capture_without_images_keeps_the_earlier_gallery(
+        self, db_session: Session
+    ) -> None:
+        backend = get_backend()
+        source = _source(db_session)
+        db_session.commit()
+        self._gallery(db_session, backend, source, ["red", "navy"])
+
+        assert inbox._prepare_stale_gallery(db_session, []) == []
+
+    def test_only_positions_past_the_new_capture_are_prepared(
+        self, db_session: Session
+    ) -> None:
+        backend = get_backend()
+        source = _source(db_session)
+        db_session.commit()
+        self._gallery(db_session, backend, source, ["red", "navy", "white"])
+
+        stale = source_covers.prepare_stale_images(
+            db_session, backend, provenance_source_id=source.id, image_count=2
+        )
+
+        assert [image.position for image in stale] == [2]
+        assert db_session.exec(select(StorageDeleteIntent)).all() == []
+
+    def test_a_gallery_image_replaced_after_preparation_is_not_removed(
+        self, db_session: Session
+    ) -> None:
+        backend = get_backend()
+        source = _source(db_session)
+        db_session.commit()
+        self._gallery(db_session, backend, source, ["red", "navy"])
+        (stale,) = source_covers.prepare_stale_images(
+            db_session, backend, provenance_source_id=source.id, image_count=1
+        )
+        db_session.rollback()
+        replacement = source_covers.prepare_candidate(
+            db_session,
+            backend,
+            provenance_source_id=source.id,
+            actor_id=None,
+            data=_png("white"),
+            content_type="image/png",
+            position=1,
+        )
+        source_covers.attach_candidate(db_session, replacement)
+        source_covers.adopt_candidate(db_session, replacement)
+        db_session.commit()
+
+        with pytest.raises(source_covers.SourceCoverChangedError):
+            source_covers.detach_stale_image(db_session, stale)
+        db_session.rollback()
+
+        current = source_covers.get(db_session, source.id, position=1)
+        assert current is not None
+        assert current.storage_key == replacement.publication.receipt.key
