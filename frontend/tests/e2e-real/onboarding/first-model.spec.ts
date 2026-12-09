@@ -37,7 +37,21 @@ test.describe("Browser onboarding", () => {
     const password = page.getByLabel("Contraseña", { exact: true });
     const confirmation = page.getByLabel("Confirmar contraseña", { exact: true });
 
-    await expect(progress.getByRole("listitem")).toHaveCount(4);
+    await expect(progress.getByRole("listitem")).toHaveCount(5);
+    // Every step label, the longest being "Almacenamiento", stays on one line.
+    const stepBounds = await progress
+      .getByRole("listitem")
+      .evaluateAll((items) => items.map((item) => item.getBoundingClientRect()));
+    expect(new Set(stepBounds.map((bounds) => bounds.top)).size).toBe(1);
+    expect(new Set(stepBounds.map((bounds) => bounds.height)).size).toBe(1);
+    const labelLines = await progress.getByRole("listitem").evaluateAll((items) =>
+      items.map((item) => {
+        const label = document.createRange();
+        label.selectNodeContents(item.lastElementChild!);
+        return new Set([...label.getClientRects()].map((line) => line.top)).size;
+      }),
+    );
+    expect(labelLines).toEqual([1, 1, 1, 1, 1]);
     await expect(progress.locator('[aria-current="step"]')).toHaveText(/Cuenta/);
     await expectCenteredSetupCard(frame);
     const passwordBounds = (await password.boundingBox())!;
@@ -127,6 +141,18 @@ test.describe("Browser onboarding", () => {
         fullPage: true,
       });
       await page.getByRole("button", { name: "Continue", exact: true }).press("Enter");
+      await expect(page.getByRole("heading", { name: "Record printer telemetry" })).toBeFocused();
+      await expect(
+        page.getByRole("list", { name: "Setup progress" }).locator('[aria-current="step"]'),
+      ).toHaveText(/Telemetry/);
+      const record = page.getByRole("switch", { name: "Record printer telemetry" });
+      await expect(record).toHaveAttribute("aria-checked", "false");
+      await record.press("Space");
+      await expect(record).toHaveAttribute("aria-checked", "true");
+      await page.getByRole("radio", { name: /^15 seconds/ }).check();
+      await expectCenteredSetupCard(frame);
+      await page.screenshot({ path: testInfo.outputPath("telemetry-desktop.png"), fullPage: true });
+      await page.getByRole("button", { name: "Continue", exact: true }).press("Enter");
       await expect(
         page.getByRole("heading", { name: "Review before creating your account" }),
       ).toBeVisible();
@@ -134,6 +160,11 @@ test.describe("Browser onboarding", () => {
       await expect(summary.getByText("Sage", { exact: true })).toBeVisible();
       await expect(summary.getByText("Off", { exact: true })).toBeVisible();
       await expect(summary.getByText("6 views · top and bottom")).toBeVisible();
+      const telemetrySummary = summary
+        .locator("section")
+        .filter({ has: page.getByRole("heading", { name: "Telemetry" }) });
+      await expect(telemetrySummary.getByText("On", { exact: true })).toBeVisible();
+      await expect(telemetrySummary.getByText("15 seconds", { exact: true })).toBeVisible();
       await expectCenteredSetupCard(frame);
       await page.screenshot({ path: testInfo.outputPath("review-desktop.png"), fullPage: true });
       let accountRequests = 0;
@@ -176,6 +207,13 @@ test.describe("Browser onboarding", () => {
         preview_floor_grid: false,
         derivatives_previews_enabled: true,
         derivatives_previews_include_poles: true,
+      });
+      const sampling = await page.request.get("/api/v1/analytics/telemetry/sampling");
+      expect(sampling.ok()).toBe(true);
+      expect(await sampling.json()).toMatchObject({
+        enabled: true,
+        interval: "15s",
+        source: "settings",
       });
       await collapseNavigationSidebar(page);
       await page.screenshot({

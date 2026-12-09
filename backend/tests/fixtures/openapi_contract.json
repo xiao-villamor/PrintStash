@@ -26209,6 +26209,16 @@
             ],
             "title": "Storage Provider Config"
           },
+          "telemetry_sampling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetupTelemetrySampling"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "thumb_dir": {
             "anyOf": [
               {
@@ -26545,6 +26555,16 @@
             "title": "Storage Choice Required",
             "type": "boolean"
           },
+          "telemetry_sampling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetupTelemetryStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "unavailable_reason": {
             "anyOf": [
               {
@@ -26812,6 +26832,48 @@
           }
         },
         "title": "SetupStorageRequest",
+        "type": "object"
+      },
+      "SetupTelemetrySampling": {
+        "additionalProperties": false,
+        "description": "Whether and how often printer telemetry is sampled, chosen in the wizard.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/TelemetryInterval"
+          }
+        },
+        "required": [
+          "enabled",
+          "interval"
+        ],
+        "title": "SetupTelemetrySampling",
+        "type": "object"
+      },
+      "SetupTelemetryStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/TelemetryInterval"
+          }
+        },
+        "required": [
+          "enabled",
+          "interval",
+          "available"
+        ],
+        "title": "SetupTelemetryStatus",
         "type": "object"
       },
       "ShareLinkCreate": {

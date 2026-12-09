@@ -5682,6 +5682,8 @@
   "setup.stepAccount": "Account",
   "setup.stepStorage": "Storage",
   "setup.stepAppearance": "Appearance",
+  "setup.stepTelemetry": "Telemetry",
+  "setup.editTelemetry": "Edit telemetry",
   "setup.previewViews": "Preview views",
   "setup.previewViewsSingle": "1 thumbnail",
   "setup.previewViewsAngles": "4 angled views",
