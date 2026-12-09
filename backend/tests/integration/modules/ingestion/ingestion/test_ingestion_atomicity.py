@@ -35,6 +35,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.core.config import _overlay
 from app.core.errors import OperationError
+from app.core.time import utcnow
 from app.db.models import (
     File,
     FileType,
@@ -213,6 +214,76 @@ class TestPersistArtifact:
             len(db_session.exec(select(Model).where(Model.hash == dedup_hash)).all())
             == 1
         )
+
+
+class TestIndexedInPlace:
+    """A file indexed where it lies publishes nothing.
+
+    Its version is reserved in the transaction that records its row, not in
+    one of its own before a publication that never happens: a scan pays one
+    write transaction per file instead of two, and a file that fails to
+    record leaves no gap in its Model's versions.
+    """
+
+    def _indexed(self, db_session: Session, tmp_path: Path, staged: Path):
+        library = build_external_library(db_session, tmp_path)
+        return ingestion.ExternalIndexed(
+            str(staged),
+            library.id,
+            source_key=staged.name,
+            verified_at=utcnow(),
+        )
+
+    def test_a_failed_record_consumes_no_version(
+        self,
+        db_session: Session,
+        storage,
+        model: Model,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        staged = _staged(tmp_path)
+        destination = self._indexed(db_session, tmp_path, staged)
+        before = model.next_file_version
+
+        def _boom(*_args, **_kwargs):
+            raise RuntimeError("metadata boom")
+
+        _boom.model_fields = ingestion.Metadata.model_fields
+        monkeypatch.setattr(ingestion, "Metadata", _boom)
+        with pytest.raises(RuntimeError, match="metadata boom"):
+            _persist(db_session, model, staged, destination=destination)
+
+        db_session.rollback()
+        db_session.refresh(model)
+        assert model.next_file_version == before
+
+    def test_reserves_its_version_with_its_row(
+        self, db_session: Session, storage, model: Model, tmp_path: Path
+    ) -> None:
+        staged = _staged(tmp_path)
+        destination = self._indexed(db_session, tmp_path, staged)
+        events: list[str] = []
+
+        def statement(_conn, _cursor, sql, *_rest) -> None:
+            if "next_file_version" in sql and sql.lstrip().upper().startswith("UPDATE"):
+                events.append("reserve")
+            elif sql.lstrip().upper().startswith("INSERT INTO FILES"):
+                events.append("record")
+
+        def commit(_conn) -> None:
+            events.append("commit")
+
+        event.listen(Engine, "before_cursor_execute", statement)
+        event.listen(Engine, "commit", commit)
+        try:
+            _persist(db_session, model, staged, destination=destination)
+        finally:
+            event.remove(Engine, "before_cursor_execute", statement)
+            event.remove(Engine, "commit", commit)
+
+        reserved, recorded = events.index("reserve"), events.index("record")
+        assert "commit" not in events[reserved:recorded]
 
 
 class TestModelSlugs:
