@@ -969,6 +969,51 @@ describe("popup browser adapters", () => {
   const pairedDevice = { vault: "https://prints.example.com", deviceCredential: "test-device" };
   const readyVault = () => response({ status: "ok", name: "PrintStash" });
 
+  it("asks to pair again when the server no longer knows this browser", async () => {
+    // A reset or reinstalled server answers its health check but rejects the
+    // old pairing. Saying so at once beats a review that fails on Import.
+    await fakeBrowser.storage.local.set(pairedDevice);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/health"))
+          return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+        if (path.endsWith("/capture-capabilities")) return new Response(null, { status: 401 });
+        throw new Error(`Unexpected request: ${path}`);
+      }),
+    );
+    await import("../popup.ts");
+    await vi.waitFor(() =>
+      expect(element("#connection-title").textContent).toBe("Connection problem"),
+    );
+    expect(element("#connection-detail").textContent).toBe(
+      "Reconnect PrintStash to continue importing.",
+    );
+    expect(element("#connection-panel").hidden).toBe(false);
+    expect(button("#capture").disabled).toBe(true);
+    // The saved server stays so pairing again needs only a new code.
+    expect(await fakeBrowser.storage.local.get()).toMatchObject(pairedDevice);
+  });
+
+  it("keeps the connection when the capture settings fail for another reason", async () => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/health"))
+          return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+        if (path.endsWith("/capture-capabilities")) return new Response(null, { status: 503 });
+        throw new Error(`Unexpected request: ${path}`);
+      }),
+    );
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(element("#connection-title").textContent).toBe("Connected"));
+    await settle();
+    expect(element("#connection-title").textContent).toBe("Connected");
+  });
+
   it("identifies the server when connection permission is denied", async () => {
     fakeBrowser.permissions.request = vi.fn().mockResolvedValue(false);
     await import("../popup.ts");

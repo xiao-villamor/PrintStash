@@ -635,8 +635,13 @@ async function primeImportContext(config: Config, authorization: string) {
       showCaptureOutcome("Already in PrintStash", url, "Open");
       importAgainButton.hidden = false;
     }
-  } catch {
-    // The server still checks for an existing Pending Import at creation.
+  } catch (error) {
+    if (error instanceof CaptureAuthenticationError && !controller.signal.aborted) {
+      // A reset or reinstalled server: ask to pair now, before a review that
+      // could only fail on Import.
+      recoverCaptureConnection();
+    }
+    // Otherwise the server still checks for an existing Pending Import at creation.
   } finally {
     if (importContext === controller) {
       checkingImportContext = false;
