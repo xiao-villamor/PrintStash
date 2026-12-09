@@ -2840,6 +2840,17 @@ describe("SettingsPanel", () => {
       ).toHaveLength(0);
     });
 
+    it("describes PrintStash as a 3D printing workspace", async () => {
+      renderSettings({ at: "/settings?section=about" });
+
+      const version = await screen.findByRole("group", { name: "Version" });
+      expect(
+        within(version).getByText(
+          "A self-hosted 3D printing workspace, from model library to printer.",
+        ),
+      ).toBeVisible();
+    });
+
     it("shows the version running", async () => {
       renderSettings({ at: "/settings?section=about" });
 

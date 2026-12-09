@@ -76,9 +76,9 @@ app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
     description=(
-        "Self-hosted, Plex-style asset management for 3D printing workflows. "
-        "Stages 1–3: headless API, OrcaSlicer ingestion, categories/tags, and "
-        "Klipper/Moonraker integration with live state + print history."
+        "Self-hosted 3D printing workspace, from model library to printer: "
+        "Models and Revisions, slicer ingestion, printers, filament, and print "
+        "history."
     ),
     lifespan=app_lifespan,
 )
