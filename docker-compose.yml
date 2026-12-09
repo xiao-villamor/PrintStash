@@ -8,6 +8,12 @@ services:
     image: ${PRINTSTASH_IMAGE:-ghcr.io/xiao-villamor/printstash}:${PRINTSTASH_VERSION:-latest}
     restart: unless-stopped
     stop_grace_period: 60s
+    logging:
+      # Rotate container logs so a long-running install cannot fill the disk.
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - "${PRINTSTASH_HTTP_PORT:-3000}:3000"
     environment:

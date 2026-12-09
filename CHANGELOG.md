@@ -38,6 +38,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Changed
 
+- The default `docker-compose.yml` rotates the container's logs, keeping three files of 10 MB, so a long-running install no longer grows its log without limit. Docker applies it when the container is recreated (`docker compose up -d`).
 - Statistics catches up with a large print history several times faster. Each batch of prints passed its ids to the analytics database in a form that took ten times longer to read than the lookup itself.
 - Search indexing after a library scan does a fraction of the work. A scan indexed each Model once for every folder above it, because each folder it created asked for its whole contents to be indexed again; a new collection now indexes only itself. Each indexing page also reuses its prepared queries instead of building them again, which halves its cost when Models change one at a time.
 - An open Tasks panel downloads less while imports and scans run. `GET /api/v1/jobs` lists an archive, page or collection review manifest without its entries, files or members; `GET /api/v1/jobs/{job_id}` still returns the whole result. A library scan reports its progress once a second instead of four times.

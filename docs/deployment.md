@@ -2,8 +2,8 @@
 
 For a new installation, use [docker-compose.yml](../docker-compose.yml). It runs
 PrintStash as one container — web UI and full API, with SQLite and local
-storage. The short file uses the image's built-in defaults; you only add
-settings you need. For every setting, PostgreSQL or S3, see
+storage. The short file uses the image's built-in defaults and rotates the
+container's logs (three files of 10 MB); you only add settings you need. For every setting, PostgreSQL or S3, see
 [Advanced deployment](#advanced-deployment-every-setting-postgresql-and-s3).
 
 ## Install
