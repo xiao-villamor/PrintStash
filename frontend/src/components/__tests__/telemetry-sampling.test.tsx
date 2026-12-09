@@ -20,7 +20,7 @@ function renderCard(routes: RouteTable = {}) {
 }
 
 describe("TelemetrySamplingSettingsCard", () => {
-  it("saves a changed interval and reports the new source", async () => {
+  it("reports the Settings source once a changed interval is saved", async () => {
     const user = userEvent.setup();
     const card = renderCard({
       "PUT /api/v1/analytics/telemetry/sampling": () =>
@@ -42,7 +42,7 @@ describe("TelemetrySamplingSettingsCard", () => {
     );
   });
 
-  it("keeps the draft and shows the failure when saving fails", async () => {
+  it("keeps the draft when saving fails", async () => {
     const user = userEvent.setup();
     renderCard({
       "PUT /api/v1/analytics/telemetry/sampling": () =>

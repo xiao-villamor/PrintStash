@@ -39,7 +39,7 @@ function renderStep(routes: RouteTable = {}, auth = adminSession()) {
 }
 
 describe("SetupTelemetryPage", () => {
-  it("saves a slower interval and returns to getting started", async () => {
+  it("returns to getting started with a slower interval saved", async () => {
     const user = userEvent.setup();
     const step = renderStep({
       "PUT /api/v1/analytics/telemetry/sampling": () =>
@@ -59,7 +59,7 @@ describe("SetupTelemetryPage", () => {
     ]);
   });
 
-  it("turns telemetry off and disables the interval choice", async () => {
+  it("disables the interval choice while telemetry is off", async () => {
     const user = userEvent.setup();
     const step = renderStep({
       "PUT /api/v1/analytics/telemetry/sampling": () =>
