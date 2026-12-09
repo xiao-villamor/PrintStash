@@ -32,7 +32,7 @@ from app.db.models import (
     SearchDependency,
     SearchProjectionRequest,
 )
-from app.db.projections import ContentSource
+from app.db.projections import NEW_COLLECTION, ContentSource
 from app.db.transactions import begin_write
 from app.modules.library.library_search import effective_tag_pairs
 from app.modules.search.passages import (
@@ -64,6 +64,10 @@ def _page_read(kind: str, collection_found: bool):
     """
     source_kind = bindparam(_SOURCE_KIND, type_=String)
     source_id = bindparam(_SOURCE_ID, type_=Integer)
+    if kind == NEW_COLLECTION:
+        return _keyset(
+            select(literal("collection").label("kind"), source_id.label("subject_id"))
+        )
     statements = [
         select(
             SearchDependency.subject_type.label("kind"),
@@ -122,7 +126,12 @@ def _page_read(kind: str, collection_found: bool):
                 pairs.c.tag_id == source_id
             )
         )
-    subjects = union(*statements).subquery()
+    return _keyset(union(*statements))
+
+
+def _keyset(statement):
+    """Page ``statement``'s (kind, subject_id) rows after the bound cursor."""
+    subjects = statement.subquery()
     after_kind = bindparam(_AFTER_KIND, type_=String)
     return (
         select(subjects.c.kind, subjects.c.subject_id)

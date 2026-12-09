@@ -53,7 +53,7 @@ from app.db.models import (
     Tag,
     User,
 )
-from app.db.projections import content_changed
+from app.db.projections import NEW_COLLECTION, content_changed
 from app.db.scopes import live
 from app.db.session import get_session
 from app.modules.derivatives import repair
@@ -349,7 +349,7 @@ def create_collection(
 
     collection = Collection(name=name, slug=slug, parent_id=parent_id, path=path)
     session.add(collection)
-    content_changed(session, "collection", (row.id for row in (collection,)))
+    content_changed(session, NEW_COLLECTION, (row.id for row in (collection,)))
     session.commit()
     session.refresh(collection)
     return _collection_read(session, current_user, collection, model_count=0)

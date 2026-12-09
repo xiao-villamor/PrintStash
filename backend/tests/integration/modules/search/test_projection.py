@@ -14,6 +14,7 @@ from sqlmodel import delete, select
 
 from app.db.models import ModelTagLink, SearchPassage, SearchProjectionRequest
 from app.db.projections import (
+    NEW_COLLECTION,
     ContentSource,
     bind_content_projection,
     content_changed,
@@ -300,6 +301,18 @@ class TestAffectedSubjects:
             },
             {SearchSubject(SubjectType.MODEL, inside.id)},
         ]
+
+    def test_a_new_collection_reaches_only_itself(
+        self, db_session, make_collection, make_model
+    ):
+        collection = make_collection("Shelf")
+        make_model("Already inside", collection=collection)
+
+        reached = list(
+            affected_subjects(db_session, ContentSource(NEW_COLLECTION, collection.id))
+        )
+
+        assert reached == [SearchSubject(SubjectType.COLLECTION, collection.id)]
 
     def test_a_deleted_collection_still_reaches_itself(self, db_session):
         # Its passages are removed by projecting it to nothing.

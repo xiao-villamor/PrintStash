@@ -10,7 +10,7 @@ from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core.errors import OperationError
 from app.db.models import Collection, Tag
-from app.db.projections import content_changed
+from app.db.projections import NEW_COLLECTION, content_changed
 from app.db.scopes import live, trashed
 from app.db.text_bounds import column_length
 from app.modules.storage.storage import bounded_slug, ensure_unique_slug, slugify
@@ -126,7 +126,7 @@ def resolve_or_create_collection(
                 at_path,
             )
             if created:
-                content_changed(session, "collection", (existing.id,))
+                content_changed(session, NEW_COLLECTION, (existing.id,))
                 session.commit()
                 session.refresh(existing)
         if existing.deleted_at is not None:
@@ -187,7 +187,7 @@ def resolve_or_create_mirrored_collection(
                 path=collection_child_path(parent_path, slug),
             )
             session.add(existing)
-            content_changed(session, "collection", (row.id for row in (existing,)))
+            content_changed(session, NEW_COLLECTION, (row.id for row in (existing,)))
             session.commit()
             session.refresh(existing)
         elif existing.deleted_at is not None:
@@ -232,7 +232,7 @@ def resolve_or_create_collection_in_transaction(
                 select(Collection).where(Collection.path == path),
             )
             if created:
-                content_changed(session, "collection", (existing.id,))
+                content_changed(session, NEW_COLLECTION, (existing.id,))
                 session.flush()
         if existing.deleted_at is not None:
             existing.deleted_at = None
