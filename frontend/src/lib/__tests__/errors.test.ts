@@ -297,6 +297,20 @@ describe("getErrorMessage", () => {
     );
   });
 
+  it("keeps a server failure's free-text detail out of the message", () => {
+    // A 5xx detail that is not a code can carry internals such as paths or
+    // provider responses; only a code is safe to repeat to the user.
+    expect(
+      userMessage(new ApiError(503, "internal private detail at /srv/data", "", "3f9a1c2b4d5e")),
+    ).toBe("The server had a problem. Try again in a moment. Reference: 3f9a1c2b4d5e");
+  });
+
+  it("names a server failure's bare HTTP status", () => {
+    expect(userMessage(new ApiError(502, "502", ""))).toBe(
+      "The server had a problem. Try again in a moment. Error: HTTP 502",
+    );
+  });
+
   it("adds the reference to an explained server failure", () => {
     expect(userMessage(new ApiError(500, "backup_download_failed", "", "3f9a1c2b4d5e"))).toMatch(
       / Reference: 3f9a1c2b4d5e$/,
