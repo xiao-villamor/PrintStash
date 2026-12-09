@@ -1333,6 +1333,56 @@ class TestCandidatePublication:
         assert db_session.exec(select(StorageDeleteIntent)).all() == []
 
 
+class TestCoversOnStorageWithoutFileIdentity:
+    """FUSE, NFS and SMB volumes prove ownership only by the stored bytes."""
+
+    def _adopt(self, session, backend, source, color):
+        candidate = source_covers.prepare_candidate(
+            session,
+            backend,
+            provenance_source_id=source.id,
+            actor_id=None,
+            data=_png(color),
+            content_type="image/png",
+        )
+        source_covers.attach_candidate(session, candidate)
+        source_covers.adopt_candidate(session, candidate)
+        session.commit()
+        return candidate
+
+    def test_a_new_capture_replaces_the_previous_source_cover(
+        self, db_session, storage_without_file_identity
+    ):
+        backend = get_backend()
+        source = _source(db_session)
+        db_session.commit()
+        first = self._adopt(db_session, backend, source, "red")
+
+        second = self._adopt(db_session, backend, source, "navy")
+
+        assert (
+            source_covers.get(db_session, source.id).storage_key
+            == second.publication.receipt.key
+        )
+        intents = db_session.exec(select(StorageDeleteIntent)).all()
+        assert [intent.key for intent in intents] == [first.publication.receipt.key]
+
+    def test_removing_a_source_cover_retires_its_bytes(
+        self, db_session, storage_without_file_identity
+    ):
+        backend = get_backend()
+        source = _source(db_session)
+        db_session.commit()
+        cover = self._adopt(db_session, backend, source, "red")
+
+        assert source_covers.delete(db_session, backend, source.id)
+        db_session.commit()
+
+        assert source_covers.get(db_session, source.id) is None
+        intents = db_session.exec(select(StorageDeleteIntent)).all()
+        assert [intent.key for intent in intents] == [cover.publication.receipt.key]
+
+
 class TestCommittedCoverCleanup:
     def test_replacement_rollback_does_not_restore_a_concurrently_deleted_cover(
         self, tmp_path, monkeypatch

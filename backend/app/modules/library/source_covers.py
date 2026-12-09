@@ -28,6 +28,7 @@ from app.modules.storage.storage_backend.contracts import (
     StorageBackend,
     StorageCollisionError,
     StorageObjectInfo,
+    StorageTier,
 )
 from app.modules.storage.storage_deletion import (
     PreparedOwnedDeletion,
@@ -81,6 +82,12 @@ class SourceCoverChangedError(RuntimeError):
     """The observed cover no longer belongs to the preparation generation."""
 
 
+def _verify_by_content(backend: StorageBackend) -> bool:
+    """Below the verified tier a creation receipt never matches again (FUSE,
+    NFS, SMB), so a cover's recorded SHA-256 is its only proof of ownership."""
+    return backend.capabilities.tier is not StorageTier.VERIFIED
+
+
 def prepare_candidate(
     session: Session,
     backend: StorageBackend,
@@ -113,6 +120,7 @@ def prepare_candidate(
                 resource_kind="model_source_cover",
                 resource_id=existing.id,
                 required_proof=True,
+                allow_unverified=_verify_by_content(backend),
             )
             if existing is not None
             else None
@@ -897,6 +905,7 @@ def delete(
         required_proof=True,
         resource_kind="model_source_cover",
         resource_id=observed.id,
+        allow_unverified=_verify_by_content(backend),
     )
     assert prepared is not None
     begin_write(session, immediate=True)
