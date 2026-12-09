@@ -541,4 +541,31 @@ describe("OpenDesign Model card facts", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
+
+  it("renders again only when its own props change", () => {
+    // Rendering reads the Model's id; comparing props for a skipped render does not.
+    let reads = 0;
+    const base = { ...model, gcode_file_count: 0 };
+    const counted: ModelListItem = {
+      ...base,
+      get id() {
+        reads += 1;
+        return base.id;
+      },
+    };
+    const onEditTags = vi.fn<(model: ModelListItem) => void>();
+    function Grid({ tick, selected }: { tick: number; selected: boolean }) {
+      return (
+        <div data-tick={tick}>
+          <ModelCard model={counted} selected={selected} onEditTags={onEditTags} />
+        </div>
+      );
+    }
+    const app = renderModelCard(<Grid tick={0} selected={false} />);
+    const mounted = reads;
+    app.rerender(<Grid tick={1} selected={false} />);
+    expect(reads).toBe(mounted);
+    app.rerender(<Grid tick={2} selected />);
+    expect(reads).toBeGreaterThan(mounted);
+  });
 });
