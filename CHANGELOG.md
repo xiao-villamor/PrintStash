@@ -5,6 +5,7 @@
 ### Added
 
 - Browser extension: **Cancel import** stops a running import.
+- Browser extension: the in-page panel grows out of its button and closes along the same path, tabs and review steps fade in with the app's section timing, buttons respond to presses, gallery images fade in as they load, and the chosen gallery cover is marked **Cover** on its image. Reduced motion shows every change at once.
 
 ### Fixed
 
@@ -17,6 +18,7 @@
 - Importing a publication again into a Model that already has its gallery cover no longer fails with `storage_ownership_unverified` on storage without file identity (FUSE shares such as Unraid, NFS, SMB).
 - Importing a publication again with fewer images no longer keeps the earlier capture's extra images, so the gallery shows only the images you chose, each once.
 - Browser extension: Printables imports keep the gallery of newer publications, which store each image in its own folder, instead of showing **Gallery unavailable**.
+- Browser extension: a long import shows a progress bar for the whole selection and keeps naming the file in flight; the byte count no longer replaces the step. The bar clears while PrintStash imports the files.
 - PrintStash no longer restarts in a loop on x86-64 CPUs older than Haswell, such as Sandy Bridge and Ivy Bridge Xeons. DuckDB 2.0 publishes its x86-64 builds for newer CPUs only, so the analytics projection crashed the whole process with `Illegal instruction`. The amd64 image now also carries a DuckDB build for any x86-64 CPU and uses it automatically on an older one. Analytics keeps working there, slightly slower than on a newer CPU. An installation that runs from source on such a CPU pauses analytics instead of crashing.
 
 ## 0.17.0

@@ -184,6 +184,20 @@
               Code: <code id="status-code"></code>
             </p>
           </section>
+          <div id="transfer-progress" class="transfer-progress" hidden>
+            <div
+              id="transfer-bar"
+              class="transfer-bar"
+              role="progressbar"
+              aria-label="Transfer progress"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+            >
+              <span class="transfer-fill"></span>
+            </div>
+            <p id="transfer-bytes" class="transfer-bytes"></p>
+          </div>
           <button id="capture" class="primary" type="button" disabled>Send to PrintStash</button>
           <button id="cancel-import" class="text-button" type="button" hidden>Cancel import</button>
           <button id="open-inbox" class="primary" type="button" hidden>Review in PrintStash</button>

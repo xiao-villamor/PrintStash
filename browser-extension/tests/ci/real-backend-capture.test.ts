@@ -223,7 +223,9 @@ describe("production extension capture against a real backend", () => {
         },
       },
       progress: () => {},
-      uploadProgress: (loaded) => progressed.push(loaded),
+      transferProgress: ({ phase, loaded }) => {
+        if (phase === "upload") progressed.push(loaded);
+      },
     });
     const partsReceipt = await readJson<{ slots: Array<{ state: string; size_bytes: number }> }>(
       await fetch(`${vault}/api/v1/inbox/${behindProxy.id}/capture-upload`, {

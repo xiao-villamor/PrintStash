@@ -2,6 +2,16 @@ import { httpPanelNetwork, vaultFetch } from "./vault-fetch.ts";
 
 export type ByteProgress = (loaded: number, total: number | null) => void;
 
+/** How far a capture has moved: its whole selection, and the file in flight. */
+export type TransferUpdate = {
+  /** Share of the selected files and images moved, from 0 to 1. */
+  fraction: number;
+  phase: "download" | "upload";
+  /** Bytes of the file in flight; `total` is null when its size is unknown. */
+  loaded: number;
+  total: number | null;
+};
+
 /** Encoded Content-Length describes wire bytes, not the decoded stream we consume. */
 export function downloadProgress(response: Response, progress?: ByteProgress) {
   const length = response.headers.get("Content-Length");

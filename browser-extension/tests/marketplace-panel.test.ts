@@ -37,6 +37,75 @@ describe("marketplace panel", () => {
     expect(frame.isConnected).toBe(true);
     expect(root.activeElement).toBe(button);
   });
+  describe("while its exit animates", () => {
+    function openPanel() {
+      mount();
+      const root = host().shadowRoot!;
+      const button = root.querySelector("button")!;
+      const frame = root.querySelector("iframe")!;
+      // jsdom applies no stylesheet timing; give the frame the panel's exit.
+      frame.style.transitionDuration = "200ms";
+      button.click();
+      return { button, frame };
+    }
+
+    it("stays visible but inert until the exit ends", () => {
+      const { button, frame } = openPanel();
+      expect(frame.dataset.state).toBe("open");
+      button.click();
+      expect(frame.dataset.state).toBe("closed");
+      expect(frame.inert).toBe(true);
+      expect(frame.hidden).toBe(false);
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+      frame.dispatchEvent(new Event("transitionend"));
+      expect(frame.hidden).toBe(true);
+    });
+
+    it("hides after the exit time when no transitionend arrives", () => {
+      vi.useFakeTimers();
+      try {
+        const { button, frame } = openPanel();
+        button.click();
+        vi.advanceTimersByTime(199);
+        expect(frame.hidden).toBe(false);
+        vi.advanceTimersByTime(100);
+        expect(frame.hidden).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("reopens from the visible pose without hiding", () => {
+      vi.useFakeTimers();
+      try {
+        const { button, frame } = openPanel();
+        button.click();
+        button.click();
+        vi.advanceTimersByTime(1000);
+        frame.dispatchEvent(new Event("transitionend"));
+        expect(frame.hidden).toBe(false);
+        expect(frame.inert).toBe(false);
+        expect(frame.dataset.state).toBe("open");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("hides at once with reduced motion", () => {
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn((query: string) => ({ matches: query.includes("reduce") })),
+      );
+      try {
+        const { button, frame } = openPanel();
+        button.click();
+        expect(frame.hidden).toBe(true);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+  });
+
   it("ignores dismissal from the marketplace window", () => {
     mount();
     const root = document.getElementById("printstash-capture-panel")!.shadowRoot!;

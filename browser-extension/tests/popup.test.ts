@@ -3458,6 +3458,186 @@ describe("popup browser adapters", () => {
     if (!expected.length) expect(JSON.parse(requests[0])).not.toHaveProperty("gallery");
   });
 
+  it("hides the transfer bar once the files have arrived and PrintStash imports them", async () => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
+      {
+        id: 42,
+        title: "Torch planter",
+        url: "https://makerworld.com/en/models/52226#profileId-58047",
+      },
+    ]);
+    fakeBrowser.scripting.executeScript = vi
+      .fn()
+      .mockResolvedValueOnce([{ result: null }])
+      .mockResolvedValueOnce([{ result: { pageTitle: "Torch planter", jsonLd: [] } }])
+      .mockResolvedValueOnce([
+        {
+          result: {
+            ok: true,
+            metadata: {
+              fixtureVersion: "makerworld-design-service-v1",
+              sourceItemId: "52226",
+              source: { title: "Torch planter" },
+              files: [{ id: "58047", filename: "planter.3mf", fileType: "other" }],
+            },
+          },
+        },
+      ])
+      .mockResolvedValueOnce([{ result: [] }])
+      .mockResolvedValueOnce([
+        {
+          result: {
+            ok: true,
+            links: [{ id: "58047", url: "https://makerworld.bblmw.com/planter.3mf" }],
+          },
+        },
+      ]);
+    // Bytes go through fetch, so every request stays in this test.
+    vi.stubGlobal("XMLHttpRequest", undefined);
+    const importing = deferred<Response>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, options: RequestInit = {}) => {
+        const url = new URL(String(input));
+        const path = url.pathname;
+        if (path.endsWith("/health"))
+          return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+        if (path.endsWith("/capture-capabilities"))
+          return response({
+            owner_user_id: 9,
+            import_intent: true,
+            resumable_slots: true,
+            resumable_gallery: true,
+          });
+        if (path.endsWith("/capture-source-status")) return response([]);
+        if (path.endsWith("/capture-sessions"))
+          return response({ item: { id: 90, state: "captured" }, slots: [], recoverable: true });
+        if (url.href === "https://makerworld.bblmw.com/planter.3mf")
+          return new Response(new Uint8Array([1, 2, 3, 4]), {
+            headers: { "Content-Type": "application/octet-stream", "Content-Length": "4" },
+          });
+        if (path.endsWith("/90/capture-files"))
+          return response({
+            ...JSON.parse(stringBody(options)),
+            id: "slot-1",
+            source_file_id: "58047",
+          });
+        if (path.endsWith("/capture-upload-slots/slot-1")) return response({});
+        if (path.endsWith("/90/capture-upload-finalize")) return response({ id: 90 });
+        if (path.endsWith("/90/capture-status")) return importing.promise;
+        throw new Error(`Unexpected request: ${url.href}`);
+      }),
+    );
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+    button("#capture").click();
+    await vi.waitFor(() => expect(button("#capture").textContent).toBe("Import"));
+    button("#capture").click();
+
+    await vi.waitFor(() =>
+      expect(element("#status").textContent).toContain("Importing into PrintStash…"),
+    );
+    expect(element("#transfer-progress").hidden).toBe(true);
+    expect(element("#transfer-bar").getAttribute("aria-valuenow")).toBe("0");
+
+    importing.resolve(
+      response({ state: "completed", completion: "complete", resulting_model_id: 91 }),
+    );
+    await vi.waitFor(() => expect(button("#open-inbox").textContent).toBe("Open in PrintStash"));
+    expect(element("#transfer-progress").hidden).toBe(true);
+  });
+
+  it("shows the whole transfer's progress while a package downloads, and clears it on cancel", async () => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
+      {
+        id: 42,
+        title: "Torch planter",
+        url: "https://makerworld.com/en/models/52226#profileId-58047",
+      },
+    ]);
+    fakeBrowser.scripting.executeScript = vi
+      .fn()
+      .mockResolvedValueOnce([{ result: null }])
+      .mockResolvedValueOnce([{ result: { pageTitle: "Torch planter", jsonLd: [] } }])
+      .mockResolvedValueOnce([
+        {
+          result: {
+            ok: true,
+            metadata: {
+              fixtureVersion: "makerworld-design-service-v1",
+              sourceItemId: "52226",
+              source: { title: "Torch planter" },
+              files: [{ id: "58047", filename: "planter.3mf", fileType: "other" }],
+            },
+          },
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          result: ["one", "two", "three"].map((name) => `https://makerworld.bblmw.com/${name}.png`),
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          result: {
+            ok: true,
+            links: [{ id: "58047", url: "https://makerworld.bblmw.com/planter.3mf" }],
+          },
+        },
+      ]);
+    // Half of the package arrives, then the download waits.
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2]));
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith("/health"))
+          return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+        if (url.pathname.endsWith("/capture-capabilities"))
+          return response({
+            owner_user_id: 9,
+            import_intent: true,
+            resumable_slots: true,
+            resumable_gallery: true,
+          });
+        if (url.pathname.endsWith("/capture-source-status")) return response([]);
+        if (url.pathname.endsWith("/capture-sessions"))
+          return response({ item: { id: 90, state: "captured" }, slots: [], recoverable: true });
+        if (url.href === "https://makerworld.bblmw.com/planter.3mf")
+          return new Response(body, {
+            headers: { "Content-Type": "application/octet-stream", "Content-Length": "4" },
+          });
+        throw new Error(`Unexpected request: ${url.href}`);
+      }),
+    );
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+    button("#capture").click();
+    await vi.waitFor(() => expect(button("#capture").textContent).toBe("Import"));
+    expect(element("#transfer-progress").hidden).toBe(true);
+
+    button("#capture").click();
+    await vi.waitFor(() => expect(element("#transfer-bytes").textContent).toContain("50%"));
+    // The step keeps naming the file while its bytes move.
+    expect(element("#status").textContent).toContain("Downloading 1/1: planter.3mf");
+    expect(element("#transfer-progress").hidden).toBe(false);
+    expect(element("#transfer-bytes").textContent).toBe("Downloading 0.0 MiB · 50%");
+    // One package and three images: half of the first download is 1/16.
+    expect(element("#transfer-bar").getAttribute("aria-valuenow")).toBe("6");
+    expect(element("#transfer-bar").style.getPropertyValue("--transfer-fraction")).toBe("0.0625");
+
+    button("#cancel-import").click();
+    expect(element("#status").textContent).toContain("Import cancelled.");
+    expect(element("#transfer-progress").hidden).toBe(true);
+    expect(element("#transfer-bar").getAttribute("aria-valuenow")).toBe("0");
+  });
+
   it("tries the automatic import again after signing in, without a chosen file", async () => {
     await fakeBrowser.storage.local.set({
       vault: "https://prints.example.com",

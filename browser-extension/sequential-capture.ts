@@ -1,6 +1,11 @@
 import { vaultFetch } from "./vault-fetch.ts";
 import { uploadSlotBytes } from "./slot-upload.ts";
-import { captureTransferFetch, stallGuard, type ByteProgress } from "./transfer-progress.ts";
+import {
+  captureTransferFetch,
+  stallGuard,
+  type ByteProgress,
+  type TransferUpdate,
+} from "./transfer-progress.ts";
 import { CaptureFailure, isAbort } from "./capture-failure.ts";
 import type { ProviderTransfer } from "./provider-adapter.ts";
 import type { ImportIntent } from "./import-status.ts";
@@ -166,14 +171,29 @@ export async function captureSequentialFiles(options: {
     remove(keys: string | string[]): Promise<void>;
   };
   progress(message: string): void;
-  /** Bytes of the file being sent to PrintStash. */
-  uploadProgress?: ByteProgress;
+  /** How far the whole selection has moved, with the bytes of the file in flight. */
+  transferProgress?: (update: TransferUpdate) => void;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
   /** Waits before resending bytes; tests shorten them. */
   retryDelaysMs?: readonly number[];
 }): Promise<{ id: number }> {
   const { vault, authorization, source, candidates, storage, signal, progress } = options;
+  // Each file and gallery image is one unit: half for its download, half for
+  // its upload. A unit already confirmed by an earlier attempt counts as done.
+  let units = candidates.length;
+  let unit = 0;
+  function moved(phase: TransferUpdate["phase"], loaded: number, total: number | null) {
+    const within = total !== null && total > 0 ? Math.min(1, loaded / total) : 0;
+    const share = phase === "download" ? within / 2 : (1 + within) / 2;
+    options.transferProgress?.({
+      fraction: Math.min(1, (unit + share) / Math.max(1, units)),
+      phase,
+      loaded,
+      total,
+    });
+  }
+  const uploadMoved: ByteProgress = (loaded, total) => moved("upload", loaded, total);
   const fetchImpl = options.fetchImpl ?? vaultFetch;
   const base = vault.replace(/\/$/, "");
   const headers = { Authorization: `Bearer ${authorization}`, "Content-Type": "application/json" };
@@ -207,7 +227,7 @@ export async function captureSequentialFiles(options: {
     const guard = stallGuard(undefined, TRANSFER_STALL_MS);
     const transferFetch = captureTransferFetch((loaded, total) => {
       guard.kick();
-      options.uploadProgress?.(loaded, total);
+      uploadMoved(loaded, total);
     }, vaultFetch);
     try {
       return await request(path, init, guard.signal, transferFetch);
@@ -224,7 +244,10 @@ export async function captureSequentialFiles(options: {
     try {
       return await options.download(candidate, {
         signal: guard.signal,
-        progress: () => guard.kick(),
+        progress: (loaded, total) => {
+          guard.kick();
+          moved("download", loaded, total);
+        },
       });
     } catch (error) {
       if (guard.stalled && isAbort(error)) throw stalledFailure("download", error);
@@ -255,7 +278,7 @@ export async function captureSequentialFiles(options: {
       file,
       mediaType,
       parts,
-      progress: options.uploadProgress,
+      progress: uploadMoved,
       signal,
       ...(options.retryDelaysMs ? { retryDelaysMs: options.retryDelaysMs } : {}),
     });
@@ -264,7 +287,10 @@ export async function captureSequentialFiles(options: {
       throw new CaptureRecoveryError("Update PrintStash to preserve the provider gallery.");
     // Older servers retain their established transport and validation contract.
     const files: BrowserCaptureFile[] = [];
-    for (const candidate of candidates) files.push(await downloadFile(candidate));
+    for (const [index, candidate] of candidates.entries()) {
+      unit = index;
+      files.push(await downloadFile(candidate));
+    }
     const result = await captureRichFiles({
       ...options,
       onReady: undefined,
@@ -454,10 +480,13 @@ export async function captureSequentialFiles(options: {
     let total = session.slots
       .filter((s) => s.state === "uploaded")
       .reduce((sum, s) => sum + s.size_bytes, 0);
+    units = candidates.length + (images?.length ?? 0);
     for (const [index, candidate] of candidates.entries()) {
+      unit = index;
       if (session.slots.some((s) => s.source_file_id === candidate.id && s.state === "uploaded"))
         continue;
       progress(`Downloading ${index + 1}/${candidates.length}: ${candidate.filename}`);
+      moved("download", 0, null);
       const upload = await downloadFile(candidate);
       total += upload.file.size;
       if (upload.file.size > CAPTURE_MAX_FILE_SIZE_BYTES || total > CAPTURE_MAX_TOTAL_SIZE_BYTES)
@@ -500,6 +529,7 @@ export async function captureSequentialFiles(options: {
           "PrintStash returned an invalid capture slot receipt. No bytes were sent to that slot.",
         );
       progress(`Transferring ${index + 1}/${candidates.length}: ${candidate.filename}`);
+      moved("upload", 0, null);
       const uploaded = await sendSlot(slot.id, upload.file, upload.mediaType);
       if (!uploaded.ok)
         throw await CaptureRecoveryError.from(
@@ -514,7 +544,9 @@ export async function captureSequentialFiles(options: {
           session.slots.some((slot) => slot.imagePosition === position && slot.state === "uploaded")
         )
           continue;
+        unit = candidates.length + position;
         progress(`Downloading gallery image ${position + 1}/${images.length}`);
+        moved("download", 0, null);
         const upload = await image.download(signal);
         if (
           upload.filename !== image.filename ||
@@ -566,6 +598,7 @@ export async function captureSequentialFiles(options: {
         )
           throw new CaptureRecoveryError("Invalid gallery slot receipt. No image bytes were sent.");
         progress(`Transferring gallery image ${position + 1}/${images.length}`);
+        moved("upload", 0, null);
         const uploaded = await sendSlot(slot.id, upload.file, upload.mediaType);
         if (!uploaded.ok)
           throw await CaptureRecoveryError.from(
@@ -588,6 +621,8 @@ export async function captureSequentialFiles(options: {
           `Cover transfer interrupted (${uploaded.status}). Confirmed model files are preserved.`,
         );
     }
+    unit = units;
+    moved("upload", 0, null);
     progress("Transfer complete. Preparing review…");
     const finalized = await request(`/${session.item.id}/capture-upload-finalize`, {
       method: "POST",

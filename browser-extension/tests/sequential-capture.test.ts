@@ -410,6 +410,7 @@ it("recovers confirmed gallery images after an interrupted transfer", async () =
   const downloads: string[] = [];
   let failSecond = true;
   let finalized = false;
+  let fractions: number[] = [];
   const fetchImpl: typeof fetch = async (input, init) => {
     const path = new URL(String(input)).pathname;
     if (path.endsWith("capture-capabilities"))
@@ -464,6 +465,7 @@ it("recovers confirmed gallery images after an interrupted transfer", async () =
       throw Error("No model download expected");
     },
     progress: () => {},
+    transferProgress: ({ fraction }: { fraction: number }) => fractions.push(fraction),
     gallery: [0, 1, 2].map((position) => ({
       id: String(position).repeat(64),
       filename: `image-${position}.png`,
@@ -483,8 +485,12 @@ it("recovers confirmed gallery images after an interrupted transfer", async () =
   expect(downloads).toEqual(["0", "1"]);
   expect(JSON.stringify(saved)).not.toContain("image-");
   failSecond = false;
+  fractions = [];
   expect(await captureSequentialFiles(options)).toMatchObject({ id: 9 });
   expect(downloads).toEqual(["0", "1", "1", "2"]);
+  // The confirmed first image counts as moved. Each image is half download,
+  // half upload, and the bar ends full.
+  expect(fractions).toEqual([1 / 3, 1 / 2, 2 / 3, 5 / 6, 1]);
   expect(slots.map((slot) => slot.state)).toEqual(["uploaded", "uploaded", "uploaded"]);
   expect(finalized).toBe(true);
   expect(saved).toEqual({});

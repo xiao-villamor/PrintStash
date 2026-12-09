@@ -8,6 +8,7 @@ import {
 } from "../capture-controller.ts";
 import { CaptureFailure } from "../capture-failure.ts";
 import type { CaptureCandidate, ProviderAdapter, ProviderPage } from "../provider-adapter.ts";
+import type { TransferUpdate } from "../transfer-progress.ts";
 
 const page = {
   tabId: 1,
@@ -188,9 +189,10 @@ describe("transferSelection", () => {
     expect(resolve).toHaveBeenCalledTimes(2);
   });
 
-  it("reports download progress by file name", async () => {
+  it("keeps the file's step while its download reports bytes", async () => {
     const server = vault();
     const messages: string[] = [];
+    const updates: TransferUpdate[] = [];
     await transferSelection({
       adapter: adapter({
         download: async (_page, candidate, _resolved, transfer) => {
@@ -201,10 +203,16 @@ describe("transferSelection", () => {
       page,
       draft: draft(),
       selected: candidates.slice(0, 1),
-      transport: { ...server.transport, progress: (message) => messages.push(message) },
+      transport: {
+        ...server.transport,
+        progress: (message) => messages.push(message),
+        transferProgress: (update) => updates.push(update),
+      },
     });
     expect(messages).toContain("Preparing the selected file…");
-    expect(messages.some((message) => message.startsWith("Downloading a.stl:"))).toBe(true);
+    expect(messages).toContain("Downloading 1/1: a.stl");
+    expect(messages.some((message) => message.includes("MiB"))).toBe(false);
+    expect(updates).toContainEqual({ fraction: 0.25, phase: "download", loaded: 1, total: 2 });
   });
 });
 

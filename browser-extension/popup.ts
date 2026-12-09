@@ -16,7 +16,8 @@ import {
   type SourceGalleryImage,
 } from "./source-gallery.ts";
 import { galleryPicker } from "./gallery-picker.ts";
-import { captureTransferFetch, progressLabel } from "./transfer-progress.ts";
+import { captureTransferFetch, progressLabel, type TransferUpdate } from "./transfer-progress.ts";
+import { revealContent } from "./content-reveal.ts";
 import { collectionCombobox } from "./collection-combobox.ts";
 import {
   captureDestinations,
@@ -192,6 +193,10 @@ const statusTitleText = requiredElement("#status-title-text", HTMLElement);
 const statusMessage = requiredElement("#status-message", HTMLElement);
 const statusDetails = requiredElement("#status-details", HTMLElement);
 const statusCode = requiredElement("#status-code", HTMLElement);
+const captureActionBar = requiredElement("#capture-action-bar", HTMLElement);
+const transferPanel = requiredElement("#transfer-progress", HTMLElement);
+const transferBar = requiredElement("#transfer-bar", HTMLElement);
+const transferBytes = requiredElement("#transfer-bytes", HTMLElement);
 const preferenceFields = requiredElement("#capture-preferences", HTMLFieldSetElement);
 const coverPicker = requiredElement("#cover-picker", HTMLElement);
 const coverInput = requiredElement("#capture-cover", HTMLInputElement);
@@ -261,6 +266,11 @@ const apiSettingsButton = requiredElement("#open-api-settings", HTMLButtonElemen
 runtimeMarker.textContent = `Version ${browser.runtime.getManifest().version}`;
 
 const captureView = requiredElement("#view-capture", HTMLElement);
+const tabPanels: Record<PopupTab, HTMLElement> = {
+  capture: captureView,
+  history: requiredElement("#view-history", HTMLElement),
+  settings: requiredElement("#view-settings", HTMLElement),
+};
 const tabs = panelMode
   ? null
   : popupTabs(
@@ -269,14 +279,11 @@ const tabs = panelMode
         history: requiredElement("#tab-history", HTMLButtonElement),
         settings: requiredElement("#tab-settings", HTMLButtonElement),
       },
-      {
-        capture: captureView,
-        history: requiredElement("#view-history", HTMLElement),
-        settings: requiredElement("#view-settings", HTMLElement),
-      },
+      tabPanels,
       (tab, persist) => {
         activeTab = tab;
         if (persist) {
+          revealContent(tabPanels[tab]);
           tabTouched = true;
           void browser.storage.set({ popupTab: tab }).catch(() => {});
         }
@@ -416,6 +423,29 @@ function showStatus(
   else delete statusLabel.dataset.kind;
 }
 
+/**
+ * The bar and byte count sit outside the live status, so a screen reader hears
+ * each step once rather than every byte update.
+ */
+function showTransfer(update: TransferUpdate | null) {
+  transferPanel.hidden = update === null;
+  if (update === null) {
+    transferBar.style.removeProperty("--transfer-fraction");
+    transferBar.setAttribute("aria-valuenow", "0");
+    transferBytes.textContent = "";
+    return;
+  }
+  transferBar.style.setProperty("--transfer-fraction", String(update.fraction));
+  transferBar.setAttribute("aria-valuenow", String(Math.round(update.fraction * 100)));
+  const { phase, loaded, total } = update;
+  transferBytes.textContent =
+    loaded === 0 && total === null
+      ? ""
+      : `${phase === "download" ? "Downloading" : "Sending"} ${progressLabel(loaded, total)}${
+          phase === "upload" && total !== null && loaded === total ? " · awaiting confirmation" : ""
+        }`;
+}
+
 function showDiagnosticStatus(error: unknown, fallbackMessage?: string) {
   const diagnostic = diagnosticStatus(error, fallbackMessage);
   showStatus(diagnostic.message, "error", diagnostic.diagnosticCode, diagnostic.providerCode);
@@ -455,6 +485,7 @@ function retireCapture() {
   renderCover();
   importBusy = false;
   setButtonBusy(captureButton, false);
+  showTransfer(null);
   clearCandidateSelection();
   clearManualFileSelection();
 }
@@ -508,6 +539,7 @@ function showCaptureOutcome(
   showStatus(message, kind);
   if (kind === "success") statusTitleText.textContent = message;
   renderImportAvailability();
+  revealContent(captureActionBar);
   inboxButton.focus();
 }
 
@@ -516,6 +548,8 @@ async function confirmCapture(
   capture: CaptureOperation<Config>,
   onReady: ImportIntent | undefined,
 ) {
+  // The bytes have arrived; a full bar would read as finished while PrintStash imports.
+  showTransfer(null);
   if (onReady === "import") {
     const itemId = Number(new URL(url).pathname.split("/").at(-1));
     showStatus("Importing into PrintStash…");
@@ -770,6 +804,7 @@ function renderCandidateSelection(
   }
   captureButton.textContent = "Confirm and upload selected files";
   renderImportAvailability();
+  revealContent(importPanel);
 }
 
 function pendingDraft() {
@@ -1672,7 +1707,10 @@ captureButton.addEventListener("click", () => void runCapture());
 changeFiles.addEventListener("click", () => {
   const open = candidatePanel.hidden === true;
   setFilePickerVisible(open);
-  if (open) candidatePanel.querySelector("input")?.focus();
+  if (open) {
+    revealContent(candidatePanel);
+    candidatePanel.querySelector("input")?.focus();
+  }
 });
 
 async function runCapture() {
@@ -1702,12 +1740,6 @@ async function runCapture() {
   renderImportAvailability();
   showStatus();
   try {
-    const transferProgress = (loaded: number, total: number | null) => {
-      capture.assertCurrent();
-      showStatus(
-        `Transferring to PrintStash: ${progressLabel(loaded, total)}${total !== null && loaded === total ? " · awaiting confirmation" : ""}`,
-      );
-    };
     const onReady: ImportIntent | undefined = importIntentSupported
       ? reviewBeforeImporting.checked
         ? "review"
@@ -1727,7 +1759,10 @@ async function runCapture() {
       authorization: capture.authorization,
       storage: browser.storage,
       signal: capture.signal,
-      uploadProgress: transferProgress,
+      transferProgress: (update) => {
+        capture.assertCurrent();
+        showTransfer(update);
+      },
       progress: (message) => {
         capture.assertCurrent();
         showStatus(message);
@@ -1758,7 +1793,16 @@ async function runCapture() {
                   filename: file.name,
                   mediaType: file.type || "application/octet-stream",
                 },
-                fetchImpl: captureTransferFetch(transferProgress),
+                // One file: its bytes are the whole transfer.
+                fetchImpl: captureTransferFetch((loaded, total) => {
+                  capture.assertCurrent();
+                  showTransfer({
+                    fraction: total ? Math.min(1, loaded / total) : 0,
+                    phase: "upload",
+                    loaded,
+                    total,
+                  });
+                }),
                 signal,
               }),
             )
@@ -1948,6 +1992,7 @@ async function runCapture() {
     if (captureOperations.finish(capture)) {
       importBusy = false;
       setButtonBusy(captureButton, false);
+      showTransfer(null);
       if (pendingSelection) {
         captureButton.textContent = "Confirm and upload selected files";
       } else if (pendingManualCapture) {
@@ -1973,6 +2018,7 @@ cancelImportButton.addEventListener("click", () => {
   captureOperations.retire();
   importBusy = false;
   setButtonBusy(captureButton, false);
+  showTransfer(null);
   renderImportAvailability();
   showStatus("Import cancelled.");
   captureButton.focus();

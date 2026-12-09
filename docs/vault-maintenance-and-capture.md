@@ -63,7 +63,9 @@ publication’s model files. Use **Change** to pick different files. If the page
 lists competing packages without a clear default, choose one before importing.
 Detected publication images are selected by default. Toggle individual photos
 or choose **Deselect all** for a files-only import. Choose **Gallery cover** from
-the images you keep.
+the images you keep; the chosen image is marked **Cover**. While an import runs,
+the step names the file in flight and a bar shows how much of the selection
+has moved.
 Connecting with **Allow supported marketplaces** on grants the server and every
 supported marketplace in one Chrome prompt; imports then never ask. With it
 off, the first import from a marketplace asks once, at the click, for all of

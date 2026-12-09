@@ -13,7 +13,6 @@ import { CaptureFailure, isAbort } from "./capture-failure.ts";
 import type { BrowserCaptureFile } from "./capture-transport.ts";
 import type { CaptureCandidate, ProviderAdapter, ProviderPage } from "./provider-adapter.ts";
 import { captureSequentialFiles } from "./sequential-capture.ts";
-import { progressLabel } from "./transfer-progress.ts";
 
 type SequentialOptions = Parameters<typeof captureSequentialFiles>[0];
 
@@ -48,10 +47,7 @@ export async function transferSelection(options: {
     async download(candidate, transfer) {
       const report = {
         signal: transfer.signal,
-        progress: (loaded: number, total: number | null) => {
-          transfer.progress(loaded, total);
-          transport.progress(`Downloading ${candidate.filename}: ${progressLabel(loaded, total)}`);
-        },
+        progress: transfer.progress,
       };
       try {
         return await adapter.download(page, candidate, resolved.get(candidate.id), report);
