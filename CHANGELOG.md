@@ -61,6 +61,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 - Fix browser-extension uploads returning a server error on filesystems that use unsigned 64-bit inode numbers.
 - Fix importing a reviewed browser capture into the library on those filesystems. The upload reached review, then the import failed with `Python int too large to convert to SQLite INTEGER`.
+- Fix deleting, cancelling or expiring a browser capture in Pending Imports when the data volume cannot keep a file's identity: a FUSE volume such as an Unraid user share or mergerfs, Docker Desktop's virtiofs, or an NFS or SMB mount. Each attempt failed with `staging_cleanup_failed`, and an imported capture left its uploaded files behind. PrintStash now removes those files only while their size and the SHA-256 checked at upload still match, and keeps changed files. A refused cleanup logs its reason.
 - Keep MakerWorld packages selectable when a print profile name contains a greater-than sign.
 - Fix the thermal deviation calendar series in the analytics API, which returned a server error.
 - **Scan large NAS libraries on PostgreSQL.** Folder names up to 255 characters, deep folder trees, long file paths and long slicer header values no longer fail with `value too long for type character varying`. A file that does fail no longer stops the rest of the scan. Very long folder names get a shortened, unique collection slug.
