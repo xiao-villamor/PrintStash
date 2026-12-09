@@ -8,15 +8,17 @@ Roadmap feedback belongs in
 [the public roadmap discussion](https://github.com/xiao-villamor/PrintStash/discussions/1).
 Issues are better for confirmed bugs or scoped implementation work.
 
-## 0.16.0 on main
+## 0.17.0 on main
 
-The [0.16.0 preview notes](0.16.0-release-preview.md) cover the work on
-`main`, including Model attachments, the printer workspace, production
-costing, and sliced multi-plate revisions. The [0.16.0 changelog](../CHANGELOG.md#0160)
-tracks the detailed scope.
+0.17.0 covers the work on `main`, including redesigned Statistics with
+personal dashboards, printer telemetry and failure insights, read-only Library
+sources with archive indexing, compact 3MF downloads, and print history
+recovered from printers. The [0.17.0 changelog](../CHANGELOG.md#0170) tracks
+the detailed scope. The [0.16.0 notes](0.16.0-release-preview.md) cover the
+previous release.
 
 Check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for published images.
-Read the [0.16.0 upgrade notes](../UPGRADE.md#0160-notes) before updating.
+Read the [0.17.0 upgrade notes](../UPGRADE.md#0170-notes) before updating.
 
 SQLite plus local filesystem storage remain the default path; PostgreSQL,
 remote storage, cloud backups, and provider adapters are optional.

@@ -108,10 +108,12 @@ See the [repository guides](docs/README.md) for deployment and operator referenc
 
 ## Project Status & Roadmap
 
-**PrintStash 0.16.0 on `main`** includes a larger attachment reader, playable
-video, PDF fit controls, a more readable Model description, and updates to
-printer workflows and production costing. See the [0.16.0 changelog](CHANGELOG.md#0160)
-and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for
+**PrintStash 0.17.0 on `main`** includes a redesigned Statistics area with
+personal dashboards, printer telemetry and failure insights, read-only Library
+sources that can index models inside archives, compact 3MF downloads, and
+print history recovered from printers that finished while PrintStash was away.
+See the [0.17.0 changelog](CHANGELOG.md#0170) and
+[GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for
 published images.
 
 **Stable today:** the library, G-code revisions with known-good tagging, backups and restore,
@@ -119,9 +121,9 @@ and the one-container Docker deploy on SQLite. **Beta:** the printer integration
 in [Printer Compatibility](#printer-compatibility), meaning Bambu LAN, PrusaLink, OctoPrint and
 the Elegoo Centauri Carbon models.
 
-**Planning an upgrade to 0.16.0?** Verify a backup and upgrade all API and
-worker processes together. See the [0.16.0 upgrade instructions](UPGRADE.md#0160-notes)
-for the database changes and rollback steps.
+**Planning an upgrade to 0.17.0?** Verify a backup and upgrade all API and
+worker processes together. See the [0.17.0 upgrade instructions](UPGRADE.md#0170-notes)
+for the database changes, the new telemetry default and rollback steps.
 
 ## Contributing
 
@@ -142,8 +144,8 @@ PrintStash is source-available under the [Elastic License 2.0](./LICENSE)
 business. You may not provide PrintStash to third parties as a hosted or
 managed service, or remove or circumvent its license keys and notices.
 
-Releases published before this change remain available under the GNU AGPL-3.0
-they were released with.
+Releases up to 0.16.0 remain available under the GNU AGPL-3.0 they were
+released with.
 
 ## Trademark
 

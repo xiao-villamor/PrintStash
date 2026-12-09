@@ -4,8 +4,8 @@ PrintStash is an early self-hosted release of a 3D printing workspace, from
 model library to printer. It is useful today, but it is deliberately not trying to be a full
 manufacturing platform.
 
-This page follows development on `main`. See the [0.16.0 preview notes](0.16.0-release-preview.md)
-for changes in preparation and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
+This page follows development on `main`. See the [0.17.0 changelog](../CHANGELOG.md#0170)
+for the current release and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
 for published builds. Anything marked beta here remains beta.
 
 ## Printer Providers
@@ -204,7 +204,7 @@ for published builds. Anything marked beta here remains beta.
 
 ## Data And Metadata
 
-- In the 0.16.0 preview, sliced Bambu Studio and OrcaSlicer 3MF exports can be browsed one G-code plate
+- Since 0.16.0, sliced Bambu Studio and OrcaSlicer 3MF exports can be browsed one G-code plate
   at a time in Model detail. Discovery is limited to 64 canonical
   `Metadata/plate_<N>.gcode` members and the configured 3MF preview limits.
   It does not require source meshes or a saved plate layout. Unsliced projects
