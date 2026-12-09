@@ -335,15 +335,24 @@ export function useLibraryReadingPosition(
   async function refresh(replace: () => Promise<void>) {
     // A cursor can expire while reconstructing a paged view. Retry from the
     // original bookmark, not the shortened list that is currently mounted.
-    const saved =
-      recovery.entry === entry && recovery.layout === layout && recovery.status === "restoring"
-        ? recovery.saved
-        : capturePosition(true);
+    const bookmarked =
+      recovery.entry === entry && recovery.layout === layout && recovery.status === "restoring";
+    const saved = bookmarked ? recovery.saved : capturePosition(true);
     if (!saved || !entry || !current) return;
     const token = ++operation.current;
     renderAttempts.current = { entry, count: 0 };
     requested.current = { models: null, folders: null };
     setRecovery({ entry, layout, current, status: "refreshing", saved });
+    // The displayed pages stay mounted while they are replaced, so the reader
+    // may keep scrolling. Only their own input counts: an offset that moved
+    // because content shrank must still restore the place the refresh began.
+    const main = mainRef.current;
+    let readerMoved = false;
+    const moved = () => {
+      readerMoved = true;
+    };
+    const inputs = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
+    for (const type of inputs) main?.addEventListener(type, moved, { passive: true });
     let failed = false;
     try {
       await replace();
@@ -351,8 +360,12 @@ export function useLibraryReadingPosition(
       failed = true;
       throw error;
     } finally {
-      if (operation.current === token && entry.session === getSessionVersion())
-        setRecovery({ entry, layout, current, status: "restoring", saved, failed });
+      for (const type of inputs) main?.removeEventListener(type, moved);
+      if (operation.current === token && entry.session === getSessionVersion()) {
+        const latest =
+          readerMoved && !bookmarked && !failed ? (capturePosition(true) ?? saved) : saved;
+        setRecovery({ entry, layout, current, status: "restoring", saved: latest, failed });
+      }
     }
   }
 

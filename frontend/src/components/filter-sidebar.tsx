@@ -844,6 +844,10 @@ function DroppableAllModels({
   );
 }
 
+// Module-level: dnd-kit memoizes sensors by these options' identity, so a literal
+// would give every render a new drag context for each tree row.
+const MOUSE_SENSOR_OPTIONS = { activationConstraint: { distance: 6 } };
+
 export function FilterSidebarContent({
   outlinerFilters,
   onClearOutlinerFilter,
@@ -1051,7 +1055,7 @@ export function FilterSidebarContent({
     [...pendingMoves.values()].map(({ target }) => target.collectionId),
   );
 
-  const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }));
+  const sensors = useSensors(useSensor(MouseSensor, MOUSE_SENSOR_OPTIONS));
 
   const sortedTags = useMemo(
     () =>

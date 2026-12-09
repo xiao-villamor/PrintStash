@@ -203,6 +203,8 @@ export function useModelPreviews(
     navigationViews,
     coverView,
     selected,
+    /** A generated view, not the cover, is to be shown: it loads once admitted. */
+    loadsView: Boolean(path),
     displayed: active && displayed?.session === session ? displayed : null,
     failed: failure !== null && failure.path === path && failure.attempt === attempt,
     select,

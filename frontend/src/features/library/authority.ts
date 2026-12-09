@@ -327,6 +327,14 @@ export function settleDelay(cadence: SettleCadence, now: number): SettleCadence 
   return { at: cadence.at, interval, wait: Math.max(SETTLE_FLOOR_MS, cadence.at + interval - now) };
 }
 
+/** How long a reader must stop scrolling before a background settle runs. */
+export const SETTLE_SCROLL_QUIET_MS = 1_000;
+
+/** The further wait before settling, given when the reader last scrolled. */
+export function scrollQuietWait(scrolledAt: number, now: number): number {
+  return Math.max(0, scrolledAt + SETTLE_SCROLL_QUIET_MS - now);
+}
+
 /** The cadence after a settle at ``now`` that waited ``interval``. */
 export function afterSettle(interval: number, now: number): SettleCadence {
   return { at: now, interval: Math.min(interval * 2, SETTLE_MAX_MS) };

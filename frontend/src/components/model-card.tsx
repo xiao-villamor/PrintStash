@@ -266,9 +266,7 @@ function ModelCardInner({
             className={`${origin ? "" : "animate-card-in"} ${arriving ? "animate-card-arrive" : ""} library-model-card group group/selection-card relative flex h-full flex-col min-w-0 bg-card border transition-[color,background-color,border-color,opacity,scale] duration-press ease-out active:scale-[0.99] motion-reduce:active:scale-100 overflow-hidden ${
               draggable ? "cursor-grab active:cursor-grabbing" : ""
             } ${dragging ? "opacity-40" : ""} ${
-              selected
-                ? "border-border-strong bg-accent text-accent-foreground"
-                : "border-border hover:border-border-strong"
+              selected ? "border-border-strong bg-accent text-accent-foreground" : "border-border"
             }`}
           >
             {onToggleSelect && (
@@ -527,7 +525,10 @@ function ModelCardInner({
 
 const ModelCardMemo = memo(ModelCardInner);
 
-export function ModelCard({
+// A grid re-renders its items whenever the browser's state moves (a page
+// arrives, a freshness check settles). Only a card whose own props change
+// renders again; the rest keep their elements while the grid scrolls.
+export const ModelCard = memo(function ModelCard({
   model,
   origin,
   arriving,
@@ -606,4 +607,4 @@ export function ModelCard({
       />
     </Localized>
   );
-}
+});
