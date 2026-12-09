@@ -65,7 +65,7 @@ def legacy(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Legacy]:
                 connection,
                 "notification_channels",
                 name=name,
-                target="webhook",
+                target="WEBHOOK",
                 config_json="{}",
                 events_json=events,
                 last_error=error,
