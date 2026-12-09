@@ -84,7 +84,7 @@ class TestTelemetrySamplingMigration:
 
         assert _edit_advances_the_version(previous_url)
 
-    def test_upgrade_keeps_existing_settings_and_leaves_the_choice_unset(
+    def test_upgrade_carries_existing_configuration_with_no_sampling_choice(
         self, previous_url: str
     ) -> None:
         command.upgrade(_alembic_config(previous_url), REVISION)
