@@ -39,7 +39,7 @@ export interface ThingiversePageFile {
 export interface ThingiverseFilesPageResult {
   ok: boolean;
   files?: ThingiversePageFile[];
-  code?: "challenge" | "contract_changed" | "request_failed" | "response_too_large";
+  code?: "challenge" | "contract_changed" | "request_failed" | "response_too_large" | "timeout";
   reason?: "files_missing" | "invalid_file_data";
 }
 
@@ -57,6 +57,8 @@ export function thingiverseFailureMessage(code?: ThingiverseFailureCode): string
       return "Thingiverse returned file entries without a safe download link. Refresh the Files page and try again, or attach a downloaded file in Pending Imports.";
     case "response_too_large":
       return "Thingiverse returned a file list that was too large to inspect safely. Download one file and attach it in Pending Imports.";
+    case "timeout":
+      return "Thingiverse took too long to show its file list. Wait for the page to finish loading, then import again, or download one file and attach it in Pending Imports.";
     case "request_failed":
       return "Thingiverse's file service did not respond. Try again, or download one file and attach it in Pending Imports.";
     default:
@@ -122,6 +124,8 @@ export async function requestThingiverseFilesInMainWorld(args: {
   endpoint: string;
   maxResponseBytes: number;
 }): Promise<ThingiverseFilesPageResult> {
+  // The Files view fallback gets whatever remains of the caller's 30s page deadline.
+  const filesViewDeadline = Date.now() + 25_000;
   const supportedFilename =
     /([^\n<>:"/\\|?*]{1,240}\.(?:stl|3mf|obj|gcode|gco|bgcode|ctb|photon|pwmo|step|stp|scad|dxf|svg|amf|ply|zip|rar|7z|pdf|txt))/i;
   const safeFilename = (value: string | null | undefined): string | undefined => {
@@ -317,6 +321,8 @@ export async function requestThingiverseFilesInMainWorld(args: {
   if (visible) return visible;
 
   async function readFilesView(): Promise<ThingiverseFilesPageResult | undefined> {
+    // Returns undefined when this tab cannot host the Files view, and a timeout when
+    // the view did not render its list in time (a slow page, not a blocked one).
     const listing = new RegExp(`^/(?:thing:|things/)${args.sourceItemId}/?$`);
     if (current.origin !== new URL(args.endpoint).origin || !listing.test(current.pathname)) {
       return undefined;
@@ -328,9 +334,9 @@ export async function requestThingiverseFilesInMainWorld(args: {
     frame.src = url.href;
     document.body.append(frame);
     try {
-      // The Files view renders its file list after its page bundle loads.
-      const deadline = Date.now() + 10_000;
-      while (Date.now() < deadline) {
+      // The Files view renders its file list after its page bundle and ads load,
+      // which takes seconds on a busy page.
+      while (Date.now() < filesViewDeadline) {
         try {
           const doc = frame.contentDocument;
           const page = doc ? new URL(doc.URL) : null;
@@ -344,7 +350,7 @@ export async function requestThingiverseFilesInMainWorld(args: {
         }
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
-      return undefined;
+      return { ok: false, code: "timeout" };
     } finally {
       frame.remove();
     }
