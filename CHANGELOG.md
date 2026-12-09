@@ -5,6 +5,8 @@
 ### Fixed
 
 - PrintStash no longer restarts in a loop on x86-64 CPUs older than Haswell, such as Sandy Bridge and Ivy Bridge Xeons. DuckDB 2.0 publishes its x86-64 builds for newer CPUs only, so the analytics projection crashed the whole process with `Illegal instruction`. The amd64 image now also carries a DuckDB build for any x86-64 CPU and uses it automatically on an older one. Analytics keeps working there, slightly slower than on a newer CPU. An installation that runs from source on such a CPU pauses analytics instead of crashing.
+- Discarding staged ZIP input from Notifications works again. The confirmation used to close the Notifications panel as it opened, which removed it before the input could be discarded.
+- The Preparing previews notification counts only the previews of the current run. An import used to show every preview in the library as if all of them were being generated again.
 
 ## 0.17.0
 
