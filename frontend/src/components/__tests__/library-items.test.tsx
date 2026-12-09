@@ -8,6 +8,7 @@ import { NATIVE_RENDER_LIMIT } from "@/components/library-items-rendering";
 import { PANE_SETTLED_EVENT } from "@/components/use-collections-pane-motion";
 import { InspectorWillMoveEvent } from "@/components/use-inspector-motion";
 import type { LibraryReadingRenderer } from "@/features/library/reading-position";
+import { LibraryStartupContext, type LibraryStartup } from "@/lib/library-startup-context";
 
 let width = 1000;
 const ITEMS = Array.from({ length: 6 }, (_, index) => index);
@@ -155,6 +156,28 @@ describe("LibraryItems", () => {
     expect(rendered).toBeGreaterThan(0);
     expect(rendered).toBeLessThan(2000);
     expect(built.size).toBe(rendered);
+  });
+
+  it("renders the opened view first and the rows ahead once it is shown", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+    const startup = (complete: boolean): LibraryStartup => ({
+      complete,
+      canLoad: () => complete,
+      request: () => {},
+      settle: () => {},
+    });
+    const opened = (complete: boolean) => (
+      <LibraryStartupContext.Provider value={startup(complete)}>
+        <Grid count={2000} virtualize />
+      </LibraryStartupContext.Provider>
+    );
+    const view = render(opened(false));
+    const opening = document.querySelectorAll("[data-library-key]").length;
+    expect(opening).toBeGreaterThan(0);
+    view.rerender(opened(true));
+    const shown = document.querySelectorAll("[data-library-key]").length;
+    expect(shown).toBeGreaterThan(opening);
+    expect(shown).toBeLessThan(2000);
   });
 
   it("keeps a result that fits natively in one native grid", () => {

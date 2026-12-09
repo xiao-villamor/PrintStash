@@ -23,6 +23,7 @@ import {
 import { cn } from "@/lib/utils";
 import { durationToken } from "@/lib/css-time";
 import { keyboardOverlayOpen } from "@/lib/keyboard-commands";
+import { useLibraryStartup } from "@/lib/library-startup-context";
 import {
   clampInspectorWidth,
   INSPECTOR_WILL_MOVE_EVENT,
@@ -155,6 +156,7 @@ export function LibraryItems<T>({
     gap: 0,
     docked: false,
   });
+  const startup = useLibraryStartup();
   const [pinned, setPinned] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
   const focusedEntry = useRef<{ key: string; index: number } | null>(null);
@@ -233,9 +235,13 @@ export function LibraryItems<T>({
     measureElement: measureRowHeight,
     gap,
     scrollMargin: geometry.margin,
-    // About a screen of rows each way: a row mounts, and its images load,
-    // before the reader reaches it rather than as it enters the viewport.
-    overscan: Math.max(2, Math.ceil(geometry.height / (measuredRow.current ?? estimateSize))),
+    // Once the opened view is shown, about a screen of rows each way: a row
+    // mounts, and its images load, before the reader reaches it rather than as
+    // it enters the viewport. Until then one row, so opening a folder renders
+    // and styles only what it shows first.
+    overscan: startup.complete
+      ? Math.max(2, Math.ceil(geometry.height / (measuredRow.current ?? estimateSize)))
+      : 1,
     useAnimationFrameWithResizeObserver: true,
     // A synchronous render inside the scroll handler blocked the compositor's
     // next frame on every row boundary; React batches this update instead.

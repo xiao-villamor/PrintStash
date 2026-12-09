@@ -4,10 +4,20 @@ import { useAuthenticatedAsset } from "@/lib/use-authenticated-asset-url";
 import { useViewportAdmission } from "@/lib/use-viewport-admission";
 import { cn } from "@/lib/utils";
 
-/** Whether any of the image is inside the window. */
-function onScreen(image: HTMLImageElement): boolean {
-  const box = image.getBoundingClientRect();
-  return box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth;
+/**
+ * Whether any of the image shows, as the browser's next intersection pass sees
+ * it. Measuring the image's box here instead forced a layout for every decoded
+ * thumbnail while a freshly opened grid was still settling.
+ */
+function onScreen(image: HTMLImageElement): Promise<boolean> {
+  if (globalThis.IntersectionObserver === undefined) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const observer = new IntersectionObserver(([entry]) => {
+      observer.disconnect();
+      resolve(entry?.isIntersecting ?? false);
+    });
+    observer.observe(image);
+  });
 }
 
 /** Viewport admission owns laziness; an admitted image decodes without another visibility gate. */
@@ -70,24 +80,30 @@ export function ProtectedThumbnail({
   const failed = asset.status === "failed" || (url !== null && failedSource === url);
   const cover = path && !failed ? (loadingPlaceholder ?? placeholder) : placeholder;
 
-  const decode = useCallback(async (image: HTMLImageElement, loaded = false) => {
-    const source = image.getAttribute("src");
-    if (!source) return;
-    const finalAttempt = loaded || image.complete;
-    try {
-      // decode() exists on the supported browser floor. jsdom has no decoder.
-      await image.decode?.();
-      if (image.isConnected && image.getAttribute("src") === source) {
-        setDecoded({ source, onScreen: onScreen(image) });
-        setFailedSource((failed) => (failed === source ? null : failed));
+  const decode = useCallback(
+    async (image: HTMLImageElement, loaded = false) => {
+      const source = image.getAttribute("src");
+      if (!source) return;
+      const finalAttempt = loaded || image.complete;
+      try {
+        // decode() exists on the supported browser floor. jsdom has no decoder.
+        await image.decode?.();
+        if (image.isConnected && image.getAttribute("src") === source) {
+          // Only a fading image asks where it is.
+          const shown = fade && (await onScreen(image));
+          if (!image.isConnected || image.getAttribute("src") !== source) return;
+          setDecoded({ source, onScreen: shown });
+          setFailedSource((failed) => (failed === source ? null : failed));
+        }
+      } catch {
+        // A newly assigned image can reject decode before its load starts.
+        // Its load/error event owns the final outcome; a valid retry clears failure.
+        if (finalAttempt && image.isConnected && image.getAttribute("src") === source)
+          setFailedSource(source);
       }
-    } catch {
-      // A newly assigned image can reject decode before its load starts.
-      // Its load/error event owns the final outcome; a valid retry clears failure.
-      if (finalAttempt && image.isConnected && image.getAttribute("src") === source)
-        setFailedSource(source);
-    }
-  }, []);
+    },
+    [fade],
+  );
   const bindImage = useCallback(
     (image: HTMLImageElement | null) => {
       if (!image || image.getAttribute("src") !== url) return;

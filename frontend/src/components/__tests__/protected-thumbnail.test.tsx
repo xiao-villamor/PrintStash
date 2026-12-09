@@ -166,12 +166,30 @@ describe("ProtectedThumbnail", () => {
     }
   });
 
-  async function revealAt(top: number) {
+  /** Decodes a fading image the browser reports as showing or not. */
+  async function reveal(shown: boolean) {
     const decoded = Promise.withResolvers<void>();
+    // Admits the frame at once; an image reports whether it shows.
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(
+          private readonly report: (
+            entries: { target: Element; isIntersecting: boolean }[],
+          ) => void,
+        ) {}
+        observe(target: Element) {
+          const isIntersecting = target instanceof HTMLImageElement ? shown : true;
+          queueMicrotask(() => this.report([{ target, isIntersecting }]));
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
     render(
       <ProtectedThumbnail
         fade
-        path={`/reveal/${top}`}
+        path={`/reveal/${shown}`}
         alt="Part"
         placeholder={<span>Missing</span>}
         loadingPlaceholder={<span>Loading</span>}
@@ -179,9 +197,7 @@ describe("ProtectedThumbnail", () => {
     );
     const image = await screen.findByAltText("Part");
     Object.defineProperty(image, "decode", { value: () => decoded.promise });
-    vi.spyOn(image, "getBoundingClientRect").mockReturnValue(
-      DOMRect.fromRect({ x: 0, y: top, width: 200, height: 150 }),
-    );
+    const measure = vi.spyOn(image, "getBoundingClientRect");
     expect(image).toHaveClass("opacity-0");
     expect(screen.getByText("Loading")).toBeInTheDocument();
     fireEvent.load(image);
@@ -190,10 +206,12 @@ describe("ProtectedThumbnail", () => {
       expect(image.parentElement?.getAttribute("data-library-thumbnail")).toBe("ready"),
     );
     expect(image).not.toHaveClass("opacity-0");
+    // Where the image is comes from the intersection pass, never a forced layout.
+    expect(measure).not.toHaveBeenCalled();
     return image;
   }
   it("fades in new bytes decoded on screen, then leaves no cover behind", async () => {
-    const image = await revealAt(100);
+    const image = await reveal(true);
     expect(image).toHaveClass("thumbnail-reveal");
     expect(screen.getByText("Loading")).toBeInTheDocument();
     fireEvent.transitionEnd(image, { propertyName: "opacity" });
@@ -201,7 +219,7 @@ describe("ProtectedThumbnail", () => {
     expect(screen.queryByText("Loading")).not.toBeInTheDocument();
   });
   it("shows new bytes decoded ahead of the reader without a fade", async () => {
-    const image = await revealAt(5000);
+    const image = await reveal(false);
     // A card the reader has not reached keeps no cover and runs no fade.
     expect(image).not.toHaveClass("thumbnail-reveal");
     expect(screen.queryByText("Loading")).not.toBeInTheDocument();
