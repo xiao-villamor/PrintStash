@@ -16,7 +16,6 @@ import { useEntranceWindow } from "@/lib/entrance-window";
 import { DURATION } from "@/lib/overlay";
 import { deleteLibraryMultipart, moveLibraryMultipart } from "@/features/library/multipart";
 import { useLibraryNavigationReads } from "@/features/library/navigation-reads";
-import { libraryPageSize } from "@/features/library/page-size";
 import {
   collectionIdentity,
   treeModelFolderHref,
@@ -53,6 +52,7 @@ import { getSessionVersion, requireSessionVersion } from "@/lib/session-transpor
 import {
   libraryBrowseOptions,
   libraryBrowseKeys,
+  libraryPageSize,
   uniqueEntries,
   useLibraryBrowse,
 } from "@/features/library/browse";
