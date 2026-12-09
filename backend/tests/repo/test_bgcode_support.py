@@ -5,6 +5,7 @@ for the caller; successful builds return the exported executable location.
 """
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -36,3 +37,18 @@ class TestBuildConverter:
 
         assert caught.value is failure
         assert capsys.readouterr().err == (output if output is not None else "")
+
+
+class TestBuildScript:
+    def test_retries_a_rate_limited_source_download(self):
+        script = (
+            Path(__file__).resolve().parents[2] / "scripts" / "build-bgcode.sh"
+        ).read_text(encoding="utf-8")
+        download = next(
+            line for line in script.splitlines() if line.startswith("curl ")
+        )
+
+        assert "--retry 5" in download
+        # GitHub answers a rate limit with HTTP 429, which curl's default
+        # retry policy does not treat as transient.
+        assert "--retry-all-errors" in download
