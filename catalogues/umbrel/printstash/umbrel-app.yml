@@ -5,7 +5,7 @@ storage:
 category: files
 name: PrintStash
 version: "0.16.0"
-tagline: A self-hosted library for 3D models and the G-code that prints them
+tagline: A self-hosted 3D printing workspace, from model library to printer
 description: >-
   Sign in with the username and password Umbrel shows for this app, then choose
   where PrintStash stores your files. Both steps happen in the browser; nothing

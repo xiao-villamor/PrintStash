@@ -1,8 +1,8 @@
 # PrintStash Vault
 
-Self-hosted 3D printing asset manager: a vault of logical Models backed by
-versioned file artifacts, with slicer metadata, printer presence, and trash
-retention. This file pins the project's domain language.
+Self-hosted 3D printing workspace, from model library to printer: a vault of
+logical Models backed by versioned file artifacts, with slicer metadata,
+printer presence, and trash retention. This file pins the project's domain language.
 
 ## Language
 

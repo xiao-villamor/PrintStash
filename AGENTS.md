@@ -1,7 +1,7 @@
 # PrintStash — agent guide
 
-PrintStash is a self-hosted 3D print library for Models, Artifacts, Revisions,
-printers, and filament. Keep the local-first installation usable with SQLite
+PrintStash is a self-hosted 3D printing workspace, from model library to
+printer: Models, Artifacts, Revisions, printers, and filament. Keep the local-first installation usable with SQLite
 and local storage. PostgreSQL and S3 are optional. Keep queues and cloud
 services out of the default deployment.
 

@@ -1,7 +1,7 @@
 # Known Limitations
 
-PrintStash is an early self-hosted release for local 3D printing asset
-management. It is useful today, but it is deliberately not trying to be a full
+PrintStash is an early self-hosted release of a 3D printing workspace, from
+model library to printer. It is useful today, but it is deliberately not trying to be a full
 manufacturing platform.
 
 This page follows development on `main`. See the [0.16.0 preview notes](0.16.0-release-preview.md)

@@ -111,8 +111,8 @@ x-casaos:
     en_US: PrintStash
     es_ES: PrintStash
   tagline:
-    en_US: A self-hosted library for 3D models and the G-code that prints them
-    es_ES: Una biblioteca autoalojada para modelos 3D y el G-code que los imprime
+    en_US: A self-hosted 3D printing workspace, from model library to printer
+    es_ES: Un espacio de trabajo autoalojado para impresión 3D, de la biblioteca de modelos a la impresora
   description:
     en_US: |
       PrintStash keeps your 3D models, sliced G-code revisions and print history in one searchable library on your own server. Preview STL, 3MF, OBJ, STEP and G-code in the browser, with collections, tags and search. Attach several slices to one model, compare slicer settings and mark the revisions that printed well. Index an existing folder or NAS share in place instead of copying it. Send prints and follow jobs on Klipper/Moonraker, with beta support for OctoPrint, PrusaLink, Bambu Lab (LAN) and Elegoo printers.

@@ -6121,7 +6121,9 @@ export function SettingsPanel() {
               <div className="settings-grouped">
                 <SettingsCard
                   title={uiText("Version")}
-                  description={uiText("Self-hosted asset management for 3D printing workflows.")}
+                  description={uiText(
+                    "A self-hosted 3D printing workspace, from model library to printer.",
+                  )}
                   action={
                     <div className="flex flex-wrap gap-2">
                       <a
