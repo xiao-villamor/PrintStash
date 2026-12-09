@@ -1,6 +1,7 @@
 /** Recovery retains verified source files and rejects mismatched upload receipts. */
-import { describe, expect, it } from "vitest";
-import { captureSequentialFiles } from "../sequential-capture.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CaptureFailure } from "../capture-failure.ts";
+import { TRANSFER_STALL_MS, captureSequentialFiles } from "../sequential-capture.ts";
 import type { CaptureSourceDraft } from "../capture-adapter.ts";
 
 const source: CaptureSourceDraft = {
@@ -32,7 +33,8 @@ describe("captureSequentialFiles", () => {
     };
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = String(input);
-      if (url.endsWith("/capture-capabilities")) return Response.json({ resumable_slots: true });
+      if (url.endsWith("/capture-capabilities"))
+        return Response.json({ resumable_slots: true, owner_user_id: 7 });
       if (url.endsWith("/capture-sessions")) {
         const body = JSON.parse(String(init?.body));
         if (requestKey !== null) expect(body.request_key).toBe(requestKey);
@@ -67,6 +69,7 @@ describe("captureSequentialFiles", () => {
       source,
       storage,
       fetchImpl,
+      retryDelaysMs: [],
       candidates: ["a", "b"].map((id) => ({ id, filename: `${id}.stl`, fileType: "stl" as const })),
       download: async (candidate: { id: string; filename: string }) => {
         downloaded.push(candidate.id);
@@ -120,7 +123,8 @@ describe("captureSequentialFiles", () => {
       },
       fetchImpl: (async (url, init) => {
         const path = new URL(String(url)).pathname;
-        if (path.endsWith("capture-capabilities")) return Response.json({ resumable_slots: true });
+        if (path.endsWith("capture-capabilities"))
+          return Response.json({ resumable_slots: true, owner_user_id: 7 });
         if (path.endsWith("capture-sessions"))
           return Response.json({
             item: { id: 42, state: finalized ? "review" : "captured" },
@@ -166,7 +170,7 @@ describe("captureSequentialFiles", () => {
           const path = new URL(String(url)).pathname;
           requests.push(`${init?.method ?? "GET"} ${path}`);
           if (path.endsWith("capture-capabilities"))
-            return Response.json({ resumable_slots: true });
+            return Response.json({ resumable_slots: true, owner_user_id: 7 });
           if (path.endsWith("capture-sessions"))
             return Response.json({
               item: { id: 42, state: "captured" },
@@ -182,7 +186,11 @@ describe("captureSequentialFiles", () => {
       }),
     ).rejects.toThrow("invalid capture slot receipt");
     expect(requests.some((request) => request.startsWith("PUT"))).toBe(false);
-    expect(requests.some((request) => request.startsWith("DELETE"))).toBe(false);
+    // Nothing was confirmed, so the capture is released rather than left
+    // holding the publication.
+    expect(requests.filter((request) => request.startsWith("DELETE"))).toEqual([
+      "DELETE /api/v1/inbox/42/capture-upload",
+    ]);
   });
 });
 
@@ -210,7 +218,11 @@ describe("recoverable capture options", () => {
       },
       fetchImpl: async (url, init) => {
         if (String(url).endsWith("/capture-capabilities"))
-          return Response.json({ resumable_slots: true, capture_preferences: true });
+          return Response.json({
+            resumable_slots: true,
+            owner_user_id: 7,
+            capture_preferences: true,
+          });
         declarations.push(JSON.parse(String(init?.body)));
         return Response.json({ item: { id: 3, state: "review" }, slots: [], recoverable: false });
       },
@@ -246,7 +258,11 @@ describe("recoverable capture options", () => {
         },
         fetchImpl: async (url, init) => {
           if (String(url).endsWith("/capture-capabilities"))
-            return Response.json({ resumable_slots: true, resumable_cover: true });
+            return Response.json({
+              resumable_slots: true,
+              owner_user_id: 7,
+              resumable_cover: true,
+            });
           if (String(url).endsWith("/capture-sessions"))
             return Response.json({
               item: { id: 3, state: "captured" },
@@ -316,7 +332,11 @@ describe("recoverable capture options", () => {
         fetchImpl: async (url) => {
           requests.push(String(url));
           if (String(url).endsWith("/capture-capabilities"))
-            return Response.json({ resumable_slots: true, resumable_cover: true });
+            return Response.json({
+              resumable_slots: true,
+              owner_user_id: 7,
+              resumable_cover: true,
+            });
           return Response.json({
             item: { id: 3, state: "captured" },
             recoverable: true,
@@ -377,7 +397,7 @@ describe("recoverable capture options", () => {
           download: async () => {
             throw new Error("Must not download");
           },
-          fetchImpl: async () => Response.json({ resumable_slots: true }),
+          fetchImpl: async () => Response.json({ resumable_slots: true, owner_user_id: 7 }),
         }),
       ).rejects.toThrow("Update PrintStash");
     },
@@ -393,7 +413,7 @@ it("recovers confirmed gallery images after an interrupted transfer", async () =
   const fetchImpl: typeof fetch = async (input, init) => {
     const path = new URL(String(input)).pathname;
     if (path.endsWith("capture-capabilities"))
-      return Response.json({ resumable_slots: true, resumable_gallery: true });
+      return Response.json({ resumable_slots: true, owner_user_id: 7, resumable_gallery: true });
     if (path.endsWith("capture-sessions"))
       return Response.json({ item: { id: 9, state: "captured" }, recoverable: true, slots });
     if (/capture-images\/\d+$/.test(path)) {
@@ -429,6 +449,7 @@ it("recovers confirmed gallery images after an interrupted transfer", async () =
     authorization: "test",
     source,
     fetchImpl,
+    retryDelaysMs: [],
     candidates: [],
     storage: {
       get: async () => saved,
@@ -467,4 +488,195 @@ it("recovers confirmed gallery images after an interrupted transfer", async () =
   expect(slots.map((slot) => slot.state)).toEqual(["uploaded", "uploaded", "uploaded"]);
   expect(finalized).toBe(true);
   expect(saved).toEqual({});
+});
+
+describe("capture lifecycle after a failure", () => {
+  function server(options: { failDownloadOf?: string } = {}) {
+    const requests: string[] = [];
+    const sessions: string[] = [];
+    let uploaded = false;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      requests.push(`${init?.method ?? "GET"} ${path}`);
+      if (path.endsWith("capture-capabilities"))
+        return Response.json({ resumable_slots: true, owner_user_id: 7 });
+      if (path.endsWith("capture-sessions")) {
+        sessions.push(JSON.parse(String(init?.body)).request_key);
+        return Response.json({
+          item: { id: 5, state: "captured" },
+          recoverable: true,
+          slots: uploaded ? [{ source_file_id: "a", state: "uploaded", size_bytes: 1 }] : [],
+        });
+      }
+      if (path.endsWith("capture-files")) {
+        const d = JSON.parse(String(init?.body));
+        return Response.json({ ...d, source_file_id: d.id });
+      }
+      if (path.includes("capture-upload-slots/")) {
+        uploaded = true;
+        return Response.json({});
+      }
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      return Response.json({ id: 5, state: "review" });
+    };
+    const saved: Record<string, unknown> = {};
+    const capture = (authorization = "device-a") =>
+      captureSequentialFiles({
+        vault: "https://vault.test",
+        authorization,
+        source,
+        fetchImpl,
+        candidates: ["a", "b"].map((id) => ({
+          id,
+          filename: `${id}.stl`,
+          fileType: "stl" as const,
+        })),
+        storage: {
+          get: async () => ({ ...saved }),
+          set: async (values) => {
+            Object.assign(saved, values);
+          },
+          remove: async (keys) => {
+            for (const key of [keys].flat()) delete saved[key];
+          },
+        },
+        progress: () => {},
+        download: async (candidate) => {
+          if (candidate.id === options.failDownloadOf)
+            throw new CaptureFailure("capture_download_failed", "Gone.", "attach_file");
+          return {
+            id: candidate.id,
+            filename: candidate.filename,
+            mediaType: "model/stl",
+            file: new Blob([candidate.id]),
+          };
+        },
+      });
+    return { capture, requests, sessions, saved };
+  }
+
+  it("releases a capture whose first download fails", async () => {
+    const run = server({ failDownloadOf: "a" });
+    await expect(run.capture()).rejects.toBeInstanceOf(CaptureFailure);
+    expect(run.requests).toContain("DELETE /api/v1/inbox/5/capture-upload");
+    expect(run.saved).toEqual({});
+  });
+
+  it("keeps a capture with confirmed files when a later download fails", async () => {
+    const run = server({ failDownloadOf: "b" });
+    await expect(run.capture()).rejects.toBeInstanceOf(CaptureFailure);
+    expect(run.requests.some((request) => request.startsWith("DELETE"))).toBe(false);
+    expect(Object.keys(run.saved)).toHaveLength(1);
+  });
+
+  it("recovers the same capture after the credential changes", async () => {
+    const run = server({ failDownloadOf: "b" });
+    await expect(run.capture("api-key-session-1")).rejects.toBeInstanceOf(CaptureFailure);
+    await expect(run.capture("api-key-session-2")).rejects.toBeInstanceOf(CaptureFailure);
+    expect(new Set(run.sessions).size).toBe(1);
+  });
+
+  it("refuses a server that does not name the capture account", async () => {
+    await expect(
+      captureSequentialFiles({
+        vault: "https://vault.test",
+        authorization: "device",
+        source,
+        candidates: [{ id: "a", filename: "a.stl", fileType: "stl" }],
+        storage: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        progress: () => {},
+        download: async () => {
+          throw new Error("No download before the session");
+        },
+        fetchImpl: async () => Response.json({ resumable_slots: true }),
+      }),
+    ).rejects.toThrow("invalid capture capabilities");
+  });
+});
+
+describe("transfer stall limit", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function stallingCapture(download: Parameters<typeof captureSequentialFiles>[0]["download"]) {
+    return captureSequentialFiles({
+      vault: "https://vault.test",
+      authorization: "device",
+      source,
+      candidates: [{ id: "a", filename: "a.stl", fileType: "stl" }],
+      storage: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      progress: () => {},
+      download,
+      fetchImpl: async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("capture-capabilities"))
+          return Response.json({ resumable_slots: true, owner_user_id: 7 });
+        if (path.endsWith("capture-sessions"))
+          return Response.json({
+            item: { id: 5, state: "captured" },
+            recoverable: true,
+            slots: [],
+          });
+        if (path.endsWith("capture-files")) {
+          const d = JSON.parse(String(init?.body));
+          return Response.json({ ...d, source_file_id: d.id });
+        }
+        if (init?.method === "DELETE") return new Response(null, { status: 204 });
+        return Response.json({ id: 5, state: "review" });
+      },
+    });
+  }
+
+  /**
+   * Step fake time until the capture settles. Responses and Blob hashing
+   * settle outside the microtask queue, so each step also yields a real turn
+   * and the loop ends on settlement, not on elapsed fake time.
+   */
+  async function settle(pending: Promise<unknown>) {
+    let settled = false;
+    pending.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    for (let step = 0; !settled && step < 5_000; step++) {
+      await vi.advanceTimersByTimeAsync(1_000);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return pending;
+  }
+
+  it("stops a download that makes no progress", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const pending = stallingCapture(
+      (_candidate, transfer) =>
+        new Promise((_resolve, reject) =>
+          transfer.signal.addEventListener("abort", () =>
+            reject(new DOMException("Stopped", "AbortError")),
+          ),
+        ),
+    );
+    await expect(settle(pending)).rejects.toMatchObject({
+      diagnosticCode: "capture_download_stalled",
+      recovery: "retry",
+    });
+  }, 20_000);
+
+  it("lets a slow download continue while it reports progress", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const pending = stallingCapture(async (candidate, transfer) => {
+      for (let step = 0; step < 4; step++) {
+        await new Promise((resolve) => setTimeout(resolve, TRANSFER_STALL_MS / 2));
+        transfer.signal.throwIfAborted();
+        transfer.progress(step, null);
+      }
+      return {
+        id: candidate.id,
+        filename: candidate.filename,
+        mediaType: "model/stl",
+        file: new Blob(["slow"]),
+      };
+    });
+    await expect(settle(pending)).resolves.toMatchObject({ id: 5 });
+  }, 20_000);
 });

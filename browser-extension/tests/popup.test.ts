@@ -43,6 +43,28 @@ async function settle() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/**
+ * A Printables tab: it answers the visible-page read, and runs the link
+ * mutation in its own world, through the stubbed fetch, as Chrome would.
+ */
+function printablesTab(
+  page: { pageTitle: string; jsonLd: string[] } = {
+    pageTitle: "3DBenchy",
+    jsonLd: [],
+  },
+) {
+  return vi.fn(async (details: { func?: (...args: never[]) => unknown; args?: unknown[] }) => {
+    const first = details.args?.[0];
+    if (first && typeof first === "object" && "groups" in first) {
+      const run = details.func as (...args: unknown[]) => unknown;
+      return [{ frameId: 0, result: await run(...(details.args ?? [])) }];
+    }
+    if (first && typeof first === "object" && "maxScripts" in first)
+      return [{ frameId: 0, result: page }];
+    return [{ frameId: 0, result: null }];
+  });
+}
+
 describe("popup browser adapters", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -1356,11 +1378,6 @@ describe("popup browser adapters", () => {
       username: "owner",
       apiKey: "psk_vault_secret",
     });
-    fakeBrowser.permissions.contains = vi.fn(({ origins }: { origins: string[] }) =>
-      origins[0] === "https://api.printables.com/*"
-        ? new Promise<boolean>(() => {})
-        : Promise.resolve(true),
-    );
     const fetchImpl = vi.fn(async (url: string) => {
       if (url.endsWith("/capture-capabilities")) return response({}, 404);
       if (url.endsWith("/health")) return response({ status: "ok", name: "PrintStash" });
@@ -1375,6 +1392,11 @@ describe("popup browser adapters", () => {
     await settle();
     vi.mocked(fakeBrowser.scripting.executeScript).mockClear();
     fetchImpl.mockClear();
+    fakeBrowser.permissions.contains = vi.fn(({ origins }: { origins: string[] }) =>
+      origins.includes("https://*.printables.com/*")
+        ? new Promise<boolean>(() => {})
+        : Promise.resolve(true),
+    );
     button("#capture").click();
     await new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -1392,7 +1414,7 @@ describe("popup browser adapters", () => {
     });
     const permission = deferred<boolean>();
     fakeBrowser.permissions.contains = vi.fn(
-      async ({ origins }: { origins: string[] }) => origins[0] !== "https://api.printables.com/*",
+      async ({ origins }: { origins: string[] }) => !origins.includes("https://*.printables.com/*"),
     );
     fakeBrowser.permissions.request = vi.fn(() => permission.promise);
     vi.stubGlobal(
@@ -1548,7 +1570,7 @@ describe("popup browser adapters", () => {
       apiKey: "psk_vault_secret",
     });
     fakeBrowser.permissions.contains = vi.fn(
-      async ({ origins }: { origins: string[] }) => origins[0] !== "https://api.printables.com/*",
+      async ({ origins }: { origins: string[] }) => !origins.includes("https://*.printables.com/*"),
     );
     fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
       {
@@ -1591,7 +1613,7 @@ describe("popup browser adapters", () => {
     expect(element("#candidate-panel").hidden).toBe(false);
     expect(document.querySelectorAll("#candidate-list input")).toHaveLength(2);
     expect(fakeBrowser.permissions.request).toHaveBeenCalledWith({
-      origins: ["https://api.printables.com/*"],
+      origins: ["https://*.printables.com/*"],
     });
     const metadataCall = fetchImpl.mock.calls.find(
       ([url]) => url === "https://api.printables.com/graphql/",
@@ -1686,7 +1708,7 @@ describe("popup browser adapters", () => {
       apiKey: "psk_vault_secret",
     });
     fakeBrowser.permissions.contains = vi.fn(
-      async ({ origins }: { origins: string[] }) => origins[0] !== "https://api.printables.com/*",
+      async ({ origins }: { origins: string[] }) => !origins.includes("https://*.printables.com/*"),
     );
     fakeBrowser.permissions.request = vi.fn().mockResolvedValue(false);
     const fetchImpl = vi.fn(async (url: string) => {
@@ -2765,11 +2787,7 @@ describe("popup browser adapters", () => {
       username: "owner",
       apiKey: "psk_vault_secret",
     });
-    fakeBrowser.scripting.executeScript = vi
-      .fn()
-      .mockResolvedValueOnce([{ result: null }])
-      .mockResolvedValueOnce([{ result: { pageTitle: "3DBenchy", jsonLd: [] } }])
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    fakeBrowser.scripting.executeScript = printablesTab();
     const fetchImpl = vi.fn(async (url: string, options: RequestInit = {}) => {
       if (url.endsWith("/capture-capabilities")) return response({}, 404);
       if (url.endsWith("/health")) return response({ status: "ok", name: "PrintStash" });
@@ -2888,8 +2906,9 @@ describe("popup browser adapters", () => {
     );
     expect(linkCalls).toHaveLength(2);
     const linkCall = linkCalls[1];
-    if (!linkCall?.[1]) throw new Error("Missing extension-context Printables link request");
-    expect(linkCall[1].credentials).toBe("omit");
+    if (!linkCall?.[1]) throw new Error("Missing Printables link request");
+    // Links come from the tab, with the visitor's Printables session (#767).
+    expect(linkCall[1].credentials).toBe("include");
     expect(linkCall[1].headers).not.toHaveProperty("Authorization");
     expect(JSON.parse(stringBody(linkCall[1]))).toMatchObject({
       variables: { files: [{ fileType: "other", ids: ["file-3mf"] }] },
@@ -2904,7 +2923,12 @@ describe("popup browser adapters", () => {
             typeof details.args[0] === "object" &&
             "groups" in details.args[0],
         ),
-    ).toBe(false);
+    ).toBe(true);
+    // Every link is resolved before PrintStash is asked to hold the import.
+    const urls = fetchImpl.mock.calls.map(([url]) => url);
+    expect(urls.lastIndexOf("https://api.printables.com/graphql/")).toBeLessThan(
+      urls.findIndex((url) => url.endsWith("/capture-upload-slots")),
+    );
     const createCall = fetchImpl.mock.calls.find(([url]) => url.endsWith("/capture-upload-slots"));
     if (createCall === undefined || createCall[1] === undefined) {
       throw new Error(
@@ -2955,13 +2979,13 @@ describe("popup browser adapters", () => {
 
   it.each([
     {
-      name: "requests file-host permission before sequential Printables downloads",
+      name: "asks once at the click for every Printables host the download uses",
       alreadyGranted: false,
       grant: true,
     },
-    { name: "uses an existing Printables file-host permission", alreadyGranted: true, grant: true },
+    { name: "uses an existing Printables host permission", alreadyGranted: true, grant: true },
     {
-      name: "stops Printables downloads when file-host permission is denied",
+      name: "offers a downloaded file when Printables host permission is denied",
       alreadyGranted: false,
       grant: false,
     },
@@ -2971,25 +2995,16 @@ describe("popup browser adapters", () => {
       username: "owner",
       apiKey: "psk_vault_secret",
     });
-    fakeBrowser.scripting.executeScript = vi
-      .fn()
-      .mockResolvedValueOnce([{ result: null }])
-      .mockResolvedValueOnce([{ result: { pageTitle: "3DBenchy", jsonLd: [] } }])
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    let permissionPending = false;
+    fakeBrowser.scripting.executeScript = printablesTab();
+    // As in Chrome, the subdomain pattern also grants files.printables.com.
     let hostGranted = alreadyGranted;
-    const fileHostRequests: string[][] = [];
+    const printablesHost = (origin: string) => /^https:\/\/[^/]*printables\.com\/\*$/.test(origin);
+    const hostRequests: string[][] = [];
     fakeBrowser.permissions.contains = vi.fn(
-      async ({ origins }: { origins: string[] }) =>
-        !origins.includes("https://files.printables.com/*") || hostGranted,
+      async ({ origins }: { origins: string[] }) => hostGranted || !origins.some(printablesHost),
     );
     fakeBrowser.permissions.request = vi.fn(async ({ origins }: { origins: string[] }) => {
-      if (!origins.includes("https://files.printables.com/*")) return true;
-      fileHostRequests.push(origins);
-      if (permissionPending) throw new Error("Another permission prompt is already open");
-      permissionPending = true;
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      permissionPending = false;
+      hostRequests.push(origins.filter(printablesHost));
       hostGranted = grant;
       return grant;
     });
@@ -3066,21 +3081,30 @@ describe("popup browser adapters", () => {
 
     await import("../popup.ts");
     await settle();
+    vi.mocked(fakeBrowser.permissions.request).mockClear();
+    hostRequests.length = 0;
     button("#capture").click();
     for (let attempt = 0; attempt < 4; attempt += 1) await settle();
+
+    expect(hostRequests).toEqual(
+      alreadyGranted ? [] : [expect.arrayContaining(["https://*.printables.com/*"])],
+    );
+    if (!grant) {
+      expect(element("#status").textContent).toContain("Permission to download");
+      expect(element("#manual-file-panel").hidden).toBe(false);
+      expect(
+        fetchImpl.mock.calls.some(([url]) => url.startsWith("https://api.printables.com/")),
+      ).toBe(false);
+      expect(fetchImpl.mock.calls.some(([url]) => url.includes("/api/v1/inbox"))).toBe(false);
+      return;
+    }
     expect(document.querySelectorAll("#candidate-list input")).toHaveLength(2);
     button("#capture").click();
     for (let attempt = 0; attempt < 12; attempt += 1) await settle();
 
-    expect(fileHostRequests).toEqual(alreadyGranted ? [] : [["https://files.printables.com/*"]]);
-    if (grant || alreadyGranted) {
-      expect(element("#status").textContent).toContain("Sent to Pending Imports");
-    } else {
-      expect(element("#status").textContent).toContain("Permission to download");
-      expect(fetchImpl.mock.calls.some(([url]) => url.endsWith("/capture-upload-slots"))).toBe(
-        false,
-      );
-    }
+    // No second prompt mid-transfer: it could close the toolbar popup.
+    expect(hostRequests).toHaveLength(alreadyGranted ? 0 : 1);
+    expect(element("#status").textContent).toContain("Sent to Pending Imports");
   });
 
   it.each([
@@ -3430,11 +3454,12 @@ describe("popup browser adapters", () => {
     button("#capture").click();
     for (let attempt = 0; attempt < 6; attempt += 1) await settle();
 
-    expect(element("#manual-file-panel").hidden).toBe(true);
+    // Signing in and importing again, or attaching a downloaded file, both work.
+    expect(element("#manual-file-panel").hidden).toBe(false);
     expect(element("#status-message").textContent).toBe(
-      "Sign in to MakerWorld in this browser, then try again",
+      "Sign in to MakerWorld in this browser and import again, or choose a downloaded MakerWorld file.",
     );
-    expect(element("#status-details").hidden).toBe(true);
+    expect(element("#status-code").textContent).toContain("auth_required");
     expect(fetchImpl).toHaveBeenCalledTimes(3);
     expect(fetchImpl.mock.calls.some(([url]) => url.endsWith("/api/v1/inbox"))).toBe(false);
     expect(fetchImpl.mock.calls.some(([url]) => url.endsWith("/browser-upload"))).toBe(false);
