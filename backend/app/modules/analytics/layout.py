@@ -1,8 +1,20 @@
 """Logical column contracts with their DuckDB storage types."""
 
+import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from app.core.telemetry_sampling import LEGACY_SAMPLE_SECONDS
+
+# A list of ids bound as one JSON text. DuckDB converts a Python list parameter
+# element by element: 256 ids took about 28 ms to bind against 3 ms for the
+# whole lookup, once per projection batch.
+ID_LIST = "CAST(?::JSON AS BIGINT[])"
+
+
+def id_list(ids: Iterable[int]) -> str:
+    """The parameter for ``ID_LIST``."""
+    return json.dumps([int(id) for id in ids])
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from app.modules.analytics.layout import ID_LIST, id_list
+
 
 @dataclass(frozen=True)
 class PrintCombination:
@@ -41,8 +43,8 @@ def duck_affected_combos(engine, ids: list[int]) -> set[tuple[int, int, str]]:
     return set(
         engine.execute(
             f"SELECT DISTINCT {_COMBO_KEYS} FROM print_job "
-            f"WHERE id IN (SELECT unnest(?::BIGINT[])) AND {_KNOWN_COMBO}",
-            [ids],
+            f"WHERE id IN (SELECT unnest({ID_LIST})) AND {_KNOWN_COMBO}",
+            [id_list(ids)],
         ).fetchall()
     )
 
