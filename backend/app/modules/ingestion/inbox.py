@@ -87,6 +87,7 @@ from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
     StorageBackend,
     StorageCollisionError,
+    StorageTier,
 )
 from app.modules.storage.storage_backend.runtime import (
     StorageBackendNotBound,
@@ -94,6 +95,7 @@ from app.modules.storage.storage_backend.runtime import (
 )
 from app.modules.storage.storage_deletion import (
     enqueue_prevalidated_receipt,
+    receipt_deletion_tier,
 )
 from app.modules.storage.storage_ownership import (
     abandon_publication,
@@ -1411,20 +1413,33 @@ def _cleanup_capture_slots(
     durable_only: bool = False,
     cover_candidates: tuple[source_covers.SourceCoverCandidate, ...] = (),
 ) -> bool:
-    """Release exact slot receipts only after the whole inbox job is terminal."""
+    """Release exact slot receipts only after the whole inbox job is terminal.
+
+    Every refusal is logged with its reason: the caller maps it to a bounded
+    code such as ``staging_cleanup_failed``, which alone cannot say why.
+    """
     if row.id is None:
         return False
+
+    def refuse(reason: str) -> bool:
+        logger.warning(
+            "capture upload cleanup refused inbox_item_id=%s reason=%s",
+            row.id,
+            reason,
+        )
+        return False
+
     # Claim and release share Job -> Inbox authority. An older execution's
     # receipt remains a source custodian until its descriptor is closed.
     if row.job_id is not None:
         job = registry.lock_execution(session, row.job_id)
         if job is None or job.state not in TERMINAL_STATES:
-            return False
+            return refuse("capture import job is not terminal")
     current_binding = session.exec(
         select(InboxItem.job_id).where(InboxItem.id == row.id).with_for_update()
     ).first()
     if current_binding != row.job_id:
-        return False
+        return refuse("capture import job changed")
     active_source = session.exec(
         select(IngestionScratchWindow.id)
         .join(Job, col(Job.id) == col(IngestionScratchWindow.origin_job_id))
@@ -1432,18 +1447,24 @@ def _cleanup_capture_slots(
         .limit(1)
     ).first()
     if active_source is not None:
-        return False
+        return refuse("capture import still reads its source")
     slots = list(
         session.exec(
             select(CaptureUploadSlot).where(CaptureUploadSlot.inbox_item_id == row.id)
         )
     )
     backend = get_backend()
+    # Where storage keeps file identity, the receipt proves each object now
+    # and again when the delete worker removes it. FUSE, virtiofs and network
+    # volumes cannot keep it, so a receipt never matches there. Their objects
+    # are proven by the SHA-256 the upload was verified against instead: the
+    # worker re-checks it inside its quarantine and retains changed bytes.
+    deletion_tier = receipt_deletion_tier(backend)
     existing_intent_ids = {
         intent.id for intent in session.exec(select(StorageDeleteIntent)).all()
     }
     created_intents: list[StorageDeleteIntent] = []
-    validated_receipts: list[tuple[str, CreationReceipt]] = []
+    validated_receipts: list[tuple[str, str, CreationReceipt]] = []
     try:
         # Do not relinquish any slot ownership until every deletion intent is
         # durable. Compensate intents made in this caller transaction on a
@@ -1507,10 +1528,14 @@ def _cleanup_capture_slots(
                 or receipt.provider_ref not in (None, expected_ref)
             ):
                 raise ValueError("capture upload receipt provider mismatch")
-            if not durable_only and not backend.creation_matches(receipt):
+            if (
+                not durable_only
+                and deletion_tier is StorageTier.VERIFIED
+                and not backend.creation_matches(receipt)
+            ):
                 raise ValueError("capture upload receipt no longer matches")
             validated_receipts.append(
-                (slot.id, replace(receipt, provider_ref=expected_ref))
+                (slot.id, slot.sha256, replace(receipt, provider_ref=expected_ref))
             )
         # Lock all domain owners before acquiring any locator anchor. Their
         # deletion happens only after every exact outbox insert succeeds, so
@@ -1531,7 +1556,7 @@ def _cleanup_capture_slots(
                 .with_for_update()
             ).all()
         if cover_candidates:
-            receipts = [receipt for _slot_id, receipt in validated_receipts]
+            receipts = [receipt for _slot_id, _sha256, receipt in validated_receipts]
             for candidate in cover_candidates:
                 receipts.append(candidate.publication.receipt)
                 if candidate.previous is not None:
@@ -1548,17 +1573,18 @@ def _cleanup_capture_slots(
                 )
         # Every probe/spool operation and domain mutation above precedes the
         # first storage anchor. Attach only validated exact receipts below.
-        for slot_id, receipt in sorted(
+        for slot_id, sha256, receipt in sorted(
             validated_receipts,
-            key=lambda item: (item[1].backend, item[1].namespace, item[1].key),
+            key=lambda item: (item[2].backend, item[2].namespace, item[2].key),
         ):
             intent = enqueue_prevalidated_receipt(
                 session,
                 receipt,
                 object_kind="capture_upload_slot",
-                sha256=None,
+                sha256=sha256,
                 resource_kind="capture_upload_slot",
                 resource_id=slot_id,
+                authorization=deletion_tier,
             )
             if intent.id not in existing_intent_ids:
                 created_intents.append(intent)
@@ -1583,10 +1609,17 @@ def _cleanup_capture_slots(
         # a request/test reads its already-known id for a postcondition.
         for slot in slots:
             session.expunge(slot)
-    except Exception:
+    except Exception as exc:
         for intent in created_intents:
             session.delete(intent)
         session.flush()
+        logger.warning(
+            "capture upload cleanup refused inbox_item_id=%s reason=%s",
+            row.id,
+            exc,
+            # A refusal raised here names its reason; anything else is a fault.
+            exc_info=not isinstance(exc, ValueError),
+        )
         return False
     return True
 

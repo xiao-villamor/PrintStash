@@ -566,6 +566,40 @@ def local_storage(tmp_path: Path) -> Iterator[Path]:
     clear_local_storage()
 
 
+@pytest.fixture(params=["unknown", "network"])
+def storage_without_file_identity(
+    request: pytest.FixtureRequest,
+    local_storage: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Bind local storage the way a volume without stable file identity probes.
+
+    FUSE volumes (Unraid user shares, mergerfs, Docker Desktop's virtiofs)
+    probe as `unknown`, NFS and SMB as `network`. On both the adapter reports
+    `ObjectIdentity.NONE`, so a creation receipt never matches again and only
+    the stored bytes can prove what PrintStash wrote. Real files and SQLite
+    stay underneath; only the mount classification is substituted.
+    """
+    from app.modules.storage.storage_backend import probes
+    from app.modules.storage.storage_backend.contracts import ObjectIdentity
+    from app.modules.storage.storage_backend.local import LocalStorageBackend
+    from app.modules.storage.storage_backend.runtime import (
+        bind_backend,
+        get_bound_backend,
+    )
+
+    previous = get_bound_backend()
+    monkeypatch.setattr(probes, "detect_fs_kind", lambda _root: request.param)
+    backend = LocalStorageBackend()
+    backend.ensure_setup()
+    assert backend.capabilities.object_identity is ObjectIdentity.NONE
+    bind_backend(backend)
+    try:
+        yield backend
+    finally:
+        bind_backend(previous)
+
+
 @pytest.fixture
 def backup_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A file-based vault the backup service can read and rewrite as real files.

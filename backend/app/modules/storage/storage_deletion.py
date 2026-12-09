@@ -17,6 +17,7 @@ from app.db.session import get_session_factory
 from app.modules.administration import audit
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
+    ObjectIdentity,
     StorageBackend,
     StorageTier,
 )
@@ -153,6 +154,21 @@ def record_legacy_blocked_intent(
     return intent
 
 
+def receipt_deletion_tier(backend: StorageBackend) -> StorageTier:
+    """How deletion proves that an object still is the one a receipt records.
+
+    A receipt binds the object through the adapter's identity (inode, ETag or
+    version). Storage that cannot keep a file's identity, such as FUSE,
+    virtiofs or a network mount, reports `ObjectIdentity.NONE`, so its
+    receipts never match again. There only the content can prove the object:
+    guarded deletion re-checks size and SHA-256 inside the adapter's
+    quarantine before it unlinks anything.
+    """
+    if backend.capabilities.object_identity is ObjectIdentity.NONE:
+        return StorageTier.GUARDED
+    return StorageTier.VERIFIED
+
+
 def enqueue_prevalidated_receipt(
     session: Session,
     receipt: CreationReceipt,
@@ -161,13 +177,19 @@ def enqueue_prevalidated_receipt(
     sha256: str | None,
     resource_kind: str | None = None,
     resource_id: int | str | None = None,
+    authorization: StorageTier = StorageTier.VERIFIED,
 ) -> StorageDeleteIntent:
     """SQL-only exact-delete authorization from already validated durable evidence.
 
     Domain authority/output locks precede the locator anchor. The caller owns
     this transaction; the processor performs storage I/O only after its commit.
     Completed intents remain immutable revocation evidence and are not pruned.
+    A guarded authorization deletes only bytes matching ``sha256``.
     """
+    if authorization is StorageTier.UNGUARDED:
+        raise UnsafeStorageDeleteError("storage_guarded_delete_unsupported")
+    if authorization is StorageTier.GUARDED and not sha256:
+        raise UnsafeStorageDeleteError("storage_hash_unavailable")
     lock_publication_locator(
         session, backend=receipt.backend, namespace=receipt.namespace, key=receipt.key
     )
@@ -200,7 +222,7 @@ def enqueue_prevalidated_receipt(
             device=receipt.device,
             inode=receipt.inode,
             ctime_ns=receipt.ctime_ns,
-            authorization_mode=StorageTier.VERIFIED.value,
+            authorization_mode=authorization.value,
             authorized_actor_id=actor_id,
             authorized_at=authorized_at,
             quarantine_state="none",

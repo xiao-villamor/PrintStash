@@ -48,6 +48,15 @@ This also reclaims owned model files and thumbnails after a confirmed purge.
 Changed bytes are retained; I/O failures remain retryable. Remote adapters that
 cannot perform safe conditional reclamation retain the bytes as blocked cleanup.
 
+Browser captures follow the same rule. Deleting, cancelling or expiring a
+Pending Import, and finishing its import, retires the files the extension
+uploaded. Where storage keeps file identity, the cleanup removes the exact
+objects recorded at upload. Where it cannot (FUSE, virtiofs, NFS or SMB), each
+file is removed only while its size and the SHA-256 checked at upload still
+match, through the same quarantine. A remote adapter without that quarantine
+retains the uploaded files as blocked cleanup. A refused cleanup keeps the
+Pending Import, returns `staging_cleanup_failed`, and logs its reason.
+
 Older guarded intents blocked solely because physical deletion was unsupported
 are retried on the next cleanup or storage verification with the same recorded
 ownership evidence. A purge never deletes
