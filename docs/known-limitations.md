@@ -76,8 +76,9 @@ for published builds. Anything marked beta here remains beta.
 
 ## Deployment
 
-- A SQLite installation may log an intermittent DBOS error on restart after an
-  upgrade from 0.14.0 to 0.16.0. See the [startup log and health checks](../UPGRADE.md#intermittent-dbos-error-on-restart).
+- Up to 0.16.0, a restart with background work pending may log an intermittent
+  DBOS error. From 0.17.0, startup waits for its lanes instead. See the
+  [startup log and health checks](../UPGRADE.md#intermittent-dbos-error-on-restart).
 - Connection-pool exhaustion reported in [#495](https://github.com/xiao-villamor/PrintStash/issues/495)
   has not been reproduced. The import scheduling and SQLite pool changes included
   in 0.15.1 mitigate likely contention, but do not establish a confirmed fix. Confirmation
