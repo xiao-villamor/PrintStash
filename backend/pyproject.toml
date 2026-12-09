@@ -59,7 +59,7 @@ dependencies = [
 [project.optional-dependencies]
 # Ibis loads its SQL compiler registry at runtime, which imports packaging
 # even when only compiling DuckDB SQL.
-analytics = ["duckdb>=1.4,<2", "ibis-framework>=12,<13", "packaging>=25,<27"]
+analytics = ["duckdb>=1.4,<3", "ibis-framework>=12,<13", "packaging>=25,<27"]
 async-db = [
     "aiosqlite>=0.22,<1",
 ]
@@ -83,7 +83,7 @@ storage-opendal = [
     "opendal==0.47.12",
 ]
 dev = [
-    "duckdb>=1.4,<2",
+    "duckdb>=1.4,<3",
     "ibis-framework>=12,<13",
     # Builds tiny licensed ONNX contract fixtures; never downloads model weights.
     "onnx>=1.22,<2",
