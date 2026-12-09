@@ -55,8 +55,10 @@ export function useModelPreviewCard(
       return;
     clearHover();
   }
-  function enter() {
-    if (hovered) return;
+  // Entry, or the first movement after a scroll that skipped it: a card the
+  // grid scrolls under a still pointer is passing, not hovered.
+  function enter(event: { currentTarget: Element }) {
+    if (hovered || event.currentTarget.closest("[data-passing]") !== null) return;
     setHovered(true);
     preview.hover();
   }

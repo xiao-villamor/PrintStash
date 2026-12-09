@@ -266,9 +266,7 @@ function ModelCardInner({
             className={`${origin ? "" : "animate-card-in"} ${arriving ? "animate-card-arrive" : ""} library-model-card group group/selection-card relative flex h-full flex-col min-w-0 bg-card border transition-[color,background-color,border-color,opacity,scale] duration-press ease-out active:scale-[0.99] motion-reduce:active:scale-100 overflow-hidden ${
               draggable ? "cursor-grab active:cursor-grabbing" : ""
             } ${dragging ? "opacity-40" : ""} ${
-              selected
-                ? "border-border-strong bg-accent text-accent-foreground"
-                : "border-border hover:border-border-strong"
+              selected ? "border-border-strong bg-accent text-accent-foreground" : "border-border"
             }`}
           >
             {onToggleSelect && (

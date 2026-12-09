@@ -157,6 +157,7 @@ export function ModelPreviewFrame({
       data-model-preview={name}
       data-image-kind={state.imageKind}
       onPointerEnter={state.enter}
+      onPointerMove={state.enter}
       onPointerLeave={state.leave}
     >
       <PreviewImage
@@ -213,8 +214,8 @@ function PreviewArrows({ state, size }: { state: PreviewCard; size: "card" | "ga
               )}
               aria-label={uiText(index === 0 ? "modelPreview.previous" : "modelPreview.next")}
               title={previewLabel(state, view.id)}
-              onPointerEnter={() => {
-                state.enter();
+              onPointerEnter={(event) => {
+                state.enter(event);
                 preview.prioritize(view);
               }}
               onPointerLeave={state.leave}

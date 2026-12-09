@@ -1,7 +1,7 @@
 /** Library grid resizing, card identity, and right-inspector motion. */
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useMemo, useRef, useState } from "react";
 import { LibraryItems } from "@/components/library-items";
 import { NATIVE_RENDER_LIMIT } from "@/components/library-items-rendering";
@@ -178,6 +178,38 @@ describe("LibraryItems", () => {
     const shown = document.querySelectorAll("[data-library-key]").length;
     expect(shown).toBeGreaterThan(opening);
     expect(shown).toBeLessThan(2000);
+  });
+
+  it("marks a card scrolled under the pointer as passing until the grid is still", () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    render(<Grid />);
+    const scroller = document.querySelector(".library-items")!.parentElement!;
+    const [resting, met, next] = ["Card 0", "Card 1", "Card 2"].map((name) => {
+      const card = screen.getByText(name);
+      card.classList.add("library-model-card");
+      return card;
+    });
+    // A pointer that moves onto a card in a still grid hovers it.
+    fireEvent.pointerOver(resting!);
+    expect(resting).not.toHaveAttribute("data-passing");
+    // The wheel step moves hover before its scroll event arrives. React enters
+    // a card from the pointerout of the element the pointer leaves.
+    fireEvent.wheel(scroller);
+    fireEvent.pointerOut(resting!, { relatedTarget: met });
+    expect(met).toHaveAttribute("data-passing");
+    expect(resting).not.toHaveAttribute("data-passing");
+    act(() => vi.advanceTimersByTime(100));
+    fireEvent.scroll(scroller);
+    fireEvent.pointerOver(next!);
+    act(() => vi.advanceTimersByTime(100));
+    expect(met).toHaveAttribute("data-passing");
+    expect(next).toHaveAttribute("data-passing");
+    act(() => vi.advanceTimersByTime(100));
+    expect(met).not.toHaveAttribute("data-passing");
+    expect(next).not.toHaveAttribute("data-passing");
   });
 
   it("keeps a result that fits natively in one native grid", () => {

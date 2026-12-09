@@ -38,6 +38,8 @@ import "./library-items.css";
 const CARD_WIDTH = 280;
 const COMPACT_CARD_WIDTH = 280;
 const SINGLE_COLUMN_MAX = 400;
+/** How long after its last scroll event the grid counts as still. */
+const SCROLL_SETTLE_MS = 150;
 
 /** One width scale for collection and Model rows, independent of item count. */
 function preferredCardWidth(compact: boolean) {
@@ -259,6 +261,54 @@ export function LibraryItems<T>({
       [pinnedRow, revealedRow, rows],
     ),
   });
+
+  // A card that slides under a still pointer while the grid scrolls is marked
+  // passing and does not answer hover: hover lit each card in turn, lifting
+  // it, reflowing its footer and rendering its preview controls. Marking only
+  // the card the pointer meets restyles that card alone; a mark on the grid
+  // restyled every card's hover targets when scrolling started and stopped.
+  useEffect(() => {
+    const node = root.current;
+    const scroll = scrollRef.current;
+    if (!node || !scroll) return;
+    const passing = new Set<HTMLElement>();
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const still = () => {
+      settle = undefined;
+      for (const card of passing) delete card.dataset.passing;
+      passing.clear();
+    };
+    const scrolled = () => {
+      clearTimeout(settle);
+      settle = setTimeout(still, SCROLL_SETTLE_MS);
+    };
+    // Marked in the document's capture phase, before React's root listener.
+    // React derives the preview's pointer entry from the pointerout of the
+    // element the pointer leaves, so that event marks the card it enters.
+    const met = (event: PointerEvent) => {
+      if (settle === undefined) return;
+      const entered = event.type === "pointerout" ? event.relatedTarget : event.target;
+      if (!(entered instanceof Element) || !node.contains(entered)) return;
+      const card = entered.closest<HTMLElement>(".library-model-card, .library-collection-card");
+      if (!card || passing.has(card)) return;
+      card.dataset.passing = "";
+      passing.add(card);
+    };
+    // Chrome moves hover for the first wheel step before that step's scroll
+    // event, so the wheel itself opens the scrolling window.
+    scroll.addEventListener("wheel", scrolled, { passive: true });
+    scroll.addEventListener("scroll", scrolled, { passive: true });
+    document.addEventListener("pointerout", met, { capture: true });
+    document.addEventListener("pointerover", met, { capture: true });
+    return () => {
+      scroll.removeEventListener("wheel", scrolled);
+      scroll.removeEventListener("scroll", scrolled);
+      document.removeEventListener("pointerout", met, { capture: true });
+      document.removeEventListener("pointerover", met, { capture: true });
+      clearTimeout(settle);
+      still();
+    };
+  }, [scrollRef]);
 
   useLayoutEffect(() => {
     const node = root.current;
