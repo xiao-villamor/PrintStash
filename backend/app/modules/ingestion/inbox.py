@@ -553,6 +553,59 @@ def _require_target(session: Session, user: User, collection_id: int | None) -> 
         raise OperationError("collection_not_found", kind=ErrorKind.NOT_FOUND)
 
 
+def _open_captures_of_source(
+    session: Session, user: User, source_url: str
+) -> list[InboxItem]:
+    """The user's live Pending Imports of this publication, serialized with creation."""
+    # Serialize the publication check with creation, including on SQLite.
+    session.exec(
+        sql_update(User)
+        .where(col(User.id) == user.id)
+        .values(updated_at=col(User.updated_at))
+        .execution_options(synchronize_session=False)
+    )
+    matches = col(InboxItem.source_url) == source_url
+    identity = _publication_key(source_url)
+    if identity:
+        matches = or_(matches, col(InboxItem.source_identity_key) == identity)
+    return list(
+        session.exec(
+            select(InboxItem)
+            .where(
+                InboxItem.owner_user_id == user.id,
+                matches,
+                col(InboxItem.state).not_in(
+                    [InboxItemState.DISMISSED, InboxItemState.FAILED]
+                ),
+            )
+            .order_by(col(InboxItem.id))
+        ).all()
+    )
+
+
+def _is_unfinalized_browser_transfer(session: Session, row: InboxItem) -> bool:
+    """A browser capture still waiting for the extension's bytes.
+
+    A browser item in `captured` with a request key or capture slots belongs to
+    an extension transfer. Without either it is a URL capture that the resolve
+    Work Source is about to fetch, which is real pending work.
+    """
+    if row.source_kind != InboxSourceKind.BROWSER:
+        return False
+    if row.state != InboxItemState.CAPTURED:
+        return False
+    if row.capture_request_key is not None:
+        return True
+    return (
+        session.exec(
+            select(CaptureUploadSlot.id).where(
+                CaptureUploadSlot.inbox_item_id == row.id
+            )
+        ).first()
+        is not None
+    )
+
+
 def _capture_intent(
     session: Session,
     user: User,
@@ -563,27 +616,23 @@ def _capture_intent(
 ) -> tuple[InboxImportIntent, InboxReviewReason | None]:
     reason = None
     if intent is not None:
-        # Serialize the publication check with creation, including on SQLite.
-        session.exec(
-            sql_update(User)
-            .where(col(User.id) == user.id)
-            .values(updated_at=col(User.updated_at))
-            .execution_options(synchronize_session=False)
-        )
-        matches = col(InboxItem.source_url) == source_url
-        identity = _publication_key(source_url)
-        if identity:
-            matches = or_(matches, col(InboxItem.source_identity_key) == identity)
-        previous = session.exec(
-            select(InboxItem.state).where(
-                InboxItem.owner_user_id == user.id,
-                matches,
-                col(InboxItem.state).not_in(
-                    [InboxItemState.DISMISSED, InboxItemState.FAILED]
-                ),
-            )
-        ).all()
-        if any(state != InboxItemState.COMPLETED for state in previous):
+        previous = _open_captures_of_source(session, user, source_url)
+        abandoned = [
+            row for row in previous if _is_unfinalized_browser_transfer(session, row)
+        ]
+        if abandoned and len(abandoned) == sum(
+            row.state != InboxItemState.COMPLETED for row in previous
+        ):
+            # A transfer the extension never finalized blocks nothing: the
+            # popup closed, a download failed or the selection changed. The
+            # user's new capture replaces it through the exact slot and lease
+            # release of an ordinary dismissal. Dismissal commits, which ends
+            # the serialization below, so the check runs once more and refuses
+            # anything that appeared in the gap.
+            for row in abandoned:
+                dismiss(session, row)
+            previous = _open_captures_of_source(session, user, source_url)
+        if any(row.state != InboxItemState.COMPLETED for row in previous):
             raise OperationError("capture_already_pending", kind=ErrorKind.CONFLICT)
         if previous and not import_again and intent == InboxImportIntent.IMPORT:
             reason = InboxReviewReason.ALREADY_IMPORTED
