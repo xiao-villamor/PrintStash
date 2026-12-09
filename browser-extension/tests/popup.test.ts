@@ -1442,7 +1442,7 @@ describe("popup browser adapters", () => {
     }
   });
 
-  it("cancels a running import and ignores its late result", async () => {
+  it("cancels a running import, ignoring its late result", async () => {
     await fakeBrowser.storage.local.set({
       vault: "https://prints.example.com",
       username: "owner",
