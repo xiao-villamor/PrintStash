@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- PrintStash no longer restarts in a loop on x86-64 CPUs older than Haswell, such as Sandy Bridge and Ivy Bridge Xeons. DuckDB 2.0 publishes its x86-64 builds for newer CPUs only, so the analytics projection crashed the whole process with `Illegal instruction`. The amd64 image now also carries a DuckDB build for any x86-64 CPU and uses it automatically on an older one. Analytics keeps working there, slightly slower than on a newer CPU. An installation that runs from source on such a CPU pauses analytics instead of crashing.
+
 ## 0.17.0
 
 **Back up before upgrading.** This release migrates the application database,

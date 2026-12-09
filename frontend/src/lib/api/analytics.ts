@@ -136,7 +136,8 @@ export interface TelemetryUnavailable {
     | "dependency_unavailable"
     | "engine_unavailable"
     | "legacy_configuration"
-    | "unsupported_topology";
+    | "unsupported_topology"
+    | "unsupported_cpu";
 }
 
 export type TelemetryRange =
