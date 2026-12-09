@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- Browser extension: **Cancel import** stops a running import.
+
+### Fixed
+
+- Browser extension: Printables imports request download links with the visitor's Printables session, and a signed-out visit asks to sign in or attach a downloaded file instead of reporting that Printables changed its file response. ([#767](https://github.com/xiao-villamor/PrintStash/issues/767))
+- Attaching a downloaded file after a failed browser import, or importing the publication again, replaces the abandoned import instead of failing because a capture is already pending. ([#768](https://github.com/xiao-villamor/PrintStash/issues/768))
+- Browser extension: a large file on a slow connection is no longer cut off by a total time limit; a transfer stops only after 60 seconds without progress. Dropped connections and busy servers are retried, an expired provider link is requested again once, and an import that received no files is released when it fails. Thangs and Creality Cloud download hosts are requested with the marketplace's other hosts, so no second permission prompt appears mid-transfer.
+- Browser extension: recoverable uploads follow the PrintStash account, so reconnecting with a new API-key session resumes them.
+
 ## 0.17.0
 
 **Back up before upgrading.** This release migrates the application database,

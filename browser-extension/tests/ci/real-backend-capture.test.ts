@@ -6,6 +6,9 @@ import { claimBrowserPairing } from "../../core.ts";
 import { captureSequentialFiles } from "../../sequential-capture.ts";
 import { captureDestinations } from "../../capture-preferences.ts";
 import { captureRichFiles } from "../../capture-transport.ts";
+import { transferManualFile, transferSelection } from "../../capture-controller.ts";
+import { CaptureFailure } from "../../capture-failure.ts";
+import type { ProviderPage } from "../../provider-adapter.ts";
 import { prepareCaptureServer, readJson } from "../support/capture-server.ts";
 
 interface CaptureResult {
@@ -30,10 +33,18 @@ function requiredEnvironment(name: string): string {
   return value;
 }
 
+/** First-run setup can happen once per server, so the tests share it. */
+let prepared: ReturnType<typeof prepareCaptureServer> | undefined;
+function preparedServer() {
+  const vault = requiredEnvironment("PRINTSTASH_EXTENSION_CAPTURE_BASE_URL").replace(/\/$/, "");
+  prepared ??= prepareCaptureServer(vault);
+  return { vault, prepared };
+}
+
 describe("production extension capture against a real backend", () => {
   it("enforces the paired-device capture lifecycle", async () => {
-    const vault = requiredEnvironment("PRINTSTASH_EXTENSION_CAPTURE_BASE_URL").replace(/\/$/, "");
-    const { accessToken, pairing, suffix } = await prepareCaptureServer(vault);
+    const { vault, prepared } = preparedServer();
+    const { accessToken, pairing, suffix } = await prepared;
     expect(accessToken).toBeTruthy();
     expect(pairing.code).toHaveLength(32);
     expect(pairing.expires_at).toBeTruthy();
@@ -262,5 +273,124 @@ describe("production extension capture against a real backend", () => {
     expect(afterRevocation.map(({ id, state }) => ({ id, state }))).toEqual(
       inbox.map(({ id, state }) => ({ id, state })),
     );
+  });
+
+  it("replaces an abandoned import of a publication with the file the user attaches", async () => {
+    const { vault, prepared } = preparedServer();
+    const { accessToken, headers, suffix } = await prepared;
+    const pairing = await readJson<{ code: string }>(
+      await fetch(`${vault}/api/v1/browser-pairings`, { method: "POST", headers }),
+      "second pairing code",
+    );
+    const { deviceCredential } = await claimBrowserPairing({
+      vault,
+      code: pairing.code,
+      name: `CI manual browser ${suffix}`,
+    });
+    const draft = {
+      ...buildBrowserCaptureMessage({
+        provider: "Printables",
+        pageUrl: `https://www.printables.com/model/${Date.now() % 1_000_000}-recovered`,
+        pageTitle: "Recovered widget",
+        jsonLd: [],
+      }),
+      candidates: [{ id: "auto", filename: "auto.3mf", fileType: "other" as const }],
+    };
+    const page = {
+      tabId: 1,
+      url: draft.source.canonical_url,
+      title: "Recovered widget",
+      signal: new AbortController().signal,
+      inPage: async () => undefined,
+      requireOrigins: async () => {},
+      notify: () => {},
+    } as ProviderPage;
+    const memory = () => {
+      const saved: Record<string, unknown> = {};
+      return {
+        get: async () => ({ ...saved }),
+        set: async (values: Record<string, unknown>) => {
+          Object.assign(saved, values);
+        },
+        remove: async (keys: string | string[]) => {
+          for (const key of [keys].flat()) delete saved[key];
+        },
+      };
+    };
+    const pendingImports = async () =>
+      readJson<Array<{ id: number; state: string; source_url: string | null }>>(
+        await fetch(`${vault}/api/v1/inbox`, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        }),
+        "Pending Import readback",
+      );
+    // The popup states an intent to every server that supports one, which is
+    // what makes PrintStash check for a capture of the same publication.
+    const transport = {
+      vault,
+      authorization: deviceCredential,
+      onReady: "review" as const,
+      storage: memory(),
+      retryDelaysMs: [],
+      progress: () => {},
+    };
+    const before = await pendingImports();
+
+    // A provider refusal before the transfer leaves nothing in PrintStash.
+    await expect(
+      transferSelection({
+        adapter: {
+          label: "Printables",
+          discover: async () => draft,
+          resolve: async () => {
+            throw new CaptureFailure("printables_links_http", "Sign in.", "sign_in");
+          },
+          download: async () => {
+            throw new Error("No download without a link");
+          },
+        },
+        page,
+        draft,
+        selected: draft.candidates,
+        transport,
+      }),
+    ).rejects.toMatchObject({ recovery: "sign_in" });
+    expect(await pendingImports()).toEqual(before);
+
+    // The popup closes mid-download: the session stays, and its release never arrives.
+    const withoutRelease: typeof fetch = async (input, init) =>
+      init?.method === "DELETE" ? new Response(null, { status: 503 }) : fetch(input, init);
+    await expect(
+      transferSelection({
+        adapter: {
+          label: "Printables",
+          discover: async () => draft,
+          resolve: async () => new Map([["auto", "link"]]),
+          download: async () => {
+            throw new CaptureFailure("capture_download_failed", "Closed.", "attach_file");
+          },
+        },
+        page,
+        draft,
+        selected: draft.candidates,
+        transport: { ...transport, fetchImpl: withoutRelease },
+      }),
+    ).rejects.toBeInstanceOf(CaptureFailure);
+    const abandoned = (await pendingImports()).filter(
+      (item) => item.source_url === draft.source.canonical_url,
+    );
+    expect(abandoned).toHaveLength(1);
+
+    // Attaching a downloaded file replaces it instead of answering 409 (#768).
+    const attached = await transferManualFile({
+      draft,
+      file: new File(["downloaded by the user"], "downloaded.3mf", { type: "model/3mf" }),
+      transport: { ...transport, storage: memory() },
+    });
+    const now = (await pendingImports()).filter(
+      (item) => item.source_url === draft.source.canonical_url,
+    );
+    expect(now).toEqual([expect.objectContaining({ id: attached.id, state: "review" })]);
+    expect(attached.id).not.toBe(abandoned[0]?.id);
   });
 });

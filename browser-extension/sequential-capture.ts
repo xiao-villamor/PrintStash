@@ -199,15 +199,16 @@ export async function captureSequentialFiles(options: {
   async function sendBytes(path: string, init: RequestInit): Promise<Response> {
     if (!(init.body instanceof Blob))
       return request(path, init, AbortSignal.timeout(PART_REQUEST_TIMEOUT_MS));
+    // Without upload progress nothing could reset a stall limit, and a slow
+    // upload would be cut off. An injected fetch, or a context without XHR,
+    // sends the file until it ends or the import is cancelled.
+    if (options.fetchImpl || typeof XMLHttpRequest === "undefined")
+      return request(path, init, new AbortController().signal);
     const guard = stallGuard(undefined, TRANSFER_STALL_MS);
-    // XHR reports upload progress, which resets the stall limit. An injected
-    // fetch (tests, the panel's worker) carries the upload as it is.
-    const transferFetch =
-      options.fetchImpl ??
-      captureTransferFetch((loaded, total) => {
-        guard.kick();
-        options.uploadProgress?.(loaded, total);
-      }, vaultFetch);
+    const transferFetch = captureTransferFetch((loaded, total) => {
+      guard.kick();
+      options.uploadProgress?.(loaded, total);
+    }, vaultFetch);
     try {
       return await request(path, init, guard.signal, transferFetch);
     } catch (error) {

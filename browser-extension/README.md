@@ -66,6 +66,22 @@ again. PrintStash v0.15.1 accepts file captures for review in Pending Imports
 through the non-resumable transport. Direct import, gallery selection and upload
 recovery require a server that supports those features.
 
+**Cancel import** stops a running import. The extension asks the provider for
+every selected file before PrintStash creates a Pending Import, so a provider
+that refuses (signed out, a browser check, a changed response) leaves nothing
+behind. An import that fails or is cancelled before any file is confirmed is
+released at once. One with confirmed files stays for recovery. An import that
+was abandoned without being released, for example because the popup closed
+mid-download, does not block the publication: importing it again or attaching a
+downloaded file replaces it.
+
+A download or upload stops only when it makes no progress for 60 seconds, so a
+large file on a slow connection is not cut off. A dropped connection or a busy
+server (502, 503, 504) is retried three times. A provider download link that
+fails mid-transfer is requested once more, since marketplace links can expire.
+Printables issues download links only to a signed-in visitor: sign in on
+Printables, or attach a file you downloaded.
+
 Files download and transfer sequentially. Finishing transfer opens the specific
 Pending Import for review; it does not mean Models have finished importing.
 Review lists every result and its error, including partially completed imports.

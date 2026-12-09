@@ -1442,6 +1442,44 @@ describe("popup browser adapters", () => {
     }
   });
 
+  it("cancels a running import and ignores its late result", async () => {
+    await fakeBrowser.storage.local.set({
+      vault: "https://prints.example.com",
+      username: "owner",
+      apiKey: "psk_test",
+    });
+    const pageRead = deferred<unknown>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/health")) return response({ status: "ok", name: "PrintStash" });
+        if (url.endsWith("/login")) return response({ access_token: "test-jwt" });
+        if (url.endsWith("/me")) return response({ username: "owner", is_superuser: false });
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
+    await import("../popup.ts");
+    await settle();
+    expect(button("#cancel-import").hidden).toBe(true);
+    fakeBrowser.scripting.executeScript = vi.fn(() => pageRead.promise) as never;
+
+    button("#capture").click();
+    await settle();
+    expect(button("#capture").disabled).toBe(true);
+    expect(button("#cancel-import").hidden).toBe(false);
+
+    button("#cancel-import").click();
+    expect(element("#status").textContent).toContain("Import cancelled.");
+    expect(button("#capture").disabled).toBe(false);
+    expect(button("#cancel-import").hidden).toBe(true);
+
+    pageRead.resolve([{ frameId: 0, result: { pageTitle: "Late", jsonLd: [] } }]);
+    await settle();
+    expect(element("#status").textContent).toContain("Import cancelled.");
+    expect(element("#candidate-panel").hidden).toBe(true);
+    expect(element("#manual-file-panel").hidden).toBe(true);
+  });
+
   it("reports a safe code when visible capture execution rejects or times out", async () => {
     vi.stubGlobal("__PRINTSTASH_CAPTURE_TIMEOUT_MS__", 5);
     await fakeBrowser.storage.local.set({

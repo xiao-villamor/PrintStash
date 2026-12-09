@@ -54,6 +54,10 @@ the extension opens the review flow. Turn on **Review before importing** in
 extension Settings to send captures to Pending Imports for review by default.
 The extension remembers your last collection and tags for that Vault account.
 An existing capture offers **Open** before you send the same source again.
+A capture the extension abandoned before PrintStash received its files does not
+count: importing the publication again, or attaching a downloaded file to it,
+replaces that capture. **Cancel import** stops a running import; one that
+received no files is removed, and one with files stays for recovery.
 PrintStash selects a sole file or package, a profile named by the page, or the
 publication’s model files. Use **Change** to pick different files. If the page
 lists competing packages without a clear default, choose one before importing.

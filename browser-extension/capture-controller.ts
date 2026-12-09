@@ -80,6 +80,8 @@ export function transferManualFile(options: {
     id: stableCaptureFileId(draft.source.source_item_id, file.name),
     filename: file.name,
     fileType: "other",
+    // The Pending Import lists the file with its size before the bytes arrive.
+    sizeBytes: file.size,
   };
   const upload: BrowserCaptureFile = {
     id: candidate.id,
