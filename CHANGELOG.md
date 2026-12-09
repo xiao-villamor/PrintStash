@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.17.0
+
+**Back up before upgrading.** This release migrates the application database,
+including the Statistics catalog, print failure categories and Library source
+settings. Stop all API and worker processes and restart them together on the
+same image. Printer telemetry now samples every 30 seconds by default, and
+PrintStash is now licensed under the Elastic License 2.0. See the
+[0.17.0 upgrade notes](UPGRADE.md#0170-notes).
+
 **Development builds with ClickHouse analytics require a telemetry backup before
 upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse-to-duckdb).
 
@@ -71,7 +80,6 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - Moonraker history import records each run of a G-code file as its own attempt, so reprints appear on the Model and count in Statistics. Importing again, or importing a run PrintStash already tracked, no longer adds a duplicate. An unattributed live capture of the run moves onto the Model instead. Runs still in progress wait for a later import, and Klipper shutdowns or disconnects record as failures instead of completions.
 - The container image runs SQLite 3.54.1 on amd64 and arm64 instead of Debian's 3.46.1, which carries the WAL-reset corruption race fixed upstream in 3.51.3. The build keeps Debian's compile options and connection defaults and refuses to build if Python would load any other SQLite.
 - Exclude prints from Statistics while their printer, Model, Artifact, or collection is in Trash. Restoring those records restores their contribution to the totals.
-
 - Fix browser-extension uploads returning a server error on filesystems that use unsigned 64-bit inode numbers.
 - Fix importing a reviewed browser capture into the library on those filesystems. The upload reached review, then the import failed with `Python int too large to convert to SQLite INTEGER`.
 - Fix deleting, cancelling or expiring a browser capture in Pending Imports when the data volume cannot keep a file's identity: a FUSE volume such as an Unraid user share or mergerfs, Docker Desktop's virtiofs, or an NFS or SMB mount. Each attempt failed with `staging_cleanup_failed`, and an imported capture left its uploaded files behind. PrintStash now removes those files only while their size and the SHA-256 checked at upload still match, and keeps changed files. A refused cleanup logs its reason.
