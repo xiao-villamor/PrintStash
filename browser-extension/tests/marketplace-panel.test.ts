@@ -37,6 +37,64 @@ describe("marketplace panel", () => {
     expect(frame.isConnected).toBe(true);
     expect(root.activeElement).toBe(button);
   });
+  describe("on a page that stops clicks before they arrive", () => {
+    const swallow = (event: Event) => event.stopPropagation();
+    beforeEach(() => window.addEventListener("click", swallow, true));
+    afterEach(() => window.removeEventListener("click", swallow, true));
+    const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    function press(button: HTMLButtonElement) {
+      const init = { bubbles: true, composed: true, button: 0 };
+      button.dispatchEvent(new MouseEvent("pointerdown", init));
+      button.dispatchEvent(new MouseEvent("pointerup", init));
+      button.dispatchEvent(new MouseEvent("click", init));
+    }
+
+    it("opens from a pointer press whose click never reaches the launcher", async () => {
+      mount();
+      const button = host().shadowRoot!.querySelector("button")!;
+      press(button);
+      await nextTask();
+      expect(button.getAttribute("aria-expanded")).toBe("true");
+      press(button);
+      await nextTask();
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("opens from Enter and Space whose clicks never reach the launcher", async () => {
+      mount();
+      const button = host().shadowRoot!.querySelector("button")!;
+      button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await nextTask();
+      expect(button.getAttribute("aria-expanded")).toBe("true");
+      button.dispatchEvent(new KeyboardEvent("keyup", { key: " ", bubbles: true }));
+      await nextTask();
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("ignores a press that ends after leaving the launcher", async () => {
+      mount();
+      const button = host().shadowRoot!.querySelector("button")!;
+      const init = { bubbles: true, composed: true, button: 0 };
+      button.dispatchEvent(new MouseEvent("pointerdown", init));
+      button.dispatchEvent(new MouseEvent("pointerleave", init));
+      button.dispatchEvent(new MouseEvent("pointerup", init));
+      await nextTask();
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+    });
+  });
+
+  it("toggles once when a pointer press is followed by its click", async () => {
+    mount();
+    const button = host().shadowRoot!.querySelector("button")!;
+    const init = { bubbles: true, composed: true, button: 0 };
+    button.dispatchEvent(new MouseEvent("pointerdown", init));
+    button.dispatchEvent(new MouseEvent("pointerup", init));
+    button.dispatchEvent(new MouseEvent("click", init));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+  });
+
   describe("while its exit animates", () => {
     function openPanel() {
       mount();

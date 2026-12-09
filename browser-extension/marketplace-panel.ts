@@ -101,7 +101,37 @@ export function mountMarketplacePanel(
     button.setAttribute("aria-label", open ? "Close PrintStash panel" : "Import to PrintStash");
     if (!open && restoreFocus) button.focus();
   };
-  button.addEventListener("click", () => setOpen(!isOpen()));
+  // Some marketplaces stop every click in the capture phase before it reaches
+  // this shadow root (Cults3D does). The gestures that produce a click still
+  // arrive, so one that ends without its click activates the launcher itself.
+  let clickExpected = false;
+  let pressed = false;
+  const activate = () => {
+    clickExpected = false;
+    setOpen(!isOpen());
+  };
+  const expectClick = (gesture: Event) => {
+    clickExpected = true;
+    // A browser dispatches the click in the same task as the gesture.
+    setTimeout(() => clickExpected && !gesture.defaultPrevented && activate(), 0);
+  };
+  button.addEventListener("click", activate);
+  button.addEventListener("pointerdown", (event) => {
+    pressed = event.button === 0;
+  });
+  button.addEventListener("pointerleave", () => {
+    pressed = false;
+  });
+  button.addEventListener("pointerup", (event) => {
+    if (pressed && event.button === 0) expectClick(event);
+    pressed = false;
+  });
+  button.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.repeat) expectClick(event);
+  });
+  button.addEventListener("keyup", (event) => {
+    if (event.key === " ") expectClick(event);
+  });
   shadow.addEventListener("keydown", (event) => {
     if (event instanceof KeyboardEvent && event.key === "Escape" && isOpen()) {
       event.preventDefault();

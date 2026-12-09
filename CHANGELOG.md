@@ -20,6 +20,7 @@
 - Browser extension: Printables imports keep the gallery of newer publications, which store each image in its own folder, instead of showing **Gallery unavailable**.
 - Browser extension: when the server no longer knows this browser, for example after a reset or a fresh data directory, the popup asks to pair again as soon as it opens instead of showing **Connected** until **Import** fails.
 - Browser extension: a long import shows a progress bar for the whole selection and keeps naming the file in flight; the byte count no longer replaces the step. The bar clears while PrintStash imports the files.
+- Browser extension: the on-page **Import to PrintStash** button opens again on Cults3D, whose page stopped every click before it reached the button.
 - PrintStash no longer restarts in a loop on x86-64 CPUs older than Haswell, such as Sandy Bridge and Ivy Bridge Xeons. DuckDB 2.0 publishes its x86-64 builds for newer CPUs only, so the analytics projection crashed the whole process with `Illegal instruction`. The amd64 image now also carries a DuckDB build for any x86-64 CPU and uses it automatically on an older one. Analytics keeps working there, slightly slower than on a newer CPU. An installation that runs from source on such a CPU pauses analytics instead of crashing.
 
 ## 0.17.0
