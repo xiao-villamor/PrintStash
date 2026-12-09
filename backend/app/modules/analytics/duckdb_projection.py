@@ -19,8 +19,10 @@ from app.core.time import ensure_utc
 from app.db.models import PrintJobState
 from app.modules.analytics.generation import INSUFFICIENT_PROJECTION_SPACE
 from app.modules.analytics.layout import (
+    ID_LIST,
     PRINT_FACT,
     ColumnLayout,
+    id_list,
     physical_columns,
 )
 from app.modules.analytics.metrics import monthly_print_query
@@ -143,8 +145,8 @@ def _affected_months(analytics, ids: list[int]) -> set:
         row[0]
         for row in analytics.execute(
             "SELECT DISTINCT date_trunc('month', occurred_at)::DATE FROM print_job "
-            "WHERE id IN (SELECT unnest(?::BIGINT[])) AND occurred_at IS NOT NULL",
-            [ids],
+            f"WHERE id IN (SELECT unnest({ID_LIST})) AND occurred_at IS NOT NULL",
+            [id_list(ids)],
         ).fetchall()
     }
 

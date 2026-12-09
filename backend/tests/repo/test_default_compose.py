@@ -122,6 +122,12 @@ class TestDefaultCompose:
         assert service["environment"]["VAULT_RESTART_ENABLED"] == "true"
         assert service["restart"] == "unless-stopped"
 
+    def test_rotates_its_logs(self, default_config: dict[str, Any]) -> None:
+        # A long-running install must not fill its disk with container logs.
+        logging = default_config["services"]["printstash"].get("logging", {})
+
+        assert logging.get("options") == {"max-size": "10m", "max-file": "3"}
+
 
 class TestBrowserRegistrationMode:
     def test_default_compose_enables_browser_registration_on_a_trusted_network(

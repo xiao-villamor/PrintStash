@@ -7,6 +7,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.config import _overlay
+from app.core.telemetry_sampling import TelemetryInterval
 from app.modules.analytics.duckdb_projection import connect
 from app.modules.analytics.telemetry import append_duckdb, from_snapshot
 from app.modules.analytics.telemetry_archive import (
@@ -60,10 +61,15 @@ class TestTelemetryArchive:
                     100.0,
                     None,
                     None,
+                    # A backup from before the interval was recorded: 5 s.
+                    None,
                 )
             ]
         series = read_temperature_series(
-            1, datetime(2026, 1, 2, tzinfo=UTC), datetime(2026, 1, 3, tzinfo=UTC)
+            1,
+            datetime(2026, 1, 2, tzinfo=UTC),
+            datetime(2026, 1, 3, tzinfo=UTC),
+            interval=TelemetryInterval.SECONDS_5,
         )
         assert isinstance(series, TemperatureSeries)
         [sample] = [point for point in series.points if point.samples]
@@ -104,7 +110,10 @@ class TestTelemetryArchive:
     )
     def test_rejects_an_invalid_ledger(self, archive_database, tmp_path, corruption):
         append_duckdb(
-            archive_database, [from_snapshot(1, datetime.now(UTC), None, None)], 90
+            archive_database,
+            [from_snapshot(1, datetime.now(UTC), None, None)],
+            90,
+            interval=TelemetryInterval.SECONDS_5,
         )
         archive = tmp_path / "ledger.jsonl"
         manifest = export_ledger(archive)

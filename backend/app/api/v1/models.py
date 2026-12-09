@@ -756,7 +756,7 @@ def import_library_archive(
         settings.incoming_dir.mkdir(parents=True, exist_ok=True)
         lease_count, staged_bytes = session.exec(
             select(
-                func.count(StagingLease.id),
+                func.count(StagingLease.id).filter(staging_leases.holds_a_slot()),
                 func.coalesce(func.sum(StagingLease.size_bytes), 0),
             )
         ).one()
@@ -765,7 +765,8 @@ def import_library_archive(
         assert current_user.id is not None
         user_leases = session.exec(
             select(func.count(StagingLease.id)).where(
-                StagingLease.owner_user_id == current_user.id
+                staging_leases.holds_a_slot(),
+                StagingLease.owner_user_id == current_user.id,
             )
         ).one()
         if int(user_leases) >= settings.staging_max_active_per_user:

@@ -814,6 +814,37 @@ class TestPass:
         ]
         assert 80 < (delayed.submission.delay_seconds or 0) <= 90
 
+    def test_a_lane_full_of_other_work_looks_again_once_it_drains(
+        self, engine: InlineJobEngine, make_job, db_session: Session
+    ) -> None:
+        # The other definition's completions wake only that definition, so
+        # waiting for them would leave this source to the tick.
+        self._consume_discovered_work(engine)
+        for _ in range(engine.catalog.lanes[PROBE_LANE].headroom):
+            make_job(kind=REQUESTED)
+        run_pass(REQUESTED)
+        PROBE.items = _items("a")
+        assert run_pass(SOURCED).outcomes.get("lane_full") == 1
+
+        engine.drain()
+        engine.advance(settings.jobs_paced_discovery_seconds)
+        engine.drain()
+
+        assert [job.subject_key for job in _jobs(db_session)] == ["a"]
+
+    def test_a_lane_full_of_its_own_work_waits_for_that_work(
+        self, engine: InlineJobEngine
+    ) -> None:
+        # Each of its own Jobs wakes it on completion; a timed retry on top
+        # would be a pass every few seconds for as long as the lane is full.
+        PROBE.items = _items(*[f"s{n}" for n in range(10)])
+        run_pass(SOURCED)
+
+        assert run_pass(SOURCED).outcomes.get("lane_full") == 1
+        assert not [
+            ex for ex in _passes(engine, SOURCED) if ex.status is EngineStatus.DELAYED
+        ]
+
     def test_a_due_time_beyond_the_tick_is_left_to_the_tick(
         self, engine: InlineJobEngine
     ) -> None:

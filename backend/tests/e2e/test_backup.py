@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from app.core.config import _overlay
+from app.core.telemetry_sampling import TelemetryInterval
 from app.db.models import File
 from app.modules.work.jobs import jobs
 from tests.e2e._backup_helpers import setup_and_login as _setup_and_login
@@ -64,10 +65,18 @@ class TestBackupRestore:
         monkeypatch.setitem(_overlay, "data_root", tmp_path)
         path = tmp_path / "analytics.duckdb"
         at = datetime(2026, 1, 1, tzinfo=UTC)
-        append_duckdb(path, [from_snapshot(1, at, None, None)], 90)
+        append_duckdb(
+            path,
+            [from_snapshot(1, at, None, None)],
+            90,
+            interval=TelemetryInterval.SECONDS_5,
+        )
         created = await create_backup(api, headers)
         append_duckdb(
-            path, [from_snapshot(2, at + timedelta(seconds=5), None, None)], 90
+            path,
+            [from_snapshot(2, at + timedelta(seconds=5), None, None)],
+            90,
+            interval=TelemetryInterval.SECONDS_5,
         )
 
         restored = await api.post(

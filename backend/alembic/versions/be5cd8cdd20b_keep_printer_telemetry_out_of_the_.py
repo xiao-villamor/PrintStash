@@ -6,7 +6,7 @@ reader scrolled. Library contract v6 guards those tables' UPDATE triggers by
 the columns a listing can read.
 
 Revision ID: be5cd8cdd20b
-Revises: 81ce51ddd9a4
+Revises: 547392441a3c
 Create Date: 2026-12-08 14:11:32.741735
 
 """
@@ -19,7 +19,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "be5cd8cdd20b"
-down_revision: Union[str, Sequence[str], None] = "81ce51ddd9a4"
+down_revision: Union[str, Sequence[str], None] = "547392441a3c"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

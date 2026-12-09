@@ -11,6 +11,7 @@ from pydantic import SecretStr
 from sqlmodel import col, select
 
 from app.core.config import _overlay
+from app.core.telemetry_sampling import TelemetryInterval
 from app.db.models import JobKind, Model
 from app.modules.analytics import duckdb_projection
 from app.modules.analytics.drilldown import duck_printer_job_page
@@ -79,7 +80,9 @@ def _p95(read: Callable[[], object]) -> float:
 
 
 def _assert_series() -> TemperatureSeries:
-    result = read_temperature_series(1, _START, _START + timedelta(days=_DAYS))
+    result = read_temperature_series(
+        1, _START, _START + timedelta(days=_DAYS), interval=TelemetryInterval.SECONDS_5
+    )
     assert isinstance(result, TemperatureSeries)
     assert len(result.points) <= 720
     assert sum(point.samples for point in result.points) == _SAMPLES_PER_PRINTER
@@ -97,7 +100,13 @@ def _assert_series() -> TemperatureSeries:
 def _assert_columnar_series(timezone: str) -> None:
     end = _START + timedelta(days=_DAYS)
     result = read_series(
-        1, (SeriesName.NOZZLE, SeriesName.FAN), _START, end, timezone, None
+        1,
+        (SeriesName.NOZZLE, SeriesName.FAN),
+        _START,
+        end,
+        timezone,
+        None,
+        interval=TelemetryInterval.SECONDS_5,
     )
     assert isinstance(result, TelemetrySeries)
     assert len(result.t) <= 720

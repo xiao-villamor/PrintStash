@@ -41,6 +41,16 @@ DuckDB URL present, those roles report `unsupported_topology` and continue
 running the transactional vault. Keep any telemetry-bearing backup for restore
 on a unified deployment, since restoring it requires a DuckDB destination.
 
+## Printer telemetry interval
+
+Releases after 0.16.0 sample printer telemetry every 30 seconds instead of
+every 5 seconds. Earlier readings keep their 5-second coverage, and charts and
+thermal summaries mix both intervals correctly. To keep sampling every 5
+seconds, choose it under **Settings → Maintenance → Printer telemetry
+sampling**, or set `VAULT_ANALYTICS_TELEMETRY_INTERVAL=5s`. A choice saved in
+Settings wins over the environment. The DuckDB telemetry tables gain a
+`cadence_seconds` column at startup; no rebuild is needed.
+
 ## 0.16.0 notes
 
 Before installing 0.16.0, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
@@ -61,12 +71,13 @@ For an upgrade to the previous release, use the [0.15.1 notes](#0151-notes).
 
 ### Intermittent DBOS error on restart
 
-After upgrading a SQLite installation from 0.14.0 to 0.16.0, a restart can log
-`reconciler nudge failed` with `KeyError: <LaneName.RECONCILE: 'reconcile'>`
-while DBOS is starting. The server can finish starting after this error.
-Check `/api/v1/health`, then confirm that pending work progresses in Tasks.
-If the server stays unhealthy or work stalls, keep the full startup log when
-reporting the issue.
+Up to 0.16.0, any restart with background work pending can log
+`reconciler nudge failed` with `KeyError: <LaneName.RECONCILE: 'reconcile'>` (or
+another lane) while DBOS is starting. It is not limited to an upgrade from 0.14.0.
+The server finishes starting after this error and the work resumes. Check
+`/api/v1/health`, then confirm that pending work progresses in Tasks. If the
+server stays unhealthy or work stalls, keep the full startup log when reporting
+the issue. Later releases wait for the lanes to be registered instead.
 
 ## Upgrading with legacy background jobs
 
