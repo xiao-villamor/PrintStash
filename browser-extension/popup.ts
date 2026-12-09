@@ -102,6 +102,14 @@ import {
   type PendingConnection,
 } from "./connection-draft.ts";
 import { buildStatusPresentation, type StatusKind } from "./status-presentation.ts";
+import {
+  detachedCaptureUrl,
+  detachedTabId,
+  holdDetachedCapture,
+  popupClosesForFileDialogs,
+  takeDetachedCapture,
+  type DetachedCapture,
+} from "./detached-capture.ts";
 
 declare const chrome: unknown;
 function requiredElement<T extends Element>(selector: string, constructor: { new (): T }): T {
@@ -121,6 +129,22 @@ const sessionStore = (
 ).session;
 const importPreferences = capturePreferences(browser.storage);
 const panelMode = new URL(location.href).searchParams.get("panel") === "1";
+/** A window the toolbar popup opened so a file dialog cannot close the capture. */
+const windowTabId = panelMode ? null : detachedTabId(location.href);
+/** Set once the platform answers; until then file inputs open in place. */
+let detachFilePickers = false;
+if (!panelMode && windowTabId === null) {
+  const firefox = import.meta.env?.FIREFOX === true;
+  const runtime = extensionApi.runtime as unknown as {
+    getPlatformInfo?: () => Promise<{ os: string }>;
+  };
+  // An API that throws synchronously must not stop the popup from loading.
+  void (async () => runtime.getPlatformInfo?.())()
+    .then((info) => {
+      if (info) detachFilePickers = popupClosesForFileDialogs(info.os, firefox);
+    })
+    .catch(() => {});
+}
 document.documentElement.toggleAttribute("data-panel", panelMode);
 if (panelMode) {
   // A marketplace can upgrade all HTTP requests from its embedded documents.
@@ -308,6 +332,19 @@ type ManualCapture =
   | { kind: "publication"; draft: BrowserCaptureMessage }
   | { kind: "direct"; url: string };
 let pendingManualCapture: ManualCapture | null = null;
+/** The popup's capture, restored once the window's connection is checked. */
+let restoredCapture: DetachedCapture<ManualCapture> | null = null;
+
+function isManualCapture(value: unknown): value is ManualCapture {
+  if (typeof value !== "object" || value === null || !("kind" in value)) return false;
+  if (value.kind === "direct") return "url" in value && typeof value.url === "string";
+  return (
+    value.kind === "publication" &&
+    "draft" in value &&
+    typeof value.draft === "object" &&
+    value.draft !== null
+  );
+}
 
 declare global {
   var __PRINTSTASH_CAPTURE_TIMEOUT_MS__: number | undefined;
@@ -569,9 +606,64 @@ async function primeImportContext(config: Config, authorization: string) {
   } finally {
     if (importContext === controller) {
       checkingImportContext = false;
+      restoreDetachedCapture();
       renderImportAvailability();
     }
   }
+}
+
+/** Continue where the toolbar popup stopped: same options, same attach step. */
+function restoreDetachedCapture() {
+  const restored = restoredCapture;
+  restoredCapture = null;
+  if (!restored) return;
+  if (restored.collection) collection.choose(restored.collection);
+  tagsInput.value = restored.tags;
+  importAgain = restored.importAgain;
+  if (restored.manual) {
+    clearInboxAction();
+    offerManualFile(restored.manual);
+    showStatus("Choose the downloaded file to attach.");
+  }
+}
+
+/** Open the capture in its own window before a file dialog would close the toolbar popup. */
+async function detachForFileDialog(): Promise<void> {
+  const tabId = activePage?.id;
+  const pageUrl = activePage?.url;
+  if (tabId === undefined || !pageUrl) return;
+  await holdDetachedCapture(sessionStore, {
+    tabId,
+    pageUrl,
+    manual: pendingManualCapture,
+    importAgain,
+    collection: collection.destination ?? null,
+    tags: tagsInput.value,
+    savedAt: Date.now(),
+  });
+  const windows = (
+    chrome as unknown as {
+      windows: { create(details: object): Promise<unknown> };
+    }
+  ).windows;
+  await windows.create({
+    url: detachedCaptureUrl(location.href, tabId),
+    type: "popup",
+    width: 440,
+    height: 760,
+    focused: true,
+  });
+  window.close();
+}
+
+for (const input of [manualFileInput, coverInput]) {
+  input.addEventListener("click", (event) => {
+    if (!detachFilePickers || panelMode || windowTabId !== null || !activePage?.id) return;
+    event.preventDefault();
+    void detachForFileDialog().catch((error) =>
+      showStatus(messageFrom(error), "error", "capture_file_window_failed"),
+    );
+  });
 }
 
 importAgainButton.addEventListener("click", () => {
@@ -1144,6 +1236,7 @@ async function establishConnection(
     const captureAuthorization = accessToken ?? normalized.deviceCredential;
     if (importIntentSupported && captureAuthorization)
       void primeImportContext(normalized, captureAuthorization);
+    else restoreDetachedCapture();
     return true;
   } catch (error) {
     let previousOrigin = null;
@@ -2080,6 +2173,11 @@ function measurePanelHeight(page: Page | null) {
 }
 
 async function captureTabs(): Promise<Page[]> {
+  if (windowTabId !== null) {
+    const tab = await browser.tabs.get(windowTabId).catch(() => null);
+    if (!tab?.url || tab.id !== windowTabId) return [];
+    return [{ id: tab.id, url: tab.url, title: tab.title }];
+  }
   if (!panelMode) return browser.tabs.query({ active: true, currentWindow: true });
   const tab = await browser.runtime.sendMessage({ type: "printstash-panel-context" });
   if (
@@ -2118,6 +2216,13 @@ async function initialize() {
     .reviewBeforeImporting()
     .catch(() => false);
   activePage = openTabs[0] || null;
+  if (windowTabId !== null && activePage?.url) {
+    restoredCapture = await takeDetachedCapture(
+      sessionStore,
+      { tabId: windowTabId, url: activePage.url },
+      isManualCapture,
+    ).catch(() => null);
+  }
   renderActivePage();
   measurePanelHeight(activePage);
   if (activePage) void resolvePageTitle(activePage);

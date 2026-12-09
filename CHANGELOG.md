@@ -12,6 +12,9 @@
 - Attaching a downloaded file after a failed browser import, or importing the publication again, replaces the abandoned import instead of failing because a capture is already pending. ([#768](https://github.com/xiao-villamor/PrintStash/issues/768))
 - Browser extension: a large file on a slow connection is no longer cut off by a total time limit; a transfer stops only after 60 seconds without progress. Dropped connections and busy servers are retried, an expired provider link is requested again once, and an import that received no files is released when it fails. Thangs and Creality Cloud download hosts are requested with the marketplace's other hosts, so no second permission prompt appears mid-transfer.
 - Browser extension: recoverable uploads follow the PrintStash account, so reconnecting with a new API-key session resumes them.
+- Browser extension: on Linux, macOS and Firefox, **Choose file** and **Add cover image** in the toolbar popup open the import in a small PrintStash window, because the browser closes the popup when its file dialog opens and the chosen file was lost. The window keeps the attach step and the collection and tag suggestions.
+- Browser extension: Thingiverse imports keep every gallery image instead of one, and wait for the Files view on a slow page. A slow page reports a timeout instead of a block.
+- Importing a publication again into a Model that already has its gallery cover no longer fails with `storage_ownership_unverified` on storage without file identity (FUSE shares such as Unraid, NFS, SMB).
 
 ## 0.17.0
 

@@ -82,6 +82,12 @@ fails mid-transfer is requested once more, since marketplace links can expire.
 Printables issues download links only to a signed-in visitor: sign in on
 Printables, or attach a file you downloaded.
 
+Chrome on Linux and macOS, and Firefox, close the toolbar popup when a file
+dialog opens. There, **Choose file** and **Add cover image** first open the
+import in a small PrintStash window for the same tab, with the attach step and
+suggestions kept, and the file is chosen there. The on-page PrintStash panel
+and Chrome on Windows open the dialog in place.
+
 Files download and transfer sequentially. Finishing transfer opens the specific
 Pending Import for review; it does not mean Models have finished importing.
 Review lists every result and its error, including partially completed imports.

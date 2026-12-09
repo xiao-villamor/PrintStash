@@ -4315,4 +4315,131 @@ describe("popup browser adapters", () => {
     await settle();
     expect(downloads[1]?.signal?.aborted).toBe(true);
   });
+
+  describe("file dialogs from the toolbar popup", () => {
+    const page = {
+      id: 42,
+      title: "Calibration cube",
+      url: "https://makerworld.com/en/models/1234-calibration-cube",
+    };
+
+    async function failMakerWorldCapture(os: string) {
+      await fakeBrowser.storage.local.set({
+        vault: "https://prints.example.com",
+        username: "owner",
+        apiKey: "psk_vault_secret",
+      });
+      fakeBrowser.tabs.query = vi.fn().mockResolvedValue([page]);
+      fakeBrowser.tabs.get = vi.fn().mockResolvedValue(page);
+      fakeBrowser.runtime.getPlatformInfo = vi.fn().mockResolvedValue({ os }) as never;
+      fakeBrowser.windows.create = vi.fn().mockResolvedValue({ id: 7 }) as never;
+      fakeBrowser.scripting.executeScript = vi.fn(async (details: { args?: unknown[] }) => {
+        const first = details.args?.[0];
+        if (first && typeof first === "object" && "sourceItemId" in first)
+          return [{ frameId: 0, result: { ok: false, code: "auth_required" } }];
+        if (first && typeof first === "object" && "maxScripts" in first)
+          return [{ frameId: 0, result: { pageTitle: page.title, jsonLd: [] } }];
+        return [{ frameId: 0, result: null }];
+      }) as never;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          if (url.endsWith("/capture-capabilities")) return response({}, 404);
+          if (url.endsWith("/health")) return response({ status: "ok", name: "PrintStash" });
+          if (url.endsWith("/login")) return response({ access_token: "vault-jwt" });
+          if (url.endsWith("/me")) return response({ username: "owner", is_superuser: false });
+          throw new Error(`Unexpected request: ${url}`);
+        }),
+      );
+      await import("../popup.ts");
+      await settle();
+      button("#capture").click();
+      for (let attempt = 0; attempt < 6; attempt += 1) await settle();
+      expect(element("#manual-file-panel").hidden).toBe(false);
+    }
+
+    function clickFileInput(selector: string) {
+      const click = new MouseEvent("click", { cancelable: true });
+      requiredElement(selector, HTMLInputElement).dispatchEvent(click);
+      return click;
+    }
+
+    it("hands the attach step to a window where the file dialog cannot close it", async () => {
+      const close = vi.spyOn(window, "close").mockImplementation(() => {});
+      await failMakerWorldCapture("linux");
+      requiredElement("#capture-tags", HTMLInputElement).value = "calibration, test";
+
+      expect(clickFileInput("#manual-file").defaultPrevented).toBe(true);
+      await settle();
+
+      expect(fakeBrowser.windows.create).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "popup", url: expect.stringMatching(/\?tab=42$/) }),
+      );
+      expect(close).toHaveBeenCalled();
+      const stored = await fakeBrowser.storage.session.get("printstash.detached-capture:v1");
+      expect(stored["printstash.detached-capture:v1"]).toMatchObject({
+        tabId: 42,
+        pageUrl: page.url,
+        tags: "calibration, test",
+        manual: { kind: "publication" },
+      });
+    });
+
+    it("picks a cover from a window too", async () => {
+      vi.spyOn(window, "close").mockImplementation(() => {});
+      await failMakerWorldCapture("mac");
+
+      expect(clickFileInput("#capture-cover").defaultPrevented).toBe(true);
+      await settle();
+
+      expect(fakeBrowser.windows.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("opens the file dialog in place where the popup stays open", async () => {
+      await failMakerWorldCapture("win");
+
+      expect(clickFileInput("#manual-file").defaultPrevented).toBe(false);
+      await settle();
+
+      expect(fakeBrowser.windows.create).not.toHaveBeenCalled();
+    });
+
+    it("continues the capture in the window bound to the same tab", async () => {
+      vi.spyOn(window, "close").mockImplementation(() => {});
+      await failMakerWorldCapture("linux");
+      requiredElement("#capture-tags", HTMLInputElement).value = "calibration, test";
+      clickFileInput("#manual-file");
+      await settle();
+      const windowUrl = vi.mocked(fakeBrowser.windows.create).mock.calls[0][0] as { url: string };
+
+      vi.resetModules();
+      document.documentElement.innerHTML = popupHtml;
+      fakeBrowser.tabs.query = vi.fn().mockResolvedValue([{ id: 99, url: windowUrl.url }]);
+      const previous = location.href;
+      history.replaceState(null, "", `/popup.html${new URL(windowUrl.url).search}`);
+      try {
+        await import("../popup.ts");
+        for (let attempt = 0; attempt < 6; attempt += 1) await settle();
+
+        expect(fakeBrowser.tabs.get).toHaveBeenCalledWith(42);
+        expect(element("#manual-file-panel").hidden).toBe(false);
+        expect(element("#status-message").textContent).toBe(
+          "Choose the downloaded file to attach.",
+        );
+        expect(requiredElement("#capture-tags", HTMLInputElement).value).toBe("calibration, test");
+        // The window's own dialog opens in place.
+        expect(clickFileInput("#manual-file").defaultPrevented).toBe(false);
+        const input = requiredElement("#manual-file", HTMLInputElement);
+        const file = new File(["mesh"], "cube.3mf");
+        Object.defineProperty(input, "files", { value: { item: () => file, 0: file, length: 1 } });
+        input.dispatchEvent(new Event("change"));
+        expect(button("#capture").textContent).toBe("Upload selected file");
+        // The hand-off restores once.
+        const stored = await fakeBrowser.storage.session.get("printstash.detached-capture:v1");
+        expect(stored["printstash.detached-capture:v1"]).toBeUndefined();
+      } finally {
+        history.replaceState(null, "", previous);
+      }
+    });
+  });
 });
