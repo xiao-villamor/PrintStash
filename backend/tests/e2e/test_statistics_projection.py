@@ -29,9 +29,9 @@ from app.modules.analytics.metric_reads import (
     SettledCollections,
     VisiblePrints,
 )
+from app.modules.analytics.metric_series import read_metric_report, read_metric_series
 from app.modules.analytics.monthly_prints import monthly_printer_totals
 from app.modules.analytics.outbox import pending_query
-from app.modules.analytics.metric_series import read_metric_report, read_metric_series
 from app.modules.analytics.reads import MonthlyAnalyticsUnavailable, catalog_metric
 from app.modules.library.model_views import statistics
 from app.modules.library.model_views.access import accessible_live_model_ids_stmt
