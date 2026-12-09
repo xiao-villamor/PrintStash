@@ -87,3 +87,45 @@ describe("useModelPreviewCard", () => {
     expect(hook.result.current[1].open).toBe(true);
   });
 });
+
+describe("useModelPreviewCard admission", () => {
+  class Observer {
+    static observed = new Set<Element>();
+    observe(node: Element) {
+      Observer.observed.add(node);
+    }
+    unobserve(node: Element) {
+      Observer.observed.delete(node);
+    }
+    disconnect() {}
+  }
+  function frameFor(cover: string | null) {
+    const frame = document.createElement("div");
+    document.body.append(frame);
+    const hook = renderHook(() => {
+      const [ref, state] = useModelPreviewCard(cover, previews);
+      return { ref, state };
+    });
+    act(() => {
+      hook.result.current.ref(frame);
+    });
+    return { frame, hook };
+  }
+  beforeEach(() => {
+    Observer.observed = new Set();
+    vi.stubGlobal("IntersectionObserver", Observer);
+  });
+
+  it("leaves a card that shows its cover unobserved", () => {
+    const { frame } = frameFor("/cover");
+    // A scrolled grid mounts many of these; none renders again for admission.
+    expect(Observer.observed.has(frame)).toBe(false);
+  });
+  it("observes a card whose first image is a generated view", () => {
+    const { frame, hook } = frameFor(null);
+    act(() => {
+      hook.result.current.ref(frame);
+    });
+    expect(Observer.observed.has(frame)).toBe(true);
+  });
+});

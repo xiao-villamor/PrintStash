@@ -166,6 +166,46 @@ describe("ProtectedThumbnail", () => {
     }
   });
 
+  async function revealAt(top: number) {
+    const decoded = Promise.withResolvers<void>();
+    render(
+      <ProtectedThumbnail
+        fade
+        path={`/reveal/${top}`}
+        alt="Part"
+        placeholder={<span>Missing</span>}
+        loadingPlaceholder={<span>Loading</span>}
+      />,
+    );
+    const image = await screen.findByAltText("Part");
+    Object.defineProperty(image, "decode", { value: () => decoded.promise });
+    vi.spyOn(image, "getBoundingClientRect").mockReturnValue(
+      DOMRect.fromRect({ x: 0, y: top, width: 200, height: 150 }),
+    );
+    expect(image).toHaveClass("opacity-0");
+    expect(screen.getByText("Loading")).toBeInTheDocument();
+    fireEvent.load(image);
+    await act(async () => decoded.resolve());
+    await waitFor(() =>
+      expect(image.parentElement?.getAttribute("data-library-thumbnail")).toBe("ready"),
+    );
+    expect(image).not.toHaveClass("opacity-0");
+    return image;
+  }
+  it("fades in new bytes decoded on screen, then leaves no cover behind", async () => {
+    const image = await revealAt(100);
+    expect(image).toHaveClass("thumbnail-reveal");
+    expect(screen.getByText("Loading")).toBeInTheDocument();
+    fireEvent.transitionEnd(image, { propertyName: "opacity" });
+    expect(image).not.toHaveClass("thumbnail-reveal");
+    expect(screen.queryByText("Loading")).not.toBeInTheDocument();
+  });
+  it("shows new bytes decoded ahead of the reader without a fade", async () => {
+    const image = await revealAt(5000);
+    // A card the reader has not reached keeps no cover and runs no fade.
+    expect(image).not.toHaveClass("thumbnail-reveal");
+    expect(screen.queryByText("Loading")).not.toBeInTheDocument();
+  });
   it("reports an image ready only after decode", async () => {
     const decoded = Promise.withResolvers<void>();
     render(<ProtectedThumbnail path="/thumbnail" alt="Part" placeholder={<span>Missing</span>} />);

@@ -8,7 +8,12 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import {
+  defaultRangeExtractor,
+  measureElement as measureRow,
+  useVirtualizer,
+  type Virtualizer,
+} from "@tanstack/react-virtual";
 import { PANE_SETTLED_EVENT } from "@/components/use-collections-pane-motion";
 import {
   libraryEntryControl,
@@ -95,6 +100,12 @@ interface LibraryItemsProps<T> {
   preferredInspectorWidth?: number | null;
   /** A production-build comparison can disable the renderer without changing cards or data. */
   virtualize?: boolean;
+  /**
+   * How many items the whole result holds, when the server says. A result that
+   * will outgrow native rendering starts windowed, so it never rebuilds every
+   * card in the middle of a scroll when its later pages arrive.
+   */
+  expectedCount?: number;
   className?: string;
   /** Narrowest card for this list when its cards are wider than model cards. */
   minCardWidth?: number;
@@ -116,6 +127,7 @@ export function LibraryItems<T>({
   compact = false,
   estimateSize = layout === "list" ? 65 : 320,
   virtualize = true,
+  expectedCount = 0,
   className,
   freezeInspectorTracks = false,
   keepCollectionCardWidth = false,
@@ -176,7 +188,9 @@ export function LibraryItems<T>({
   // Native rows suit short snapshots (see NATIVE_RENDER_LIMIT). Larger snapshots
   // bound their DOM while retaining the same row/card identities.
   const virtual =
-    virtualize && displayedItems.length > NATIVE_RENDER_LIMIT && "ResizeObserver" in globalThis;
+    virtualize &&
+    Math.max(displayedItems.length, singleRow ? 0 : expectedCount) > NATIVE_RENDER_LIMIT &&
+    "ResizeObserver" in globalThis;
   useLayoutEffect(() => {
     if (geometry.width > 0)
       onColumnsChange?.(
@@ -190,6 +204,22 @@ export function LibraryItems<T>({
   const revealedIndex = revealed === null ? -1 : keys.indexOf(revealed);
   const revealedRow = revealedIndex < 0 ? null : Math.floor(revealedIndex / columns);
   const rows = Math.ceil(displayedItems.length / columns);
+  // Unmeasured rows take the last measured row's height: a fixed guess well
+  // short of a real card row grew the scroll range and shifted rows whenever
+  // windowed rows were measured for the first time.
+  const measuredRow = useRef<number | null>(null);
+  const measureRowHeight = useCallback(
+    (
+      element: Element,
+      entry: ResizeObserverEntry | undefined,
+      instance: Virtualizer<HTMLElement, Element>,
+    ) => {
+      const size = measureRow(element, entry, instance);
+      if (size > 0) measuredRow.current = size;
+      return size;
+    },
+    [],
+  );
   // TanStack exposes mutable measurements; this component opts out of React Compiler above.
   // oxlint-disable-next-line react/incompatible-library -- Virtualizer is consumed only within this uncompiled renderer.
   const virtualizer = useVirtualizer({
@@ -199,11 +229,17 @@ export function LibraryItems<T>({
     initialOffset: () => scrollRef.current?.scrollTop ?? 0,
     getScrollElement: () => scrollRef.current,
     getItemKey: (row) => keys[row * columns]!,
-    estimateSize: () => estimateSize,
+    estimateSize: () => measuredRow.current ?? estimateSize,
+    measureElement: measureRowHeight,
     gap,
     scrollMargin: geometry.margin,
-    overscan: 2,
+    // About a screen of rows each way: a row mounts, and its images load,
+    // before the reader reaches it rather than as it enters the viewport.
+    overscan: Math.max(2, Math.ceil(geometry.height / (measuredRow.current ?? estimateSize))),
     useAnimationFrameWithResizeObserver: true,
+    // A synchronous render inside the scroll handler blocked the compositor's
+    // next frame on every row boundary; React batches this update instead.
+    useFlushSync: false,
     rangeExtractor: useCallback(
       (range) => {
         const visible = defaultRangeExtractor(range);
@@ -663,11 +699,16 @@ export function LibraryItems<T>({
     };
   }, [readingRenderers, readingId, keys, columns, virtual, virtualizer, geometry]);
 
-  // A card's content depends on its item. Column changes reuse the same elements.
-  const contents = useMemo(
-    () => displayedItems.map((item, index) => renderItem(item, index)),
-    [displayedItems, renderItem],
-  );
+  // A card's content depends on its item: scrolling and column changes reuse
+  // the same elements. Only the items that render are built, so a long
+  // collection costs its visible rows, not every loaded item, per render.
+  const content = useMemo(() => {
+    const built = new Map<number, ReactNode>();
+    return (index: number) => {
+      if (!built.has(index)) built.set(index, renderItem(displayedItems[index], index));
+      return built.get(index);
+    };
+  }, [displayedItems, renderItem]);
   const child = (item: T, index: number) => (
     <div
       key={itemKey(item)}
@@ -675,7 +716,7 @@ export function LibraryItems<T>({
       data-entry-slot={Math.min(index, 4)}
       className="min-w-0"
     >
-      {contents[index]}
+      {content(index)}
     </div>
   );
   // Native rendering is one grid: a card keeps its element (and decoded

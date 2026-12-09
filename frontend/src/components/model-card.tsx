@@ -527,7 +527,10 @@ function ModelCardInner({
 
 const ModelCardMemo = memo(ModelCardInner);
 
-export function ModelCard({
+// A grid re-renders its items whenever the browser's state moves (a page
+// arrives, a freshness check settles). Only a card whose own props change
+// renders again; the rest keep their elements while the grid scrolls.
+export const ModelCard = memo(function ModelCard({
   model,
   origin,
   arriving,
@@ -606,4 +609,4 @@ export function ModelCard({
       />
     </Localized>
   );
-}
+});

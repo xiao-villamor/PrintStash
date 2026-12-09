@@ -1,7 +1,7 @@
 /** Protected image ownership preserves visible URLs and bounds authorized work. */
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useViewportAssetUrl } from "@/lib/use-viewport-admission";
+import { useViewportAdmission, useViewportAssetUrl } from "@/lib/use-viewport-admission";
 import { retirePrivateSessionScope } from "@/lib/auth-store";
 
 class FakeObserver {
@@ -9,6 +9,7 @@ class FakeObserver {
   readonly nodes = new Set<Element>();
   constructor(
     readonly callback: (entries: { target: Element; isIntersecting: boolean }[]) => void,
+    readonly options: IntersectionObserverInit = {},
   ) {
     FakeObserver.instances.push(this);
   }
@@ -73,5 +74,34 @@ describe("useViewportAssetUrl", () => {
     page.unmount();
     expect(observer.nodes.size).toBe(0);
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+function Admission({ watch }: { watch?: boolean }) {
+  const { ref, admitted } = useViewportAdmission(watch);
+  return (
+    <main>
+      <div ref={ref} data-testid="card">
+        {admitted ? "admitted" : "waiting"}
+      </div>
+    </main>
+  );
+}
+describe("useViewportAdmission", () => {
+  it("measures nearness against the scrolling main, not the clipped window", () => {
+    render(<Admission />);
+    const observer = FakeObserver.instances.at(-1)!;
+    expect(observer.options.root).toBe(document.querySelector("main"));
+    expect(observer.nodes.has(screen.getByTestId("card"))).toBe(true);
+  });
+  it("observes nothing for a consumer with nothing to load", () => {
+    const page = render(<Admission watch={false} />);
+    expect(FakeObserver.instances.every((observer) => observer.nodes.size === 0)).toBe(true);
+    page.rerender(<Admission watch />);
+    const observer = FakeObserver.instances.at(-1)!;
+    const card = screen.getByTestId("card");
+    expect(observer.nodes.has(card)).toBe(true);
+    act(() => observer.enter(card));
+    expect(card).toHaveTextContent("admitted");
   });
 });

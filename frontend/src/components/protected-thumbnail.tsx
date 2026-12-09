@@ -4,6 +4,12 @@ import { useAuthenticatedAsset } from "@/lib/use-authenticated-asset-url";
 import { useViewportAdmission } from "@/lib/use-viewport-admission";
 import { cn } from "@/lib/utils";
 
+/** Whether any of the image is inside the window. */
+function onScreen(image: HTMLImageElement): boolean {
+  const box = image.getBoundingClientRect();
+  return box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth;
+}
+
 /** Viewport admission owns laziness; an admitted image decodes without another visibility gate. */
 export function ProtectedThumbnail({
   path,
@@ -50,9 +56,16 @@ export function ProtectedThumbnail({
   const admitted = eager || inView || cachedSource.url !== null;
   const asset = useAuthenticatedAsset(external ? null : path, admitted, priority);
   const url = admitted ? (external ?? asset.url) : null;
-  const [decoded, setDecoded] = useState<string | null>(null);
-  const ready = url !== null && decoded === url;
+  // Bytes that decode while their frame is on screen fade in; bytes admitted
+  // ahead of the reader decode off screen and are simply there when it arrives.
+  // A grid scrolled at speed would otherwise run a fade per card it passes.
+  const [decoded, setDecoded] = useState<{ source: string; onScreen: boolean } | null>(null);
+  const ready = url !== null && decoded?.source === url;
   const reveal = fade && url !== cachedSource.url;
+  // The fade, once finished, leaves no transition and no cover behind it.
+  const [faded, setFaded] = useState<string | null>(null);
+  const fading = reveal && ready && decoded.onScreen && faded !== url;
+  const covered = reveal && (!ready || fading);
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const failed = asset.status === "failed" || (url !== null && failedSource === url);
   const cover = path && !failed ? (loadingPlaceholder ?? placeholder) : placeholder;
@@ -65,7 +78,7 @@ export function ProtectedThumbnail({
       // decode() exists on the supported browser floor. jsdom has no decoder.
       await image.decode?.();
       if (image.isConnected && image.getAttribute("src") === source) {
-        setDecoded(source);
+        setDecoded({ source, onScreen: onScreen(image) });
         setFailedSource((failed) => (failed === source ? null : failed));
       }
     } catch {
@@ -103,10 +116,13 @@ export function ProtectedThumbnail({
           decoding="async"
           className={cn(
             imageClassName,
-            reveal && "thumbnail-reveal transition-opacity duration-slow ease-out",
-            reveal && loadingPlaceholder && "library-thumbnail-fill",
-            fade && (reveal && !ready ? "opacity-0" : "opacity-100"),
+            reveal && !ready && "opacity-0",
+            fading && "thumbnail-reveal transition-opacity duration-slow ease-out",
+            fading && loadingPlaceholder && "library-thumbnail-fill",
           )}
+          onTransitionEnd={(event) => {
+            if (event.propertyName === "opacity") setFaded(event.currentTarget.getAttribute("src"));
+          }}
           onError={(event) => setFailedSource(event.currentTarget.getAttribute("src"))}
           onLoad={(event) => {
             void decode(event.currentTarget, true);
@@ -116,13 +132,13 @@ export function ProtectedThumbnail({
       ) : (
         cover
       )}
-      {url && !failed && fade && (
+      {url && !failed && covered && (
         <div
           aria-hidden
           className={cn(
             "pointer-events-none absolute inset-0 transition-opacity duration-slow ease-out",
             loadingPlaceholder && "library-thumbnail-fill",
-            reveal && !ready ? "opacity-100" : "opacity-0",
+            ready ? "opacity-0" : "opacity-100",
           )}
         >
           {cover}

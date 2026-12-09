@@ -57,3 +57,22 @@ class TestMetadataColumns:
             "version if v5 is released) — unclassified "
             f"{sorted(columns - watched - geometry)}, gone {sorted((watched | geometry) - columns)}"
         )
+
+
+class TestPrintingAndIdentityColumns:
+    @pytest.mark.parametrize(
+        "table", ["printers", "printer_files", "print_jobs", "users"]
+    )
+    def test_every_column_is_watched_or_telemetry(self, table: str) -> None:
+        from app.db import library_browse_v6
+
+        columns = {column.name for column in SQLModel.metadata.tables[table].columns}
+        watched = set(library_browse_v6.WATCHED_FIELDS[table])
+        telemetry = set(library_browse_v6.TELEMETRY_FIELDS[table])
+
+        assert not watched & telemetry
+        assert columns == watched | telemetry, (
+            f"{table}: classify new columns in library_browse_v6 (a new contract "
+            "version if v6 is released) — unclassified "
+            f"{sorted(columns - watched - telemetry)}, gone {sorted((watched | telemetry) - columns)}"
+        )

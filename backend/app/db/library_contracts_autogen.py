@@ -10,6 +10,7 @@ from app.db import (
     library_browse_v3,
     library_browse_v4,
     library_browse_v5,
+    library_browse_v6,
 )
 
 
@@ -79,6 +80,17 @@ class LibraryGeometryRevisionOp(ops.MigrateOperation):
         return LibraryGeometryRevisionOp(not self.install)
 
 
+class LibraryPrinterTelemetryOp(ops.MigrateOperation):
+    def __init__(self, install: bool = True):
+        self.install = install
+
+    def to_diff_tuple(self):
+        return ("library_browse_v6", self.install)
+
+    def reverse(self):
+        return LibraryPrinterTelemetryOp(not self.install)
+
+
 @comparators.dispatch_for("schema")
 def compare_library_contracts(context, upgrade_ops, schemas):
     if context.connection is None:
@@ -90,6 +102,7 @@ def compare_library_contracts(context, upgrade_ops, schemas):
         upgrade_ops.ops.append(LibraryIndexProgressOp())
         upgrade_ops.ops.append(LibrarySourceMarkersOp())
         upgrade_ops.ops.append(LibraryGeometryRevisionOp())
+        upgrade_ops.ops.append(LibraryPrinterTelemetryOp())
     else:
         if not library_authorization_v2.installed(context.connection):
             upgrade_ops.ops.append(LibraryAuthorizationOp())
@@ -101,6 +114,8 @@ def compare_library_contracts(context, upgrade_ops, schemas):
             upgrade_ops.ops.append(LibrarySourceMarkersOp())
         if not library_browse_v5.installed(context.connection):
             upgrade_ops.ops.append(LibraryGeometryRevisionOp())
+        if not library_browse_v6.installed(context.connection):
+            upgrade_ops.ops.append(LibraryPrinterTelemetryOp())
 
 
 @renderers.dispatch_for(LibraryContractsOp)
@@ -143,3 +158,10 @@ def render_library_geometry_revision(context, operation):
     context.imports.add("from app.db import library_browse_v5")
     command = "install" if operation.install else "uninstall"
     return f"library_browse_v5.{command}(op.get_bind())"
+
+
+@renderers.dispatch_for(LibraryPrinterTelemetryOp)
+def render_library_printer_telemetry(context, operation):
+    context.imports.add("from app.db import library_browse_v6")
+    command = "install" if operation.install else "uninstall"
+    return f"library_browse_v6.{command}(op.get_bind())"

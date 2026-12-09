@@ -137,11 +137,18 @@
   height: auto;
   aspect-ratio: 4 / 3;
 }
+/* Every standard card has one height: two title lines are always reserved, so
+   a row never grows when a long title wraps or a skeleton becomes a card. */
 .library-card-standard {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  height: calc(10px + 2.275rem);
+  overflow: hidden;
   padding: 10px 12px 0;
+}
+.library-card-standard:has(> p) h3 > span {
+  -webkit-line-clamp: 1;
 }
 .library-card-standard h3 {
   display: flex;
@@ -158,12 +165,18 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+/* The footer keeps the revision layout's height whatever it shows, so a card
+   does not resize when its revision detail arrives after it mounts. */
 .library-card-revision-summary {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  height: 49px;
   min-width: 0;
   background: inherit;
+}
+.library-card-revision-summary > .library-card-context {
+  line-height: 28px;
 }
 .library-card-revision-line {
   position: relative;
@@ -502,4 +515,10 @@
   .library-card-material {
     display: inline;
   }
+}
+
+/* The next page loads while the reader is still a screen and a half away, so
+   its cards arrive below the fold instead of popping in at the bottom edge. */
+.library-load-more-sentinel {
+  height: max(600px, 150vh);
 }

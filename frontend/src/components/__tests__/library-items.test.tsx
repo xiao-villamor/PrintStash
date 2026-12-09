@@ -18,8 +18,12 @@ function Grid({
   keepCollectionCardWidth = false,
   singleRow = false,
   layout = "grid",
+  expectedCount,
+  onRenderItem,
 }: {
+  onRenderItem?: (item: number) => void;
   count?: number;
+  expectedCount?: number;
   virtualize?: boolean;
   keepCollectionCardWidth?: boolean;
   singleRow?: boolean;
@@ -35,16 +39,20 @@ function Grid({
         <LibraryItems
           items={count === 6 ? ITEMS : Array.from({ length: count }, (_, index) => index)}
           itemKey={(item) => `item:${item}`}
-          renderItem={(item) => (
-            <a href={`#${item}`} data-library-entry={`item:${item}`}>
-              Card {item}
-            </a>
-          )}
+          renderItem={(item) => {
+            onRenderItem?.(item);
+            return (
+              <a href={`#${item}`} data-library-entry={`item:${item}`}>
+                Card {item}
+              </a>
+            );
+          }}
           scrollRef={scroll}
           readingRenderers={renderers}
           readingId="test"
           layout={layout}
           virtualize={virtualize}
+          expectedCount={expectedCount}
           keepCollectionCardWidth={keepCollectionCardWidth}
           singleRow={singleRow}
         />
@@ -125,6 +133,33 @@ describe("LibraryItems", () => {
     expect(document.querySelector("[data-library-renderer=virtual]")).toBeNull();
     view.rerender(<Grid count={61} virtualize />);
     expect(document.querySelector("[data-library-renderer=virtual]")).not.toBeNull();
+  });
+
+  it("starts windowed when the whole result will outgrow native rendering", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+    const view = render(<Grid count={24} expectedCount={200} virtualize />);
+    expect(document.querySelector("[data-library-renderer=virtual]")).not.toBeNull();
+    const card = screen.getByText("Card 0").closest("[data-library-key]");
+
+    // Later pages cross the native limit without rebuilding the mounted cards.
+    view.rerender(<Grid count={NATIVE_RENDER_LIMIT + 24} expectedCount={200} virtualize />);
+
+    expect(screen.getByText("Card 0").closest("[data-library-key]")).toBe(card);
+  });
+
+  it("builds only the cards it renders from a long result", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+    const built = new Set<number>();
+    render(<Grid count={2000} virtualize onRenderItem={(item) => built.add(item)} />);
+    const rendered = document.querySelectorAll("[data-library-key]").length;
+    expect(rendered).toBeGreaterThan(0);
+    expect(rendered).toBeLessThan(2000);
+    expect(built.size).toBe(rendered);
+  });
+
+  it("keeps a result that fits natively in one native grid", () => {
+    render(<Grid count={24} expectedCount={NATIVE_RENDER_LIMIT} virtualize />);
+    expect(document.querySelector("[data-library-renderer=native]")).not.toBeNull();
   });
 
   it("retains the focused card across the virtualization threshold", () => {
