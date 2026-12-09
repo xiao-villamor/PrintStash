@@ -23,7 +23,7 @@ class TestIndexedAt:
     def test_a_resized_archive_is_not_current(self) -> None:
         assert not archived_models.indexed_at(_row(), ArchiveSignature(101, 1000.0))
 
-    def test_a_matching_size_and_time_is_current(self) -> None:
+    def test_a_matching_signature_is_current(self) -> None:
         signature = ArchiveSignature(100, 1000.0 + MTIME_TOLERANCE_S)
 
         assert archived_models.indexed_at(_row(), signature)
