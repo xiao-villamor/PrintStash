@@ -1916,6 +1916,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         error: null,
         started_at: "2026-06-04T00:00:00.000000",
         finished_at: now,
+        planned_spools: [],
+        reported_spools: [],
         created_at: "2026-06-04T00:00:00.000000",
       },
       {
@@ -1961,6 +1963,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         error: null,
         started_at: null,
         finished_at: now,
+        planned_spools: [],
+        reported_spools: [],
         created_at: "2026-06-03T00:00:00.000000",
       },
       {
@@ -2006,6 +2010,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         error: null,
         started_at: null,
         finished_at: now,
+        planned_spools: [],
+        reported_spools: [],
         created_at: "2026-06-02T00:00:00.000000",
       },
     ]);
