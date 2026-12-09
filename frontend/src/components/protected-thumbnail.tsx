@@ -1,7 +1,7 @@
-import { useCallback, useState, type ReactNode } from "react";
-import { peekCachedAssetUrl, type AssetPriority } from "@/lib/asset-cache";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { peekCachedAssetUrl, prioritizeSightedAsset, type AssetPriority } from "@/lib/asset-cache";
 import { useAuthenticatedAsset } from "@/lib/use-authenticated-asset-url";
-import { useViewportAdmission } from "@/lib/use-viewport-admission";
+import { useFirstSight, useViewportAdmission } from "@/lib/use-viewport-admission";
 import { cn } from "@/lib/utils";
 
 /**
@@ -65,6 +65,31 @@ export function ProtectedThumbnail({
   // an intersection round trip that leaves a blank frame.
   const admitted = eager || inView || cachedSource.url !== null;
   const asset = useAuthenticatedAsset(external ? null : path, admitted, priority);
+  // A cover that comes on screen still waiting for its bytes moves ahead of the
+  // covers admitted around it. Sight usually arrives with admission, before
+  // the download is queued, so the queued download is moved once it exists.
+  const sightPath = !external && !eager && priority === "primary" && path ? path : null;
+  const sighted = useRef<string | null>(null);
+  const sight = useCallback(() => {
+    if (!sightPath) return;
+    sighted.current = sightPath;
+    prioritizeSightedAsset(sightPath);
+  }, [sightPath]);
+  const sightRef = useFirstSight(sightPath && asset.status !== "ready" ? sight : null);
+  useEffect(() => {
+    if (admitted && sightPath && sighted.current === sightPath) prioritizeSightedAsset(sightPath);
+  }, [sightPath, admitted]);
+  const frame = useCallback(
+    (node: HTMLDivElement | null) => {
+      const admission = ref(node);
+      const sighting = sightRef(node);
+      return () => {
+        admission?.();
+        sighting?.();
+      };
+    },
+    [ref, sightRef],
+  );
   const url = admitted ? (external ?? asset.url) : null;
   // Bytes that decode while their frame is on screen fade in; bytes admitted
   // ahead of the reader decode off screen and are simply there when it arrives.
@@ -117,7 +142,7 @@ export function ProtectedThumbnail({
 
   return (
     <div
-      ref={ref}
+      ref={frame}
       className={cn(fade && "relative", className)}
       data-library-thumbnail={!path ? "missing" : failed ? "failed" : ready ? "ready" : "pending"}
     >

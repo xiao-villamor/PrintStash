@@ -1,7 +1,12 @@
 /** Protected image ownership preserves visible URLs and bounds authorized work. */
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useViewportAdmission, useViewportAssetUrl } from "@/lib/use-viewport-admission";
+import {
+  useFirstSight,
+  useViewportAdmission,
+  useViewportAssetUrl,
+} from "@/lib/use-viewport-admission";
+import { LibraryStartupContext } from "@/lib/library-startup-context";
 import { retirePrivateSessionScope } from "@/lib/auth-store";
 
 class FakeObserver {
@@ -103,5 +108,61 @@ describe("useViewportAdmission", () => {
     expect(observer.nodes.has(card)).toBe(true);
     act(() => observer.enter(card));
     expect(card).toHaveTextContent("admitted");
+  });
+});
+
+function Sighted({ onSight }: { onSight: () => void }) {
+  const { ref, admitted } = useViewportAdmission();
+  const sight = useFirstSight(onSight);
+  return (
+    <main>
+      <div
+        ref={(node) => {
+          const admission = ref(node);
+          const sighting = sight(node);
+          return () => {
+            admission?.();
+            sighting?.();
+          };
+        }}
+        data-testid="card"
+      >
+        {admitted ? "admitted" : "waiting"}
+      </div>
+    </main>
+  );
+}
+describe("useFirstSight", () => {
+  it("reports a card's sight with its admission while the opened folder still loads", () => {
+    const onSight = vi.fn<() => void>();
+    render(
+      <LibraryStartupContext.Provider
+        value={{ complete: false, canLoad: () => true, request: () => {}, settle: () => {} }}
+      >
+        <Sighted onSight={onSight} />
+      </LibraryStartupContext.Provider>,
+    );
+    const card = screen.getByTestId("card");
+    // During startup admission watches the same margin as sight: one observer.
+    const watching = FakeObserver.instances.filter((observer) => observer.nodes.has(card));
+    expect(watching).toHaveLength(1);
+    act(() => watching[0].enter(card));
+    expect(card).toHaveTextContent("admitted");
+    expect(onSight).toHaveBeenCalledOnce();
+  });
+  it("keeps watching for sight after a card is admitted ahead of the reader", () => {
+    const onSight = vi.fn<() => void>();
+    render(<Sighted onSight={onSight} />);
+    const card = screen.getByTestId("card");
+    const ahead = FakeObserver.instances.find((o) => o.options.rootMargin === "100% 0px")!;
+    act(() => ahead.enter(card));
+    expect(card).toHaveTextContent("admitted");
+    expect(onSight).not.toHaveBeenCalled();
+    const shown = FakeObserver.instances.findLast(
+      (o) => o.options.rootMargin === "0px" && o.nodes.has(card),
+    )!;
+    act(() => shown.enter(card));
+    expect(onSight).toHaveBeenCalledOnce();
+    expect(shown.nodes.has(card)).toBe(false);
   });
 });

@@ -5,7 +5,7 @@ import { useLibraryStartup } from "@/lib/library-startup-context";
 import { useAuthenticatedAssetUrl } from "@/lib/use-authenticated-asset-url";
 
 type AdmissionGroup = {
-  callbacks: Map<Element, () => void>;
+  callbacks: Map<Element, Set<() => void>>;
   observer: IntersectionObserver;
   retire: () => void;
 };
@@ -35,7 +35,7 @@ function admitNearViewport(node: Element, admit: () => void, rootMargin: string)
   const margins = byMargin;
   let group = margins.get(rootMargin);
   if (!group) {
-    const callbacks = new Map<Element, () => void>();
+    const callbacks = new Map<Element, Set<() => void>>();
     const retire = () => {
       observer.disconnect();
       if (margins.get(rootMargin) === created) margins.delete(rootMargin);
@@ -48,7 +48,7 @@ function admitNearViewport(node: Element, admit: () => void, rootMargin: string)
           const accept = callbacks.get(entry.target);
           callbacks.delete(entry.target);
           observer.unobserve(entry.target);
-          accept?.();
+          for (const callback of accept ?? []) callback();
         }
         if (callbacks.size === 0) retire();
       },
@@ -59,9 +59,19 @@ function admitNearViewport(node: Element, admit: () => void, rootMargin: string)
     margins.set(rootMargin, created);
   }
   const { callbacks, observer, retire } = group;
-  callbacks.set(node, admit);
-  observer.observe(node);
+  // A node can wait for admission and for sight at once; during startup both
+  // watch the same margin.
+  let waiting = callbacks.get(node);
+  if (!waiting) {
+    waiting = new Set();
+    callbacks.set(node, waiting);
+    observer.observe(node);
+  }
+  const own = waiting;
+  own.add(admit);
   return () => {
+    own.delete(admit);
+    if (own.size > 0 || callbacks.get(node) !== own) return;
     callbacks.delete(node);
     observer.unobserve(node);
     if (callbacks.size === 0) retire();
@@ -87,6 +97,17 @@ export function useViewportAdmission(watch = true) {
     [admitted, margin, watch],
   );
   return { ref, admitted };
+}
+
+/** Calls `onSight` once the node first shows inside its scroll surface. */
+export function useFirstSight(onSight: (() => void) | null) {
+  return useCallback(
+    (node: HTMLElement | null) => {
+      if (!node || !onSight) return;
+      return admitNearViewport(node, onSight, "0px");
+    },
+    [onSight],
+  );
 }
 
 /** Attach ref to a persistent thumbnail frame, preserving its existing semantics. */

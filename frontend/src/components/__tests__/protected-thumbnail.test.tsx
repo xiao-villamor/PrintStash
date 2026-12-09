@@ -344,4 +344,68 @@ describe("ProtectedThumbnail", () => {
     await act(async () => fireEvent.load(current));
     expect(current.parentElement?.getAttribute("data-library-thumbnail")).toBe("ready");
   });
+
+  it("downloads a queued cover that comes on screen before one admitted ahead of it", async () => {
+    const observers: { margin?: string; nodes: Set<Element>; enter: (node: Element) => void }[] =
+      [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        readonly nodes = new Set<Element>();
+        readonly margin?: string;
+        constructor(
+          readonly callback: (entries: { target: Element; isIntersecting: boolean }[]) => void,
+          options: IntersectionObserverInit = {},
+        ) {
+          this.margin = options.rootMargin;
+          observers.push(this);
+        }
+        observe(node: Element) {
+          this.nodes.add(node);
+        }
+        unobserve(node: Element) {
+          this.nodes.delete(node);
+        }
+        disconnect() {
+          this.nodes.clear();
+        }
+        enter(node: Element) {
+          this.callback([{ target: node, isIntersecting: true }]);
+        }
+      },
+    );
+    const slots = Promise.withResolvers<void>();
+    vi.mocked(fetch).mockImplementation(async () => {
+      await slots.promise;
+      return new Response("png");
+    });
+    const busy = Array.from({ length: 6 }, (_, i) => acquireAssetUrl(`/busy/${i}`));
+    render(
+      <main>
+        <ProtectedThumbnail path="/queued/ahead" alt="Ahead" placeholder={<span>Ahead</span>} />
+        <ProtectedThumbnail path="/queued/shown" alt="Shown" placeholder={<span>Shown</span>} />
+      </main>,
+    );
+    const ahead = screen.getByText("Ahead").parentElement!;
+    const shown = screen.getByText("Shown").parentElement!;
+    const near = observers.find((observer) => observer.margin === "100% 0px")!;
+    act(() => {
+      near.enter(ahead);
+      near.enter(shown);
+    });
+    const visible = observers.findLast(
+      (observer) => observer.margin === "0px" && observer.nodes.has(shown),
+    )!;
+    act(() => visible.enter(shown));
+    slots.resolve();
+    await screen.findByAltText("Ahead");
+    await screen.findByAltText("Shown");
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.slice(6)
+        .map(([url]) => String(url)),
+    ).toEqual([expect.stringContaining("/queued/shown"), expect.stringContaining("/queued/ahead")]);
+    busy.forEach((lease) => lease.release());
+  });
 });
