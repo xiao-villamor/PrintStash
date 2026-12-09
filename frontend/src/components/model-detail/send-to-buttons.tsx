@@ -10,7 +10,7 @@ import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { getPreparePrint } from "@/lib/api/printers";
 import type { PreparePrintRead } from "@/types/printers";
 import { LoadedSpoolReview } from "./loaded-spool-review";
-import { loadedSpoolWeightWarnings } from "./loaded-spool-weight";
+import { formatSpoolWeight, loadedSpoolWeightWarnings } from "./loaded-spool-weight";
 import { refreshFleet } from "@/features/printers/queries";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 
@@ -31,7 +31,7 @@ import {
   sendToPrinter,
 } from "@/lib/api";
 import { usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
-import { formatGrams, formatNumber } from "@/lib/format";
+import { formatGrams } from "@/lib/format";
 import { displayModelName } from "@/lib/display-name";
 import { createTask, updateTask } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
@@ -66,10 +66,6 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Localized } from "@/components/ui/localized";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
-
-function formatSpoolWeight(weight: number) {
-  return formatNumber(weight, { style: "unit", unit: "gram", maximumFractionDigits: 4 });
-}
 
 function loadedSpoolPlan(setup: PreparePrintRead | undefined) {
   return (
@@ -241,8 +237,10 @@ export function SendToButtons({
     if (user && !user.is_superuser) setRoutingStrategy("manual");
   }, [user]);
   // Spoolman inventory — only surfaced when the integration is enabled.
-  const spoolmanEnabled = useSpoolmanStatus().data?.enabled ?? false;
-  const spoolsQuery = useSpools({ enabled: spoolmanEnabled });
+  const canReadSpools = user?.is_superuser === true;
+  const spoolmanStatus = useSpoolmanStatus({ enabled: canReadSpools });
+  const spoolmanEnabled = canReadSpools && spoolmanStatus.data?.enabled === true;
+  const spoolsQuery = useSpools({ enabled: spoolmanEnabled && showSend, staleTime: 0 });
   const spools = spoolsQuery.data ?? [];
   const [selectedSpoolId, setSelectedSpoolId] = useState<number | "">("");
   const printersQuery = usePrinters({ refetchOnWindowFocus: showSend ? "always" : true });
@@ -1160,7 +1158,18 @@ export function SendToButtons({
                         retrying={spoolsQuery.isFetching}
                       />
                     )}
-                    {setup.isSuccess && <LoadedSpoolReview setup={setup.data} />}
+                    {setup.isSuccess && (
+                      <LoadedSpoolReview
+                        setup={setup.data}
+                        stock={
+                          spoolmanEnabled
+                            ? !setup.isFetching && spoolsQuery.isSuccess && !spoolsQuery.isFetching
+                              ? spools
+                              : null
+                            : undefined
+                        }
+                      />
+                    )}
                     {reviewPrinterId && setup.isError && (
                       <p className="text-sm text-muted-foreground">
                         {uiText("Slot state unavailable")}

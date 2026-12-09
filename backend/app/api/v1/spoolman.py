@@ -87,6 +87,7 @@ class SpoolRead(BaseModel):
     vendor_name: Optional[str] = None
     material: Optional[str] = None
     color_hex: Optional[str] = None
+    is_multicolor: bool = False
     cost_per_kg: Optional[float] = None
     remaining_weight: Optional[float] = None
     used_weight: Optional[float] = None
@@ -115,6 +116,7 @@ def _spool_from_spoolman(raw: Dict[str, Any]) -> SpoolRead:
         vendor_name=vendor.get("name"),
         material=filament.get("material"),
         color_hex=filament.get("color_hex"),
+        is_multicolor=bool(filament.get("multi_color_hexes")),
         cost_per_kg=filament_sync.cost_per_kg_from_spool(raw, filament),
         remaining_weight=raw.get("remaining_weight"),
         used_weight=raw.get("used_weight"),

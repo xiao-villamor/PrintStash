@@ -24,11 +24,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SendToButtons, type SendToCommands } from "@/components/model-detail/send-to-buttons";
 import { clearLogin } from "@/lib/auth-store";
+import * as printerApi from "@/lib/api/printers";
 import { ApiError } from "@/lib/errors";
 import { storeLogin } from "@/lib/auth";
 import { aRevision, aPrinter, aMetadata } from "@/test-support/factories";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-client";
+import type { PreparePrintRead } from "@/types/printers";
 import type {
   MetadataRead,
   PrintBatchRead,
@@ -695,6 +697,72 @@ describe("SendToQueue", () => {
 });
 
 describe("SendToButtons sliced archives", () => {
+  it("ignores a late spool review for the previous plate", async () => {
+    const review = (weight: number): PreparePrintRead => ({
+      slots: [],
+      tools: [
+        {
+          requirement: {
+            tool_index: 0,
+            material_type: "PLA",
+            color_hex: "FFFFFF",
+            weight_g: weight,
+          },
+          match: { state: "unmapped", slot: null },
+        },
+      ],
+    });
+    const old = Promise.withResolvers<PreparePrintRead>();
+    const lookup = vi
+      .spyOn(printerApi, "getPreparePrint")
+      .mockImplementation((_printer, _file, plate) =>
+        plate === 2 ? old.promise : Promise.resolve(review(60)),
+      );
+    const stock = {
+      id: 5,
+      filament_id: 9,
+      name: "White",
+      filament_name: "White",
+      vendor_name: null,
+      material: "PLA",
+      color_hex: "FFFFFF",
+      cost_per_kg: null,
+      remaining_weight: 75,
+      used_weight: null,
+      archived: false,
+      location: "Shelf 5",
+    };
+    const fetchSpools = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementation(async () => Response.json([stock]));
+    vi.stubGlobal("fetch", fetchSpools);
+    try {
+      renderPanel({
+        open: true,
+        onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+        preselectPrinterId: printer.id,
+        preselectPlate: 2,
+        filename: "project.gcode.3mf",
+        plates: [2, 10],
+        readSpools: true,
+      });
+      await waitFor(() =>
+        expect(lookup).toHaveBeenCalledWith(printer.id, 42, 2, expect.anything()),
+      );
+      await userEvent.click(await screen.findByRole("radio", { name: /^Plate 10/ }));
+      const current = await screen.findByRole("region", { name: "Used by this plate" });
+      expect(current).toHaveTextContent("T0 · PLA · 60 g");
+      await waitFor(() => expect(current).toHaveTextContent("#5 · Shelf 5"));
+      await act(async () => old.resolve(review(100)));
+      expect(current).toHaveTextContent("#5 · Shelf 5");
+      expect(current).not.toHaveTextContent("100 g");
+      expect(sendToPrinter).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("shows each named plate with its own estimates", async () => {
     const { client } = renderPanel({ open: true, filename: "project.gcode.3mf", plates: [2, 10] });
     act(() => {
