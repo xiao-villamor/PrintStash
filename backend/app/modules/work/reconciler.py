@@ -713,6 +713,11 @@ def _discover(definition: JobDefinition, *, now: datetime, result: PassResult) -
             limit = min(settings.jobs_reconcile_batch, _headroom(definition))
             if limit <= 0:
                 result.count(PassNote.LANE_FULL)
+                # A Job of this definition wakes it on completion. Other
+                # definitions' Jobs wake only themselves, so a lane they fill
+                # would leave this source to the tick, minutes later.
+                if not jobs.any_active(session, (definition.name,)):
+                    result.paced = True
                 return
             items = source.pending(session, now=now, limit=limit)
         finished = (

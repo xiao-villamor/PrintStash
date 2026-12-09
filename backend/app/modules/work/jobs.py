@@ -747,6 +747,9 @@ class JobStore:
     ) -> list[JobStatus]:
         """Active Jobs, the most recent terminal ones, and any tracked by id.
 
+        Each is listed with a review manifest's items left out; the whole
+        result is ``get``'s.
+
         A user sees only Jobs they own. An administrator sees user-owned Jobs
         and scheduled backups in Tasks; other system Jobs (no owner) require
         ``include_system`` so high-volume maintenance does not bury Tasks.
@@ -790,9 +793,12 @@ class JobStore:
             ordered = sorted(
                 rows.values(), key=lambda r: (r.updated_at, r.id), reverse=True
             )
+            from app.modules.ingestion.job_results import listed_result
             from app.modules.ingestion.staging_views import attach_summaries
 
             statuses = [status_of(row) for row in ordered]
+            for status in statuses:
+                status.result = listed_result(status.result)
             selected = select(Job.id).where(
                 *scope,
                 or_(

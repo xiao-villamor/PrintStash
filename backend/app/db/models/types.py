@@ -290,6 +290,7 @@ class LaneName(StrEnum):
     MAINTENANCE = "maintenance"
     NETWORK = "network"
     NOTIFY = "notify"
+    PERIODIC = "periodic"
     PRINTING = "printing"
     RECONCILE = "reconcile"
     SEARCH = "search"

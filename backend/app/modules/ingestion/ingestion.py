@@ -610,7 +610,15 @@ def _reserve(
     model = command.model
     assert model.id is not None
     destination = command.destination
-    version = _reserve_version_before_publication(session, model)
+    if isinstance(destination, ExternalIndexed):
+        # Indexed in place: no bytes move, so there is no publication to keep
+        # the writer free for. The version rides the transaction that records
+        # the row, and a row that fails to record consumes none. A scan pays
+        # one write transaction per file instead of two.
+        version = _reserve_next_version(session, model.id)
+        session.expire(model, ["next_file_version"])
+    else:
+        version = _reserve_version_before_publication(session, model)
     key = (
         _available_vault_key(
             backend,

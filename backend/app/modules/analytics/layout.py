@@ -1,6 +1,20 @@
 """Logical column contracts with their DuckDB storage types."""
 
+import json
+from collections.abc import Iterable
 from dataclasses import dataclass
+
+from app.core.telemetry_sampling import LEGACY_SAMPLE_SECONDS
+
+# A list of ids bound as one JSON text. DuckDB converts a Python list parameter
+# element by element: 256 ids took about 28 ms to bind against 3 ms for the
+# whole lookup, once per projection batch.
+ID_LIST = "CAST(?::JSON AS BIGINT[])"
+
+
+def id_list(ids: Iterable[int]) -> str:
+    """The parameter for ``ID_LIST``."""
+    return json.dumps([int(id) for id in ids])
 
 
 @dataclass(frozen=True)
@@ -107,7 +121,9 @@ PRINT_FACT = (
     string("failure_category"),
 )
 
-SAMPLE_SECONDS = 5
+# Coverage is counted in slots of this length, the interval every sample had
+# before it became configurable; every interval is a whole number of slots.
+SAMPLE_SECONDS = LEGACY_SAMPLE_SECONDS
 TELEMETRY_TARGET_COLUMNS = ("nozzle_target_c", "bed_target_c")
 
 TELEMETRY_LEDGER = (
@@ -127,6 +143,9 @@ TELEMETRY_LEDGER = (
             *TELEMETRY_TARGET_COLUMNS,
         )
     ),
+    # How long this sample covers: the sampling interval when it was taken.
+    # Null on rows from before the interval was configurable, which were 5 s.
+    integer("cadence_seconds"),
 )
 
 

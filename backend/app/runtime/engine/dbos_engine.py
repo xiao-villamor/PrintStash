@@ -86,6 +86,9 @@ _DELAYED_SQL = "'DELAYED'"
 _WAITING = ["ENQUEUED", "DELAYED"]
 _SETTLED = ["SUCCESS", "ERROR", "CANCELLED", "MAX_RECOVERY_ATTEMPTS_EXCEEDED"]
 _PRUNE_BATCH = 500
+# How long a submission made while the engine launches waits for its lane.
+# Registration follows DBOS.launch() at once; this only bounds a stuck launch.
+_LANES_READY_SECONDS = 60
 _FIFO_ADOPTION_FAILED = (
     "derivation_queue_unreadable: the background-work engine database could not "
     "be read to adopt waiting derivation work. Check that it is readable and "
@@ -244,6 +247,11 @@ class DbosJobEngine(JobEngine):
         )
         self.tick_seconds = tick_seconds or settings.jobs_reconcile_interval_seconds
         self._queues: dict[LaneName, Queue] = {}
+        # DBOS.launch() resumes recovered workflows on its own threads, and a
+        # lane queue can only be registered after it returns, so recovered
+        # work may submit before its lane exists. It waits for this instead.
+        self._lanes_ready = threading.Event()
+        self._launching = False
         # The adapter's own reads of the engine's workflow table (see _active).
         self._status_db: Engine | None = None
         self._launched = False
@@ -339,10 +347,15 @@ class DbosJobEngine(JobEngine):
             self._register_workflows()
             if listen_lanes is not None:
                 DBOS.listen_queues([lane.value for lane in listen_lanes])
-            DBOS.launch()
-            self._status_db = self._open_status_db()
-            for lane in self.catalog.lanes.values():
-                self._queues[lane.name] = self._register_queue(lane)
+            self._launching = True
+            try:
+                DBOS.launch()
+                self._status_db = self._open_status_db()
+                for lane in self.catalog.lanes.values():
+                    self._queues[lane.name] = self._register_queue(lane)
+                self._lanes_ready.set()
+            finally:
+                self._launching = False
             # Upsert one durable schedule shared by API and worker processes.
             # Reapplying updates its cadence; restore recreates it after reset.
             DBOS.apply_schedules(
@@ -583,6 +596,7 @@ class DbosJobEngine(JobEngine):
             if self._status_db is not None:
                 self._status_db.dispose()
                 self._status_db = None
+            self._lanes_ready.clear()
             self._queues.clear()
             self._launched = False
 
@@ -598,7 +612,7 @@ class DbosJobEngine(JobEngine):
         dedupe key another workflow holds names that holder (``return-existing``)
         so its read is paid only on a conflict. No status is read beforehand.
         """
-        queue = self._queues[submission.lane]
+        queue = self._queue(submission.lane)
         # Equal engine ranks preserve FIFO without changing the Job's logical priority.
         rank = (
             PRIORITY_RANK[WorkPriority.INTERACTIVE]
@@ -748,8 +762,18 @@ class DbosJobEngine(JobEngine):
         with self._status_db.connect() as connection:
             return list(connection.execute(statement, parameters).tuples())
 
+    def _queue(self, lane: LaneName) -> Queue:
+        """The lane's queue, waiting out a launch that has not registered it yet."""
+        queue = self._queues.get(lane)
+        if queue is None and (self._launching or self._lanes_ready.is_set()):
+            self._lanes_ready.wait(_LANES_READY_SECONDS)
+            queue = self._queues.get(lane)
+        if queue is None:
+            raise RuntimeError(f"engine_lane_unregistered: {lane.value}")
+        return queue
+
     def set_lane_concurrency(self, lane: LaneName, concurrency: int) -> None:
-        queue = self._queues[lane]
+        queue = self._queue(lane)
         definition = self.catalog.lanes[lane]
         if definition.partitioned:
             queue.set_partition_concurrency(concurrency)

@@ -47,6 +47,7 @@ from app.db.models import (
     CollectionRole,
     File,
     FileType,
+    JobKind,
     Model,
     Printer,
     PrinterFile,
@@ -88,6 +89,7 @@ from app.modules.printing.printer_provider import (
 )
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.work import nudge
 from app.schemas.editing import EditPrecondition
 from app.schemas.materials import ManualMaterialStateUpdate, PrinterMaterialStateRead
 from app.schemas.printers import (
@@ -674,6 +676,8 @@ async def create_printer(
     session.refresh(p)
     assert p.id is not None
     await hub.add_printer(p.id)
+    # The first printer moves telemetry from hourly retention to sampling.
+    nudge(JobKind.ANALYTICS_TELEMETRY)
     return _to_read(p)
 
 

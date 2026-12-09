@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.telemetry_sampling import TelemetryInterval
 from app.core.time import ensure_utc
 from app.modules.analytics.configuration import (
     AnalyticsUnavailableReason,
@@ -19,8 +20,8 @@ from app.modules.analytics.duckdb_state_intervals import (
     StateIntervalRange,
     read_printer_state_intervals,
 )
-from app.modules.analytics.duckdb_telemetry import has_telemetry_target
-from app.modules.analytics.layout import TELEMETRY_TARGET_COLUMNS
+from app.modules.analytics.duckdb_telemetry import has_telemetry_target, sample_seconds
+from app.modules.analytics.layout import SAMPLE_SECONDS, TELEMETRY_TARGET_COLUMNS
 from app.modules.analytics.reads import MonthlyAnalyticsUnavailable
 from app.modules.analytics.rollups import (
     PUBLIC_RESOLUTIONS,
@@ -170,9 +171,13 @@ def read_series(
     since: datetime | None = None,
     since_step: SeriesStep | None = None,
     job: PrintSeriesContext | None = None,
+    *,
+    interval: TelemetryInterval,
 ) -> TelemetrySeries | MonthlyAnalyticsUnavailable:
     as_of = datetime.now(UTC)
-    window = SeriesWindow.plan(start, end, timezone, step)
+    window = SeriesWindow.plan(
+        start, end, timezone, step, shortest=timedelta(seconds=interval.seconds)
+    )
     if since is None or (since_step is not None and since_step is not window.step):
         buckets = window.buckets
     else:
@@ -332,7 +337,7 @@ def _read_buckets(
             f"{column}::DOUBLE, ({column} IS NOT NULL)::BIGINT, {column}, {column}, {column}"
             for column in raw_columns
         )
-        queries.append(_source(None, fields))
+        queries.append(_source(None, fields, sample_seconds(engine, "source.")))
         bindings.extend(_bindings(raw, printer_id))
     for level, windows in rolled.items():
         if not windows:
@@ -347,7 +352,7 @@ def _read_buckets(
             for column in columns
             for field in ("sum", "count", "min", "max", "last")
         )
-        queries.append(_source(level, fields))
+        queries.append(_source(level, fields, ""))
         bindings.extend(_bindings(windows, printer_id))
 
     aliases = ", ".join(
@@ -373,14 +378,19 @@ def _read_buckets(
     }
 
 
-def _source(level: Resolution | None, fields: str) -> str:
+def _source(level: Resolution | None, fields: str, seconds: str) -> str:
+    """One reading source; ``seconds`` is how long a raw row covers, in SQL.
+
+    A raw row counts the 5-second coverage slots its sample covers, as a
+    rollup's ``samples`` does, so coverage reads the same at any interval.
+    """
     windows = """
         SELECT bounds.b, bounds.lo, bounds.hi
         FROM unnest(from_json_strict(?, '[{"b":"INTEGER","lo":"TIMESTAMP","hi":"TIMESTAMP"}]')) AS windows(bounds)
     """
     if level is None:
         return f"""
-            SELECT windows.b, source.sampled_at, 1, {fields}
+            SELECT windows.b, source.sampled_at, {seconds} // {SAMPLE_SECONDS}, {fields}
             FROM printer_telemetry AS source JOIN ({windows}) AS windows
               ON source.sampled_at >= windows.lo AND source.sampled_at < windows.hi
             WHERE printer_id = ? AND source.sampled_at >= ? AND source.sampled_at < ? AND state != 'offline'

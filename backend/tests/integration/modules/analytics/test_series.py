@@ -7,6 +7,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.config import _overlay
+from app.core.telemetry_sampling import TelemetryInterval
 from app.modules.analytics.duckdb_projection import connect
 from app.modules.analytics.rollups import Resolution
 from app.modules.analytics.series import (
@@ -83,13 +84,18 @@ class TestReadSeries:
                 )
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
         names = (SeriesName.NOZZLE, SeriesName.FAN)
-        rolled = read_series(1, names, start, end, timezone, step)
+        rolled = read_series(
+            1, names, start, end, timezone, step, interval=TelemetryInterval.SECONDS_5
+        )
         with connect(ledger) as engine:
             for resolution in Resolution:
                 engine.execute(f"DROP TABLE {resolution.name_sql}")
-        raw = read_series(1, names, start, end, timezone, step)
+        raw = read_series(
+            1, names, start, end, timezone, step, interval=TelemetryInterval.SECONDS_5
+        )
 
         assert isinstance(rolled, TelemetrySeries)
         assert rolled.tier is tier
@@ -127,6 +133,7 @@ class TestReadSeries:
                 )
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
         append_duckdb(
             ledger,
@@ -145,6 +152,7 @@ class TestReadSeries:
                 )
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
         result = read_series(
             1,
@@ -153,6 +161,7 @@ class TestReadSeries:
             midnight + timedelta(days=30),
             "Asia/Kathmandu",
             SeriesStep.DAY,
+            interval=TelemetryInterval.SECONDS_5,
         )
 
         assert isinstance(result, TelemetrySeries)
@@ -179,17 +188,28 @@ class TestReadSeries:
                 )
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
         with connect(ledger) as engine:
             engine.execute(f"DROP TABLE {Resolution.QUARTER_HOUR.name_sql}")
 
         bounds = (midnight, midnight + timedelta(days=30))
         before = read_series(
-            1, (SeriesName.NOZZLE,), *bounds, "Asia/Kathmandu", SeriesStep.DAY
+            1,
+            (SeriesName.NOZZLE,),
+            *bounds,
+            "Asia/Kathmandu",
+            SeriesStep.DAY,
+            interval=TelemetryInterval.SECONDS_5,
         )
-        append_duckdb(ledger, [], None)
+        append_duckdb(ledger, [], None, interval=TelemetryInterval.SECONDS_5)
         after = read_series(
-            1, (SeriesName.NOZZLE,), *bounds, "Asia/Kathmandu", SeriesStep.DAY
+            1,
+            (SeriesName.NOZZLE,),
+            *bounds,
+            "Asia/Kathmandu",
+            SeriesStep.DAY,
+            interval=TelemetryInterval.SECONDS_5,
         )
 
         assert isinstance(before, TelemetrySeries)
@@ -200,7 +220,13 @@ class TestReadSeries:
         assert before.series == after.series
 
     def test_reports_the_committed_retention_cutoff(self, ledger):
-        append_duckdb(ledger, [], 90, at=_START + timedelta(days=90))
+        append_duckdb(
+            ledger,
+            [],
+            90,
+            at=_START + timedelta(days=90),
+            interval=TelemetryInterval.SECONDS_5,
+        )
 
         result = read_series(
             1,
@@ -209,6 +235,7 @@ class TestReadSeries:
             _START + timedelta(seconds=5),
             "UTC",
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
 
         assert isinstance(result, TelemetrySeries)
@@ -222,13 +249,20 @@ class TestReadSeries:
 
     @pytest.mark.parametrize("cursor_index", [0, 2], ids=["exclusive", "empty-delta"])
     def test_returns_only_buckets_after_the_cursor(self, ledger, cursor_index):
-        append_duckdb(ledger, [], None)
+        append_duckdb(ledger, [], None, interval=TelemetryInterval.SECONDS_5)
         start = _START
         end = start + timedelta(seconds=15)
         axis = [start + timedelta(seconds=5 * i) for i in range(3)]
 
         result = read_series(
-            1, (SeriesName.NOZZLE,), start, end, "UTC", None, axis[cursor_index]
+            1,
+            (SeriesName.NOZZLE,),
+            start,
+            end,
+            "UTC",
+            None,
+            axis[cursor_index],
+            interval=TelemetryInterval.SECONDS_5,
         )
 
         assert isinstance(result, TelemetrySeries)
@@ -258,6 +292,7 @@ class TestReadSeries:
                 for seconds, target in ((0, 210), (5, 0), (10, None))
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
         result = read_series(
             1,
@@ -266,6 +301,7 @@ class TestReadSeries:
             _START + timedelta(hours=24),
             "UTC",
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
 
         assert isinstance(result, TelemetrySeries)
@@ -275,7 +311,7 @@ class TestReadSeries:
         assert values.n[0] == 2
 
     def test_replaces_the_axis_when_the_automatic_step_changes(self, ledger):
-        append_duckdb(ledger, [], None)
+        append_duckdb(ledger, [], None, interval=TelemetryInterval.SECONDS_5)
         result = read_series(
             1,
             (SeriesName.NOZZLE,),
@@ -285,8 +321,83 @@ class TestReadSeries:
             None,
             _START + timedelta(minutes=45),
             SeriesStep.FIVE_SECONDS,
+            interval=TelemetryInterval.SECONDS_5,
         )
 
         assert isinstance(result, TelemetrySeries)
         assert result.step is SeriesStep.FIFTEEN_SECONDS
         assert result.t[0] == _START
+
+
+class TestSamplingIntervals:
+    """Coverage and the automatic step follow the interval samples were taken at."""
+
+    @pytest.mark.parametrize("rolled", [True, False], ids=["rollups", "raw"])
+    def test_a_minute_sampled_every_30_seconds_is_fully_covered(self, ledger, rolled):
+        start = _START
+        end = start + timedelta(minutes=31)
+        append_duckdb(
+            ledger,
+            [
+                TelemetrySample(
+                    1,
+                    start + timedelta(seconds=30 * index),
+                    State.PRINTING,
+                    None,
+                    200,
+                    *(None,) * 5,
+                )
+                for index in range(62)
+            ],
+            None,
+            interval=TelemetryInterval.SECONDS_30,
+        )
+        if not rolled:
+            with connect(ledger) as engine:
+                for resolution in Resolution:
+                    engine.execute(f"DROP TABLE {resolution.name_sql}")
+
+        result = read_series(
+            1,
+            (SeriesName.NOZZLE,),
+            start,
+            end,
+            "UTC",
+            SeriesStep.MINUTE,
+            interval=TelemetryInterval.SECONDS_30,
+        )
+
+        assert isinstance(result, TelemetrySeries)
+        assert {(c.received, c.expected) for c in result.coverage[:-1]} == {(12, 12)}
+
+    @pytest.mark.parametrize(
+        ("interval", "step"),
+        [
+            (TelemetryInterval.SECONDS_5, SeriesStep.FIVE_SECONDS),
+            (TelemetryInterval.SECONDS_15, SeriesStep.FIFTEEN_SECONDS),
+            (TelemetryInterval.SECONDS_30, SeriesStep.THIRTY_SECONDS),
+            (TelemetryInterval.SECONDS_60, SeriesStep.MINUTE),
+        ],
+    )
+    def test_the_automatic_step_is_never_shorter_than_the_interval(
+        self, ledger, interval, step
+    ):
+        append_duckdb(
+            ledger,
+            [TelemetrySample(1, _START, State.PRINTING, None, *(None,) * 6)],
+            None,
+            interval=interval,
+        )
+
+        result = read_series(
+            1,
+            (SeriesName.NOZZLE,),
+            _START,
+            _START + timedelta(minutes=10),
+            "UTC",
+            None,
+            interval=interval,
+        )
+
+        assert isinstance(result, TelemetrySeries)
+        assert result.step is step

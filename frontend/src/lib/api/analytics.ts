@@ -29,6 +29,34 @@ export function saveTelemetryRetention(
   });
 }
 
+export const TELEMETRY_INTERVALS = ["5s", "15s", "30s", "60s"] as const;
+export type TelemetryInterval = (typeof TELEMETRY_INTERVALS)[number];
+
+export interface TelemetrySamplingChoice {
+  enabled: boolean;
+  interval: TelemetryInterval;
+}
+
+export interface TelemetrySampling extends TelemetrySamplingChoice {
+  source: "default" | "environment" | "settings";
+  /** False when this deployment has no analytics store to sample into. */
+  available: boolean;
+}
+
+const samplingPath = "/api/v1/analytics/telemetry/sampling";
+
+export function getTelemetrySampling(signal: AbortSignal) {
+  return getJson<TelemetrySampling>(samplingPath, { signal });
+}
+
+export function saveTelemetrySampling(choice: TelemetrySamplingChoice) {
+  return requestApi<TelemetrySampling>(samplingPath, {
+    method: "PUT",
+    headers: jsonHeaders(),
+    body: JSON.stringify(choice),
+  });
+}
+
 export const TELEMETRY_STEPS = ["5s", "15s", "30s", "1m", "5m", "15m", "1h", "6h", "1d"] as const;
 export type TelemetryStep = (typeof TELEMETRY_STEPS)[number];
 export type TemperatureSensor = "nozzle" | "bed" | "chamber";

@@ -4,30 +4,33 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from app.modules.analytics.duckdb_telemetry import duckdb_ledger_months
-from app.modules.analytics.layout import SAMPLE_SECONDS
+from app.core.telemetry_sampling import LONGEST_SAMPLE_SECONDS
+from app.modules.analytics.duckdb_telemetry import duckdb_ledger_months, sample_seconds
 
 if TYPE_CHECKING:
     from duckdb import DuckDBPyConnection
 
 STATE_ROLLUP_TABLE = "telemetry_state_by_hour"
 _HOUR = timedelta(hours=1)
-_CADENCE = timedelta(seconds=SAMPLE_SECONDS)
+# A sample covers its own interval. Reaching back the longest interval finds
+# every earlier sample that can still carry into an hour.
+_LOOKBACK = timedelta(seconds=LONGEST_SAMPLE_SECONDS)
 
-# Each hour includes observations from the preceding cadence when they can
-# carry into it. Keep only state changes and the starts of coverage gaps
-# before building spans. A gap is represented by the absence of a stored span.
+# Each hour includes observations from before it when they can carry into it.
+# Keep only state changes and the starts of coverage gaps before building
+# spans. A gap is represented by the absence of a stored span.
 _INSERT_SPANS = f"""
     INSERT INTO {STATE_ROLLUP_TABLE}
-    WITH readings AS ({{readings}}), adjacent AS (
-        SELECT *, lag(sampled_at) OVER w AS previous_at,
-               lag(state) OVER w AS previous_state, lead(sampled_at) OVER w AS next_at,
-               sampled_at + $cadence::INTERVAL AS expires_at
-        FROM readings
+    WITH readings AS ({{readings}}), covered AS (
+        SELECT *, sampled_at + to_seconds(seconds) AS expires_at FROM readings
+    ), adjacent AS (
+        SELECT *, lag(expires_at) OVER w AS previous_expires_at,
+               lag(state) OVER w AS previous_state, lead(sampled_at) OVER w AS next_at
+        FROM covered
         WINDOW w AS (PARTITION BY printer_id, bucket ORDER BY sampled_at)
     ), changes AS (
         SELECT *, previous_state IS DISTINCT FROM state
-               OR previous_at < sampled_at - $cadence::INTERVAL AS starts_state,
+               OR previous_expires_at < sampled_at AS starts_state,
                next_at IS NULL OR next_at > expires_at AS starts_gap
         FROM adjacent WHERE starts_state OR starts_gap
     ), edges AS (
@@ -46,26 +49,28 @@ _INSERT_SPANS = f"""
 """
 
 _MONTH_READINGS = """
-    SELECT printer_id, date_trunc('hour', sampled_at) AS bucket, sampled_at, state
+    SELECT printer_id, date_trunc('hour', sampled_at) AS bucket, sampled_at, state,
+           {seconds} AS seconds
     FROM printer_telemetry
     WHERE sampled_at >= $month::TIMESTAMP AND sampled_at < $month::TIMESTAMP + INTERVAL 1 MONTH
     UNION ALL
-    SELECT printer_id, date_trunc('hour', sampled_at + $cadence::INTERVAL) AS bucket,
-           sampled_at, state
+    SELECT printer_id, date_trunc('hour', sampled_at + to_seconds({seconds})) AS bucket,
+           sampled_at, state, {seconds} AS seconds
     FROM printer_telemetry
-    WHERE sampled_at > $month::TIMESTAMP - $cadence::INTERVAL
+    WHERE sampled_at > $month::TIMESTAMP - $lookback::INTERVAL
       AND sampled_at < $month::TIMESTAMP + INTERVAL 1 MONTH
       AND bucket < $month::TIMESTAMP + INTERVAL 1 MONTH
-      AND sampled_at < bucket AND sampled_at + $cadence::INTERVAL > bucket
+      AND sampled_at < bucket AND sampled_at + to_seconds({seconds}) > bucket
 """
 
 _KEYS = "SELECT unnest($printers::BIGINT[]) AS printer_id, unnest($buckets::TIMESTAMP[]) AS bucket"
 _HOURLY_READINGS = f"""
-    SELECT source.printer_id, hours.bucket, source.sampled_at, source.state
+    SELECT source.printer_id, hours.bucket, source.sampled_at, source.state,
+           {{seconds}} AS seconds
     FROM printer_telemetry source JOIN ({_KEYS}) hours USING (printer_id)
-    WHERE source.sampled_at > hours.bucket - $cadence::INTERVAL
+    WHERE source.sampled_at > hours.bucket - $lookback::INTERVAL
       AND source.sampled_at < hours.bucket + INTERVAL 1 HOUR
-      AND source.sampled_at > $first::TIMESTAMP - $cadence::INTERVAL
+      AND source.sampled_at > $first::TIMESTAMP - $lookback::INTERVAL
       AND source.sampled_at < $last::TIMESTAMP + INTERVAL 1 HOUR
 """
 
@@ -91,11 +96,12 @@ def rebuild_state_rollups(engine: "DuckDBPyConnection") -> None:
     """)
     # Also build a final carry hour in a month with no current partition.
     months = set(duckdb_ledger_months(engine))
+    readings = _MONTH_READINGS.format(seconds=sample_seconds(engine))
     following = {(month + timedelta(days=32)).replace(day=1) for month in months}
     for month in sorted(months | following):
         engine.execute(
-            _INSERT_SPANS.format(readings=_MONTH_READINGS),
-            {"month": month, "cadence": _CADENCE},
+            _INSERT_SPANS.format(readings=readings),
+            {"month": month, "lookback": _LOOKBACK},
         )
 
 
@@ -113,7 +119,7 @@ def refresh_state_rollups(
         bucket = at.replace(minute=0, second=0, microsecond=0)
         keys.add((printer_id, bucket))
         following = bucket + _HOUR
-        if at + _CADENCE > following:
+        if at + _LOOKBACK > following:
             keys.add((printer_id, following))
 
     if cutoff is not None:
@@ -136,6 +142,13 @@ def refresh_state_rollups(
         bindings,
     )
     engine.execute(
-        _INSERT_SPANS.format(readings=_HOURLY_READINGS),
-        {**bindings, "first": min(buckets), "last": max(buckets), "cadence": _CADENCE},
+        _INSERT_SPANS.format(
+            readings=_HOURLY_READINGS.format(seconds=sample_seconds(engine, "source."))
+        ),
+        {
+            **bindings,
+            "first": min(buckets),
+            "last": max(buckets),
+            "lookback": _LOOKBACK,
+        },
     )

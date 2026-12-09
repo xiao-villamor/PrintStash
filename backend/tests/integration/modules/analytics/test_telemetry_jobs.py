@@ -9,8 +9,10 @@ from printstash_core.printers.models import ProviderCapabilities, ProviderError
 from pydantic import SecretStr
 
 from app.core.config import _overlay
+from app.core.telemetry_sampling import TelemetryInterval
 from app.core.time import ensure_utc, utcnow
 from app.db.models import AnalyticsTelemetryStart, JobKind, PrintJobState
+from app.modules.administration.runtime_config import get_config
 from app.modules.analytics import telemetry_jobs
 from app.modules.analytics.duckdb_projection import connect
 from app.modules.work import nudge
@@ -153,3 +155,66 @@ class TestTelemetrySchedule:
         telemetry_jobs.definition().steps[0].fn(ctx)
 
         assert not telemetry_path.exists()
+
+
+def _choose(session, *, enabled: bool, interval: TelemetryInterval) -> None:
+    config = get_config(session)
+    config.analytics_telemetry_enabled = enabled
+    config.analytics_telemetry_interval = interval
+    session.add(config)
+    session.commit()
+
+
+def _cron(session) -> str | None:
+    return telemetry_jobs.definition().source.cron(session)
+
+
+class TestSamplingChoice:
+    """The administrator's choice from setup or Settings drives the schedule."""
+
+    @pytest.mark.parametrize("interval", list(TelemetryInterval))
+    def test_samples_at_the_chosen_interval(
+        self, db_session, make_printer, telemetry_path, interval
+    ):
+        make_printer()
+        _choose(db_session, enabled=True, interval=interval)
+
+        assert _cron(db_session) == interval.cron
+
+    def test_samples_every_30_seconds_by_default(
+        self, db_session, make_printer, telemetry_path
+    ):
+        make_printer()
+
+        assert _cron(db_session) == TelemetryInterval.SECONDS_30.cron
+
+    def test_only_applies_retention_hourly_without_a_printer(
+        self, db_session, telemetry_path
+    ):
+        assert _cron(db_session) == "0 * * * *"
+
+    def test_a_stored_choice_to_stop_overrides_the_environment(
+        self, db_session, make_printer, telemetry_path
+    ):
+        make_printer()
+        _choose(db_session, enabled=False, interval=TelemetryInterval.SECONDS_5)
+
+        assert _cron(db_session) is None
+
+    def test_records_the_interval_each_sample_covers(
+        self, db_session, make_printer, telemetry_path, provider_for, work_engine
+    ):
+        printer = make_printer()
+        _choose(db_session, enabled=True, interval=TelemetryInterval.SECONDS_15)
+        provider_for[printer.id] = Mock(
+            capabilities=ProviderCapabilities({Capability.LIVE_STATUS}),
+            query_status=AsyncMock(return_value={}),
+        )
+
+        nudge(JobKind.ANALYTICS_TELEMETRY)
+        work_engine.drain()
+
+        with connect(telemetry_path) as engine:
+            assert engine.execute(
+                "SELECT DISTINCT cadence_seconds FROM printer_telemetry"
+            ).fetchall() == [(15,)]

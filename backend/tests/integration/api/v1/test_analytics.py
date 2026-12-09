@@ -6,6 +6,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.config import ProcessRole, _overlay
+from app.core.telemetry_sampling import TelemetryInterval
 from app.db.models import FileType, JobKind, PrintJobState
 from app.modules.analytics import reads
 from app.modules.analytics.telemetry import append_duckdb
@@ -207,6 +208,54 @@ class TestPrinterTemperatureSeries:
         assert response.status_code == 403
 
 
+class TestTelemetrySampling:
+    path = "/api/v1/analytics/telemetry/sampling"
+
+    def test_denies_nonadministrators(self, client, user_headers):
+        assert client.get(self.path, headers=user_headers("member")).status_code == 403
+
+    def test_reads_the_deployment_default_before_anyone_chooses(
+        self, client, auth_headers, monkeypatch
+    ):
+        monkeypatch.setitem(_overlay, "analytics_telemetry_enabled", True)
+
+        body = client.get(self.path, headers=auth_headers).json()
+
+        assert (body["enabled"], body["interval"]) == (True, "30s")
+
+    def test_saves_the_administrators_choice(self, client, auth_headers):
+        response = client.put(
+            self.path, headers=auth_headers, json={"enabled": True, "interval": "60s"}
+        )
+
+        assert response.status_code == 200, response.text
+        saved = client.get(self.path, headers=auth_headers).json()
+        assert (saved["enabled"], saved["interval"], saved["source"]) == (
+            True,
+            "60s",
+            "settings",
+        )
+
+    def test_a_saved_choice_wins_over_the_environment(
+        self, client, auth_headers, monkeypatch
+    ):
+        monkeypatch.setitem(_overlay, "analytics_telemetry_enabled", True)
+        client.put(
+            self.path, headers=auth_headers, json={"enabled": False, "interval": "15s"}
+        )
+
+        body = client.get(self.path, headers=auth_headers).json()
+
+        assert (body["enabled"], body["interval"]) == (False, "15s")
+
+    def test_refuses_an_interval_outside_the_choices(self, client, auth_headers):
+        response = client.put(
+            self.path, headers=auth_headers, json={"enabled": True, "interval": "10s"}
+        )
+
+        assert response.status_code == 422
+
+
 class TestTelemetryRetention:
     path = "/api/v1/analytics/telemetry/retention"
 
@@ -378,7 +427,12 @@ class TestPrintJobSeries:
         monkeypatch.setitem(
             _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
         )
-        append_duckdb(tmp_path / "analytics.duckdb", [], None)
+        append_duckdb(
+            tmp_path / "analytics.duckdb",
+            [],
+            None,
+            interval=TelemetryInterval.SECONDS_5,
+        )
 
         response = client.get(
             self.path,
@@ -408,7 +462,12 @@ class TestPrintJobSeries:
         monkeypatch.setitem(
             _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
         )
-        append_duckdb(tmp_path / "analytics.duckdb", [], None)
+        append_duckdb(
+            tmp_path / "analytics.duckdb",
+            [],
+            None,
+            interval=TelemetryInterval.SECONDS_5,
+        )
         requested_at = datetime.now(UTC)
         job = make_print_job(
             make_file(make_model()),

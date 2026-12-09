@@ -11552,6 +11552,7 @@
           "maintenance",
           "network",
           "notify",
+          "periodic",
           "printing",
           "reconcile",
           "search",
@@ -24805,6 +24806,15 @@
         "title": "RunCreate",
         "type": "object"
       },
+      "SamplingSource": {
+        "enum": [
+          "default",
+          "environment",
+          "settings"
+        ],
+        "title": "SamplingSource",
+        "type": "string"
+      },
       "SavedViewCreate": {
         "additionalProperties": false,
         "properties": {
@@ -28469,6 +28479,17 @@
         "title": "TagSetUpdate",
         "type": "object"
       },
+      "TelemetryInterval": {
+        "description": "The sampling interval an administrator can choose.\n\nEach sample is one Job and one row per printer, so the interval sets the\nidle cost of telemetry: 5 s is twelve Jobs a minute, 60 s is one.",
+        "enum": [
+          "5s",
+          "15s",
+          "30s",
+          "60s"
+        ],
+        "title": "TelemetryInterval",
+        "type": "string"
+      },
       "TelemetryPrinterState": {
         "enum": [
           "printing",
@@ -28478,6 +28499,32 @@
         ],
         "title": "TelemetryPrinterState",
         "type": "string"
+      },
+      "TelemetrySampling": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/TelemetryInterval"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SamplingSource"
+          }
+        },
+        "required": [
+          "enabled",
+          "interval",
+          "source",
+          "available"
+        ],
+        "title": "TelemetrySampling",
+        "type": "object"
       },
       "TelemetrySeries": {
         "properties": {
@@ -29340,6 +29387,23 @@
           "expected"
         ],
         "title": "UpdateRetention",
+        "type": "object"
+      },
+      "UpdateTelemetrySampling": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/TelemetryInterval"
+          }
+        },
+        "required": [
+          "enabled",
+          "interval"
+        ],
+        "title": "UpdateTelemetrySampling",
         "type": "object"
       },
       "UrlIngestRequest": {
@@ -34004,6 +34068,76 @@
           }
         ],
         "summary": "Change the telemetry retention policy",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/telemetry/sampling": {
+      "get": {
+        "operationId": "telemetry_sampling_api_v1_analytics_telemetry_sampling_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetrySampling"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read whether and how often printer telemetry is sampled",
+        "tags": [
+          "analytics"
+        ]
+      },
+      "put": {
+        "operationId": "set_telemetry_sampling_api_v1_analytics_telemetry_sampling_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTelemetrySampling"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetrySampling"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Turn printer telemetry on or off and choose its interval",
         "tags": [
           "analytics"
         ]
@@ -43738,6 +43872,7 @@
     },
     "/api/v1/jobs": {
       "get": {
+        "description": "A review manifest (archive entries, page files, collection members) is listed without its items; read the whole result from `GET /api/v1/jobs/{job_id}`.",
         "operationId": "list_jobs_api_v1_jobs_get",
         "parameters": [
           {

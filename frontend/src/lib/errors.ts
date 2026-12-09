@@ -176,7 +176,8 @@ const ERROR_MESSAGES = {
   staging_ownership_uncertain:
     "Staged input ownership could not be verified. Its capacity remains reserved.",
   staging_job_not_terminal: "Wait for this import to finish before discarding its staged input.",
-  staging_capacity_exceeded: "Upload staging is full. Free space or wait for active uploads.",
+  staging_capacity_exceeded:
+    "Too many uploads are in progress, or staging is out of space. Wait for current uploads to finish.",
   // The backstop, not the upload limit: `BodyLimitMiddleware` bounds the whole
   // request — which sits above the per-file cap — so a merely-large file gets the
   // specific `upload_too_large` above and only a runaway body lands here.

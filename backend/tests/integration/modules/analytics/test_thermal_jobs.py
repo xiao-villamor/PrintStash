@@ -10,6 +10,7 @@ from printstash_core.printers.models import (
 from pydantic import SecretStr
 
 from app.core.config import _overlay
+from app.core.telemetry_sampling import TelemetryInterval
 from app.db.models import (
     AnalyticsTelemetryStart,
     JobKind,
@@ -55,6 +56,7 @@ class TestThermalSummaryJob:
             tmp_path / "analytics.duckdb",
             [from_snapshot(printer.id, _START, snapshot, job.id)],
             90,
+            interval=TelemetryInterval.SECONDS_5,
         )
         db_session.add(AnalyticsTelemetryStart(sampled_at=_START))
         db_session.commit()
