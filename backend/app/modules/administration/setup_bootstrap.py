@@ -20,6 +20,10 @@ from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
 from app.db.models import SystemConfig, User
 from app.modules.administration import runtime_config, setup_policy, setup_storage
+from app.modules.analytics.telemetry_sampling import (
+    UpdateTelemetrySampling,
+    update_sampling,
+)
 from app.modules.identity.auth import hash_password
 from app.schemas.setup import SetupPreviewMode, SetupRequest
 
@@ -90,6 +94,15 @@ def claim(session: Session, request: SetupRequest) -> Ownership:
         )
         config.derivatives_previews_include_poles = (
             request.preview_mode is SetupPreviewMode.OBLIQUE_POLES
+        )
+    if request.telemetry_sampling is not None:
+        update_sampling(
+            session,
+            config,
+            UpdateTelemetrySampling(
+                enabled=request.telemetry_sampling.enabled,
+                interval=request.telemetry_sampling.interval,
+            ),
         )
     session.commit()
     session.refresh(user)

@@ -31,6 +31,7 @@ from app.modules.administration import (
     setup_policy,
     setup_storage,
 )
+from app.modules.analytics.telemetry_sampling import read_sampling
 from app.modules.derivatives.policy import (
     SettingName,
     effective_setting,
@@ -47,6 +48,7 @@ from app.schemas.setup import (
     SetupStatus,
     SetupStorageCheck,
     SetupStorageRequest,
+    SetupTelemetryStatus,
     UnavailableReason,
 )
 
@@ -110,6 +112,7 @@ def get_status(
         logger.exception("stored provider configuration is unreadable")
         provider_config = (exc.provider, None)
     appearance = render_appearance(config)
+    sampling = read_sampling(config)
     preview_mode = SetupPreviewMode.SINGLE
     if effective_setting(config, SettingName.PREVIEWS):
         preview_mode = (
@@ -125,6 +128,11 @@ def get_status(
             preview_look=appearance.look, preview_floor_grid=appearance.floor_grid
         ),
         preview_mode=preview_mode,
+        telemetry_sampling=SetupTelemetryStatus(
+            enabled=sampling.enabled,
+            interval=sampling.interval,
+            available=sampling.available,
+        ),
         # The deployment's own paths (VAULT_DATA_ROOT and any override), not a
         # later runtime edit: what a blank field means on a fresh install.
         default_data_dir=str(settings.frozen.data_dir),

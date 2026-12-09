@@ -7,22 +7,15 @@ import { RadioOption } from "@/components/ui/radio-option";
 import { Switch } from "@/components/ui/switch";
 import {
   TELEMETRY_INTERVALS,
-  type TelemetryInterval,
   type TelemetrySampling,
   type TelemetrySamplingChoice,
 } from "@/lib/api/analytics";
 import { uiText } from "@/lib/locale";
+import { telemetryIntervalCopy } from "@/lib/telemetry-interval-copy";
 import {
   telemetrySamplingOptions,
   useSaveTelemetrySampling,
 } from "@/lib/queries/settings-telemetry-sampling";
-
-const INTERVAL_COPY = {
-  "5s": { label: "telemetrySampling.every5", hint: "telemetrySampling.hint5" },
-  "15s": { label: "telemetrySampling.every15", hint: "telemetrySampling.hint15" },
-  "30s": { label: "telemetrySampling.every30", hint: "telemetrySampling.hint30" },
-  "60s": { label: "telemetrySampling.every60", hint: "telemetrySampling.hint60" },
-} as const satisfies Record<TelemetryInterval, { label: string; hint: string }>;
 
 /** The on/off switch and interval choice shared by first-run setup and Settings. */
 export function TelemetrySamplingFields({
@@ -66,9 +59,11 @@ export function TelemetrySamplingFields({
               checked={value.interval === interval}
               onChange={() => onChange({ ...value, interval })}
             >
-              <span className="block font-medium">{uiText(INTERVAL_COPY[interval].label)}</span>
+              <span className="block font-medium">
+                {uiText(telemetryIntervalCopy[interval].label)}
+              </span>
               <span className="block text-xs text-muted-foreground">
-                {uiText(INTERVAL_COPY[interval].hint)}
+                {uiText(telemetryIntervalCopy[interval].hint)}
               </span>
             </RadioOption>
           ))}
@@ -79,7 +74,11 @@ export function TelemetrySamplingFields({
 }
 
 /** Explains a saved choice that cannot take effect on this deployment yet. */
-export function TelemetryUnavailableNotice({ sampling }: { sampling: TelemetrySampling }) {
+export function TelemetryUnavailableNotice({
+  sampling,
+}: {
+  sampling: Pick<TelemetrySampling, "available">;
+}) {
   if (sampling.available) return null;
   return <SettingsNotice tone="info">{uiText("telemetrySampling.unavailable")}</SettingsNotice>;
 }
