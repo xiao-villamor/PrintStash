@@ -3889,9 +3889,7 @@ describe("Settings account intent", () => {
     });
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(
-      await screen.findByText(
-        "The server had a problem. Try again in a moment.",
-      ),
+      await screen.findByText("The server had a problem. Try again in a moment."),
     ).toBeVisible();
     expect(username).toHaveValue("retry-maker");
     expect(screen.getByLabelText("Initial password")).toHaveValue("FakePassword123");
@@ -4205,9 +4203,7 @@ describe("Settings resource access recovery", () => {
     await userEvent.selectOptions(within(card).getByLabelText("Role"), "edit");
     await userEvent.click(within(card).getByRole("button", { name: "Grant" }));
     expect(
-      await screen.findByText(
-        "The server had a problem. Try again in a moment.",
-      ),
+      await screen.findByText("The server had a problem. Try again in a moment."),
     ).toBeVisible();
     expect(within(card).getByLabelText("User")).toHaveValue("2");
     expect(within(card).getByLabelText("Role")).toHaveValue("edit");

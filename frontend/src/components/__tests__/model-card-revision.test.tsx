@@ -117,9 +117,7 @@ describe("ModelCardRevision", () => {
     });
     await userEvent.click(screen.getByRole("button", { name: "Download Rev 2" }));
     expect(
-      await screen.findByText(
-        "The server had a problem. Try again in a moment.",
-      ),
+      await screen.findByText("The server had a problem. Try again in a moment."),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Download Rev 2" })).toBeEnabled();
   });
