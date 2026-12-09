@@ -43872,6 +43872,7 @@
     },
     "/api/v1/jobs": {
       "get": {
+        "description": "A review manifest (archive entries, page files, collection members) is listed without its items; read the whole result from `GET /api/v1/jobs/{job_id}`.",
         "operationId": "list_jobs_api_v1_jobs_get",
         "parameters": [
           {

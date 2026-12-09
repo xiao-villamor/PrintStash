@@ -11,7 +11,8 @@ export function getJobStatus(jobId: string, options: GetJsonOptions = {}): Promi
 /**
  * The caller's active Jobs plus a bounded tail of finished ones. `trackedJobIds`
  * are always included whatever their age, so a browser that tracked a Job can
- * still observe how it ended after a reload.
+ * still observe how it ended after a reload. A review manifest is listed
+ * without its entries, files or members: read those with `getJobStatus`.
  */
 export function listJobs(
   trackedJobIds: string[] = [],

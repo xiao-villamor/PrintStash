@@ -22,10 +22,18 @@ class TestScanProgressCoalescer:
         assert progress.last_percent == 1
 
     def test_elapsed_interval_triggers_a_bounded_progress_write(self) -> None:
-        progress = _ScanProgressCoalescer(total=100, last_flush_at=10.0)
+        progress = _ScanProgressCoalescer(total=10_000, last_flush_at=10.0)
 
         assert progress.should_flush(1, now=11.0) is True
         assert progress.last_flush_at == 11.0
+
+    def test_progress_within_a_second_is_not_written(self) -> None:
+        # Four writes a second, each a Job update and a Tasks notice, for a
+        # scan that runs an hour; once a second is as often as anyone reads it.
+        progress = _ScanProgressCoalescer(total=10_000, last_flush_at=10.0)
+
+        assert progress.should_flush(1, now=10.25) is False
+        assert progress.should_flush(2, now=10.99) is False
 
     def test_final_item_always_flushes_progress(self) -> None:
         progress = _ScanProgressCoalescer(total=3, last_flush_at=10.0)
