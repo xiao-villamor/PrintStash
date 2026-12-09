@@ -8,10 +8,11 @@ its cursor commit together; a crash can replay a page without losing a change.
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import cache
 from itertools import batched
 
 from printstash_core.search.passages import SearchSubject, SubjectType
-from sqlalchemy import and_, literal, or_, union, update
+from sqlalchemy import Integer, String, and_, bindparam, literal, or_, union, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, col, select
@@ -46,85 +47,119 @@ PAGE_SIZE = 128
 SOURCE_BATCH_SIZE = 8
 
 
-def _affected_query(session: Session, source: ContentSource):
+_SOURCE_KIND = "affected_source_kind"
+_SOURCE_ID = "affected_source_id"
+_COLLECTION_PREFIX = "affected_collection_prefix"
+_AFTER_KIND = "affected_after_kind"
+_AFTER_ID = "affected_after_id"
+_LIMIT = "affected_limit"
+
+
+@cache
+def _page_read(kind: str, collection_found: bool):
+    """Build one source kind's keyset read once; a page only binds its values.
+
+    Building the union costs more than running it for one source, and
+    projection reads a page per changed source.
+    """
+    source_kind = bindparam(_SOURCE_KIND, type_=String)
+    source_id = bindparam(_SOURCE_ID, type_=Integer)
     statements = [
         select(
             SearchDependency.subject_type.label("kind"),
             SearchDependency.subject_id.label("subject_id"),
         ).where(
-            SearchDependency.source_kind == source.kind,
-            SearchDependency.source_id == source.id,
+            SearchDependency.source_kind == source_kind,
+            SearchDependency.source_id == source_id,
         )
     ]
-    if source.kind in {kind.value for kind in SubjectType}:
-        statements.append(select(literal(source.kind), literal(source.id)))
-    if source.kind == "model":
+    if kind in {subject.value for subject in SubjectType}:
+        statements.append(select(source_kind, source_id))
+    if kind == "model":
         statements.append(
             select(
                 literal("multipart_model"), MultipartModelChoice.multipart_model_id
-            ).where(MultipartModelChoice.model_id == source.id)
+            ).where(MultipartModelChoice.model_id == source_id)
         )
-    elif source.kind == "collection":
-        collection = session.get(Collection, source.id)
-        if collection is not None:
-            prefix = (
-                collection.path.replace("\\", "\\\\")
-                .replace("%", "\\%")
-                .replace("_", "\\_")
+    elif kind == "collection" and collection_found:
+        descendants = select(Collection.id).where(
+            or_(
+                Collection.id == source_id,
+                col(Collection.path).like(
+                    bindparam(_COLLECTION_PREFIX, type_=String), escape="\\"
+                ),
             )
-            descendants = select(Collection.id).where(
-                or_(
-                    Collection.id == source.id,
-                    col(Collection.path).like(prefix + "/%", escape="\\"),
-                )
-            )
-            statements.append(
-                select(literal("collection"), Collection.id).where(
-                    col(Collection.id).in_(descendants)
-                )
-            )
-            for kind, table in (
-                ("model", Model),
-                ("document", Document),
-                ("multipart_model", MultipartModel),
-            ):
-                statements.append(
-                    select(literal(kind), table.id).where(
-                        col(table.collection_id).in_(descendants)
-                    )
-                )
-    elif source.kind == "file":
+        )
         statements.append(
-            select(literal("model"), File.model_id).where(File.id == source.id)
+            select(literal("collection"), Collection.id).where(
+                col(Collection.id).in_(descendants)
+            )
         )
-    elif source.kind == "provenance":
+        for subject_kind, table in (
+            ("model", Model),
+            ("document", Document),
+            ("multipart_model", MultipartModel),
+        ):
+            statements.append(
+                select(literal(subject_kind), table.id).where(
+                    col(table.collection_id).in_(descendants)
+                )
+            )
+    elif kind == "file":
+        statements.append(
+            select(literal("model"), File.model_id).where(File.id == source_id)
+        )
+    elif kind == "provenance":
         statements.append(
             select(literal("model"), ModelProvenanceSource.model_id).where(
-                ModelProvenanceSource.id == source.id
+                ModelProvenanceSource.id == source_id
             )
         )
-    elif source.kind == "tag":
+    elif kind == "tag":
         pairs = effective_tag_pairs().subquery()
         statements.append(
             select(literal("model"), pairs.c.model_id).where(
-                pairs.c.tag_id == source.id
+                pairs.c.tag_id == source_id
             )
         )
-    return union(*statements).subquery()
-
-
-def _page(session: Session, source: ContentSource, after: tuple[str, int], limit: int):
-    subjects = _affected_query(session, source)
-    return session.execute(
+    subjects = union(*statements).subquery()
+    after_kind = bindparam(_AFTER_KIND, type_=String)
+    return (
         select(subjects.c.kind, subjects.c.subject_id)
         .where(
             or_(
-                subjects.c.kind > after[0],
-                and_(subjects.c.kind == after[0], subjects.c.subject_id > after[1]),
+                subjects.c.kind > after_kind,
+                and_(
+                    subjects.c.kind == after_kind,
+                    subjects.c.subject_id > bindparam(_AFTER_ID, type_=Integer),
+                ),
             )
         )
         .order_by(subjects.c.kind, subjects.c.subject_id)
-        .limit(limit)
+        .limit(bindparam(_LIMIT, type_=Integer))
+    )
+
+
+def _page(session: Session, source: ContentSource, after: tuple[str, int], limit: int):
+    params: dict[str, object] = {
+        _SOURCE_KIND: source.kind,
+        _SOURCE_ID: source.id,
+        _AFTER_KIND: after[0],
+        _AFTER_ID: after[1],
+        _LIMIT: limit,
+    }
+    collection = (
+        session.get(Collection, source.id) if source.kind == "collection" else None
+    )
+    if collection is not None:
+        prefix = (
+            collection.path.replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+        params[_COLLECTION_PREFIX] = prefix + "/%"
+    return session.execute(
+        _page_read(source.kind, collection is not None), params
     ).all()
 
 

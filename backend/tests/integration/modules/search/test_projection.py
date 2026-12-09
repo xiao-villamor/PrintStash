@@ -8,14 +8,20 @@ can overwrite what that change asked for.
 """
 
 import pytest
+from printstash_core.search.passages import SearchSubject, SubjectType
 from sqlalchemy import event
 from sqlmodel import delete, select
 
 from app.db.models import ModelTagLink, SearchPassage, SearchProjectionRequest
-from app.db.projections import bind_content_projection, content_changed
+from app.db.projections import (
+    ContentSource,
+    bind_content_projection,
+    content_changed,
+)
 from app.modules.library.commands import update_model
 from app.modules.search.projection import (
     LibraryProjection,
+    affected_subjects,
     apply_prepared,
     prepare_pending,
     process_pending,
@@ -259,6 +265,49 @@ def statements(db_session) -> list[str]:
     event.listen(target, "before_cursor_execute", record)
     yield seen
     event.remove(target, "before_cursor_execute", record)
+
+
+class TestAffectedSubjects:
+    def test_successive_sources_reach_only_their_own_subjects(
+        self, db_session, make_collection, make_model
+    ):
+        # "a_b" as a LIKE pattern also matches "axb": each source must bind its
+        # own escaped prefix, not the one a previous read used.
+        underscored = make_collection("Underscored", slug="a_b")
+        lookalike = make_collection("Lookalike", slug="axb")
+        inside = make_model("Inside", collection=underscored)
+        nested = make_collection("Nested", parent=lookalike)
+        beside = make_model("Beside", collection=nested)
+
+        reached = [
+            set(affected_subjects(db_session, source))
+            for source in (
+                ContentSource("collection", underscored.id),
+                ContentSource("collection", lookalike.id),
+                ContentSource("model", inside.id),
+            )
+        ]
+
+        assert reached == [
+            {
+                SearchSubject(SubjectType.COLLECTION, underscored.id),
+                SearchSubject(SubjectType.MODEL, inside.id),
+            },
+            {
+                SearchSubject(SubjectType.COLLECTION, lookalike.id),
+                SearchSubject(SubjectType.COLLECTION, nested.id),
+                SearchSubject(SubjectType.MODEL, beside.id),
+            },
+            {SearchSubject(SubjectType.MODEL, inside.id)},
+        ]
+
+    def test_a_deleted_collection_still_reaches_itself(self, db_session):
+        # Its passages are removed by projecting it to nothing.
+        gone = ContentSource("collection", 999_999)
+
+        reached = list(affected_subjects(db_session, gone))
+
+        assert reached == [SearchSubject(SubjectType.COLLECTION, 999_999)]
 
 
 class TestPreparePending:

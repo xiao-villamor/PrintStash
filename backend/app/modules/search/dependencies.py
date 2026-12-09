@@ -1,6 +1,9 @@
 """Bounded extraction inventory, separate from read-time access dependencies."""
 
+from functools import cache
+
 from printstash_core.search.passages import MAX_FIELD_ITEMS, SearchSubject, SubjectType
+from sqlalchemy import bindparam
 from sqlmodel import Session, col, select
 
 from app.db.models import (
@@ -21,20 +24,19 @@ SUBJECT_MODELS = {
 }
 
 
-def _collection_chains(
-    session: Session, collection_ids: set[int]
-) -> dict[int, set[int]]:
-    """Read all ancestry for bounded page roots; UNION terminates cycles."""
-    ids = {collection_id: {collection_id} for collection_id in collection_ids}
-    if not ids:
-        return ids
+_ROOT_IDS = "collection_chain_root_ids"
+
+
+@cache
+def _chain_read():
+    """Build the ancestry read once; each page only binds its root ids."""
     chain = (
         select(
             col(Collection.id).label("root_id"),
             col(Collection.id),
             col(Collection.parent_id),
         )
-        .where(col(Collection.id).in_(collection_ids))
+        .where(col(Collection.id).in_(bindparam(_ROOT_IDS, expanding=True)))
         .cte("collection_chain", recursive=True)
     )
     chain = chain.union(
@@ -42,7 +44,19 @@ def _collection_chains(
             chain, col(Collection.id) == chain.c.parent_id
         )
     )
-    for root_id, parent_id in session.exec(select(chain.c.root_id, chain.c.parent_id)):
+    return select(chain.c.root_id, chain.c.parent_id)
+
+
+def _collection_chains(
+    session: Session, collection_ids: set[int]
+) -> dict[int, set[int]]:
+    """Read all ancestry for bounded page roots; UNION terminates cycles."""
+    ids = {collection_id: {collection_id} for collection_id in collection_ids}
+    if not ids:
+        return ids
+    for root_id, parent_id in session.exec(
+        _chain_read(), params={_ROOT_IDS: sorted(collection_ids)}
+    ):
         if parent_id is not None:
             ids[root_id].add(parent_id)
     return ids

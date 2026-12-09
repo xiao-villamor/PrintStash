@@ -19,7 +19,7 @@ from app.db.models import (
     MultipartModelChoice,
 )
 from app.modules.library.provenance import set_user_override
-from app.modules.search.sources import project_subject
+from app.modules.search.sources import project_models, project_subject
 
 
 class TestProjectSubject:
@@ -315,3 +315,38 @@ class TestProjectSubject:
             project_subject(db_session, SearchSubject(SubjectType.MODEL, sentinel.id))
             is None
         )
+
+
+class TestProjectModels:
+    def test_successive_pages_read_their_own_models(
+        self, db_session, make_model, make_file, make_tag, tag_model, make_collection
+    ):
+        first = make_model("Dragon", collection=make_collection("Toys"))
+        second = make_model("Bracket", collection=make_collection("Garage"))
+        make_file(first, filename="dragon.stl")
+        make_file(second, filename="bracket.stl")
+        tag_model(first, make_tag("red"))
+        tag_model(second, make_tag("blue"))
+
+        pages = [
+            project_models(db_session, ids)
+            for ids in ((first.id,), (second.id,), (first.id, second.id))
+        ]
+
+        contents = [
+            {
+                id: (
+                    row.projection.segments[0].content.filenames,
+                    row.projection.segments[0].content.tags,
+                )
+                for id, row in page.items()
+            }
+            for page in pages
+        ]
+        dragon = (("dragon.stl",), ("red",))
+        bracket = (("bracket.stl",), ("blue",))
+        assert contents == [
+            {first.id: dragon},
+            {second.id: bracket},
+            {first.id: dragon, second.id: bracket},
+        ]

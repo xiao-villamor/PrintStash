@@ -91,3 +91,23 @@ class TestCollectionAncestors:
             return len(seen)
 
         assert reads(5) == reads(1)
+
+    def test_successive_subjects_walk_their_own_ancestors(
+        self, db_session: Session, make_collection, make_model
+    ) -> None:
+        workshop = make_collection("Workshop")
+        tools = make_collection("Tools", parent=workshop)
+        toys = make_collection("Toys")
+        tool = make_model("Clamp", collection=tools)
+        toy = make_model("Dragon", collection=toys)
+
+        walked = [
+            _collections(
+                extraction_dependencies(
+                    db_session, SearchSubject(SubjectType.MODEL, model.id)
+                )
+            )
+            for model in (tool, toy)
+        ]
+
+        assert walked == [{workshop.id, tools.id}, {toys.id}]
