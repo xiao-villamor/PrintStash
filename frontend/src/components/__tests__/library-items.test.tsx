@@ -158,7 +158,7 @@ describe("LibraryItems", () => {
     expect(built.size).toBe(rendered);
   });
 
-  it("renders the opened view first and the rows ahead once it is shown", () => {
+  it("waits for the opened view to show before rendering rows ahead", () => {
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
     const startup = (complete: boolean): LibraryStartup => ({
       complete,
