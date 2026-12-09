@@ -19,8 +19,9 @@ from app.db.models import (
 from app.modules.analytics import duckdb_projection
 from app.modules.analytics.configuration import AnalyticsUnavailableReason
 from app.modules.analytics.duckdb_metrics import DuckDBMetricReader
-from app.modules.analytics.metric_catalog import MetricKind
+from app.modules.analytics.metric_catalog import CalendarGrain, MetricKind
 from app.modules.analytics.metric_reads import (
+    Calendar,
     Measurement,
     MetricFilters,
     MetricReport,
@@ -30,6 +31,7 @@ from app.modules.analytics.metric_reads import (
 )
 from app.modules.analytics.monthly_prints import monthly_printer_totals
 from app.modules.analytics.outbox import pending_query
+from app.modules.analytics.metric_series import read_metric_report, read_metric_series
 from app.modules.analytics.reads import MonthlyAnalyticsUnavailable, catalog_metric
 from app.modules.library.model_views import statistics
 from app.modules.library.model_views.access import accessible_live_model_ids_stmt
@@ -129,6 +131,19 @@ class TestStatisticsProjection:
 
         assert isinstance(result, MonthlyAnalyticsUnavailable)
         assert result.reason is AnalyticsUnavailableReason.REBUILDING
+        # The report and its calendar series pass the same refusal through.
+        report = read_metric_report(
+            e2e_db, operator, MetricKind.SUCCESS_RATE, MetricFilters()
+        )
+        series = read_metric_series(
+            e2e_db,
+            operator,
+            MetricKind.SUCCESS_RATE,
+            MetricFilters(),
+            Calendar(CalendarGrain.DAY, "UTC"),
+        )
+        assert report == result
+        assert series == result
 
     @pytest.mark.asyncio
     async def test_serves_transactional_statistics_with_a_retired_url(
