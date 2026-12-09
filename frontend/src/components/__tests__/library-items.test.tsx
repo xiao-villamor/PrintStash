@@ -397,6 +397,8 @@ describe("LibraryItems", () => {
         ),
     );
     scroller.scrollTop = 200;
+    // Record the grid's offset in the scroller before the width changes.
+    act(() => window.dispatchEvent(new Event(PANE_SETTLED_EVENT)));
 
     width = 1250;
     act(() => window.dispatchEvent(new Event(PANE_SETTLED_EVENT)));

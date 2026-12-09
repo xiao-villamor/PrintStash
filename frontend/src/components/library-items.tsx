@@ -208,10 +208,13 @@ export function LibraryItems<T>({
   const revealedIndex = revealed === null ? -1 : keys.indexOf(revealed);
   const revealedRow = revealedIndex < 0 ? null : Math.floor(revealedIndex / columns);
   const rows = Math.ceil(displayedItems.length / columns);
-  // Unmeasured rows take the last measured row's height: a fixed guess well
-  // short of a real card row grew the scroll range and shifted rows whenever
-  // windowed rows were measured for the first time.
-  const measuredRow = useRef<number | null>(null);
+  // Unmeasured rows take a measured row's height: a fixed guess well short of
+  // a real card row grew the scroll range and shifted rows whenever windowed
+  // rows were measured for the first time. The estimate is the first row
+  // measured at the current column count and then holds: every unmeasured row
+  // above the reader is placed by it, so an estimate that followed each new
+  // measurement moved them all, and a restored reading anchor with them.
+  const measuredRow = useRef<{ columns: number; size: number } | null>(null);
   const measureRowHeight = useCallback(
     (
       element: Element,
@@ -219,11 +222,15 @@ export function LibraryItems<T>({
       instance: Virtualizer<HTMLElement, Element>,
     ) => {
       const size = measureRow(element, entry, instance);
-      if (size > 0) measuredRow.current = size;
+      const rowColumns = Number(element.getAttribute("data-columns"));
+      if (size > 0 && rowColumns > 0 && measuredRow.current?.columns !== rowColumns)
+        measuredRow.current = { columns: rowColumns, size };
       return size;
     },
     [],
   );
+  const rowEstimate =
+    measuredRow.current?.columns === columns ? measuredRow.current.size : estimateSize;
   // TanStack exposes mutable measurements; this component opts out of React Compiler above.
   // oxlint-disable-next-line react/incompatible-library -- Virtualizer is consumed only within this uncompiled renderer.
   const virtualizer = useVirtualizer({
@@ -233,7 +240,7 @@ export function LibraryItems<T>({
     initialOffset: () => scrollRef.current?.scrollTop ?? 0,
     getScrollElement: () => scrollRef.current,
     getItemKey: (row) => keys[row * columns]!,
-    estimateSize: () => measuredRow.current ?? estimateSize,
+    estimateSize: () => rowEstimate,
     measureElement: measureRowHeight,
     gap,
     scrollMargin: geometry.margin,
@@ -241,9 +248,7 @@ export function LibraryItems<T>({
     // mounts, and its images load, before the reader reaches it rather than as
     // it enters the viewport. Until then one row, so opening a folder renders
     // and styles only what it shows first.
-    overscan: startup.complete
-      ? Math.max(2, Math.ceil(geometry.height / (measuredRow.current ?? estimateSize)))
-      : 1,
+    overscan: startup.complete ? Math.max(2, Math.ceil(geometry.height / rowEstimate)) : 1,
     useAnimationFrameWithResizeObserver: true,
     // A synchronous render inside the scroll handler blocked the compositor's
     // next frame on every row boundary; React batches this update instead.
@@ -445,11 +450,17 @@ export function LibraryItems<T>({
         // the reading edge can restore an anchor, and the top stays at zero.
         if (resized && !restore.current && scroll.scrollTop > 0) {
           const viewport = scroll.getBoundingClientRect();
-          const grid = node.getBoundingClientRect();
+          // Content above the grid has already reflowed to the new width while
+          // its rows keep their old offsets. Undo that shift, or the card the
+          // reader saw can lose the reading edge to the row above it.
+          const shift = previous.width > 0 ? margin - previous.margin : 0;
+          const at = (bounds: DOMRect) =>
+            new DOMRect(bounds.x, bounds.y - shift, bounds.width, bounds.height);
+          const grid = at(node.getBoundingClientRect());
           if (grid.top <= viewport.top && grid.bottom > viewport.top) {
             // The reading edge can be in the gap between two rows.
             for (const card of node.querySelectorAll<HTMLElement>("[data-library-key]")) {
-              const bounds = card.getBoundingClientRect();
+              const bounds = at(card.getBoundingClientRect());
               if (!cardIsVisible(bounds, viewport)) continue;
               restore.current = {
                 key: card.dataset.libraryKey!,
@@ -873,6 +884,7 @@ export function LibraryItems<T>({
           key={row.key}
           ref={virtual ? virtualizer.measureElement : undefined}
           data-index={row.index}
+          data-columns={columns}
           className={layout === "grid" ? "library-virtual-row" : undefined}
           style={{
             position: virtual ? "absolute" : undefined,

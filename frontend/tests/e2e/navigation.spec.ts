@@ -138,6 +138,9 @@ test.describe("desktop workspace quick access", () => {
     await account.click();
     const workspace = page.getByRole("menu", { name: "", exact: true });
     const trigger = workspace.getByRole("menuitem", { name: "Connect MCP" });
+    // An opening menu focuses its first item on the next frame. Wait for it,
+    // or that focus can land between focusing the trigger and the key press.
+    await expect(workspace.getByRole("menuitem").first()).toBeFocused();
     await trigger.press("ArrowRight");
     const submenu = page.getByRole("menu", { name: "Connect MCP" });
     const claude = submenu.getByRole("menuitem", { name: "Claude" });

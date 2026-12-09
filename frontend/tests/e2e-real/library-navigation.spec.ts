@@ -1,11 +1,36 @@
 /** Real Library navigation keeps its connection and restores the originating entry's reading position. */
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./helpers";
 import { scrollToLibraryEntry } from "../e2e/_scroll";
 import { settleLibraryRead } from "../e2e/_library";
 import { openModelPage, modelCard, uploadGcodeModel } from "./util";
 import type { LibraryAuthority, LibraryBrowsePage } from "../../src/types/library-browse";
+
+// More Models than one browse page holds (up to 100 cards), so the target
+// that sorts last is on a later page.
+const PAGED_MODELS = 120;
+
+/**
+ * Jump to the end of the loaded rows until the next page brings the target in.
+ * A single mobile column is too long to walk half a screen at a time.
+ */
+async function scrollToLastPage(page: Page, target: Locator): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        if (await target.count()) return true;
+        await page.getByRole("main").evaluate((main) => {
+          main.scrollTop = main.scrollHeight;
+        });
+        return false;
+      },
+      { intervals: [100, 250, 500] },
+    )
+    .toBe(true);
+  await scrollToLibraryEntry(page, target);
+}
 
 test.describe("Library navigation", () => {
   test("reuses the admitted shell through real Model detail navigation", async ({ page }) => {
@@ -61,7 +86,7 @@ test.describe("Library navigation", () => {
       const seeded = JSON.parse(
         execFileSync(
           path.join(backend, ".venv/bin/python"),
-          ["-m", "tests.fakes.outliner_library", dataRoot, "--models", "16"],
+          ["-m", "tests.fakes.outliner_library", dataRoot, "--models", String(PAGED_MODELS)],
           { cwd: backend, encoding: "utf8" },
         ),
       );
@@ -85,7 +110,7 @@ test.describe("Library navigation", () => {
           .first();
         await page.getByRole("main").hover();
         await page.mouse.wheel(0, 1600);
-        await scrollToLibraryEntry(page, link);
+        await scrollToLastPage(page, link);
         const targetHref = await link.getAttribute("data-library-entry");
         if (!targetHref) throw new Error("Missing paged reading anchor");
         const origin = page.url();
@@ -143,7 +168,7 @@ test.describe("Library navigation", () => {
       const seeded = JSON.parse(
         execFileSync(
           path.join(backend, ".venv/bin/python"),
-          ["-m", "tests.fakes.outliner_library", dataRoot, "--models", "16"],
+          ["-m", "tests.fakes.outliner_library", dataRoot, "--models", String(PAGED_MODELS)],
           { cwd: backend, encoding: "utf8" },
         ),
       );
@@ -171,7 +196,7 @@ test.describe("Library navigation", () => {
           .first();
         await page.getByRole("main").hover();
         await page.mouse.wheel(0, 1600);
-        await scrollToLibraryEntry(page, last);
+        await scrollToLastPage(page, last);
         await expect(last).toBeVisible();
         const before = await page.getByRole("main").evaluate((main) => {
           const scroll = main;

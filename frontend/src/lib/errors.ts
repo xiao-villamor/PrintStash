@@ -350,6 +350,9 @@ function quotedReason(reason: string): string | null {
   });
 }
 
+/** A machine code or bare HTTP status, the only server details safe to repeat. */
+const SERVER_CODE = /^(?:[a-z][a-z0-9_]*|\d{3})$/;
+
 function withDetails(message: string, details: readonly (string | null)[]): string {
   const present = details.filter((detail) => detail !== null);
   return present.length === 0 ? message : `${message} ${present.join(" ")}`;
@@ -375,5 +378,8 @@ export function userMessage(cause: unknown): string {
   if (api.status < 500 || hasCopy(api.code)) {
     return withDetails(getErrorMessage(api.code), [reference]);
   }
-  return withDetails(knownUiText(ERROR_MESSAGES.server_error), [quotedReason(api.code), reference]);
+  // A server failure's detail is repeated only when it is a code: free text from
+  // a 5xx can carry internals (paths, provider responses) a user must not see.
+  const code = SERVER_CODE.test(api.code.trim()) ? quotedReason(api.code) : null;
+  return withDetails(knownUiText(ERROR_MESSAGES.server_error), [code, reference]);
 }
