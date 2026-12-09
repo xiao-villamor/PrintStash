@@ -65,7 +65,7 @@ def export_ledger(path: Path) -> dict[str, int | str] | None:
     from app.modules.analytics.duckdb_projection import connect
 
     with connect(config.path) as engine:
-        if not engine.sql(
+        if not engine.execute(
             "SELECT 1 FROM information_schema.tables WHERE table_name = 'printer_telemetry'"
         ).fetchone():
             return None

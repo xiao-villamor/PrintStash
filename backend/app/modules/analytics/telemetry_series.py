@@ -114,7 +114,7 @@ def read_temperature_series(
     if not config.path.is_file():
         return MonthlyAnalyticsUnavailable(reason=AnalyticsUnavailableReason.REBUILDING)
     with connect(config.path) as engine:
-        if engine.sql(
+        if engine.execute(
             "SELECT 1 FROM information_schema.tables WHERE table_name = 'printer_telemetry'"
         ).fetchone():
             rows = _duck_series(
