@@ -12,11 +12,11 @@ dependencies = []
 
 [project.optional-dependencies]
 http = [
-    "httpx>=0.27,<0.29",
+    "httpx>=0.27,<0.30",
     "websockets>=13,<18",
 ]
 network = [
-    "httpx>=0.27,<0.29",
+    "httpx>=0.27,<0.30",
     "httpcore>=1,<2",
 ]
 testkit = [
@@ -38,7 +38,7 @@ elegoo = [
     "pycentauri>=0.6.5,<1",
 ]
 printers-all = [
-    "httpx>=0.27,<0.29",
+    "httpx>=0.27,<0.30",
     "websockets>=13,<18",
     "paho-mqtt>=2.1,<3",
     "pycentauri>=0.6.5,<1",

@@ -27,7 +27,7 @@ MESH_VERSIONS = {
     "scipy": "1.18.1",
     "trimesh": "5.2.2",
     "pillow": "13.0.0",
-    "lxml": "6.1.3",
+    "lxml": "6.2.1",
 }
 
 

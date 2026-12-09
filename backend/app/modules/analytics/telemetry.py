@@ -131,7 +131,7 @@ def append_duckdb(
             ensure_duckdb_ledger(analytics)
             _ensure_duckdb_retention(analytics)
             records = [duckdb_record(sample, interval) for sample in samples]
-            previous = analytics.sql(
+            previous = analytics.execute(
                 "SELECT pruned_at, days FROM printer_telemetry_retention"
             ).fetchone()
             observed = [row[1] for row in records]
