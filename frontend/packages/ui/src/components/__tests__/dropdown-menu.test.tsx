@@ -288,6 +288,29 @@ describe("DropdownMenu", () => {
       expect(onOpenChange).not.toHaveBeenCalled();
     });
 
+    it("stays open under a dialog it opened", () => {
+      // A confirmation portals to the document body, outside the panel's DOM.
+      // Closing the panel would unmount the confirmation before its action runs.
+      const onOpenChange = vi.fn<(open: boolean) => void>();
+      const closeDialog = vi.fn<() => void>();
+      openMenu(
+        <DropdownMenu open={true} onOpenChange={onOpenChange} role="dialog" trigger={TRIGGER}>
+          <Modal open onClose={closeDialog} title="Discard input?" closeLabel="Close">
+            <button type="button">Discard</button>
+          </Modal>
+        </DropdownMenu>,
+      );
+      const confirm = screen.getByRole("button", { name: "Discard" });
+
+      fireEvent.pointerDown(confirm);
+      fireEvent.keyDown(confirm, { key: "Escape" });
+
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(closeDialog).toHaveBeenCalledOnce();
+      fireEvent.pointerDown(document.body);
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+
     it("ignores outside pointers while it is closed", () => {
       const onOpenChange = vi.fn<(open: boolean) => void>();
       render(

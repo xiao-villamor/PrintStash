@@ -2449,6 +2449,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
 
+  if (req.method === "POST" && url.pathname === "/api/v1/jobs/archive-job-1/discard-staging") {
+    drainRequest(req, () => {
+      res.writeHead(204, { "access-control-allow-origin": "*" });
+      res.end();
+    });
+    return;
+  }
+
   if (req.method === "POST" && url.pathname === "/api/v1/jobs/mock-preview-1/cancel") {
     state.previewJobCancelled = true;
     drainRequest(req, () => sendJson(res, { job_id: "mock-preview-1", state: "cancelled" }));

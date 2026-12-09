@@ -2,6 +2,7 @@
  * An administrator sees the previews the server is preparing on its own as one
  * Task, so an import that leaves many behind is not silent. It follows the full
  * backlog, finishes when generation settles, and is never kept across a reload.
+ * The server counts the whole library; the Task counts only the run it shows.
  * Everyone else never reads the queue.
  */
 import { render, waitFor } from "@testing-library/react";
@@ -11,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PreviewActivityTracker } from "@/components/preview-activity-tracker";
 import * as workApi from "@/lib/api/work";
 import * as taskCenter from "@/lib/task-center";
+import { queryKeys } from "@/lib/query-client";
 import { aPreviewActivity } from "@/test-support/factories";
 import { LibraryStartupContext } from "@/lib/library-startup-context";
 
@@ -56,11 +58,71 @@ describe("PreviewActivityTracker", () => {
     expect(taskCenter.listTasks()[0]).toMatchObject({
       title: "Preparing previews",
       status: "running",
-      total: 100,
-      processed: 40,
-      detail: "100 preview tasks · 40 done · 60 remaining · 0 skipped · 0 failed",
+      total: 60,
+      processed: 0,
+      detail: "60 preview tasks · 0 done · 60 remaining · 0 skipped · 0 failed",
       ambient: true,
     });
+  });
+
+  it("counts only the previews an import adds to a library that was ready", async () => {
+    const list = vi
+      .spyOn(workApi, "getPreviewActivity")
+      .mockResolvedValueOnce(aPreviewActivity({ total: 99, completed: 97, skipped: 2 }))
+      .mockResolvedValueOnce(
+        aPreviewActivity({ total: 101, completed: 98, skipped: 2, remaining: 1 }),
+      )
+      .mockResolvedValue(aPreviewActivity({ total: 101, completed: 99, skipped: 2 }));
+    const { client } = mount(true);
+    await waitFor(() => expect(client.getQueryData(queryKeys.previewActivity)).toBeDefined());
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(taskCenter.listTasks()).toHaveLength(0);
+
+    await client.invalidateQueries({ queryKey: ["work", "preview-activity"] });
+    await waitFor(() => expect(taskCenter.listTasks()).toHaveLength(1));
+    expect(taskCenter.listTasks()[0]).toMatchObject({
+      status: "running",
+      total: 2,
+      processed: 1,
+      detail: "2 preview tasks · 1 done · 1 remaining · 0 skipped · 0 failed",
+    });
+
+    await client.invalidateQueries({ queryKey: ["work", "preview-activity"] });
+    await waitFor(() =>
+      expect(taskCenter.listTasks()[0]).toMatchObject({
+        status: "completed",
+        total: 2,
+        processed: 2,
+        succeeded: 2,
+        detail: "2 preview tasks · 2 done · 0 remaining · 0 skipped · 0 failed",
+      }),
+    );
+  });
+
+  it("counts every preview when a rebuild returns settled previews to the queue", async () => {
+    const list = vi
+      .spyOn(workApi, "getPreviewActivity")
+      .mockResolvedValueOnce(aPreviewActivity({ total: 3, completed: 3 }))
+      .mockResolvedValueOnce(aPreviewActivity({ total: 3, remaining: 3 }))
+      .mockResolvedValueOnce(aPreviewActivity({ total: 3, completed: 1, remaining: 2 }))
+      .mockResolvedValue(aPreviewActivity({ total: 3, completed: 3 }));
+    const { client } = mount(true);
+    await waitFor(() => expect(client.getQueryData(queryKeys.previewActivity)).toBeDefined());
+    expect(list).toHaveBeenCalledTimes(1);
+
+    await client.invalidateQueries({ queryKey: ["work", "preview-activity"] });
+    await waitFor(() => expect(taskCenter.listTasks()[0]?.total).toBe(3));
+    await client.invalidateQueries({ queryKey: ["work", "preview-activity"] });
+    await waitFor(() => expect(taskCenter.listTasks()[0]?.processed).toBe(1));
+    expect(taskCenter.listTasks()[0].total).toBe(3);
+
+    await client.invalidateQueries({ queryKey: ["work", "preview-activity"] });
+    await waitFor(() =>
+      expect(taskCenter.listTasks()[0]).toMatchObject({
+        status: "completed",
+        detail: "3 preview tasks · 3 done · 0 remaining · 0 skipped · 0 failed",
+      }),
+    );
   });
 
   it("completes the Task with the final counts", async () => {
@@ -128,8 +190,9 @@ describe("PreviewActivityTracker", () => {
     await client.invalidateQueries({ queryKey: ["work", "preview-activity"] });
 
     await waitFor(() => expect(taskCenter.listTasks()[0].status).toBe("completed"));
+    expect(taskCenter.listTasks()[0]).toMatchObject({ succeeded: 1, failed: 0 });
     expect(taskCenter.taskDetail(taskCenter.listTasks()[0])).toBe(
-      "1 ready · 0 skipped · Earlier library failures (1)",
+      "1 preview tasks · 1 done · 0 remaining · 0 skipped · 0 failed",
     );
   });
 
