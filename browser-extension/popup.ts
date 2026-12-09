@@ -596,7 +596,17 @@ function offerManualFile(capture: ManualCapture) {
   clearCandidateSelection();
   pendingManualCapture = capture;
   manualFilePanel.hidden = false;
-  captureButton.textContent = "Upload selected file";
+  captureButton.textContent = manualActionLabel();
+}
+
+/**
+ * Without a chosen file, a publication's import button tries the automatic
+ * import again: the user may have signed in or passed the provider's check.
+ */
+function manualActionLabel() {
+  return pendingManualCapture?.kind === "publication" && !manualFileInput.files?.length
+    ? "Import again"
+    : "Upload selected file";
 }
 
 function selectedManualFile(): File {
@@ -828,7 +838,7 @@ function renderImportAvailability() {
         : "Import options";
     }
     captureButton.textContent = pendingManualCapture
-      ? "Upload selected file"
+      ? manualActionLabel()
       : resumingImport
         ? "Resume import"
         : !draft && isRichProvider(activeSource)
@@ -1316,6 +1326,7 @@ pairingMethod.addEventListener("change", renderCredentialFields);
 apiKeyMethod.addEventListener("change", renderCredentialFields);
 manualFileInput.addEventListener("change", () => {
   renderFileName(manualFileInput, manualFileName);
+  if (pendingManualCapture && !importBusy) captureButton.textContent = manualActionLabel();
   renderImportAvailability();
 });
 coverInput.addEventListener("change", renderCover);
@@ -1588,6 +1599,8 @@ async function runCapture() {
     return;
   }
   collection.close();
+  if (pendingManualCapture?.kind === "publication" && !manualFileInput.files?.length)
+    clearManualFileSelection();
   const capture = captureOperations.begin(config, authorization);
   let focusReview = false;
   importBusy = true;
@@ -1845,7 +1858,7 @@ async function runCapture() {
       if (pendingSelection) {
         captureButton.textContent = "Confirm and upload selected files";
       } else if (pendingManualCapture) {
-        captureButton.textContent = "Upload selected file";
+        captureButton.textContent = manualActionLabel();
       }
       renderImportAvailability();
       if (focusReview) {

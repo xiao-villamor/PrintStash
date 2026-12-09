@@ -3458,6 +3458,68 @@ describe("popup browser adapters", () => {
     if (!expected.length) expect(JSON.parse(requests[0])).not.toHaveProperty("gallery");
   });
 
+  it("tries the automatic import again after signing in, without a chosen file", async () => {
+    await fakeBrowser.storage.local.set({
+      vault: "https://prints.example.com",
+      username: "owner",
+      apiKey: "psk_vault_secret",
+    });
+    fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
+      {
+        id: 42,
+        title: "Calibration cube",
+        url: "https://makerworld.com/en/models/1234-calibration-cube",
+      },
+    ]);
+    const metadataRequests = () =>
+      vi
+        .mocked(fakeBrowser.scripting.executeScript)
+        .mock.calls.filter(
+          ([details]) =>
+            Array.isArray(details.args) &&
+            details.args[0] !== null &&
+            typeof details.args[0] === "object" &&
+            "sourceItemId" in details.args[0],
+        ).length;
+    fakeBrowser.scripting.executeScript = vi.fn(async (details: { args?: unknown[] }) => {
+      const first = details.args?.[0];
+      if (first && typeof first === "object" && "sourceItemId" in first)
+        return [{ frameId: 0, result: { ok: false, code: "auth_required" } }];
+      if (first && typeof first === "object" && "maxScripts" in first)
+        return [{ frameId: 0, result: { pageTitle: "Calibration cube", jsonLd: [] } }];
+      return [{ frameId: 0, result: null }];
+    }) as never;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/capture-capabilities")) return response({}, 404);
+        if (url.endsWith("/health")) return response({ status: "ok", name: "PrintStash" });
+        if (url.endsWith("/login")) return response({ access_token: "vault-jwt" });
+        if (url.endsWith("/me")) return response({ username: "owner", is_superuser: false });
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
+
+    await import("../popup.ts");
+    await settle();
+    button("#capture").click();
+    for (let attempt = 0; attempt < 6; attempt += 1) await settle();
+    expect(element("#manual-file-panel").hidden).toBe(false);
+    expect(button("#capture").textContent).toBe("Import again");
+    expect(metadataRequests()).toBe(1);
+
+    button("#capture").click();
+    for (let attempt = 0; attempt < 6; attempt += 1) await settle();
+    expect(metadataRequests()).toBe(2);
+    expect(element("#status").textContent).not.toContain("Choose a downloaded model file before");
+
+    const input = requiredElement("#manual-file", HTMLInputElement);
+    const file = new File(["mesh"], "cube.3mf");
+    Object.defineProperty(input, "files", { value: { item: () => file, 0: file, length: 1 } });
+    input.dispatchEvent(new Event("change"));
+    expect(button("#capture").textContent).toBe("Upload selected file");
+  });
+
   it("explains MakerWorld sign-in without creating an import", async () => {
     await fakeBrowser.storage.local.set({
       vault: "https://prints.example.com",
