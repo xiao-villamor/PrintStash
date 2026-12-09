@@ -3427,6 +3427,11 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
             }}
           />
         )}
+        {/* bg-local paints the background inside the scrolled content, so
+            Chrome sees opaque content and scrolls the grid on the compositor
+            without giving up LCD text. With the background painted behind
+            the scroller, a display at 100% or 125% scaling scrolled on the
+            main thread: every wheel step waited for script, layout and paint. */}
         <main
           ref={startupContent}
           tabIndex={-1}
@@ -3437,7 +3442,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           data-inspector-layout={docView === "models" ? "grid" : undefined}
           data-inspector-compact-dock={(compact && !!inspectorDock) || undefined}
           style={inspectorDockStyle}
-          className="@container/library relative flex min-w-0 flex-1 flex-col overflow-y-auto bg-background pb-24 md:pb-0"
+          className="@container/library relative flex min-w-0 flex-1 flex-col overflow-y-auto bg-background bg-local pb-24 md:pb-0"
           onDragEnter={onMainDragEnter}
           onDragOver={onMainDragOver}
           onDragLeave={onMainDragLeave}
