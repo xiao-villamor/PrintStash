@@ -73,6 +73,7 @@ class ProjectPrintClient(Protocol):
         subtask_id: str,
         *,
         feeds: ProjectFeeds | None = None,
+        on_validated: Callable[[dict[str, Any]], None] | None = None,
     ) -> Mapping[str, Any]: ...
 
 

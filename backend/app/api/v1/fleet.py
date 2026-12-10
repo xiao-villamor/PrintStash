@@ -253,18 +253,7 @@ async def create_queue_job(
     try:
         job = fleet.enqueue_job(session, payload, current_user, request_id=request_id)
     except fleet.FleetError as exc:
-        status_code = (
-            404
-            if exc.code.startswith("feed_")
-            or exc.code in {"file_not_found", "printer_not_found"}
-            else 400
-        )
-        if exc.code in {
-            "material_mismatch_confirmation_required",
-            "enqueue_request_conflict",
-        }:
-            status_code = 409
-        raise HTTPException(status_code=status_code, detail=exc.code) from exc
+        raise _queue_error(exc) from exc
     if request_id is not None:
         assert job.id is not None
         _require_queue_job_role(session, current_user, job.id, PrinterRole.PRINT)
@@ -347,10 +336,11 @@ async def create_batch(
 
 
 def _queue_error(exc: fleet.FleetError) -> HTTPException:
-    if exc.code in {"queue_job_not_found", "printer_not_found"}:
+    if exc.code in {"queue_job_not_found", "file_not_found", "printer_not_found"}:
         return HTTPException(status_code=404, detail=exc.code)
     if exc.code.startswith("feed_") or exc.code in {
         "queue_job_not_editable",
+        "enqueue_request_conflict",
         "queue_job_changed",
         "operator_decision_not_pending",
         "material_mismatch_confirmation_required",

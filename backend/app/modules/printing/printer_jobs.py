@@ -5,6 +5,7 @@ import secrets
 from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Any, Callable
 
 from printstash_core.gcode import PrintArtifactFormatError, classify_print_artifact
@@ -175,7 +176,6 @@ class DispatchOutcomeUnknownError(PrinterJobError):
 class TransferReceipt:
     size_bytes: int
     sha256: str
-    start_reply: dict[str, Any] | None = None
 
 
 def project_subtask_id(session: Session, printer_id: int) -> str:
@@ -266,11 +266,16 @@ async def transfer_artifact(
                             and plate_index is not None
                             and subtask_id is not None
                         ):
-                            result = await provider.start_project(
-                                remote_filename, plate_index, subtask_id, feeds=feeds
-                            )
-                            return TransferReceipt(
-                                receipt.size_bytes, receipt.sha256, dict(result)
+                            await provider.start_project(
+                                remote_filename,
+                                plate_index,
+                                subtask_id,
+                                feeds=feeds,
+                                on_validated=partial(
+                                    feed_assignments.persist_start_evidence, job_id
+                                )
+                                if job_id is not None
+                                else None,
                             )
                         else:
                             await provider.start(remote_filename)
@@ -658,9 +663,6 @@ def _mark_dispatch_started(
             )
         )
         dispatch_leases.release(session, job_id)
-        feed_assignments.record_dispatch_receipt(
-            session, job_id, receipt.start_reply or {}
-        )
         session.commit()
         upsert_printer_file(
             session,

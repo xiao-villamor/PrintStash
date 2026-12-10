@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from functools import partial
 from itertools import batched
 from typing import Annotated, Awaitable, Callable, List, Optional
 
@@ -1091,13 +1092,13 @@ async def start_printer_file(
             and job.plate_index is not None
             and job.provider_job_id is not None
         ):
-            result = await provider.start_project(
+            await provider.start_project(
                 payload.remote_filename,
                 job.plate_index,
                 job.provider_job_id,
                 feeds=feed_assignments.project_feeds(session, job),
+                on_validated=partial(feed_assignments.persist_start_evidence, job_id),
             )
-            feed_assignments.record_dispatch_receipt(session, job_id, dict(result))
         else:
             await provider.start(payload.remote_filename)
     except Exception as exc:

@@ -23,6 +23,7 @@ from app.db.models import (
     PrintJobFeedAssignment,
     RoutingStrategy,
 )
+from app.db.session import get_session_factory
 from app.modules.media.sliced_gcode import plate_requirements
 from app.modules.printing.materials import read_material_state
 from app.schemas.feed_assignments import FeedSelection
@@ -175,7 +176,14 @@ def project_feeds(session: Session, job: PrintJob) -> ProjectFeeds:
     )
 
 
-def record_dispatch_receipt(session: Session, job_id: int, reply: dict) -> None:
+def persist_start_evidence(job_id: int, reply: dict) -> None:
+    """Save fresh assignments before the MQTT publish, even if its ack is lost."""
+    with get_session_factory().scoped_session() as session:
+        _record_start_evidence(session, job_id, reply)
+        session.commit()
+
+
+def _record_start_evidence(session: Session, job_id: int, reply: dict) -> None:
     replaced = reply.get("replaced_trays", {})
     rfid = reply.get("rfid_start", {})
     if not replaced and not rfid:
@@ -204,6 +212,10 @@ def record_usage(session: Session, job_id: int, observed: dict) -> None:
         ):
             continue
         final = slot.get("remain_percent")
-        if type(final) in (float, int) and 0 <= final <= row.initial_remain_percent:
+        if (
+            isinstance(final, (float, int))
+            and not isinstance(final, bool)
+            and 0 <= final <= row.initial_remain_percent
+        ):
             row.printer_estimated_usage_pct_points = row.initial_remain_percent - final
             accounted.add(row.slot_key)

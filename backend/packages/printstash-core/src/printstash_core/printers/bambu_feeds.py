@@ -77,7 +77,8 @@ def tray_state(
         "tray_info_idx": str(data.get("tray_info_idx") or "")[:128] or None,
         "remain_percent": (
             remain
-            if type(remain) in (int, float)
+            if isinstance(remain, (int, float))
+            and not isinstance(remain, bool)
             and 0 <= remain <= 100
             and tag.strip("0")
             and not empty

@@ -193,3 +193,35 @@ async def test_incomplete_or_changed_fresh_tray_never_starts(unit_tray, reason):
     with pytest.raises(ProviderError, match=reason):
         await client.start_project("cube.3mf", 2, "1742", feeds=_assignment())
     assert len([call for call in wire.calls if call[0] == "publish"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_records_fresh_spool_evidence_before_a_lost_ack():
+    wire = StartSession("IDLE", drop=True, report=_full_report())
+    client = make_client(mqtt_client_factory=lambda: wire)
+    client.serial = "01P00A000000000"
+    evidence = []
+    with pytest.raises(ProviderError, match="dispatch_outcome_unknown"):
+        await client.start_project(
+            "cube.3mf", 2, "1742", feeds=_assignment(), on_validated=evidence.append
+        )
+    assert evidence == [{"replaced_trays": {"ams:0:1": "new-spool"}, "rfid_start": {}}]
+
+
+@pytest.mark.asyncio
+async def test_external_only_mapping_disables_ams():
+    wire = StartSession("IDLE", report=_full_report())
+    client = make_client(mqtt_client_factory=lambda: wire)
+    client.serial = "01P00A000000000"
+    feeds = ProjectFeeds(
+        1, 3, (FeedAssignment(2, "external", "PETG", "#445566", None),)
+    )
+    await client.start_project("cube.3mf", 2, "1742", feeds=feeds)
+    payload = [
+        call[2]["print"]
+        for call in wire.calls
+        if call[0] == "publish" and "print" in call[2]
+    ][0]
+    assert payload["ams_mapping"] == [-1, -1, -1]
+    assert payload["ams_mapping2"][2] == {"ams_id": 255, "slot_id": 0}
+    assert payload["use_ams"] is False

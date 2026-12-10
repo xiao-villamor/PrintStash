@@ -1160,6 +1160,7 @@ class BambuClient:
         subtask_id: str,
         *,
         feeds: ProjectFeeds | None = None,
+        on_validated: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         """Start the selected toolpath in an uploaded SD-card project."""
         self._check("start")
@@ -1198,6 +1199,8 @@ class BambuClient:
                         }
                 request.update(mapping)
                 replaced.update(swaps)
+                if on_validated is not None and (replaced or rfid_start):
+                    on_validated({"replaced_trays": replaced, "rfid_start": rfid_start})
 
         result = await self._send_command({"print": request}, before_start=gate)
         if replaced:

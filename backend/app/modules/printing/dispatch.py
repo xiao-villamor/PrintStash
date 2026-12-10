@@ -242,7 +242,6 @@ async def send_to_printer(
         )
     )
     dispatch_leases.release(session, job_id)
-    feed_assignments.record_dispatch_receipt(session, job_id, receipt.start_reply or {})
     session.commit()
     session.refresh(job)
     out = PrintJobRead(
