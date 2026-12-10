@@ -23,7 +23,9 @@ export function filePlatesOptions(fileId: number | null) {
 }
 
 /**
- * A 3MF's plates, read again when its `plates` derivative settles. ``null``
+ * A 3MF's plates, read again when its `plates` derivative settles, or when the
+ * subscription is acknowledged before they have: a derivative that settled
+ * before the subscription took effect was announced to nobody. ``null``
  * while there is no 3MF to read or its layout is not known yet.
  */
 export function useFilePlates(modelId: number, fileId: number | null): FilePlates | null {
@@ -34,8 +36,10 @@ export function useFilePlates(modelId: number, fileId: number | null): FilePlate
     const session = getSessionVersion();
     return followModel(modelId, (notice) => {
       if (session !== getSessionVersion()) return;
+      const cached = client.getQueryData(filePlatesOptions(fileId).queryKey);
       if (
         notice.type === "resync" ||
+        (notice.type === "subscribed" && !(cached && SETTLED.has(cached.state))) ||
         (notice.type === "derivative" &&
           notice.kind === "plates" &&
           notice.file_id === fileId &&
@@ -64,8 +68,10 @@ export function useGcodePlates(modelId: number, fileId: number | null) {
     const session = getSessionVersion();
     return followModel(modelId, (notice) => {
       if (session !== getSessionVersion()) return;
+      // These reads carry no derivative state, so an acknowledgement always rereads.
       if (
         notice.type === "resync" ||
+        notice.type === "subscribed" ||
         (notice.type === "derivative" &&
           notice.kind === "metadata" &&
           notice.file_id === fileId &&
