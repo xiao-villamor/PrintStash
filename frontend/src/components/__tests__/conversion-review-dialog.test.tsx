@@ -101,6 +101,31 @@ describe("ConversionReviewDialog", () => {
     expect(within(unchecked).getByText("wall_loops")).toBeVisible();
   });
 
+  it("keeps repeated plate settings as distinct report rows", () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { dialog } = open(
+        ["Assembly", "Spare"].map((source_value) =>
+          setting("config/plate/plater_name", "unverified", {
+            scope: "model_setting",
+            member: "Metadata/model_settings.config",
+            source_value,
+          }),
+        ),
+      );
+      const unchecked = within(dialog).getByRole("tabpanel", { name: "Not checked" });
+      expect(within(unchecked).getByText("Assembly")).toBeVisible();
+      expect(within(unchecked).getByText("Spare")).toBeVisible();
+      expect(
+        errors.mock.calls.some(([message]) =>
+          String(message).includes("Encountered two children with the same key"),
+        ),
+      ).toBe(false);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it("requires the acknowledgement before a lossy conversion", async () => {
     const user = userEvent.setup();
     const { dialog, onConfirm } = open(MIXED);

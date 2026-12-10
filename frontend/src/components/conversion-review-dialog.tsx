@@ -115,8 +115,8 @@ function StatusSection({
         <span className="font-normal text-muted-foreground tabular-nums">{properties.length}</span>
       </h3>
       <ul className="divide-y divide-border">
-        {properties.map((property) => (
-          <PropertyRow key={`${property.member}\u0000${property.key}`} property={property} />
+        {properties.map((property, occurrence) => (
+          <PropertyRow key={occurrence} property={property} />
         ))}
       </ul>
     </section>
