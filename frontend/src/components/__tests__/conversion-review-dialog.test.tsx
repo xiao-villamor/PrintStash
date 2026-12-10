@@ -68,7 +68,7 @@ const MIXED = [
 ];
 
 describe("ConversionReviewDialog", () => {
-  it("leads with changes and loss, never a disclosure", () => {
+  it("defaults to the changes tab", () => {
     const { dialog } = open(MIXED);
 
     expect(dialog.querySelector("details")).toBeNull();

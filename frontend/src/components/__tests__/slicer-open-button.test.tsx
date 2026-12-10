@@ -179,7 +179,7 @@ describe("SlicerOpenButton project conversion", () => {
     );
   });
 
-  it("reviews and acknowledges the conversion before opening the project", async () => {
+  it("requires review before opening the converted project", async () => {
     const user = userEvent.setup();
     const assign = captureNavigation();
     renderButton({
