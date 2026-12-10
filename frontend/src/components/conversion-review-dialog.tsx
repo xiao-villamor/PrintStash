@@ -56,10 +56,11 @@ function propertyNote(note: ConversionProperty["note"]) {
   }
 }
 
-/** Show a setting the way a slicer does: per-extruder values joined, empty named. */
+/** Join per-extruder values and keep structured preset data readable. */
 function formatValue(value: SettingValue): string {
-  if (Array.isArray(value)) return value.map(formatValue).join(", ");
-  return value === "" ? uiText("(empty)") : value;
+  if (Array.isArray(value) && value.length > 0) return value.map(formatValue).join(", ");
+  if (value === "") return uiText("(empty)");
+  return value instanceof Object ? JSON.stringify(value) : String(value);
 }
 
 function PropertyRow({ property }: { property: ConversionProperty }) {

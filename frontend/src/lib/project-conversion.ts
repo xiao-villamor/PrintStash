@@ -42,8 +42,14 @@ export interface ConversionProperty {
   target_value?: SettingValue;
 }
 
-/** Slicer project settings are strings, or one string per extruder or plate. */
-export type SettingValue = string | string[];
+/** Values from the source project are kept as JSON in the fidelity report. */
+export type SettingValue =
+  | string
+  | number
+  | boolean
+  | null
+  | SettingValue[]
+  | { [key: string]: SettingValue };
 
 export interface ConversionReview {
   target: ProjectSlicer;

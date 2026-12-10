@@ -132,6 +132,30 @@ describe("ConversionReviewDialog", () => {
     }
   });
 
+  it("renders preset data using the JSON values returned by the API", async () => {
+    const user = userEvent.setup();
+    const { dialog } = open([
+      setting("inherits_group", "unverified", {
+        note: "preset_resolution",
+        source_value: { enabled: false, parent: "Custom printer" },
+      }),
+      setting("different_settings_to_system", "unverified", {
+        note: "source_baseline",
+        source_value: ["width", false, null],
+      }),
+    ]);
+
+    const unchecked = within(dialog).getByRole("tabpanel", { name: "Not checked" });
+    expect(
+      within(unchecked).getByText('{"enabled":false,"parent":"Custom printer"}'),
+    ).toBeVisible();
+    expect(within(unchecked).getByText("width, false, null")).toBeVisible();
+    await user.click(within(dialog).getByRole("checkbox", { name: /I understand/ }));
+    expect(
+      within(dialog).getByRole("button", { name: "Download converted project" }),
+    ).toBeEnabled();
+  });
+
   it("requires the acknowledgement before a lossy conversion", async () => {
     const user = userEvent.setup();
     const { dialog, onConfirm } = open(MIXED);
