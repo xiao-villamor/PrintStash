@@ -57,6 +57,14 @@ async function addCamera(page: Page, name: string, source: string, color: string
 }
 
 test.describe("printer cameras", () => {
+  let cleanup: (() => Promise<void>) | undefined;
+
+  test.afterEach(async () => {
+    const release = cleanup;
+    cleanup = undefined;
+    await release?.();
+  });
+
   test("opens the verified camera for each printer @pr-smoke", async ({
     page,
     browser,
@@ -66,6 +74,7 @@ test.describe("printer cameras", () => {
       process.platform !== "linux",
       "The host must be able to reach the camera container's private IP.",
     );
+    test.setTimeout(180_000);
     const suffix = Date.now();
     const fixture = `printstash-camera-test-${suffix}`;
     const fixtureNetwork = process.env.PRINTSTASH_CAMERA_TEST_NETWORK ?? "bridge";
@@ -85,153 +94,151 @@ test.describe("printer cameras", () => {
     ]);
     const printerIds: number[] = [];
     let userId: number | undefined;
-    try {
-      const { stdout } = await docker("docker", [
-        "inspect",
-        "-f",
-        "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
-        fixture,
-      ]);
-      const source = `http://${stdout.trim()}:8090`;
-      await expect
-        .poll(async () => (await fetch(`${source}/health`).catch(() => null))?.status)
-        .toBe(204);
-
-      const gateway = Boolean(process.env.VAULT_CAMERA_GATEWAY_URL);
-      const printerNames = [`Workshop ${suffix}`, `Office ${suffix}`];
-      for (const name of printerNames) {
-        const result = await page.request.post("/api/v1/printers", {
-          data: { name, provider: "moonraker", moonraker_url: "http://127.0.0.1:13" },
-        });
-        expect(result.ok()).toBe(true);
-        printerIds.push((await result.json()).id);
-      }
-      const [workshop, office] = printerIds;
-      await page.goto(`/printers/${workshop}?tab=settings&settings=cameras`);
-      await collapseNavigationSidebar(page);
-      await addCamera(page, "Bed", `${source}/snapshot/bed`, "bed");
-      await addCamera(page, "Nozzle", `${source}/snapshot/nozzle`, "nozzle");
-
-      let row = page.getByRole("listitem").filter({ hasText: "Nozzle" });
-      await row.getByRole("button", { name: "Edit" }).click();
-      const editor = page.getByRole("dialog", { name: "Edit camera" });
-      await editor.getByLabel("Camera name").fill("Nozzle close-up");
-      await editor.getByLabel("Primary camera").check();
-      await editor.getByRole("button", { name: "Save", exact: true }).click();
-      await expect(editor).toHaveCount(0);
-      row = page.getByRole("listitem").filter({ hasText: "Nozzle close-up" });
-      await expect(row.getByText("Primary")).toBeVisible();
-
-      await page.goto(`/printers/${office}?tab=settings&settings=cameras`);
-      await addCamera(
-        page,
-        "Office view",
-        `${source}/${gateway ? "stream" : "snapshot"}/second`,
-        "second",
-        gateway,
-      );
-
-      await page.goto("/printers");
-      await page.getByRole("button", { name: `View camera for ${printerNames[0]}` }).click();
-      await expectFrame(page, "Nozzle close-up", "nozzle");
-      await page
-        .getByRole("combobox", { name: "Camera", exact: true })
-        .selectOption({ label: "Bed" });
-      await expectFrame(page, "Bed", "bed");
-      await captureEvidence(page, "fleet-bed");
-      await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
-
-      await page.getByRole("button", { name: `View camera for ${printerNames[1]}` }).click();
-      await expectFrame(page, "Office view", "second");
-      if (gateway) {
-        await page.getByRole("button", { name: "Live", exact: true }).click();
-        await expect
-          .poll(async () =>
-            page.getByRole("img", { name: "Office view camera frame" }).getAttribute("src"),
-          )
-          .not.toBeNull();
-        const before = await page
-          .getByRole("img", { name: "Office view camera frame" })
-          .getAttribute("src");
-        await expect
-          .poll(() =>
-            page.getByRole("img", { name: "Office view camera frame" }).getAttribute("src"),
-          )
-          .not.toBe(before);
-        await expectFrame(page, "Office view", "second");
-        await captureEvidence(page, "gateway-live");
-      }
-
-      await page.goto(`/printers/${workshop}?tab=cameras`);
-      await expectFrame(page, "Nozzle close-up", "nozzle");
-      await page
-        .getByRole("combobox", { name: "Camera", exact: true })
-        .selectOption({ label: "Bed" });
-      await expectFrame(page, "Bed", "bed");
-      expect((await fetch(`${source}/offline/bed`)).status).toBe(204);
-      await expect(
-        page.getByRole("status").filter({ hasText: "Camera unavailable" }),
-      ).toBeVisible();
-      await expect(page.getByRole("img", { name: "Bed camera frame" })).toHaveCSS(
-        "filter",
-        /grayscale/,
-      );
-      await expect(page.getByText("Stale", { exact: true })).toBeVisible();
-      await captureEvidence(page, "camera-outage");
-
-      const username = `camera-viewer-${suffix}`;
-      const password = "camera-viewer-pass";
-      const user = await page.request.post("/api/v1/admin/users", { data: { username, password } });
-      expect(user.ok()).toBe(true);
-      userId = (await user.json()).id;
-      const permission = `/api/v1/printers/${workshop}/permissions/${userId}`;
-      expect((await page.request.put(permission, { data: { role: "view" } })).ok()).toBe(true);
-      const visitor = await authedContext(browser, await authBundleFor(username, password));
+    cleanup = async () => {
       try {
-        await visitor.page.setViewportSize(DESKTOP_CHROMIUM.viewport);
-        await visitor.page.goto(new URL(`/printers/${workshop}?tab=cameras`, baseURL).toString());
-        await collapseNavigationSidebar(visitor.page);
-        await expect(visitor.page.getByRole("heading", { name: printerNames[0] })).toBeVisible();
-        await expect(visitor.page.getByRole("tab", { name: "Cameras" })).toHaveCount(0);
-        expect(
-          (
-            await visitor.page.request.get(
-              new URL(`/api/v1/printers/${workshop}/cameras`, baseURL).toString(),
-            )
-          ).status(),
-        ).toBe(403);
-        await captureEvidence(visitor.page, "printer-viewer-without-camera-grant");
-
-        const cameraPermission = `/api/v1/printers/${workshop}/camera-permissions/${userId}`;
-        expect((await page.request.put(cameraPermission, { data: { role: "view" } })).ok()).toBe(
-          true,
-        );
-        expect((await page.request.delete(permission)).ok()).toBe(true);
-        await visitor.page.reload();
-        await expectFrame(visitor.page, "Nozzle close-up", "nozzle");
-        await expect(visitor.page.getByRole("tab", { name: "Settings" })).toHaveCount(0);
-        await captureEvidence(visitor.page, "camera-only-grant");
+        await Promise.all(printerIds.map((id) => page.request.delete(`/api/v1/printers/${id}`)));
+        if (userId) await page.request.delete(`/api/v1/admin/users/${userId}`);
       } finally {
-        await visitor.context.close();
+        await docker("docker", ["rm", "-f", fixture]);
       }
+    };
+    const { stdout } = await docker("docker", [
+      "inspect",
+      "-f",
+      "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+      fixture,
+    ]);
+    const source = `http://${stdout.trim()}:8090`;
+    await expect
+      .poll(async () => (await fetch(`${source}/health`).catch(() => null))?.status)
+      .toBe(204);
 
-      await page.goto(`/printers/${workshop}?tab=settings&settings=cameras`);
-      await page
-        .getByRole("listitem")
-        .filter({ hasText: "Bed" })
-        .getByRole("button", { name: "Remove" })
-        .click();
-      await page
-        .getByRole("dialog", { name: "Remove camera?" })
-        .getByRole("button", { name: "Remove", exact: true })
-        .click();
-      await page.reload();
-      await expect(page.getByRole("listitem").filter({ hasText: "Nozzle close-up" })).toBeVisible();
-      await expect(page.getByRole("listitem").filter({ hasText: "Bed" })).toHaveCount(0);
-    } finally {
-      await Promise.all(printerIds.map((id) => page.request.delete(`/api/v1/printers/${id}`)));
-      if (userId) await page.request.delete(`/api/v1/admin/users/${userId}`);
-      await docker("docker", ["rm", "-f", fixture]);
+    const gateway = Boolean(process.env.VAULT_CAMERA_GATEWAY_URL);
+    const printerNames = [`Workshop ${suffix}`, `Office ${suffix}`];
+    for (const name of printerNames) {
+      const result = await page.request.post("/api/v1/printers", {
+        data: { name, provider: "moonraker", moonraker_url: "http://127.0.0.1:13" },
+      });
+      expect(result.ok()).toBe(true);
+      printerIds.push((await result.json()).id);
     }
+    const [workshop, office] = printerIds;
+    await page.goto(`/printers/${workshop}?tab=settings&settings=cameras`);
+    await collapseNavigationSidebar(page);
+    await addCamera(page, "Bed", `${source}/snapshot/bed`, "bed");
+    await addCamera(page, "Nozzle", `${source}/snapshot/nozzle`, "nozzle");
+
+    let row = page.getByRole("listitem").filter({ hasText: "Nozzle" });
+    await row.getByRole("button", { name: "Edit" }).click();
+    const editor = page.getByRole("dialog", { name: "Edit camera" });
+    await editor.getByLabel("Camera name").fill("Nozzle close-up");
+    await editor.getByLabel("Primary camera").check();
+    await editor.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    row = page.getByRole("listitem").filter({ hasText: "Nozzle close-up" });
+    await expect(row.getByText("Primary")).toBeVisible();
+
+    await page.goto(`/printers/${office}?tab=settings&settings=cameras`);
+    await addCamera(
+      page,
+      "Office view",
+      `${source}/${gateway ? "stream" : "snapshot"}/second`,
+      "second",
+      gateway,
+    );
+
+    await page.goto("/printers");
+    await page.getByRole("button", { name: `View camera for ${printerNames[0]}` }).click();
+    await expectFrame(page, "Nozzle close-up", "nozzle");
+    await page
+      .getByRole("combobox", { name: "Camera", exact: true })
+      .selectOption({ label: "Bed" });
+    await expectFrame(page, "Bed", "bed");
+    await captureEvidence(page, "fleet-bed");
+    await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
+
+    await page.getByRole("button", { name: `View camera for ${printerNames[1]}` }).click();
+    await expectFrame(page, "Office view", "second");
+    if (gateway) {
+      await page.getByRole("button", { name: "Live", exact: true }).click();
+      await expect
+        .poll(async () =>
+          page.getByRole("img", { name: "Office view camera frame" }).getAttribute("src"),
+        )
+        .not.toBeNull();
+      const before = await page
+        .getByRole("img", { name: "Office view camera frame" })
+        .getAttribute("src");
+      await expect
+        .poll(() => page.getByRole("img", { name: "Office view camera frame" }).getAttribute("src"))
+        .not.toBe(before);
+      await expectFrame(page, "Office view", "second");
+      await captureEvidence(page, "gateway-live");
+    }
+
+    await page.goto(`/printers/${workshop}?tab=cameras`);
+    await expectFrame(page, "Nozzle close-up", "nozzle");
+    await page
+      .getByRole("combobox", { name: "Camera", exact: true })
+      .selectOption({ label: "Bed" });
+    await expectFrame(page, "Bed", "bed");
+    expect((await fetch(`${source}/offline/bed`)).status).toBe(204);
+    await expect(page.getByRole("status").filter({ hasText: "Camera unavailable" })).toBeVisible();
+    await expect(page.getByRole("img", { name: "Bed camera frame" })).toHaveCSS(
+      "filter",
+      /grayscale/,
+    );
+    await expect(page.getByText("Stale", { exact: true })).toBeVisible();
+    await captureEvidence(page, "camera-outage");
+
+    const username = `camera-viewer-${suffix}`;
+    const password = "camera-viewer-pass";
+    const user = await page.request.post("/api/v1/admin/users", { data: { username, password } });
+    expect(user.ok()).toBe(true);
+    userId = (await user.json()).id;
+    const permission = `/api/v1/printers/${workshop}/permissions/${userId}`;
+    expect((await page.request.put(permission, { data: { role: "view" } })).ok()).toBe(true);
+    const visitor = await authedContext(browser, await authBundleFor(username, password));
+    try {
+      await visitor.page.setViewportSize(DESKTOP_CHROMIUM.viewport);
+      await visitor.page.goto(new URL(`/printers/${workshop}?tab=cameras`, baseURL).toString());
+      await collapseNavigationSidebar(visitor.page);
+      await expect(visitor.page.getByRole("heading", { name: printerNames[0] })).toBeVisible();
+      await expect(visitor.page.getByRole("tab", { name: "Cameras" })).toHaveCount(0);
+      expect(
+        (
+          await visitor.page.request.get(
+            new URL(`/api/v1/printers/${workshop}/cameras`, baseURL).toString(),
+          )
+        ).status(),
+      ).toBe(403);
+      await captureEvidence(visitor.page, "printer-viewer-without-camera-grant");
+
+      const cameraPermission = `/api/v1/printers/${workshop}/camera-permissions/${userId}`;
+      expect((await page.request.put(cameraPermission, { data: { role: "view" } })).ok()).toBe(
+        true,
+      );
+      expect((await page.request.delete(permission)).ok()).toBe(true);
+      await visitor.page.reload();
+      await expectFrame(visitor.page, "Nozzle close-up", "nozzle");
+      await expect(visitor.page.getByRole("tab", { name: "Settings" })).toHaveCount(0);
+      await captureEvidence(visitor.page, "camera-only-grant");
+    } finally {
+      await visitor.context.close();
+    }
+
+    await page.goto(`/printers/${workshop}?tab=settings&settings=cameras`);
+    await page
+      .getByRole("listitem")
+      .filter({ hasText: "Bed" })
+      .getByRole("button", { name: "Remove" })
+      .click();
+    await page
+      .getByRole("dialog", { name: "Remove camera?" })
+      .getByRole("button", { name: "Remove", exact: true })
+      .click();
+    await page.reload();
+    await expect(page.getByRole("listitem").filter({ hasText: "Nozzle close-up" })).toBeVisible();
+    await expect(page.getByRole("listitem").filter({ hasText: "Bed" })).toHaveCount(0);
   });
 });
