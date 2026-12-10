@@ -414,6 +414,21 @@ describe("popup browser adapters", () => {
     });
   });
 
+  it("holds the view's shape while the connection is checked", async () => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    const health = deferred<Response>();
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
+      String(input).endsWith("/health") ? health.promise : response({}),
+    );
+    await import("../popup.ts");
+    await settle();
+    expect(element("#capture-loading").hidden).toBe(false);
+
+    health.resolve(response({ status: "ok", name: "PrintStash" }));
+
+    await vi.waitFor(() => expect(element("#capture-loading").hidden).toBe(true));
+  });
+
   it("applies the theme chosen in Settings", async () => {
     await import("../popup.ts");
     await settle();
@@ -421,6 +436,35 @@ describe("popup browser adapters", () => {
     requiredElement('[name="theme"][value="dark"]', HTMLInputElement).click();
 
     await vi.waitFor(() => expect(document.documentElement.dataset.theme).toBe("dark"));
+  });
+
+  describe("in the page panel", () => {
+    async function openPanel() {
+      history.replaceState(null, "", "/popup.html?panel=1");
+      fakeBrowser.runtime.sendMessage = vi.fn().mockResolvedValue({
+        id: 42,
+        title: "3DBenchy",
+        url: "https://www.printables.com/model/3161-3d-benchy",
+      });
+      await import("../popup.ts");
+      await settle();
+    }
+    afterEach(() => history.replaceState(null, "", "/popup.html"));
+
+    it("offers the same tabs as the toolbar popup", async () => {
+      await openPanel();
+
+      button("#tab-history").click();
+
+      expect(element("#view-history").hidden).toBe(false);
+      expect(element("#view-capture").hidden).toBe(true);
+    });
+
+    it("leaves connection editing to the toolbar popup", async () => {
+      await openPanel();
+
+      expect(button("#settings-edit-connection").hidden).toBe(true);
+    });
   });
 
   it("updates the launcher preview from Settings", async () => {
@@ -3538,42 +3582,45 @@ describe("popup browser adapters", () => {
     button("#capture").click();
     await vi.waitFor(() => expect(button("#capture").textContent).toBe("Import"));
     expect(requests).toEqual([]);
-    expect(element("#file-count").textContent).toBe("Files: 1 package");
+    expect(element("#file-label").textContent).toBe("Packages");
+    expect(element("#file-count").textContent).toBe("1 of 1");
     button("#change-files").click();
     expect(element("#candidate-panel").hidden).toBe(false);
     expect(document.querySelector<HTMLInputElement>("#candidate-list input")?.checked).toBe(true);
-    button("#change-files").click();
+    button("#files-back").click();
     expect(element("#candidate-panel").hidden).toBe(true);
 
     if (selection === "an unavailable gallery") {
       expect(element(".publication-gallery legend").textContent).toBe("Gallery unavailable");
+      expect(element("#image-count").textContent).toBe("Unavailable");
     } else {
+      button("#change-images").click();
       const images = [...document.querySelectorAll<HTMLInputElement>(".gallery-grid input")];
-      const cover = requiredElement(".gallery-cover select", HTMLSelectElement);
-      const bulk = button(".publication-gallery button");
+      const covers = [...document.querySelectorAll<HTMLButtonElement>(".gallery-set-cover")];
+      const bulk = button(".gallery-toggle");
+      const chosen = () => covers.map((cover) => cover.getAttribute("aria-pressed") === "true");
       expect(images.map((input) => input.checked)).toEqual([true, true, true]);
-      expect(cover.selectedOptions[0]?.textContent).toBe("Image 1");
+      expect(chosen()).toEqual([true, false, false]);
       if (selection === "a subset in cover order") {
-        cover.selectedIndex = 2;
+        covers[2].click();
         images[1].click();
-        expect([...cover.options].map((option) => option.textContent)).toEqual([
-          "Image 1",
-          "Image 3",
-        ]);
-        expect(cover.selectedOptions[0]?.textContent).toBe("Image 3");
+        expect(chosen()).toEqual([false, false, true]);
+        expect(element("#image-count").textContent).toBe("2 of 3");
       } else if (selection === "a replacement cover") {
-        cover.selectedIndex = 2;
+        covers[2].click();
         images[2].click();
-        expect(cover.selectedOptions[0]?.textContent).toBe("Image 1");
+        expect(chosen()).toEqual([true, false, false]);
       } else {
         bulk.click();
         expect(images.map((input) => input.checked)).toEqual([false, false, false]);
-        expect(element(".gallery-cover").hidden).toBe(true);
+        expect(chosen()).toEqual([false, false, false]);
         if (selection === "all images after restoring") {
           bulk.click();
           expect(images.map((input) => input.checked)).toEqual([true, true, true]);
         }
       }
+      button("#page-done").click();
+      expect(element("#import-panel").dataset.page).toBeUndefined();
     }
 
     button("#capture").click();

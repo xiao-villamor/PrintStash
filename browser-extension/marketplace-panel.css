@@ -67,20 +67,29 @@ iframe {
         env(safe-area-inset-bottom)
     )
   );
-  border: 1px solid var(--border);
+  border: 1px solid var(--input);
   border-radius: var(--radius-lg);
   background: var(--card);
   box-shadow: var(--launcher-shadow);
-  /* The panel grows out of the launcher's corner and returns along the same path. */
+  /* The panel grows out of the launcher's corner and returns along the same path.
+     Its height follows the view inside, so a new step never snaps. */
   transform-origin: bottom right;
-  transition-property: opacity, transform;
+  transition-property: opacity, transform, height;
   transition-duration: var(--duration-fast);
   transition-timing-function: var(--ease-out);
 }
 
+iframe[data-state="open"] {
+  transition-duration: var(--duration-slow), var(--duration-slow), var(--duration-fast);
+}
+
 iframe[data-state="closed"] {
   opacity: 0;
-  transform: scale(var(--scale-content-enter));
+  transform: translateY(var(--space-12)) scale(var(--scale-content-enter));
+}
+
+.shell[data-corner^="top"] iframe[data-state="closed"] {
+  transform: translateY(calc(-1 * var(--space-12))) scale(var(--scale-content-enter));
 }
 
 .shell[data-corner="bottom-left"] iframe {

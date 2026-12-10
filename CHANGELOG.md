@@ -4,6 +4,9 @@
 
 ### Added
 
+- Browser extension: the review step is a one-screen summary with the cover, and **Files** and **Images** open their own pages. Each image has its own **Set cover** button.
+- Browser extension: the page panel has the same **Capture**, **History** and **Settings** tabs as the toolbar popup.
+- Browser extension: the page button lifts on hover and turns into a close button, pages slide, and a placeholder holds the view while it loads.
 - Browser extension: a **Theme** setting chooses System, Light or Dark for the popup and the page panel.
 - Browser extension: the popup has a visible edge, and capture history shows each capture as a card with a coloured status.
 - Browser extension: while an import runs, a progress view replaces the form, with a link to open it in PrintStash without waiting.

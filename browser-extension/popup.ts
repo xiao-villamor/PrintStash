@@ -234,6 +234,17 @@ const captureContent = requiredElement("#capture-content", HTMLElement);
 const fileSummary = requiredElement("#file-summary", HTMLElement);
 const fileCount = requiredElement("#file-count", HTMLElement);
 const changeFiles = requiredElement("#change-files", HTMLButtonElement);
+const changeImages = requiredElement("#change-images", HTMLButtonElement);
+const reviewRows = requiredElement("#review-rows", HTMLElement);
+const fileLabel = requiredElement("#file-label", HTMLElement);
+const imageSummary = requiredElement("#image-summary", HTMLElement);
+const imageCount = requiredElement("#image-count", HTMLElement);
+const filesTitle = requiredElement("#files-title", HTMLElement);
+const filesToggle = requiredElement("#files-toggle", HTMLButtonElement);
+const filesBack = requiredElement("#files-back", HTMLButtonElement);
+const pageDone = requiredElement("#page-done", HTMLButtonElement);
+const pageThumb = requiredElement("#page-thumb", HTMLImageElement);
+const captureLoading = requiredElement("#capture-loading", HTMLElement);
 const selectionMessage = requiredElement("#selection-message", HTMLElement);
 const candidatePanel = requiredElement("#candidate-panel", HTMLFieldSetElement);
 const candidateLegend = requiredElement("#candidate-panel legend", HTMLElement);
@@ -282,32 +293,24 @@ const tabPanels: Record<PopupTab, HTMLElement> = {
   history: requiredElement("#view-history", HTMLElement),
   settings: requiredElement("#view-settings", HTMLElement),
 };
-const tabs = panelMode
-  ? null
-  : popupTabs(
-      {
-        capture: requiredElement("#tab-capture", HTMLButtonElement),
-        history: requiredElement("#tab-history", HTMLButtonElement),
-        settings: requiredElement("#tab-settings", HTMLButtonElement),
-      },
-      tabPanels,
-      (tab, persist) => {
-        activeTab = tab;
-        if (persist) {
-          revealContent(tabPanels[tab]);
-          tabTouched = true;
-          void browser.storage.set({ popupTab: tab }).catch(() => {});
-        }
-        renderTabContent();
-        if (tab === "history") void refreshCaptureHistory();
-      },
-    );
-
-if (panelMode) {
-  requiredElement(".popup-tabs", HTMLDivElement).remove();
-  captureView.removeAttribute("role");
-  captureView.removeAttribute("aria-labelledby");
-}
+const tabs = popupTabs(
+  {
+    capture: requiredElement("#tab-capture", HTMLButtonElement),
+    history: requiredElement("#tab-history", HTMLButtonElement),
+    settings: requiredElement("#tab-settings", HTMLButtonElement),
+  },
+  tabPanels,
+  (tab, persist) => {
+    activeTab = tab;
+    if (persist) {
+      revealContent(tabPanels[tab]);
+      tabTouched = true;
+      void browser.storage.set({ popupTab: tab }).catch(() => {});
+    }
+    renderTabContent();
+    if (tab === "history") void refreshCaptureHistory();
+  },
+);
 
 let activeTab: PopupTab = "capture";
 let tabTouched = false;
@@ -532,13 +535,14 @@ function clearInboxAction() {
 function clearCandidateSelection() {
   gallerySelection?.element.remove();
   gallerySelection = null;
-  fileCount.textContent = "Files";
-  setFilePickerVisible(false);
+  fileCount.textContent = "";
+  showReviewPage(null);
   selectionMessage.hidden = true;
   pendingSelection = null;
   candidatePanel.hidden = true;
   candidateList.replaceChildren();
   captureButton.textContent = "Send to PrintStash";
+  renderPageThumb();
 }
 
 function clearManualFileSelection() {
@@ -788,10 +792,37 @@ function selectedManualFile(): File {
   return file;
 }
 
-function setFilePickerVisible(visible: boolean) {
-  candidatePanel.hidden = !visible;
-  changeFiles.setAttribute("aria-expanded", String(visible));
-  changeFiles.textContent = visible ? "Done" : "Change";
+type ReviewPage = "files" | "images";
+
+/** The review is a summary; files and images each get a page of their own. */
+function showReviewPage(page: ReviewPage | null) {
+  if (page) importPanel.dataset.page = page;
+  else delete importPanel.dataset.page;
+  candidatePanel.hidden = page !== "files";
+  changeFiles.setAttribute("aria-expanded", String(page === "files"));
+  changeImages.setAttribute("aria-expanded", String(page === "images"));
+  renderImportAvailability();
+}
+
+function closeReviewPage() {
+  const from = importPanel.dataset.page;
+  if (!from) return;
+  showReviewPage(null);
+  (from === "files" ? changeFiles : changeImages).focus();
+}
+
+function sizeLabel(bytes: number) {
+  return bytes >= 1024 * 1024
+    ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+    : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** The cover chosen for the Model, so the summary shows what will be saved. */
+function renderPageThumb() {
+  const cover = gallerySelection?.selectedImages()[0];
+  pageThumb.hidden = !cover;
+  if (cover) pageThumb.src = cover.url;
+  else pageThumb.removeAttribute("src");
 }
 
 function renderCandidateSelection(
@@ -827,6 +858,9 @@ function renderCandidateSelection(
     filename.textContent = candidate.filename;
     filename.title = candidate.filename;
     copy.append(filename);
+    const size = document.createElement("span");
+    size.className = "candidate-size";
+    size.textContent = candidate.sizeBytes ? sizeLabel(candidate.sizeBytes) : "";
     if (candidate.profile) {
       const facts = document.createElement("small");
       facts.className = "candidate-facts";
@@ -834,15 +868,24 @@ function renderCandidateSelection(
       facts.title = facts.textContent;
       copy.append(facts);
     }
-    label.append(input, copy);
+    label.append(input, copy, size);
     candidateList.append(label);
   });
   selectionMessage.hidden = defaults.kind !== "ambiguous";
   if (defaults.kind === "ambiguous") selectionMessage.textContent = defaults.message;
-  setFilePickerVisible(showPicker || defaults.kind !== "selected");
   if (images === null || images.length > 0) {
     gallerySelection = galleryPicker(images);
     candidatePanel.after(gallerySelection.element);
+    gallerySelection.element.addEventListener("change", () => renderImportAvailability());
+    gallerySelection.element.addEventListener("click", () => renderImportAvailability());
+  }
+  showReviewPage(showPicker || defaults.kind !== "selected" ? "files" : null);
+  // The publication's own fields name the Model better than the tab title does.
+  const { title, creator } = capture.source.fields;
+  if (title) {
+    pageLabel.textContent = title.value;
+    pageLabel.title = title.value;
+    if (creator) sourceLabel.textContent = `${creator.value} · ${activeSource}`;
   }
   captureButton.textContent = "Confirm and upload selected files";
   renderImportAvailability();
@@ -972,6 +1015,7 @@ function connectionHost(config: Config) {
 }
 
 function renderImportAvailability() {
+  captureLoading.hidden = connectionState !== "checking";
   const connected = connectionState === "connected" && connectedConfig;
   const readyConnection = connected && !editingConnection;
   const hasReceipt = Boolean(inboxButton.dataset.url);
@@ -989,7 +1033,19 @@ function renderImportAvailability() {
   const packageSource = activeSource === "MakerWorld" || activeSource === "Creality Cloud";
   const unit = packageSource ? "package" : "file";
   fileSummary.hidden = !canCapture || !draft;
-  fileCount.textContent = draft ? `Files: ${count} ${unit}${count === 1 ? "" : "s"}` : "Files";
+  const total = draft?.candidates.length ?? 0;
+  fileLabel.textContent = packageSource ? "Packages" : "Files";
+  fileCount.textContent = draft ? `${count} of ${total}` : "";
+  filesTitle.textContent = draft ? `${count} of ${total} ${unit}s` : "";
+  filesToggle.textContent = count === total ? "Select none" : "Select all";
+  const pictures = gallerySelection?.element.querySelectorAll(".gallery-option input").length ?? 0;
+  imageSummary.hidden = !canCapture || !gallerySelection;
+  imageCount.textContent = pictures
+    ? `${gallerySelection?.selectedImages().length ?? 0} of ${pictures}`
+    : "Unavailable";
+  changeImages.disabled = importBusy || checkingImportContext || !pictures;
+  reviewRows.hidden = fileSummary.hidden && imageSummary.hidden;
+  renderPageThumb();
   changeFiles.disabled = importBusy || checkingImportContext;
   candidatePanel.disabled = importBusy;
   if (gallerySelection) gallerySelection.element.disabled = importBusy;
@@ -1028,6 +1084,9 @@ function renderImportAvailability() {
     importHint.textContent = "Automatic download was unavailable.";
   }
   renderImportProgress(canCapture);
+  const onPage = Boolean(importPanel.dataset.page) && canCapture && !importBusy;
+  pageDone.hidden = !onPage;
+  if (onPage) captureButton.hidden = true;
 }
 
 /** Once files are moving, the form gives way to what is happening to them. */
@@ -1335,7 +1394,7 @@ async function establishConnection(
     disconnectButton.hidden = true;
     fillConnectionForm(normalized);
     renderConnection("connected", { config: normalized, profile: verifiedConnection.user });
-    if (wasEditing) tabs?.select(tabBeforeEdit);
+    if (wasEditing) tabs.select(tabBeforeEdit);
     const captureAuthorization = accessToken ?? normalized.deviceCredential;
     if (importIntentSupported && captureAuthorization)
       void primeImportContext(normalized, captureAuthorization);
@@ -1664,13 +1723,15 @@ function openConnectionEditor() {
   cancelButton.hidden = false;
   disconnectButton.hidden = false;
   connectButton.textContent = connectionActionLabel();
-  tabs?.select("settings");
+  tabs.select("settings");
   showStatus();
   vaultInput.focus();
 }
 
 editButton.addEventListener("click", openConnectionEditor);
 settingsEdit.addEventListener("click", openConnectionEditor);
+// Editing asks the browser for a server grant, which a frame inside a page cannot.
+settingsEdit.hidden = panelMode;
 
 cancelButton.addEventListener("click", () => {
   if (connectionLocked && connectionAttempt?.phase !== "verifying") return;
@@ -1684,7 +1745,7 @@ cancelButton.addEventListener("click", () => {
     config: connectedConfig ?? undefined,
     profile: connectedProfile,
   });
-  tabs?.select(tabBeforeEdit);
+  tabs.select(tabBeforeEdit);
   showStatus();
 });
 
@@ -1780,11 +1841,21 @@ async function rememberCaptureDefaults(config: Config, tags: string[]) {
 captureButton.addEventListener("click", () => void runCapture());
 changeFiles.addEventListener("click", () => {
   const open = candidatePanel.hidden === true;
-  setFilePickerVisible(open);
-  if (open) {
-    revealContent(candidatePanel);
-    candidatePanel.querySelector("input")?.focus();
-  }
+  showReviewPage(open ? "files" : null);
+  if (open) candidateList.querySelector("input")?.focus();
+});
+changeImages.addEventListener("click", () => {
+  const open = importPanel.dataset.page !== "images";
+  showReviewPage(open ? "images" : null);
+  if (open) gallerySelection?.element.querySelector("input")?.focus();
+});
+filesBack.addEventListener("click", closeReviewPage);
+pageDone.addEventListener("click", closeReviewPage);
+filesToggle.addEventListener("click", () => {
+  const inputs = [...candidateList.querySelectorAll<HTMLInputElement>("input")];
+  const select = inputs.some((input) => !input.checked);
+  for (const input of inputs) input.checked = select;
+  renderImportAvailability();
 });
 
 async function runCapture() {
@@ -2285,7 +2356,15 @@ async function refreshCaptureHistory(quiet = false) {
       ...page.map((row) => ({ ...row, title: titles.get(row.id) ?? row.title })),
       ...recent.filter((row) => !page.some((listed) => listed.id === row.id)),
     ];
-    historyList.replaceChildren(...rows.map(historyRow));
+    // Rows enter once; a quiet refresh swaps them in place.
+    historyList.classList.toggle("entering", !quiet);
+    historyList.replaceChildren(
+      ...rows.map((row, index) => {
+        const item = historyRow(row);
+        item.style.setProperty("--order", String(Math.min(index, 6)));
+        return item;
+      }),
+    );
     historyList.hidden = rows.length === 0;
     historyMessage.hidden = rows.length > 0;
     historyMessage.textContent = rows.length
@@ -2504,7 +2583,7 @@ async function initialize() {
   renderActivePage();
   measurePanelHeight(activePage);
   if (activePage) void resolvePageTitle(activePage);
-  if (tabs && !tabTouched) {
+  if (!tabTouched) {
     const saved = POPUP_TABS.find((tab) => tab === stored.popupTab);
     tabs.select(activeSource ? "capture" : (saved ?? "capture"));
   }

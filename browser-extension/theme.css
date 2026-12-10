@@ -39,6 +39,7 @@
   --launcher-hover: light-dark(#e8f0ff, #20314a);
   --launcher-border: light-dark(#b7cdf6, #42618a);
   --launcher-shadow: 0 5px 16px light-dark(rgb(35 70 139 / 0.24), rgb(8 22 50 / 0.55));
+  --launcher-shadow-hover: 0 10px 26px light-dark(rgb(35 70 139 / 0.34), rgb(8 22 50 / 0.75));
   --popup-width: 360px;
   --popup-heading: 17px;
   --popup-brand: 14px;

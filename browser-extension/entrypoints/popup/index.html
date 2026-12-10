@@ -10,7 +10,6 @@
       <img class="brand-mark" src="/icon.svg" alt="" width="24" height="24" />
       <div class="brand-copy">
         <p class="brand-name">PrintStash</p>
-        <p id="connection-host" class="connection-host" hidden></p>
       </div>
       <section
         id="connection-status"
@@ -20,6 +19,7 @@
       >
         <span class="connection-indicator" aria-hidden="true"></span>
         <span id="connection-title">Checking…</span>
+        <span id="connection-host" class="connection-host" hidden></span>
         <span id="connection-detail" class="visually-hidden">Reading saved settings</span>
       </section>
       <button id="edit-connection" class="text-button" type="button" hidden>Edit</button>
@@ -59,6 +59,15 @@
 
       <section id="view-capture" class="popup-view" role="tabpanel" aria-labelledby="tab-capture">
         <div id="capture-content">
+          <div id="capture-loading" class="capture-loading" aria-hidden="true">
+            <div class="capture-loading-model">
+              <span class="skeleton"></span>
+              <span class="skeleton"></span>
+            </div>
+            <span class="skeleton"></span>
+            <span class="skeleton"></span>
+            <span class="skeleton"></span>
+          </div>
           <div id="capture-setup"></div>
           <p id="capture-editor-hint" class="section-description" hidden>
             Finish updating the connection in Settings to resume capture.
@@ -67,10 +76,13 @@
           <section id="import-panel" class="import-panel" aria-labelledby="import-label" hidden>
             <section id="page-context" class="page-context" aria-labelledby="page" hidden>
               <p id="import-label" class="visually-hidden">Current page</p>
-              <h1 id="page" class="page-title">Reading current page…</h1>
-              <p id="page-host" class="section-description" hidden></p>
-              <div id="source-actions" class="source-actions">
-                <p id="source" class="source">Checking source…</p>
+              <img id="page-thumb" class="page-thumb" alt="" referrerpolicy="no-referrer" hidden />
+              <div class="page-facts">
+                <h1 id="page" class="page-title">Reading current page…</h1>
+                <p id="page-host" class="section-description" hidden></p>
+                <div id="source-actions" class="source-actions">
+                  <p id="source" class="source">Checking source…</p>
+                </div>
               </div>
             </section>
             <section id="unsupported-page" hidden>
@@ -85,21 +97,38 @@
               <h2 id="import-progress-title">Sending to PrintStash</h2>
             </div>
             <p id="import-hint" class="section-description" hidden></p>
-            <div id="file-summary" class="capture-row" hidden>
-              <span id="file-count">Files</span>
-              <button
-                id="change-files"
-                class="text-button text-action"
-                type="button"
-                aria-expanded="false"
-                aria-controls="candidate-panel"
-              >
-                Change
-              </button>
+            <div id="review-rows" class="row-group">
+              <div id="file-summary" class="summary-row" hidden>
+                <span id="file-label">Files</span>
+                <span id="file-count" class="row-value"></span>
+                <button
+                  id="change-files"
+                  class="row-open"
+                  type="button"
+                  aria-expanded="false"
+                  aria-controls="candidate-panel"
+                >
+                  <span class="visually-hidden">Change files</span>
+                </button>
+              </div>
+              <div id="image-summary" class="summary-row" hidden>
+                <span>Images</span>
+                <span id="image-count" class="row-value"></span>
+                <button id="change-images" class="row-open" type="button" aria-expanded="false">
+                  <span class="visually-hidden">Change images</span>
+                </button>
+              </div>
             </div>
             <p id="selection-message" class="section-description" hidden></p>
             <fieldset id="candidate-panel" hidden>
-              <legend>Select Printables files</legend>
+              <legend class="visually-hidden">Select Printables files</legend>
+              <div class="page-head">
+                <button id="files-back" class="page-back" type="button">
+                  <span class="visually-hidden">Back</span>
+                </button>
+                <span id="files-title" class="page-name"></span>
+                <button id="files-toggle" class="text-button" type="button">Select none</button>
+              </div>
               <div id="candidate-list" class="candidate-list"></div>
             </fieldset>
             <fieldset id="manual-file-panel" hidden>
@@ -202,6 +231,7 @@
             </div>
             <p id="transfer-bytes" class="transfer-bytes"></p>
           </div>
+          <button id="page-done" class="primary" type="button" hidden>Done</button>
           <button id="capture" class="primary" type="button" disabled>Send to PrintStash</button>
           <button id="open-pending" class="primary" type="button" hidden>Open in PrintStash</button>
           <button id="cancel-import" type="button" hidden>Cancel import</button>

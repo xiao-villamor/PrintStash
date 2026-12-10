@@ -472,13 +472,14 @@ describe("loaded extension", () => {
           async () => (await browser.$("#capture").getText()) === "Review files and images",
         );
         await browser.$("#capture").click();
+        await browser.$("#change-images").waitForExist();
+        await browser.$("#change-images").click();
         const secondImage = browser.$(".gallery-option:nth-child(2) input");
         await secondImage.waitForExist();
         assert.equal(writes.length, 0);
         await secondImage.click();
-        await browser.$(".gallery-cover select").click();
-        await browser.keys("End");
-        await browser.keys("Enter");
+        await browser.$(".gallery-option:last-child .gallery-set-cover").click();
+        await browser.$("#page-done").click();
         await browser.$("#capture").click();
         await browser.waitUntil(
           async () => (await browser.$("#open-inbox").getText()) === "Open in PrintStash",

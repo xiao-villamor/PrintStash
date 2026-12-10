@@ -12,13 +12,22 @@ export function galleryPicker(images: SourceGalleryImage[] | null) {
 
   const grid = document.createElement("div");
   grid.className = "gallery-grid";
+  const head = document.createElement("div");
+  head.className = "page-head";
+  const back = document.createElement("button");
+  back.type = "button";
+  back.className = "page-back";
+  const backName = document.createElement("span");
+  backName.className = "visually-hidden";
+  backName.textContent = "Back";
+  back.append(backName);
+  const title = document.createElement("span");
+  title.className = "page-name";
   const toggleAll = document.createElement("button");
-  toggleAll.className = "text-button text-action";
+  toggleAll.className = "text-button gallery-toggle";
   toggleAll.type = "button";
-  const coverLabel = document.createElement("label");
-  coverLabel.className = "gallery-cover";
-  const cover = document.createElement("select");
-  coverLabel.append("Gallery cover", cover);
+  head.append(back, title, toggleAll);
+  legend.className = "visually-hidden";
 
   const options = images.map((image, index) => {
     const name = `Image ${index + 1}`;
@@ -36,54 +45,55 @@ export function galleryPicker(images: SourceGalleryImage[] | null) {
     input.type = "checkbox";
     input.checked = true;
     input.setAttribute("aria-label", name);
-    const number = document.createElement("span");
-    number.textContent = String(index + 1);
-    number.setAttribute("aria-hidden", "true");
-    // The cover choice stays in the select; this marks it on the image itself.
-    const coverTag = document.createElement("span");
-    coverTag.className = "gallery-cover-tag";
-    coverTag.textContent = "Cover";
-    coverTag.setAttribute("aria-hidden", "true");
+    const cover = document.createElement("button");
+    cover.type = "button";
+    cover.className = "gallery-set-cover";
     const caption = document.createElement("span");
     caption.className = "gallery-caption";
-    caption.append(input, number, coverTag);
+    caption.append(input, cover);
     option.append(thumbnail, caption);
     grid.append(option);
-    return { image, name, input, option };
+    return { image, name, input, option, cover };
   });
 
-  function markCover() {
-    for (const { image, input, option } of options)
-      option.toggleAttribute("data-cover", input.checked && image.id === cover.value);
-  }
+  let coverId = images[0]?.id;
 
   function update() {
-    const previousCover = cover.value;
     const included = options.filter(({ input }) => input.checked);
+    // Leaving the cover out hands it to the first image still included.
+    if (!included.some(({ image }) => image.id === coverId)) coverId = included[0]?.image.id;
     legend.textContent = `Images (${included.length} of ${options.length} selected)`;
-    toggleAll.textContent = included.length === options.length ? "Deselect all" : "Select all";
-    coverLabel.hidden = included.length === 0;
-    cover.disabled = included.length < 2;
-    cover.replaceChildren(...included.map(({ image, name }) => new Option(name, image.id)));
-    if (included.some(({ image }) => image.id === previousCover)) cover.value = previousCover;
-    markCover();
+    title.textContent = `${included.length} of ${options.length} images`;
+    toggleAll.textContent = included.length === options.length ? "Select none" : "Select all";
+    for (const { image, name, input, option, cover } of options) {
+      const chosen = input.checked && image.id === coverId;
+      option.toggleAttribute("data-cover", chosen);
+      cover.textContent = chosen ? "Cover" : "Set cover";
+      cover.setAttribute("aria-pressed", String(chosen));
+      cover.setAttribute("aria-label", `Use ${name.toLowerCase()} as the cover`);
+    }
   }
 
+  for (const { image, input, cover } of options)
+    cover.addEventListener("click", () => {
+      input.checked = true;
+      coverId = image.id;
+      update();
+    });
   toggleAll.addEventListener("click", () => {
     const select = options.some(({ input }) => !input.checked);
     for (const { input } of options) input.checked = select;
     update();
   });
   grid.addEventListener("change", update);
-  cover.addEventListener("change", markCover);
-  element.append(toggleAll, grid, coverLabel);
+  element.append(head, grid);
   update();
 
   return {
     element,
     selectedImages() {
       const included = options.filter(({ input }) => input.checked).map(({ image }) => image);
-      const first = included.find((image) => image.id === cover.value);
+      const first = included.find((image) => image.id === coverId);
       return first ? [first, ...included.filter((image) => image !== first)] : included;
     },
   };
