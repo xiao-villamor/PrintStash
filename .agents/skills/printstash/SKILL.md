@@ -25,7 +25,8 @@ choosing an execution lane.
 
 ## Verify a proposed product gap
 
-For roadmap research or competitor comparisons, describe the operator's task
+For roadmap research or competitor comparisons, start with the [delivered capability
+inventory](references/product-capabilities.md). Describe the operator's task
 and the exact step the proposal would add. Check the latest published tag and
 upstream main separately when their commits differ. Issue counts, open PRs and
 omissions from an overview are leads. Trace each shortlisted task from its
