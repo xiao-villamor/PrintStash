@@ -17,6 +17,8 @@ export const localeMetadata = {
   es: { name: "Español", direction: "ltr" },
   de: { name: "Deutsch", direction: "ltr" },
   "zh-CN": { name: "简体中文", direction: "ltr" },
+  fr: { name: "Français", direction: "ltr" },
+  ja: { name: "日本語", direction: "ltr" },
 } satisfies Record<Locale, { name: string; direction: "ltr" | "rtl" }>;
 
 const loaders = import.meta.glob<MessageCatalog>("./*.json", { import: "default" });

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- French (**Français**) and Japanese (**日本語**) interface languages. Choose a language from the workspace menu, the sign-in screen or Settings.
+
 ## 0.17.1
 
 ### Added
