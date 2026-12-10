@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- Browser extension: while an import runs, a progress view replaces the form, with a link to open it in PrintStash without waiting.
+- Browser extension: **History** lists the last ten captures sent from this browser on any page and follows the ones still importing.
+
+### Fixed
+
+- Browser extension: moving to another model without reloading the page opens a fresh panel. The panel used to keep the previous model, and an attached file was saved under it.
+- Browser extension: files the server received are no longer discarded when its reply gets lost.
+- Browser extension: removing or replacing the connection in one window stops other open windows from using it.
+- Browser extension: **Stop waiting** during an import no longer reports it as cancelled, and a server that never answers no longer leaves **Import** disabled.
+
 ## 0.17.1
 
 ### Added

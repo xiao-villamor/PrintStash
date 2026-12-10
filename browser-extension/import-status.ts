@@ -38,10 +38,16 @@ interface CaptureProgress {
   completion: "complete" | "partial" | null;
 }
 
-export function captureAccount(vault: string, authorization: string, signal: AbortSignal) {
+/** Import stays disabled while this is unanswered, so it never waits unbounded. */
+export function captureAccount(
+  vault: string,
+  authorization: string,
+  signal: AbortSignal,
+  deadlineMs = 10_000,
+) {
   return vaultFetch(`${vault}/api/v1/inbox/capture-capabilities`, {
     headers: { Authorization: `Bearer ${authorization}` },
-    signal,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)]),
   }).then(async (response) => {
     // A paired browser is checked only for reachability when the popup opens,
     // so this is the first answer that proves the server still knows it.

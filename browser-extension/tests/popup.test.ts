@@ -9,6 +9,8 @@ import { MARKETPLACE_ORIGINS } from "../source-providers.ts";
 const popupHtml = await readFile("entrypoints/popup/index.html", "utf8");
 const extensionVersion = JSON.parse(await readFile("package.json", "utf8")).version;
 
+const pairedVault = "https://prints.example.com";
+
 function response(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -319,7 +321,7 @@ describe("popup browser adapters", () => {
     button("#tab-history").click();
     await vi.waitFor(() => expect(element("#history-list").hidden).toBe(false));
 
-    expect(element("#history-list").textContent).toContain("#47Pending");
+    expect(element("#history-list").textContent).toContain("#47Needs review");
     button('#history-list button[aria-label="Open capture #47"]').click();
     expect(fakeBrowser.tabs.create).toHaveBeenCalledWith({
       url: "https://prints.example.com/inbox/47",
@@ -337,9 +339,79 @@ describe("popup browser adapters", () => {
     button("#tab-history").click();
 
     await vi.waitFor(() =>
-      expect(element("#history-message").textContent).toBe("No previous captures of this page."),
+      expect(element("#history-message").textContent).toBe(
+        "Nothing captured yet. Captures you send from this browser appear here.",
+      ),
     );
     expect(element("#history-list").hidden).toBe(true);
+  });
+
+  describe("recent captures from this browser", () => {
+    const recent = [{ vault: pairedVault, itemId: 47, title: "Calibration cube" }];
+
+    /** Open History on a page that is no model, with one capture remembered. */
+    async function openHistory(status: () => Response) {
+      await fakeBrowser.storage.local.set({
+        vault: pairedVault,
+        deviceCredential: "test-device",
+        recentCaptures: recent,
+      });
+      fakeBrowser.tabs.query = vi
+        .fn()
+        .mockResolvedValue([{ id: 42, title: "Pull requests", url: "https://github.com/pulls" }]);
+      vi.stubGlobal("fetch", async (url: string) => {
+        if (url.endsWith("/health")) return readyVault();
+        if (url.endsWith("/inbox/47/capture-status")) return status();
+        return response({});
+      });
+      await import("../popup.ts");
+      await vi.waitFor(() => expect(element("#connection-title").textContent).toBe("Connected"));
+      button("#tab-history").click();
+    }
+
+    it("lists them on any page", async () => {
+      await openHistory(() => response({ state: "completed", completion: "complete" }));
+
+      await vi.waitFor(() =>
+        expect(element("#history-list").textContent).toContain("Calibration cubeImported"),
+      );
+    });
+
+    it("follows one that PrintStash is still importing", async () => {
+      vi.stubGlobal("__PRINTSTASH_CAPTURE_TIMEOUT_MS__", 25);
+      let reads = 0;
+      await openHistory(() =>
+        response(
+          reads++ === 0
+            ? { state: "importing", completion: null }
+            : { state: "completed", completion: "complete" },
+        ),
+      );
+
+      await vi.waitFor(() =>
+        expect(element("#history-list").textContent).toContain("Calibration cubeImported"),
+      );
+    });
+
+    it("omits one PrintStash no longer has", async () => {
+      await openHistory(() => response({ detail: "pending_import_not_found" }, 404));
+
+      await vi.waitFor(() =>
+        expect(element("#history-message").textContent).toContain("Nothing captured yet."),
+      );
+      expect(element("#history-list").hidden).toBe(true);
+    });
+
+    it("forgets them on disconnect", async () => {
+      await openHistory(() => response({ state: "completed", completion: "complete" }));
+
+      button("#edit-connection").click();
+      button("#disconnect").click();
+
+      await vi.waitFor(async () =>
+        expect(await fakeBrowser.storage.local.get("recentCaptures")).toEqual({}),
+      );
+    });
   });
 
   it("updates the launcher preview from Settings", async () => {
@@ -2587,7 +2659,10 @@ describe("popup browser adapters", () => {
         expect(button("#open-inbox").hidden).toBe(true);
         expect(element("#manual-file-panel").hidden).toBe(true);
         expect(element("#candidate-panel").hidden).toBe(true);
-        expect(await fakeBrowser.storage.local.get()).toEqual(stored);
+        expect(await fakeBrowser.storage.local.get()).toEqual({
+          ...stored,
+          recentCaptures: expect.any(Array),
+        });
       },
     );
 
@@ -2600,7 +2675,10 @@ describe("popup browser adapters", () => {
         expect(element("#status").textContent).toContain("insufficient_scope");
         expect(button("#capture").disabled).toBe(false);
         expect(element("#manual-file-panel").hidden).toBe(false);
-        expect(await fakeBrowser.storage.local.get()).toEqual(stored);
+        expect(await fakeBrowser.storage.local.get()).toEqual({
+          ...stored,
+          recentCaptures: expect.any(Array),
+        });
       },
     );
 
@@ -3591,6 +3669,202 @@ describe("popup browser adapters", () => {
     );
     await vi.waitFor(() => expect(button("#open-inbox").textContent).toBe("Open in PrintStash"));
     expect(element("#transfer-progress").hidden).toBe(true);
+  });
+
+  describe("while PrintStash adds the files", () => {
+    const planterPage = "https://makerworld.com/en/models/52226#profileId-58047";
+
+    /** Import one MakerWorld package up to the point where only PrintStash is working. */
+    async function importPlanter() {
+      await fakeBrowser.storage.local.set(pairedDevice);
+      fakeBrowser.tabs.query = vi
+        .fn()
+        .mockResolvedValue([{ id: 42, title: "Torch planter", url: planterPage }]);
+      fakeBrowser.scripting.executeScript = vi
+        .fn()
+        .mockResolvedValueOnce([{ result: null }])
+        .mockResolvedValueOnce([{ result: { pageTitle: "Torch planter", jsonLd: [] } }])
+        .mockResolvedValueOnce([
+          {
+            result: {
+              ok: true,
+              metadata: {
+                fixtureVersion: "makerworld-design-service-v1",
+                sourceItemId: "52226",
+                source: { title: "Torch planter" },
+                files: [{ id: "58047", filename: "planter.3mf", fileType: "other" }],
+              },
+            },
+          },
+        ])
+        .mockResolvedValueOnce([{ result: [] }])
+        .mockResolvedValueOnce([
+          {
+            result: {
+              ok: true,
+              links: [{ id: "58047", url: "https://makerworld.bblmw.com/planter.3mf" }],
+            },
+          },
+        ]);
+      vi.stubGlobal("XMLHttpRequest", undefined);
+      const importing = deferred<Response>();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, options: RequestInit = {}) => {
+          const url = new URL(String(input));
+          const path = url.pathname;
+          if (path.endsWith("/health"))
+            return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+          if (path.endsWith("/capture-capabilities"))
+            return response({
+              owner_user_id: 9,
+              import_intent: true,
+              resumable_slots: true,
+              resumable_gallery: true,
+            });
+          if (path.endsWith("/capture-source-status")) return response([]);
+          if (path.endsWith("/capture-sessions"))
+            return response({ item: { id: 90, state: "captured" }, slots: [], recoverable: true });
+          if (url.href === "https://makerworld.bblmw.com/planter.3mf")
+            return new Response(new Uint8Array([1, 2, 3, 4]), {
+              headers: { "Content-Type": "application/octet-stream", "Content-Length": "4" },
+            });
+          if (path.endsWith("/90/capture-files"))
+            return response({
+              ...JSON.parse(stringBody(options)),
+              id: "slot-1",
+              source_file_id: "58047",
+            });
+          if (path.endsWith("/capture-upload-slots/slot-1")) return response({});
+          if (path.endsWith("/90/capture-upload-finalize")) return response({ id: 90 });
+          if (path.endsWith("/90/capture-status")) return importing.promise;
+          throw new Error(`Unexpected request: ${url.href}`);
+        }),
+      );
+      await import("../popup.ts");
+      await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+      button("#capture").click();
+      await vi.waitFor(() => expect(button("#capture").textContent).toBe("Import"));
+      button("#capture").click();
+      await vi.waitFor(() =>
+        expect(element("#status").textContent).toContain("Importing into PrintStash…"),
+      );
+      return importing;
+    }
+
+    it("remembers the capture for History", async () => {
+      await importPlanter();
+
+      expect(await fakeBrowser.storage.local.get("recentCaptures")).toEqual({
+        recentCaptures: [{ vault: pairedVault, itemId: 90, title: "Torch planter" }],
+      });
+    });
+
+    it("replaces the import form with progress", async () => {
+      await importPlanter();
+
+      expect(element("#import-progress").hidden).toBe(false);
+      expect(element("#import-progress-title").textContent).toBe("Adding to your library");
+      expect(element("#import-panel").dataset.importing).toBe("confirming");
+      expect(button("#capture").hidden).toBe(true);
+    });
+
+    it("offers PrintStash without waiting for the import", async () => {
+      await importPlanter();
+
+      button("#open-pending").click();
+
+      expect(fakeBrowser.tabs.create).toHaveBeenCalledWith({
+        url: "https://prints.example.com/inbox/90",
+      });
+    });
+
+    it("stops waiting without calling the import cancelled", async () => {
+      await importPlanter();
+
+      expect(button("#cancel-import").textContent).toBe("Stop waiting");
+      button("#cancel-import").click();
+
+      await settle();
+
+      expect(element("#status").textContent).toContain("Import continues in PrintStash.");
+      expect(button("#open-inbox").textContent).toBe("Open in PrintStash");
+      expect(element("#import-progress").hidden).toBe(true);
+    });
+
+    it("shows only the receipt once the import completes", async () => {
+      const importing = await importPlanter();
+
+      importing.resolve(
+        response({ state: "completed", completion: "complete", resulting_model_id: 91 }),
+      );
+
+      await vi.waitFor(() => expect(button("#open-inbox").textContent).toBe("Open in PrintStash"));
+      expect(element("#import-progress").hidden).toBe(true);
+      expect(element("#import-panel").dataset.importing).toBeUndefined();
+      expect(element("#open-pending").hidden).toBe(true);
+    });
+  });
+
+  it("stops using a connection removed in another window", async () => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
+      String(input).endsWith("/health") ? readyVault() : response({}),
+    );
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+
+    await fakeBrowser.storage.local.remove(["deviceCredential"]);
+
+    await vi.waitFor(() => expect(button("#capture").hidden).toBe(true));
+    expect(element("#status").textContent).toContain("changed in another window");
+  });
+
+  it("enables Import when the capture settings never answer", async () => {
+    vi.stubGlobal("__PRINTSTASH_CAPTURE_TIMEOUT_MS__", 30);
+    await fakeBrowser.storage.local.set(pairedDevice);
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, options: RequestInit = {}) => {
+      const url = String(input);
+      if (url.endsWith("/health"))
+        return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+      return new Promise<Response>((_resolve, reject) =>
+        options.signal?.addEventListener("abort", () => reject(new DOMException("", "AbortError"))),
+      );
+    });
+    await import("../popup.ts");
+
+    await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+  });
+
+  it("does not import once the tab shows another publication", async () => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, options: RequestInit = {}) => {
+      const url = new URL(String(input));
+      requests.push(`${options.method ?? "GET"} ${url.pathname}`);
+      if (url.pathname.endsWith("/health")) return readyVault();
+      return response({});
+    });
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+    fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
+      {
+        id: 42,
+        title: "GTA wasted lamp",
+        url: "https://www.printables.com/model/999-gta-wasted-lamp",
+      },
+    ]);
+
+    vi.mocked(fakeBrowser.scripting.executeScript).mockClear();
+
+    button("#capture").click();
+
+    await vi.waitFor(() =>
+      expect(element("#status").textContent).toContain("This tab now shows another model."),
+    );
+    expect(element("#page").textContent).toContain("GTA wasted lamp");
+    expect(fakeBrowser.scripting.executeScript).not.toHaveBeenCalled();
+    expect(requests.filter((request) => request.startsWith("POST"))).toEqual([]);
   });
 
   it("shows the whole transfer's progress while a package downloads, and clears it on cancel", async () => {

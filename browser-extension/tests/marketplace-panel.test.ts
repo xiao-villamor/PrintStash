@@ -95,6 +95,75 @@ describe("marketplace panel", () => {
     expect(button.getAttribute("aria-expanded")).toBe("true");
   });
 
+  describe("when the tab moves to another publication", () => {
+    const other = "https://www.thingiverse.com/thing:2";
+    let page = model;
+    const frame = () => host().shadowRoot!.querySelector("iframe")!;
+    const launch = () => host().shadowRoot!.querySelector("button")!;
+    const navigate = (url: string) => {
+      page = url;
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    };
+    const report = (busy: boolean) =>
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "printstash-panel-busy", busy },
+          origin: "chrome-extension://test",
+          source: frame().contentWindow,
+        }),
+      );
+    beforeEach(() => {
+      page = model;
+      mountMarketplacePanel(frameUrl, preferences(), () => page);
+      launch().click();
+    });
+
+    it("closes the panel of the publication left behind", () => {
+      const first = frame();
+      navigate(other);
+      expect(first.isConnected).toBe(false);
+      expect(frame().hasAttribute("src")).toBe(false);
+      expect(launch().getAttribute("aria-expanded")).toBe("false");
+      launch().click();
+      expect(frame().src).toBe(frameUrl);
+    });
+
+    it("keeps the panel on another page of the same publication", () => {
+      const first = frame();
+      navigate(`${model}/files`);
+      expect(frame()).toBe(first);
+      expect(first.dataset.state).toBe("open");
+    });
+
+    it("keeps a running import on screen", () => {
+      const first = frame();
+      report(true);
+      navigate(other);
+      expect(frame()).toBe(first);
+      expect(first.dataset.state).toBe("open");
+    });
+
+    it("starts fresh when a finished import's panel is reopened", () => {
+      const first = frame();
+      report(true);
+      navigate(other);
+      report(false);
+      launch().click();
+      launch().click();
+      expect(frame()).not.toBe(first);
+      expect(frame().dataset.state).toBe("open");
+    });
+
+    it("opens fresh after a move that announced no navigation", () => {
+      const first = frame();
+      launch().click();
+      page = other;
+      launch().click();
+      expect(frame()).not.toBe(first);
+      expect(frame().src).toBe(frameUrl);
+    });
+  });
+
   describe("while its exit animates", () => {
     function openPanel() {
       mount();

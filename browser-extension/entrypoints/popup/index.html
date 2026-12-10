@@ -80,6 +80,10 @@
                 file.
               </p>
             </section>
+            <div id="import-progress" class="import-progress" hidden>
+              <span class="spinner" aria-hidden="true"></span>
+              <h2 id="import-progress-title">Sending to PrintStash</h2>
+            </div>
             <p id="import-hint" class="section-description" hidden></p>
             <div id="file-summary" class="capture-row" hidden>
               <span id="file-count">Files</span>
@@ -199,6 +203,9 @@
             <p id="transfer-bytes" class="transfer-bytes"></p>
           </div>
           <button id="capture" class="primary" type="button" disabled>Send to PrintStash</button>
+          <button id="open-pending" class="text-button" type="button" hidden>
+            Open in PrintStash
+          </button>
           <button id="cancel-import" class="text-button" type="button" hidden>Cancel import</button>
           <button id="open-inbox" class="primary" type="button" hidden>Review in PrintStash</button>
           <button id="import-again" class="text-button" type="button" hidden>Import again</button>
@@ -214,12 +221,7 @@
       >
         <h1>Capture history</h1>
         <p id="history-message" class="section-description" role="status"></p>
-        <ul
-          id="history-list"
-          class="history-list"
-          aria-label="Previous captures of this page"
-          hidden
-        ></ul>
+        <ul id="history-list" class="history-list" aria-label="Recent captures" hidden></ul>
       </section>
 
       <section

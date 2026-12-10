@@ -44,7 +44,13 @@ import {
 } from "./launcher-preferences.ts";
 import { POPUP_TABS, popupTabs, type PopupTab } from "./popup-tabs.ts";
 import { captureReviewUrl } from "./capture-result.ts";
-import { previousCaptures, captureHistoryLabel } from "./source-history.ts";
+import {
+  previousCaptures,
+  captureHistoryLabel,
+  recentCaptures,
+  rememberCapture,
+  type PreviousCapture,
+} from "./source-history.ts";
 import {
   CaptureOperationOwner,
   CaptureRetiredError,
@@ -214,6 +220,9 @@ const collection = collectionCombobox(
 );
 const captureButton = requiredElement("#capture", HTMLButtonElement);
 const cancelImportButton = requiredElement("#cancel-import", HTMLButtonElement);
+const importProgress = requiredElement("#import-progress", HTMLElement);
+const importProgressTitle = requiredElement("#import-progress-title", HTMLElement);
+const openPendingButton = requiredElement("#open-pending", HTMLButtonElement);
 const reviewBeforeImporting = requiredElement("#review-before-importing", HTMLInputElement);
 const importAgainButton = requiredElement("#import-again", HTMLButtonElement);
 const inboxButton = requiredElement("#open-inbox", HTMLButtonElement);
@@ -302,6 +311,7 @@ let activeTab: PopupTab = "capture";
 let tabTouched = false;
 let tabBeforeEdit: PopupTab = "capture";
 let historyRequest = 0;
+let historyTimer: ReturnType<typeof setTimeout> | undefined;
 let launcher = defaultLauncherPreferences();
 let permittedSite: string | null = null;
 let activePage: Page | null = null;
@@ -331,6 +341,11 @@ let resumingImport = false;
 let checkingImportContext = false;
 let importContext: AbortController | null = null;
 let importBusy = false;
+/** Files are on their way, as opposed to still being looked up. */
+let transferring = false;
+/** Set while only PrintStash is working: where the user can watch it. */
+let confirmingUrl: string | null = null;
+let reportedBusy = false;
 const captureOperations = new CaptureOperationOwner();
 /** The confirmed publication and the adapter that discovered it. */
 let pendingSelection: { draft: BrowserCaptureMessage; adapter: ProviderAdapter } | null = null;
@@ -358,6 +373,9 @@ declare global {
 }
 
 const PERMISSION_CHECK_DEADLINE_MS = 10_000;
+const CAPTURE_SETTINGS_DEADLINE_MS = 10_000;
+const HISTORY_DEADLINE_MS = 10_000;
+const HISTORY_REFRESH_MS = 3_000;
 
 function captureTimeoutMs(defaultMs: number) {
   const configured = globalThis.__PRINTSTASH_CAPTURE_TIMEOUT_MS__;
@@ -484,6 +502,8 @@ function retireCapture() {
   coverInput.value = "";
   renderCover();
   importBusy = false;
+  transferring = false;
+  confirmingUrl = null;
   setButtonBusy(captureButton, false);
   showTransfer(null);
   clearCandidateSelection();
@@ -550,9 +570,17 @@ async function confirmCapture(
 ) {
   // The bytes have arrived; a full bar would read as finished while PrintStash imports.
   showTransfer(null);
+  await rememberCapture(browser.storage, {
+    vault: capture.config.vault,
+    itemId: Number(new URL(url).pathname.split("/").at(-1)),
+    title: (pageLabel.textContent ?? "").slice(0, 200),
+  }).catch(() => {});
+  capture.assertCurrent();
   if (onReady === "import") {
     const itemId = Number(new URL(url).pathname.split("/").at(-1));
+    confirmingUrl = url;
     showStatus("Importing into PrintStash…");
+    renderImportAvailability();
     const deadline = Date.now() + 90_000;
     while (Date.now() < deadline) {
       let item;
@@ -561,6 +589,8 @@ async function confirmCapture(
           captureProgress(capture.config.vault, capture.authorization, itemId, signal),
         );
       } catch (error) {
+        // A cancelled status read has nothing left to report.
+        capture.assertCurrent();
         if (error instanceof CaptureRetiredError || error instanceof CaptureAuthenticationError)
           throw error;
         break;
@@ -610,7 +640,12 @@ async function primeImportContext(config: Config, authorization: string) {
   resumingImport = false;
   renderImportAvailability();
   try {
-    const account = await captureAccount(config.vault, authorization, controller.signal);
+    const account = await captureAccount(
+      config.vault,
+      authorization,
+      controller.signal,
+      captureTimeoutMs(CAPTURE_SETTINGS_DEADLINE_MS),
+    );
     const defaults = await importPreferences.defaults(config.vault, account);
     if (controller.signal.aborted) return;
     importAccount = account;
@@ -989,6 +1024,32 @@ function renderImportAvailability() {
       : "Keep this popup open until it finishes.";
   } else if (pendingManualCapture) {
     importHint.textContent = "Automatic download was unavailable.";
+  }
+  renderImportProgress(canCapture);
+}
+
+/** Once files are moving, the form gives way to what is happening to them. */
+function renderImportProgress(canCapture: boolean) {
+  const importing = importBusy && transferring;
+  if (importing) importPanel.dataset.importing = confirmingUrl ? "confirming" : "sending";
+  else delete importPanel.dataset.importing;
+  importProgress.hidden = !importing;
+  importProgressTitle.textContent = confirmingUrl
+    ? "Adding to your library"
+    : "Sending to PrintStash";
+  captureButton.hidden = !canCapture || importing;
+  openPendingButton.hidden = !(importing && confirmingUrl);
+  cancelImportButton.textContent = confirmingUrl ? "Stop waiting" : "Cancel import";
+  if (importing && confirmingUrl)
+    importHint.textContent =
+      "PrintStash has your files. Large models and many images can take a minute.";
+  // The page panel keeps a running import's frame when the tab moves on.
+  if (panelMode && importing !== reportedBusy && activePage?.url) {
+    reportedBusy = importing;
+    window.parent.postMessage(
+      { type: "printstash-panel-busy", busy: importing },
+      new URL(activePage.url).origin,
+    );
   }
 }
 
@@ -1632,7 +1693,13 @@ disconnectButton.addEventListener("click", async () => {
   retireCapture();
   const builtInPermission = previous ? hasBuiltInVaultPermission(previous) : false;
   try {
-    await browser.storage.remove(["apiKey", "username", "deviceCredential", "deviceName"]);
+    await browser.storage.remove([
+      "apiKey",
+      "username",
+      "deviceCredential",
+      "deviceName",
+      "recentCaptures",
+    ]);
   } catch (error) {
     showStatus(`Couldn't remove the stored browser credential. ${messageFrom(error)}`, "error");
     lockConnection(false);
@@ -1741,6 +1808,7 @@ async function runCapture() {
   let focusReview = false;
   importBusy = true;
   const discovering = isRichProvider(activeSource) && !pendingSelection && !pendingManualCapture;
+  transferring = !discovering;
   setButtonBusy(captureButton, true, discovering ? "Finding files and images…" : "Sending…");
   renderImportAvailability();
   showStatus();
@@ -1779,6 +1847,9 @@ async function runCapture() {
     const provider = activePage?.url ? sourcePublication(activePage.url)?.code : undefined;
     if (provider && !pendingManualCapture)
       await ensureOriginPermissions(marketplaceAccessOrigins(provider));
+    capture.assertCurrent();
+    // After the permission prompt, which needs the click's activation.
+    if (await followMovedTab()) return;
     capture.assertCurrent();
     if (pendingManualCapture) {
       const manual = pendingManualCapture;
@@ -1927,6 +1998,8 @@ async function runCapture() {
     }
     const pageUrl = activePage?.url;
     if (!pageUrl) throw new Error("The active tab has no capture URL.");
+    transferring = true;
+    renderImportAvailability();
     const result = await capture.run((signal) =>
       captureModelPage({
         ...capture.config,
@@ -1996,6 +2069,8 @@ async function runCapture() {
   } finally {
     if (captureOperations.finish(capture)) {
       importBusy = false;
+      transferring = false;
+      confirmingUrl = null;
       setButtonBusy(captureButton, false);
       showTransfer(null);
       if (pendingSelection) {
@@ -2020,14 +2095,71 @@ async function runCapture() {
  */
 cancelImportButton.addEventListener("click", () => {
   if (!importBusy) return;
+  const accepted = confirmingUrl;
   captureOperations.retire();
   importBusy = false;
+  transferring = false;
+  confirmingUrl = null;
   setButtonBusy(captureButton, false);
   showTransfer(null);
   renderImportAvailability();
+  // Once PrintStash has the files, it finishes the import whatever happens here.
+  if (accepted) {
+    showCaptureOutcome("Import continues in PrintStash.", accepted, "Open in PrintStash", "");
+    return;
+  }
   showStatus("Import cancelled.");
   captureButton.focus();
 });
+
+// Another window can remove or replace the connection this view captured with.
+extensionApi.storage.onChanged.addListener((changes) => {
+  const mine = connectedConfig;
+  if (connectionLocked || !mine) return;
+  const replaced = (["vault", "deviceCredential", "apiKey"] as const).some((key) => {
+    const change = changes[key] as { newValue?: unknown } | undefined;
+    // A removed value has no new one.
+    return change !== undefined && (change.newValue ?? undefined) !== mine[key];
+  });
+  if (!replaced) return;
+  retireCapture();
+  clearInboxAction();
+  connectedConfig = null;
+  connectedProfile = null;
+  accessToken = null;
+  editingConnection = false;
+  connectionPanel.hidden = false;
+  cancelButton.hidden = true;
+  disconnectButton.hidden = true;
+  renderConnection("disconnected");
+  showStatus("The PrintStash connection changed in another window. Reopen this panel to use it.");
+});
+
+openPendingButton.addEventListener("click", () => {
+  if (confirmingUrl) browser.tabs.create({ url: confirmingUrl });
+});
+
+/**
+ * Marketplaces change publication without loading a document, so the tab may no
+ * longer show what this view read. Nothing may be saved to the one left behind.
+ */
+async function followMovedTab(): Promise<boolean> {
+  const shown = activePage?.url ? sourcePublication(activePage.url) : null;
+  if (!shown) return false;
+  const [page] = await captureTabs();
+  const current = page?.url ? sourcePublication(page.url) : null;
+  if (!page || !current || (current.code === shown.code && current.itemId === shown.itemId))
+    return false;
+  retireCapture();
+  clearInboxAction();
+  activePage = page;
+  renderActivePage();
+  showStatus("This tab now shows another model. Check the title, then import.");
+  const authorization = accessToken || connectedConfig?.deviceCredential;
+  if (importIntentSupported && connectedConfig && authorization)
+    void primeImportContext(connectedConfig, authorization);
+  return true;
+}
 
 inboxButton.addEventListener("click", () => {
   if (inboxButton.dataset.url) browser.tabs.create({ url: inboxButton.dataset.url });
@@ -2039,54 +2171,130 @@ enablePanel.textContent = "Enable panel on this site";
 enablePanel.className = "text-button text-action";
 enablePanel.hidden = true;
 sourceActions.append(enablePanel);
-async function refreshCaptureHistory() {
+interface HistoryRow {
+  id: number;
+  title: string;
+  /** Null when its state could not be read. */
+  status: Pick<PreviousCapture, "state" | "completion"> | null;
+  url: string;
+}
+
+/** The recent captures that PrintStash still has, with where each one stands. */
+async function recentRows(vault: string, authorization: string): Promise<HistoryRow[]> {
+  const recent = await recentCaptures(browser.storage, vault);
+  const rows = await Promise.all(
+    recent.map(async ({ itemId, title }): Promise<HistoryRow | null> => {
+      const url = captureReviewUrl(vault, { id: itemId });
+      try {
+        const item = await captureProgress(
+          vault,
+          authorization,
+          itemId,
+          AbortSignal.timeout(HISTORY_DEADLINE_MS),
+        );
+        return {
+          id: itemId,
+          title,
+          status: item,
+          url: item.resulting_model_id ? `${vault}/models/${item.resulting_model_id}` : url,
+        };
+      } catch (error) {
+        const gone =
+          error instanceof CaptureResponseError &&
+          error.diagnosticCode === "pending_import_not_found";
+        return gone ? null : { id: itemId, title, status: null, url };
+      }
+    }),
+  );
+  return rows.filter((row) => row !== null);
+}
+
+/** What the server knows about the page in front of the user, whoever sent it. */
+async function pageRows(vault: string, authorization: string): Promise<HistoryRow[]> {
+  const url = activePage?.url;
+  if (!url || !activeSource || !marketplaceOrigin(url)) return [];
+  const items = await previousCaptures(vault, authorization, url);
+  return items.map((item) => ({
+    id: item.id,
+    title: `#${item.id}`,
+    status: item,
+    url: item.resulting_model_id
+      ? `${vault}/models/${item.resulting_model_id}`
+      : captureReviewUrl(vault, item),
+  }));
+}
+
+function historyRow(row: HistoryRow) {
+  const element = document.createElement("li");
+  const facts = document.createElement("div");
+  const title = document.createElement("strong");
+  title.textContent = row.title;
+  title.title = row.title;
+  const state = document.createElement("span");
+  state.className = "history-state";
+  state.textContent = row.status ? captureHistoryLabel(row.status) : "Status unavailable";
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "text-button";
+  open.textContent = "Open";
+  open.setAttribute("aria-label", `Open capture #${row.id}`);
+  open.addEventListener("click", () => browser.tabs.create({ url: row.url }));
+  facts.append(title, state);
+  element.append(facts, open);
+  return element;
+}
+
+const SETTLED_CAPTURES = ["completed", "failed", "review", "dismissed"];
+
+/** `quiet` refreshes what is on screen without returning to the loading state. */
+async function refreshCaptureHistory(quiet = false) {
   const request = ++historyRequest;
   const config = connectedConfig;
   const authorization = accessToken || config?.deviceCredential;
-  const url = activePage?.url;
-  historyList.replaceChildren();
-  historyList.hidden = true;
-  historyMessage.hidden = false;
+  clearTimeout(historyTimer);
+  if (!quiet) {
+    historyList.replaceChildren();
+    historyList.hidden = true;
+    historyMessage.hidden = false;
+    historyMessage.textContent = "Loading captures…";
+  }
   if (!config || !authorization) {
-    historyMessage.textContent = "Connect to PrintStash to see previous captures.";
+    historyList.hidden = true;
+    historyMessage.hidden = false;
+    historyMessage.textContent = "Connect to PrintStash to see your captures.";
     return;
   }
-  if (!url || !activeSource || !marketplaceOrigin(url)) {
-    historyMessage.textContent = "No capture history for this page.";
-    return;
-  }
-  historyMessage.textContent = "Loading previous captures…";
   try {
-    const items = await previousCaptures(config.vault, authorization, url);
+    const [page, recent] = await Promise.all([
+      pageRows(config.vault, authorization),
+      recentRows(config.vault, authorization),
+    ]);
     if (historyRequest !== request) return;
-    if (!items.length) {
-      historyMessage.textContent = "No previous captures of this page.";
-      return;
-    }
-    historyMessage.hidden = true;
-    historyList.hidden = false;
-    for (const item of items) {
-      const row = document.createElement("li");
-      const facts = document.createElement("div");
-      const identifier = document.createElement("strong");
-      identifier.textContent = `#${item.id}`;
-      const state = document.createElement("span");
-      state.className = "history-state";
-      state.textContent = captureHistoryLabel(item);
-      const open = document.createElement("button");
-      open.type = "button";
-      open.className = "text-button";
-      open.textContent = "Open";
-      open.setAttribute("aria-label", `Open capture #${item.id}`);
-      open.addEventListener("click", () =>
-        browser.tabs.create({ url: captureReviewUrl(config.vault, item) }),
+    const titles = new Map(recent.map((row) => [row.id, row.title]));
+    const rows = [
+      ...page.map((row) => ({ ...row, title: titles.get(row.id) ?? row.title })),
+      ...recent.filter((row) => !page.some((listed) => listed.id === row.id)),
+    ];
+    historyList.replaceChildren(...rows.map(historyRow));
+    historyList.hidden = rows.length === 0;
+    historyMessage.hidden = rows.length > 0;
+    historyMessage.textContent = rows.length
+      ? ""
+      : "Nothing captured yet. Captures you send from this browser appear here.";
+    // Follow imports that are still running for as long as History is open.
+    if (
+      activeTab === "history" &&
+      rows.some((row) => row.status && !SETTLED_CAPTURES.includes(row.status.state))
+    )
+      historyTimer = setTimeout(
+        () => void refreshCaptureHistory(true),
+        captureTimeoutMs(HISTORY_REFRESH_MS),
       );
-      facts.append(identifier, state);
-      row.append(facts, open);
-      historyList.append(row);
-    }
   } catch {
-    if (historyRequest === request) historyMessage.textContent = "Capture history is unavailable.";
+    if (historyRequest !== request) return;
+    historyList.hidden = true;
+    historyMessage.hidden = false;
+    historyMessage.textContent = "Capture history is unavailable.";
   }
 }
 

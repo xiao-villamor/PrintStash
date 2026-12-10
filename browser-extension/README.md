@@ -9,7 +9,7 @@ instance.
 ## Chrome Web Store package
 
 Run `pnpm install --frozen-lockfile && pnpm package:chrome` to validate the
-extension and generate `.output/printstash-browser-extension-0.14.2-chrome.zip`
+extension and generate `.output/printstash-browser-extension-0.15.0-chrome.zip`
 (the filename follows `package.json`). The ZIP contains the production extension
 with its manifest at the root. Chrome and Edge exclude Firefox-specific metadata.
 
@@ -17,8 +17,8 @@ Open **Actions → CI**, select a run, and download
 `printstash-browser-extension-<version>-chrome.zip` from **Artifacts**.
 The **Browser extension** job installs that ZIP in Chrome and tests pairing
 across a browser restart, unsupported tabs, Printables manual attachment, and
-MakerWorld transfers against clean Docker installs of PrintStash v0.15.1 and v0.16.0.
-It publishes the ZIP for 30 days after both server runs pass. Use **Run workflow**
+MakerWorld transfers against clean Docker installs of PrintStash v0.15.1, v0.16.0, v0.17.0 and v0.17.1.
+It publishes the ZIP for 30 days after those server runs pass. Use **Run workflow**
 on `main` to generate a fresh package on demand.
 
 Run `pnpm test:store-capture` after packaging to repeat the Chrome checks locally.

@@ -741,9 +741,14 @@ main:has(#view-settings:not([hidden])) {
 }
 
 .history-list li > div {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-8);
+  display: grid;
+  min-width: 0;
+}
+
+.history-list strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .history-state {
@@ -1157,5 +1162,55 @@ button:active:not(:disabled),
   .file-picker input:enabled + label.file-picker-button:active,
   .gallery-option:active {
     transform: none;
+  }
+}
+
+/* A running import replaces the form: only the publication and its progress stay. */
+#import-panel[data-importing] > :not(#page-context, #import-progress, #import-hint) {
+  display: none;
+}
+
+/* The progress heading and hint already say it; the status stays for screen readers. */
+#view-capture:has(#import-panel[data-importing="confirming"]) #status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.import-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.import-progress h2 {
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--popup-strong);
+}
+
+.spinner {
+  box-sizing: border-box;
+  flex: none;
+  width: var(--space-16);
+  height: var(--space-16);
+  border: 2px solid var(--border);
+  border-top-color: var(--ring);
+  border-radius: 50%;
+  animation: import-spin calc(var(--duration-slow) * 3) linear infinite;
+}
+
+@keyframes import-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
   }
 }
