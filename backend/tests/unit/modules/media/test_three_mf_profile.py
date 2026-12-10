@@ -274,7 +274,7 @@ def model_naming(*applications: str, after: str = "") -> str:
 
 
 class TestReadSlicer:
-    def test_padded_orca_alias_with_duplicate_tags_and_orca_settings(self, tmp_path):
+    def test_padded_orca_alias_with_duplicate_version_tags(self, tmp_path):
         model = model_naming("BambuStudio-02.06.00.51").replace(
             "<resources/>",
             '<metadata name="OrcaSlicer">2.4.0</metadata>' * 2 + "<resources/>",

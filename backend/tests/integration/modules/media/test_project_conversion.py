@@ -96,7 +96,7 @@ class TestWrite:
             ("bambu-resaved-by-orca", ProjectSlicer.ORCA_SLICER, "enabled"),
         ],
     )
-    def test_real_projects_keep_geometry_and_plate_placements(
+    def test_preserves_native_project_geometry(
         self, tmp_path, name, slicer, shell
     ):
         source = (FIXTURES_DIR / "project-conversion" / f"{name}.3mf").read_bytes()
