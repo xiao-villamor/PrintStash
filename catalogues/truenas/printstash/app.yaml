@@ -1,10 +1,10 @@
-app_version: 0.16.0
+app_version: 0.17.0
 capabilities: []
 categories:
 - productivity
 changelog_url: https://github.com/xiao-villamor/PrintStash/releases
 date_added: '2026-10-21'
-description: Open-source, self-hosted library for 3D printing. Organize your models,
+description: Source-available, self-hosted 3D printing workspace, from model library to printer. Organize your models,
   keep the G-code that works, and manage your printers from one web app.
 home: https://printstash.org
 host_mounts: []
@@ -34,4 +34,4 @@ sources:
 - https://github.com/xiao-villamor/PrintStash/pkgs/container/printstash
 title: PrintStash
 train: community
-version: 1.0.3
+version: 1.0.4

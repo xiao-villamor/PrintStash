@@ -153,10 +153,13 @@ PROVIDER_DEFINITIONS: Mapping[ProviderId, ProviderDefinition] = MappingProxyType
                 Capability.LIST_FILES,
                 Capability.DELETE_FILE,
                 Capability.SERVER_INFO,
+                Capability.PRINT_HISTORY,
                 support_level="beta",
                 support_notes=(
                     "OctoPrint support is beta pending broader hardware validation.",
                     "Raw G-code controls and measured filament consumption are unavailable.",
+                    "Print history keeps only the latest run of each file, and counts a "
+                    "cancel as a failure.",
                 ),
                 accepted_print_formats=(PrintArtifactFormat.GCODE_TEXT,),
             ),
@@ -171,11 +174,13 @@ PROVIDER_DEFINITIONS: Mapping[ProviderId, ProviderDefinition] = MappingProxyType
                 *_CONTROL_AND_STATUS,
                 Capability.SERVER_INFO,
                 Capability.UPLOAD,
+                Capability.PRINT_HISTORY,
                 support_level="beta",
                 support_notes=(
                     "Centauri Carbon uses local SDCP; Carbon 2 uses local authenticated MQTT.",
                     "Upload runs over plain HTTP, independent of the SDCP/MQTT control channel.",
-                    "File inventory, deletion, and print-history import remain unavailable.",
+                    "Print history is read only while the printer is not printing.",
+                    "File inventory and deletion remain unavailable.",
                 ),
                 accepted_print_formats=(PrintArtifactFormat.GCODE_TEXT,),
             ),

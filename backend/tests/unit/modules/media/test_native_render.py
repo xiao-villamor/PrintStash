@@ -19,6 +19,7 @@ from printstash_core.mesh.preview_profile import ThumbnailSupersample
 from app.core.config import _overlay
 from app.modules.media import mesh_render, native_render
 from app.modules.media.mesh_telemetry import NativeRenderState
+from tests.fixtures.native_extension import importable
 from tests.fixtures.native_extension import (
     native_extension_dir as native_extension_dir,
 )
@@ -125,6 +126,70 @@ class TestFallback:
         monkeypatch.setitem(sys.modules, "printstash_native", None)
 
         assert native_render.main(["--require"]) == 1
+
+
+class TestDelegatedVerification:
+    def test_explains_its_usage(self, capsys) -> None:
+        assert native_render.main([]) == 2
+        assert "usage:" in capsys.readouterr().out
+
+    def test_the_verify_child_refuses_without_the_module(self, monkeypatch) -> None:
+        monkeypatch.setitem(sys.modules, "printstash_native", None)
+
+        with pytest.raises(RuntimeError, match="native_render_kernels_unavailable"):
+            native_render.main(["--verify-default"])
+
+    def test_warm_starts_no_check_without_the_module(self, monkeypatch) -> None:
+        import subprocess
+
+        monkeypatch.setitem(sys.modules, "printstash_native", None)
+        monkeypatch.setattr(
+            subprocess, "run", lambda *_a, **_k: pytest.fail("no check to delegate")
+        )
+
+        native_render.warm()
+
+        assert native_render._verified == {}
+
+    def test_warm_records_no_verdict_when_the_check_cannot_start(
+        self, monkeypatch
+    ) -> None:
+        import subprocess
+
+        started: list[object] = []
+
+        def unavailable(*args, **_kwargs):
+            started.append(args)
+            raise OSError("interpreter missing")
+
+        monkeypatch.setattr(native_render, "kernels", lambda: _fake_extension())
+        monkeypatch.setattr(subprocess, "run", unavailable)
+
+        native_render.warm()
+
+        assert started
+        assert native_render._verified == {}
+        assert native_render.counters().delegated_checks == 0
+
+    def test_warm_records_no_verdict_from_a_failed_check(self, monkeypatch) -> None:
+        import subprocess
+
+        monkeypatch.setattr(native_render, "kernels", lambda: _fake_extension())
+        started: list[object] = []
+
+        def failed(*args, **_kwargs):
+            started.append(args)
+            return subprocess.CompletedProcess(
+                [], 1, stdout=b"verified=true\n", stderr=b"Traceback\nboom\n"
+            )
+
+        monkeypatch.setattr(subprocess, "run", failed)
+
+        native_render.warm()
+
+        assert started
+        assert native_render._verified == {}
+        assert native_render.counters().delegated_checks == 0
 
 
 class TestShaderRecognition:
@@ -314,3 +379,30 @@ class TestGpuRoute:
 
         assert image == core.encode_rendered_pixels(frame, output_format="WEBP")
         assert native_render.stats()["state"] is None
+
+
+class TestImportable:
+    """The import scope native tests use must not outlive them (#730)."""
+
+    def test_unloads_a_module_imported_inside_it(self, monkeypatch, tmp_path):
+        (tmp_path / "printstash_native.py").write_text("ABI = -1\n")
+        monkeypatch.delitem(sys.modules, "printstash_native", raising=False)
+
+        with pytest.MonkeyPatch.context() as scoped:
+            with importable(scoped, tmp_path):
+                import printstash_native  # noqa: F401
+
+        assert "printstash_native" not in sys.modules
+
+    def test_restores_a_module_loaded_before_it(self, monkeypatch, tmp_path):
+        (tmp_path / "printstash_native.py").write_text("ABI = -1\n")
+        earlier = ModuleType("printstash_native")
+        monkeypatch.setitem(sys.modules, "printstash_native", earlier)
+
+        with pytest.MonkeyPatch.context() as scoped:
+            with importable(scoped, tmp_path):
+                import printstash_native
+
+                assert printstash_native is not earlier
+
+        assert sys.modules["printstash_native"] is earlier

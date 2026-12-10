@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,7 @@ from printstash_core.printers.elegoo_centauri import (
     ElegooCentauriFactory,
     _call_supported_kwargs,
 )
+from printstash_core.printers.history import RunOutcome
 from printstash_core.printers.models import (
     ElegooCentauriConfig,
     OctoPrintConfig,
@@ -67,6 +69,9 @@ PRINTING_ENVELOPE = {
                 "filename": "cube.gcode",
                 "message": "Printing",
                 "print_duration": 120.0,
+                # Always present, so a run ID from an earlier reading never
+                # lingers in a merged snapshot.
+                "run_id": None,
             },
             "virtual_sdcard": {"progress": 0.25},
             "heater_bed": {"temperature": 59.5, "target": 60.0},
@@ -664,7 +669,259 @@ class TestSubscribeSnapshots:
         assert [snapshot.state for snapshot in received] == ["paused"]
 
 
+class _ReplyMessage:
+    """What pycentauri's SDCP ``_request`` returns: the parsed inner message."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.inner = {"Data": data}
+
+
+class HistoryConnection(FakeConnection):
+    """A Carbon answering SDCP 320 (task IDs) and 321 (task details)."""
+
+    def __init__(
+        self,
+        details: list[dict[str, Any]],
+        status: Status | None = None,
+    ) -> None:
+        super().__init__(status or _status(code=0), enable_control=False)
+        self.details = {detail["TaskId"]: detail for detail in details}
+        self.requests: list[tuple[int, dict[str, Any]]] = []
+
+    async def wait_for_mainboard(self) -> str:
+        return MAINBOARD_ID
+
+    async def _request(
+        self, cmd: int, data: dict[str, Any], mainboard_id: str
+    ) -> _ReplyMessage:
+        assert mainboard_id == MAINBOARD_ID
+        self.requests.append((cmd, data))
+        if cmd == 320:
+            # Newest first, as the printer lists them.
+            return _ReplyMessage({"HistoryData": list(reversed(self.details))})
+        if cmd == 321:
+            return _ReplyMessage(
+                {"HistoryDetailList": [self.details[i] for i in data["Id"]]}
+            )
+        raise AssertionError(f"unexpected SDCP command {cmd}")
+
+
+class CC2HistoryConnection(FakeConnection):
+    def __init__(self, tasks: list[dict[str, Any]]) -> None:
+        super().__init__(_status(code=0), enable_control=False)
+        self.tasks = tasks
+        self.methods: list[int] = []
+
+    async def _cc2_request(self, method: int, params: dict[str, Any]) -> dict[str, Any]:
+        self.methods.append(method)
+        return {"history_task_list": self.tasks}
+
+
+def _detail(task_id: str, begin: int, status: int = 1, **extra: Any) -> dict[str, Any]:
+    return {
+        "TaskId": task_id,
+        "TaskName": f"/local/{task_id}.gcode",
+        "BeginTime": begin,
+        "EndTime": begin + 600,
+        "TaskStatus": status,
+        **extra,
+    }
+
+
+class TestPrintHistory:
+    @pytest.mark.asyncio
+    async def test_reads_carbon_tasks_with_their_ids_oldest_first(self) -> None:
+        connection = HistoryConnection(
+            [_detail("a", 1_700_000_000), _detail("b", 1_700_001_000, status=3)]
+        )
+
+        page = await make_client(connection).print_history(since=None, limit=10)
+
+        assert [(run.run_id, run.filename) for run in page.runs] == [
+            ("a", "a.gcode"),
+            ("b", "b.gcode"),
+        ]
+        assert page.runs[0].started_at == datetime.fromtimestamp(1_700_000_000, tz=UTC)
+        assert page.runs[0].total_duration_s == 600
+        # SDCP status 3 is a run stopped before its last layer.
+        assert [run.outcome for run in page.runs] == [
+            RunOutcome.COMPLETED,
+            RunOutcome.CANCELLED,
+        ]
+        assert page.complete is True
+        assert connection.closed is True
+
+    @pytest.mark.asyncio
+    async def test_sends_only_the_specified_history_commands(self) -> None:
+        details = [_detail(f"t{index}", 1_700_000_000 + index) for index in range(45)]
+        connection = HistoryConnection(details)
+
+        await make_client(connection).print_history(since=None, limit=100)
+
+        # An unknown command can crash the printer's daemon: only 320, then
+        # 321 in batches small enough for one reply.
+        assert [cmd for cmd, _data in connection.requests] == [320, 321, 321, 321]
+        assert [len(data["Id"]) for cmd, data in connection.requests if cmd == 321] == [
+            20,
+            20,
+            5,
+        ]
+
+    @pytest.mark.asyncio
+    async def test_reads_nothing_while_the_printer_prints(self) -> None:
+        connection = HistoryConnection(
+            [_detail("a", 1_700_000_000)], status=_status(code=PRINTING_CODE)
+        )
+
+        with pytest.raises(ElegooCentauriError) as raised:
+            await make_client(connection).print_history(since=None, limit=10)
+
+        assert raised.value.code == "provider_busy"
+        assert connection.requests == []
+        assert connection.closed is True
+
+    @pytest.mark.asyncio
+    async def test_skips_tasks_without_an_outcome_or_start(self) -> None:
+        connection = HistoryConnection(
+            [
+                _detail("other", 1_700_000_000, status=0),
+                _detail("nostart", 0),
+                _detail("failed", 1_700_002_000, status=2),
+            ]
+        )
+
+        page = await make_client(connection).print_history(since=None, limit=10)
+
+        assert [(run.run_id, run.outcome) for run in page.runs] == [
+            ("failed", RunOutcome.FAILED)
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_full_page_continues_after_the_cursor(self) -> None:
+        connection = HistoryConnection(
+            [_detail(f"t{index}", 1_700_000_000 + index * 100) for index in range(4)]
+        )
+        since = datetime.fromtimestamp(1_700_000_100, tz=UTC)
+
+        page = await make_client(connection).print_history(since=since, limit=1)
+
+        # Strictly after the cursor, and a full page says more may follow.
+        assert [run.run_id for run in page.runs] == ["t2"]
+        assert page.complete is False
+
+    @pytest.mark.asyncio
+    async def test_reads_carbon_2_history_from_method_1036(self) -> None:
+        connection = CC2HistoryConnection(
+            [
+                {
+                    "task_id": "uuid-1",
+                    "task_name": "cube.gcode",
+                    "task_status": 2,
+                    "begin_time": 1_700_000_000,
+                    "end_time": 1_700_000_300,
+                },
+                {"task_id": "uuid-2", "task_name": "cube.gcode", "task_status": 7},
+            ]
+        )
+        client = make_client(
+            connection, model="elegoo_centauri_carbon_2", access_code=ACCESS_CODE
+        )
+
+        page = await client.print_history(since=None, limit=10)
+
+        assert connection.methods == [1036]
+        assert [(run.run_id, run.outcome) for run in page.runs] == [
+            ("uuid-1", RunOutcome.CANCELLED)
+        ]
+
+    @pytest.mark.asyncio
+    async def test_reads_millisecond_times_as_seconds(self) -> None:
+        connection = HistoryConnection([_detail("a", 1_700_000_000_000)])
+
+        page = await make_client(connection).print_history(since=None, limit=10)
+
+        assert page.runs[0].started_at == datetime.fromtimestamp(1_700_000_000, tz=UTC)
+
+    @pytest.mark.asyncio
+    async def test_an_end_before_the_start_is_not_a_run_end(self) -> None:
+        connection = HistoryConnection([_detail("a", 1_700_000_000, EndTime=5)])
+
+        page = await make_client(connection).print_history(since=None, limit=10)
+
+        assert page.runs[0].finished_at is None
+
+    @pytest.mark.asyncio
+    async def test_skips_entries_that_are_not_task_records(self) -> None:
+        class Garbled(HistoryConnection):
+            async def _request(
+                self, cmd: int, data: dict[str, Any], mainboard_id: str
+            ) -> _ReplyMessage:
+                if cmd == 321:
+                    return _ReplyMessage(
+                        {"HistoryDetailList": ["junk", self.details["a"]]}
+                    )
+                return await super()._request(cmd, data, mainboard_id)
+
+        carbon = await make_client(
+            Garbled([_detail("a", 1_700_000_000)])
+        ).print_history(since=None, limit=10)
+        carbon_2 = await make_client(
+            CC2HistoryConnection(
+                [
+                    "junk",
+                    {
+                        "task_id": "u",
+                        "task_name": "cube.gcode",
+                        "task_status": 1,
+                        "begin_time": 1_700_000_000,
+                    },
+                ]  # type: ignore[list-item]
+            ),
+            model="elegoo_centauri_carbon_2",
+            access_code=ACCESS_CODE,
+        ).print_history(since=None, limit=10)
+
+        assert [run.run_id for run in carbon.runs] == ["a"]
+        assert [run.run_id for run in carbon_2.runs] == ["u"]
+
+    @pytest.mark.asyncio
+    async def test_rejects_a_page_of_no_runs(self) -> None:
+        connection = HistoryConnection([])
+
+        with pytest.raises(ValueError, match="positive"):
+            await make_client(connection).print_history(since=None, limit=0)
+
+
+class TestRunIdentity:
+    def test_reports_the_task_id_of_the_current_run(self) -> None:
+        status = _status(
+            PrintInfo={
+                "Status": PRINTING_CODE,
+                "Filename": "cube.gcode",
+                "Progress": 25,
+                "CurrentTicks": 120,
+                "TaskId": "295cb186-daf5-4b84-9668-59a520e4640a",
+            }
+        )
+
+        print_stats = ElegooCentauriClient.normalize_status(status)["print_stats"]
+
+        assert print_stats["run_id"] == "295cb186-daf5-4b84-9668-59a520e4640a"
+
+    def test_an_empty_task_id_is_no_identity(self) -> None:
+        status = _status(
+            PrintInfo={"Status": 0, "Filename": "", "Progress": 0, "TaskId": " "}
+        )
+
+        print_stats = ElegooCentauriClient.normalize_status(status)["print_stats"]
+
+        assert print_stats["run_id"] is None
+
+
 class TestCapabilities:
+    def test_reads_print_history(self) -> None:
+        assert ELEGOO_CENTAURI_CAPABILITIES.can_import_history
+
     def test_declares_itself_beta(self) -> None:
         # `docs/provider-support.md` publishes this level and the UI shows it.
         assert ELEGOO_CENTAURI_CAPABILITIES.support_level == "beta"

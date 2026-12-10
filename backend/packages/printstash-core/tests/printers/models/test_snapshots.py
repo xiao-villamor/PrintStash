@@ -195,6 +195,25 @@ class TestFromLegacyPayload:
         assert print_snapshot.external_total_layers == 120
         assert print_snapshot.external_nozzle_diameter == 0.4
 
+    def test_types_the_run_identity(self) -> None:
+        print_snapshot = PrinterSnapshot.from_legacy_payload(
+            {"print_stats": {"run_id": "000042", "run_started_at": 1_700_000_000}}
+        ).print
+
+        # The identity is what tells a reprint of the same file apart from the
+        # run that was already recorded.
+        assert print_snapshot.run_id == "000042"
+        assert print_snapshot.run_started_at == 1_700_000_000
+
+    def test_builds_the_run_identity_into_a_payload(self) -> None:
+        snapshot = PrinterSnapshot(
+            print=PrintSnapshot(state="printing", run_id="7", run_started_at=12.5)
+        )
+
+        assert snapshot.to_legacy_payload() == {
+            "print_stats": {"state": "printing", "run_id": "7", "run_started_at": 12.5}
+        }
+
     def test_reads_a_named_temperature_sensor(self) -> None:
         snapshot = PrinterSnapshot.from_legacy_payload(
             {"temperature_sensor chamber": {"temperature": 31.0}}

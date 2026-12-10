@@ -411,6 +411,7 @@ class TestQueryStatus:
                         "filename": "cube.gcode",
                         "message": "",
                         "print_duration": 120,
+                        "run_id": "42",
                     },
                     "virtual_sdcard": {"progress": 0.25},
                     "heater_bed": {"temperature": 59.5, "target": 60},
@@ -445,6 +446,31 @@ class TestNormalizeStatus:
         # `ATTENTION` is the filament-runout state; treating it as anything but
         # an error would leave the job apparently printing with no filament.
         assert status["print_stats"]["state"] == normalized
+
+    @pytest.mark.parametrize(
+        ("job_id", "run_id"),
+        [
+            (42, "42"),
+            (0, "0"),
+            ("17", "17"),
+            (None, None),
+            (True, None),
+            (-1, None),
+            ("x", None),
+        ],
+    )
+    def test_reports_the_job_counter_as_the_run_id(
+        self, job_id: object, run_id: str | None
+    ) -> None:
+        # Both PrusaLink implementations keep this counter in EEPROM: it
+        # survives reboots and changes with every run, so it tells a reprint
+        # of one file from a repeated report of the last run.
+        status = PrusaLinkClient._normalize_status(
+            {"printer": {"state": "PRINTING"}},
+            {"id": job_id, "state": "PRINTING", "file": {"name": "cube.gcode"}},
+        )
+
+        assert status["print_stats"]["run_id"] == run_id
 
     def test_passes_an_unknown_state_through_lower_cased(self) -> None:
         status = PrusaLinkClient._normalize_status(

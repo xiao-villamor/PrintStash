@@ -2568,7 +2568,9 @@ describe("SettingsPanel", () => {
       await user.click(screen.getByRole("button", { name: "Create preview" }));
 
       expect(
-        await screen.findByText("This request could not be completed. Try again."),
+        await screen.findByText(
+          "This request could not be completed. Try again. Error: gc_plan_active",
+        ),
       ).toBeVisible();
       expect(screen.queryByText("Preview ready")).not.toBeInTheDocument();
     });
@@ -2836,6 +2838,17 @@ describe("SettingsPanel", () => {
       expect(
         app.requestsWithMethod("GET").filter((request) => request.url.includes("/health/")),
       ).toHaveLength(0);
+    });
+
+    it("describes PrintStash as a 3D printing workspace", async () => {
+      renderSettings({ at: "/settings?section=about" });
+
+      const version = await screen.findByRole("group", { name: "Version" });
+      expect(
+        within(version).getByText(
+          "A self-hosted 3D printing workspace, from model library to printer.",
+        ),
+      ).toBeVisible();
     });
 
     it("shows the version running", async () => {

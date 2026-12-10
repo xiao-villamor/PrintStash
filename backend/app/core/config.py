@@ -24,6 +24,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.host_cpus import default_native_jobs
 from app.core.telemetry_retention import MAX_DAYS, RetentionText
+from app.core.telemetry_sampling import DEFAULT_TELEMETRY_INTERVAL, TelemetryInterval
 
 # ---------------------------------------------------------------------------
 # Shared overlay dict — written by runtime_config, read by ConfigResolver.
@@ -225,6 +226,7 @@ class Settings(BaseSettings):
     api_runs_jobs: bool = True
     analytics_url: SecretStr = SecretStr("")
     analytics_telemetry_enabled: bool = False
+    analytics_telemetry_interval: TelemetryInterval = DEFAULT_TELEMETRY_INTERVAL
     analytics_telemetry_retention: RetentionText | None = None
     analytics_telemetry_retention_days: int = Field(default=90, ge=1, le=MAX_DAYS)
     executor_id: str | None = Field(default=None, min_length=1, max_length=128)
@@ -296,6 +298,10 @@ class Settings(BaseSettings):
     jobs_notify_rate_per_minute: int = Field(default=30, ge=1, le=6000)
     jobs_printing_concurrency: int = Field(default=1, ge=1, le=16)
     jobs_maintenance_concurrency: int = Field(default=1, ge=1, le=16)
+    # Short scheduled upkeep (telemetry samples and summaries, Job housekeeping)
+    # has its own lane, so a long scan or backup on the maintenance lane never
+    # holds a sample back.
+    jobs_periodic_concurrency: int = Field(default=1, ge=1, le=16)
     # AI Search: projection and indexing, captions, and sparse expansion each
     # have their own lane, so a slow caption never holds indexing back.
     jobs_search_concurrency: int = Field(default=1, ge=1, le=16)
@@ -551,7 +557,7 @@ class Settings(BaseSettings):
     backup_s3_secret_key: str = ""
 
     app_name: str = "PrintStash"
-    app_version: str = "0.16.0"
+    app_version: str = "0.17.0"
 
     @field_validator("max_render_jobs", mode="before")
     @classmethod

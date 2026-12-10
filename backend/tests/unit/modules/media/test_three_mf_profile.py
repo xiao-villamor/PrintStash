@@ -9,7 +9,13 @@ import zipfile
 
 import pytest
 
-from app.modules.media.three_mf_profile import ProfileError, read_profile
+from app.modules.media.three_mf_profile import (
+    ProfileError,
+    ProjectSlicer,
+    read_profile,
+    read_slicer,
+)
+from tests.fixtures.three_mf_projects import build_orca_project
 
 
 def package(tmp_path, settings=None, *, raw=None, slices=None, duplicate=False):
@@ -237,3 +243,108 @@ class TestReadProfile:
         path.write_bytes(b"invalid")
         with pytest.raises(ProfileError, match="project_profile_malformed"):
             read_profile(path)
+
+
+def saved_by(tmp_path, model: str | bytes, *, root: str = "3D/3dmodel.model"):
+    """A package whose root part is ``model``, read for the slicer that saved it."""
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(root, model)
+    path = tmp_path / "project.3mf"
+    path.write_bytes(output.getvalue())
+    return read_slicer(path)
+
+
+def model_naming(*applications: str, after: str = "") -> str:
+    metadata = "".join(
+        f'<metadata name="Application">{application}</metadata>'
+        for application in applications
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter">'
+        f"{metadata}<resources/>{after}</model>"
+    )
+
+
+class TestReadSlicer:
+    @pytest.mark.parametrize(
+        ("application", "slicer"),
+        [
+            ("BambuStudio-02.09.02.62", ProjectSlicer.BAMBU_STUDIO),
+            ("OrcaSlicer-2.3.0", ProjectSlicer.ORCA_SLICER),
+            ("OrcaSlicer", ProjectSlicer.ORCA_SLICER),
+        ],
+    )
+    def test_names_the_slicer_that_saved_the_project(
+        self, tmp_path, application, slicer
+    ):
+        assert saved_by(tmp_path, model_naming(application)) is slicer
+
+    @pytest.mark.parametrize(
+        "application",
+        ["PrusaSlicer-2.8.1", "Cura-5.0", "orcaslicer-2.3.0", "BambuStudioX-1", ""],
+    )
+    def test_names_no_slicer_it_cannot_convert(self, tmp_path, application):
+        assert saved_by(tmp_path, model_naming(application)) is None
+
+    def test_names_no_slicer_without_an_application(self, tmp_path):
+        assert saved_by(tmp_path, model_naming()) is None
+
+    def test_names_no_slicer_when_two_applications_disagree(self, tmp_path):
+        model = model_naming("OrcaSlicer-2.3.0", "BambuStudio-02.09.02.62")
+
+        assert saved_by(tmp_path, model) is None
+
+    def test_ignores_metadata_after_the_resources(self, tmp_path):
+        model = model_naming(
+            after='<metadata name="Application">OrcaSlicer-2.3.0</metadata>'
+        )
+
+        assert saved_by(tmp_path, model) is None
+
+    def test_reads_the_root_the_package_relationship_names(self, tmp_path):
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr(
+                "_rels/.rels",
+                '<Relationships><Relationship Id="r" Target="/3D/main.model" '
+                'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+                "</Relationships>",
+            )
+            archive.writestr("3D/main.model", model_naming("OrcaSlicer-2.3.0"))
+            archive.writestr("3D/3dmodel.model", model_naming("BambuStudio-01"))
+        path = tmp_path / "project.3mf"
+        path.write_bytes(output.getvalue())
+
+        assert read_slicer(path) is ProjectSlicer.ORCA_SLICER
+
+    def test_names_no_slicer_without_a_model_part(self, tmp_path):
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr("Metadata/project_settings.config", "{}")
+        path = tmp_path / "project.3mf"
+        path.write_bytes(output.getvalue())
+
+        assert read_slicer(path) is None
+
+    def test_refuses_a_document_type_declaration(self, tmp_path):
+        model = '<!DOCTYPE model [<!ENTITY a "b">]>' + model_naming("OrcaSlicer-2")
+
+        with pytest.raises(ProfileError):
+            saved_by(tmp_path, model)
+
+    def test_refuses_an_archive_that_is_not_a_zip(self, tmp_path):
+        path = tmp_path / "project.3mf"
+        path.write_bytes(b"not a zip")
+
+        with pytest.raises(ProfileError):
+            read_slicer(path)
+
+    def test_a_profile_names_the_slicer(self, tmp_path):
+        path = tmp_path / "project.3mf"
+        path.write_bytes(build_orca_project())
+
+        profile = read_profile(path)
+
+        assert profile is not None
+        assert profile.slicer is ProjectSlicer.ORCA_SLICER

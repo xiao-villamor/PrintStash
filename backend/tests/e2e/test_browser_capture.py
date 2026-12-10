@@ -767,3 +767,82 @@ class TestBrowserGalleryCapture:
             chosen.json()["thumbnail_url"], headers=superuser_headers
         )
         assert _dominant_channel(chosen_image.content) == expected[1]
+
+
+class TestCaptureOnStorageWithoutFileIdentity:
+    """#681: a FUSE, virtiofs or network data volume cannot prove file identity."""
+
+    @pytest.mark.asyncio
+    async def test_reviewed_capture_can_be_deleted_with_its_files(
+        self, api, superuser_headers, e2e_db, monkeypatch
+    ):
+        from app.db.models import CaptureUploadSlot, StorageDeleteIntent
+        from app.modules.storage.storage_backend import probes
+        from app.modules.storage.storage_backend.contracts import ObjectIdentity
+        from app.modules.storage.storage_deletion import (
+            process_storage_delete_intents,
+        )
+        from tests.factories.capture import DEFAULT_SOURCE_URL, capture_source
+
+        monkeypatch.setattr(probes, "detect_fs_kind", lambda _root: "unknown")
+        backend = get_backend()
+        backend.ensure_setup()
+        assert backend.capabilities.object_identity is ObjectIdentity.NONE
+        package = (FIXTURES_DIR / "sample.gcode").read_bytes()
+
+        captured = await api.post(
+            "/api/v1/inbox/capture-sessions",
+            headers=superuser_headers,
+            json={
+                "request_key": "no-file-identity",
+                "source_url": DEFAULT_SOURCE_URL,
+                "capture_source": capture_source(),
+                "files": [{"id": "part", "name": "part.gcode", "file_type": "gcode"}],
+            },
+        )
+        assert captured.status_code == 201, captured.text
+        item_id = captured.json()["item"]["id"]
+        declared = await api.post(
+            f"/api/v1/inbox/{item_id}/capture-files",
+            headers=superuser_headers,
+            json={
+                "id": "part",
+                "filename": "part.gcode",
+                "media_type": "application/octet-stream",
+                "size_bytes": len(package),
+                "sha256": hashlib.sha256(package).hexdigest(),
+            },
+        )
+        assert declared.status_code == 201, declared.text
+        uploaded = await api.put(
+            f"/api/v1/inbox/capture-upload-slots/{declared.json()['id']}",
+            headers={**superuser_headers, "Content-Type": "application/octet-stream"},
+            content=package,
+        )
+        assert uploaded.status_code == 200, uploaded.text
+        finalized = await api.post(
+            f"/api/v1/inbox/{item_id}/capture-upload-finalize",
+            headers=superuser_headers,
+        )
+        assert finalized.status_code == 200, finalized.text
+        assert finalized.json()["state"] == "review"
+        slot = e2e_db.get(CaptureUploadSlot, declared.json()["id"])
+        assert slot is not None and slot.storage_key is not None
+        storage_key = slot.storage_key
+        stored = Path(storage_key)
+        assert stored.read_bytes() == package
+
+        deleted = await api.delete(
+            f"/api/v1/inbox/{item_id}", headers=superuser_headers
+        )
+
+        assert deleted.status_code == 204, deleted.text
+        listed = await api.get("/api/v1/inbox", headers=superuser_headers)
+        assert item_id not in {item["id"] for item in listed.json()}
+        process_storage_delete_intents()
+        assert not stored.exists()
+        e2e_db.expire_all()
+        [intent] = e2e_db.exec(
+            select(StorageDeleteIntent).where(StorageDeleteIntent.key == storage_key)
+        ).all()
+        assert (intent.authorization_mode, intent.status) == ("guarded", "completed")

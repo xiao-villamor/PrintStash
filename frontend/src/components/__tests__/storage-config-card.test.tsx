@@ -539,6 +539,24 @@ describe("StorageConfigCard", () => {
 
       expect(await screen.findByText(/422/)).toBeInTheDocument();
     });
+
+    it("explains a save the damaged stored provider refused", async () => {
+      const user = userEvent.setup();
+      renderCard({
+        routes: {
+          "PUT /api/v1/config": json({ detail: "stored_provider_configuration_invalid" }, 422),
+        },
+      });
+      await screen.findByDisplayValue("/data/files");
+
+      await user.click(screen.getByRole("button", { name: /Save configuration/ }));
+
+      expect(
+        await screen.findByText(
+          "The saved storage settings are damaged, so PrintStash can't tell what this change would replace. The server log names the problem.",
+        ),
+      ).toBeVisible();
+    });
   });
 
   describe("storage permission guidance", () => {
@@ -673,6 +691,22 @@ describe("Configured Vault migration entry", () => {
     await screen.findByText("Sign in to modify configuration.");
     expect(screen.queryByText("Local disk")).not.toBeInTheDocument();
     expect(screen.queryByText("Storage safety", { selector: "dt" })).not.toBeInTheDocument();
+  });
+  it("explains an unreadable stored provider instead of showing it as empty", async () => {
+    renderCard({
+      migrationManaged: true,
+      config: anS3Config({ storage_provider_config: {}, storage_provider_unreadable: true }),
+    });
+    const alert = (await screen.findByText("Saved storage settings can't be read")).closest(
+      "[role='alert']",
+    );
+    expect(alert).toBeVisible();
+    expect(alert).toHaveTextContent("won't guess their values or secrets");
+  });
+  it("shows no damaged-settings alert for a readable provider", async () => {
+    renderCard({ migrationManaged: true, config: anS3Config() });
+    expect(await screen.findByLabelText(/Access key/)).toBeVisible();
+    expect(screen.queryByText("Saved storage settings can't be read")).toBeNull();
   });
   it("keeps current credentials editable without exposing location fields", async () => {
     renderCard({ migrationManaged: true, config: anS3Config() });
@@ -1062,7 +1096,9 @@ describe("Storage configuration ownership", () => {
     await userEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Enroll root" }),
     );
-    await screen.findByText("This request could not be completed. Try again.");
+    await screen.findByText(
+      "This request could not be completed. Try again. Error: storage_root_enrollment_failed",
+    );
     await userEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Enroll root" }),
     );

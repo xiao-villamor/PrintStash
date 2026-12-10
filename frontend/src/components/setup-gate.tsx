@@ -55,7 +55,8 @@ export function SetupGate({ children }: Props) {
     choiceDecided &&
     isSuperuser &&
     pathname !== "/getting-started" &&
-    pathname !== "/setup-appearance";
+    pathname !== "/setup-appearance" &&
+    pathname !== "/setup-telemetry";
   let redirect: "/setup" | "/login" | "/getting-started" | null = null;
   if (!probe.isPending && !probe.error && status) {
     if (!status.configured && pathname !== "/setup") redirect = "/setup";

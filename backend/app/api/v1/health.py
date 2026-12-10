@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, text
 from sqlalchemy.engine.url import make_url
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.config import settings
 from app.core.security import allow_mcp_administration, require_superuser
@@ -44,10 +44,24 @@ def _runtime_capabilities() -> dict[str, bool | str]:
         "restart": bool(settings.restart_enabled),
         "browser": find_spec("patchright") is not None,
         "step": find_spec("cascadio") is not None,
+        "canonical_3mf": _canonical_3mf_available(),
+        "project_conversion": _project_conversion_available(),
         "thumbnails": all(
             find_spec(module) is not None for module in ("numpy", "PIL", "trimesh")
         ),
     }
+
+
+def _canonical_3mf_available() -> bool:
+    from app.modules.media import canonical_3mf
+
+    return canonical_3mf.available()
+
+
+def _project_conversion_available() -> bool:
+    from app.modules.media import project_conversion
+
+    return project_conversion.available()
 
 
 def _mark_degraded(out: dict) -> None:
@@ -184,7 +198,10 @@ def _capacity_probe() -> dict:
         with get_session_factory().session() as session:
             latest = session.exec(
                 select(StorageInventorySample)
-                .order_by(StorageInventorySample.sampled_at.desc())  # type: ignore[attr-defined]
+                .order_by(
+                    col(StorageInventorySample.sampled_at).desc(),
+                    col(StorageInventorySample.id).desc(),
+                )
                 .limit(1)
             ).first()
             active = int(

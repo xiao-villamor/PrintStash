@@ -13,6 +13,7 @@ import {
   SoftCard,
 } from "./inspector-section";
 import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import { safeHttpUrl } from "./source-url";
 import { sourceProviderName } from "./presentation";
 import { useUiLocale } from "@/lib/i18n";
@@ -55,6 +56,8 @@ export function ModelSourceSummary({
   const params = new URLSearchParams(useSearchParams());
   params.set("tab", "source");
   const sources = query.data?.sources ?? [];
+  // Without a successful read, an absent source or license is unknown, not "not recorded".
+  const unavailable = query.isError && query.data === undefined;
   const legacyUrl = sourceUrl ? safeHttpUrl(sourceUrl) : null;
   const showLegacyLink =
     legacyUrl &&
@@ -65,7 +68,15 @@ export function ModelSourceSummary({
   return (
     <InspectorSection title={uiText("Source and license")}>
       <SoftCard>
-        {sources.length === 0 && (query.isSuccess || showLegacyLink) && (
+        {unavailable && (
+          <ErrorState
+            message={uiText("Could not load source details.")}
+            retryLabel={uiText("Retry")}
+            onRetry={() => void query.refetch()}
+            retrying={query.isFetching}
+          />
+        )}
+        {!unavailable && sources.length === 0 && (query.isSuccess || showLegacyLink) && (
           <PropertyList>
             <PropertyRow label={uiText("Source")} icon={<Globe />}>
               {showLegacyLink ? (

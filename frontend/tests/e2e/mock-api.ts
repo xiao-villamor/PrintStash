@@ -163,6 +163,7 @@ const initialPrinter = aPrinter({
     can_list_files: true,
     can_send_gcode: true,
     can_measure_consumption: true,
+    can_import_history: true,
     support_level: "stable",
     support_notes: [],
     unsupported_actions: [],
@@ -238,6 +239,7 @@ const printerDiagnostics = {
     can_list_files: true,
     can_send_gcode: true,
     can_measure_consumption: true,
+    can_import_history: true,
   },
   unsupported_actions: [],
   notes: [],
@@ -1610,8 +1612,13 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/source-archives") {
+    // No mocked Library source lists archive files.
+    sendJson(res, { items: [], total: 0 });
+    return;
+  }
   if (url.pathname === "/api/v1/models/browse/revision") {
-    sendJson(res, { browse_revision: "r1", authorization_revision: "a1" });
+    sendJson(res, { browse_revision: "r1", authorization_revision: "a1", geometry_revision: "g1" });
     return;
   }
   if (url.pathname === "/api/v1/models/browse/collection-preview") {
@@ -1640,6 +1647,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       total: items.length,
       browse_revision: "r1",
       authorization_revision: "a1",
+      geometry_revision: null,
     });
     return;
   }
@@ -1834,6 +1842,20 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
           filament_cost: null,
           spool_id: payload.spool_id ?? null,
           spool_name: payload.spool_name ?? null,
+          planned_spools:
+            payload.spool_id == null
+              ? []
+              : [
+                  {
+                    tool_index: null,
+                    spool_id: payload.spool_id,
+                    spool_name: payload.spool_name ?? null,
+                    spool_filament_id: payload.spool_filament_id ?? null,
+                  },
+                ],
+          reported_spools: [],
+          plate_index: null,
+          batch_id: null,
           started_at: payload.started_at ?? null,
           finished_at: payload.finished_at ?? null,
           created_at: createdAt,
@@ -1894,6 +1916,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         error: null,
         started_at: "2026-06-04T00:00:00.000000",
         finished_at: now,
+        planned_spools: [],
+        reported_spools: [],
         created_at: "2026-06-04T00:00:00.000000",
       },
       {
@@ -1939,6 +1963,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         error: null,
         started_at: null,
         finished_at: now,
+        planned_spools: [],
+        reported_spools: [],
         created_at: "2026-06-03T00:00:00.000000",
       },
       {
@@ -1984,6 +2010,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         error: null,
         started_at: null,
         finished_at: now,
+        planned_spools: [],
+        reported_spools: [],
         created_at: "2026-06-02T00:00:00.000000",
       },
     ]);
@@ -2418,6 +2446,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
           ]
         : [],
     );
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/v1/jobs/archive-job-1/discard-staging") {
+    drainRequest(req, () => {
+      res.writeHead(204, { "access-control-allow-origin": "*" });
+      res.end();
+    });
     return;
   }
 

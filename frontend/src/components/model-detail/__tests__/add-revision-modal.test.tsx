@@ -25,6 +25,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AddGcodeRevisionModal } from "@/components/model-detail/add-revision-modal";
+import { listTasks, taskDetail } from "@/lib/task-center";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import type { ModelRead } from "@/types";
 
@@ -412,6 +413,27 @@ describe("AddGcodeRevisionModal", () => {
 
       await screen.findByRole("alert");
       expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("names the refusal in the failed upload task", async () => {
+      // The task list words a failed task from its code; "[409] code" is not one.
+      const user = userEvent.setup();
+      renderModal({
+        routes: {
+          "POST /api/v1/models/1/gcode-revisions": json({ detail: "duplicate_revision" }, 409),
+        },
+      });
+      await choose(user, aGcodeFile());
+
+      await user.click(screen.getByRole("button", { name: /Add revision/ }));
+
+      await waitFor(() =>
+        expect(
+          listTasks()
+            .filter((task) => task.status === "failed")
+            .map(taskDetail),
+        ).toContain("This request could not be completed. Try again. Error: duplicate_revision"),
+      );
     });
   });
 

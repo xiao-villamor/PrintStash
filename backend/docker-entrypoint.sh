@@ -70,6 +70,23 @@ validate_id PGID "$PGID"
 PUID=$(canonicalize_id "$PUID")
 PGID=$(canonicalize_id "$PGID")
 
+# DuckDB's PyPI wheel needs an x86-64-v3 CPU (AVX2, BMI2, FMA); on an older one
+# its first such instruction kills the whole process (issue #769). The amd64
+# image also carries a baseline build of the same release; put it ahead of the
+# venv's when glibc reports the CPU below x86-64-v3. The entrypoint runs again
+# after dropping privileges, so add the path once.
+duckdb_baseline=$(/app/.venv/bin/python -m app.modules.analytics.duckdb_build)
+if [ -n "$duckdb_baseline" ]; then
+  case ":${PYTHONPATH:-}:" in
+    *":$duckdb_baseline:"*) ;;
+    *)
+      echo "PrintStash: CPU below x86-64-v3; using the baseline DuckDB build" >&2
+      PYTHONPATH="$duckdb_baseline${PYTHONPATH:+:$PYTHONPATH}"
+      export PYTHONPATH
+      ;;
+  esac
+fi
+
 if [ "$(id -u)" = "0" ]; then
   requested_identity="$PUID:$PGID"
 

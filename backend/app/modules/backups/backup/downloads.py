@@ -20,6 +20,7 @@ import app.modules.backups.backup.targets as _targets_module
 import app.modules.backups.backup_destination as _backup_destination_module
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.core.provider_redaction import redact_exception
 from app.db.models import (
     OwnedStorageObject,
     StorageObjectState,
@@ -86,7 +87,14 @@ def _require_backup_archive_owned(
                         expected_size=row.size_bytes,
                         expected_sha256=row.sha256,
                     )
-                except Exception:
+                except Exception as exc:
+                    # The next receipt may still prove ownership; if none does, the
+                    # caller refuses. This line says which probe failed and how.
+                    logger.warning(
+                        "backup ownership probe failed ownership_id=%s error=%s",
+                        row.id,
+                        redact_exception(exc),
+                    )
                     continue
                 # A root-level metadata repair can change ctime, but it cannot
                 # replace the directory entry. Require the original inode in
@@ -168,7 +176,12 @@ def _require_backup_archive_owned(
                 continue
             try:
                 response = _targets_module._s3_head_owned(target, candidate)
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "backup ownership probe failed ownership_id=%s error=%s",
+                    candidate.id,
+                    redact_exception(exc),
+                )
                 continue
             if (
                 int(response.get("ContentLength", -1)) == candidate.size_bytes

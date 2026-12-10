@@ -98,7 +98,8 @@
           "dependency_unavailable",
           "engine_unavailable",
           "legacy_configuration",
-          "unsupported_topology"
+          "unsupported_topology",
+          "unsupported_cpu"
         ],
         "title": "AnalyticsUnavailableReason",
         "type": "string"
@@ -2402,6 +2403,18 @@
             "title": "Effective Direct",
             "type": "boolean"
           },
+          "geometry_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Derived-geometry revision the page depends on; set only when it filters by measured extent.",
+            "title": "Geometry Revision"
+          },
           "items": {
             "items": {
               "discriminator": {
@@ -2447,6 +2460,7 @@
           "total",
           "browse_revision",
           "authorization_revision",
+          "geometry_revision",
           "effective_direct"
         ],
         "title": "BrowsePage",
@@ -2461,17 +2475,33 @@
           "browse_revision": {
             "title": "Browse Revision",
             "type": "string"
+          },
+          "geometry_revision": {
+            "description": "Advanced by derived mesh measurements, which browse_revision ignores.",
+            "title": "Geometry Revision",
+            "type": "string"
           }
         },
         "required": [
           "browse_revision",
-          "authorization_revision"
+          "authorization_revision",
+          "geometry_revision"
         ],
         "title": "BrowseRevisionRead",
         "type": "object"
       },
       "BrowseThumbnail": {
         "properties": {
+          "bounding_box": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelBoundingBoxRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model_id": {
             "title": "Model Id",
             "type": "integer"
@@ -2509,7 +2539,8 @@
         "required": [
           "previews",
           "model_id",
-          "thumbnail_url"
+          "thumbnail_url",
+          "bounding_box"
         ],
         "title": "BrowseThumbnail",
         "type": "object"
@@ -4929,16 +4960,26 @@
             ],
             "title": "Last Delivered At"
           },
-          "last_error": {
+          "last_failure": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/NotificationFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_failure_http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Last Error"
+            "title": "Last Failure Http Status"
           },
           "last_status": {
             "anyOf": [
@@ -4985,7 +5026,8 @@
           "events",
           "printer_ids",
           "last_status",
-          "last_error",
+          "last_failure",
+          "last_failure_http_status",
           "last_delivered_at",
           "consecutive_failures"
         ],
@@ -6722,7 +6764,9 @@
           "previews",
           "thumbnail",
           "toolpath",
-          "viewer_stl"
+          "viewer_stl",
+          "canonical_3mf",
+          "project_conversion"
         ],
         "title": "DerivativeKind",
         "type": "string"
@@ -7681,10 +7725,11 @@
         "type": "object"
       },
       "ExternalLibraryArchiveMode": {
-        "description": "Whether a library source's archive files (ZIP, 7z, RAR, tar) are listed.\n\nA listed archive is shown in the folder that holds it and can be\ndownloaded from the source; PrintStash never copies, opens or changes it.",
+        "description": "What a library source's archive files (ZIP, 7z, RAR, tar) become.\n\nA listed archive is shown in the folder that holds it and can be\ndownloaded from the source. An indexed archive is also read, without\nbeing copied or changed, and the models inside it are indexed where they\nlie, the archive and its folders becoming collections.",
         "enum": [
           "ignore",
-          "list"
+          "list",
+          "index"
         ],
         "title": "ExternalLibraryArchiveMode",
         "type": "string"
@@ -10243,6 +10288,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "data_unreadable": {
+            "default": false,
+            "title": "Data Unreadable",
+            "type": "boolean"
+          },
           "display_title": {
             "anyOf": [
               {
@@ -11072,9 +11122,11 @@
           "backups.create",
           "backups.retry_destination",
           "backups.trash_gc",
+          "derivatives.canonical_3mf",
           "derivatives.gcode",
           "derivatives.mesh",
           "derivatives.previews",
+          "derivatives.project_conversion",
           "derivatives.plates",
           "derivatives.project_profile",
           "derivatives.toolpath",
@@ -11098,6 +11150,7 @@
           "notifications.deliver",
           "notifications.retention",
           "printing.dispatch",
+          "printing.history_sync",
           "search.caption",
           "search.caption_queue",
           "search.expand",
@@ -11531,6 +11584,7 @@
           "maintenance",
           "network",
           "notify",
+          "periodic",
           "printing",
           "reconcile",
           "search",
@@ -11707,7 +11761,7 @@
           "archive_mode": {
             "$ref": "#/components/schemas/ExternalLibraryArchiveMode",
             "default": "ignore",
-            "description": "``list`` shows each archive file (ZIP, 7z, RAR, tar) in its folder for download; ``ignore`` leaves archives out. Archives are never opened or copied into the Vault."
+            "description": "``list`` shows each archive file (ZIP, 7z, RAR, tar) in its folder for download; ``index`` also indexes the models inside each archive (and the archives inside it, up to the archive layer limit) where they lie, the archive and its folders becoming collections; ``ignore`` leaves archives out. Archives are never changed or copied into the Vault."
           },
           "collection_mode": {
             "$ref": "#/components/schemas/ExternalLibraryCollectionMode",
@@ -12092,7 +12146,7 @@
                 "type": "null"
               }
             ],
-            "description": "``list`` shows each archive file (ZIP, 7z, RAR, tar) in its folder for download; ``ignore`` leaves archives out. Archives are never opened or copied into the Vault."
+            "description": "``list`` shows each archive file (ZIP, 7z, RAR, tar) in its folder for download; ``index`` also indexes the models inside each archive (and the archives inside it, up to the archive layer limit) where they lie, the archive and its folders becoming collections; ``ignore`` leaves archives out. Archives are never changed or copied into the Vault."
           },
           "collection_mode": {
             "anyOf": [
@@ -12850,6 +12904,21 @@
               }
             ],
             "title": "Spool Name"
+          },
+          "spool_plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlannedSpoolWrite"
+                },
+                "maxItems": 64,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Plan"
           },
           "started_at": {
             "anyOf": [
@@ -15410,6 +15479,17 @@
             "title": "Artifact Evidence",
             "type": "string"
           },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -15528,6 +15608,24 @@
           "metadata": {
             "$ref": "#/components/schemas/PrintJobReportedMetadataRead"
           },
+          "planned_spools": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedSpoolRead"
+            },
+            "title": "Planned Spools",
+            "type": "array"
+          },
+          "plate_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plate Index"
+          },
           "printer_id": {
             "anyOf": [
               {
@@ -15556,6 +15654,13 @@
           "remote_filename": {
             "title": "Remote Filename",
             "type": "string"
+          },
+          "reported_spools": {
+            "items": {
+              "$ref": "#/components/schemas/ReportedSpoolRead"
+            },
+            "title": "Reported Spools",
+            "type": "array"
           },
           "reproducibility": {
             "$ref": "#/components/schemas/PrintJobReproducibilityRead"
@@ -15641,6 +15746,10 @@
           "file_id",
           "remote_filename",
           "state",
+          "planned_spools",
+          "reported_spools",
+          "plate_index",
+          "batch_id",
           "created_at"
         ],
         "title": "ModelPrintJobRead",
@@ -17442,6 +17551,21 @@
         ],
         "title": "NotCalculatedVolumeRead",
         "type": "object"
+      },
+      "NotificationFailure": {
+        "description": "Why the last notification attempt failed.\n\nStored instead of the receiver's own text, which can echo webhook URLs or\ntokens. The UI translates each value; HTTP failures also keep the status.",
+        "enum": [
+          "render_failed",
+          "blocked_host",
+          "http",
+          "timeout",
+          "unreachable",
+          "transport",
+          "cancelled",
+          "insight_subscription_withdrawn"
+        ],
+        "title": "NotificationFailure",
+        "type": "string"
       },
       "NotificationSettingsRead": {
         "properties": {
@@ -19249,6 +19373,107 @@
         "title": "PlanRequest",
         "type": "object"
       },
+      "PlannedSpoolRead": {
+        "properties": {
+          "spool_filament_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Filament Id"
+          },
+          "spool_id": {
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "spool_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Name"
+          },
+          "tool_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Index"
+          }
+        },
+        "required": [
+          "tool_index",
+          "spool_id",
+          "spool_name",
+          "spool_filament_id"
+        ],
+        "title": "PlannedSpoolRead",
+        "type": "object"
+      },
+      "PlannedSpoolWrite": {
+        "additionalProperties": false,
+        "description": "One planned spool. No ``tool_index`` means the whole print.",
+        "properties": {
+          "spool_filament_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Filament Id"
+          },
+          "spool_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "spool_name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Name"
+          },
+          "tool_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Index"
+          }
+        },
+        "required": [
+          "spool_id"
+        ],
+        "title": "PlannedSpoolWrite",
+        "type": "object"
+      },
       "PlateEstimate": {
         "properties": {
           "estimated_seconds": {
@@ -20565,6 +20790,30 @@
         "title": "PrintJobReproducibilityRead",
         "type": "object"
       },
+      "PrintJobSpoolsRead": {
+        "properties": {
+          "planned": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedSpoolRead"
+            },
+            "title": "Planned",
+            "type": "array"
+          },
+          "reported": {
+            "items": {
+              "$ref": "#/components/schemas/ReportedSpoolRead"
+            },
+            "title": "Reported",
+            "type": "array"
+          }
+        },
+        "required": [
+          "planned",
+          "reported"
+        ],
+        "title": "PrintJobSpoolsRead",
+        "type": "object"
+      },
       "PrintJobState": {
         "enum": [
           "queued",
@@ -21183,6 +21432,11 @@
           },
           "can_cancel": {
             "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "can_import_history": {
+            "default": false,
+            "title": "Can Import History",
             "type": "boolean"
           },
           "can_list_files": {
@@ -23423,6 +23677,16 @@
             ],
             "title": "Printer"
           },
+          "slicer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSlicer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "wall_loops": {
             "anyOf": [
               {
@@ -23443,10 +23707,20 @@
           "layer_height_mm",
           "wall_loops",
           "infill_percent",
-          "plates"
+          "plates",
+          "slicer"
         ],
         "title": "ProjectProfile",
         "type": "object"
+      },
+      "ProjectSlicer": {
+        "description": "The slicers whose projects PrintStash can tell apart and convert.",
+        "enum": [
+          "bambu_studio",
+          "orca_slicer"
+        ],
+        "title": "ProjectSlicer",
+        "type": "string"
       },
       "ProvenanceCaptureSummaryRead": {
         "properties": {
@@ -23988,6 +24262,21 @@
             ],
             "title": "Spool Name"
           },
+          "spool_plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlannedSpoolWrite"
+                },
+                "maxItems": 64,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Plan"
+          },
           "strategy": {
             "$ref": "#/components/schemas/RoutingStrategy",
             "default": "manual"
@@ -24325,6 +24614,48 @@
         "title": "RelatedProfilesRead",
         "type": "object"
       },
+      "ReportedSpoolRead": {
+        "properties": {
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "spool_filament_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Filament Id"
+          },
+          "spool_id": {
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "spool_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Name"
+          }
+        },
+        "required": [
+          "provider",
+          "spool_id",
+          "spool_name",
+          "spool_filament_id"
+        ],
+        "title": "ReportedSpoolRead",
+        "type": "object"
+      },
       "RetainRequest": {
         "properties": {
           "remove_credentials": {
@@ -24506,6 +24837,15 @@
         },
         "title": "RunCreate",
         "type": "object"
+      },
+      "SamplingSource": {
+        "enum": [
+          "default",
+          "environment",
+          "settings"
+        ],
+        "title": "SamplingSource",
+        "type": "string"
       },
       "SavedViewCreate": {
         "additionalProperties": false,
@@ -25403,6 +25743,7 @@
       },
       "SendToPrinter": {
         "additionalProperties": false,
+        "description": "Upload (and optionally start) an Artifact.\n\nSpool labels are caller-supplied (the UI already has the spool list) and\ncached for readable history without a backend Spoolman round-trip.",
         "properties": {
           "compatibility_policy": {
             "$ref": "#/components/schemas/CompatibilityPolicy",
@@ -25470,6 +25811,21 @@
               }
             ],
             "title": "Spool Name"
+          },
+          "spool_plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlannedSpoolWrite"
+                },
+                "maxItems": 64,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Plan"
           },
           "start_print": {
             "default": false,
@@ -25885,6 +26241,16 @@
             ],
             "title": "Storage Provider Config"
           },
+          "telemetry_sampling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetupTelemetrySampling"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "thumb_dir": {
             "anyOf": [
               {
@@ -26221,6 +26587,16 @@
             "title": "Storage Choice Required",
             "type": "boolean"
           },
+          "telemetry_sampling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetupTelemetryStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "unavailable_reason": {
             "anyOf": [
               {
@@ -26490,6 +26866,48 @@
         "title": "SetupStorageRequest",
         "type": "object"
       },
+      "SetupTelemetrySampling": {
+        "additionalProperties": false,
+        "description": "Whether and how often printer telemetry is sampled, chosen in the wizard.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/TelemetryInterval"
+          }
+        },
+        "required": [
+          "enabled",
+          "interval"
+        ],
+        "title": "SetupTelemetrySampling",
+        "type": "object"
+      },
+      "SetupTelemetryStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/TelemetryInterval"
+          }
+        },
+        "required": [
+          "enabled",
+          "interval",
+          "available"
+        ],
+        "title": "SetupTelemetryStatus",
+        "type": "object"
+      },
       "ShareLinkCreate": {
         "properties": {
           "allow_download": {
@@ -26682,6 +27100,31 @@
         ],
         "title": "SlicedGeometry",
         "type": "string"
+      },
+      "SlicerLinkRead": {
+        "description": "A short-lived, login-free URL for \"Open in slicer\".\n\n``converted_for`` names the slicer the linked project was converted for;\n``None`` links the original Artifact.",
+        "properties": {
+          "converted_for": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSlicer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "converted_for"
+        ],
+        "title": "SlicerLinkRead",
+        "type": "object"
       },
       "SlicerProfilePage": {
         "properties": {
@@ -27113,6 +27556,19 @@
         "title": "SpoolShortageEvidence",
         "type": "object"
       },
+      "SpoolmanFailure": {
+        "description": "Why a Spoolman request failed: a closed set the API and UI can branch on.",
+        "enum": [
+          "disabled",
+          "not_configured",
+          "timeout",
+          "unreachable",
+          "transport",
+          "http"
+        ],
+        "title": "SpoolmanFailure",
+        "type": "string"
+      },
       "SpoolmanStatus": {
         "properties": {
           "base_url": {
@@ -27149,18 +27605,28 @@
           "error": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/SpoolmanFailure"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Error"
+            ]
           },
           "has_api_key": {
             "default": false,
             "title": "Has Api Key",
             "type": "boolean"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
           },
           "native_hook_detected": {
             "default": false,
@@ -28107,6 +28573,17 @@
         "title": "TagSetUpdate",
         "type": "object"
       },
+      "TelemetryInterval": {
+        "description": "The sampling interval an administrator can choose.\n\nEach sample is one Job and one row per printer, so the interval sets the\nidle cost of telemetry: 5 s is twelve Jobs a minute, 60 s is one.",
+        "enum": [
+          "5s",
+          "15s",
+          "30s",
+          "60s"
+        ],
+        "title": "TelemetryInterval",
+        "type": "string"
+      },
       "TelemetryPrinterState": {
         "enum": [
           "printing",
@@ -28116,6 +28593,32 @@
         ],
         "title": "TelemetryPrinterState",
         "type": "string"
+      },
+      "TelemetrySampling": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/TelemetryInterval"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SamplingSource"
+          }
+        },
+        "required": [
+          "enabled",
+          "interval",
+          "source",
+          "available"
+        ],
+        "title": "TelemetrySampling",
+        "type": "object"
       },
       "TelemetrySeries": {
         "properties": {
@@ -28980,6 +29483,23 @@
         "title": "UpdateRetention",
         "type": "object"
       },
+      "UpdateTelemetrySampling": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/TelemetryInterval"
+          }
+        },
+        "required": [
+          "enabled",
+          "interval"
+        ],
+        "title": "UpdateTelemetrySampling",
+        "type": "object"
+      },
       "UrlIngestRequest": {
         "description": "Body for POST /ingest/url.\n\n``url`` may be a direct file/.zip link *or* a model *page* on a supported\nhost (Printables / Thingiverse); pages are resolved to their download link\nserver-side. Authenticated MakerWorld packages are captured by the browser\nextension and uploaded through the inbox. The optional cookie fields remain\naccepted for backwards compatibility; ``makerworld_cookie`` is ignored.",
         "properties": {
@@ -29325,6 +29845,11 @@
             "additionalProperties": true,
             "title": "Details",
             "type": "object"
+          },
+          "details_unreadable": {
+            "default": false,
+            "title": "Details Unreadable",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
@@ -29868,6 +30393,11 @@
             "additionalProperties": true,
             "title": "Storage Provider Config",
             "type": "object"
+          },
+          "storage_provider_unreadable": {
+            "default": false,
+            "title": "Storage Provider Unreadable",
+            "type": "boolean"
           },
           "storage_tier": {
             "default": "unguarded",
@@ -31021,7 +31551,7 @@
     }
   },
   "info": {
-    "description": "Self-hosted, Plex-style asset management for 3D printing workflows. Stages 1–3: headless API, OrcaSlicer ingestion, categories/tags, and Klipper/Moonraker integration with live state + print history.",
+    "description": "Self-hosted 3D printing workspace, from model library to printer: Models and Revisions, slicer ingestion, printers, filament, and print history.",
     "title": "PrintStash"
   },
   "openapi": "3.1.0",
@@ -33632,6 +34162,76 @@
           }
         ],
         "summary": "Change the telemetry retention policy",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/telemetry/sampling": {
+      "get": {
+        "operationId": "telemetry_sampling_api_v1_analytics_telemetry_sampling_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetrySampling"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read whether and how often printer telemetry is sampled",
+        "tags": [
+          "analytics"
+        ]
+      },
+      "put": {
+        "operationId": "set_telemetry_sampling_api_v1_analytics_telemetry_sampling_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTelemetrySampling"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetrySampling"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Turn printer telemetry on or off and choose its interval",
         "tags": [
           "analytics"
         ]
@@ -39234,6 +39834,52 @@
         ]
       }
     },
+    "/api/v1/files/{file_id}/canonical-3mf": {
+      "get": {
+        "description": "A geometry-only, Deflate-compressed 3MF in millimetres: one object per unique mesh and one build item per placement, without slicer settings, thumbnails or metadata. The first request records demand and returns 202 while a background Job prepares it; later requests return the package, or 422 with the reason it could not be made. The original stays unchanged. 501 means this server was built without the native 3MF writer.",
+        "operationId": "file_as_canonical_3mf_api_v1_files__file_id__canonical_3mf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download an STL or 3MF Artifact as a compact canonical 3MF",
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/v1/files/{file_id}/derivatives": {
       "get": {
         "description": "Every derivative kind that applies to the Artifact (metadata, thumbnail, toolpath, and requested viewer STL) with its state. `pending` means no attempt exists yet at the current recipe, so every value the kind supplies is still unknown.",
@@ -39779,6 +40425,52 @@
         ]
       }
     },
+    "/api/v1/files/{file_id}/project-conversion": {
+      "get": {
+        "description": "The project with its geometry, plates, embedded profiles and settings, rewriting the settings the two slicers represent differently. The first request records demand and returns 202 while a background Job prepares it; later requests return the project, or 422 with the reason it could not be converted (`not_a_slicer_project`, `sliced_project`, `signed_project`, `unsupported_project_setting`, …). The original stays unchanged. 501 means this server was built without the converter.",
+        "operationId": "file_as_project_conversion_api_v1_files__file_id__project_conversion_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download an OrcaSlicer or Bambu Studio project for the other slicer",
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/v1/files/{file_id}/project-profile": {
       "get": {
         "operationId": "file_project_profile_api_v1_files__file_id__project_profile_get",
@@ -39947,7 +40639,7 @@
     },
     "/api/v1/files/{file_id}/slicer-url": {
       "get": {
-        "description": "Returns a short-lived download URL the slicer (OrcaSlicer, Bambu Studio, …) can fetch without the user's login session. The token is in the path and the original filename is last, so the URL ends in the file's extension and the slicer detects the format.",
+        "description": "Returns a short-lived download URL the slicer (OrcaSlicer, Bambu Studio, …) can fetch without the user's login session. The token is in the path and the original filename is last, so the URL ends in the file's extension and the slicer detects the format. With `slicer`, an OrcaSlicer project opened in Bambu Studio, or a Bambu Studio project opened in OrcaSlicer, is converted first: 202 while the conversion is prepared, 422 with the reason it was refused, and `converted_for` names the slicer the URL's project was converted for.",
         "operationId": "slicer_download_url_api_v1_files__file_id__slicer_url_get",
         "parameters": [
           {
@@ -39958,6 +40650,22 @@
               "title": "File Id",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "slicer",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectSlicer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Slicer"
+            }
           }
         ],
         "responses": {
@@ -39965,10 +40673,68 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Slicer Download Url Api V1 Files  File Id  Slicer Url Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SlicerLinkRead"
                 }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "description": "The converted project is being prepared"
+          },
+          "422": {
+            "description": "The project could not be converted"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Signed, login-free download URL for opening in a slicer",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/files/{file_id}/slicer/{slicer_token}/project-conversion/{filename}": {
+      "get": {
+        "description": "Streams the OrcaSlicer or Bambu Studio project converted for the other slicer, as `slicer-url` hands it out. The token governs access as for the original; 404 means the conversion is not ready.",
+        "operationId": "slicer_project_conversion_download_api_v1_files__file_id__slicer__slicer_token__project_conversion__filename__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slicer_token",
+            "required": true,
+            "schema": {
+              "title": "Slicer Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "title": "Filename",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             },
             "description": "Successful Response"
@@ -39984,12 +40750,7 @@
             "description": "Validation Error"
           }
         },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "summary": "Signed, login-free download URL for opening in a slicer",
+        "summary": "Login-free download of a converted project for opening in a slicer",
         "tags": [
           "files"
         ]
@@ -41339,6 +42100,54 @@
           }
         ],
         "summary": "Retry Queue Job",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/queue/{job_id}/spools": {
+      "get": {
+        "description": "The previous selection a repeat of this attempt starts from.",
+        "operationId": "get_job_spools_api_v1_fleet_queue__job_id__spools_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintJobSpoolsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read an attempt's planned and printer-reported spools",
         "tags": [
           "fleet"
         ]
@@ -43276,6 +44085,7 @@
     },
     "/api/v1/jobs": {
       "get": {
+        "description": "A review manifest (archive entries, page files, collection members) is listed without its items; read the whole result from `GET /api/v1/jobs/{job_id}`.",
         "operationId": "list_jobs_api_v1_jobs_get",
         "parameters": [
           {
@@ -48990,7 +49800,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Fetch and import matching print history from a Moonraker printer",
+        "summary": "Fetch and import matching print history from a printer",
         "tags": [
           "models"
         ]

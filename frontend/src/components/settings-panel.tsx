@@ -156,6 +156,7 @@ import { OidcSettingsCard } from "@/components/oidc-settings-card";
 import { AiSearchSettings } from "@/components/ai-search-settings";
 import { PricingTemplatePicker } from "@/components/pricing-templates";
 import { MaintenancePanel } from "@/components/maintenance-panel";
+import { TelemetrySamplingSettingsCard } from "@/components/telemetry-sampling";
 import { TelemetryRetentionSettingsCard } from "@/components/telemetry-retention-settings";
 import { addSampleCollection } from "@/lib/api/config";
 import { BackgroundWorkPanel } from "@/components/background-work-panel";
@@ -5561,6 +5562,7 @@ export function SettingsPanel() {
             {activeSection === "maintenance" && user?.is_superuser && (
               <div className="settings-grouped">
                 <MaintenancePanel />
+                <TelemetrySamplingSettingsCard />
                 <TelemetryRetentionSettingsCard />
               </div>
             )}
@@ -6119,7 +6121,9 @@ export function SettingsPanel() {
               <div className="settings-grouped">
                 <SettingsCard
                   title={uiText("Version")}
-                  description={uiText("Self-hosted asset management for 3D printing workflows.")}
+                  description={uiText(
+                    "A self-hosted 3D printing workspace, from model library to printer.",
+                  )}
                   action={
                     <div className="flex flex-wrap gap-2">
                       <a

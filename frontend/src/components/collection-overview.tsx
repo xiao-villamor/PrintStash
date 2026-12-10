@@ -137,7 +137,8 @@ export function CollectionOverviewCard({
               }
             : undefined
         }
-        onPointerEnter={() => !selectable && onIntent?.(collection.path)}
+        // Movement, not entry: see useIntentPrefetch.
+        onPointerMove={() => !selectable && onIntent?.(collection.path)}
         onFocus={() => !selectable && onIntent?.(collection.path)}
         onPointerLeave={() => onIntent?.(null)}
         onBlur={() => onIntent?.(null)}

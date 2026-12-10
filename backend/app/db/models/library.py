@@ -250,6 +250,14 @@ class File(SQLModel, table=True):
         Index("ix_files_uploaded_id", "uploaded_at", "id"),
         Index("ix_files_viewer_requested_id", "viewer_requested_at", "id"),
         Index(
+            "ix_files_canonical_3mf_requested_id", "canonical_3mf_requested_at", "id"
+        ),
+        Index(
+            "ix_files_project_conversion_requested_id",
+            "project_conversion_requested_at",
+            "id",
+        ),
+        Index(
             "uq_files_live_recommended_gcode_text",
             "model_id",
             unique=True,
@@ -317,6 +325,10 @@ class File(SQLModel, table=True):
     thumbnail_path: Optional[str] = Field(default=None, max_length=2048)
     # Durable demand: scans never convert unopened mesh previews.
     viewer_requested_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    # Durable demand for the canonical 3MF download; never derived unasked.
+    canonical_3mf_requested_at: Optional[NaiveDatetime] = Field(default=None)
+    # Durable demand for the project converted for the other slicer.
+    project_conversion_requested_at: Optional[NaiveDatetime] = Field(default=None)
 
     uploaded_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
     deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
@@ -858,6 +870,11 @@ class LibraryRevision(SQLModel, table=True):
         default=0, sa_column=Column(BigInteger, nullable=False, server_default="0")
     )
     revision: int = Field(
+        default=0, sa_column=Column(BigInteger, nullable=False, server_default="0")
+    )
+    # Advanced by derived mesh measurements (library_browse_v5). Only a view
+    # that filters by measured extent depends on it; ``revision`` ignores them.
+    geometry_revision: int = Field(
         default=0, sa_column=Column(BigInteger, nullable=False, server_default="0")
     )
 

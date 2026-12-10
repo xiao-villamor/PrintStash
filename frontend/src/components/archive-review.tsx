@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, File, FileArchive, RefreshCw } from "lucide-react";
 
 import { getJobStatus } from "@/lib/api/jobs";
+import { ARCHIVE_SKIP_REASONS } from "@/lib/archive-skip-reasons";
 import { selectArchiveEntries } from "@/lib/api/models";
 import { useAuth } from "@/lib/auth-context";
 import { ApiError, userMessage } from "@/lib/errors";
@@ -12,17 +13,11 @@ import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { formatBytes } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
-import { uiMessage, uiText, type MessageKey } from "@/lib/locale";
+import { uiMessage, uiText } from "@/lib/locale";
 import { useCollectionLookup, useCollectionSearch } from "@/lib/queries";
 import { listTasks, trackImportJob, updateTask } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
-import type {
-  ArchiveEntry,
-  ArchiveManifest,
-  ArchiveSkipReason,
-  CollectionNodeRead,
-  JobStatus,
-} from "@/types";
+import type { ArchiveEntry, ArchiveManifest, CollectionNodeRead, JobStatus } from "@/types";
 
 import { Input, inputClasses } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -61,20 +56,6 @@ function manifestFromJob(job: JobStatus): ArchiveManifest {
     skipped_archives: result.skipped_archives ?? [],
   };
 }
-
-const SKIP_REASONS = {
-  layer_limit: "Inside too many archives",
-  encrypted: "Password-protected",
-  corrupt: "Damaged or unreadable",
-  unsupported_format: "Archive format not supported",
-  format_unavailable: "This server can't extract this format",
-  too_many_entries: "Too many files",
-  too_large: "Too large when extracted",
-  compression_ratio: "Expands far more than its size",
-  path_too_deep: "File paths too long or too deep",
-  unsafe_entry: "Contains an unsafe file path",
-  duplicate_entry: "Paths clash with other files",
-} as const satisfies Record<ArchiveSkipReason, MessageKey>;
 
 /** `parts/arm.rar/v2/arm.stl` as `parts/arm.rar › v2/arm.stl` when the rar was opened. */
 function archivePath(name: string, archives: ReadonlySet<string>): string {
@@ -642,7 +623,7 @@ function ArchiveReview({
                                 {archive.path.split("/").at(-1)}
                               </span>
                               <span className="block text-muted-foreground">
-                                {uiText(SKIP_REASONS[archive.reason])}
+                                {uiText(ARCHIVE_SKIP_REASONS[archive.reason])}
                               </span>
                             </span>
                             <span className="shrink-0 whitespace-nowrap text-right text-muted-foreground">

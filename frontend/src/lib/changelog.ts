@@ -23,6 +23,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.17.0",
+    date: "Dec 2026",
+    changes: [
+      "Verify a backup before upgrading. This release migrates the application database. Stop all API and worker processes and restart them together on the same image. See UPGRADE.md.",
+      "PrintStash is now licensed under the Elastic License 2.0. Self-hosting and modifying it stay allowed; releases up to 0.16.0 keep the AGPL-3.0.",
+      "Statistics opens on your own dashboard. Add panels for any catalog metric, rearrange and resize them, and compare printers against the fleet.",
+      "Insights flag printers and Models that fail more often, with rates, counts and confidence. Classify failed prints and correct their category later.",
+      "Printer Telemetry shows live and historical temperatures, fans and state coverage. Sampling defaults to every 30 seconds and can be changed in Settings or setup.",
+      "Mounted Library sources are read-only by default, can index models inside archives, and stop a scan that finds many files missing until you approve the removal.",
+      "Archive imports open nested archives. Download an STL or 3MF as a compact 3MF, and open OrcaSlicer projects in Bambu Studio and back.",
+      "Prints a Moonraker, OctoPrint or Elegoo Centauri printer finished while PrintStash was away are recorded, and reprints count as their own attempts. Repeat a print with the spools it used.",
+      "The library scrolls smoothly during scans and imports, and large libraries scan, index and page faster on SQLite and PostgreSQL.",
+      "SQLite installs upgraded to 0.16.0 get back lost database triggers, and the container image runs SQLite 3.54.1.",
+    ],
+  },
+  {
     version: "0.16.0",
     date: "Dec 2026",
     changes: [

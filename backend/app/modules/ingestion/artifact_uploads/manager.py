@@ -14,7 +14,7 @@ from pathlib import Path
 
 from printstash_core.files import PublicationStrategy
 from sqlalchemy import func, update
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.core.metrics import record_artifact_upload_bytes, record_artifact_upload_event
@@ -28,8 +28,12 @@ from app.db.models import (
 )
 from app.modules.storage.migration_identity import namespace_ref
 from app.modules.storage.storage_backend.contracts import StorageBackend
-from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_backend.runtime import (
+    StorageBackendNotBound,
+    get_backend,
+)
 
+from ..staging_leases import holds_a_slot
 from .api_chunks import CHUNK_SIZE, ApiChunkUploadAdapter
 from .contracts import ChunkReceipt, UploadPlan, UploadRequest, VerifiedStagedArtifact
 from .native_parts import NativeMultipartUploadAdapter
@@ -62,7 +66,7 @@ class SqlArtifactUploadManager:
         if backend is None:
             try:
                 backend = get_backend()
-            except RuntimeError:
+            except StorageBackendNotBound:
                 backend = None
         self.api_adapter = ApiChunkUploadAdapter(
             staging_root or settings.incoming_dir / "artifact-uploads",
@@ -133,7 +137,10 @@ class SqlArtifactUploadManager:
                     ArtifactUploadSession.request_json == request_json,
                     ArtifactUploadSession.state.in_(_ACTIVE),
                 )
-                .order_by(ArtifactUploadSession.created_at.desc())
+                .order_by(
+                    col(ArtifactUploadSession.created_at).desc(),
+                    col(ArtifactUploadSession.id).desc(),
+                )
             ).first()
             if existing is not None:
                 return existing
@@ -235,13 +242,14 @@ class SqlArtifactUploadManager:
         ).all()
         lease_count, leased_bytes = self.session.exec(
             select(
-                func.count(StagingLease.id),
+                func.count(StagingLease.id).filter(holds_a_slot()),
                 func.coalesce(func.sum(StagingLease.size_bytes), 0),
             )
         ).one()
         owner_leases = self.session.exec(
             select(func.count(StagingLease.id)).where(
-                StagingLease.owner_user_id == owner_user_id
+                holds_a_slot(),
+                StagingLease.owner_user_id == owner_user_id,
             )
         ).one()
         pending_count = len(pre_ingestion) + int(lease_count)

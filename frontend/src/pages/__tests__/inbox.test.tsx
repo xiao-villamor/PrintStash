@@ -55,6 +55,7 @@ const pendingImport: InboxItem = {
   manifest: { kind: "direct" },
   target_collection_id: null,
   requested_tags: [],
+  data_unreadable: false,
   job_id: null,
   resulting_model_id: null,
   results: [],
@@ -290,6 +291,33 @@ describe("InboxPage", () => {
     const retry = screen.getByRole("button", { name: "Retry" });
     await userEvent.setup().click(retry);
     await waitFor(() => expect(retryPendingImport).toHaveBeenCalledWith(2));
+  });
+
+  it("marks a damaged capture while listing the rest", async () => {
+    localStorage.setItem("printstash.locale", "en");
+    vi.mocked(listPendingImports).mockResolvedValue([
+      pendingImport,
+      { ...pendingImport, id: 2, display_title: "Damaged capture", data_unreadable: true },
+    ]);
+
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <I18nProvider>
+          <TestRouter>
+            <InboxPage deps={deps} />
+          </TestRouter>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText(
+        "This Pending Import's saved data is damaged, so it can't be imported. Delete it and capture the source again.",
+      ),
+    ).toBeVisible();
+    expect(screen.getAllByRole("heading", { level: 3 })).toHaveLength(2);
   });
 
   it("uses captured metadata in an accessible work queue", async () => {

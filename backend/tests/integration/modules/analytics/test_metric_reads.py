@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from app.core.telemetry_sampling import TelemetryInterval
 from app.db.models import FileType, PrinterRole, PrintJobState
 from app.modules.analytics.duckdb_metrics import DuckDBMetricReader
 from app.modules.analytics.duckdb_projection import rebuild_print_projection
@@ -51,7 +52,9 @@ class _DuckDBContractStore:
     def publish(self, session, samples=()):
         rebuild_print_projection(session, self.path)
         if samples:
-            append_duckdb(self.path, samples, None)
+            append_duckdb(
+                self.path, samples, None, interval=TelemetryInterval.SECONDS_5
+            )
 
 
 class TestPrinterUtilization:

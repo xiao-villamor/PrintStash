@@ -11,7 +11,7 @@ from uuid import UUID
 
 from printstash_core.gcode import declared_print_artifact_format
 from printstash_core.printers import PrintArtifactFormat
-from sqlalchemy import ColumnElement, and_, case, func, or_
+from sqlalchemy import ColumnElement, and_, case, func, or_, true
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
@@ -41,9 +41,15 @@ from app.db.models import (
     RoutingStrategy,
     User,
 )
-from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE, ACTIVE_PRINT_STATES
+from app.db.models.printing import (
+    ACTIVE_PRINT_STATE_PREDICATE,
+    ACTIVE_PRINT_STATES,
+    FAILED_PRINT_STATE_PREDICATE,
+    PENDING_RELEASE_PREDICATE,
+)
 from app.db.scopes import live
 from app.modules.media.sliced_gcode import selected_plate
+from app.modules.printing import print_spools
 from app.modules.printing.failure_categories import clear_failure_category
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
 from app.modules.printing.printer_files import build_traceable_remote_filename
@@ -546,6 +552,8 @@ def enqueue_job(
     if artifact.file_type != FileType.GCODE:
         raise FleetError("file_not_gcode")
     plate_index = selected_plate(artifact, payload.plate_index)
+    plan = payload.requested_plan()
+    print_spools.check_plan(session, int(artifact.id), plan)
     snapshot = build_routing_snapshot(session, {int(artifact.id)})
     printer, blocked_reason = choose_printer(
         session,
@@ -594,9 +602,6 @@ def enqueue_job(
             if payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
             else None
         ),
-        spool_id=payload.spool_id,
-        spool_name=payload.spool_name,
-        spool_filament_id=payload.spool_filament_id,
         requested_by=current_user.id,
         enqueue_request_key=key,
         enqueue_request_fingerprint=fingerprint,
@@ -607,6 +612,8 @@ def enqueue_job(
     )
     session.add(job)
     try:
+        session.flush()
+        print_spools.stage_plan(session, job, plan)
         session.commit()
     except IntegrityError:
         session.rollback()
@@ -634,6 +641,9 @@ def create_batch(
     if artifact.file_type != FileType.GCODE:
         raise FleetError("file_not_gcode")
     plate_index = selected_plate(artifact, payload.plate_index)
+    requested_plan = print_spools.plan_from_legacy(
+        payload.spool_id, payload.spool_name, payload.spool_filament_id
+    )
     now = utcnow()
     batch = PrintBatch(
         file_id=int(artifact.id),
@@ -673,10 +683,12 @@ def create_batch(
         if blocked == "material_mismatch_confirmation_required":
             session.rollback()
             raise FleetError(blocked)
-        tracking = (
-            _unambiguous_tracking_spool(printer, int(artifact.id), snapshot)
+        plan = (
+            print_spools.plan_from_legacy(
+                *_unambiguous_tracking_spool(printer, int(artifact.id), snapshot)
+            )
             if printer is not None and payload.strategy != RoutingStrategy.MANUAL
-            else (payload.spool_id, payload.spool_name, payload.spool_filament_id)
+            else requested_plan
         )
         position += 1
         job = PrintJob(
@@ -701,9 +713,6 @@ def create_batch(
             target_group=payload.target_group,
             compatibility_policy=payload.compatibility_policy,
             blocked_reason=blocked,
-            spool_id=tracking[0],
-            spool_name=tracking[1],
-            spool_filament_id=tracking[2],
             requested_by=current_user.id,
             material_override_by=(
                 current_user.id
@@ -721,6 +730,8 @@ def create_batch(
             updated_at=now,
         )
         session.add(job)
+        session.flush()
+        print_spools.stage_plan(session, job, plan)
         jobs.append(job)
         if printer is not None and printer.id is not None:
             printer_id = int(printer.id)
@@ -1302,7 +1313,14 @@ def fleet_summary(
 ) -> dict[str, object]:
     cached_snapshots = snapshots if snapshots is not None else {}
     printer_stmt = select(Printer).where(live(Printer))
-    job_stmt = select(PrintJob).where(live(PrintJob))
+    # Terminal history is nearly all of print_jobs, and of it the summary only
+    # counts failures. Read the live working set instead: queued and running
+    # jobs, and jobs awaiting an operator's release whatever state they
+    # reached, each through its own partial index.
+    job_stmt = select(PrintJob).where(
+        live(PrintJob),
+        or_(ACTIVE_PRINT_STATE_PREDICATE, PENDING_RELEASE_PREDICATE),
+    )
     window_stmt = select(PrinterMaintenanceWindow).where(live(PrinterMaintenanceWindow))
     if printer_ids is not None:
         printer_stmt = printer_stmt.where(Printer.id.in_(printer_ids))  # type: ignore[union-attr]
@@ -1311,11 +1329,29 @@ def fleet_summary(
             PrinterMaintenanceWindow.printer_id.in_(printer_ids)  # type: ignore[union-attr]
         )
     printers = list(session.exec(printer_stmt).all()) if printer_ids != set() else []
-    jobs = (
-        list(session.exec(job_stmt).all())
-        if printer_ids != set() or include_unassigned_queue
-        else []
+    reads_jobs = printer_ids != set() or include_unassigned_queue
+    jobs = list(session.exec(job_stmt).all()) if reads_jobs else []
+    # An unassigned job is visible only while queued, so a failure is visible
+    # exactly when its printer is, and the count reads the live-failures index
+    # alone.
+    failed_jobs = (
+        session.exec(
+            select(func.count())
+            .select_from(PrintJob)
+            .where(
+                FAILED_PRINT_STATE_PREDICATE,
+                live(PrintJob),
+                col(PrintJob.printer_id).in_(printer_ids)
+                if printer_ids is not None
+                else true(),
+            )
+        ).one()
+        if reads_jobs
+        else 0
     )
+    jobs_by_printer: dict[int | None, list[PrintJob]] = {}
+    for row in jobs:
+        jobs_by_printer.setdefault(row.printer_id, []).append(row)
     now = utcnow()
     maintenance_printers = {
         row.printer_id
@@ -1370,7 +1406,7 @@ def fleet_summary(
             and reported_filename.strip()
             else None
         )
-        printer_jobs = [row for row in jobs if row.printer_id == printer_id]
+        printer_jobs = jobs_by_printer.get(printer_id, [])
         current = max(
             (row for row in printer_jobs if row.state in active_states),
             key=lambda row: (
@@ -1522,9 +1558,9 @@ def fleet_summary(
         "active_jobs": sum(row.state in active_states for row in jobs),
         "draining_printers": sum(row.drain_mode for row in printers),
         "maintenance_printers": len(maintenance_printers),
-        "attention_jobs": sum(
-            row.state == PrintJobState.FAILED
-            or (row.state == PrintJobState.QUEUED and row.blocked_reason is not None)
+        "attention_jobs": failed_jobs
+        + sum(
+            row.state == PrintJobState.QUEUED and row.blocked_reason is not None
             for row in jobs
         ),
         "printers": board,

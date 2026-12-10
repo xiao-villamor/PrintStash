@@ -27,14 +27,25 @@ export interface LibraryAuthorityObservation extends ProbeReceipt {
 
 /** Decode the foreign revision response before treating it as authority. */
 function decodeLibraryAuthority(wire: LibraryAuthority): LibraryAuthority {
-  const tokens = [wire?.browse_revision, wire?.authorization_revision];
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- HTTP JSON is foreign input; this decoder establishes both required nonempty opaque string tokens, without coercion or a fallback authority.
+  const tokens = [wire?.browse_revision, wire?.authorization_revision, wire?.geometry_revision];
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- HTTP JSON is foreign input; this decoder establishes the required nonempty opaque string tokens, without coercion or a fallback authority.
   if (!tokens.every((token) => typeof token === "string" && token.length > 0))
     throw new Error("invalid_library_authority");
   return {
     browse_revision: wire.browse_revision,
     authorization_revision: wire.authorization_revision,
+    geometry_revision: wire.geometry_revision,
   };
+}
+
+/** A page names the revisions its membership depends on. Derived measurements
+ * matter only to a page filtered by measured extent; any other card receives its
+ * extent through the arrival read. */
+function catalogChanged(authority: LibraryAuthority, page: LibraryBrowsePage): boolean {
+  return (
+    authority.browse_revision !== page.browse_revision ||
+    (page.geometry_revision !== null && authority.geometry_revision !== page.geometry_revision)
+  );
 }
 
 class BrowseReceipts {
@@ -44,7 +55,45 @@ class BrowseReceipts {
   latestProbe: ProbeReceipt | null = null;
   /** What the newest completed probe observed, for the session it ran in. */
   latestAuthority: { authority: LibraryAuthority; sessionVersion: number } | null = null;
+  /** The newest observation, probed or served with a next page. */
+  latestObservation: LibraryAuthorityObservation | null = null;
   constructor(private client: QueryClient) {}
+  /**
+   * A page the server just served is itself an observation: it names the
+   * global revisions of the snapshot it was read in. Record it as the newest
+   * authority instead of probing again, which a scan otherwise does for every
+   * next page and every prefetched folder.
+   *
+   * A page that becomes the presentation still gets its own probe, since its
+   * mount boundary is newer than this observation. Locally published data was
+   * not served and is not an observation. A page filtered without extent names
+   * no geometry, so the last probed one stands until the next poll.
+   */
+  private observeServedPage(key: readonly unknown[]): boolean {
+    const latest = this.latestAuthority;
+    const sessionVersion = getSessionVersion();
+    if (!latest || latest.sessionVersion !== sessionVersion) return false;
+    const pages = this.client.getQueryData<InfiniteData<LibraryBrowsePage>>(key)?.pages ?? [];
+    // Pages are read in order, so the last one was served last.
+    const served = pages.at(-1);
+    if (!served) return false;
+    const authority: LibraryAuthority = {
+      browse_revision: served.browse_revision,
+      authorization_revision: served.authorization_revision,
+      geometry_revision: served.geometry_revision ?? latest.authority.geometry_revision,
+    };
+    const observation: LibraryAuthorityObservation = {
+      authority,
+      requestSequence: nextSequence(),
+      receiptSequence: this.receipt,
+      sessionVersion,
+    };
+    this.latestProbe = observation;
+    this.latestAuthority = { authority, sessionVersion };
+    this.latestObservation = observation;
+    this.client.setQueryData(libraryBrowseKeys.authority, observation);
+    return true;
+  }
   /** A page carries the server's revisions at the moment it was served. When
    * every loaded page of a query names exactly the authority the latest probe
    * observed, the receipt cannot reveal a change: no new probe is needed. */
@@ -56,7 +105,7 @@ class BrowseReceipts {
       pages.length > 0 &&
       pages.every(
         (page) =>
-          page.browse_revision === latest.authority.browse_revision &&
+          !catalogChanged(latest.authority, page) &&
           page.authorization_revision === latest.authority.authorization_revision,
       )
     );
@@ -75,6 +124,7 @@ class BrowseReceipts {
         )
           return;
         if (this.confirmedByLatestProbe(key)) return;
+        if (!event.action.manual && this.observeServedPage(key)) return;
         // Includes structurally shared responses, prefetch and confirmed mutation
         // publication. Any other receipt conservatively requires one coalesced probe.
         this.receipt = nextSequence();
@@ -143,8 +193,18 @@ export function useLibraryAuthority(
       };
       owner.latestProbe = provenance;
       const authority = decodeLibraryAuthority(await getLibraryRevision({ signal }));
+      // A next page served while this probe was in flight observed later state.
+      const newer = owner.latestObservation;
+      if (
+        newer &&
+        newer.sessionVersion === provenance.sessionVersion &&
+        newer.requestSequence > provenance.requestSequence
+      )
+        return newer;
+      const observation = { authority, ...provenance };
       owner.latestAuthority = { authority, sessionVersion: provenance.sessionVersion };
-      return { authority, ...provenance };
+      owner.latestObservation = observation;
+      return observation;
     },
     enabled: active,
     staleTime: Infinity,
@@ -213,7 +273,7 @@ export function useLibraryAuthority(
     current &&
     presentation &&
     !authorizationChanged &&
-    observation.authority.browse_revision !== presentation.browse_revision,
+    catalogChanged(observation.authority, presentation),
   );
   const retired = useRef<number | null>(null);
   useEffect(() => {
@@ -239,4 +299,43 @@ export function useLibraryAuthority(
         return onRefresh();
     },
   };
+}
+
+/** When the displayed view last settled, and how long it waits before the next. */
+export interface SettleCadence {
+  at: number;
+  interval: number;
+}
+
+const SETTLE_MIN_MS = 4_000;
+const SETTLE_MAX_MS = 32_000;
+const SETTLE_FLOOR_MS = 800;
+
+export const QUIET_CADENCE: SettleCadence = { at: 0, interval: SETTLE_MIN_MS };
+
+/**
+ * The wait before rereading a view whose catalog changed at ``now``.
+ *
+ * A change after a quiet period settles promptly and the next one 4 s after
+ * it. A catalog that keeps changing (a scan) is then reread less and less
+ * often, up to every 32 s, so the replayed pages and outliner levels do not
+ * compete with the reader.
+ */
+export function settleDelay(cadence: SettleCadence, now: number): SettleCadence & { wait: number } {
+  // Halved so the settle's doubling makes the next wait the 4 s minimum.
+  const interval = now - cadence.at > cadence.interval * 2 ? SETTLE_MIN_MS / 2 : cadence.interval;
+  return { at: cadence.at, interval, wait: Math.max(SETTLE_FLOOR_MS, cadence.at + interval - now) };
+}
+
+/** How long a reader must stop scrolling before a background settle runs. */
+export const SETTLE_SCROLL_QUIET_MS = 1_000;
+
+/** The further wait before settling, given when the reader last scrolled. */
+export function scrollQuietWait(scrolledAt: number, now: number): number {
+  return Math.max(0, scrolledAt + SETTLE_SCROLL_QUIET_MS - now);
+}
+
+/** The cadence after a settle at ``now`` that waited ``interval``. */
+export function afterSettle(interval: number, now: number): SettleCadence {
+  return { at: now, interval: Math.min(interval * 2, SETTLE_MAX_MS) };
 }

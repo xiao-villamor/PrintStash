@@ -161,6 +161,10 @@ export class JobStatusUnavailableError extends Error {
   }
 }
 const JOB_NOTICE_BATCH_MS = 250;
+// A running Job reports progress several times a second (a library scan does
+// for hours). Its row's counts refresh at this pace; a new Job or a change of
+// state still refreshes within the batch window.
+const JOB_PROGRESS_SNAPSHOT_MS = 2_000;
 const CONNECTED_JOB_POLL_MS = 10_000;
 const DISCONNECTED_JOB_POLL_MS = 1_000;
 
@@ -170,6 +174,7 @@ let syncRetryAt: number | null = null;
 let syncSubscribers = 0;
 let syncFailures = 0;
 let syncInFlight = false;
+let lastSnapshotAt: number | null = null;
 let syncWakePending: number | null = null;
 let taskStoreEpoch = 0;
 let syncFlight: { epoch: number; promise: Promise<boolean> } | null = null;
@@ -1029,6 +1034,7 @@ async function pollImportJobs(): Promise<void> {
     return;
   }
   syncInFlight = true;
+  lastSnapshotAt = Date.now();
   const scope = { epoch: taskStoreEpoch, version: getSessionVersion() };
   try {
     const serverHasActiveJobs = await syncImportJobs();
@@ -1068,6 +1074,19 @@ function wakeImportJobSync(delay = 0): void {
   scheduleImportJobSync(delay);
 }
 
+/** How soon a visible Job notice needs a snapshot. */
+function jobNoticeDelay(notice: { job_id: string; state: JobState }): number {
+  const progressOnly =
+    notice.state === "running" &&
+    tasks.some(
+      (task) =>
+        task.status === "running" &&
+        (task.jobId === notice.job_id || task.jobIds?.includes(notice.job_id)),
+    );
+  if (!progressOnly || lastSnapshotAt === null) return JOB_NOTICE_BATCH_MS;
+  return Math.max(JOB_NOTICE_BATCH_MS, lastSnapshotAt + JOB_PROGRESS_SNAPSHOT_MS - Date.now());
+}
+
 function onVisibilityChange(): void {
   if (document.visibilityState === "hidden") clearSyncTimer();
   else scheduleImportJobSync(0);
@@ -1082,7 +1101,8 @@ let stopEvents: (() => void) | null = null;
 
 /**
  * Keep the Task Center in step with the server while anyone shows it. The
- * events socket batches Job notices into a snapshot within 250 ms. Active
+ * events socket batches Job notices into a snapshot within 250 ms, and the
+ * progress of a Job already shown running into one every 2 s. Active
  * work has a 10s recovery poll for missed notices, or 1s without a connection.
  * Reconnects and locally tracked work request an immediate snapshot.
  */
@@ -1099,7 +1119,7 @@ export function startImportJobSync(): () => void {
         syncRetryAt = null;
         wakeImportJobSync();
       } else if (notice.type === "job" && notice.task_visible !== false) {
-        wakeImportJobSync(JOB_NOTICE_BATCH_MS);
+        wakeImportJobSync(jobNoticeDelay(notice));
       }
     });
     // The server's first resync owns the first snapshot. If no socket notice

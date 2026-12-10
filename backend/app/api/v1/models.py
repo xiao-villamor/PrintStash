@@ -14,7 +14,7 @@ import uuid
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, List, Literal, Optional
+from typing import Annotated, Any, List, Literal, Optional
 
 from fastapi import (
     APIRouter,
@@ -32,6 +32,7 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse, Response
 from printstash_core.library import RevisionError
+from printstash_core.printers import ProviderError
 from printstash_core.search.passages import SubjectType
 from pydantic import AwareDatetime, ValidationError
 from sqlalchemy import func
@@ -125,10 +126,10 @@ from app.modules.library.trash import (
 )
 from app.modules.media.preview_contracts import PreviewSize, ViewId
 from app.modules.media.source_cover_processing import MAX_SOURCE_COVER_BYTES
-from app.modules.printing import job_import, print_results
+from app.modules.printing import job_import, print_results, print_spools
 from app.modules.printing.failure_categories import set_failure_category
-from app.modules.printing.moonraker import MoonrakerError
 from app.modules.printing.printer_jobs import reproducibility_payload
+from app.modules.printing.printer_provider import get_provider_client
 from app.modules.storage import storage
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
@@ -188,6 +189,7 @@ from app.schemas.print_history_statistics import (
     PrintHistoryJobsRead,
     StatsPeriod,
 )
+from app.schemas.print_spools import PrintJobSpoolsRead
 from app.schemas.provenance import (
     ModelProvenancePatch,
     ModelProvenanceRead,
@@ -754,7 +756,7 @@ def import_library_archive(
         settings.incoming_dir.mkdir(parents=True, exist_ok=True)
         lease_count, staged_bytes = session.exec(
             select(
-                func.count(StagingLease.id),
+                func.count(StagingLease.id).filter(staging_leases.holds_a_slot()),
                 func.coalesce(func.sum(StagingLease.size_bytes), 0),
             )
         ).one()
@@ -763,7 +765,8 @@ def import_library_archive(
         assert current_user.id is not None
         user_leases = session.exec(
             select(func.count(StagingLease.id)).where(
-                StagingLease.owner_user_id == current_user.id
+                staging_leases.holds_a_slot(),
+                StagingLease.owner_user_id == current_user.id,
             )
         ).one()
         if int(user_leases) >= settings.staging_max_active_per_user:
@@ -1407,6 +1410,11 @@ def get_model_printer_files(
     ]
 
 
+def _spool_fields(spools: print_spools.AttemptSpools) -> dict[str, Any]:
+    read = PrintJobSpoolsRead.of(spools)
+    return {"planned_spools": read.planned, "reported_spools": read.reported}
+
+
 def _gcode_revision_numbers(session: Session, model_id: int) -> dict[int, int]:
     """Derived 1-based revision numbers for live G-code files, by version."""
     gcode_files = session.exec(
@@ -1446,6 +1454,9 @@ def get_model_print_jobs(
         .order_by(col(PrintJob.created_at).desc(), col(PrintJob.id))
         .limit(50)
     ).all()
+    spools = print_spools.spools_for_jobs(
+        session, (job.id for job, *_ in rows if job.id is not None)
+    )
     return [
         ModelPrintJobRead(
             id=job.id,  # type: ignore[arg-type]
@@ -1474,6 +1485,9 @@ def get_model_print_jobs(
             ),
             spool_id=job.spool_id,
             spool_name=job.spool_name,
+            **_spool_fields(spools.get(job.id or 0, print_spools.EMPTY)),
+            plate_index=job.plate_index,
+            batch_id=job.batch_id,
             started_at=job.started_at,
             finished_at=job.finished_at,
             created_at=job.created_at,
@@ -1547,6 +1561,8 @@ def create_manual_print_job(
         raise HTTPException(status_code=422, detail={"code": "printer_required"})
 
     state = payload.state
+    plan = payload.requested_plan()
+    print_spools.check_plan(session, payload.file_id, plan)
 
     job = PrintJob(
         printer_id=payload.printer_id,
@@ -1556,20 +1572,18 @@ def create_manual_print_job(
         remote_filename=file_row.original_filename,
         state=state,
         source="manual",
-        spool_id=payload.spool_id,
-        spool_name=payload.spool_name,
-        spool_filament_id=payload.spool_filament_id,
         started_at=payload.started_at,
         finished_at=payload.finished_at,
         error=payload.error,
     )
+    session.add(job)
+    session.flush()
+    assert job.id is not None
+    print_spools.stage_plan(session, job, plan)
     if state == PrintJobState.COMPLETED:
         job.filament_g_effective, job.cost = print_results.resolve_completion_cost(
             session, job
         )
-    session.add(job)
-    session.flush()
-    assert job.id is not None
     category = None
     if state == PrintJobState.FAILED:
         category = (
@@ -1607,6 +1621,13 @@ def create_manual_print_job(
         failure_category=category,
         spool_id=job.spool_id,
         spool_name=job.spool_name,
+        **_spool_fields(
+            print_spools.spools_for_jobs(session, [job.id]).get(
+                job.id, print_spools.EMPTY
+            )
+        ),
+        plate_index=job.plate_index,
+        batch_id=job.batch_id,
         started_at=job.started_at,
         finished_at=job.finished_at,
         created_at=job.created_at,
@@ -1659,11 +1680,12 @@ def edit_print_failure_category(
     "/{model_id}/print-jobs/import-printer/{printer_id}",
     response_model=List[ImportedPrintJobRead],
     dependencies=[Depends(require_superuser)],
-    summary="Fetch and import matching print history from a Moonraker printer",
+    summary="Fetch and import matching print history from a printer",
 )
 async def import_print_jobs_from_printer(
     model_id: int,
     printer_id: int,
+    request: Request,
     current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> List[ImportedPrintJobRead]:
@@ -1672,17 +1694,25 @@ async def import_print_jobs_from_printer(
     printer = session.get(Printer, printer_id)
     if printer is None or printer.deleted_at is not None:
         raise HTTPException(status_code=404, detail={"code": "printer_not_found"})
-    if not printer.moonraker_url:
-        raise HTTPException(status_code=400, detail={"code": "printer_no_url"})
+    try:
+        client = get_provider_client(
+            printer, registry=request.app.state.printer_provider_registry
+        )
+    except ProviderError as exc:
+        raise HTTPException(status_code=400, detail={"code": "printer_no_url"}) from exc
 
     try:
         return await job_import.import_print_jobs_from_printer(
             model_id=model_id,
             printer_id=printer_id,
-            moonraker_url=printer.moonraker_url,
-            moonraker_api_key=printer.api_key,
+            client=client,
+            capabilities=client.capabilities,
         )
-    except MoonrakerError as exc:
+    except job_import.HistoryUnsupported as exc:
+        raise HTTPException(
+            status_code=400, detail={"code": "printer_history_unsupported"}
+        ) from exc
+    except ProviderError as exc:
         raise HTTPException(
             status_code=502, detail={"code": "printer_unreachable", "detail": str(exc)}
         ) from exc

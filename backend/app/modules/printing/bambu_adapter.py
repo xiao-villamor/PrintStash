@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
+from printstash_core.printers import HistoryPage, ProviderError
 from printstash_core.printers.bambu import BambuClient
 from printstash_core.printers.models import BambuConfig
 
@@ -48,6 +50,13 @@ class BambuLanProvider(BambuClient):
         instance = cls.__new__(cls)
         BambuClient.__init__(instance, config)
         return instance
+
+    async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
+        """Refuse before any I/O: Bambu LAN keeps no run history to read."""
+        raise ProviderError(
+            "operation_not_supported_for_provider",
+            code="operation_not_supported_for_provider",
+        )
 
     def _ftps_client(self: BambuLanProvider | None = None) -> Any:
         """Retain the historical instance and class-level test seam."""

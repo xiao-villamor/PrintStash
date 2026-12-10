@@ -13,6 +13,17 @@ export function useStartupThumbnails(
     const element = root.current;
     if (!element || !ready) return;
     let frame = 0;
+    // Startup readiness, not a running watch: once the first row and the visible
+    // media have settled for this destination, stop scanning every mounted card
+    // on each image load (a long scroll mounts and loads hundreds).
+    let primarySettled = false;
+    const stop = () => {
+      observer.disconnect();
+      element.removeEventListener("load", check, true);
+      element.removeEventListener("error", check, true);
+      window.removeEventListener("resize", check);
+      cancelAnimationFrame(frame);
+    };
     const check = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
@@ -47,8 +58,10 @@ export function useStartupThumbnails(
             const image = thumbnail?.querySelector("img");
             return status === "ready" && image?.complete && image.naturalWidth > 0;
           })
-        )
+        ) {
           settle("primary-media", "ready");
+          primarySettled = true;
+        }
         if (hasMedia && thumbnails.length === 0) return;
         // Collection images do not exist until their bounded preview read resolves.
         // Keep secondary requests behind that read as well as the image bytes.
@@ -85,6 +98,7 @@ export function useStartupThumbnails(
             )
           )
             markStartup("library-thumbnails");
+          if (primarySettled) stop();
         }
       });
     };
@@ -99,12 +113,6 @@ export function useStartupThumbnails(
     element.addEventListener("error", check, true);
     window.addEventListener("resize", check);
     check();
-    return () => {
-      observer.disconnect();
-      element.removeEventListener("load", check, true);
-      element.removeEventListener("error", check, true);
-      window.removeEventListener("resize", check);
-      cancelAnimationFrame(frame);
-    };
+    return stop;
   }, [root, ready, hasMedia, settle]);
 }

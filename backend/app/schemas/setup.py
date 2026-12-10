@@ -9,6 +9,8 @@ from typing import Any, Literal, Optional
 from printstash_core.mesh.preview_profile import PreviewLook
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from app.core.telemetry_sampling import TelemetryInterval
+
 UnavailableReason = Literal[
     # Registration is off (VAULT_SETUP_MODE=disabled).
     "disabled",
@@ -28,6 +30,21 @@ class SetupPreviewAppearance(BaseModel):
 
     preview_look: PreviewLook
     preview_floor_grid: StrictBool
+
+
+class SetupTelemetrySampling(BaseModel):
+    """Whether and how often printer telemetry is sampled, chosen in the wizard."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool
+    interval: TelemetryInterval
+
+
+class SetupTelemetryStatus(SetupTelemetrySampling):
+    # False when the deployment has no analytics store to sample into; the
+    # choice is still saved and applies once one exists.
+    available: bool
 
 
 class SetupPreviewMode(StrEnum):
@@ -73,6 +90,7 @@ class SetupStatus(BaseModel):
     current_backup_s3_region: Optional[str] = None
     preview_appearance: SetupPreviewAppearance | None = None
     preview_mode: SetupPreviewMode | None = None
+    telemetry_sampling: SetupTelemetryStatus | None = None
     configured_at: Optional[datetime] = None
 
 
@@ -105,6 +123,7 @@ class SetupRequest(SetupStorageRequest):
     email: Optional[str] = Field(default=None, max_length=255)
     preview_appearance: SetupPreviewAppearance | None = None
     preview_mode: SetupPreviewMode | None = None
+    telemetry_sampling: SetupTelemetrySampling | None = None
 
 
 class SetupSessionResponse(BaseModel):

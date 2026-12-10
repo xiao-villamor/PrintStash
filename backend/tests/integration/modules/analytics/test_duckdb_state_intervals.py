@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from app.core.telemetry_sampling import TelemetryInterval
 from app.modules.analytics.duckdb_projection import connect, rebuild_print_projection
 from app.modules.analytics.duckdb_state_intervals import (
     PrinterStateInterval,
@@ -47,6 +48,7 @@ class TestReadPrinterStateIntervals:
                 )
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
         with connect(path) as engine:
             result = read_printer_state_intervals(
@@ -77,6 +79,7 @@ class TestReadPrinterStateIntervals:
                 )
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
         with connect(path) as engine:
             result = read_printer_state_intervals(
@@ -97,6 +100,7 @@ class TestReadPrinterStateIntervals:
                 )
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
         with connect(path) as engine:
             result = read_printer_state_intervals(
@@ -117,6 +121,7 @@ class TestReadPrinterStateIntervals:
                 )
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
         append_duckdb(
             path,
@@ -135,6 +140,7 @@ class TestReadPrinterStateIntervals:
                 )
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
         with connect(path) as engine:
             result = read_printer_state_intervals(
@@ -156,8 +162,11 @@ class TestReadPrinterStateIntervals:
                 )
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
-        append_duckdb(path, [], 1, at=_at(86400 + 3599))
+        append_duckdb(
+            path, [], 1, at=_at(86400 + 3599), interval=TelemetryInterval.SECONDS_5
+        )
         with connect(path) as engine:
             result = read_printer_state_intervals(
                 engine, 10, StateIntervalRange(_at(3599), _at(3605))
@@ -175,6 +184,7 @@ class TestReadPrinterStateIntervals:
                 for i in (0, 10)
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
 
         with connect(path) as engine:
@@ -206,13 +216,14 @@ class TestReadPrinterStateIntervals:
                 )
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
         period = StateIntervalRange(_at(0), _at(5))
         with connect(path) as engine:
             engine.execute(f"DROP TABLE {STATE_ROLLUP_TABLE}")
             before_upgrade = read_printer_state_intervals(engine, 10, period)
 
-        append_duckdb(path, [], None)
+        append_duckdb(path, [], None, interval=TelemetryInterval.SECONDS_5)
 
         with connect(path) as engine:
             after_upgrade = read_printer_state_intervals(engine, 10, period)
@@ -237,6 +248,7 @@ class TestReadPrinterStateIntervals:
             ],
             1,
             at=_at(86405),
+            interval=TelemetryInterval.SECONDS_5,
         )
         with connect(path) as engine:
             result = read_printer_state_intervals(
@@ -271,9 +283,99 @@ class TestReadPrinterStateIntervals:
                     )
                 ],
                 None,
+                interval=TelemetryInterval.SECONDS_5,
             )
         with connect(path) as engine:
             result = read_printer_state_intervals(
                 engine, 10, StateIntervalRange(_at(0), _at(12))
             )
         assert result == [PrinterStateInterval(10, _at(0), _at(12), None)]
+
+
+def _printing(*seconds: float) -> list[TelemetrySample]:
+    return [
+        TelemetrySample(10, _at(at), State.PRINTING, None, *(None,) * 6)
+        for at in seconds
+    ]
+
+
+def _without_rollups(path) -> None:
+    with connect(path) as engine:
+        engine.execute(f"DROP TABLE {STATE_ROLLUP_TABLE}")
+
+
+class TestSamplingIntervals:
+    """Each sample covers the interval it was taken at, whatever it is now.
+
+    Old rows were written every 5 seconds and carry no interval. A 30-second
+    sample must not read as 5 seconds of state and 25 seconds of gap.
+    """
+
+    @pytest.mark.parametrize("rolled", [True, False], ids=["rollups", "raw"])
+    def test_a_sample_covers_the_interval_it_was_taken_at(self, tmp_path, rolled):
+        path = tmp_path / "ledger.duckdb"
+        append_duckdb(
+            path, _printing(0, 30), None, interval=TelemetryInterval.SECONDS_30
+        )
+        if not rolled:
+            _without_rollups(path)
+        with connect(path) as engine:
+            result = read_printer_state_intervals(
+                engine, 10, StateIntervalRange(_at(0), _at(70))
+            )
+        assert result == [
+            PrinterStateInterval(10, _at(0), _at(60), State.PRINTING),
+            PrinterStateInterval(10, _at(60), _at(70), None),
+        ]
+
+    @pytest.mark.parametrize("rolled", [True, False], ids=["rollups", "raw"])
+    def test_samples_across_an_interval_change_join_up(self, tmp_path, rolled):
+        path = tmp_path / "ledger.duckdb"
+        append_duckdb(path, _printing(0, 5), None, interval=TelemetryInterval.SECONDS_5)
+        append_duckdb(
+            path, _printing(10, 40), None, interval=TelemetryInterval.SECONDS_30
+        )
+        if not rolled:
+            _without_rollups(path)
+        with connect(path) as engine:
+            result = read_printer_state_intervals(
+                engine, 10, StateIntervalRange(_at(0), _at(80))
+            )
+        assert result == [
+            PrinterStateInterval(10, _at(0), _at(70), State.PRINTING),
+            PrinterStateInterval(10, _at(70), _at(80), None),
+        ]
+
+    def test_a_ledger_from_before_the_interval_was_recorded_reads_as_five_seconds(
+        self, tmp_path
+    ):
+        from app.modules.analytics import duckdb_telemetry
+
+        path = tmp_path / "ledger.duckdb"
+        append_duckdb(path, _printing(0), None, interval=TelemetryInterval.SECONDS_30)
+        with connect(path) as engine:
+            partitions = duckdb_telemetry._partitions(engine)
+            engine.execute("DROP VIEW printer_telemetry")
+            for table in partitions | {"printer_telemetry_schema"}:
+                engine.execute(f"ALTER TABLE {table} DROP COLUMN cadence_seconds")
+            (partition,) = partitions
+            engine.execute(
+                f"CREATE VIEW printer_telemetry AS SELECT * FROM {partition}"
+            )
+            engine.execute(f"DROP TABLE {STATE_ROLLUP_TABLE}")
+
+            before = read_printer_state_intervals(
+                engine, 10, StateIntervalRange(_at(0), _at(10))
+            )
+        append_duckdb(path, _printing(40), None, interval=TelemetryInterval.SECONDS_30)
+        with connect(path) as engine:
+            stored = engine.execute(
+                "SELECT sampled_at, cadence_seconds FROM printer_telemetry "
+                "ORDER BY sampled_at"
+            ).fetchall()
+
+        assert before == [
+            PrinterStateInterval(10, _at(0), _at(5), State.PRINTING),
+            PrinterStateInterval(10, _at(5), _at(10), None),
+        ]
+        assert [seconds for _, seconds in stored] == [None, 30]

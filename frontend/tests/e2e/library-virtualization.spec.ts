@@ -60,6 +60,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: start + count < 192 ? String(start + count) : null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       });
     });
@@ -105,6 +106,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -153,6 +155,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -196,7 +199,7 @@ test.describe("Loaded Library surfaces", () => {
       .toEqual({ anchorVisible: true, fitsWidth: true, rowsOverlap: false });
   });
 
-  test("keeps focus when 120 native entries become 144 virtual entries", async ({ page }) => {
+  test("keeps focus when 60 native entries grow into 80 virtual entries", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.route("**/api/v1/collections/children?**", (route) =>
       route.fulfill({ json: { items: [], next_cursor: null } }),
@@ -206,17 +209,20 @@ test.describe("Loaded Library surfaces", () => {
       const start = cursor === null ? 0 : Number(cursor);
       return route.fulfill({
         json: {
-          items: Array.from({ length: 24 }, (_, index) => ({
+          items: Array.from({ length: 20 }, (_, index) => ({
             kind: "model",
             model: aModelListItem({
               id: 100 + start + index,
               name: `Threshold Model ${start + index + 1}`,
             }),
           })),
-          total: 144,
-          next_cursor: start + 24 < 144 ? String(start + 24) : null,
+          // A known total over the native limit starts virtual. The switch
+          // happens when the Library grows while it is being read.
+          total: start < 60 ? 60 : 80,
+          next_cursor: start + 20 < 80 ? String(start + 20) : null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       });
     });
@@ -224,10 +230,10 @@ test.describe("Loaded Library surfaces", () => {
     const anchor = page.getByRole("link", { name: /Threshold Model 1\b/ }).first();
     await expect(page.locator('[data-library-renderer="native"]')).toBeVisible();
     await anchor.focus();
-    for (let pages = 2; pages <= 5; pages += 1) {
+    for (let pages = 2; pages <= 3; pages += 1) {
       await scrollLibrary(page, "end");
       await expect(
-        page.locator(`[data-library-key="/models/${100 + pages * 24 - 1}"]`),
+        page.locator(`[data-library-key="/models/${100 + pages * 20 - 1}"]`),
       ).toBeAttached();
     }
     await expect(page.locator('[data-library-renderer="native"]')).toBeVisible();
@@ -256,6 +262,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -296,6 +303,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -348,6 +356,7 @@ test.describe("Loaded Library surfaces", () => {
       let returning = false;
       let rejectedCursor = false;
       const restored: (string | null)[] = [];
+      const requested = new Set<string | null>();
       await page.route("**/api/v1/collections/children?**", (route) =>
         route.fulfill({ json: { items: [], next_cursor: null } }),
       );
@@ -356,6 +365,7 @@ test.describe("Loaded Library surfaces", () => {
       );
       await page.route("**/api/v1/models/browse?**", (route) => {
         const cursor = new URL(route.request().url()).searchParams.get("cursor");
+        requested.add(cursor);
         if (returning) restored.push(cursor);
         if (returning && cursor === "24" && recovery === "stale") {
           rejectedCursor = true;
@@ -381,6 +391,7 @@ test.describe("Loaded Library surfaces", () => {
             next_cursor: end < 216 ? `${rejectedCursor ? "fresh-" : ""}${end}` : null,
             browse_revision: "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
           },
         });
       });
@@ -389,11 +400,16 @@ test.describe("Loaded Library surfaces", () => {
         page.getByRole("link", { name: "Reconstructed Model 0", exact: true }),
       ).toBeVisible();
       for (let pages = 2; pages <= 6; pages += 1) {
-        await scrollLibrary(page, "end");
+        // Read down to the last loaded card, as a reader does. Jumping to the
+        // grid's end could land past a page anticipation already fetched and
+        // reach for page seven.
+        const last = page.locator(`[data-library-key="/models/${100 + (pages - 1) * 24 - 1}"]`);
+        await scrollToLibraryEntry(page, last);
         await expect(
           page.locator(`[data-library-key="/models/${100 + (pages - 1) * 24}"]`),
         ).toBeAttached();
       }
+      expect(requested).not.toContain("192");
       const anchor = page
         .getByRole("main")
         .getByRole("link", { name: "skadis_kitchen-roll_screw", exact: true });
@@ -459,6 +475,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -466,9 +483,12 @@ test.describe("Loaded Library surfaces", () => {
     const main = page.getByRole("main");
     await expect(main.getByRole("button", { name: /Collection 0\b/ })).toBeVisible();
     await main.getByRole("button", { name: /^\d+ more$/ }).click();
-    expect(await main.locator("[data-collection-path]").count()).toBeLessThanOrEqual(60);
+    // A window of rows about a screen each way, never every loaded card.
+    expect(await main.locator("[data-collection-path]").count()).toBeLessThan(collections.length);
     await scrollLibrary(page, "end");
     await expect(main.getByRole("button", { name: /Collection 191\b/ })).toBeInViewport();
+    await expect(main.getByRole("button", { name: /Collection 0\b/ })).toHaveCount(0);
+    expect(await main.locator("[data-collection-path]").count()).toBeLessThan(collections.length);
   });
 
   test("keeps a multipart tag draft when columns change", async ({ page }) => {
@@ -493,6 +513,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );

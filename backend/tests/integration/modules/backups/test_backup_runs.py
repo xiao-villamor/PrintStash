@@ -9,7 +9,7 @@ import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
 import app.modules.backups.retry_commands as backup_retry_retry_commands
 from app.db.models import StorageConnectionPurpose
-from tests.factories import build_storage_connection
+from tests.factories import build_backup_run, build_storage_connection
 
 
 def _retry_now(result_id: str) -> dict:
@@ -115,6 +115,42 @@ class TestDurableBackupRuns:
         with pytest.raises(RuntimeError, match="backup_retry_new_backup_required"):
             _retry_now(result_id)
         assert list(backup_env.backup_dir.glob("*.tar.gz")) == []
+
+    def test_retry_logs_why_each_survivor_was_refused(self, backup_env, caplog):
+        # "A new backup is required" is the only thing the user sees; the log keeps
+        # which surviving copy was tried and why it could not seed the retry.
+        from pathlib import Path
+
+        from app.db.models import BackupDestinationResult
+
+        with backup_env.new_session() as session:
+            profile = build_storage_connection(
+                session, purpose=StorageConnectionPurpose.BACKUP
+            )
+            profile.config_json = "{}"
+            session.add(profile)
+            session.commit()
+        meta = backup_creation.create_backup()
+        with backup_env.new_session() as session:
+            rows = session.exec(
+                select(BackupDestinationResult).where(
+                    BackupDestinationResult.run_id == meta.run_id
+                )
+            ).all()
+            failed_id = next(row.id for row in rows if row.outcome == "failed")
+            survivor_id = next(row.id for row in rows if row.outcome == "completed")
+        Path(meta.path).unlink()
+
+        with (
+            caplog.at_level("WARNING", logger="app.modules.backups.retry_commands"),
+            pytest.raises(RuntimeError),
+        ):
+            _retry_now(failed_id)
+
+        [record] = [
+            r for r in caplog.records if r.name == "app.modules.backups.retry_commands"
+        ]
+        assert f"survivor_id={survivor_id}" in record.getMessage()
 
 
 def _retry_target(backup_env):
@@ -769,3 +805,19 @@ class TestUnavailableRetryBindings:
             result.kind = "s3"
         with pytest.raises(RetryRefused, match=reason):
             binding_for(result)
+
+
+class TestExecutionHealth:
+    def test_reports_the_highest_run_id_among_tied_creations(self, db_session):
+        from app.core.time import utcnow
+        from app.modules.backups.backup_runs import execution_health
+
+        tied = utcnow()
+        build_backup_run(db_session, id="run-tied-a", created_at=tied, outcome="failed")
+        build_backup_run(
+            db_session, id="run-tied-b", created_at=tied, outcome="completed"
+        )
+
+        health = execution_health()
+
+        assert (health["latest_run_id"], health["ok"]) == ("run-tied-b", True)

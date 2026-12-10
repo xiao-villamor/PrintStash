@@ -32,6 +32,26 @@ def from_provider(
     return FailureCategory.UNKNOWN
 
 
+# Moonraker history statuses that name why a run stopped. ``server_exit`` only
+# says Moonraker stopped while Klipper may have kept printing, so it names no
+# cause; ``interrupted`` is a run Moonraker found unfinished when it started
+# again, which its documentation attributes to a lost host or power.
+_MOONRAKER_HISTORY_STATUS = {
+    "klippy_shutdown": FailureCategory.FIRMWARE_ERROR,
+    "klippy_disconnect": FailureCategory.FIRMWARE_ERROR,
+    "interrupted": FailureCategory.POWER_LOSS,
+}
+
+
+def from_history_status(
+    provider: PrinterProvider | None, status: str
+) -> FailureCategory:
+    """The cause a printer's history states for a failed run, if any."""
+    if provider is PrinterProvider.MOONRAKER:
+        return _MOONRAKER_HISTORY_STATUS.get(status, FailureCategory.UNKNOWN)
+    return FailureCategory.UNKNOWN
+
+
 def set_failure_category(
     session: Session, job_id: int, category: FailureCategory
 ) -> None:

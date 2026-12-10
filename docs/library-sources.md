@@ -168,14 +168,57 @@ archive under the collection of the folder that holds it. An archive in the
 source root appears only to administrators.
 
 Archives are recognised by name (`.zip`, `.7z`, `.rar`, `.tar`, `.tar.gz`,
-`.tgz`, `.tar.bz2`, `.tar.xz`). PrintStash records the name, size and
-modification time only. It does not open, hash or copy an archive, and models
-inside it are not indexed.
+`.tgz`, `.tar.bz2`, `.tar.xz`). When listing, PrintStash records the name, size
+and modification time only. It does not open, hash or copy an archive.
 
 A download streams the archive from the source. It is refused when the file
 has gone or its size or modification time no longer matches the last scan; scan
 the source again to refresh the listing. Setting the option back to **Leave
 archives out** removes the listing immediately.
+
+### Indexing The Models Inside Archives
+
+Set **Archive files** to **Index models inside archives** to index the models
+in each archive as well, on mounted and remote sources alike. The archive is
+also listed for download. Each model becomes a linked Artifact where it lies:
+the archive and the folders inside it become collections, so
+`Kits/robot.zip/parts/arm.stl` is filed under `Kits › robot.zip › parts`.
+
+- PrintStash reads the archive in place. Model files are hashed as they stream
+  past and never written anywhere. Only an archive inside it is copied, into a
+  temporary scratch folder, because ZIP, 7z and RAR need a seekable file.
+  Nothing is extracted into the source, which can stay a `:ro` mount.
+- Archives inside archives are opened up to `VAULT_MAX_ARCHIVE_LAYERS` layers
+  (3 by default, the archive in the source being the first). Each layer is
+  checked against the same limits as an archive import (entries, size,
+  path length and depth, compression ratio), per archive and across all the
+  layers of one archive together.
+- A part that cannot be read is skipped with its reason, and its siblings are
+  still indexed: a password-protected archive or entry, a damaged archive, one
+  nested too deep, one over a limit, an unsupported format, or a RAR when the
+  server has no RAR extractor. The last scan's summary in Settings counts the
+  skipped parts by reason and lists up to 20 of them.
+- An archive is read again only when its size or modification time (and, on a
+  remote source, its ETag) changed. Its models keep their Artifact ids; a
+  changed archive adds, updates and removes only the models that changed.
+- A deleted archive, or one that became unreadable as a whole (for example
+  now encrypted), loses its models like deleted files. It counts as **one**
+  missing file for the mass-removal guard, however many models it held. A
+  temporary read error keeps its models until a later scan reads it.
+- A moved or renamed archive is recognised by its contents, and its models
+  keep their Artifacts, history and collection placement. A moved plain file
+  is followed the same way.
+- Opening or downloading such a model extracts only that model, along its
+  chain of archives, to a temporary file that is verified against the indexed
+  size and SHA-256 and then deleted. It is refused when the archive changed or
+  vanished since the last scan.
+- New revisions of a Model indexed from an archive are saved to the vault,
+  even with write-back on.
+- On a remote source each changed archive is downloaded once per scan to be
+  read; an archive larger than a scan slice (2 GiB) is skipped as too large.
+
+Switching back to **List archives for download** or **Leave archives out**
+removes the indexed models on the next scan.
 
 ## Network And Scan Budgets
 

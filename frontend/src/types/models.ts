@@ -1,6 +1,7 @@
 import type { JobProductionCost, PrinterExpenses } from "./production-costing";
 import type { ModelPreviews } from "./previews";
 import type { EditingBase } from "./editing";
+import type { PlannedSpoolRead, ReportedSpoolRead } from "./print-spools";
 import type { PreviewLook } from "./config";
 import type {
   PrintJobIdentityRead,
@@ -235,6 +236,10 @@ export interface ModelPrintJobRead {
   production_cost?: JobProductionCost | null;
   spool_id: number | null;
   spool_name: string | null;
+  planned_spools: PlannedSpoolRead[];
+  reported_spools: ReportedSpoolRead[];
+  plate_index: number | null;
+  batch_id: number | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
@@ -538,9 +543,11 @@ export type JobKind =
   | "backups.create"
   | "backups.retry_destination"
   | "backups.trash_gc"
+  | "derivatives.canonical_3mf"
   | "derivatives.gcode"
   | "derivatives.mesh"
   | "derivatives.previews"
+  | "derivatives.project_conversion"
   | "derivatives.plates"
   | "derivatives.project_profile"
   | "derivatives.toolpath"
@@ -564,6 +571,7 @@ export type JobKind =
   | "notifications.deliver"
   | "notifications.retention"
   | "printing.dispatch"
+  | "printing.history_sync"
   | "search.caption"
   | "search.caption_queue"
   | "search.expand"
@@ -588,6 +596,7 @@ export type LaneName =
   | "maintenance"
   | "network"
   | "notify"
+  | "periodic"
   | "printing"
   | "reconcile"
   | "search"
@@ -601,7 +610,9 @@ export type DerivativeKind =
   | "previews"
   | "thumbnail"
   | "toolpath"
-  | "viewer_stl";
+  | "viewer_stl"
+  | "canonical_3mf"
+  | "project_conversion";
 
 export type WorkPriority = "interactive" | "backfill";
 

@@ -42,8 +42,8 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import get_session
 from app.modules.administration import runtime_config
+from app.modules.sources import archived_models, external_library, source_archives
 from app.modules.sources import edits as source_edits
-from app.modules.sources import external_library, source_archives
 from app.modules.storage.filesystem import detect_fs_kind
 from app.modules.storage.storage_paths import (
     StoragePathOverlapError,
@@ -94,8 +94,10 @@ class LibraryRead(EditingBase):
 
 _ARCHIVE_MODE_HELP = (
     "``list`` shows each archive file (ZIP, 7z, RAR, tar) in its folder for "
-    "download; ``ignore`` leaves archives out. Archives are never opened or "
-    "copied into the Vault."
+    "download; ``index`` also indexes the models inside each archive (and the "
+    "archives inside it, up to the archive layer limit) where they lie, the "
+    "archive and its folders becoming collections; ``ignore`` leaves archives "
+    "out. Archives are never changed or copied into the Vault."
 )
 
 
@@ -495,10 +497,9 @@ def update_library(
     if body.target_collection_id is not None:
         _require_target_collection(session, body.target_collection_id)
         lib.target_collection_id = body.target_collection_id
-    lists_archives = (
-        body.archive_mode is not None
-        and body.archive_mode != lib.archive_mode
-        and body.archive_mode == ExternalLibraryArchiveMode.LIST
+    # The next scan lists, indexes or removes what the new mode says.
+    archives_changed = (
+        body.archive_mode is not None and body.archive_mode != lib.archive_mode
     )
     if body.archive_mode is not None:
         lib.archive_mode = body.archive_mode
@@ -517,8 +518,7 @@ def update_library(
     response.headers["ETag"] = (
         f'"library-source-{library_id}-e{receipt.edit_epoch}-v{receipt.edit_version}"'
     )
-    if lists_archives:
-        # The archives already in the folder appear with the next scan.
+    if archives_changed:
         external_library.request_scan(session, library_id)
         nudge(JobKind.SOURCES_SCAN)
     _schedule_watcher_refresh(request)
@@ -708,5 +708,6 @@ def rediscover_source(
         return {"cleared": False}
     row.cleared_at = utcnow()
     session.add(row)
+    archived_models.reread_archive_holding(session, library_id, row.source_key)
     session.commit()
     return {"cleared": True}

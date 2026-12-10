@@ -17,6 +17,8 @@ from app.db import (
 from app.db import library_browse_v2 as _library_browse_v2  # noqa: F401, E402
 from app.db import library_browse_v3 as _library_browse_v3  # noqa: F401, E402
 from app.db import library_browse_v4 as _library_browse_v4  # noqa: F401, E402
+from app.db import library_browse_v5 as _library_browse_v5  # noqa: F401, E402
+from app.db import library_browse_v6 as _library_browse_v6  # noqa: F401, E402
 from app.db import library_contracts_v1 as _library_contracts_v1  # noqa: F401, E402
 from app.db import (
     notification_edit_contracts_v1 as _notification_edit_contracts_v1,  # noqa: F401, E402
@@ -252,6 +254,9 @@ from .printing import (
     PrinterFile as PrinterFile,
 )
 from .printing import (
+    PrinterHistorySync as PrinterHistorySync,
+)
+from .printing import (
     PrinterMaintenanceLog as PrinterMaintenanceLog,
 )
 from .printing import (
@@ -271,6 +276,9 @@ from .printing import (
 )
 from .printing import (
     PrintJob as PrintJob,
+)
+from .printing import (
+    PrintJobSpool as PrintJobSpool,
 )
 from .provenance import (
     ArtifactProvenanceLink as ArtifactProvenanceLink,
@@ -305,6 +313,12 @@ from .similarity import SimilarityPairOutcome as SimilarityPairOutcome
 from .similarity import SimilarityReviewDecision as SimilarityReviewDecision
 from .similarity import SimilarityRun as SimilarityRun
 from .similarity import SimilarityRunPair as SimilarityRunPair
+from .sources import (
+    ArchiveIndexSkip as ArchiveIndexSkip,
+)
+from .sources import (
+    ArchiveMember as ArchiveMember,
+)
 from .sources import (
     ExternalLibrary as ExternalLibrary,
 )
@@ -355,6 +369,9 @@ from .types import (
     SUFFIX_TO_FILE_TYPE as SUFFIX_TO_FILE_TYPE,
 )
 from .types import ApiKeyAccess as ApiKeyAccess
+from .types import (
+    ArchiveSkipReason as ArchiveSkipReason,
+)
 from .types import ArtifactUploadState as ArtifactUploadState
 from .types import (
     CaptureProvider as CaptureProvider,
@@ -451,6 +468,9 @@ from .types import (
     NotificationEventType as NotificationEventType,
 )
 from .types import (
+    NotificationFailure as NotificationFailure,
+)
+from .types import (
     NotificationTarget as NotificationTarget,
 )
 from .types import (
@@ -467,6 +487,9 @@ from .types import (
 )
 from .types import (
     PrintJobState as PrintJobState,
+)
+from .types import (
+    PrintSpoolRole as PrintSpoolRole,
 )
 from .types import (
     RoutingStrategy as RoutingStrategy,

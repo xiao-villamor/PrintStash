@@ -1,5 +1,32 @@
 # PrintStash Upgrade Guide
 
+## 0.17.0 notes
+
+Before installing 0.17.0, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
+for the published release. See the [changelog](CHANGELOG.md#0170) for the full scope.
+
+- Verify a backup of the application database, managed files, configuration, and
+  secrets. Back up files indexed from Library sources separately and keep the
+  previous image.
+- Stop all API and worker processes before changing the image, then restart
+  them together on the same version.
+- Startup applies application database migrations for the Statistics catalog,
+  print failure categories, printer telemetry settings and Library source
+  options. On SQLite, an installation upgraded to 0.16.0 also gets back the
+  database triggers that release lost. With the DuckDB analytics database,
+  which the default Compose file configures, Statistics builds its catalog
+  from print history in the background after the upgrade.
+- Library sources enrolled by an earlier release keep write-back on. Sources
+  added from 0.17.0 are read-only unless write-back is turned on in Settings.
+- Printer telemetry samples every 30 seconds by default. See
+  [Printer telemetry interval](#printer-telemetry-interval) to keep 5 seconds.
+- 0.17.0 is the first release under the Elastic License 2.0. Earlier releases
+  keep the GNU AGPL-3.0 they were published under.
+- For rollback, stop every process and restore the pre-upgrade backup before
+  restarting the 0.16.0 image.
+
+For an upgrade to the previous release, use the [0.16.0 notes](#0160-notes).
+
 ## Switching from ClickHouse to DuckDB
 
 This applies to installations that ran a development build with ClickHouse
@@ -41,6 +68,16 @@ DuckDB URL present, those roles report `unsupported_topology` and continue
 running the transactional vault. Keep any telemetry-bearing backup for restore
 on a unified deployment, since restoring it requires a DuckDB destination.
 
+## Printer telemetry interval
+
+From 0.17.0, PrintStash samples printer telemetry every 30 seconds instead of
+every 5 seconds. Earlier readings keep their 5-second coverage, and charts and
+thermal summaries mix both intervals correctly. To keep sampling every 5
+seconds, choose it under **Settings → Maintenance → Printer telemetry
+sampling**, or set `VAULT_ANALYTICS_TELEMETRY_INTERVAL=5s`. A choice saved in
+Settings wins over the environment. The DuckDB telemetry tables gain a
+`cadence_seconds` column at startup; no rebuild is needed.
+
 ## 0.16.0 notes
 
 Before installing 0.16.0, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
@@ -61,12 +98,13 @@ For an upgrade to the previous release, use the [0.15.1 notes](#0151-notes).
 
 ### Intermittent DBOS error on restart
 
-After upgrading a SQLite installation from 0.14.0 to 0.16.0, a restart can log
-`reconciler nudge failed` with `KeyError: <LaneName.RECONCILE: 'reconcile'>`
-while DBOS is starting. The server can finish starting after this error.
-Check `/api/v1/health`, then confirm that pending work progresses in Tasks.
-If the server stays unhealthy or work stalls, keep the full startup log when
-reporting the issue.
+Up to 0.16.0, any restart with background work pending can log
+`reconciler nudge failed` with `KeyError: <LaneName.RECONCILE: 'reconcile'>` (or
+another lane) while DBOS is starting. It is not limited to an upgrade from 0.14.0.
+The server finishes starting after this error and the work resumes. Check
+`/api/v1/health`, then confirm that pending work progresses in Tasks. If the
+server stays unhealthy or work stalls, keep the full startup log when reporting
+the issue. From 0.17.0, startup waits for the lanes to be registered instead.
 
 ## Upgrading with legacy background jobs
 

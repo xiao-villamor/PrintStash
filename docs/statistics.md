@@ -264,8 +264,10 @@ and `slicer_name` when reading `duration_accuracy`.
 | `thermal_deviation` | Per-print thermal summaries, per printer, material type and sensor | Print | Mean of per-print mean absolute deviations from the G-code temperature target, in °C. Only nozzle and bed summaries with a known target and measurement contribute. |
 | `heatup_time` | Per-print thermal summaries, per printer, material type and sensor | Print | Mean seconds from print start to the first recorded nozzle or bed reading at or above its target. Prints that lack evidence of reaching the target do not contribute. |
 
-Telemetry is sampled only while analytics is active and only includes
-readings the printer provider reports. Gaps can reflect downtime, a lack of
+Telemetry is sampled only while analytics and telemetry sampling are on, at
+the interval an administrator chose, and only includes readings the printer
+provider reports. Coverage counts each sample for its own interval, so a
+print sampled every 30 seconds is fully covered. Gaps can reflect downtime, a lack of
 job association, missing sensors, or expired samples. Missing readings do
 not represent zero degrees. Raw readings are kept according to
 [telemetry retention](deployment.md#api-settings-reference), which defaults to 90 days.

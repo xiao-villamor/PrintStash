@@ -77,6 +77,7 @@ async function folderWithDescription(page: Page) {
         next_cursor: null,
         browse_revision: "r1",
         authorization_revision: "a1",
+        geometry_revision: null,
       },
     });
   });
@@ -104,11 +105,6 @@ test.describe("motion and layering", () => {
           body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="192" viewBox="0 0 320 192"><rect width="320" height="192" fill="#eef2f6"/><path d="M160 32 228 66 160 100 92 66Z" fill="#c7d7e8"/><path d="M92 66 160 100 160 164 92 130Z" fill="#6c87a6"/><path d="M160 100 228 66 228 130 160 164Z" fill="#99b0ca"/></svg>',
         }),
       );
-      const thumbnailRequests: string[] = [];
-      page.on("request", (request) => {
-        if (new URL(request.url()).pathname === "/api/v1/files/1/thumbnail")
-          thumbnailRequests.push(request.url());
-      });
       await page.addInitScript(() => {
         const original = HTMLImageElement.prototype.decode;
         const pending = new Promise<void>((resolve) => {
@@ -185,7 +181,10 @@ test.describe("motion and layering", () => {
       });
       await expect(image).toHaveCSS("opacity", "1");
       expect(await card.boundingBox()).toEqual(initialBox);
-      expect(thumbnailRequests).toHaveLength(1);
+      // The browser owns the download and its cache (page.route disables that
+      // cache here, so request counts are not the app's); the card must point
+      // its image at the thumbnail itself, not a script-made Blob copy.
+      await expect(image).toHaveAttribute("src", /^\/api\/v1\/files\/1\/thumbnail(?:\?|$)/);
       await card.screenshot({ path: info.outputPath("thumbnail-ready.png") });
     });
   }
@@ -205,6 +204,7 @@ test.describe("motion and layering", () => {
             next_cursor: null,
             browse_revision: "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
           },
         }),
       );
@@ -390,11 +390,6 @@ test.describe("motion and layering", () => {
   });
 
   test("revisiting a folder keeps cached thumbnails visible", async ({ page }) => {
-    const downloads: string[] = [];
-    page.on("request", (request) => {
-      if (new URL(request.url()).pathname === "/api/v1/files/1/thumbnail")
-        downloads.push(request.url());
-    });
     await folderWithDescription(page);
     await page.route("**/api/v1/collections/1/readme", (route) =>
       route.fulfill({ json: { readme: "Folder description" } }),
@@ -437,7 +432,6 @@ test.describe("motion and layering", () => {
     const opacities = await page.evaluate(() => window.revisitedThumbnailOpacities);
     expect(opacities.length).toBeGreaterThan(0);
     expect(Math.min(...opacities)).toBeGreaterThanOrEqual(0.9);
-    expect(downloads).toHaveLength(1);
   });
 
   for (const reducedMotion of ["no-preference", "reduce"] as const) {

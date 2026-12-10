@@ -25,6 +25,8 @@ from app.db import (
     library_authorization_v2,
     library_browse_v2,
     library_browse_v4,
+    library_browse_v5,
+    library_browse_v6,
     library_contracts_v1,
 )
 from app.db.derived_objects import managed_names
@@ -145,6 +147,8 @@ def _copying_library_rows(connection):
     """
     analytics_failure_capture_v1.uninstall(connection)
     analytics_statistics_capture_v2.uninstall(connection)
+    library_browse_v6.uninstall(connection)
+    library_browse_v5.uninstall(connection)
     library_browse_v4.uninstall(connection)
     library_browse_v2.uninstall(connection)
     library_authorization_v2.uninstall(connection)
@@ -155,6 +159,8 @@ def _copying_library_rows(connection):
     library_authorization_v2.install(connection)
     library_browse_v2.install(connection)
     library_browse_v4.install(connection)
+    library_browse_v5.install(connection)
+    library_browse_v6.install(connection)
     analytics_statistics_capture_v2.install(connection)
     analytics_failure_capture_v1.install(connection)
 

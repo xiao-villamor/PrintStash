@@ -1,12 +1,14 @@
 /** Library grid resizing, card identity, and right-inspector motion. */
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useMemo, useRef, useState } from "react";
 import { LibraryItems } from "@/components/library-items";
+import { NATIVE_RENDER_LIMIT } from "@/components/library-items-rendering";
 import { PANE_SETTLED_EVENT } from "@/components/use-collections-pane-motion";
 import { InspectorWillMoveEvent } from "@/components/use-inspector-motion";
 import type { LibraryReadingRenderer } from "@/features/library/reading-position";
+import { LibraryStartupContext, type LibraryStartup } from "@/lib/library-startup-context";
 
 let width = 1000;
 const ITEMS = Array.from({ length: 6 }, (_, index) => index);
@@ -17,8 +19,12 @@ function Grid({
   keepCollectionCardWidth = false,
   singleRow = false,
   layout = "grid",
+  expectedCount,
+  onRenderItem,
 }: {
+  onRenderItem?: (item: number) => void;
   count?: number;
+  expectedCount?: number;
   virtualize?: boolean;
   keepCollectionCardWidth?: boolean;
   singleRow?: boolean;
@@ -34,16 +40,20 @@ function Grid({
         <LibraryItems
           items={count === 6 ? ITEMS : Array.from({ length: count }, (_, index) => index)}
           itemKey={(item) => `item:${item}`}
-          renderItem={(item) => (
-            <a href={`#${item}`} data-library-entry={`item:${item}`}>
-              Card {item}
-            </a>
-          )}
+          renderItem={(item) => {
+            onRenderItem?.(item);
+            return (
+              <a href={`#${item}`} data-library-entry={`item:${item}`}>
+                Card {item}
+              </a>
+            );
+          }}
           scrollRef={scroll}
           readingRenderers={renderers}
           readingId="test"
           layout={layout}
           virtualize={virtualize}
+          expectedCount={expectedCount}
           keepCollectionCardWidth={keepCollectionCardWidth}
           singleRow={singleRow}
         />
@@ -118,15 +128,104 @@ describe("LibraryItems", () => {
     expect(screen.getByRole("link", { name: "Card 1" })).toHaveFocus();
   });
 
+  it("windows a folder once it holds more than four pages of cards", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+    const view = render(<Grid count={60} virtualize />);
+    expect(document.querySelector("[data-library-renderer=virtual]")).toBeNull();
+    view.rerender(<Grid count={61} virtualize />);
+    expect(document.querySelector("[data-library-renderer=virtual]")).not.toBeNull();
+  });
+
+  it("starts windowed when the whole result will outgrow native rendering", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+    const view = render(<Grid count={24} expectedCount={200} virtualize />);
+    expect(document.querySelector("[data-library-renderer=virtual]")).not.toBeNull();
+    const card = screen.getByText("Card 0").closest("[data-library-key]");
+
+    // Later pages cross the native limit without rebuilding the mounted cards.
+    view.rerender(<Grid count={NATIVE_RENDER_LIMIT + 24} expectedCount={200} virtualize />);
+
+    expect(screen.getByText("Card 0").closest("[data-library-key]")).toBe(card);
+  });
+
+  it("builds only the cards it renders from a long result", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+    const built = new Set<number>();
+    render(<Grid count={2000} virtualize onRenderItem={(item) => built.add(item)} />);
+    const rendered = document.querySelectorAll("[data-library-key]").length;
+    expect(rendered).toBeGreaterThan(0);
+    expect(rendered).toBeLessThan(2000);
+    expect(built.size).toBe(rendered);
+  });
+
+  it("waits for the opened view to show before rendering rows ahead", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+    const startup = (complete: boolean): LibraryStartup => ({
+      complete,
+      canLoad: () => complete,
+      request: () => {},
+      settle: () => {},
+    });
+    const opened = (complete: boolean) => (
+      <LibraryStartupContext.Provider value={startup(complete)}>
+        <Grid count={2000} virtualize />
+      </LibraryStartupContext.Provider>
+    );
+    const view = render(opened(false));
+    const opening = document.querySelectorAll("[data-library-key]").length;
+    expect(opening).toBeGreaterThan(0);
+    view.rerender(opened(true));
+    const shown = document.querySelectorAll("[data-library-key]").length;
+    expect(shown).toBeGreaterThan(opening);
+    expect(shown).toBeLessThan(2000);
+  });
+
+  it("marks a card scrolled under the pointer as passing until the grid is still", () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    render(<Grid />);
+    const scroller = document.querySelector(".library-items")!.parentElement!;
+    const [resting, met, next] = ["Card 0", "Card 1", "Card 2"].map((name) => {
+      const card = screen.getByText(name);
+      card.classList.add("library-model-card");
+      return card;
+    });
+    // A pointer that moves onto a card in a still grid hovers it.
+    fireEvent.pointerOver(resting!);
+    expect(resting).not.toHaveAttribute("data-passing");
+    // The wheel step moves hover before its scroll event arrives. React enters
+    // a card from the pointerout of the element the pointer leaves.
+    fireEvent.wheel(scroller);
+    fireEvent.pointerOut(resting!, { relatedTarget: met });
+    expect(met).toHaveAttribute("data-passing");
+    expect(resting).not.toHaveAttribute("data-passing");
+    act(() => vi.advanceTimersByTime(100));
+    fireEvent.scroll(scroller);
+    fireEvent.pointerOver(next!);
+    act(() => vi.advanceTimersByTime(100));
+    expect(met).toHaveAttribute("data-passing");
+    expect(next).toHaveAttribute("data-passing");
+    act(() => vi.advanceTimersByTime(100));
+    expect(met).not.toHaveAttribute("data-passing");
+    expect(next).not.toHaveAttribute("data-passing");
+  });
+
+  it("keeps a result that fits natively in one native grid", () => {
+    render(<Grid count={24} expectedCount={NATIVE_RENDER_LIMIT} virtualize />);
+    expect(document.querySelector("[data-library-renderer=native]")).not.toBeNull();
+  });
+
   it("retains the focused card across the virtualization threshold", () => {
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
-    const view = render(<Grid count={120} virtualize />);
+    const view = render(<Grid count={NATIVE_RENDER_LIMIT} virtualize />);
     act(() => screen.getByRole("link", { name: "Card 0" }).focus());
     expect(screen.getByRole("link", { name: "Card 0" })).toHaveFocus();
-    view.rerender(<Grid count={144} virtualize />);
+    view.rerender(<Grid count={NATIVE_RENDER_LIMIT + 24} virtualize />);
     expect(document.querySelector("[data-library-renderer=virtual]")).not.toBeNull();
     expect(screen.getByRole("link", { name: "Card 0" })).toHaveFocus();
-    view.rerender(<Grid count={120} virtualize />);
+    view.rerender(<Grid count={NATIVE_RENDER_LIMIT} virtualize />);
     expect(screen.getByRole("link", { name: "Card 0" })).toHaveFocus();
   });
 
@@ -135,7 +234,7 @@ describe("LibraryItems", () => {
     const view = render(
       <>
         <button>Outside</button>
-        <Grid count={120} virtualize />
+        <Grid count={NATIVE_RENDER_LIMIT} virtualize />
       </>,
     );
     act(() => screen.getByRole("link", { name: "Card 0" }).focus());
@@ -143,7 +242,7 @@ describe("LibraryItems", () => {
     view.rerender(
       <>
         <button>Outside</button>
-        <Grid count={144} virtualize />
+        <Grid count={NATIVE_RENDER_LIMIT + 24} virtualize />
       </>,
     );
     expect(screen.getByRole("button", { name: "Outside" })).toHaveFocus();
@@ -298,6 +397,8 @@ describe("LibraryItems", () => {
         ),
     );
     scroller.scrollTop = 200;
+    // Record the grid's offset in the scroller before the width changes.
+    act(() => window.dispatchEvent(new Event(PANE_SETTLED_EVENT)));
 
     width = 1250;
     act(() => window.dispatchEvent(new Event(PANE_SETTLED_EVENT)));

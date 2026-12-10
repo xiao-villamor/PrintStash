@@ -126,6 +126,7 @@ async function snapshotApi(page: Page) {
               next_cursor: !denied && kind === "browse" ? "held-next-page" : null,
               browse_revision: "r1",
               authorization_revision: denied ? "a2" : "a1",
+              geometry_revision: null,
             },
           });
         }
@@ -319,7 +320,11 @@ test.describe("Library snapshots", () => {
     const revalidation = holdResponse();
     await page.route("**/api/v1/models/browse/revision", (route) =>
       route.fulfill({
-        json: { browse_revision: "r1", authorization_revision: api.state.denied ? "a2" : "a1" },
+        json: {
+          browse_revision: "r1",
+          authorization_revision: api.state.denied ? "a2" : "a1",
+          geometry_revision: "g1",
+        },
       }),
     );
     await page.route("**/api/v1/auth/me", async (route) => {
@@ -372,6 +377,7 @@ test.describe("Library snapshots", () => {
             next_cursor: null,
             browse_revision: "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
           },
         }),
       );

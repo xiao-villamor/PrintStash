@@ -76,9 +76,9 @@ app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
     description=(
-        "Self-hosted, Plex-style asset management for 3D printing workflows. "
-        "Stages 1–3: headless API, OrcaSlicer ingestion, categories/tags, and "
-        "Klipper/Moonraker integration with live state + print history."
+        "Self-hosted 3D printing workspace, from model library to printer: "
+        "Models and Revisions, slicer ingestion, printers, filament, and print "
+        "history."
     ),
     lifespan=app_lifespan,
 )
@@ -134,27 +134,32 @@ async def validation_exception_handler(
     )
 
 
-@app.exception_handler(Exception)
-async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    if str(settings.log_level).upper() == "DEBUG":
-        logger.exception(
-            "unhandled request error method=%s path=%s request_id=%s",
-            request.method,
-            request.url.path,
-            getattr(request.state, "request_id", "-"),
-        )
-    else:
-        logger.error(
-            "unhandled request error method=%s path=%s request_id=%s error=%s",
-            request.method,
-            request.url.path,
-            getattr(request.state, "request_id", "-"),
-            exc.__class__.__name__,
-        )
+def _internal_error(request_id: str) -> JSONResponse:
+    """The 500 body: a stable code plus the reference that finds its log entry."""
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content={"detail": "internal_server_error"},
+        content={"detail": "internal_server_error", "request_id": request_id},
+        headers={"X-Request-ID": request_id},
     )
+
+
+def _request_id(request: Request) -> str:
+    return getattr(request.state, "request_id", None) or uuid.uuid4().hex[:12]
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    # The traceback is what turns a reported failure into a fix. The response
+    # carries only the request id, which finds this entry in the log.
+    request_id = _request_id(request)
+    logger.error(
+        "unhandled request error method=%s path=%s request_id=%s",
+        request.method,
+        request.url.path,
+        request_id,
+        exc_info=exc,
+    )
+    return _internal_error(request_id)
 
 
 @app.middleware("http")
@@ -170,15 +175,15 @@ async def protect_search_error_details(request: Request, call_next):
     try:
         return await call_next(request)
     except Exception as exc:
+        request_id = _request_id(request)
         logger.error(
-            "search request failed method=%s path=%s error=%s",
+            "search request failed method=%s path=%s request_id=%s error=%s",
             request.method,
             request.url.path,
+            request_id,
             type(exc).__name__,
         )
-        return JSONResponse(
-            status_code=500, content={"detail": "internal_server_error"}
-        )
+        return _internal_error(request_id)
 
 
 @app.middleware("http")

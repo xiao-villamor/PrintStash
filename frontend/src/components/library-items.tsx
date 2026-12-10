@@ -8,7 +8,12 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import {
+  defaultRangeExtractor,
+  measureElement as measureRow,
+  useVirtualizer,
+  type Virtualizer,
+} from "@tanstack/react-virtual";
 import { PANE_SETTLED_EVENT } from "@/components/use-collections-pane-motion";
 import {
   libraryEntryControl,
@@ -18,6 +23,7 @@ import {
 import { cn } from "@/lib/utils";
 import { durationToken } from "@/lib/css-time";
 import { keyboardOverlayOpen } from "@/lib/keyboard-commands";
+import { useLibraryStartup } from "@/lib/library-startup-context";
 import {
   clampInspectorWidth,
   INSPECTOR_WILL_MOVE_EVENT,
@@ -25,13 +31,15 @@ import {
   LIBRARY_INSPECTOR_MAX_WIDTH,
   LIBRARY_INSPECTOR_MIN_WIDTH,
 } from "./use-inspector-motion";
+import { NATIVE_RENDER_LIMIT } from "./library-items-rendering";
 import "./library-items.css";
 
-const NATIVE_RENDER_LIMIT = 120;
 /** Narrowest card a column may hold. Columns share the row's measured width. */
 const CARD_WIDTH = 280;
 const COMPACT_CARD_WIDTH = 280;
 const SINGLE_COLUMN_MAX = 400;
+/** How long after its last scroll event the grid counts as still. */
+const SCROLL_SETTLE_MS = 150;
 
 /** One width scale for collection and Model rows, independent of item count. */
 function preferredCardWidth(compact: boolean) {
@@ -95,6 +103,12 @@ interface LibraryItemsProps<T> {
   preferredInspectorWidth?: number | null;
   /** A production-build comparison can disable the renderer without changing cards or data. */
   virtualize?: boolean;
+  /**
+   * How many items the whole result holds, when the server says. A result that
+   * will outgrow native rendering starts windowed, so it never rebuilds every
+   * card in the middle of a scroll when its later pages arrive.
+   */
+  expectedCount?: number;
   className?: string;
   /** Narrowest card for this list when its cards are wider than model cards. */
   minCardWidth?: number;
@@ -116,6 +130,7 @@ export function LibraryItems<T>({
   compact = false,
   estimateSize = layout === "list" ? 65 : 320,
   virtualize = true,
+  expectedCount = 0,
   className,
   freezeInspectorTracks = false,
   keepCollectionCardWidth = false,
@@ -143,6 +158,7 @@ export function LibraryItems<T>({
     gap: 0,
     docked: false,
   });
+  const startup = useLibraryStartup();
   const [pinned, setPinned] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
   const focusedEntry = useRef<{ key: string; index: number } | null>(null);
@@ -173,10 +189,12 @@ export function LibraryItems<T>({
     () => (singleRow ? items.slice(0, columns) : items),
     [columns, items, singleRow],
   );
-  // Production-card measurements favor native rows for short loaded snapshots.
-  // Larger snapshots bound their DOM while retaining the same row/card identities.
+  // Native rows suit short snapshots (see NATIVE_RENDER_LIMIT). Larger snapshots
+  // bound their DOM while retaining the same row/card identities.
   const virtual =
-    virtualize && displayedItems.length > NATIVE_RENDER_LIMIT && "ResizeObserver" in globalThis;
+    virtualize &&
+    Math.max(displayedItems.length, singleRow ? 0 : expectedCount) > NATIVE_RENDER_LIMIT &&
+    "ResizeObserver" in globalThis;
   useLayoutEffect(() => {
     if (geometry.width > 0)
       onColumnsChange?.(
@@ -190,6 +208,29 @@ export function LibraryItems<T>({
   const revealedIndex = revealed === null ? -1 : keys.indexOf(revealed);
   const revealedRow = revealedIndex < 0 ? null : Math.floor(revealedIndex / columns);
   const rows = Math.ceil(displayedItems.length / columns);
+  // Unmeasured rows take a measured row's height: a fixed guess well short of
+  // a real card row grew the scroll range and shifted rows whenever windowed
+  // rows were measured for the first time. The estimate is the first row
+  // measured at the current column count and then holds: every unmeasured row
+  // above the reader is placed by it, so an estimate that followed each new
+  // measurement moved them all, and a restored reading anchor with them.
+  const measuredRow = useRef<{ columns: number; size: number } | null>(null);
+  const measureRowHeight = useCallback(
+    (
+      element: Element,
+      entry: ResizeObserverEntry | undefined,
+      instance: Virtualizer<HTMLElement, Element>,
+    ) => {
+      const size = measureRow(element, entry, instance);
+      const rowColumns = Number(element.getAttribute("data-columns"));
+      if (size > 0 && rowColumns > 0 && measuredRow.current?.columns !== rowColumns)
+        measuredRow.current = { columns: rowColumns, size };
+      return size;
+    },
+    [],
+  );
+  const rowEstimate =
+    measuredRow.current?.columns === columns ? measuredRow.current.size : estimateSize;
   // TanStack exposes mutable measurements; this component opts out of React Compiler above.
   // oxlint-disable-next-line react/incompatible-library -- Virtualizer is consumed only within this uncompiled renderer.
   const virtualizer = useVirtualizer({
@@ -199,11 +240,19 @@ export function LibraryItems<T>({
     initialOffset: () => scrollRef.current?.scrollTop ?? 0,
     getScrollElement: () => scrollRef.current,
     getItemKey: (row) => keys[row * columns]!,
-    estimateSize: () => estimateSize,
+    estimateSize: () => rowEstimate,
+    measureElement: measureRowHeight,
     gap,
     scrollMargin: geometry.margin,
-    overscan: 2,
+    // Once the opened view is shown, about a screen of rows each way: a row
+    // mounts, and its images load, before the reader reaches it rather than as
+    // it enters the viewport. Until then one row, so opening a folder renders
+    // and styles only what it shows first.
+    overscan: startup.complete ? Math.max(2, Math.ceil(geometry.height / rowEstimate)) : 1,
     useAnimationFrameWithResizeObserver: true,
+    // A synchronous render inside the scroll handler blocked the compositor's
+    // next frame on every row boundary; React batches this update instead.
+    useFlushSync: false,
     rangeExtractor: useCallback(
       (range) => {
         const visible = defaultRangeExtractor(range);
@@ -217,6 +266,54 @@ export function LibraryItems<T>({
       [pinnedRow, revealedRow, rows],
     ),
   });
+
+  // A card that slides under a still pointer while the grid scrolls is marked
+  // passing and does not answer hover: hover lit each card in turn, lifting
+  // it, reflowing its footer and rendering its preview controls. Marking only
+  // the card the pointer meets restyles that card alone; a mark on the grid
+  // restyled every card's hover targets when scrolling started and stopped.
+  useEffect(() => {
+    const node = root.current;
+    const scroll = scrollRef.current;
+    if (!node || !scroll) return;
+    const passing = new Set<HTMLElement>();
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const still = () => {
+      settle = undefined;
+      for (const card of passing) delete card.dataset.passing;
+      passing.clear();
+    };
+    const scrolled = () => {
+      clearTimeout(settle);
+      settle = setTimeout(still, SCROLL_SETTLE_MS);
+    };
+    // Marked in the document's capture phase, before React's root listener.
+    // React derives the preview's pointer entry from the pointerout of the
+    // element the pointer leaves, so that event marks the card it enters.
+    const met = (event: PointerEvent) => {
+      if (settle === undefined) return;
+      const entered = event.type === "pointerout" ? event.relatedTarget : event.target;
+      if (!(entered instanceof Element) || !node.contains(entered)) return;
+      const card = entered.closest<HTMLElement>(".library-model-card, .library-collection-card");
+      if (!card || passing.has(card)) return;
+      card.dataset.passing = "";
+      passing.add(card);
+    };
+    // Chrome moves hover for the first wheel step before that step's scroll
+    // event, so the wheel itself opens the scrolling window.
+    scroll.addEventListener("wheel", scrolled, { passive: true });
+    scroll.addEventListener("scroll", scrolled, { passive: true });
+    document.addEventListener("pointerout", met, { capture: true });
+    document.addEventListener("pointerover", met, { capture: true });
+    return () => {
+      scroll.removeEventListener("wheel", scrolled);
+      scroll.removeEventListener("scroll", scrolled);
+      document.removeEventListener("pointerout", met, { capture: true });
+      document.removeEventListener("pointerover", met, { capture: true });
+      clearTimeout(settle);
+      still();
+    };
+  }, [scrollRef]);
 
   useLayoutEffect(() => {
     const node = root.current;
@@ -353,11 +450,17 @@ export function LibraryItems<T>({
         // the reading edge can restore an anchor, and the top stays at zero.
         if (resized && !restore.current && scroll.scrollTop > 0) {
           const viewport = scroll.getBoundingClientRect();
-          const grid = node.getBoundingClientRect();
+          // Content above the grid has already reflowed to the new width while
+          // its rows keep their old offsets. Undo that shift, or the card the
+          // reader saw can lose the reading edge to the row above it.
+          const shift = previous.width > 0 ? margin - previous.margin : 0;
+          const at = (bounds: DOMRect) =>
+            new DOMRect(bounds.x, bounds.y - shift, bounds.width, bounds.height);
+          const grid = at(node.getBoundingClientRect());
           if (grid.top <= viewport.top && grid.bottom > viewport.top) {
             // The reading edge can be in the gap between two rows.
             for (const card of node.querySelectorAll<HTMLElement>("[data-library-key]")) {
-              const bounds = card.getBoundingClientRect();
+              const bounds = at(card.getBoundingClientRect());
               if (!cardIsVisible(bounds, viewport)) continue;
               restore.current = {
                 key: card.dataset.libraryKey!,
@@ -663,11 +766,16 @@ export function LibraryItems<T>({
     };
   }, [readingRenderers, readingId, keys, columns, virtual, virtualizer, geometry]);
 
-  // A card's content depends on its item. Column changes reuse the same elements.
-  const contents = useMemo(
-    () => displayedItems.map((item, index) => renderItem(item, index)),
-    [displayedItems, renderItem],
-  );
+  // A card's content depends on its item: scrolling and column changes reuse
+  // the same elements. Only the items that render are built, so a long
+  // collection costs its visible rows, not every loaded item, per render.
+  const content = useMemo(() => {
+    const built = new Map<number, ReactNode>();
+    return (index: number) => {
+      if (!built.has(index)) built.set(index, renderItem(displayedItems[index], index));
+      return built.get(index);
+    };
+  }, [displayedItems, renderItem]);
   const child = (item: T, index: number) => (
     <div
       key={itemKey(item)}
@@ -675,7 +783,7 @@ export function LibraryItems<T>({
       data-entry-slot={Math.min(index, 4)}
       className="min-w-0"
     >
-      {contents[index]}
+      {content(index)}
     </div>
   );
   // Native rendering is one grid: a card keeps its element (and decoded
@@ -776,6 +884,7 @@ export function LibraryItems<T>({
           key={row.key}
           ref={virtual ? virtualizer.measureElement : undefined}
           data-index={row.index}
+          data-columns={columns}
           className={layout === "grid" ? "library-virtual-row" : undefined}
           style={{
             position: virtual ? "absolute" : undefined,

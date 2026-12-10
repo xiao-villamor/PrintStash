@@ -41,7 +41,19 @@ export interface SetupStatus {
   current_backup_s3_region?: string;
   preview_appearance?: PreviewAppearance;
   preview_mode?: PreviewMode;
+  telemetry_sampling?: SetupTelemetryStatus;
   configured_at?: string | null;
+}
+
+/** Whether and how often printer telemetry is sampled, chosen in the wizard. */
+export interface SetupTelemetrySampling {
+  enabled: boolean;
+  interval: "5s" | "15s" | "30s" | "60s";
+}
+
+/** The wizard's starting telemetry choice, and whether this deployment can sample. */
+export interface SetupTelemetryStatus extends SetupTelemetrySampling {
+  available: boolean;
 }
 
 export interface SetupRequest {
@@ -50,6 +62,7 @@ export interface SetupRequest {
   email?: string;
   preview_appearance?: PreviewAppearance;
   preview_mode?: PreviewMode;
+  telemetry_sampling?: SetupTelemetrySampling;
   storage_backend?: string;
   storage_provider?: string;
   storage_provider_config?: StorageProviderConfigValues;
@@ -70,7 +83,7 @@ export interface SetupRequest {
 
 export type SetupStorageRequest = Omit<
   SetupRequest,
-  "username" | "password" | "email" | "preview_appearance" | "preview_mode"
+  "username" | "password" | "email" | "preview_appearance" | "preview_mode" | "telemetry_sampling"
 >;
 
 export interface SetupStorageCheck {
@@ -118,6 +131,8 @@ export interface VaultConfigRead extends EditingBase, PreviewAppearance {
   storage_backend: string;
   storage_provider: string;
   storage_provider_config: StorageProviderConfigValues;
+  /** The stored provider row is damaged; storage stays offline until it is repaired. */
+  storage_provider_unreadable: boolean;
   storage_tier: StorageTier;
   storage_operations?: StorageOperations;
   storage_warnings: string[];
@@ -336,7 +351,7 @@ export interface StorageUseAvailability {
 export type ExternalLibraryCollectionMode = "mirror" | "single";
 
 /** ignore: archive files are left out; list: each is shown in its folder for download. */
-export type ExternalLibraryArchiveMode = "ignore" | "list";
+export type ExternalLibraryArchiveMode = "ignore" | "list" | "index";
 
 // auto: watch only on local filesystems; events: always watch; off: never watch.
 export type ExternalLibraryWatchMode = "auto" | "events" | "off";
@@ -379,6 +394,10 @@ export interface ExternalLibraryScanSummary {
   moved?: number;
   /** Archive files the scan listed; absent from summaries of older scans. */
   archives?: number;
+  /** Parts of indexed archives the scan could not open, counted by reason. */
+  archive_skips?: Record<string, number>;
+  /** Up to 20 sorted "archive/path: reason" lines from those skipped parts. */
+  archive_skip_sample?: string[];
   errors: string[];
   error: string | null;
   aborted: boolean;

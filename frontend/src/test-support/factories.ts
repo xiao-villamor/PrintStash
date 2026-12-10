@@ -101,6 +101,7 @@ export function printerCapabilities(override?: Partial<PrinterCapabilities>): Pr
     can_list_files: true,
     can_send_gcode: true,
     can_measure_consumption: true,
+    can_import_history: true,
     support_level: "stable",
     support_notes: [],
     unsupported_actions: [],
@@ -124,7 +125,50 @@ export function aPrinterDiagnostics(override?: Partial<PrinterDiagnostics>): Pri
   };
 }
 
+/** A Spoolman connection that is on and reachable. */
+export function aSpoolmanStatus(
+  override: Partial<import("@/types").SpoolmanStatus> = {},
+): import("@/types").SpoolmanStatus {
+  return {
+    edit_epoch: "a".repeat(32),
+    edit_version: 1,
+    enabled: true,
+    base_url: "http://spoolman.test:7912",
+    has_api_key: false,
+    write_enabled: false,
+    write_force: false,
+    connected: true,
+    version: "0.18.0",
+    error: null,
+    http_status: null,
+    native_hook_detected: false,
+    ...override,
+  };
+}
+
+/** One spool in the Spoolman inventory. */
+export function aSpool(
+  override: Partial<import("@/types").SpoolRead> = {},
+): import("@/types").SpoolRead {
+  return {
+    id: 12,
+    filament_id: 4,
+    name: null,
+    filament_name: "PLA Red",
+    vendor_name: "Prusament",
+    material: "PLA",
+    color_hex: "#FF0000",
+    cost_per_kg: null,
+    remaining_weight: 800,
+    used_weight: 200,
+    archived: false,
+    location: null,
+    ...override,
+  };
+}
+
 /** A reachable Moonraker printer the caller may fully operate. */
+
 export function aPrinter(override?: Partial<PrinterRead>): PrinterRead {
   return {
     ...anEditingBase(),
@@ -394,6 +438,10 @@ export function aModelPrintJob(
     filament_used_g: null,
     actual_duration_s: null,
     filament_cost: null,
+    planned_spools: [],
+    reported_spools: [],
+    plate_index: null,
+    batch_id: null,
     ...override,
   };
 }
@@ -861,6 +909,7 @@ export function aVaultConfig(
       data_dir: "/data/files",
       thumb_dir: "/data/thumbs",
     },
+    storage_provider_unreadable: false,
     storage_tier: "verified",
     storage_warnings: [],
     storage_unverified_acknowledged: false,
@@ -1189,6 +1238,7 @@ export function aProjectProfile(
     wall_loops: null,
     infill_percent: null,
     plates: [],
+    slicer: null,
     ...override,
   };
 }

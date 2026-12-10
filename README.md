@@ -2,14 +2,14 @@
 
 <a href="screenshots/printstash-logo-dark.gif#gh-dark-mode-only"><img src="screenshots/printstash-logo-dark.gif" alt="PrintStash logo" height="160" /></a><a href="screenshots/printstash-logo-light.gif#gh-light-mode-only"><img src="screenshots/printstash-logo-light.gif" alt="PrintStash logo" height="160" /></a>
 
-### From model to print
+### From model library to printer
 
-A self-hosted library for your 3D printing workflow. Browse models from local folders, NAS, and S3 in one place. Preview G-code, estimate costs, and send tested revisions to your printers.
+A self-hosted 3D printing workspace. Keep models from local folders, NAS, and S3 in one library, preview meshes and G-code, plan costs and filament, and send tested revisions to your printers.
 
 [![Release](https://img.shields.io/github/v/release/xiao-villamor/PrintStash?style=flat&label=Release&labelColor=252c36&color=414b5b)](https://github.com/xiao-villamor/PrintStash/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/xiao-villamor/PrintStash/ci.yml?branch=main&style=flat&label=CI&labelColor=252c36)](https://github.com/xiao-villamor/PrintStash/actions/workflows/ci.yml)
 [![Docker on GHCR](https://img.shields.io/badge/Docker-GHCR-414b5b?style=flat&labelColor=252c36&logo=docker&logoColor=white)](https://github.com/xiao-villamor/PrintStash/pkgs/container/printstash)
-[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-414b5b?style=flat&labelColor=252c36)](./LICENSE)
+[![License: Elastic-2.0](https://img.shields.io/badge/License-Elastic--2.0-414b5b?style=flat&labelColor=252c36)](./LICENSE)
 [![Core: stable](https://img.shields.io/badge/Core-Stable-225b48?style=flat&labelColor=252c36)](#project-status--roadmap)
 [![Integrations: beta](https://img.shields.io/badge/Integrations-Beta-714b27?style=flat&labelColor=252c36)](#printer-compatibility)
 
@@ -108,10 +108,12 @@ See the [repository guides](docs/README.md) for deployment and operator referenc
 
 ## Project Status & Roadmap
 
-**PrintStash 0.16.0 on `main`** includes a larger attachment reader, playable
-video, PDF fit controls, a more readable Model description, and updates to
-printer workflows and production costing. See the [0.16.0 changelog](CHANGELOG.md#0160)
-and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for
+**PrintStash 0.17.0 on `main`** includes a redesigned Statistics area with
+personal dashboards, printer telemetry and failure insights, read-only Library
+sources that can index models inside archives, compact 3MF downloads, and
+print history recovered from printers that finished while PrintStash was away.
+See the [0.17.0 changelog](CHANGELOG.md#0170) and
+[GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for
 published images.
 
 **Stable today:** the library, G-code revisions with known-good tagging, backups and restore,
@@ -119,13 +121,14 @@ and the one-container Docker deploy on SQLite. **Beta:** the printer integration
 in [Printer Compatibility](#printer-compatibility), meaning Bambu LAN, PrusaLink, OctoPrint and
 the Elegoo Centauri Carbon models.
 
-**Planning an upgrade to 0.16.0?** Verify a backup and upgrade all API and
-worker processes together. See the [0.16.0 upgrade instructions](UPGRADE.md#0160-notes)
-for the database changes and rollback steps.
+**Planning an upgrade to 0.17.0?** Verify a backup and upgrade all API and
+worker processes together. See the [0.17.0 upgrade instructions](UPGRADE.md#0170-notes)
+for the database changes, the new telemetry default and rollback steps.
 
 ## Contributing
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for development and contribution guidelines.
+See [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull request. Code
+contributions require an issue a maintainer has accepted first.
 [Report bugs](https://github.com/xiao-villamor/PrintStash/issues),
 [discuss ideas](https://github.com/xiao-villamor/PrintStash/discussions), or help
 with translations, documentation, and printer testing.
@@ -136,11 +139,17 @@ Report vulnerabilities through [SECURITY.md](./SECURITY.md).
 
 ## License
 
-[GNU AGPL-3.0](./LICENSE).
+PrintStash is source-available under the [Elastic License 2.0](./LICENSE)
+(ELv2). You may use, copy, modify, and self-host it, including inside your
+business. You may not provide PrintStash to third parties as a hosted or
+managed service, or remove or circumvent its license keys and notices.
+
+Releases up to 0.16.0 remain available under the GNU AGPL-3.0 they were
+released with.
 
 ## Trademark
 
-PrintStash is the name and mark of this self-hosted, open-source project,
+PrintStash is the name and mark of this self-hosted, source-available project,
 published at [xiao-villamor/PrintStash](https://github.com/xiao-villamor/PrintStash)
 and [printstash.org](https://www.printstash.org). It is not affiliated with,
 endorsed by, or connected to any separately hosted service using the same name.

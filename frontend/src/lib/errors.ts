@@ -7,6 +7,7 @@ import { knownUiText, uiText, isMessageKey } from "./locale";
  *   - status: HTTP status code (401, 409, 500, …)
  *   - code:   machine-readable detail string (e.g. "model_not_found")
  *   - detail: human-readable fallback (the raw body text if JSON parsing fails)
+ *   - requestId: the server's X-Request-ID, which finds the failure in its log
  *
  * Use ``parseApiError`` to convert a caught value into an ``ApiError``.
  */
@@ -15,13 +16,15 @@ export class ApiError extends Error {
   status: number;
   code: string;
   detail: string;
+  requestId: string | null;
 
-  constructor(status: number, code: string, detail: string) {
+  constructor(status: number, code: string, detail: string, requestId: string | null = null) {
     super(`[${status}] ${code}`);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.detail = detail;
+    this.requestId = requestId;
   }
 
   /** Is this a 401 / authentication error? */
@@ -96,8 +99,9 @@ export function parseApiError(cause: unknown): ApiError {
         : parsed?.detail && !Array.isArray(parsed.detail) && typeof parsed.detail.code === "string"
           ? parsed.detail.code
           : String(status);
+    const requestId = typeof parsed?.request_id === "string" ? parsed.request_id : null;
     /* oxlint-enable anti-slop/no-runtime-typeof */
-    return new ApiError(status, code, body);
+    return new ApiError(status, code, body, requestId);
   } catch {
     return new ApiError(status, String(status), body);
   }
@@ -127,6 +131,7 @@ const ERROR_MESSAGES = {
   model_not_found: "This model no longer exists.",
   storage_ownership_unverified:
     "This item was not deleted because storage ownership could not be verified. Check Storage health before retrying.",
+  audit_finding_details_unreadable: "settings.auditDetailsUnreadable",
   storage_risk_confirmation_required:
     "Permanent deletion needs storage-risk confirmation. Refresh this page and review the confirmation before retrying.",
   // Background work
@@ -171,7 +176,8 @@ const ERROR_MESSAGES = {
   staging_ownership_uncertain:
     "Staged input ownership could not be verified. Its capacity remains reserved.",
   staging_job_not_terminal: "Wait for this import to finish before discarding its staged input.",
-  staging_capacity_exceeded: "Upload staging is full. Free space or wait for active uploads.",
+  staging_capacity_exceeded:
+    "Too many uploads are in progress, or staging is out of space. Wait for current uploads to finish.",
   // The backstop, not the upload limit: `BodyLimitMiddleware` bounds the whole
   // request — which sits above the per-file cap — so a merely-large file gets the
   // specific `upload_too_large` above and only a runaway body lands here.
@@ -188,6 +194,7 @@ const ERROR_MESSAGES = {
   url_dns_resolution_failed: "Couldn't resolve that host.",
   url_target_not_public: "inbox.error.privateAddress",
   staging_expired: "inbox.error.stagingExpired",
+  pending_import_data_unreadable: "inbox.error.dataUnreadable",
   resolve_failed: "inbox.error.resolve",
   browser_device_name_in_use: "inbox.error.browserName",
   files_need_review: "inbox.error.reviewFiles",
@@ -301,6 +308,10 @@ const ERROR_MESSAGES = {
   backup_retry_backup_running:
     "This backup is still publishing its other destinations. Retry once it finishes.",
   derivative_group_disabled: "Derivative processing is disabled by the administrator.",
+  canonical_3mf_unavailable:
+    "This PrintStash server was built without the compact 3MF writer. Download the original instead.",
+  project_conversion_unavailable:
+    "This PrintStash server was built without the slicer project converter. Download the original instead.",
   backup_retry_cancelled: "The retry was cancelled before it published a copy.",
   backup_remote_delete_unverified:
     "This remote backup changed or couldn't be verified, so it was not deleted.",
@@ -323,17 +334,52 @@ function isKnownErrorCode(code: string): code is KnownErrorCode {
   return Object.hasOwn(ERROR_MESSAGES, code);
 }
 
-/** Return a user-presentable message for a given server detail code. */
+function hasCopy(code: string): boolean {
+  return isKnownErrorCode(code) || isMessageKey(code);
+}
+
+/**
+ * The recorded reason, quoted. A failure the app has no sentence for still has
+ * to say what failed, or nobody can report it.
+ */
+function quotedReason(reason: string): string | null {
+  const trimmed = reason.trim();
+  if (trimmed === "" || trimmed === "unknown" || trimmed === "internal_server_error") return null;
+  return uiText("Error: {reason}", {
+    reason: /^\d{3}$/.test(trimmed) ? `HTTP ${trimmed}` : trimmed,
+  });
+}
+
+/** A machine code or bare HTTP status, the only server details safe to repeat. */
+const SERVER_CODE = /^(?:[a-z][a-z0-9_]*|\d{3})$/;
+
+function withDetails(message: string, details: readonly (string | null)[]): string {
+  const present = details.filter((detail) => detail !== null);
+  return present.length === 0 ? message : `${message} ${present.join(" ")}`;
+}
+
+/** Return a user-presentable message for a server detail code or recorded failure reason. */
 export function getErrorMessage(code: string): string {
   if (isKnownErrorCode(code)) return knownUiText(ERROR_MESSAGES[code]);
   if (isMessageKey(code)) return uiText(code);
-  return knownUiText(ERROR_MESSAGES.unknown);
+  return withDetails(knownUiText(ERROR_MESSAGES.unknown), [quotedReason(code)]);
 }
 
-/** Return a user-presentable message for any caught error. */
+/**
+ * Return a user-presentable message for any caught error. A server failure
+ * carries its request reference, which finds the cause in the server log.
+ */
 export function userMessage(cause: unknown): string {
   const api = parseApiError(cause);
-  if (api.status >= 500 && getErrorMessage(api.code) === getErrorMessage("unknown"))
-    return getErrorMessage("server_error");
-  return getErrorMessage(api.code);
+  const reference =
+    api.status >= 500 && api.requestId !== null
+      ? uiText("Reference: {reference}", { reference: api.requestId })
+      : null;
+  if (api.status < 500 || hasCopy(api.code)) {
+    return withDetails(getErrorMessage(api.code), [reference]);
+  }
+  // A server failure's detail is repeated only when it is a code: free text from
+  // a 5xx can carry internals (paths, provider responses) a user must not see.
+  const code = SERVER_CODE.test(api.code.trim()) ? quotedReason(api.code) : null;
+  return withDetails(knownUiText(ERROR_MESSAGES.server_error), [code, reference]);
 }

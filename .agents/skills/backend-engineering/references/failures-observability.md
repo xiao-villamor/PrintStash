@@ -12,6 +12,8 @@ Follow `app/core/errors.py` and `app/api/errors.py` for the existing
 `OperationError`, `ErrorKind`, and HTTP mapping. A capability exposes a
 stable, bounded code and permitted metadata. Translate foreign failures at
 the adapter that understands them and preserve the original cause internally.
+Classify them by the binding's exception type, verified against the real
+provider; exception text is diagnostic only.
 Catch a specific case in another capability when it needs to add meaning.
 Let unrelated failures propagate to their own boundaries.
 
@@ -29,6 +31,10 @@ can support a decision. A partial result cannot establish absence. A
 reconciler may record a bounded item failure and continue only along
 independent branches. Corrupt identity or ownership evidence blocks mutation
 until the owner can establish which fact is authoritative.
+
+Stored JSON that no longer decodes is damaged evidence, not an empty value. A
+list read marks that row unreadable, logs it, and keeps listing the rest. A
+mutation, boot, or Job that depends on it refuses with a stable code.
 
 Cancellation is a lifecycle outcome. Keep user cancel, disconnect, timeout,
 provider refusal, and an unknown response separate. If an effect might already

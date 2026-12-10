@@ -36,6 +36,7 @@ from .types import (
     PrinterProvider,
     PrinterStatus,
     PrintJobState,
+    PrintSpoolRole,
     RoutingStrategy,
 )
 
@@ -353,6 +354,21 @@ ACTIVE_PRINT_STATES = (
 ACTIVE_PRINT_STATE_PREDICATE = text(
     "state IN (" + ", ".join(f"'{state.name}'" for state in ACTIVE_PRINT_STATES) + ")"
 )
+# A job awaiting an operator's release stays in the Printers page's working
+# set whatever state it reached. Nearly every job needs no release, so once
+# SQLite has statistics the full gate index looks as unselective as a
+# printer's whole history. The reader repeats this literal for the partial index.
+PENDING_RELEASE_PREDICATE = text(
+    f"operator_gate_state = '{OperatorGateState.PENDING.name}'"
+)
+# Failures stay in the Printers page's attention count for as long as they are
+# live, so counting them must not visit the rest of the history. The reader
+# repeats this literal with the live scope so SQLite can use the partial index.
+FAILED_PRINT_STATE_PREDICATE = text(f"state = '{PrintJobState.FAILED.name}'")
+LIVE_FAILURE_PREDICATE = text(
+    f"{FAILED_PRINT_STATE_PREDICATE.text} AND deleted_at IS NULL "
+    "AND dedupe_absorbed_at IS NULL"
+)
 
 
 class PrintJob(SQLModel, table=True):
@@ -385,10 +401,38 @@ class PrintJob(SQLModel, table=True):
             postgresql_where=ACTIVE_PRINT_STATE_PREDICATE,
         ),
         Index(
+            "ix_print_jobs_pending_release",
+            "deleted_at",
+            "printer_id",
+            sqlite_where=PENDING_RELEASE_PREDICATE,
+            postgresql_where=PENDING_RELEASE_PREDICATE,
+        ),
+        Index(
             "ix_print_jobs_deleted_history",
             "deleted_at",
             sqlite_where=text("deleted_at IS NOT NULL"),
             postgresql_where=text("deleted_at IS NOT NULL"),
+        ),
+        # Like deleted history, absorbed rows stay findable. A full index would
+        # also serve the live scope's "IS NULL", which matches nearly every
+        # row, and SQLite without planner statistics rates it as selective as
+        # the active queue's index, so live reads could walk the whole history.
+        Index(
+            "ix_print_jobs_absorbed_history",
+            "dedupe_absorbed_at",
+            sqlite_where=text("dedupe_absorbed_at IS NOT NULL"),
+            postgresql_where=text("dedupe_absorbed_at IS NOT NULL"),
+        ),
+        # Every column the count reads is in the index, so the count never
+        # visits a print_jobs row; the predicate keeps the index to failures.
+        Index(
+            "ix_print_jobs_live_failures",
+            "state",
+            "deleted_at",
+            "dedupe_absorbed_at",
+            "printer_id",
+            sqlite_where=LIVE_FAILURE_PREDICATE,
+            postgresql_where=LIVE_FAILURE_PREDICATE,
         ),
         UniqueConstraint("batch_id", "copy_index", name="uq_print_jobs_batch_copy"),
         Index("uq_print_jobs_enqueue_request_key", "enqueue_request_key", unique=True),
@@ -450,7 +494,13 @@ class PrintJob(SQLModel, table=True):
     )
     operator_decided_by: Optional[int] = Field(default=None, foreign_key="users.id")
     operator_decided_at: Optional[NaiveDatetime] = None
+    # The provider's identifier for this run (a Bambu task or subtask ID, a
+    # Moonraker history job, a PrusaLink job counter, a Centauri TaskId) and
+    # the run's start on the printer's own clock. Together they tell two runs
+    # of one file apart; neither is unique on its own, because providers reuse
+    # or wrap their IDs.
     provider_job_id: Optional[str] = Field(default=None, max_length=255, index=True)
+    provider_started_at: Optional[NaiveDatetime] = None
     blocked_reason: Optional[str] = Field(default=None, max_length=255)
     dispatch_claimed_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     dispatch_attempts: int = Field(
@@ -466,8 +516,10 @@ class PrintJob(SQLModel, table=True):
     enqueue_request_key: str | None = Field(default=None, max_length=64)
     enqueue_request_fingerprint: str | None = Field(default=None, max_length=64)
 
-    # Distinguishes vault-initiated jobs from those detected on the printer.
-    source: str = Field(default="vault", max_length=16)  # "vault" or "external"
+    # Where the attempt was recorded from: "vault" (dispatched by PrintStash),
+    # "external" (seen live on a printer), "printer_history" (read back from
+    # the printer's own history) or "manual" (logged by a person).
+    source: str = Field(default="vault", max_length=16)
 
     # Provider-side identity and evidence for prints started outside PrintStash.
     # These fields intentionally describe what the printer reported; they do
@@ -494,7 +546,7 @@ class PrintJob(SQLModel, table=True):
     # Rows absorbed by the Bambu identity repair remain for audit/rollback and
     # are excluded by the live() scope. The survivor is intentionally the
     # earliest row in the identity group.
-    dedupe_absorbed_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    dedupe_absorbed_at: Optional[NaiveDatetime] = None
     dedupe_survivor_id: Optional[int] = Field(default=None, index=True)
 
     # Measured outcome, captured from Moonraker when the print finishes.
@@ -504,6 +556,9 @@ class PrintJob(SQLModel, table=True):
     filament_used_mm: Optional[float] = None
     filament_used_g: Optional[float] = None
     actual_duration_s: Optional[int] = None
+    # Measured by an energy sensor the printer host tracks per job (Moonraker
+    # ``[sensor]`` history fields). Null when no sensor reported it.
+    energy_kwh: Optional[float] = None
 
     # Resolved once at completion (`filament_cost_for_job`) and frozen from
     # then on — editing a filament profile's price afterwards does not
@@ -540,6 +595,29 @@ class PrintJob(SQLModel, table=True):
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
+class PrinterHistorySync(SQLModel, table=True):
+    """How far PrintStash has read a printer's own print history.
+
+    ``requested_at`` is the intent: the printer reconnected or finished a
+    print, so its history may hold runs PrintStash has not recorded.
+    ``cursor`` is the printer-clock start of the newest run read, so the next
+    read continues after it. ``printer_total_runs`` is the printer's own
+    lifetime count of runs, when it keeps one.
+    """
+
+    __tablename__ = "printer_history_syncs"
+
+    printer_id: int = Field(
+        primary_key=True, foreign_key="printers.id", ondelete="CASCADE"
+    )
+    requested_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    attempted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    synced_at: Optional[NaiveDatetime] = None
+    cursor: Optional[NaiveDatetime] = None
+    printer_total_runs: Optional[int] = None
+    last_error: Optional[str] = Field(default=None, max_length=255)
+
+
 class PrintFailure(SQLModel, table=True):
     """One explicit failure classification for a print job."""
 
@@ -552,6 +630,63 @@ class PrintFailure(SQLModel, table=True):
     category: FailureCategory = Field(
         sa_column=Column(EnumText(FailureCategory), nullable=False)
     )
+
+
+class PrintJobSpool(SQLModel, table=True):
+    """One spool in a print attempt's plan or in its printer report.
+
+    A planned row may name the G-code tool it feeds (``tool_index``), or no
+    tool when the operator chose one spool for the whole print. A reported
+    row carries the provider that tracked it and never a tool: Moonraker's
+    ``spool_ids`` history is a flat list. ``spool_name`` and
+    ``spool_filament_id`` are snapshots so history stays readable after the
+    spool is renamed, archived or removed from the inventory.
+    ``app.modules.printing.print_spools`` is the only writer.
+    """
+
+    __tablename__ = "print_job_spools"
+    __table_args__ = (
+        enum_check("role", PrintSpoolRole),
+        CheckConstraint("spool_id > 0", name="spool_id_positive"),
+        CheckConstraint(
+            "tool_index IS NULL OR tool_index >= 0", name="tool_index_non_negative"
+        ),
+        CheckConstraint(
+            "(role = 'planned' AND provider IS NULL)"
+            " OR (role = 'reported' AND provider IS NOT NULL AND tool_index IS NULL)",
+            name="role_fields",
+        ),
+        Index(
+            "uq_print_job_spools_planned_tool",
+            "print_job_id",
+            "tool_index",
+            unique=True,
+            sqlite_where=text("role = 'planned'"),
+            postgresql_where=text("role = 'planned'"),
+        ),
+        Index(
+            "uq_print_job_spools_reported_spool",
+            "print_job_id",
+            "provider",
+            "spool_id",
+            unique=True,
+            sqlite_where=text("role = 'reported'"),
+            postgresql_where=text("role = 'reported'"),
+        ),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    print_job_id: int = Field(
+        foreign_key="print_jobs.id", ondelete="CASCADE", index=True
+    )
+    role: PrintSpoolRole = Field(
+        sa_column=Column(EnumText(PrintSpoolRole), nullable=False)
+    )
+    tool_index: Optional[int] = None
+    provider: Optional[str] = Field(default=None, max_length=64)
+    spool_id: int
+    spool_name: Optional[str] = Field(default=None, max_length=256)
+    spool_filament_id: Optional[int] = None
 
 
 class PrinterMaintenanceWindow(SQLModel, table=True):

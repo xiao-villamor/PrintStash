@@ -90,6 +90,20 @@ class FailureCategory(StrEnum):
     UNKNOWN = "unknown"
 
 
+class PrintSpoolRole(StrEnum):
+    """Which record of a print attempt a spool row belongs to.
+
+    ``PLANNED`` is the operator's selection when starting or logging the
+    attempt. ``REPORTED`` is what the printer's own history says it tracked
+    during the run. The two are kept apart because a flat provider report
+    does not say which tool used which spool, and a reimport must never
+    rewrite what the operator chose.
+    """
+
+    PLANNED = "planned"
+    REPORTED = "reported"
+
+
 class VaultAuditMode(str, Enum):
     QUICK = "quick"
     FULL = "full"
@@ -221,9 +235,11 @@ class JobKind(StrEnum):
     BACKUPS_CREATE = "backups.create"
     BACKUPS_RETRY_DESTINATION = "backups.retry_destination"
     BACKUPS_TRASH_GC = "backups.trash_gc"
+    DERIVATIVES_CANONICAL_3MF = "derivatives.canonical_3mf"
     DERIVATIVES_GCODE = "derivatives.gcode"
     DERIVATIVES_MESH = "derivatives.mesh"
     DERIVATIVES_PREVIEWS = "derivatives.previews"
+    DERIVATIVES_PROJECT_CONVERSION = "derivatives.project_conversion"
     DERIVATIVES_PLATES = "derivatives.plates"
     DERIVATIVES_PROJECT_PROFILE = "derivatives.project_profile"
     DERIVATIVES_TOOLPATH = "derivatives.toolpath"
@@ -247,6 +263,7 @@ class JobKind(StrEnum):
     NOTIFICATIONS_DELIVER = "notifications.deliver"
     NOTIFICATIONS_RETENTION = "notifications.retention"
     PRINTING_DISPATCH = "printing.dispatch"
+    PRINTING_HISTORY_SYNC = "printing.history_sync"
     SEARCH_CAPTION = "search.caption"
     SEARCH_CAPTION_QUEUE = "search.caption_queue"
     SEARCH_EXPAND = "search.expand"
@@ -273,6 +290,7 @@ class LaneName(StrEnum):
     MAINTENANCE = "maintenance"
     NETWORK = "network"
     NOTIFY = "notify"
+    PERIODIC = "periodic"
     PRINTING = "printing"
     RECONCILE = "reconcile"
     SEARCH = "search"
@@ -289,6 +307,8 @@ class DerivativeKind(StrEnum):
     THUMBNAIL = "thumbnail"
     TOOLPATH = "toolpath"
     VIEWER_STL = "viewer_stl"
+    CANONICAL_3MF = "canonical_3mf"
+    PROJECT_CONVERSION = "project_conversion"
 
 
 class DerivativeState(StrEnum):
@@ -420,6 +440,23 @@ class NotificationDeliveryStatus(str, Enum):
     FAILED = "failed"  # gave up after exhausting retries
 
 
+class NotificationFailure(str, Enum):
+    """Why the last notification attempt failed.
+
+    Stored instead of the receiver's own text, which can echo webhook URLs or
+    tokens. The UI translates each value; HTTP failures also keep the status.
+    """
+
+    RENDER_FAILED = "render_failed"  # the channel's config cannot build a message
+    BLOCKED_HOST = "blocked_host"  # the target resolves to a non-public address
+    HTTP = "http"  # the receiver answered with a non-2xx status
+    TIMEOUT = "timeout"
+    UNREACHABLE = "unreachable"  # the connection could not be opened
+    TRANSPORT = "transport"  # any other failure while sending
+    CANCELLED = "cancelled"
+    INSIGHT_SUBSCRIPTION_WITHDRAWN = "insight_subscription_withdrawn"
+
+
 class DocumentKind(str, Enum):
     MARKDOWN = "markdown"  # editable in-app, content in ``body``
     PDF = "pdf"  # binary blob under document_file_key
@@ -436,16 +473,36 @@ class ExternalLibraryCollectionMode(str, Enum):
 
 
 class ExternalLibraryArchiveMode(str, Enum):
-    """Whether a library source's archive files (ZIP, 7z, RAR, tar) are listed.
+    """What a library source's archive files (ZIP, 7z, RAR, tar) become.
 
     A listed archive is shown in the folder that holds it and can be
-    downloaded from the source; PrintStash never copies, opens or changes it.
+    downloaded from the source. An indexed archive is also read, without
+    being copied or changed, and the models inside it are indexed where they
+    lie, the archive and its folders becoming collections.
     """
 
     # Archives are left out of the catalog (the default, as before).
     IGNORE = "ignore"
     # Each archive is listed in its folder for download.
     LIST = "list"
+    # Listed, and the models inside it are indexed (mounted sources only).
+    INDEX = "index"
+
+
+class ArchiveSkipReason(StrEnum):
+    """Why an archive, or an entry inside one, was not read."""
+
+    LAYER_LIMIT = "layer_limit"
+    ENCRYPTED = "encrypted"
+    CORRUPT = "corrupt"
+    UNSUPPORTED_FORMAT = "unsupported_format"
+    FORMAT_UNAVAILABLE = "format_unavailable"
+    TOO_MANY_ENTRIES = "too_many_entries"
+    TOO_LARGE = "too_large"
+    COMPRESSION_RATIO = "compression_ratio"
+    PATH_TOO_DEEP = "path_too_deep"
+    UNSAFE_ENTRY = "unsafe_entry"
+    DUPLICATE_ENTRY = "duplicate_entry"
 
 
 class ExternalLibraryScanStatus(str, Enum):

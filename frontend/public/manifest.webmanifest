@@ -1,7 +1,7 @@
 {
   "name": "PrintStash",
   "short_name": "PrintStash",
-  "description": "Self-hosted asset management for 3D printing workflows",
+  "description": "A self-hosted 3D printing workspace, from model library to printer",
   "id": "/",
   "start_url": "/",
   "scope": "/",

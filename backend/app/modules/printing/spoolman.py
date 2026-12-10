@@ -15,6 +15,7 @@ Reference: https://github.com/Donkie/Spoolman/blob/master/docs/openapi.json
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -25,24 +26,74 @@ from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
-__all__ = ["SpoolmanError", "SpoolmanClient", "get_spoolman_client"]
+__all__ = [
+    "SpoolmanClient",
+    "SpoolmanError",
+    "SpoolmanFailure",
+    "get_spoolman_client",
+]
 
 # Default per-request timeout. Kept short so a slow/dead Spoolman never stalls a
 # UI request or a print-completion handler for long.
 DEFAULT_TIMEOUT_S = 10.0
 
 
+class SpoolmanFailure(StrEnum):
+    """Why a Spoolman request failed: a closed set the API and UI can branch on."""
+
+    DISABLED = "disabled"
+    NOT_CONFIGURED = "not_configured"
+    TIMEOUT = "timeout"
+    UNREACHABLE = "unreachable"
+    TRANSPORT = "transport"
+    HTTP = "http"
+
+
 class SpoolmanError(RuntimeError):
     """Raised when a Spoolman request fails.
 
-    ``code`` mirrors the :class:`MoonrakerError`/``ProviderError`` style so
-    callers can branch on a stable string ("not_configured", "transport",
-    "http", "unreachable") instead of parsing the message.
+    The message is for the server log and may quote Spoolman's response body.
+    Anything shown to a user is built from ``code`` and ``http_status`` only.
     """
 
-    def __init__(self, message: str, *, code: str = "spoolman_error") -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: SpoolmanFailure,
+        http_status: int | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
+        self.http_status = http_status
+
+    def public_detail(self) -> dict[str, Any]:
+        """The failure without Spoolman's own text, which can echo URLs or keys."""
+        return {
+            "code": "spoolman_unavailable",
+            "reason": self.code.value,
+            "http_status": self.http_status,
+        }
+
+
+def _transport_failure(exc: httpx.HTTPError) -> SpoolmanError:
+    if isinstance(exc, httpx.TimeoutException):
+        code = SpoolmanFailure.TIMEOUT
+    elif isinstance(exc, httpx.ConnectError):
+        code = SpoolmanFailure.UNREACHABLE
+    else:
+        code = SpoolmanFailure.TRANSPORT
+    # httpx connect errors often stringify to "", so name the type for the log.
+    detail = str(exc).strip() or exc.__class__.__name__
+    return SpoolmanError(f"transport error: {detail}", code=code)
+
+
+def _http_failure(resp: httpx.Response) -> SpoolmanError:
+    return SpoolmanError(
+        f"spoolman {resp.status_code}: {resp.text[:200]}",
+        code=SpoolmanFailure.HTTP,
+        http_status=resp.status_code,
+    )
 
 
 class SpoolmanClient:
@@ -81,14 +132,9 @@ class SpoolmanClient:
                 method, url, headers=self._headers(), timeout=self.timeout, **kwargs
             )
         except httpx.HTTPError as exc:
-            # httpx connect errors often stringify to "" — fall back to the
-            # exception type so the UI shows something actionable, not a bare colon.
-            detail = str(exc).strip() or exc.__class__.__name__
-            raise SpoolmanError(f"transport error: {detail}", code="transport") from exc
+            raise _transport_failure(exc) from exc
         if resp.status_code < 200 or resp.status_code >= 300:
-            raise SpoolmanError(
-                f"spoolman {resp.status_code}: {resp.text[:200]}", code="http"
-            )
+            raise _http_failure(resp)
         try:
             return resp.json()
         except ValueError:
@@ -153,7 +199,7 @@ class SpoolmanClient:
             return None
         try:
             return int(str(raw).strip().strip('"'))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return None
 
 
@@ -182,11 +228,9 @@ def use_spool_weight_sync(
             url, json={"use_weight": used_g}, headers=headers, timeout=timeout
         )
     except httpx.HTTPError as exc:
-        raise SpoolmanError(f"transport error: {exc}", code="transport") from exc
+        raise _transport_failure(exc) from exc
     if resp.status_code < 200 or resp.status_code >= 300:
-        raise SpoolmanError(
-            f"spoolman {resp.status_code}: {resp.text[:200]}", code="http"
-        )
+        raise _http_failure(resp)
 
 
 def active_spool_sync(
@@ -213,7 +257,7 @@ def active_spool_sync(
         if resp.status_code < 200 or resp.status_code >= 300:
             return None
         data = resp.json()
-    except (httpx.HTTPError, ValueError):
+    except httpx.HTTPError, ValueError:
         return None
     # Spoolman setting endpoints return {"value": "<json-encoded>"}.
     raw = data.get("value") if isinstance(data, dict) else None
@@ -221,7 +265,7 @@ def active_spool_sync(
         return None
     try:
         return int(str(raw).strip().strip('"'))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -240,6 +284,7 @@ def get_spoolman_client(session: Session) -> SpoolmanClient:
     base_url = config.get("base_url")
     if not base_url:
         raise SpoolmanError(
-            "Spoolman base URL is not configured", code="not_configured"
+            "Spoolman base URL is not configured",
+            code=SpoolmanFailure.NOT_CONFIGURED,
         )
     return SpoolmanClient(base_url, config.get("api_key"))

@@ -1,8 +1,8 @@
 # PrintStash Vault
 
-Self-hosted 3D printing asset manager: a vault of logical Models backed by
-versioned file artifacts, with slicer metadata, printer presence, and trash
-retention. This file pins the project's domain language.
+Self-hosted 3D printing workspace, from model library to printer: a vault of
+logical Models backed by versioned file artifacts, with slicer metadata,
+printer presence, and trash retention. This file pins the project's domain language.
 
 ## Language
 
@@ -334,10 +334,21 @@ existing bytes.
 
 **Source archive**:
 An archive file (ZIP, 7z, RAR, tar) found by a scan of an External library
-whose archive mode is `list` (`ExternalLibrary.archive_mode`). It is listed under
-the collection of its folder and downloaded from the source; it is never opened,
-hashed or copied, and it is neither a Model nor an Artifact. Scans own the rows
-in `source_archives`: an archive missing from a completed scan is removed.
+whose archive mode is `list` or `index` (`ExternalLibrary.archive_mode`). It is
+listed under the collection of its folder and downloaded from the source; it is
+never copied or changed, and it is neither a Model nor an Artifact. Scans own
+the rows in `source_archives`: an archive missing from a completed scan is
+removed. With mode `index` the scan also reads it to index its archive members.
+
+**Archive member**:
+A linked Artifact a scan indexed from inside a Source archive, including from
+archives nested inside it up to the archive layer limit (`archive_members`).
+Its source key is its path with each archive as a folder, and its *chain* names
+it in each layer. Its bytes are extracted on demand and verified, never stored.
+Each archive is reconciled as one unit: re-read only when its signature
+changed, removed as a whole when it vanishes (one absence for the mass-removal
+guard), and followed when it moves. Parts a scan could not open are recorded
+with their reason in `archive_index_skips`.
 
 ### Background work
 

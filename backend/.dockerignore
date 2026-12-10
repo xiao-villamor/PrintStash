@@ -14,3 +14,4 @@ unified/
 .env
 *.egg-info/
 rust/target/
+packages/printstash-3mf/target/

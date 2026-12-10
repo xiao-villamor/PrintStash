@@ -9,6 +9,7 @@ from pathlib import Path
 
 from printstash_core.printers.models import PrinterSnapshot
 
+from app.core.telemetry_sampling import TelemetryInterval
 from app.core.time import ensure_utc
 from app.modules.analytics.duckdb_telemetry import (
     ensure_duckdb_ledger,
@@ -90,9 +91,14 @@ def from_snapshot(
     )
 
 
-def duckdb_record(sample: TelemetrySample) -> tuple:
+def duckdb_record(sample: TelemetrySample, interval: TelemetryInterval) -> tuple:
     printer_id, timestamp, *measurements = astuple(sample)
-    return (printer_id, ensure_utc(timestamp).replace(tzinfo=None), *measurements)
+    return (
+        printer_id,
+        ensure_utc(timestamp).replace(tzinfo=None),
+        *measurements,
+        interval.seconds,
+    )
 
 
 def _ensure_duckdb_retention(analytics) -> None:
@@ -113,8 +119,10 @@ def append_duckdb(
     samples: Sequence[TelemetrySample],
     retention_days: int | None,
     *,
+    interval: TelemetryInterval,
     at: datetime | None = None,
 ) -> None:
+    """Append one sampling pass, each sample covering ``interval``."""
     from app.modules.analytics.duckdb_projection import connect
 
     with connect(path) as analytics:
@@ -122,8 +130,8 @@ def append_duckdb(
         try:
             ensure_duckdb_ledger(analytics)
             _ensure_duckdb_retention(analytics)
-            records = [duckdb_record(sample) for sample in samples]
-            previous = analytics.sql(
+            records = [duckdb_record(sample, interval) for sample in samples]
+            previous = analytics.execute(
                 "SELECT pruned_at, days FROM printer_telemetry_retention"
             ).fetchone()
             observed = [row[1] for row in records]

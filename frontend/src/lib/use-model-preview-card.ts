@@ -13,7 +13,10 @@ export function useModelPreviewCard(
   previews: ModelPreviews,
   size: "thumbnail" | "full" = "thumbnail",
 ) {
-  const { ref, admitted } = useViewportAdmission();
+  // Admission matters only once a generated view is to load; the cover has its
+  // own. A card that only shows its cover never renders again for admission.
+  const [watching, setWatching] = useState(false);
+  const { ref, admitted } = useViewportAdmission(watching);
   const views = publishedViews(previews).map((view) =>
     size === "thumbnail" && view.role !== "archive" && view.thumbnail_url
       ? { ...view, url: view.thumbnail_url }
@@ -28,6 +31,7 @@ export function useModelPreviewCard(
     (view) => view.role === "archive" && view.url === previews.large_cover_url,
   )?.id;
   const preview = useModelPreviews(cover, views, admitted, matchingGenerated ?? matchingArchive);
+  if (preview.loadsView && !watching) setWatching(true);
   const [hovered, setHovered] = useState(false);
   const [open, setOpen] = useState(false);
   // A selected view replaces the cover only once its own bytes have decoded.
@@ -51,8 +55,10 @@ export function useModelPreviewCard(
       return;
     clearHover();
   }
-  function enter() {
-    if (hovered) return;
+  // Entry, or the first movement after a scroll that skipped it: a card the
+  // grid scrolls under a still pointer is passing, not hovered.
+  function enter(event: { currentTarget: Element }) {
+    if (hovered || event.currentTarget.closest("[data-passing]") !== null) return;
     setHovered(true);
     preview.hover();
   }

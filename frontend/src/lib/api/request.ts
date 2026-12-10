@@ -133,6 +133,23 @@ export async function getDerivedBlob(path: string, signal?: AbortSignal): Promis
   );
 }
 
+/** A JSON answer that waits on a derivative: its body once ready, or 202 meanwhile. */
+export type DerivedJson<T> = { ready: true; value: T } | { ready: false };
+
+export function getDerivedJson<T>(path: string, signal?: AbortSignal): Promise<DerivedJson<T>> {
+  return requestApi<DerivedJson<T>>(
+    path,
+    { signal, cache: "no-store" },
+    async (response, session) => {
+      await expectOk(response, session);
+      if (response.status === 202) return { ready: false };
+      const value: T = await response.json();
+      session.assertCurrent();
+      return { ready: true, value };
+    },
+  );
+}
+
 /** Read a protected text resource while preserving the shared 401 handling. */
 export async function getAuthenticatedText(path: string, signal?: AbortSignal): Promise<string> {
   return withApiSession(async (session) => {
@@ -308,19 +325,25 @@ export async function downloadAuthenticatedFile(path: string, filename?: string)
     await expectOk(res, session);
     const blob = await res.blob();
     session.assertCurrent();
-    const resolvedFilename =
+    saveBlob(
+      blob,
       sanitizeDownloadFilename(filename) ??
-      parseContentDispositionFilename(res.headers.get("content-disposition")) ??
-      SAFE_DOWNLOAD_FALLBACK;
-    const objectUrl = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = objectUrl;
-    a.download = resolvedFilename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(objectUrl);
+        parseContentDispositionFilename(res.headers.get("content-disposition")) ??
+        SAFE_DOWNLOAD_FALLBACK,
+    );
   });
+}
+
+/** Hand fetched bytes to the browser as a download named `filename`. */
+export function saveBlob(blob: Blob, filename: string): void {
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objectUrl;
+  a.download = sanitizeDownloadFilename(filename) ?? SAFE_DOWNLOAD_FALLBACK;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(objectUrl);
 }
 
 export function getWsUrl(path: string): string {
@@ -378,7 +401,12 @@ async function parseError(res: Response, context?: ResponseContext): Promise<Api
   });
   context?.assertCurrent();
   if (!context && res.status === 401) emitUnauthorized();
-  return new ApiError(res.status, errorCode(res.status, text), text);
+  return new ApiError(
+    res.status,
+    errorCode(res.status, text),
+    text,
+    res.headers.get("X-Request-ID"),
+  );
 }
 
 export async function handleResponse<T>(res: Response, context?: ResponseContext): Promise<T> {

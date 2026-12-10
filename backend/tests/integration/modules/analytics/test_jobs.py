@@ -6,6 +6,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.config import _overlay
+from app.core.telemetry_sampling import TelemetryInterval
 from app.core.time import utcnow
 from app.db.models import (
     AnalyticsProjectionState,
@@ -117,7 +118,12 @@ class TestAnalyticsProjectJob:
         state.layout_fingerprint = "0" * 64
         db_session.commit()
         sampled = datetime(2026, 1, 1, tzinfo=UTC)
-        append_duckdb(analytics_path, [from_snapshot(1, sampled, None, None)], None)
+        append_duckdb(
+            analytics_path,
+            [from_snapshot(1, sampled, None, None)],
+            None,
+            interval=TelemetryInterval.SECONDS_5,
+        )
 
         nudge(JobKind.ANALYTICS_PROJECT)
         work_engine.drain()

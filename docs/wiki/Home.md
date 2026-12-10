@@ -1,7 +1,7 @@
 # PrintStash Wiki
 
-PrintStash is a self-hosted library for 3D Models, G-code Revisions, and print
-history. Start with the [PrintStash documentation](https://www.printstash.org/en/docs/)
+PrintStash is a self-hosted 3D printing workspace, from model library to
+printer: 3D Models, G-code Revisions, printers, filament, and print history. Start with the [PrintStash documentation](https://www.printstash.org/en/docs/)
 for user guides or the [repository documentation index](https://github.com/xiao-villamor/PrintStash/blob/main/docs/README.md)
 for deployment, storage, and contributor references.
 

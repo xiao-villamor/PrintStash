@@ -49,8 +49,11 @@ stop_backend() {
 }
 trap stop_backend TERM INT
 
+# Playwright's request client keeps idle connections open. With uvicorn's
+# 5-second default, a request can reuse a connection the server is closing
+# and fail with ECONNRESET; keep idle connections longer than a test step.
 while true; do
-  "${PY[@]}" -m uvicorn app.main:app --port "$PORT" --host 127.0.0.1 &
+  "${PY[@]}" -m uvicorn app.main:app --port "$PORT" --host 127.0.0.1 --timeout-keep-alive 120 &
   child_pid=$!
   if wait "$child_pid"; then
     exit_code=0
