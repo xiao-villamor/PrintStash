@@ -9,7 +9,7 @@
 name: printstash
 services:
   printstash:
-    image: ghcr.io/xiao-villamor/printstash:0.17.0
+    image: ghcr.io/xiao-villamor/printstash:0.17.1
     restart: unless-stopped
     stop_grace_period: 60s
     network_mode: bridge
@@ -133,19 +133,19 @@ x-casaos:
   index: /
   scheme: http
   port_map: "3378"
-  version: "0.17.0"
-  update_at: "2026-12-09"
+  version: "0.17.1"
+  update_at: "2026-12-10"
   release_notes:
     en_US: |-
-      - Statistics opens on your own dashboard, with printer telemetry, failure categories and insights.
-      - Library sources are read-only by default and can index models inside archives. Download compact 3MF files and record prints finished while PrintStash was away.
-      - Printer telemetry samples every 30 seconds by default. PrintStash is now licensed under the Elastic License 2.0.
-      - Verify a backup and upgrade every API and worker process together. See https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0170-notes
+      - PrintStash adds German and Simplified Chinese.
+      - Browser imports are more reliable: cancel a running import, keep the whole gallery, and import again after a failed attempt.
+      - Fixes a restart loop on x86-64 CPUs older than Haswell and re-imports on FUSE, NFS and SMB storage.
+      - Verify a backup and upgrade every API and worker process together. See https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0171-notes
     es_ES: |-
-      - Las estadísticas se abren en tu propio panel, con telemetría de impresoras, categorías de fallos y análisis.
-      - Las fuentes de biblioteca son de solo lectura por defecto y pueden indexar modelos dentro de archivos comprimidos. Descarga archivos 3MF compactos y registra las impresiones terminadas mientras PrintStash no estaba conectado.
-      - La telemetría de impresoras se muestrea cada 30 segundos por defecto. PrintStash ahora se distribuye bajo la Elastic License 2.0.
-      - Verifica una copia de seguridad y actualiza juntos todos los procesos de la API y de trabajo. Consulta https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0170-notes
+      - PrintStash incorpora alemán y chino simplificado.
+      - Las importaciones desde el navegador son más fiables: cancela una importación en curso, conserva toda la galería y vuelve a importar tras un fallo.
+      - Corrige un bucle de reinicios en CPU x86-64 anteriores a Haswell y las reimportaciones en almacenamiento FUSE, NFS y SMB.
+      - Verifica una copia de seguridad y actualiza juntos todos los procesos de la API y de trabajo. Consulta https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0171-notes
   website: https://printstash.org
   repo: https://github.com/xiao-villamor/PrintStash
   support: https://github.com/xiao-villamor/PrintStash/issues

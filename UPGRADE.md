@@ -1,5 +1,19 @@
 # PrintStash Upgrade Guide
 
+## 0.17.1 notes
+
+Before installing 0.17.1, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
+for the published release. See the [changelog](CHANGELOG.md#0171) for the full scope.
+
+- Verify a backup as for any upgrade, and keep the previous image.
+- Stop all API and worker processes before changing the image, then restart
+  them together on the same version.
+- 0.17.1 adds no application database migration and no new setting. For
+  rollback from 0.17.1 to 0.17.0, restart the 0.17.0 image.
+- The browser extension is installed separately from the server. Update it to
+  get its fixes.
+- Upgrading from 0.16.0 or earlier also applies the [0.17.0 notes](#0170-notes).
+
 ## 0.17.0 notes
 
 Before installing 0.17.0, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)

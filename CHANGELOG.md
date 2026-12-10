@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.17.1
+
 ### Added
 
 - German (**Deutsch**) and Simplified Chinese (**简体中文**) interface languages. Choose one from the workspace menu, the sign-in screen or Settings; the browser remembers it.

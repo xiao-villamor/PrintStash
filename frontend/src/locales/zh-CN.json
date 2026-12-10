@@ -7013,5 +7013,12 @@
   },
   "NAS folder mounted on this host.": "挂载在本机上的 NAS 文件夹。",
   "Remote storage over SFTP.": "通过 SFTP 访问的远程存储。",
-  "S3-compatible object storage.": "兼容 S3 的对象存储。"
+  "S3-compatible object storage.": "兼容 S3 的对象存储。",
+  "PrintStash now speaks German and Simplified Chinese. Choose a language from the workspace menu, the sign-in screen or Settings.": "PrintStash 现已支持德语和简体中文。可在工作区菜单、登录页面或“设置”中选择语言。",
+  "In every language, validation errors show their reason, number fields accept a decimal comma, and dates and sorting follow the app language.": "在所有语言中，校验错误都会显示原因，数字字段接受小数逗号，日期和排序跟随应用语言。",
+  "The browser extension can cancel a running import, shows a progress bar for the whole selection, and retries dropped connections instead of cutting off large files. Update the extension to get these changes.": "浏览器扩展现在可以取消正在进行的导入，为整个所选内容显示进度条，并在连接中断时重试，不再截断大文件。请更新扩展以获得这些改进。",
+  "Printables imports use your Printables session and keep the gallery, Thingiverse imports keep every image, and importing again replaces an abandoned import.": "Printables 导入使用你的 Printables 会话并保留图库，Thingiverse 导入保留所有图片，重新导入会替换已放弃的导入。",
+  "Importing a publication again no longer fails on FUSE, NFS or SMB storage, and no longer keeps images you left out.": "在 FUSE、NFS 或 SMB 存储上重新导入作品不再失败，也不再保留你未选择的图片。",
+  "PrintStash no longer restarts in a loop on x86-64 CPUs older than Haswell. Analytics runs there, slightly slower.": "在早于 Haswell 的 x86-64 CPU 上，PrintStash 不再反复重启。分析功能可以运行，速度略慢。",
+  "Discarding staged ZIP input works again, and the Preparing previews notification counts only the current run.": "放弃暂存的 ZIP 输入恢复正常，“正在准备预览”通知只统计本次运行。"
 }
