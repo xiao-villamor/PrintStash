@@ -4,9 +4,12 @@ import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ErrorState } from "@/components/ui/error-state";
 
-import { useCameraCatalog, cameraAccessDenied } from "@/features/printers/cameras/queries";
-import { CameraSettings } from "@/features/printers/cameras/settings";
-import { CameraViewer } from "@/features/printers/cameras/viewer";
+import {
+  useCameraCatalog,
+  cameraAccessDenied,
+  CameraSettings,
+  CameraViewer,
+} from "@/features/printers/cameras";
 import { usePrinterSettingsCommand } from "@/features/printers/settings-edit";
 import { PrinterSettingsReview } from "@/features/printers/settings-review";
 

@@ -18,7 +18,7 @@ import { NavigationShellProvider } from "@/lib/navigation-shell-provider";
 import { LibraryStartupProvider } from "@/lib/library-startup-provider";
 import { PreviewActivityTracker } from "@/components/preview-activity-tracker";
 import { useAuth } from "@/lib/auth-context";
-import { useCameraCatalog, cameraAccessDenied } from "@/features/printers/cameras/queries";
+import { useCameraCatalog, cameraAccessDenied } from "@/features/printers/cameras";
 import { usePrinters } from "@/lib/queries";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { Localized } from "@/components/ui/localized";
@@ -52,7 +52,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const printerMatch = /^\/printers\/(\d+)\/?$/.exec(pathname);
   const printerId = printerMatch ? Number(printerMatch[1]) : null;
   const printers = usePrinters({ enabled: member });
-  const visiblePrinters = printers.data ?? [];
+  const visiblePrinters = Array.isArray(printers.data) ? printers.data : [];
   const canBrowsePrinters = Boolean(user?.is_superuser || visiblePrinters.length > 0);
   const hasPrinterGrant =
     printerId !== null

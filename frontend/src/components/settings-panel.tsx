@@ -1,5 +1,5 @@
 "use client";
-import { CameraGrantField } from "@/features/printers/cameras/grants";
+import { CameraGrantField } from "@/features/printers/cameras";
 import {
   SETTINGS_SECTION_LABELS,
   settingsSection,

@@ -126,6 +126,14 @@ function renderPrinter(options: RenderAppOptions & { printer?: PrinterRead } = {
   return renderApp(<PrinterDetailPage printerId={4} initialPrinter={printer} />, {
     routes: {
       "GET /api/v1/printers/4": json(printer),
+      "GET /api/v1/printers/4/cameras": json({
+        printer_name: printer.name,
+        role: "manage",
+        can_configure_source: true,
+        gateway_configured: false,
+        sources_enabled: true,
+        cameras: [],
+      }),
       "GET /api/v1/printers/4/jobs": json([]),
       "GET /api/v1/printers/4/files": json([]),
       "GET /api/v1/printers/4/status": json({ state: "ready" }),
@@ -164,6 +172,19 @@ afterEach(() => {
 
 describe("PrinterDetailPage", () => {
   describe("what it shows", () => {
+    it("keeps the printer status usable when the camera response is invalid", async () => {
+      const app = renderPrinter({
+        routes: { "GET /api/v1/printers/4/cameras": json({ detail: "invalid camera response" }) },
+      });
+      await waitFor(() =>
+        expect(app.requestsWithMethod("GET").some((call) => call.url.endsWith("/cameras"))).toBe(
+          true,
+        ),
+      );
+      expect(await screen.findByRole("heading", { name: /^Voron$/ })).toBeVisible();
+      expect(screen.queryByRole("tab", { name: "Cameras" })).toBeNull();
+    });
+
     it("stages a loaded macro for an explicit console submission", async () => {
       const user = userEvent.setup();
       const app = renderPrinter({

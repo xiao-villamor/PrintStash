@@ -58,16 +58,24 @@ export interface CameraFrame {
 const cameraPath = (printer: number) => `/api/v1/printers/${printer}/cameras`;
 const permissionPath = (printer: number) => `/api/v1/printers/${printer}/camera-permissions`;
 
-export function listCameras(printer: number, signal?: AbortSignal) {
-  return getJson<CameraCatalog>(cameraPath(printer), { signal });
+export async function listCameras(printer: number, signal?: AbortSignal) {
+  const catalog = await getJson<CameraCatalog>(cameraPath(printer), { signal });
+  if (!Array.isArray(catalog?.cameras)) throw new Error("Invalid camera catalog");
+  return catalog;
+}
+
+async function cameraList<T>(path: string, signal?: AbortSignal): Promise<T[]> {
+  const rows = await getJson<T[]>(path, { signal });
+  if (!Array.isArray(rows)) throw new Error("Invalid camera list response");
+  return rows;
 }
 
 export function listFleetCameraPrinters(signal?: AbortSignal) {
-  return getJson<number[]>("/api/v1/printer-camera-access", { signal });
+  return cameraList<number>("/api/v1/printer-camera-access", signal);
 }
 
 export function listAdvertisedCameras(printer: number, signal?: AbortSignal) {
-  return getJson<{ id: string; name: string }[]>(`${cameraPath(printer)}/advertised`, { signal });
+  return cameraList<{ id: string; name: string }>(`${cameraPath(printer)}/advertised`, signal);
 }
 
 export function addCamera(printer: number, body: CameraSource & CameraMetadata) {
@@ -83,7 +91,7 @@ export function removeCamera(printer: number, id: string) {
 }
 
 export function listCameraGrants(printer: number, signal?: AbortSignal) {
-  return getJson<{ user_id: number; role: CameraRole }[]>(permissionPath(printer), { signal });
+  return cameraList<{ user_id: number; role: CameraRole }>(permissionPath(printer), signal);
 }
 
 export function setCameraGrant(printer: number, user: number, role: CameraRole | null) {

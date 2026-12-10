@@ -3,8 +3,11 @@
 import { FleetAnalytics } from "@/components/fleet-analytics";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-client";
-import { useCameraCatalog, useFleetCameraPrinters } from "@/features/printers/cameras/queries";
-import { CameraViewer } from "@/features/printers/cameras/viewer";
+import {
+  useCameraCatalog,
+  useFleetCameraPrinters,
+  CameraViewer,
+} from "@/features/printers/cameras";
 import { usePrinterSettingsCommand } from "@/features/printers/settings-edit";
 import { PrinterSettingsReview } from "@/features/printers/settings-review";
 
