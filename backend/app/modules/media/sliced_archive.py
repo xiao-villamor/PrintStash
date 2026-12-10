@@ -264,6 +264,9 @@ def read_plate_filaments(
             ):
                 continue
             number = int(fields["index"])
+            if number in requirements:
+                requirements[number] = []
+                continue
             entries = []
             seen = set()
             for filament in plate.findall("filament"):

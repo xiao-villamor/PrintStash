@@ -76,7 +76,7 @@ def register_printer_tools(
         limit: Annotated[int, Field(ge=1, le=50)] = 5,
         plate_index: Annotated[int, Field(ge=1)] | None = None,
     ) -> dict[str, Any]:
-        """Rank known-good revisions compatible with the printer's stored setup, cheapest run first. Check plate yield before comparing per-piece costs."""
+        """Rank compatible known-good revisions by estimated run cost. Pass plate_index to inspect a selected plate and its logical filaments."""
         reply = await request(
             "GET",
             f"fleet/models/{model_id}/print-options",
@@ -115,7 +115,7 @@ def register_printer_tools(
         plate_index: Annotated[int, Field(ge=0)] | None = None,
         feed_assignment: list[FeedSelection] | None = None,
     ) -> dict[str, Any]:
-        """Queue a sliced revision on a printer. It may start automatically. Reuse the same request UUID on retry."""
+        """Queue a sliced revision on a printer. It may start automatically. Bambu multicolor plates on AMS printers require feed_assignment. Reuse the same request UUID on retry."""
         payload = QueueJobCreate(
             file_id=file_id,
             printer_id=printer_id,
@@ -140,7 +140,7 @@ def register_printer_tools(
         priority: JobPriority | None = None,
         feed_assignment: list[FeedSelection] | None = None,
     ) -> dict[str, Any]:
-        """Reassign, reprioritize or move a queued Job using its latest updated_at value."""
+        """Edit routing, priority, queue position or Bambu feed assignments using the Job's latest updated_at value."""
         if (
             printer_id is None
             and queue_position is None

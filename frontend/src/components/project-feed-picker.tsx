@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { inputClasses } from "@/components/ui/input";
 import { printerMaterialsOptions } from "@/features/printers/materials";
+import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import type { PlateFilament } from "@/lib/api/plates";
 import type { FeedSelection, MaterialSlotRead } from "@/types/printers";
@@ -57,15 +58,23 @@ export function useProjectFeeds(
     queries: targets.map((target) => printerMaterialsOptions(target.id)),
   });
   const [choices, setChoices] = useState<Record<string, FeedSelection | null>>({});
-  const assignments: Record<number, FeedSelection[]> = {};
-  let invalid = false;
-  const fields = targets.map((target, targetIndex) => {
+  const pickers = targets.map((target, targetIndex) => {
     const read = reads[targetIndex];
     const slots = (read.data?.slots ?? []).filter((slot) => slot.source === "bambu_ams");
-    const useAssignment =
-      filaments.length > 1 && slots.some((slot) => slot.slot_key.startsWith("ams:"));
-    const selections: FeedSelection[] = [];
-    assignments[target.id] = selections;
+    const hasAms = slots.some((slot) => slot.slot_key.startsWith("ams:"));
+    if (!filaments.length) {
+      return {
+        printerId: target.id,
+        assignments: [],
+        invalid: hasAms,
+        field: hasAms ? (
+          <p key={target.id} className="text-sm text-warning">
+            {feedHoldLabel("feed_state_unknown")}
+          </p>
+        ) : null,
+      };
+    }
+    const useAssignment = filaments.length > 1 && hasAms;
     const rows = filaments.map((filament) => {
       const fieldKey = [key, target.id, filament.tool_index].join("/");
       const persisted = stored?.find((row) => row.filament_index === filament.tool_index);
@@ -80,23 +89,23 @@ export function useProjectFeeds(
         "";
       const live = slots.find((slot) => slot.slot_key === selected);
       const valid = live && isSelectable(live, filament);
-      if (valid && live.material_type && live.color_hex) {
-        selections.push({
-          filament_index: filament.tool_index,
-          slot_key: selected,
-          expected_material: original?.expected_material ?? live.material_type,
-          expected_color: original?.expected_color ?? live.color_hex,
-          expected_tray_uuid: original ? original.expected_tray_uuid : live.tray_uuid,
-        });
-      }
+      const selection =
+        valid && live.material_type && live.color_hex
+          ? {
+              filament_index: filament.tool_index,
+              slot_key: selected,
+              expected_material: original?.expected_material ?? live.material_type,
+              expected_color: original?.expected_color ?? live.color_hex,
+              expected_tray_uuid: original ? original.expected_tray_uuid : live.tray_uuid,
+            }
+          : null;
       const changed =
         valid &&
         original &&
         (live.color_hex !== original.expected_color ||
           live.material_type?.toLowerCase() !== original.expected_material.toLowerCase());
       const unavailable = (!!selected && !valid) || !!changed;
-      if (unavailable || (!selected && useAssignment)) invalid = true;
-      return (
+      const field = (
         <label key={fieldKey} className="grid gap-1 text-sm">
           <span className="flex items-center gap-2">
             {filament.color_hex && (
@@ -112,7 +121,7 @@ export function useProjectFeeds(
             )}
             {filament.used_g != null && (
               <span className="text-muted-foreground">
-                {uiText("{value1} g estimated", { value1: filament.used_g.toLocaleString() })}
+                {uiText("{value1} g estimated", { value1: formatNumber(filament.used_g) })}
               </span>
             )}
           </span>
@@ -151,7 +160,7 @@ export function useProjectFeeds(
                 {slot.color_hex && ` · ${slot.color_hex}`}
                 {slot.remain_percent != null &&
                   ` · ${uiText("{value1}% remaining (printer-estimated)", {
-                    value1: slot.remain_percent.toLocaleString(),
+                    value1: formatNumber(slot.remain_percent),
                   })}`}
               </option>
             ))}
@@ -161,10 +170,14 @@ export function useProjectFeeds(
           )}
         </label>
       );
+      return { field, selection, invalid: unavailable || (!selected && useAssignment) };
     });
-    if (selections.length > 0 && selections.length !== filaments.length) invalid = true;
-    if ((read.isPending || read.isError) && filaments.length > 1) invalid = true;
-    return (
+    const selections = rows.flatMap((row) => (row.selection ? [row.selection] : []));
+    const invalid =
+      rows.some((row) => row.invalid) ||
+      (selections.length > 0 && selections.length !== filaments.length) ||
+      ((read.isPending || read.isError) && filaments.length > 1);
+    const field = (
       <fieldset key={target.id} className="grid gap-3 border-t border-border pt-3">
         <legend className="pe-2 text-sm font-semibold">
           {targets.length > 1 ? target.name : uiText("Filament feeds")}
@@ -172,9 +185,17 @@ export function useProjectFeeds(
         {read.isError && (
           <p className="text-sm text-warning">{feedHoldLabel("feed_state_unknown")}</p>
         )}
-        {rows}
+        {rows.map((row) => row.field)}
       </fieldset>
     );
+    return { printerId: target.id, assignments: selections, invalid, field };
   });
-  return { assignments, invalid, fields: filaments.length ? fields : null };
+  const fields = pickers.map((picker) => picker.field).filter(Boolean);
+  return {
+    assignments: Object.fromEntries(
+      pickers.map((picker) => [picker.printerId, picker.assignments]),
+    ),
+    invalid: pickers.some((picker) => picker.invalid),
+    fields: fields.length ? fields : null,
+  };
 }

@@ -25,6 +25,7 @@ from app.modules.printing import materials
 from app.modules.printing.costing import cost_profiles, filament_rate_for_job
 from app.modules.printing.printer_provider import capabilities_for_provider
 from app.modules.printing.production_costing import printer_hourly_cost
+from app.schemas.feed_assignments import PlateFilamentRead
 from app.schemas.plates import GcodePlateMetadata
 from app.schemas.print_options import (
     MaterialCostSource,
@@ -171,6 +172,11 @@ def print_options(
                     else None,
                     estimated_cost_per_run=float(round(price, 4)),
                     color_advisories=fit.color_advisories,
+                    filaments=[
+                        PlateFilamentRead.model_validate(row.model_dump())
+                        for row in needs
+                        if isinstance(row, FilePlateMaterialRequirement)
+                    ],
                 ),
             )
         )

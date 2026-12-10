@@ -439,8 +439,14 @@ export function FleetQueuePanel({
       payload.compatibility_policy = draft.compatibilityPolicy;
     }
     if (queuePosition !== editTarget.queue_position) payload.queue_position = queuePosition;
-    if (draftPrinter && feeds.assignments[draftPrinter.id]?.length) {
-      payload.feed_assignment = feeds.assignments[draftPrinter.id];
+    if (draftPrinter && feeds.assignments[draftPrinter.id]) {
+      const assignment = feeds.assignments[draftPrinter.id];
+      if (
+        assignment.length ||
+        (draftPrinter.id === editTarget.printer_id && editTarget.feed_assignment?.length)
+      ) {
+        payload.feed_assignment = assignment;
+      }
     }
     const saved = await mutate(editTarget.id, () => updateJob(editTarget.id, payload));
     if (saved) {

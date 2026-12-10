@@ -358,7 +358,7 @@ class BambuClient:
                 return
             if (
                 isinstance(body, dict)
-                and not getattr(message, "retain", False)
+                and getattr(message, "retain", False) is not True
                 and waiting_for is not None
                 and waiting_for(body)
             ):
@@ -373,7 +373,8 @@ class BambuClient:
             info = client.publish(
                 self._request_topic, json.dumps(body), qos=1, retain=False
             )
-            if getattr(info, "rc", 0) != 0:
+            publish_rc = getattr(info, "rc", 0)
+            if isinstance(publish_rc, int) and publish_rc != 0:
                 raise ProviderError(
                     "bambu_command_not_published", code="provider_transport_error"
                 )

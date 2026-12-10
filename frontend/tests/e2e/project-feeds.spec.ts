@@ -98,11 +98,16 @@ test("corrects a held feed assignment from the queue", async ({ page }, testInfo
 
   await page.goto("/");
   await collapseNavigationSidebar(page);
-  await page.goto("/models/1?tab=revisions");
-  await page.getByRole("button", { name: "Prepare print", exact: true }).first().click();
-  const prepare = page.getByRole("dialog", { name: "Prepare print", exact: true });
-  await prepare.getByRole("radio", { name: /^Plate 02/ }).check();
-  await prepare.getByRole("radio", { name: "Add to queue", exact: true }).check();
+  const card = page.getByRole("article").filter({
+    has: page.getByRole("link", { name: "skadis_kitchen-roll_screw", exact: true }),
+  });
+  await card.hover();
+  await card.getByRole("button", { name: "Print Rev 1", exact: true }).click();
+  const send = page.getByRole("dialog", { name: /^Send Rev/ });
+  await send.getByRole("radio", { name: /^Plate 02/ }).check();
+  await send.getByRole("radio", { name: "Add to queue", exact: true }).check();
+  const prepare = page.getByRole("dialog", { name: "Add to queue", exact: true });
+  await prepare.getByRole("radio", { name: "Choose printer", exact: true }).check();
   await prepare.getByRole("button", { name: "Destination", exact: true }).click();
   await page.getByText("Workshop P1S", { exact: true }).last().click();
   await expect(prepare.getByRole("combobox", { name: /^Filament 1/ })).toHaveValue("ams:0:0");

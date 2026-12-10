@@ -7,7 +7,7 @@ from sqlalchemy import and_, delete, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     DispatchResolution,
     PrintDispatchResolution,
@@ -83,7 +83,7 @@ def reconcile_attempt(session: Session, job: PrintJob, now: datetime) -> bool:
     if (
         lease is not None
         and lease.job_id == job.id
-        and lease.acquired_at > now - DISPATCH_LEASE_MAX_AGE
+        and ensure_utc(lease.acquired_at) > now - DISPATCH_LEASE_MAX_AGE
     ):
         return False
     if not fail(session, job.id, OUTCOME_UNKNOWN):

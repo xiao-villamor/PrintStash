@@ -65,3 +65,66 @@ def test_recent_ambiguous_project_rebinds_to_reported_subtask(db_session):
         select(PrintDispatchResolution).where(PrintDispatchResolution.job_id == job.id)
     ).one()
     assert decision.resolution == DispatchResolution.REBOUND
+
+
+def test_stale_immediate_attempt_retains_the_dispatch_lease(db_session):
+    from datetime import timedelta
+
+    from app.core.time import utcnow
+    from app.db.models import PrinterDispatchLease, PrintJobState
+    from app.modules.printing import dispatch_leases
+
+    printer = build_printer(db_session, provider=PrinterProvider.BAMBU_LAN)
+    artifact = a_gcode_artifact(db_session)
+    job = build_print_job(
+        db_session, artifact, printer=printer, state=PrintJobState.UPLOADING
+    )
+    assert dispatch_leases.acquire(db_session, printer.id, job.id)
+    lease = db_session.get(PrinterDispatchLease, printer.id)
+    lease.acquired_at = utcnow() - timedelta(minutes=31)
+    db_session.commit()
+
+    assert printer_jobs.reconcile_stranded_dispatches() == 1
+    db_session.refresh(job)
+    assert job.error == "dispatch_outcome_unknown"
+    assert job.state == PrintJobState.FAILED
+    assert job.retryable is False
+    assert db_session.get(PrinterDispatchLease, printer.id).job_id == job.id
+
+
+def test_operator_can_confirm_the_printed_outcome(db_session):
+    from sqlmodel import select
+
+    from app.core.time import utcnow
+    from app.db.models import (
+        DispatchResolution,
+        PrintDispatchResolution,
+        PrinterDispatchLease,
+        PrintJobState,
+    )
+    from app.modules.printing import dispatch_leases, fleet
+    from tests.factories import build_user
+
+    printer = build_printer(db_session, provider=PrinterProvider.BAMBU_LAN)
+    artifact = a_gcode_artifact(db_session)
+    actor = build_user(db_session, username="dispatch-resolver")
+    job = build_print_job(
+        db_session,
+        artifact,
+        printer=printer,
+        state=PrintJobState.FAILED,
+        error="dispatch_outcome_unknown",
+        finished_at=utcnow(),
+    )
+    assert dispatch_leases.acquire(db_session, printer.id, job.id)
+    db_session.commit()
+    resolved = fleet.resolve_dispatch(
+        db_session, job, DispatchResolution.PRINTED, actor
+    )
+    assert resolved.state == PrintJobState.COMPLETED
+    assert resolved.progress == 1
+    assert db_session.get(PrinterDispatchLease, printer.id) is None
+    decision = db_session.exec(
+        select(PrintDispatchResolution).where(PrintDispatchResolution.job_id == job.id)
+    ).one()
+    assert decision.resolved_by == actor.id
