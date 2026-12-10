@@ -10,12 +10,16 @@ from uuid import UUID
 
 import httpx
 
+from app.db.models.cameras import CameraKind
 from app.modules.printing.camera_media import sources
 from app.modules.printing.camera_media.frames import Frame
 from app.modules.printing.camera_media.gateway import GatewayStreams
-from app.modules.printing.camera_media.network import CameraUnavailable
+from app.modules.printing.camera_media.network import (
+    DIRECT_CAMERA_TIMEOUT,
+    GATEWAY_CAMERA_TIMEOUT,
+    CameraUnavailable,
+)
 
-CAPTURE_SECONDS = 5
 LIVE_SECONDS = 30
 CACHE_SECONDS = 5
 CACHE_FRAMES = 16
@@ -47,6 +51,13 @@ class CaptureTarget:
     def name(self) -> str:
         # Capture configuration revisions cannot race over the same gateway stream.
         return f"ps-{self.camera_id.hex}-{self.version.hex}-{self.printer_version}"
+
+    @property
+    def capture_timeout(self) -> float:
+        if self.source.kind == CameraKind.GATEWAY:
+            # Producers can wait for an encoder startup or the next keyframe.
+            return GATEWAY_CAMERA_TIMEOUT
+        return DIRECT_CAMERA_TIMEOUT
 
     @property
     def cache_key(self) -> tuple[UUID, UUID, int]:
@@ -123,7 +134,7 @@ class CameraCapture:
     async def _capture(self, target: CaptureTarget, name: str) -> Frame:
         try:
             with self._slot(target.camera_id):
-                async with asyncio.timeout(CAPTURE_SECONDS):
+                async with asyncio.timeout(target.capture_timeout):
                     return await sources.snapshot(
                         target.source,
                         networks=target.networks,
@@ -150,7 +161,9 @@ class CameraCapture:
                 ) as frames:
                     end = monotonic() + LIVE_SECONDS
                     while (remaining := end - monotonic()) > 0:
-                        async with asyncio.timeout(min(CAPTURE_SECONDS, remaining)):
+                        async with asyncio.timeout(
+                            min(target.capture_timeout, remaining)
+                        ):
                             frame = await anext(frames, None)
                         if frame is None:
                             return

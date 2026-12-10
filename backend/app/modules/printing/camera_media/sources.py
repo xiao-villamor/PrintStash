@@ -18,6 +18,7 @@ from app.modules.printing.camera_media.frames import (
 )
 from app.modules.printing.camera_media.gateway import GatewayStreams
 from app.modules.printing.camera_media.network import (
+    GATEWAY_CAMERA_TIMEOUT,
     CameraUnavailable,
     bounded_body,
     camera_client,
@@ -148,7 +149,7 @@ async def gateway_response(
         name = derived
     path = "stream.mjpeg" if live else "frame.jpeg"
     async with (
-        camera_client(gateway) as client,
+        camera_client(gateway, timeout=GATEWAY_CAMERA_TIMEOUT) as client,
         registry.acquire(client, root, gateway.ip, registrations),
         client.stream("GET", f"{root}/api/{path}", params={"src": name}) as response,
     ):

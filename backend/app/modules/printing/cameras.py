@@ -23,6 +23,7 @@ from app.db.models import (
 )
 from app.db.models.cameras import (
     CameraHardware,
+    CameraHttpAuth,
     CameraKind,
     CameraRole,
     CameraTranscode,
@@ -30,8 +31,9 @@ from app.db.models.cameras import (
 from app.db.scopes import live
 from app.db.transactions import begin_write
 from app.modules.identity.printer_rbac import accessible_printer_ids
-from app.modules.printing.camera_media.capture import CAPTURE_SECONDS, CaptureTarget
+from app.modules.printing.camera_media.capture import CaptureTarget
 from app.modules.printing.camera_media.network import (
+    DIRECT_CAMERA_TIMEOUT,
     CameraUnavailable,
     bounded_body,
     camera_client,
@@ -177,7 +179,7 @@ def _validate_source(source: CameraSource) -> CameraSource:
             if source.credential is not None:
                 mode, *_ = json.loads(source.credential)
                 if (
-                    mode != "basic"
+                    mode != CameraHttpAuth.BASIC
                     or urlsplit(url).scheme not in {"http", "https"}
                     or urlsplit(url).username is not None
                 ):
@@ -211,7 +213,7 @@ class _WebcamList(BaseModel):
 
 async def _webcams(url: str, api_key: str | None) -> list[_Webcam]:
     try:
-        async with asyncio.timeout(CAPTURE_SECONDS):
+        async with asyncio.timeout(DIRECT_CAMERA_TIMEOUT):
             target = await camera_target(
                 url.rstrip("/") + "/server/webcams/list",
                 settings.camera_allowed_networks,

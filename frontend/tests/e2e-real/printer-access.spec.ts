@@ -1,5 +1,6 @@
 /** Direct printer grants keep acknowledged roles while User selection stays local. */
 import { test, expect } from "./helpers";
+import { collapseNavigationSidebar } from "./util";
 
 test.describe("printer access", () => {
   test("administers printer grants against authoritative state", async ({ page }) => {
@@ -18,7 +19,7 @@ test.describe("printer access", () => {
         data: {
           name,
           provider: "moonraker",
-          moonraker_url: `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? 7126}`,
+          moonraker_url: "http://127.0.0.1:13",
         },
       });
       expect(printer.status()).toBe(201);
@@ -32,6 +33,7 @@ test.describe("printer access", () => {
           reads.push(request.url());
       });
       await page.goto("/settings?section=access");
+      await collapseNavigationSidebar(page);
       const card = page.getByRole("group", { name: "Printer access" });
       await expect(card.getByRole("option", { name: username, exact: true })).toHaveCount(1);
       await card

@@ -41,8 +41,8 @@ certificate verification. Prefer RTSPS when go2rtc can verify the certificate.
 ## Optional go2rtc gateway
 
 The default installation handles built-in cameras without FFmpeg. For the
-gateway source, use the Compose files from the repository with
-[deploy/cameras/go2rtc.yaml](../deploy/cameras/go2rtc.yaml):
+gateway source, run Compose from the repository with its
+[go2rtc configuration](../deploy/cameras/go2rtc.yaml).
 
 ```sh
 VAULT_CAMERA_GATEWAY_URL=http://camera-gateway:1984 \
@@ -90,7 +90,9 @@ Keep the gateway config read-only and its logging disabled. PrintStash stores
 whole source URLs and credentials encrypted and never returns them in reads.
 
 Snapshots are held only in each API process's bounded five-second cache.
-The viewer requests frames while visible. On outages it retains the last
+Direct captures have a five-second timeout. The gateway has up to twelve seconds
+for encoder startup or a keyframe. The viewer requests frames while visible.
+On outages it retains the last
 displayed image with a capture time and greys it out. An image older than ten
 seconds is marked stale. Live streams are bounded to short sessions, so
 reconnects recheck grants.

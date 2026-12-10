@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
 from app.db.models.cameras import (
     CameraHardware,
+    CameraHttpAuth,
     CameraKind,
     CameraRole,
     CameraTranscode,
@@ -21,7 +22,7 @@ CameraUrl = Annotated[SecretStr, Field(min_length=1, max_length=4096)]
 
 class CameraCredential(BaseModel):
     # Keep both fields secret even when an input is rejected.
-    mode: str = Field(pattern=r"^(basic|digest)$")
+    mode: CameraHttpAuth
     username: SecretStr = Field(min_length=1, max_length=256)
     password: SecretStr = Field(max_length=1024)
 

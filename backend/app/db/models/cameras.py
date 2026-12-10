@@ -21,6 +21,11 @@ class CameraKind(StrEnum):
     GATEWAY = "gateway"
 
 
+class CameraHttpAuth(StrEnum):
+    BASIC = "basic"
+    DIGEST = "digest"
+
+
 class CameraRole(StrEnum):
     VIEW = "view"
     MANAGE = "manage"

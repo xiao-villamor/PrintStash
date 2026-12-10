@@ -16,6 +16,11 @@ from printstash_core.networking.url_safety import (
     resolve_http_target,
 )
 
+from app.db.models.cameras import CameraHttpAuth
+
+DIRECT_CAMERA_TIMEOUT = 5
+GATEWAY_CAMERA_TIMEOUT = 12
+
 
 class CameraUnavailable(Exception):
     """External camera failure whose upstream details must stay private."""
@@ -81,14 +86,16 @@ async def _discard_auth_challenge_body(response: httpx.Response) -> None:
 
 
 @asynccontextmanager
-async def camera_client(target: PinnedTarget) -> AsyncIterator[httpx.AsyncClient]:
+async def camera_client(
+    target: PinnedTarget, *, timeout: float = DIRECT_CAMERA_TIMEOUT
+) -> AsyncIterator[httpx.AsyncClient]:
     # Secrets may be present even in path components. Event hooks and logs
     # never receive upstream requests from the camera module.
     async with httpx.AsyncClient(
         transport=pinned_transport(target),
         follow_redirects=False,
         trust_env=False,
-        timeout=5,
+        timeout=timeout,
         headers={"Accept-Encoding": "identity"},
         event_hooks={"response": [_discard_auth_challenge_body]},
     ) as client:
@@ -99,7 +106,7 @@ def http_auth(credential: str | None) -> httpx.Auth | None:
     if credential is None:
         return None
     mode, username, password = json.loads(credential)
-    if mode == "basic":
+    if CameraHttpAuth(mode) == CameraHttpAuth.BASIC:
         return httpx.BasicAuth(username, password)
     return httpx.DigestAuth(username, password)
 
