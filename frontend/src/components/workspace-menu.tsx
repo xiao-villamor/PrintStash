@@ -152,9 +152,9 @@ export function WorkspaceMenu({
       <div
         role="group"
         aria-label={t("locale.label")}
-        className="flex min-h-10 items-center justify-between gap-3 pl-2.5 pr-1"
+        className="flex flex-col gap-1.5 px-1 py-1.5"
       >
-        <span className="text-field">{t("locale.label")}</span>
+        <span className="px-1.5 text-field">{t("locale.label")}</span>
         <div className="flex gap-0.5 rounded-md bg-muted p-0.5">
           {SUPPORTED_LOCALES.map((option) => (
             <button
@@ -164,7 +164,7 @@ export function WorkspaceMenu({
               lang={option}
               aria-checked={locale === option}
               onClick={() => setLocale(option)}
-              className={`h-6.5 rounded-sm px-2.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${locale === option ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:bg-card"}`}
+              className={`h-6.5 flex-1 whitespace-nowrap rounded-sm px-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${locale === option ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:bg-card"}`}
             >
               {localeDefinitions[option].name}
             </button>

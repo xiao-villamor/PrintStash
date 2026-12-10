@@ -70,7 +70,7 @@ export function FilesTab({
   fileFacts?: (file: FileRead) => ReactNode;
   sourcePlateCount?: { fileId: number; count: number } | null;
 }) {
-  useUiLocale();
+  const locale = useUiLocale();
   const { data: availableTags = [] } = useTags();
   const [menuFileId, setMenuFileId] = useState<number | null>(null);
   // Downloads being prepared, by `<kind>:<file id>`.
@@ -231,7 +231,7 @@ export function FilesTab({
                           {f.file_type.toUpperCase()} ·{" "}
                           {uiText("v{value1}", { value1: String(f.version) })} ·{" "}
                           {formatBytes(f.size_bytes)} ·{" "}
-                          {new Date(f.uploaded_at).toLocaleDateString()}
+                          {new Date(f.uploaded_at).toLocaleDateString(locale)}
                         </p>
                       </div>
                       <DropdownMenu

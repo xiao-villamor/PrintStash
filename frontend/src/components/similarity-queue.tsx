@@ -529,7 +529,9 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
                 ...REVIEW_STATES.map((state) => ({
                   key: state,
                   label:
-                    modelDetail && state === "open" ? uiText("Open") : t(`similarity.${state}`),
+                    modelDetail && state === "open"
+                      ? t("similarity.openStatus")
+                      : t(`similarity.${state}`),
                 })),
                 ...(modelDetail ? [{ key: "all" as const, label: uiText("All") }] : []),
               ]}

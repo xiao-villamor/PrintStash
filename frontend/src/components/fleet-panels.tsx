@@ -63,6 +63,15 @@ import "./fleet-queue-workspace.css";
 
 const ACTIVE = new Set(["uploading", "started", "printing", "paused"]);
 
+const MANUAL_SOFT_DRAIN = "Manual soft drain";
+
+function drainReasonText(reason: string | null): string {
+  if (!reason) return uiText("Soft drain active");
+  if (reason === MANUAL_SOFT_DRAIN) return uiText("fleet.manualSoftDrain");
+  const hold = /^Operator hold after job ([1-9]\d*)$/.exec(reason);
+  return hold ? uiText("fleet.operatorHoldAfterJob", { jobId: hold[1] }) : reason;
+}
+
 interface QueueEditDraft {
   strategy: RoutingStrategy;
   printerId: string;
@@ -704,7 +713,7 @@ export function FleetQueuePanel({
               <ListOrdered size={19} />
               {uiText("Print queue")}
             </h2>
-            <div className="farm-queue-scopes" role="group" aria-label={uiText("View")}>
+            <div className="farm-queue-scopes" role="group" aria-label={uiText("fleet.queueView")}>
               {(["queued", "active", "recent"] as const).map((view) => {
                 const label =
                   view === "queued"
@@ -1141,7 +1150,7 @@ export function FleetMaintenancePanel({
             ? { is_default: !printer.is_default }
             : {
                 drain_mode: !printer.drain_mode,
-                drain_reason: printer.drain_mode ? null : "Manual soft drain",
+                drain_reason: printer.drain_mode ? null : MANUAL_SOFT_DRAIN,
               },
       });
       if (scope === getSessionVersion()) onPrintersChanged();
@@ -1463,7 +1472,7 @@ export function FleetMaintenancePanel({
                         {printer.group ? `${printer.group} · ` : ""}
                         {printer.is_default ? `${uiText("Default printer")} · ` : ""}
                         {printer.drain_mode
-                          ? printer.drain_reason || uiText("Soft drain active")
+                          ? drainReasonText(printer.drain_reason)
                           : uiText("Accepting scheduled work")}
                       </p>
                     </div>

@@ -13,15 +13,15 @@ import {
 import { parseApiError } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { formatBytes } from "@/lib/format";
-import { useI18n } from "@/lib/i18n";
+import { useI18n, type Locale } from "@/lib/i18n";
 import type { AuditPolicy } from "@/types/maintenance";
 
-function shownDate(value: string | null): string {
-  return value ? new Date(value).toLocaleString() : "—";
+function shownDate(value: string | null, locale: Locale): string {
+  return value ? new Date(value).toLocaleString(locale) : "—";
 }
 
 function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boolean }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [draft, setPolicy] = useState<AuditPolicy | null>(null);
   const policy = draft ?? initial;
   const commands = useMaintenanceCommands();
@@ -355,10 +355,10 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
             {(initial.next_due_at || initial.last_success_at) && (
               <p className="text-xs text-muted-foreground">
                 {initial.next_due_at &&
-                  `${t("auditSchedule.nextDue")}: ${shownDate(initial.next_due_at)}`}
+                  `${t("auditSchedule.nextDue")}: ${shownDate(initial.next_due_at, locale)}`}
                 {initial.next_due_at && initial.last_success_at && " · "}
                 {initial.last_success_at &&
-                  `${t("auditSchedule.lastSuccess")}: ${shownDate(initial.last_success_at)}`}
+                  `${t("auditSchedule.lastSuccess")}: ${shownDate(initial.last_success_at, locale)}`}
               </p>
             )}
           </div>
@@ -447,7 +447,7 @@ function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boole
 }
 
 export function AuditSchedulePanel() {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const commands = useMaintenanceCommands();
   const policiesQuery = useQuery({ ...auditPoliciesOptions(), enabled: !commands.retired });
   const historyQuery = useQuery({ ...auditHistoryOptions(), enabled: !commands.retired });
@@ -501,7 +501,7 @@ export function AuditSchedulePanel() {
                         {status}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        {shownDate(run.finished_at ?? run.created_at)} ·{" "}
+                        {shownDate(run.finished_at ?? run.created_at, locale)} ·{" "}
                         {run.trigger === "scheduled"
                           ? t("auditSchedule.scheduled")
                           : t("auditSchedule.manual")}

@@ -33,6 +33,15 @@ export const timeAgoShort = (value: string) => display.timeAgoShort(value, curre
 export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
   return display.numberFormat(currentLocale(), options).format(value);
 }
+
+/** Either decimal separator is valid. Existing values can use scientific notation. */
+export function parseDecimalInput(value: string): number | null {
+  const text = value.trim();
+  if (!/^(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?$/.test(text)) return null;
+  const parsed = Number(text.replace(",", "."));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export const formatCalendarDate = (value: string) =>
   display.formatCalendarDate(value, currentLocale());
 

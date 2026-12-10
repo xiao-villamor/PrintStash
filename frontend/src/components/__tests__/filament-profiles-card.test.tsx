@@ -526,6 +526,26 @@ describe("FilamentProfilesCard", () => {
       );
     });
 
+    it.each(["19,95", "19.95"])("creates a filament preset with cost %s", async (input) => {
+      const user = userEvent.setup();
+      const app = await renderCard({
+        expand: false,
+        routes: {
+          "POST /api/v1/filament-profiles": json(aFilamentProfile({ id: 2, cost_per_kg: 19.95 })),
+        },
+      });
+      await openForm(user);
+      const dialog = within(screen.getByRole("dialog", { name: "New filament preset" }));
+      await user.type(dialog.getByRole("textbox", { name: "Name" }), "PETG");
+      await user.type(dialog.getByRole("textbox", { name: /Cost per kg/ }), input);
+      await user.click(dialog.getByRole("button", { name: "Add preset" }));
+
+      await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+      expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toMatchObject({
+        cost_per_kg: 19.95,
+      });
+    });
+
     it("sends no cost when the field is left empty", async () => {
       // An empty box means "unknown", not zero. A preset silently costed at zero
       // makes every print using it look free.
@@ -1517,6 +1537,30 @@ describe("FilamentProfilesCard", () => {
   });
 
   describe("creating a printer preset", () => {
+    it.each(["0,65", "0.65"])("creates a printer preset with custom nozzle %s", async (input) => {
+      const app = await renderCard({
+        at: "/profiles?tab=printers",
+        expand: false,
+        routes: { "POST /api/v1/printer-profiles": json(aPrinterProfile({ id: 2 })) },
+      });
+      await userEvent.click(screen.getByRole("button", { name: "New printer preset" }));
+      const dialog = within(screen.getByRole("dialog", { name: "New printer preset" }));
+      await userEvent.type(dialog.getByRole("textbox", { name: "Name" }), "Workshop");
+      const nozzle = dialog.getByRole("combobox", { name: "Nozzle diameter" });
+      await userEvent.selectOptions(
+        nozzle,
+        dialog.getByRole("option", { name: "Custom nozzle diameter (mm)" }),
+      );
+      fireEvent.change(dialog.getByLabelText("Custom nozzle diameter (mm)"), {
+        target: { value: input },
+      });
+      await userEvent.click(dialog.getByRole("button", { name: "Add preset" }));
+
+      await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+      expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toMatchObject({
+        nozzle_diameter_mm: 0.65,
+      });
+    });
     it("saves catalog hardware with operating cost defaults", async () => {
       const user = userEvent.setup();
       const app = await renderCard({
@@ -1666,7 +1710,30 @@ describe("FilamentProfilesCard", () => {
       expect(requestsWithMethod("PATCH")).toHaveLength(0);
     });
 
-    it("refuses a nozzle diameter that is not a number", async () => {
+    it.each(["0,65", "0.65"])("saves custom nozzle diameter %s", async (input) => {
+      const app = await renderCard({
+        at: "/profiles?tab=printers",
+        routes: {
+          "PATCH /api/v1/printer-profiles/1": json(aPrinterProfile({ nozzle_diameter_mm: 0.65 })),
+        },
+      });
+      const nozzle = screen.getByRole("combobox", { name: "Printer nozzle diameter 1" });
+      await userEvent.selectOptions(
+        nozzle,
+        screen.getByRole("option", { name: "Custom nozzle diameter (mm)" }),
+      );
+      fireEvent.change(screen.getByLabelText("Custom nozzle diameter (mm)"), {
+        target: { value: input },
+      });
+      await userEvent.click(screen.getByText("Printer presets"));
+
+      await waitFor(() => expect(app.requestsWithMethod("PATCH")).toHaveLength(1));
+      expect(JSON.parse(app.requestsWithMethod("PATCH")[0].body)).toMatchObject({
+        nozzle_diameter_mm: 0.65,
+      });
+    });
+
+    it.each(["wide", "1.234,56"])("refuses invalid nozzle diameter %s", async (input) => {
       // It is written into every G-code compatibility check; a NaN there
       // silently matches nothing.
       const user = userEvent.setup();
@@ -1681,7 +1748,7 @@ describe("FilamentProfilesCard", () => {
       const nozzle = await screen.findByLabelText("Custom nozzle diameter (mm)");
 
       await user.clear(nozzle);
-      await user.type(nozzle, "wide");
+      await user.type(nozzle, input);
       await user.click(screen.getByText("Printer presets"));
 
       expect(requestsWithMethod("PATCH")).toHaveLength(0);
@@ -1720,14 +1787,14 @@ describe("FilamentProfilesCard", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent("Name taken.");
     });
 
-    it("refuses a cost that is not a number", async () => {
+    it.each(["cheap", "1.234,56", "1,2,3", "0x10"])("refuses invalid cost %s", async (input) => {
       // Cost feeds the statistics page; a NaN there poisons every total.
       const user = userEvent.setup();
       const { requestsWithMethod } = await renderCard();
       const cost = await screen.findByLabelText("Filament cost per kg 1");
 
       await user.clear(cost);
-      await user.type(cost, "cheap");
+      await user.type(cost, input);
       await user.click(screen.getByText("Filament presets"));
 
       expect(requestsWithMethod("PATCH")).toHaveLength(0);
@@ -1856,16 +1923,18 @@ describe("Profile selection", () => {
     expect(screen.getByText("Cost must be 0 or more.")).toBeVisible();
     expect(app.requestsWithMethod("PATCH")).toHaveLength(0);
   });
-  it("saves edited values when closing the editor", async () => {
+  it.each(["19,95", "19.95"])("saves filament cost %s when closing the editor", async (input) => {
     const app = await renderCard({
-      routes: { "PATCH /api/v1/filament-profiles/1": json(aFilamentProfile({ cost_per_kg: 42 })) },
+      routes: {
+        "PATCH /api/v1/filament-profiles/1": json(aFilamentProfile({ cost_per_kg: 19.95 })),
+      },
     });
     fireEvent.change(screen.getByRole("textbox", { name: "Filament cost per kg 1" }), {
-      target: { value: "42" },
+      target: { value: input },
     });
     await closeProfileEditor();
     await waitFor(() => expect(app.requestsWithMethod("PATCH")).toHaveLength(1));
-    expect(JSON.parse(app.requestsWithMethod("PATCH")[0].body)).toEqual({ cost_per_kg: 42 });
+    expect(JSON.parse(app.requestsWithMethod("PATCH")[0].body)).toEqual({ cost_per_kg: 19.95 });
   });
   it("shows long notes in a multiline control", async () => {
     const notes = "A long calibration note. ".repeat(12);

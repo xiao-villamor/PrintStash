@@ -17,6 +17,7 @@
  * is asserted on the request it produces rather than on the field's value.
  */
 
+import { setLocale, translate } from "@/lib/locale";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -157,6 +158,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setLocale("en");
   vi.unstubAllGlobals();
 });
 
@@ -705,7 +707,7 @@ describe("PrinterDetailPage", () => {
       );
     });
 
-    it("reports a rejected pause beside the measured print state", async () => {
+    it("relocalizes a rejected pause beside the measured print state", async () => {
       const user = userEvent.setup();
       const pending = Promise.withResolvers<Response>();
       renderPrinter({ routes: { "POST /api/v1/printers/4/pause": () => pending.promise } });
@@ -721,6 +723,11 @@ describe("PrinterDetailPage", () => {
       expect(job.getByRole("alert")).toHaveTextContent("The printer is not ready.");
       expect(job.getByText("printing")).toBeVisible();
       expect(job.getByRole("button", { name: "Pause" })).toBeEnabled();
+      act(() => setLocale("zh-CN"));
+
+      expect(job.getByRole("alert")).toHaveTextContent(
+        translate("zh-CN", "The printer is not ready. Check its live status."),
+      );
     });
 
     it("asks the printer to cancel only after the person confirms", async () => {
@@ -817,6 +824,25 @@ describe("PrinterDetailPage", () => {
         heater: "bed",
         target: 55,
       });
+    });
+
+    it("relocalizes a heater receipt with its original target", async () => {
+      const user = userEvent.setup();
+      renderPrinter({ routes: { "POST /api/v1/printers/4/temperature": json({ ok: true }) } });
+      await pushSnapshot(READY);
+      const thermal = within(screen.getByRole("region", { name: "Temperatures" }));
+      await user.type(thermal.getByRole("spinbutton", { name: "Bed target" }), "55.5{Enter}");
+      expect(await thermal.findByText("Target command sent for 55.5 °C")).toBeVisible();
+
+      act(() => setLocale("de"));
+
+      expect(
+        thermal.getByText(
+          translate("de", "Target command sent for {value1} °C", {
+            value1: "55,5",
+          }),
+        ),
+      ).toBeVisible();
     });
 
     it("keeps paired heater actions unavailable during a paused print", async () => {

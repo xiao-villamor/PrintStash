@@ -228,6 +228,25 @@ test.describe("desktop Saved views quick access", () => {
 });
 
 test.describe("language choices", () => {
+  for (const { locale, name, workspace, library } of [
+    { locale: "de", name: "Deutsch", workspace: "Mein Arbeitsbereich", library: "Bibliothek" },
+    { locale: "zh-CN", name: "简体中文", workspace: "我的工作区", library: "模型库" },
+  ]) {
+    test(`keeps the app in ${locale} after a reload`, async ({ page }) => {
+      await page.goto("/");
+      await page.getByRole("button", { name: "My workspace", exact: true }).click();
+      await page.getByRole("menuitemradio", { name, exact: true }).click();
+      await expect(page.getByRole("button", { name: workspace, exact: true })).toBeVisible();
+
+      await page.reload();
+
+      await expect(
+        page.getByRole("heading", { name: library, level: 1, exact: true }),
+      ).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("lang", locale);
+    });
+  }
+
   test("changes language from the workspace menu using the keyboard", async ({ page }) => {
     await page.goto("/");
     const trigger = page.getByRole("button", { name: "My workspace", exact: true });

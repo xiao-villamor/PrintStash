@@ -17,6 +17,7 @@ import { captureEditingBase } from "@/lib/api/editing";
 import { parseApiError } from "@/lib/errors";
 import type { EditingBase } from "@/types/editing";
 import { formatBytes } from "@/lib/format";
+import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { toast } from "@/lib/toast";
 
@@ -74,6 +75,7 @@ function readableCacheSize(bytes: number): string {
 }
 
 export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof artifactCacheApi }) {
+  const locale = useUiLocale();
   const owner = useArtifactCache(api);
   const value = owner.query.data;
   const failed = owner.query.isError;
@@ -347,7 +349,7 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                       {uiText("Last verification:")}
                     </span>
                     {usage.last_verification
-                      ? new Date(usage.last_verification * 1000).toLocaleString()
+                      ? new Date(usage.last_verification * 1000).toLocaleString(locale)
                       : uiText("No cached files verified yet")}
                   </p>
                 </div>
@@ -478,7 +480,7 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                   <p className="text-xs text-muted-foreground">
                     {uiText("Last verification:")}{" "}
                     {usage.last_verification
-                      ? new Date(usage.last_verification * 1000).toLocaleString()
+                      ? new Date(usage.last_verification * 1000).toLocaleString(locale)
                       : uiText("No cached files verified yet")}
                     .
                   </p>

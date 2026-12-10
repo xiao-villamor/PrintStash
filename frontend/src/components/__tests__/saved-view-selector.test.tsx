@@ -19,6 +19,7 @@ import userEvent from "@testing-library/user-event";
 import { SavedViewSelector } from "@/components/saved-view-selector";
 import type { ComponentProps } from "react";
 import type { SavedViewRead } from "@/types";
+import { setLocale } from "@/lib/locale";
 import { useNavigationShell } from "@/lib/navigation-shell";
 import { NavigationShellProvider } from "@/lib/navigation-shell-provider";
 
@@ -52,6 +53,26 @@ function RailRequest() {
 }
 
 describe("SavedViewSelector", () => {
+  it("reorders open saved views when the app locale changes", async () => {
+    setLocale("en");
+    try {
+      render(
+        <SavedViewSelector
+          views={[view(1, "中"), view(2, "北")]}
+          activeId={null}
+          {...handlerSpies()}
+        />,
+      );
+      await userEvent.click(screen.getByRole("button", { name: /^Saved views/ }));
+      expect(screen.getByRole("dialog")).toHaveTextContent(/中.*北/);
+
+      act(() => setLocale("zh-CN"));
+
+      expect(screen.getByRole("dialog")).toHaveTextContent(/北.*中/);
+    } finally {
+      act(() => setLocale("en"));
+    }
+  });
   it("opens the existing selector when the rail requests saved views", async () => {
     const user = userEvent.setup();
     render(

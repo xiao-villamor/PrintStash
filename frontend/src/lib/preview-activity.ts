@@ -1,4 +1,4 @@
-import { uiText } from "@/lib/locale";
+import { uiMessage } from "@/lib/locale";
 
 import type { PreviewActivity } from "@/types";
 
@@ -57,7 +57,7 @@ export function previewProgress(activity: PreviewActivity) {
     failed: activity.failed,
     skipped: activity.skipped,
     progress: activity.total === 0 ? 100 : (processed / activity.total) * 100,
-    detail: uiText(
+    detail: uiMessage(
       "{total} preview tasks · {completed} done · {remaining} remaining · {skipped} skipped · {failed} failed",
       {
         total: activity.total,

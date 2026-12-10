@@ -29,6 +29,7 @@ import {
   ExternalLibrariesPanel,
   type ExternalLibrariesApi,
 } from "@/components/external-libraries-panel";
+import { setLocale, translate } from "@/lib/locale";
 import { ApiError } from "@/lib/errors";
 import { aJob as aSharedJob, aStorageConnection } from "@/test-support/factories";
 import { renderApp, json, memberSession } from "@/test-support/render";
@@ -158,6 +159,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setLocale("en");
   vi.restoreAllMocks();
   taskCenter.resetTasksForNewSetup();
   vi.unstubAllGlobals();
@@ -1068,6 +1070,28 @@ describe("ExternalLibrariesPanel", () => {
       expect(api.scan).not.toHaveBeenCalled();
     });
 
+    it("relocalizes the scan title after approving removals", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        list: vi
+          .fn<ExternalLibrariesApi["list"]>()
+          .mockResolvedValueOnce([blocked()])
+          .mockResolvedValue([aVolume()]),
+      });
+      await user.click(await screen.findByRole("button", { name: "Review removals" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Remove 30 missing files from the catalog?",
+      });
+      await user.click(within(dialog).getByRole("button", { name: "Approve and scan" }));
+      await screen.findByText('Removed 30 missing files from "NAS models".');
+
+      act(() => setLocale("es"));
+
+      expect(taskCenter.taskTitle(taskCenter.listTasks()[0])).toBe(
+        translate("es", "Scan {value1}", { value1: "NAS models" }),
+      );
+    });
+
     it("does not approve anything until confirmed", async () => {
       const user = userEvent.setup();
       const approveRemovals = vi.fn<ExternalLibrariesApi["approveRemovals"]>();
@@ -1254,6 +1278,23 @@ describe("ExternalLibrariesPanel", () => {
       );
     });
 
+    it("relocalizes the scan task title with the original source name", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        list: vi
+          .fn<ExternalLibrariesApi["list"]>()
+          .mockResolvedValue([aVolume({ name: "Backups" })]),
+      });
+      await user.click(await screen.findByRole("button", { name: /Scan now/ }));
+      await screen.findByText('Scan complete for "Backups".');
+
+      act(() => setLocale("zh-CN"));
+
+      expect(taskCenter.taskTitle(taskCenter.listTasks()[0])).toBe(
+        translate("zh-CN", "Scan {value1}", { value1: "Backups" }),
+      );
+    });
+
     it("reports success only once the job has terminated", async () => {
       // The 202 means "queued", not "done"; reporting on it would call a failed
       // scan a success.
@@ -1337,6 +1378,19 @@ describe("ExternalLibrariesPanel", () => {
       );
 
       expect(api.create).not.toHaveBeenCalled();
+    });
+
+    it("relocalizes a visible source validation error", async () => {
+      const user = userEvent.setup();
+      renderPanel();
+      const dialog = await openSourceForm();
+
+      await user.click(within(dialog).getByRole("button", { name: /Add source/ }));
+      expect(await screen.findByText("Enter a name for this source.")).toBeVisible();
+
+      act(() => setLocale("zh-CN"));
+
+      expect(screen.getByText(translate("zh-CN", "Enter a name for this source."))).toBeVisible();
     });
 
     it("refuses a name with no folder", async () => {

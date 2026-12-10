@@ -3,7 +3,15 @@
  * and a locale's messages are fetched only when that locale is shown.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatMessage, getLocale, knownUiText, parseLocale, setLocale, uiText } from "../locale";
+import {
+  formatMessage,
+  getLocale,
+  knownUiText,
+  parseLocale,
+  setLocale,
+  translate,
+  uiText,
+} from "../locale";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -49,6 +57,17 @@ describe("uiText", () => {
 
     expect(uiText("counts.files", { count: 1 })).toBe("1 archivo");
     expect(uiText("counts.files", { count: 2 })).toBe("2 archivos");
+  });
+});
+
+describe("added catalogs", () => {
+  it.each([
+    { locale: "de" as const, count: 1, expected: "1 Datei" },
+    { locale: "de" as const, count: 2, expected: "2 Dateien" },
+    { locale: "zh-CN" as const, count: 1, expected: "1 个文件" },
+    { locale: "zh-CN" as const, count: 2, expected: "2 个文件" },
+  ])("counts $count files in $locale", ({ locale, count, expected }) => {
+    expect(translate(locale, "counts.files", { count })).toBe(expected);
   });
 });
 

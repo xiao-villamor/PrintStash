@@ -741,7 +741,7 @@ export function PrinterJobHistory({
           <table aria-label={uiText("Print history")}>
             <thead>
               <tr>
-                <th scope="col">{uiText("Print")}</th>
+                <th scope="col">{uiText("printer.historyPrintColumn")}</th>
                 <th scope="col">{uiText("Outcome")}</th>
                 <th scope="col">{uiText("Finished")}</th>
                 <th scope="col">{uiText("Duration")}</th>
