@@ -7080,5 +7080,12 @@
   },
   "NAS folder mounted on this host.": "Carpeta del NAS montada en este servidor.",
   "Remote storage over SFTP.": "Almacenamiento remoto mediante SFTP.",
-  "S3-compatible object storage.": "Almacenamiento de objetos compatible con S3."
+  "S3-compatible object storage.": "Almacenamiento de objetos compatible con S3.",
+  "PrintStash now speaks German and Simplified Chinese. Choose a language from the workspace menu, the sign-in screen or Settings.": "PrintStash ya está disponible en alemán y en chino simplificado. Elige el idioma en el menú del espacio de trabajo, en la pantalla de inicio de sesión o en Ajustes.",
+  "In every language, validation errors show their reason, number fields accept a decimal comma, and dates and sorting follow the app language.": "En todos los idiomas, los errores de validación muestran su motivo, los campos numéricos admiten la coma decimal y las fechas y el orden siguen el idioma de la aplicación.",
+  "The browser extension can cancel a running import, shows a progress bar for the whole selection, and retries dropped connections instead of cutting off large files. Update the extension to get these changes.": "La extensión del navegador permite cancelar una importación en curso, muestra una barra de progreso para toda la selección y reintenta las conexiones caídas en lugar de cortar los archivos grandes. Actualiza la extensión para disponer de estos cambios.",
+  "Printables imports use your Printables session and keep the gallery, Thingiverse imports keep every image, and importing again replaces an abandoned import.": "Las importaciones de Printables usan tu sesión de Printables y conservan la galería, las de Thingiverse conservan todas las imágenes y volver a importar sustituye una importación abandonada.",
+  "Importing a publication again no longer fails on FUSE, NFS or SMB storage, and no longer keeps images you left out.": "Volver a importar una publicación ya no falla en almacenamiento FUSE, NFS o SMB, ni conserva las imágenes que descartaste.",
+  "PrintStash no longer restarts in a loop on x86-64 CPUs older than Haswell. Analytics runs there, slightly slower.": "PrintStash ya no se reinicia en bucle en las CPU x86-64 anteriores a Haswell. La analítica funciona en ellas, algo más despacio.",
+  "Discarding staged ZIP input works again, and the Preparing previews notification counts only the current run.": "Descartar un ZIP preparado vuelve a funcionar y la notificación de preparación de vistas previas cuenta solo la ejecución actual."
 }

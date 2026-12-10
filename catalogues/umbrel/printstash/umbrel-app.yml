@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: files
 name: PrintStash
-version: "0.17.0"
+version: "0.17.1"
 tagline: A self-hosted 3D printing workspace, from model library to printer
 description: >-
   Sign in with the username and password Umbrel shows for this app, then choose
@@ -27,28 +27,27 @@ description: >-
   - Send prints and follow jobs on Klipper/Moonraker, with beta support for
   OctoPrint, PrusaLink, Bambu Lab (LAN) and Elegoo printers.
 releaseNotes: >-
-  Version 0.17.0 redesigns Statistics around personal dashboards, with printer
-  telemetry, failure categories and insights that flag printers and Models
-  failing more often than the rest.
+  Version 0.17.1 adds German and Simplified Chinese to the interface, and in
+  every language shows validation errors, accepts a decimal comma and formats
+  dates in the language you chose.
 
 
-  Mounted Library sources are read-only by default and can index models inside
-  archives. Download models as compact 3MF files, convert projects between
-  OrcaSlicer and Bambu Studio, and record prints a printer finished while
-  PrintStash was away. The library scrolls smoothly during scans.
+  Browser imports are more reliable: cancel a running import, keep the whole
+  gallery, and import a publication again after a failed attempt. The browser
+  extension is updated separately.
 
 
-  Printer telemetry now samples every 30 seconds by default. PrintStash is now
-  licensed under the Elastic License 2.0.
+  Fixes a restart loop on x86-64 CPUs older than Haswell, and re-imports on
+  FUSE, NFS and SMB storage.
 
 
   Verify a backup before upgrading. Stop every API and worker process and
-  restart them together on the same image. Keep the pre-upgrade backup for
-  rollback.
+  restart them together on this version. This release has no database
+  migration.
 
 
-  See https://github.com/xiao-villamor/PrintStash/blob/main/CHANGELOG.md#0170
-  and https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0170-notes
+  See https://github.com/xiao-villamor/PrintStash/blob/main/CHANGELOG.md#0171
+  and https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0171-notes
   for the full notes and upgrade instructions.
 developer: PrintStash contributors
 website: https://www.printstash.org

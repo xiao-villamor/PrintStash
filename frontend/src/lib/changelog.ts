@@ -23,6 +23,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.17.1",
+    date: "Dec 2026",
+    changes: [
+      "PrintStash now speaks German and Simplified Chinese. Choose a language from the workspace menu, the sign-in screen or Settings.",
+      "In every language, validation errors show their reason, number fields accept a decimal comma, and dates and sorting follow the app language.",
+      "The browser extension can cancel a running import, shows a progress bar for the whole selection, and retries dropped connections instead of cutting off large files. Update the extension to get these changes.",
+      "Printables imports use your Printables session and keep the gallery, Thingiverse imports keep every image, and importing again replaces an abandoned import.",
+      "Importing a publication again no longer fails on FUSE, NFS or SMB storage, and no longer keeps images you left out.",
+      "PrintStash no longer restarts in a loop on x86-64 CPUs older than Haswell. Analytics runs there, slightly slower.",
+      "Discarding staged ZIP input works again, and the Preparing previews notification counts only the current run.",
+    ],
+  },
+  {
     version: "0.17.0",
     date: "Dec 2026",
     changes: [

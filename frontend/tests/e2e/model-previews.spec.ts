@@ -292,11 +292,13 @@ test.describe("Model preview browsing", () => {
     }, testInfo) => {
       await page.setViewportSize({ width: 390, height: 844 });
       await page.addInitScript((value) => localStorage.setItem("printstash.theme", value), theme);
-      await page.route("**/api/v1/admin/work/preview-activity", (route) =>
-        route.fulfill({
-          json: { total: 1000, completed: 250, remaining: 700, skipped: 40, failed: 10 },
-        }),
-      );
+      // Progress counts one run, from what was settled when it was first seen.
+      let polls = 0;
+      await page.route("**/api/v1/admin/work/preview-activity", (route) => {
+        const started = { total: 700, completed: 0, remaining: 700, skipped: 0, failed: 0 };
+        const advanced = { total: 1000, completed: 250, remaining: 700, skipped: 40, failed: 10 };
+        return route.fulfill({ json: polls++ === 0 ? started : advanced });
+      });
       await library(page);
       await page.getByRole("button", { name: /^Notifications(?:, \d+ in progress)?$/ }).click();
       const counts = page.getByText(
@@ -304,7 +306,8 @@ test.describe("Model preview browsing", () => {
         { exact: true },
       );
 
-      await expect(counts).toBeVisible();
+      // The second poll arrives one busy interval after the first.
+      await expect(counts).toBeVisible({ timeout: 10_000 });
       expect(await counts.evaluate((element) => element.scrollHeight <= element.clientHeight)).toBe(
         true,
       );

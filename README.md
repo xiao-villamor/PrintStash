@@ -108,11 +108,11 @@ See the [repository guides](docs/README.md) for deployment and operator referenc
 
 ## Project Status & Roadmap
 
-**PrintStash 0.17.0 on `main`** includes a redesigned Statistics area with
-personal dashboards, printer telemetry and failure insights, read-only Library
-sources that can index models inside archives, compact 3MF downloads, and
-print history recovered from printers that finished while PrintStash was away.
-See the [0.17.0 changelog](CHANGELOG.md#0170) and
+**PrintStash 0.17.1 on `main`** adds German and Simplified Chinese to the
+interface, a more reliable browser extension, and fixes for older x86-64 CPUs
+and re-imports on network storage. It builds on 0.17.0, which redesigned
+Statistics and added read-only Library sources. See the
+[0.17.1 changelog](CHANGELOG.md#0171) and
 [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for
 published images.
 
@@ -121,9 +121,9 @@ and the one-container Docker deploy on SQLite. **Beta:** the printer integration
 in [Printer Compatibility](#printer-compatibility), meaning Bambu LAN, PrusaLink, OctoPrint and
 the Elegoo Centauri Carbon models.
 
-**Planning an upgrade to 0.17.0?** Verify a backup and upgrade all API and
-worker processes together. See the [0.17.0 upgrade instructions](UPGRADE.md#0170-notes)
-for the database changes, the new telemetry default and rollback steps.
+**Planning an upgrade to 0.17.1?** Verify a backup and upgrade all API and
+worker processes together. See the [0.17.1 upgrade instructions](UPGRADE.md#0171-notes);
+from 0.16.0 or earlier, also read the [0.17.0 notes](UPGRADE.md#0170-notes).
 
 ## Contributing
 

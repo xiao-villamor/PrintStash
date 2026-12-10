@@ -4,7 +4,7 @@ PrintStash is an early self-hosted release of a 3D printing workspace, from
 model library to printer. It is useful today, but it is deliberately not trying to be a full
 manufacturing platform.
 
-This page follows development on `main`. See the [0.17.0 changelog](../CHANGELOG.md#0170)
+This page follows development on `main`. See the [0.17.1 changelog](../CHANGELOG.md#0171)
 for the current release and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
 for published builds. Anything marked beta here remains beta.
 

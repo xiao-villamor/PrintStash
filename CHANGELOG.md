@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.17.1
+
 ### Added
 
 - German (**Deutsch**) and Simplified Chinese (**简体中文**) interface languages. Choose one from the workspace menu, the sign-in screen or Settings; the browser remembers it.
@@ -10,6 +12,7 @@
 
 ### Fixed
 
+- A 3MF's plates appear without reloading the page when they are ready before the page starts listening for them.
 - Validation messages in Chinese show their reason instead of "This request could not be completed".
 - Cost and nozzle-diameter fields accept a decimal comma as well as a point.
 - Dates, sorting, similarity scores and file counts follow the app language instead of the browser language, and backup summaries use the singular for one file.
