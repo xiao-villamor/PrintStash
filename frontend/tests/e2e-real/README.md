@@ -347,3 +347,5 @@ Diagnostics and browser history at the desktop viewport.
 `analytics/telemetry.spec.ts` registers an emulated printer, waits for committed
 DuckDB samples, and opens a shareable telemetry range in the real printer view.
 Run it with `pnpm exec playwright test --config=playwright.analytics.config.ts`.
+
+- `printer-cameras.spec.ts` covers camera setup, fresh frame verification, primary selection, fleet and detail playback, outages, and independent grants with a private Linux Docker camera fixture. Set `VAULT_CAMERA_GATEWAY_URL` to a reachable go2rtc instance to also exercise live MJPEG.

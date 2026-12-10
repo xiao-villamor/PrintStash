@@ -7,6 +7,7 @@ HTTP Host, TLS SNI, and certificate verification keep their normal semantics.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import socket
 from collections.abc import Callable
@@ -80,24 +81,56 @@ def resolve_public_target(
     url: str, *, ip_validator: Callable[[str], bool] = is_public_ip
 ) -> PinnedTarget:
     """Resolve once, reject any non-public answer, and pin the first address."""
+    normalized, host, port = _http_endpoint(url)
+    try:
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    except socket.gaierror as exc:
+        raise UnsafeUrlError("url_dns_resolution_failed") from exc
+    return _validate_answers(normalized, host, port, infos, ip_validator)
+
+
+async def resolve_http_target(
+    url: str, *, ip_validator: Callable[[str], bool] = is_public_ip
+) -> PinnedTarget:
+    """Resolve and pin HTTP(S) using the event loop's DNS resolver."""
+    normalized, host, port = _http_endpoint(url)
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(
+            host, port, proto=socket.IPPROTO_TCP
+        )
+    except socket.gaierror as exc:
+        raise UnsafeUrlError("url_dns_resolution_failed") from exc
+    return _validate_answers(normalized, host, port, infos, ip_validator)
+
+
+def _http_endpoint(url: str) -> tuple[str, str, int]:
     normalized = normalize_http_url(url)
     parts = urlsplit(normalized)
     host = parts.hostname
     if not host:
         raise UnsafeUrlError("url_host_missing")
-    port = parts.port or (443 if parts.scheme == "https" else 80)
+    port = (
+        parts.port
+        if parts.port is not None
+        else (443 if parts.scheme == "https" else 80)
+    )
+    if port == 0:
+        raise UnsafeUrlError("url_invalid")
+    return normalized, host, port
 
-    try:
-        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
-    except socket.gaierror as exc:
-        raise UnsafeUrlError("url_dns_resolution_failed") from exc
 
+def _validate_answers(
+    normalized: str,
+    host: str,
+    port: int,
+    infos: list[tuple],
+    ip_validator: Callable[[str], bool],
+) -> PinnedTarget:
     addrs = [cast(str, info[4][0]) for info in infos]
     if not addrs:
         raise UnsafeUrlError("url_dns_resolution_failed")
     if any(not ip_validator(addr) for addr in addrs):
         raise UnsafeUrlError("url_target_not_public")
-
     return PinnedTarget(url=normalized, host=host, port=port, ip=addrs[0])
 
 

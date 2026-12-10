@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add multiple cameras per printer with a primary view, fresh camera tests,
+  separate camera grants, and an optional go2rtc gateway for live feeds.
+
 ## 0.17.1
 
 ### Added

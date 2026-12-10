@@ -1,0 +1,297 @@
+"""Camera authority is independent from printer authority."""
+
+import json
+from collections.abc import AsyncIterator
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlmodel import Session, select
+
+from app.db.models import PrinterRole, User
+from app.modules.printing.camera_media import network
+from tests.factories import build_printer
+from tests.integration.api.v1.printers._helpers import grant_printer, user_headers
+
+
+def test_camera_grant_controls_reads_and_metadata(
+    client: TestClient, auth_headers: dict[str, str], db_session: Session
+) -> None:
+    printer = build_printer(db_session, name="Camera printer")
+    other = build_printer(db_session, name="Other printer")
+    base = f"/api/v1/printers/{printer.id}/cameras"
+    manager = user_headers(db_session, "camera-manager")
+    grant_printer(db_session, "camera-manager", printer, PrinterRole.ADMIN)
+    user = db_session.exec(select(User).where(User.username == "camera-manager")).one()
+    permission = f"/api/v1/printers/{printer.id}/camera-permissions/{user.id}"
+
+    created = client.post(
+        base,
+        headers=auth_headers,
+        json={
+            "name": "Bed",
+            "kind": "http_snapshot",
+            "url": "http://192.168.10.2/image",
+        },
+    )
+    assert created.status_code == 201
+    camera_id = created.json()["id"]
+    camera = f"{base}/{camera_id}"
+    assert client.get(base, headers=manager).status_code == 403
+    assert (
+        client.get(
+            f"/api/v1/printers/{other.id}/cameras/{camera_id}/snapshot", headers=manager
+        ).status_code
+        == 404
+    )
+
+    assert (
+        client.put(permission, headers=auth_headers, json={"role": "view"}).status_code
+        == 204
+    )
+    assert client.get(base, headers=manager).json()["cameras"][0]["name"] == "Bed"
+    assert (
+        client.patch(camera, headers=manager, json={"name": "Top"}).status_code == 403
+    )
+
+    assert (
+        client.put(
+            permission, headers=auth_headers, json={"role": "manage"}
+        ).status_code
+        == 204
+    )
+    assert (
+        client.patch(camera, headers=manager, json={"name": "Top"}).json()["name"]
+        == "Top"
+    )
+    assert (
+        client.patch(
+            camera, headers=manager, json={"url": "http://192.168.10.3/image"}
+        ).status_code
+        == 403
+    )
+    assert client.delete(permission, headers=auth_headers).status_code == 204
+    assert client.get(base, headers=manager).status_code == 403
+
+
+def test_camera_secrets_stay_private_and_tests_capture_fresh_frames(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    printer = build_printer(db_session, name="Camera printer")
+    base = f"/api/v1/printers/{printer.id}/cameras"
+    calls = 0
+
+    async def upstream(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        assert request.headers["Authorization"] == "Basic Y2FtZXJhOnN1cGVyc2VjcmV0"
+        assert request.url.params["token"] == "secret-query-token"
+        return httpx.Response(
+            200, stream=FrameBytes(b"\xff\xd8\xff" + bytes([calls]) + b"\xff\xd9")
+        )
+
+    monkeypatch.setattr(
+        network, "pinned_transport", lambda _: httpx.MockTransport(upstream)
+    )
+    payload = {
+        "name": "Bed",
+        "kind": "http_snapshot",
+        "url": "http://192.168.10.2/image?token=secret-query-token",
+        "credential": {
+            "mode": "basic",
+            "username": "camera",
+            "password": "supersecret",
+        },
+    }
+    rejected = client.post(
+        base, headers=auth_headers, json={**payload, "kind": "invalid"}
+    )
+    assert rejected.status_code == 422
+    created = client.post(base, headers=auth_headers, json=payload)
+    assert created.status_code == 201
+    read = client.get(base, headers=auth_headers)
+    assert read.json()["cameras"][0]["has_credential"] is True
+    for secret in ("secret-query-token", "supersecret"):
+        assert all(
+            secret not in value
+            for value in (rejected.text, created.text, read.text, caplog.text)
+        )
+
+    raw = db_session.execute(text("SELECT url, credential FROM printer_cameras")).one()
+    assert "secret-query-token" not in raw.url
+    assert "supersecret" not in raw.credential
+
+    endpoint = f"{base}/{created.json()['id']}"
+    first = client.get(f"{endpoint}/snapshot", headers=auth_headers)
+    cached = client.get(f"{endpoint}/snapshot", headers=auth_headers)
+    tested = client.post(f"{endpoint}/test", headers=auth_headers)
+    assert first.status_code == cached.status_code == tested.status_code == 200
+    assert first.headers["x-captured-at"] == cached.headers["x-captured-at"]
+    assert first.headers["cache-control"] == "private, no-store"
+    assert first.content == cached.content != tested.content
+    assert calls == 2
+
+    updated = client.patch(
+        endpoint, headers=auth_headers, json={"credential": payload["credential"]}
+    )
+    assert updated.status_code == 200
+    assert (
+        client.get(f"{endpoint}/snapshot", headers=auth_headers).content
+        != first.content
+    )
+    assert calls == 3
+
+
+class FrameBytes(httpx.AsyncByteStream):
+    def __init__(self, value: bytes) -> None:
+        self.value = value
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield self.value
+
+
+def test_camera_primary_switch_and_disabled_visibility(
+    client: TestClient, auth_headers: dict[str, str], db_session: Session
+) -> None:
+    printer = build_printer(db_session, name="Primary views")
+    base = f"/api/v1/printers/{printer.id}/cameras"
+    visitor = user_headers(db_session, "camera-only")
+    user = db_session.exec(select(User).where(User.username == "camera-only")).one()
+    grant = f"/api/v1/printers/{printer.id}/camera-permissions/{user.id}"
+    assert (
+        client.put(grant, headers=auth_headers, json={"role": "view"}).status_code
+        == 204
+    )
+
+    def add(name: str) -> str:
+        created = client.post(
+            base,
+            headers=auth_headers,
+            json={
+                "name": name,
+                "kind": "mjpeg",
+                "url": "http://192.168.10.3/stream",
+                "is_primary": True,
+            },
+        )
+        assert created.status_code == 201
+        return created.json()["id"]
+
+    first, second = add("Bed"), add("Nozzle")
+    assert (
+        client.get(f"/api/v1/printers/{printer.id}", headers=visitor).status_code == 403
+    )
+    rows = client.get(base, headers=visitor).json()["cameras"]
+    assert [(row["id"], row["is_primary"]) for row in rows] == [
+        (second, True),
+        (first, False),
+    ]
+    disabled = client.patch(
+        f"{base}/{second}", headers=auth_headers, json={"enabled": False}
+    )
+    assert disabled.status_code == 200
+    assert disabled.json()["is_primary"] is False
+    assert client.get(f"{base}/{second}/snapshot", headers=visitor).status_code == 404
+    assert [
+        row["id"] for row in client.get(base, headers=visitor).json()["cameras"]
+    ] == [first]
+    assert client.delete(f"{base}/{first}", headers=auth_headers).status_code == 204
+    assert client.get(base, headers=visitor).json()["cameras"] == []
+
+
+def test_moonraker_import_freezes_relative_endpoints_without_forwarding_key(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    printer = build_printer(db_session, name="Camera Klipper")
+    printer.moonraker_url = "http://192.168.10.5:7125"
+    printer.api_key = "private-moonraker-key"
+    db_session.add(printer)
+    db_session.commit()
+    base = f"/api/v1/printers/{printer.id}/cameras"
+    advertised_path = "/old-snapshot"
+    paths = []
+
+    async def upstream(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/server/webcams/list":
+            assert request.headers["X-Api-Key"] == "private-moonraker-key"
+            payload = {
+                "result": {
+                    "webcams": [
+                        {"uid": "upper", "name": "Top", "snapshot_url": advertised_path}
+                    ]
+                }
+            }
+            return httpx.Response(200, stream=FrameBytes(json.dumps(payload).encode()))
+        assert "X-Api-Key" not in request.headers
+        return httpx.Response(200, stream=FrameBytes(b"\xff\xd8\xff\xff\xd9"))
+
+    monkeypatch.setattr(
+        network, "pinned_transport", lambda _: httpx.MockTransport(upstream)
+    )
+    webcams = client.get(f"{base}/advertised", headers=auth_headers)
+    assert webcams.json() == [{"name": "Top", "id": "upper"}]
+    created = client.post(
+        base,
+        headers=auth_headers,
+        json={"name": "Upper", "kind": "moonraker_webcam", "webcam_id": "upper"},
+    )
+    assert created.status_code == 201
+    advertised_path = "/new-snapshot"
+    assert (
+        client.get(
+            f"{base}/{created.json()['id']}/snapshot", headers=auth_headers
+        ).status_code
+        == 200
+    )
+    assert paths == ["/server/webcams/list", "/server/webcams/list", "/old-snapshot"]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected_calls"),
+    [
+        ("http://127.0.0.1/snapshot?token=blocked-secret", 0),
+        ("http://192.168.10.2/snapshot?token=blocked-secret", 1),
+    ],
+)
+def test_camera_denies_loopback_and_does_not_follow_redirects(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    source: str,
+    expected_calls: int,
+) -> None:
+    printer = build_printer(db_session, name="Restricted view")
+    base = f"/api/v1/printers/{printer.id}/cameras"
+    calls = 0
+
+    async def upstream(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            302, headers={"location": "http://127.0.0.1/redirect-secret"}
+        )
+
+    monkeypatch.setattr(
+        network, "pinned_transport", lambda _: httpx.MockTransport(upstream)
+    )
+    response = client.post(
+        f"{base}/test",
+        headers=auth_headers,
+        json={"kind": "http_snapshot", "url": source},
+    )
+    assert response.status_code == 502
+    assert calls == expected_calls
+    for secret in ("blocked-secret", "redirect-secret"):
+        assert secret not in response.text
+        assert secret not in caplog.text
