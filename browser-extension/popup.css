@@ -1679,6 +1679,12 @@ button.gallery-set-cover[aria-pressed="true"] {
   padding: var(--space-8) var(--space-12) var(--space-12);
 }
 
+/* Nothing else is on the view, so the message sits in the middle of it. */
+#view-capture:has(#offline:not([hidden])) #capture-content {
+  flex: 1;
+  align-content: center;
+}
+
 .offline {
   display: grid;
   justify-items: stretch;
