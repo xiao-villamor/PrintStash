@@ -1,5 +1,7 @@
 """Persist an editable project without losing its original source."""
 
+import pytest
+
 from tests._env import use_local_storage
 from tests.fixtures.three_mf_projects import build_profile_project
 from tests.integration.api.v1._ingest_assertions import completed_job
@@ -123,8 +125,9 @@ def test_rejects_reused_operation_with_different_bytes(tmp_path, client, auth_he
     assert history.json()["file_ids"] == [first["file_id"]]
 
 
+@pytest.mark.parametrize("external", [False, True], ids=["vault", "external"])
 def test_project_upload_requires_edit_access(
-    tmp_path, client, auth_headers, make_collection, user_headers
+    tmp_path, client, auth_headers, make_collection, user_headers, db_session, external
 ):
     use_local_storage(tmp_path)
     collection = make_collection("Private projects")
@@ -138,6 +141,12 @@ def test_project_upload_requires_edit_access(
             data={"collection": collection.path},
         ),
     )
+    from app.db.models import File
+
+    artifact = db_session.get(File, source["file_id"])
+    artifact.is_external = external
+    db_session.add(artifact)
+    db_session.commit()
     versions_url = f"/api/v1/files/{source['file_id']}/project-versions"
     denied = client.post(
         versions_url,
@@ -150,7 +159,9 @@ def test_project_upload_requires_edit_access(
     assert history.json() == {"latest_file_id": None, "file_ids": []}
 
 
+@pytest.mark.parametrize("external", [False, True], ids=["vault", "external"])
 def test_queued_project_save_rechecks_source_permission(
+    external,
     tmp_path,
     client,
     auth_headers,
@@ -179,6 +190,12 @@ def test_queued_project_save_rechecks_source_permission(
             data={"collection": collection.path},
         ),
     )
+    from app.db.models import File
+
+    artifact = db_session.get(File, source["file_id"])
+    artifact.is_external = external
+    db_session.add(artifact)
+    db_session.commit()
     versions_url = f"/api/v1/files/{source['file_id']}/project-versions"
     accepted = client.post(
         versions_url,
@@ -235,3 +252,127 @@ def test_project_upload_targets_the_named_source_id_even_with_matching_bytes(
     ]
     second_url = f"/api/v1/files/{second['file_id']}/project-versions"
     assert client.get(second_url, headers=auth_headers).json()["file_ids"] == []
+
+
+@pytest.fixture
+def external_project_source(tmp_path, make_model, make_file, make_external_library):
+    from hashlib import sha256
+
+    use_local_storage(tmp_path)
+    original = build_profile_project({"printer_model": "P1S", "layer_height": "0.2"})
+    root = tmp_path / "read-only-nas"
+    root.mkdir()
+    path = root / "source.3mf"
+    path.write_bytes(original)
+    library = make_external_library(root, root_identity=None)
+    source = make_file(
+        make_model("external-project"),
+        filename=path.name,
+        ftype="3mf",
+        path=str(path),
+        size_bytes=len(original),
+        sha256=sha256(original).hexdigest(),
+        is_external=True,
+        external_library_id=library.id,
+        source_key=path.name,
+    )
+    path.chmod(0o444)
+    root.chmod(0o555)
+    yield source, path, original
+    root.chmod(0o755)
+    path.chmod(0o644)
+
+
+def test_opens_external_source(client, auth_headers, external_project_source):
+    source, _, original = external_project_source
+    versions = client.get(
+        f"/api/v1/files/{source.id}/project-versions", headers=auth_headers
+    )
+    assert versions.status_code == 200, versions.text
+    assert versions.json() == {"latest_file_id": None, "file_ids": []}
+    download = client.get(f"/api/v1/files/{source.id}/download", headers=auth_headers)
+    assert download.status_code == 200, download.text
+    assert download.content == original
+
+
+def test_saves_external_project_in_vault(client, auth_headers, external_project_source):
+    source, path, original = external_project_source
+    edited = build_profile_project({"printer_model": "QIDI Q2", "layer_height": "0.16"})
+    url = f"/api/v1/files/{source.id}/project-versions"
+    saved = completed_job(
+        client,
+        client.post(
+            url,
+            headers=auth_headers,
+            files={"file": ("project.3mf", edited, "model/3mf")},
+            data={"operation_id": "49687542-4deb-4b83-bbff-a808cb5c2401"},
+        ),
+    )
+    assert saved["model_id"] == source.model_id
+    detail = client.get(
+        f"/api/v1/models/{source.model_id}", headers=auth_headers
+    ).json()
+    files = {file["id"]: file for file in detail["files"]}
+    assert files[saved["file_id"]]["is_external"] is False
+    assert files[saved["file_id"]]["project_source_id"] == source.id
+    assert (
+        client.get(url, headers=auth_headers).json()["latest_file_id"]
+        == saved["file_id"]
+    )
+    assert (
+        client.get(
+            f"/api/v1/files/{saved['file_id']}/download", headers=auth_headers
+        ).content
+        == edited
+    )
+    assert path.read_bytes() == original
+    assert list(path.parent.iterdir()) == [path]
+
+
+def test_external_save_retry_is_idempotent(
+    client, auth_headers, external_project_source
+):
+    source, _, original = external_project_source
+    url = f"/api/v1/files/{source.id}/project-versions"
+
+    def save():
+        return completed_job(
+            client,
+            client.post(
+                url,
+                headers=auth_headers,
+                files={"file": ("project.3mf", original, "model/3mf")},
+                data={"operation_id": "49687542-4deb-4b83-bbff-a808cb5c2401"},
+            ),
+        )
+
+    first = save()
+    assert save()["file_id"] == first["file_id"]
+    assert first["file_id"] != source.id
+    assert client.get(url, headers=auth_headers).json()["file_ids"] == [
+        first["file_id"]
+    ]
+
+
+def test_external_project_save_rejects_read_scope(
+    client, external_project_source, user_headers
+):
+    source, _, original = external_project_source
+    denied = client.post(
+        f"/api/v1/files/{source.id}/project-versions",
+        headers=user_headers("read-project", scope="read"),
+        files={"file": ("project.3mf", original, "model/3mf")},
+        data={"operation_id": "49687542-4deb-4b83-bbff-a808cb5c2401"},
+    )
+    assert denied.status_code == 401, denied.text
+    assert denied.json()["detail"] == "insufficient_scope"
+
+
+@pytest.mark.parametrize("ftype", ["stl", "gcode"], ids=["mesh", "sliced"])
+def test_rejects_non_project_source(client, auth_headers, make_model, make_file, ftype):
+    source = make_file(make_model("not-a-project"), ftype=ftype, is_external=True)
+    response = client.get(
+        f"/api/v1/files/{source.id}/project-versions", headers=auth_headers
+    )
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"] == "project_source_not_found"

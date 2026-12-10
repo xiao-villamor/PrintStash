@@ -202,18 +202,6 @@ export function ModelPrintSummary({
                 ) : (
                   <>
                     {uiText("modelDetail.noPrintsYetShort")}
-                    {orcaProject && source && (
-                      <div className="border-t border-border px-4 py-3">
-                        <SlicerOpenButton
-                          fileId={source.id}
-                          fileType={source.file_type}
-                          orcaProject={orcaProject}
-                          size="sm"
-                          outline
-                          showLabel
-                        />
-                      </div>
-                    )}
                     {untested && (
                       <span className="block text-muted-foreground">
                         {uiText("modelDetail.testNextStep")}
@@ -257,6 +245,18 @@ export function ModelPrintSummary({
             {timeAgo(revision.uploaded_at)}
           </PropertyRow>
         </PropertyList>
+        {orcaProject && source && (
+          <div className="border-t border-border px-4 py-3">
+            <SlicerOpenButton
+              fileId={source.id}
+              fileType={source.file_type}
+              orcaProject={orcaProject}
+              size="sm"
+              outline
+              showLabel
+            />
+          </div>
+        )}
         {(onPrepare || onRecordResult) && (
           <div className="grid grid-cols-2 gap-2 bg-muted/30 px-4 py-3">
             {onRecordResult ? (

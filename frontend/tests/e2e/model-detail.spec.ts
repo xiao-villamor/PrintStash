@@ -27,6 +27,7 @@ import type { ModelRead } from "../../src/types/models";
 import {
   aDerivative,
   aMetadata,
+  aModelPrintJob,
   aModel,
   aPrinter,
   aRevision,
@@ -51,6 +52,50 @@ async function openToolpath(page: Page) {
 }
 
 test.describe("model detail route", () => {
+  for (const { history, jobs } of [
+    { history: "empty", jobs: [] },
+    { history: "completed", jobs: [aModelPrintJob({ file_id: 2, state: "completed" })] },
+  ]) {
+    test(`opens an external editable project with ${history} print history`, async ({
+      page,
+    }, testInfo) => {
+      const problems = await collectPageProblems(page);
+      await page.route("**/api/v1/models/1", (route) =>
+        route.fulfill({
+          json: aModel({
+            id: 1,
+            files: [
+              aRevision({
+                id: 1,
+                model_id: 1,
+                file_type: "3mf",
+                original_filename: "source.3mf",
+                is_external: true,
+              }),
+              aRevision({ id: 2, model_id: 1, file_type: "gcode", is_recommended: true }),
+            ],
+          }),
+        }),
+      );
+      await page.route("**/api/v1/models/1/print-jobs", (route) => route.fulfill({ json: jobs }));
+      await page.route("**/api/v1/files/1/plates", (route) =>
+        route.fulfill({ json: { state: "ready", plates: [] } }),
+      );
+      await page.route("**/api/v1/files/1/gcode-plates", (route) =>
+        route.fulfill({ json: { plates: [], identities: [], plate_metadata: [] } }),
+      );
+      await page.goto("/models/1");
+      await collapseNavigationSidebar(page);
+      const summary = page.getByRole("region", { name: "Current revision" });
+      await summary.getByRole("button", { name: "Open in slicer" }).click();
+      await expect(
+        page.getByRole("menuitem", { name: "Open project in OrcaSlicer" }),
+      ).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath("external-project-action.png") });
+      expect(problems).toEqual([]);
+    });
+  }
+
   test("aligns Print navigation with its revision actions", async ({ page }, testInfo) => {
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto("/models/1");
