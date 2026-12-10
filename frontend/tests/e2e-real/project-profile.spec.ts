@@ -130,10 +130,17 @@ test("reviews a converted 3MF before saving or opening it in the target slicer",
     await expect(dialog).toBeVisible();
     const download = dialog.getByRole("button", { name: "Download converted project" });
     await expect(download).toBeDisabled();
-    await dialog.getByText(/^Translated \(/).click();
+    await expect(dialog.locator("details")).toHaveCount(0);
+    await expect(dialog.getByRole("tab", { name: /^Changes/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await expect(dialog.getByText("skin_infill_line_width", { exact: true })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("conversion-review.png") });
-    await dialog.getByText(/^Unverified \(/).click();
+    await dialog.getByRole("tab", { name: /^Not checked/ }).click();
+    await expect(
+      dialog.getByRole("tabpanel", { name: "Not checked" }).getByText(/copied as saved/),
+    ).toBeVisible();
     await expect(dialog.getByRole("checkbox", { name: /I understand/ })).toBeInViewport();
     await expect(download).toBeInViewport();
     expect(conversionRequests).toEqual([]);

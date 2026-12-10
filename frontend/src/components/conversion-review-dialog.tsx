@@ -3,27 +3,40 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Modal } from "@/components/ui/modal";
+import { TabBar } from "@/components/ui/tabs";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import {
   SLICER_NAMES,
   type ConversionProperty,
   type ConversionReview,
+  type SettingValue,
 } from "@/lib/project-conversion";
 
-function statusLabel(status: ConversionProperty["status"]) {
+type Status = ConversionProperty["status"];
+type View = "changes" | "unchecked" | "kept";
+
+/** Statuses each view lists, in reading order. */
+const VIEW_STATUSES = {
+  changes: ["lost", "refused", "translated"],
+  unchecked: ["unverified"],
+  kept: ["preserved"],
+} as const satisfies Record<View, readonly Status[]>;
+
+function statusHeading(status: Status, target: string) {
   switch (status) {
-    case "preserved":
-      return uiText("Preserved");
-    case "translated":
-      return uiText("Translated");
     case "lost":
-      return uiText("Lost");
+      return uiText("Not carried into {value1}", { value1: target });
     case "refused":
       return uiText("Refused");
+    case "translated":
+      return uiText("Changed for {value1}", { value1: target });
     case "unverified":
-      return uiText("Unverified");
+      return uiText("Copied without a check");
+    case "preserved":
+      return uiText("Kept as saved");
   }
 }
 
@@ -37,7 +50,77 @@ function propertyNote(note: ConversionProperty["note"]) {
       return uiText("This file is specific to the source slicer.");
     case "target_drops_setting":
       return uiText("The tested target version discarded this setting.");
+    case undefined:
+      return null;
   }
+}
+
+/** Show a setting the way a slicer does: per-extruder values joined, empty named. */
+function formatValue(value: SettingValue): string {
+  if (Array.isArray(value)) return value.map(formatValue).join(", ");
+  return value === "" ? uiText("(empty)") : value;
+}
+
+function PropertyRow({ property }: { property: ConversionProperty }) {
+  const note = propertyNote(property.note);
+  const isFile = property.scope === "member";
+  return (
+    <li className="grid items-baseline gap-x-4 gap-y-0.5 py-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="min-w-0">
+        <code className="break-all text-sm">{property.key}</code>
+        {isFile && <div className="text-xs text-muted-foreground">{uiText("Project file")}</div>}
+      </div>
+      <div className="min-w-0 text-sm">
+        {property.source_value !== undefined && (
+          <div className="break-all tabular-nums">
+            {property.target_value !== undefined ? (
+              <>
+                <span className="text-muted-foreground">{formatValue(property.source_value)}</span>
+                <span aria-hidden className="px-1.5 text-muted-foreground">
+                  →
+                </span>
+                <span className="sr-only">{uiText("becomes")}</span>
+                <span>{formatValue(property.target_value)}</span>
+              </>
+            ) : (
+              <span className="text-muted-foreground">{formatValue(property.source_value)}</span>
+            )}
+          </div>
+        )}
+        {note && <div className="text-muted-foreground">{note}</div>}
+        {isFile && property.status === "translated" && (
+          <div className="text-muted-foreground">
+            {uiText("Rewritten with the changed settings above.")}
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function StatusSection({
+  status,
+  properties,
+  target,
+}: {
+  status: Status;
+  properties: ConversionProperty[];
+  target: string;
+}) {
+  const headingId = `conversion-${status}`;
+  return (
+    <section aria-labelledby={headingId}>
+      <h3 id={headingId} className="text-sm font-semibold">
+        {statusHeading(status, target)}{" "}
+        <span className="font-normal text-muted-foreground tabular-nums">{properties.length}</span>
+      </h3>
+      <ul className="divide-y divide-border">
+        {properties.map((property) => (
+          <PropertyRow key={`${property.member}\u0000${property.key}`} property={property} />
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 export function ConversionReviewDialog({
@@ -52,14 +135,26 @@ export function ConversionReviewDialog({
   onClose: () => void;
 }) {
   useUiLocale();
+  const target = SLICER_NAMES[review.target];
   const [acknowledged, setAcknowledged] = useState(false);
-  const groups = new Map<ConversionProperty["status"], ConversionProperty[]>();
+  const groups = new Map<Status, ConversionProperty[]>();
   for (const property of review.report.properties) {
     const group = groups.get(property.status);
     if (group) group.push(property);
     else groups.set(property.status, [property]);
   }
-  const requiresAcknowledgement = groups.has("lost") || groups.has("unverified");
+  const count = (status: Status) => groups.get(status)?.length ?? 0;
+  const viewCount = (view: View) =>
+    VIEW_STATUSES[view].reduce((total, status) => total + count(status), 0);
+  const views = (["changes", "unchecked", "kept"] as const).filter((view) => viewCount(view) > 0);
+  const [view, setView] = useState<View | null>(views[0] ?? null);
+  const requiresAcknowledgement = count("lost") > 0 || count("unverified") > 0;
+  const viewLabel = (key: View) =>
+    ({
+      changes: uiText("Changes"),
+      unchecked: uiText("Not checked"),
+      kept: uiText("Kept"),
+    })[key];
 
   return (
     <Modal
@@ -67,23 +162,26 @@ export function ConversionReviewDialog({
       onClose={onClose}
       title={uiText("Conversion report")}
       description={uiText("Review what the converted project carries into {value1}.", {
-        value1: SLICER_NAMES[review.target],
+        value1: target,
       })}
       className="max-w-2xl"
-      bodyClassName="space-y-3"
+      bodyClassName="space-y-4"
       footer={
         <div className="flex w-full flex-col gap-3">
           {requiresAcknowledgement && (
             <label className="flex items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="mt-0.5"
+              <Checkbox
                 checked={acknowledged}
-                onChange={(event) => setAcknowledged(event.currentTarget.checked)}
+                onChange={setAcknowledged}
+                ariaLabel={uiText(
+                  "I understand some settings or project data may change in the target slicer.",
+                )}
               />
-              {uiText(
-                "I understand some settings or project data may change in the target slicer.",
-              )}
+              <span className="pt-0.5">
+                {uiText(
+                  "I understand some settings or project data may change in the target slicer.",
+                )}
+              </span>
             </label>
           )}
           <div className="flex flex-wrap justify-end gap-2">
@@ -97,34 +195,53 @@ export function ConversionReviewDialog({
         </div>
       }
     >
-      {(["lost", "unverified", "refused", "translated", "preserved"] as const).map((status) => {
-        const properties = groups.get(status);
-        if (!properties?.length) return null;
-        return (
-          <details key={status} className="rounded border border-border p-3">
-            <summary className="cursor-pointer text-sm font-medium">
-              {statusLabel(status)} ({properties.length})
-            </summary>
-            <ul className="mt-2 space-y-2 text-sm">
-              {properties.map((property, index) => (
-                <li key={index} className="break-all">
-                  <code>{property.key}</code>
-                  {property.note && (
-                    <div className="text-muted-foreground">{propertyNote(property.note)}</div>
+      {views.length > 0 && view && (
+        <>
+          <TabBar
+            variant="framed"
+            tabs={views.map((key) => ({
+              key,
+              label: (
+                <>
+                  {viewLabel(key)}
+                  <span className="tabular-nums text-muted-foreground">{viewCount(key)}</span>
+                </>
+              ),
+            }))}
+            active={view}
+            onChange={setView}
+            className="w-fit"
+          />
+          {views.map((key) => (
+            <div
+              key={key}
+              hidden={view !== key}
+              role="tabpanel"
+              aria-label={viewLabel(key)}
+              className="space-y-4"
+            >
+              {key === "unchecked" && (
+                <p className="text-sm text-muted-foreground">
+                  {uiText(
+                    "These settings are copied as saved. PrintStash cannot confirm that {value1} reads each one the same way.",
+                    { value1: target },
                   )}
-                  {property.source_value !== undefined && (
-                    <div className="text-muted-foreground">
-                      {JSON.stringify(property.source_value)}
-                      {property.target_value !== undefined &&
-                        ` → ${JSON.stringify(property.target_value)}`}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </details>
-        );
-      })}
+                </p>
+              )}
+              {VIEW_STATUSES[key]
+                .filter((status) => count(status) > 0)
+                .map((status) => (
+                  <StatusSection
+                    key={status}
+                    status={status}
+                    properties={groups.get(status) ?? []}
+                    target={target}
+                  />
+                ))}
+            </div>
+          ))}
+        </>
+      )}
     </Modal>
   );
 }

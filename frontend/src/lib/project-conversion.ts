@@ -38,9 +38,12 @@ export interface ConversionProperty {
   key: string;
   status: "preserved" | "translated" | "lost" | "refused" | "unverified";
   note?: "preset_resolution" | "source_baseline" | "fork_specific" | "target_drops_setting";
-  source_value?: unknown;
-  target_value?: unknown;
+  source_value?: SettingValue;
+  target_value?: SettingValue;
 }
+
+/** Slicer project settings are strings, or one string per extruder or plate. */
+export type SettingValue = string | string[];
 
 export interface ConversionReview {
   target: ProjectSlicer;
