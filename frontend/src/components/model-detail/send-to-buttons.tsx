@@ -1220,6 +1220,7 @@ export function SendToButtons({
                           printerId={queuePrinter.id}
                         />
                       )}
+                      {feeds.fields}
                       <QueuePriorityField
                         value={priority}
                         onChange={setPriority}
@@ -1377,7 +1378,7 @@ export function SendToButtons({
                     </PrintConfirmationField>
                   )}
 
-                  {feeds.fields}
+                  {deliveryMode === "send" && feeds.fields}
                   {selectedUploads.length > 0 && (
                     <div className="border-t border-border pt-3 text-xs text-muted-foreground">
                       {uiText("Already uploaded to {value1}.", {

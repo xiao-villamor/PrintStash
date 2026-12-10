@@ -34,10 +34,17 @@ def test_recent_ambiguous_project_rebinds_to_reported_subtask(db_session):
     from app.core.time import utcnow
     from app.db.models import DispatchResolution, PrintDispatchResolution, PrintJobState
     from app.modules.printing.printer_hub import PrinterHub
+    from app.schemas.production_costing import JobCostRates
 
     printer = build_printer(db_session, provider=PrinterProvider.BAMBU_LAN)
     artifact = a_gcode_artifact(db_session)
-    cost = {"total": 12}
+    rates = JobCostRates(
+        currency="USD",
+        machine_per_hour=12,
+        material_per_kg=None,
+        slicer_seconds=3600,
+        slicer_grams=None,
+    )
     job = build_print_job(
         db_session,
         artifact,
@@ -47,7 +54,7 @@ def test_recent_ambiguous_project_rebinds_to_reported_subtask(db_session):
         state=PrintJobState.FAILED,
         error="dispatch_outcome_unknown",
         finished_at=utcnow(),
-        production_cost=cost,
+        production_rates=rates.model_dump(),
     )
     PrinterHub()._sync_active_job_db(
         printer.id,
@@ -60,7 +67,8 @@ def test_recent_ambiguous_project_rebinds_to_reported_subtask(db_session):
     assert job.state == PrintJobState.PRINTING
     assert job.finished_at is None
     assert job.error is None
-    assert job.production_cost == cost
+    assert job.production_cost["total"] == 12
+    assert job.production_cost["estimated"] is True
     decision = db_session.exec(
         select(PrintDispatchResolution).where(PrintDispatchResolution.job_id == job.id)
     ).one()

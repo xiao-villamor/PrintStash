@@ -131,7 +131,7 @@ export function useProjectFeeds(
           </span>
           <select
             className={inputClasses}
-            value={selected}
+            value={changed ? "stale" : selected}
             aria-invalid={unavailable || undefined}
             onChange={(event) => {
               const slot = slots.find((candidate) => candidate.slot_key === event.target.value);
@@ -149,6 +149,11 @@ export function useProjectFeeds(
             }}
           >
             <option value="">{uiText(useAssignment ? "Choose feed" : "Printer chooses")}</option>
+            {changed && (
+              <option value="stale" disabled>
+                {live.label} · {original.expected_color}
+              </option>
+            )}
             {selected && !slots.some((slot) => slot.slot_key === selected) && (
               <option value={selected} disabled>
                 {selected}

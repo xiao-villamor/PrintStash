@@ -17,6 +17,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session_factory
+from app.modules.printing.production_costing import restore_launch_cost
 
 DISPATCH_LEASE_MAX_AGE = timedelta(minutes=30)
 OUTCOME_UNKNOWN = "dispatch_outcome_unknown"
@@ -128,10 +129,8 @@ def fail(session: Session, job_id: int, code: str, *, queued: bool = False) -> b
         "finished_at": now,
         "updated_at": now,
         "retryable": queued and not unknown,
+        "production_cost": None,
     }
-    # Keep launch estimates available for reconciliation of an ambiguous start.
-    if not unknown:
-        values["production_cost"] = None
     changed = (
         session.execute(
             update(PrintJob)
@@ -179,6 +178,8 @@ def settle_unknown(
     if result.rowcount != 1:
         return False
     session.refresh(job)
+    if resolution is DispatchResolution.REBOUND:
+        restore_launch_cost(job)
     session.add(
         PrintDispatchResolution(
             job_id=job.id, resolution=resolution, resolved_by=actor_id

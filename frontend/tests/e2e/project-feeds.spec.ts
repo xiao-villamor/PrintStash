@@ -130,7 +130,6 @@ test("corrects a held feed assignment from the queue", async ({ page }, testInfo
   await expect(first).toHaveAttribute("aria-invalid", "true");
   await expect(edit.getByRole("button", { name: "Save job" })).toBeDisabled();
   await page.screenshot({ path: testInfo.outputPath("held-feeds.png") });
-  await first.selectOption("");
   await first.selectOption("ams:0:0");
   await edit.getByRole("button", { name: "Save job" }).click();
   await expect(edit).toBeHidden();
