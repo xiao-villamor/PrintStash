@@ -326,10 +326,17 @@ async def create_batch(
             status_code = 409
         raise HTTPException(status_code=status_code, detail=exc.code) from exc
     wake_dispatch()
+    assignments = feed_assignments.selections_for_jobs(
+        session, {int(job.id) for job in jobs} if payload.feed_assignment else set()
+    )
     return PrintBatchRead(
         **batch.model_dump(),
         jobs=[
-            _job_item(job, artifact.file_type if artifact is not None else None)
+            _job_item(
+                job,
+                artifact.file_type if artifact is not None else None,
+                assignments.get(int(job.id)),
+            )
             for job in jobs
         ],
     )

@@ -9,6 +9,7 @@ import type { FeedAssignment, FeedSelection } from "@/types/printers";
 useMockApi();
 
 test("corrects a held feed assignment from the queue", async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const printer = aPrinter({ id: 77, name: "Workshop P1S", provider: "bambu_lan" });
   let revisionId = 0;
   let changed = false;
@@ -121,7 +122,8 @@ test("corrects a held feed assignment from the queue", async ({ page }, testInfo
 
   changed = true;
   await page.goto("/printers?tab=queue");
-  await expect(page.getByText("An assigned feed has a different color.")).toBeVisible();
+  const register = page.locator(".queue-register");
+  await expect(register.getByText("An assigned feed has a different color.")).toBeVisible();
   await page.locator(".queue-register-actions").getByRole("button", { name: /edit/i }).click();
   const edit = page.getByRole("dialog", { name: "Edit queue job" });
   const first = edit.getByRole("combobox", { name: /^Filament 1/ });
@@ -133,6 +135,7 @@ test("corrects a held feed assignment from the queue", async ({ page }, testInfo
   await edit.getByRole("button", { name: "Save job" }).click();
   await expect(edit).toBeHidden();
   await page.reload();
-  await expect(page.getByText("An assigned feed has a different color.")).toHaveCount(0);
+  await expect(register.getByText("project.gcode.3mf", { exact: true })).toBeVisible();
+  await expect(register.getByText("An assigned feed has a different color.")).toHaveCount(0);
   expect(saved[0]?.expected_color).toBe("#FF6633");
 });

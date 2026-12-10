@@ -54,6 +54,7 @@ from app.modules.printing.printer_provider import (
     ProviderError,
 )
 from app.modules.storage.storage_backend.contracts import StorageBackend
+from app.schemas.feed_assignments import FeedAssignmentRead
 from app.schemas.printers import (
     PrintJobRead,
     SendToPrinter,
@@ -245,6 +246,12 @@ async def send_to_printer(
     session.commit()
     session.refresh(job)
     out = PrintJobRead(
+        feed_assignment=[
+            FeedAssignmentRead.model_validate(row.model_dump())
+            for row in feed_assignments.selections_for_jobs(
+                session, {job_id} if payload.feed_assignment else set()
+            ).get(job_id, [])
+        ],
         **job.model_dump(
             exclude={"artifact_capture_error_code", "artifact_capture_error_message"}
         ),

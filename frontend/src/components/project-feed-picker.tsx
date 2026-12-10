@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { inputClasses } from "@/components/ui/input";
 import { printerMaterialsOptions } from "@/features/printers/materials";
+import { FLEET_LIVE_REFRESH_MS } from "@/features/printers/queries";
 import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import type { PlateFilament } from "@/lib/api/plates";
@@ -55,7 +56,10 @@ export function useProjectFeeds(
   stored?: FeedSelection[],
 ) {
   const reads = useQueries({
-    queries: targets.map((target) => printerMaterialsOptions(target.id)),
+    queries: targets.map((target) => ({
+      ...printerMaterialsOptions(target.id),
+      refetchInterval: FLEET_LIVE_REFRESH_MS,
+    })),
   });
   const [choices, setChoices] = useState<Record<string, FeedSelection | null>>({});
   const pickers = targets.map((target, targetIndex) => {
