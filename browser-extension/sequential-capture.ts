@@ -183,15 +183,19 @@ export async function captureSequentialFiles(options: {
   // its upload. A unit already confirmed by an earlier attempt counts as done.
   let units = candidates.length;
   let unit = 0;
+  let last: TransferUpdate | null = null;
   function moved(phase: TransferUpdate["phase"], loaded: number, total: number | null) {
     const within = total !== null && total > 0 ? Math.min(1, loaded / total) : 0;
     const share = phase === "download" ? within / 2 : (1 + within) / 2;
-    options.transferProgress?.({
-      fraction: Math.min(1, (unit + share) / Math.max(1, units)),
-      phase,
-      loaded,
-      total,
-    });
+    last = { fraction: Math.min(1, (unit + share) / Math.max(1, units)), phase, loaded, total };
+    options.transferProgress?.(last);
+  }
+  /** Fill the bar while keeping the bytes of the last transfer it reported. */
+  function transferred() {
+    unit = units;
+    options.transferProgress?.(
+      last ? { ...last, fraction: 1 } : { fraction: 1, phase: "upload", loaded: 0, total: null },
+    );
   }
   const uploadMoved: ByteProgress = (loaded, total) => moved("upload", loaded, total);
   const fetchImpl = options.fetchImpl ?? vaultFetch;
@@ -621,8 +625,7 @@ export async function captureSequentialFiles(options: {
           `Cover transfer interrupted (${uploaded.status}). Confirmed model files are preserved.`,
         );
     }
-    unit = units;
-    moved("upload", 0, null);
+    transferred();
     progress("Transfer complete. Preparing review…");
     const finalized = await request(`/${session.item.id}/capture-upload-finalize`, {
       method: "POST",

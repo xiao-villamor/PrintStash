@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CaptureFailure } from "../capture-failure.ts";
 import { TRANSFER_STALL_MS, captureSequentialFiles } from "../sequential-capture.ts";
 import type { CaptureSourceDraft } from "../capture-adapter.ts";
+import type { TransferUpdate } from "../transfer-progress.ts";
+import { UploadRequest } from "./support/upload-request.ts";
 
 const source: CaptureSourceDraft = {
   provider: "makerworld",
@@ -494,6 +496,47 @@ it("recovers confirmed gallery images after an interrupted transfer", async () =
   expect(slots.map((slot) => slot.state)).toEqual(["uploaded", "uploaded", "uploaded"]);
   expect(finalized).toBe(true);
   expect(saved).toEqual({});
+});
+
+it("ends the transfer with the bytes of its last upload", async () => {
+  UploadRequest.instances = [];
+  vi.stubGlobal("XMLHttpRequest", UploadRequest);
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith("capture-capabilities"))
+      return Response.json({ resumable_slots: true, owner_user_id: 7 });
+    if (path.endsWith("capture-sessions"))
+      return Response.json({ item: { id: 5, state: "captured" }, recoverable: true, slots: [] });
+    if (path.endsWith("capture-files")) {
+      const declared = JSON.parse(String(init?.body));
+      return Response.json({ ...declared, source_file_id: declared.id });
+    }
+    if (path.includes("capture-upload-slots/")) return Response.json({});
+    return Response.json({ id: 5, state: "review" });
+  });
+  const updates: TransferUpdate[] = [];
+  try {
+    await captureSequentialFiles({
+      vault: "https://vault.test",
+      authorization: "device",
+      source,
+      candidates: [{ id: "a", filename: "a.stl", fileType: "stl" }],
+      storage: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      progress: () => {},
+      transferProgress: (update) => updates.push(update),
+      download: async (candidate) => ({
+        id: candidate.id,
+        filename: candidate.filename,
+        mediaType: "model/stl",
+        file: new Blob(["abc"]),
+      }),
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect(UploadRequest.instances).toHaveLength(1);
+  // A finished transfer reads as the file sent, never as zero bytes sending.
+  expect(updates.at(-1)).toEqual({ fraction: 1, phase: "upload", loaded: 3, total: 3 });
 });
 
 describe("capture lifecycle after a failure", () => {
