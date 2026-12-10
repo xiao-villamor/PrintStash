@@ -85,7 +85,7 @@ export function SavedViewSelector({
   triggerVariant?: "outline" | "ghost";
   railTrigger?: boolean;
 }) {
-  useUiLocale();
+  const locale = useUiLocale();
   const { request: requestStartup } = useLibraryStartup();
   const pane = useCollectionsPane();
   const railExpanded = railTrigger && pane?.open && pane.mode === "views";
@@ -128,18 +128,18 @@ export function SavedViewSelector({
   const draftRevision = useRef(0);
   const confirmationRevision = useRef(0);
   const filtered = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
+    const needle = query.trim().toLocaleLowerCase(locale);
     const matches = needle
-      ? views.filter((view) => view.name.toLocaleLowerCase().includes(needle))
+      ? views.filter((view) => view.name.toLocaleLowerCase(locale).includes(needle))
       : views;
     return [...matches].sort((a, b) => {
       const aRecent = recentIds.indexOf(a.id);
       const bRecent = recentIds.indexOf(b.id);
       if (aRecent >= 0 || bRecent >= 0)
         return (aRecent < 0 ? 99 : aRecent) - (bRecent < 0 ? 99 : bRecent);
-      return a.name.localeCompare(b.name);
+      return a.name.localeCompare(b.name, locale);
     });
-  }, [query, recentIds, views]);
+  }, [locale, query, recentIds, views]);
   const active = views.find((view) => view.id === activeId);
 
   function setMenuOpen(next: boolean) {
@@ -205,7 +205,7 @@ export function SavedViewSelector({
                 } else setMenuOpen(!open);
               }}
               className={cn(
-                "max-w-44",
+                "max-w-56",
                 (open || railExpanded) && "bg-accent text-accent-foreground",
                 railTrigger &&
                   (open || railExpanded) &&

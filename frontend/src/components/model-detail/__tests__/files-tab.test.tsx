@@ -61,6 +61,18 @@ const updatedModel: ModelRead = {
 };
 
 describe("FilesTab", () => {
+  it("shows upload dates in the app locale", () => {
+    renderApp(
+      <FilesTab modelId={1} sourceFiles={[artifact]} canEdit={false} onModel={() => {}} />,
+      {
+        locale: "de",
+        routes: { "GET /api/v1/files/7/derivatives": json([]) },
+      },
+    );
+    expect(screen.getByRole("article", { name: "bracket.stl" })).toHaveTextContent(
+      new Date(artifact.uploaded_at).toLocaleDateString("de"),
+    );
+  });
   it("associates the current preview failure with its source file", async () => {
     renderApp(
       <FilesTab

@@ -3,9 +3,8 @@
 import { ReadFailure } from "@/components/read-failure";
 import { ErrorState } from "@/components/ui/error-state";
 import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
-import { knownUiText } from "@/lib/locale";
-
-import { uiText } from "@/lib/locale";
+import { getErrorMessage } from "@/lib/errors";
+import { isMessageKey, knownUiText, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { lazy, Suspense, useId, useState } from "react";
@@ -70,6 +69,14 @@ const OUTCOME_DOT = {
   failed: "bg-destructive",
   cancelled: "bg-warning",
 } satisfies Record<RecordOutcome, string>;
+
+function printJobErrorText(job: ModelPrintJobRead, error: string): string {
+  if (job.source === "manual") return error;
+  const key = `printHistory.error.${error}`;
+  if (isMessageKey(key)) return uiText(key);
+  // Printer history can carry a recorded diagnostic sentence or a stable code.
+  return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(error) ? getErrorMessage(error) : error;
+}
 
 export function PrintHistorySection({
   jobs,
@@ -735,7 +742,11 @@ export function PrintHistorySection({
                           onSaved={onCategorySaved}
                         />
                       )}
-                      {job.error && <p className="break-words text-sm text-error">{job.error}</p>}
+                      {job.error && (
+                        <p className="break-words text-sm text-error">
+                          {printJobErrorText(job, job.error)}
+                        </p>
+                      )}
                     </div>
                   </article>
                 );

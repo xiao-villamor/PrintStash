@@ -5,6 +5,7 @@
  * a shared ancestor were built twice, one folder would show up as two.
  */
 
+import { setLocale } from "@/lib/locale";
 import { describe, expect, it } from "vitest";
 
 import { aCollectionNode } from "@/test-support/factories";
@@ -37,6 +38,18 @@ describe("labelledChain", () => {
 });
 
 describe("buildFilteredTree", () => {
+  it("sorts sibling folders using Chinese collation", () => {
+    setLocale("zh-CN");
+    try {
+      const tree = buildFilteredTree([
+        { path: "root/middle", label: "Root/中" },
+        { path: "root/north", label: "Root/北" },
+      ]);
+      expect(tree[0].children.map((folder) => folder.path)).toEqual(["root/north", "root/middle"]);
+    } finally {
+      setLocale("en");
+    }
+  });
   it("builds a shared ancestor once", () => {
     const tree = buildFilteredTree([
       { path: "parts/brackets", label: "Parts/Brackets" },

@@ -11,7 +11,7 @@ import {
   settledPreviews,
   type SettledPreviews,
 } from "@/lib/preview-activity";
-import { uiText } from "@/lib/locale";
+import { uiMessage } from "@/lib/locale";
 import { useLibraryStartup } from "@/lib/library-startup-context";
 import { createTask, updateTask } from "@/lib/task-center";
 
@@ -65,7 +65,7 @@ export function PreviewActivityTracker({ enabled }: { enabled: boolean }) {
       if (run.current === null) {
         run.current = {
           id: createTask({
-            title: uiText("Preparing previews"),
+            title: uiMessage("Preparing previews"),
             ambient: true,
             ...patch,
           }),

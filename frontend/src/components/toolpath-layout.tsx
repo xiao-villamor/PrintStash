@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { TabBar } from "@/components/ui/tabs";
+import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import "./gcode-viewer.css";
 
@@ -21,6 +22,7 @@ export function ToolpathLayout({
   view?: ReactNode;
   viewAvailable?: boolean;
 }) {
+  useUiLocale();
   const [selected, setSelected] = useState<"layers" | "view">("layers");
   const active = viewAvailable ? selected : "layers";
   return (
@@ -33,7 +35,7 @@ export function ToolpathLayout({
               viewAvailable
                 ? [
                     { key: "layers", label: uiText("Layers") },
-                    { key: "view", label: uiText("View") },
+                    { key: "view", label: uiText("toolpath.viewTab") },
                   ]
                 : [{ key: "layers", label: uiText("Layers") }]
             }
@@ -48,7 +50,7 @@ export function ToolpathLayout({
             <div role="tabpanel" aria-label={uiText("Layers")} hidden={active !== "layers"}>
               {layers}
             </div>
-            <div role="tabpanel" aria-label={uiText("View")} hidden={active !== "view"}>
+            <div role="tabpanel" aria-label={uiText("toolpath.viewTab")} hidden={active !== "view"}>
               {view}
             </div>
           </div>

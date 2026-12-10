@@ -293,6 +293,16 @@ describe("MaintenancePanel", () => {
       expect(await screen.findByText("Owned Artifact is missing")).toBeInTheDocument();
     });
 
+    it.each([
+      ["owned_blob_missing", "Verwaltetes Artefakt fehlt"],
+      ["artifact_cache_corrupt", "Artefaktcache ist beschädigt"],
+      ["backup_digest_mismatch", "Prüfsumme des Backups stimmt nicht überein"],
+    ])("localizes the Vault Audit finding %s", async (code, label) => {
+      renderPanel({ locale: "de", audit: anAudit({ findings: [aFinding({ code })] }) });
+
+      expect(await screen.findByText(label)).toBeVisible();
+    });
+
     it("falls back to the raw code for a finding this build does not know", async () => {
       // A blank label hides a finding entirely, which is the one outcome an
       // integrity check must never produce.

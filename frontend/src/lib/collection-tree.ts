@@ -10,6 +10,7 @@
  */
 
 import type { CollectionNodeRead } from "@/types";
+import { currentLocale } from "./locale";
 
 /** One folder on the way to something that matched. */
 export interface FilteredFolder {
@@ -70,8 +71,9 @@ export function buildFilteredTree(entries: FolderEntry[]): FilteredFolder[] {
     }
     if (parent !== null && entry.node !== undefined) parent.node = entry.node;
   }
+  const collator = new Intl.Collator(currentLocale());
   const sort = (folders: FilteredFolder[]) => {
-    folders.sort((a, b) => a.name.localeCompare(b.name));
+    folders.sort((a, b) => collator.compare(a.name, b.name));
     for (const folder of folders) sort(folder.children);
   };
   sort(roots);

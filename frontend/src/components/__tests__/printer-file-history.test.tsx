@@ -270,6 +270,14 @@ describe("Printer files", () => {
 });
 
 describe("Printer Jobs", () => {
+  it("uses the German noun for the print history column", () => {
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[completed]} />, {
+      locale: "de",
+    });
+
+    expect(screen.getByRole("columnheader", { name: "Druck" })).toBeVisible();
+  });
+
   it("qualifies a completed external run with no recorded start", () => {
     renderApp(
       <PrinterJobHistory

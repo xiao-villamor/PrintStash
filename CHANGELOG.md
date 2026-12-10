@@ -4,11 +4,18 @@
 
 ### Added
 
+- German (**Deutsch**) and Simplified Chinese (**简体中文**) interface languages. Choose one from the workspace menu, the sign-in screen or Settings; the browser remembers it.
 - Browser extension: **Cancel import** stops a running import.
 - Browser extension: the in-page panel grows out of its button and closes along the same path, tabs and review steps fade in with the app's section timing, buttons respond to presses, gallery images fade in as they load, and the chosen gallery cover is marked **Cover** on its image. Reduced motion shows every change at once.
 
 ### Fixed
 
+- Validation messages in Chinese show their reason instead of "This request could not be completed".
+- Cost and nozzle-diameter fields accept a decimal comma as well as a point.
+- Dates, sorting, similarity scores and file counts follow the app language instead of the browser language, and backup summaries use the singular for one file.
+- Switching language updates text already on screen: background tasks, upload progress, printer command results, form errors, queue names and job titles.
+- Settings tiles, storage location labels, drain reasons, Vault Audit findings, failure codes and screen-reader drag instructions are translated instead of staying in English.
+- Quickly changing language no longer leaves the page language or install manifest on an earlier choice, and the installed app caches every language's manifest.
 - Browser extension: Printables imports request download links with the visitor's Printables session, and a signed-out visit asks to sign in or attach a downloaded file instead of reporting that Printables changed its file response. ([#767](https://github.com/xiao-villamor/PrintStash/issues/767))
 - Attaching a downloaded file after a failed browser import, or importing the publication again, replaces the abandoned import instead of failing because a capture is already pending. ([#768](https://github.com/xiao-villamor/PrintStash/issues/768))
 - Browser extension: a large file on a slow connection is no longer cut off by a total time limit; a transfer stops only after 60 seconds without progress. Dropped connections and busy servers are retried, an expired provider link is requested again once, and an import that received no files is released when it fails. Thangs and Creality Cloud download hosts are requested with the marketplace's other hosts, so no second permission prompt appears mid-transfer.

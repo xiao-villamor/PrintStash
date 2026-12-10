@@ -3,6 +3,9 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
+import { createLocalizationAssets } from "../../scripts/localization-assets";
+import { localeDefinitions } from "@/locales/catalogs";
+
 type WorkerEvent = {
   request: Request;
   waitUntil: (promise: Promise<unknown>) => void;
@@ -117,6 +120,38 @@ describe("bootstrap service worker", () => {
       expect(await (await response!).text()).toBe("network bootstrap");
     },
   );
+  it.each(Object.keys(localeDefinitions))(
+    "serves the %s manifest from cache offline",
+    async (locale) => {
+      const path = `/manifest.${locale}.webmanifest`;
+      const source = createLocalizationAssets().get(path);
+      expect(source).toBeDefined();
+      const files = new Map<string, Response>();
+      const stored = {
+        ...cache(),
+        match: async (key: Request | string) =>
+          files.get(key instanceof Request ? key.url : key)?.clone(),
+        put: async (key: Request | string, response: Response) => {
+          files.set(key instanceof Request ? key.url : key, response);
+        },
+      };
+      let online = true;
+      const runtime = worker({
+        open: async () => stored,
+        network: async () => {
+          if (!online) throw new Error("offline");
+          return new Response(source);
+        },
+      });
+
+      await runtime.invoke("fetch", path).done();
+      online = false;
+      const response = await runtime.invoke("fetch", path).response;
+
+      expect(await response?.json()).toMatchObject({ lang: locale });
+    },
+  );
+
   it("keeps valid network bytes when a cache write fails", async () => {
     const stored = cache();
     stored.put.mockRejectedValue(new Error("quota"));

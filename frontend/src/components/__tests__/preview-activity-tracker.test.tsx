@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PreviewActivityTracker } from "@/components/preview-activity-tracker";
 import * as workApi from "@/lib/api/work";
+import { setLocale, translate } from "@/lib/locale";
 import * as taskCenter from "@/lib/task-center";
 import { queryKeys } from "@/lib/query-client";
 import { aPreviewActivity } from "@/test-support/factories";
@@ -42,6 +43,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setLocale("en");
   vi.restoreAllMocks();
   taskCenter.resetTasksForNewSetup();
 });
@@ -63,6 +65,40 @@ describe("PreviewActivityTracker", () => {
       detail: "60 preview tasks · 0 done · 60 remaining · 0 skipped · 0 failed",
       ambient: true,
     });
+  });
+
+  it("relocalizes the current preview title without waiting for another poll", async () => {
+    vi.spyOn(workApi, "getPreviewActivity").mockResolvedValue(
+      aPreviewActivity({ total: 2, remaining: 2 }),
+    );
+
+    mount(true);
+    await waitFor(() => expect(taskCenter.listTasks()).toHaveLength(1));
+
+    setLocale("zh-CN");
+
+    expect(taskCenter.taskTitle(taskCenter.listTasks()[0])).toBe(
+      translate("zh-CN", "Preparing previews"),
+    );
+  });
+
+  it("relocalizes preview counts without waiting for another poll", async () => {
+    vi.spyOn(workApi, "getPreviewActivity").mockResolvedValue(
+      aPreviewActivity({ total: 2, remaining: 2 }),
+    );
+
+    mount(true);
+    await waitFor(() => expect(taskCenter.listTasks()).toHaveLength(1));
+
+    setLocale("de");
+
+    expect(taskCenter.taskDetail(taskCenter.listTasks()[0])).toBe(
+      translate(
+        "de",
+        "{total} preview tasks · {completed} done · {remaining} remaining · {skipped} skipped · {failed} failed",
+        { total: 2, completed: 0, remaining: 2, skipped: 0, failed: 0 },
+      ),
+    );
   });
 
   it("counts only the previews an import adds to a library that was ready", async () => {

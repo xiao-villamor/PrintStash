@@ -15,6 +15,8 @@ export type Locale = keyof typeof localeDefinitions;
 export const localeMetadata = {
   en: { name: "English", direction: "ltr" },
   es: { name: "Español", direction: "ltr" },
+  de: { name: "Deutsch", direction: "ltr" },
+  "zh-CN": { name: "简体中文", direction: "ltr" },
 } satisfies Record<Locale, { name: string; direction: "ltr" | "rtl" }>;
 
 const loaders = import.meta.glob<MessageCatalog>("./*.json", { import: "default" });
