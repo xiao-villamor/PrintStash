@@ -21,7 +21,7 @@ import { useInboxCount } from "@/lib/queries/inbox";
 
 type NavItem = { href: string; labelKey: MessageKey; icon: LucideIcon };
 
-export function BottomNavBar() {
+export function BottomNavBar({ canBrowsePrinters = false }: { canBrowsePrinters?: boolean } = {}) {
   const { t } = useI18n();
   const pathname = usePathname();
   const router = useRouter();
@@ -31,18 +31,19 @@ export function BottomNavBar() {
   const inbox = useInboxCount(startup.canLoad("inbox"));
   const [openedOnPath, setOpenedOnPath] = useState<string | null>(null);
   const moreOpen = openedOnPath === pathname;
+  const printersInQuickAccess = Boolean(user?.is_superuser || canBrowsePrinters);
   const tabs: NavItem[] = [
     { href: "/", labelKey: "Library", icon: FolderClosed },
     { href: "/search", labelKey: "Search", icon: Search },
     { href: "/inbox", labelKey: "nav.inbox", icon: Inbox },
-    user?.is_superuser
+    printersInQuickAccess
       ? { href: "/printers", labelKey: "nav.printers", icon: Printer3D }
       : { href: "/profiles", labelKey: "nav.profiles", icon: FileSliders },
   ];
   const moreActive = [
     "/statistics",
     "/settings",
-    ...(user?.is_superuser ? ["/profiles"] : []),
+    ...(printersInQuickAccess ? ["/profiles"] : []),
     "/library/similar",
   ].some((path) => pathname.startsWith(path));
   async function handleLogout() {
@@ -125,7 +126,7 @@ export function BottomNavBar() {
           pathname={pathname}
           username={user?.username ?? t("nav.account")}
           userId={user?.id ?? null}
-          printersInQuickAccess={!!user?.is_superuser}
+          printersInQuickAccess={printersInQuickAccess}
           isAdmin={!!user?.is_superuser}
           onNavigate={() => setOpenedOnPath(null)}
           onLogout={handleLogout}

@@ -201,6 +201,16 @@ test.describe("printer cameras", () => {
           ).status(),
         ).toBe(403);
         await captureEvidence(visitor.page, "printer-viewer-without-camera-grant");
+
+        const cameraPermission = `/api/v1/printers/${workshop}/camera-permissions/${userId}`;
+        expect((await page.request.put(cameraPermission, { data: { role: "view" } })).ok()).toBe(
+          true,
+        );
+        expect((await page.request.delete(permission)).ok()).toBe(true);
+        await visitor.page.reload();
+        await expectFrame(visitor.page, "Nozzle close-up", "nozzle");
+        await expect(visitor.page.getByRole("tab", { name: "Settings" })).toHaveCount(0);
+        await captureEvidence(visitor.page, "camera-only-grant");
       } finally {
         await visitor.context.close();
       }
