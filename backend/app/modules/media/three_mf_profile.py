@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+from app.modules.media import project_report
 from app.modules.media import three_mf_package as package
 
 PROJECT_SETTINGS = "Metadata/project_settings.config"
@@ -29,9 +30,11 @@ MAX_TEXT = 512
 # The model's metadata precedes its resources; the slicers write the
 # application within the first few hundred bytes.
 MAX_MODEL_HEAD_BYTES = 64 * 1024
-_APPLICATION = re.compile(
-    rb"<metadata\s+name\s*=\s*\"Application\"\s*>([^<]{0,128})</metadata>"
-)
+# Orca 2.4+ writes a Bambu compatibility version separately from its own.
+_ORCA_COMPATIBILITY_VERSIONS = {b"02.06.00.51", b"02.08.01.55"}
+_UNPADDED_ORCA_ALIAS = re.compile(rb"2\.3\.[012](?:[-+][0-9A-Za-z.+-]+)?")
+_ORCA_VERSION = re.compile(rb"[1-9]\d*\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?")
+_BAMBU_VERSION = re.compile(rb"0\d(?:\.\d{2}){3}")
 
 
 class ProjectSlicer(StrEnum):
@@ -41,17 +44,29 @@ class ProjectSlicer(StrEnum):
     ORCA_SLICER = "orca_slicer"
 
 
-# The application name before the version, as each slicer writes it
-# (``BambuStudio-02.09.02.62``, ``OrcaSlicer-2.3.0``).
-_APPLICATIONS = {
-    b"BambuStudio": ProjectSlicer.BAMBU_STUDIO,
-    b"OrcaSlicer": ProjectSlicer.ORCA_SLICER,
-}
+class OtherSlicer(StrEnum):
+    PRUSA_SLICER = "prusa_slicer"
+    CREALITY_PRINT = "creality_print"
+    CURA = "cura"
+
+
+_OTHER_APPLICATIONS = (
+    (re.compile(rb"PrusaSlicer-(.+)"), OtherSlicer.PRUSA_SLICER),
+    (re.compile(rb"Creality_Print V(.+)"), OtherSlicer.CREALITY_PRINT),
+    (re.compile(rb"Cura(?:_SteamEngine)?[ -](.+)"), OtherSlicer.CURA),
+)
+
+
+@dataclass(frozen=True)
+class SlicerIdentity:
+    family: ProjectSlicer | OtherSlicer
+    version: str | None
 
 
 class ProfileFailure(StrEnum):
     MALFORMED = "project_profile_malformed"
     LIMITS = "project_profile_limits"
+    SLICER_IDENTITY_AMBIGUOUS = "slicer_identity_ambiguous"
 
 
 class ProfileError(Exception):
@@ -68,6 +83,14 @@ class PlateEstimate:
 
 
 @dataclass(frozen=True)
+class EmbeddedConversion:
+    """Conversion provenance claimed by the uploaded package."""
+
+    direction: project_report.ConversionDirection
+    digest: str
+
+
+@dataclass(frozen=True)
 class ProjectProfile:
     name: str | None
     printer: str | None
@@ -79,6 +102,8 @@ class ProjectProfile:
     plates: tuple[PlateEstimate, ...]
     # The slicer that saved the project, when it is one PrintStash converts.
     slicer: ProjectSlicer | None
+    slicer_version: str | None = None
+    embedded_conversion: EmbeddedConversion | None = None
 
 
 def _text(value: object) -> str | None:
@@ -188,14 +213,54 @@ def _plates(data: bytes) -> tuple[PlateEstimate, ...]:
     return tuple(sorted(result, key=lambda plate: plate.number))
 
 
-def _slicer(
-    archive: zipfile.ZipFile, names: dict[str, zipfile.ZipInfo]
-) -> ProjectSlicer | None:
-    """The slicer named by the root model part's ``Application`` metadata.
+def _identity_metadata(head: bytes) -> dict[str, set[bytes]]:
+    import lxml.etree as etree
 
-    A package whose root part is ambiguous, or that names the application more
-    than once before its resources, names no slicer.
-    """
+    parser = etree.XMLPullParser(
+        events=("start", "end"),
+        resolve_entities=False,
+        no_network=True,
+        load_dtd=False,
+        huge_tree=False,
+    )
+    fields: dict[str, set[bytes]] = {"Application": set(), "OrcaSlicer": set()}
+    root = None
+    namespace = ""
+    for offset in range(0, len(head), 4096):
+        parser.feed(head[offset : offset + 4096])
+        for event, element in parser.read_events():
+            if root is None:
+                root_name = etree.QName(element)
+                if root_name.localname != "model":
+                    return fields
+                root = element
+                namespace = f"{{{root_name.namespace}}}" if root_name.namespace else ""
+                continue
+            if event == "end" and element is root:
+                return fields
+            if element.getparent() is not root:
+                continue
+            if event == "start" and element.tag == f"{namespace}resources":
+                return fields
+            if event == "end" and element.tag == f"{namespace}metadata":
+                name = element.get("name")
+                if name in fields:
+                    value = element.text or ""
+                    if len(value) > 128 or not value.isascii() or len(element):
+                        raise ProfileError(ProfileFailure.SLICER_IDENTITY_AMBIGUOUS)
+                    fields[name].add(value.strip().encode("ascii"))
+    if len(head) == MAX_MODEL_HEAD_BYTES:
+        raise ProfileError(ProfileFailure.SLICER_IDENTITY_AMBIGUOUS)
+    parser.close()
+    return fields
+
+
+def _slicer(
+    archive: zipfile.ZipFile,
+    names: dict[str, zipfile.ZipInfo],
+    settings: dict[str, object],
+) -> SlicerIdentity | None:
+    """Resolve the writer from root metadata and saved settings representations."""
     models = sorted(name for name in names if name.lower().endswith(".model"))
     if not models:
         return None
@@ -207,14 +272,90 @@ def _slicer(
         head = stream.read(MAX_MODEL_HEAD_BYTES)
     if package.declares_dtd(head):
         raise ProfileError(ProfileFailure.MALFORMED)
-    resources = head.find(b"<resources")
-    if resources != -1:
-        head = head[:resources]
-    applications = _APPLICATION.findall(head)
-    if len(applications) != 1:
+    import lxml.etree as etree
+
+    try:
+        tags = _identity_metadata(head)
+    except etree.XMLSyntaxError:
+        raise ProfileError(ProfileFailure.MALFORMED) from None
+    applications, orca_versions = tags["Application"], tags["OrcaSlicer"]
+    ambiguous = ProfileFailure.SLICER_IDENTITY_AMBIGUOUS
+    if len(applications) > 1 or len(orca_versions) > 1:
+        raise ProfileError(ambiguous)
+    cura_workspace = any(name.startswith("Cura/") for name in names)
+    if not applications:
+        if orca_versions:
+            raise ProfileError(ambiguous)
+        return SlicerIdentity(OtherSlicer.CURA, None) if cura_workspace else None
+
+    (application,) = applications
+    for pattern, other in _OTHER_APPLICATIONS:
+        matched = pattern.fullmatch(application)
+        if matched:
+            if orca_versions or (cura_workspace and other is not OtherSlicer.CURA):
+                raise ProfileError(ambiguous)
+            return SlicerIdentity(other, matched[1].decode("ascii"))
+    if application == b"Cura" or (not application and cura_workspace):
+        if orca_versions:
+            raise ProfileError(ambiguous)
+        return SlicerIdentity(OtherSlicer.CURA, None)
+    if cura_workspace:
+        raise ProfileError(ambiguous)
+    name, _, version = application.partition(b"-")
+    if name == b"OrcaSlicer" or (
+        name == b"BambuStudio" and _UNPADDED_ORCA_ALIAS.fullmatch(version)
+    ):
+        family = ProjectSlicer.ORCA_SLICER
+        if version and not _ORCA_VERSION.fullmatch(version):
+            raise ProfileError(ambiguous)
+        if orca_versions and orca_versions != {version}:
+            raise ProfileError(ambiguous)
+    elif name == b"BambuStudio" and _BAMBU_VERSION.fullmatch(version):
+        if orca_versions:
+            if version not in _ORCA_COMPATIBILITY_VERSIONS:
+                raise ProfileError(ambiguous)
+            (version,) = orca_versions
+            if not _ORCA_VERSION.fullmatch(version):
+                raise ProfileError(ambiguous)
+            family = ProjectSlicer.ORCA_SLICER
+        else:
+            family = ProjectSlicer.BAMBU_STUDIO
+    else:
+        if orca_versions:
+            raise ProfileError(ambiguous)
         return None
-    name, _, _version = applications[0].strip().partition(b"-")
-    return _APPLICATIONS.get(name)
+
+    saved_version = settings.get("version")
+    application_version = application.partition(b"-")[2].decode("ascii")
+    if (
+        name == b"BambuStudio"
+        and isinstance(saved_version, str)
+        and saved_version != application_version
+    ):
+        raise ProfileError(ambiguous)
+
+    shell = settings.get("ensure_vertical_shell_thickness")
+    orca_dialect = (
+        "adaptive_pressure_advance" in settings
+        or shell in ("ensure_all", "ensure_moderate", "ensure_critical_only", "none")
+        or any(
+            isinstance(width, str) and width.endswith("%")
+            for width in (
+                settings.get("skin_infill_line_width"),
+                settings.get("skeleton_infill_line_width"),
+            )
+        )
+    )
+    bambu_dialect = "conformal_infill" in settings or shell in (
+        "enabled",
+        "disabled",
+        "partial",
+    )
+    if (orca_dialect and family is not ProjectSlicer.ORCA_SLICER) or (
+        bambu_dialect and family is not ProjectSlicer.BAMBU_STUDIO
+    ):
+        raise ProfileError(ambiguous)
+    return SlicerIdentity(family, version.decode("ascii") if version else None)
 
 
 _MALFORMED = (
@@ -245,10 +386,34 @@ def _package(
         raise ProfileError(ProfileFailure.MALFORMED) from None
 
 
-def read_slicer(path: Path) -> ProjectSlicer | None:
-    """The slicer that saved the project at ``path``, if PrintStash knows it."""
+def _settings(archive: zipfile.ZipFile, project: zipfile.ZipInfo) -> dict[str, object]:
+    settings = json.loads(
+        _read(archive, project),
+        object_pairs_hook=_object,
+        parse_constant=_invalid_constant,
+    )
+    if not isinstance(settings, dict):
+        raise ProfileError(ProfileFailure.MALFORMED)
+    return settings
+
+
+def read_slicer_identity(path: Path) -> SlicerIdentity | None:
+    """The family and version of the slicer that saved this project."""
     with _package(path) as (archive, names):
-        return _slicer(archive, names)
+        if project_report.REPORT_NAME in names:
+            return None
+        project = names.get(PROJECT_SETTINGS)
+        return _slicer(archive, names, _settings(archive, project) if project else {})
+
+
+def read_slicer(path: Path) -> ProjectSlicer | None:
+    """The supported slicer family that saved this project."""
+    identity = read_slicer_identity(path)
+    return (
+        identity.family
+        if identity and isinstance(identity.family, ProjectSlicer)
+        else None
+    )
 
 
 def read_profile(path: Path) -> ProjectProfile | None:
@@ -257,16 +422,18 @@ def read_profile(path: Path) -> ProjectProfile | None:
         project = names.get(PROJECT_SETTINGS)
         if project is None:
             return None
-        settings = json.loads(
-            _read(archive, project),
-            object_pairs_hook=_object,
-            parse_constant=_invalid_constant,
-        )
-        if not isinstance(settings, dict):
-            raise ProfileError(ProfileFailure.MALFORMED)
+        settings = _settings(archive, project)
         slices = names.get(SLICE_INFO)
         plates = _plates(_read(archive, slices)) if slices is not None else ()
-        slicer = _slicer(archive, names)
+        provenance = None
+        if project_report.REPORT_NAME in names:
+            try:
+                report, digest = project_report.read(archive)
+                provenance = EmbeddedConversion(report.direction, digest)
+            except ValueError:
+                # Uploaded report claims do not affect the saved settings read.
+                pass
+        identity = _slicer(archive, names, settings) if provenance is None else None
         materials = tuple(
             material
             for item in _items(settings.get("filament_type"))
@@ -292,5 +459,9 @@ def read_profile(path: Path) -> ProjectProfile | None:
             wall_loops=int(walls) if walls is not None else None,
             infill_percent=_number(infill, maximum=100),
             plates=plates,
-            slicer=slicer,
+            slicer=identity.family
+            if identity and isinstance(identity.family, ProjectSlicer)
+            else None,
+            slicer_version=identity.version if identity else None,
+            embedded_conversion=provenance,
         )

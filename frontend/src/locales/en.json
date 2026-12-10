@@ -7087,5 +7087,20 @@
   "Printables imports use your Printables session and keep the gallery, Thingiverse imports keep every image, and importing again replaces an abandoned import.": "Printables imports use your Printables session and keep the gallery, Thingiverse imports keep every image, and importing again replaces an abandoned import.",
   "Importing a publication again no longer fails on FUSE, NFS or SMB storage, and no longer keeps images you left out.": "Importing a publication again no longer fails on FUSE, NFS or SMB storage, and no longer keeps images you left out.",
   "PrintStash no longer restarts in a loop on x86-64 CPUs older than Haswell. Analytics runs there, slightly slower.": "PrintStash no longer restarts in a loop on x86-64 CPUs older than Haswell. Analytics runs there, slightly slower.",
-  "Discarding staged ZIP input works again, and the Preparing previews notification counts only the current run.": "Discarding staged ZIP input works again, and the Preparing previews notification counts only the current run."
+  "Discarding staged ZIP input works again, and the Preparing previews notification counts only the current run.": "Discarding staged ZIP input works again, and the Preparing previews notification counts only the current run.",
+  "Preserved": "Preserved",
+  "Translated": "Translated",
+  "Lost": "Lost",
+  "Refused": "Refused",
+  "Unverified": "Unverified",
+  "Conversion report": "Conversion report",
+  "Review what the converted project carries into {value1}.": "Review what the converted project carries into {value1}.",
+  "I understand some settings or project data may change in the target slicer.": "I understand some settings or project data may change in the target slicer.",
+  "Download converted project": "Download converted project",
+  "The saved project disagrees about which slicer created it. Download the original file.": "The saved project disagrees about which slicer created it. Download the original file.",
+  "The conversion report must be reviewed again before opening or downloading this project.": "The conversion report must be reviewed again before opening or downloading this project.",
+  "The target slicer may resolve this preset name differently.": "The target slicer may resolve this preset name differently.",
+  "This list compares settings with the source slicer’s presets.": "This list compares settings with the source slicer’s presets.",
+  "This file is specific to the source slicer.": "This file is specific to the source slicer.",
+  "The tested target version discarded this setting.": "The tested target version discarded this setting."
 }

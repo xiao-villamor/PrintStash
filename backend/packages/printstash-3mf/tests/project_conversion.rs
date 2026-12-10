@@ -223,3 +223,122 @@ fn translates_the_shared_enabled_vertical_shell_setting() {
         assert_eq!(profile[source_key], expected);
     }
 }
+
+#[test]
+fn report_lists_input_members_object_settings_presets_and_painting() {
+    let model_config = r#"<config><object id="2"><metadata key="extruder" value="2"/><metadata face_count="24"/><part id="5"><metadata key="wall_loops" value="3"/></part></object></config>"#;
+    let mut profile = config();
+    profile["different_settings_to_system"] = json!(["wall_loops"]);
+    profile["inherits"] = json!("Parent process");
+    profile["bridge_line_width"] = json!("110%");
+    let source = project(
+        &profile.to_string(),
+        &[
+            (MODEL_SETTINGS, model_config),
+            ("Metadata/orca_cad.bin", "cad"),
+            (
+                "3D/Objects/paint.model",
+                r#"<model><resources><object><mesh><triangles><triangle paint_seam="4"/></triangles></mesh></object></resources></model>"#,
+            ),
+        ],
+    );
+    let mut result = Vec::new();
+    let returned = convert_project(
+        &source,
+        &mut result,
+        ProjectConversion::OrcaToBambu,
+        &Control::unlimited(),
+    )
+    .unwrap();
+    let embedded: Value =
+        serde_json::from_str(&read_member(&result, "Metadata/printstash_conversion.json")).unwrap();
+    assert_eq!(embedded, serde_json::to_value(returned).unwrap());
+    let properties = embedded["properties"].as_array().unwrap();
+    let members: Vec<_> = properties
+        .iter()
+        .filter(|row| row["scope"] == "member")
+        .map(|row| row["member"].as_str().unwrap())
+        .collect();
+    let archive = zip::ZipArchive::new(Cursor::new(source)).unwrap();
+    assert_eq!(members.len(), archive.len());
+    for name in archive.file_names() {
+        assert!(members.contains(&name.unwrap().as_ref()));
+    }
+    for (key, status) in [
+        ("config/object[2]/extruder", "unverified"),
+        ("config/object[2]/metadata/@face_count", "unverified"),
+        ("config/object[2]/part[5]/wall_loops", "unverified"),
+        ("Metadata/orca_cad.bin", "unverified"),
+        ("different_settings_to_system", "unverified"),
+        ("inherits", "unverified"),
+        ("printer_settings_id", "unverified"),
+        ("paint_seam", "unverified"),
+        ("skin_infill_line_width", "translated"),
+        ("bridge_line_width", "lost"),
+    ] {
+        let row = properties
+            .iter()
+            .find(|row| row["key"] == key)
+            .unwrap_or_else(|| panic!("missing report property {key}"));
+        assert_eq!(row["status"], status);
+    }
+    let width = properties
+        .iter()
+        .find(|row| row["key"] == "skin_infill_line_width")
+        .unwrap();
+    assert_eq!(width["source_value"], "110%");
+    assert_eq!(width["target_value"], "0.44");
+}
+
+#[test]
+fn translates_first_layer_travel_ratio_using_its_travel_acceleration() {
+    let source = project(
+        &json!({
+            "initial_layer_travel_acceleration": ["50%", "2700", "100%"],
+            "travel_acceleration": ["10000", "8000", "6500"],
+        })
+        .to_string(),
+        &[],
+    );
+    let result = convert(&source, ProjectConversion::OrcaToBambu).unwrap();
+    let settings: Value = serde_json::from_str(&read_member(&result, SETTINGS)).unwrap();
+    assert_eq!(
+        settings["initial_layer_travel_acceleration"],
+        json!(["5000", "2700", "6500"])
+    );
+}
+
+#[test]
+fn refuses_a_first_layer_travel_ratio_without_a_known_base() {
+    let source = project(
+        &json!({"initial_layer_travel_acceleration": ["50%"], "travel_acceleration": ["nil"]})
+            .to_string(),
+        &[],
+    );
+    assert!(matches!(
+        convert(&source, ProjectConversion::OrcaToBambu),
+        Err(ProjectConversionError::UnsupportedSetting(
+            "initial_layer_travel_acceleration"
+        ))
+    ));
+}
+
+#[test]
+fn refuses_non_equivalent_vertical_shell_modes() {
+    for (value, direction) in [
+        ("ensure_moderate", ProjectConversion::OrcaToBambu),
+        ("ensure_critical_only", ProjectConversion::OrcaToBambu),
+        ("partial", ProjectConversion::BambuToOrca),
+    ] {
+        let source = project(
+            &json!({"ensure_vertical_shell_thickness": value}).to_string(),
+            &[],
+        );
+        assert!(matches!(
+            convert(&source, direction),
+            Err(ProjectConversionError::UnsupportedSetting(
+                "ensure_vertical_shell_thickness"
+            ))
+        ));
+    }
+}

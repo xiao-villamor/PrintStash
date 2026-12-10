@@ -7087,5 +7087,20 @@
   "Printables imports use your Printables session and keep the gallery, Thingiverse imports keep every image, and importing again replaces an abandoned import.": "Las importaciones de Printables usan tu sesión de Printables y conservan la galería, las de Thingiverse conservan todas las imágenes y volver a importar sustituye una importación abandonada.",
   "Importing a publication again no longer fails on FUSE, NFS or SMB storage, and no longer keeps images you left out.": "Volver a importar una publicación ya no falla en almacenamiento FUSE, NFS o SMB, ni conserva las imágenes que descartaste.",
   "PrintStash no longer restarts in a loop on x86-64 CPUs older than Haswell. Analytics runs there, slightly slower.": "PrintStash ya no se reinicia en bucle en las CPU x86-64 anteriores a Haswell. La analítica funciona en ellas, algo más despacio.",
-  "Discarding staged ZIP input works again, and the Preparing previews notification counts only the current run.": "Descartar un ZIP preparado vuelve a funcionar y la notificación de preparación de vistas previas cuenta solo la ejecución actual."
+  "Discarding staged ZIP input works again, and the Preparing previews notification counts only the current run.": "Descartar un ZIP preparado vuelve a funcionar y la notificación de preparación de vistas previas cuenta solo la ejecución actual.",
+  "Preserved": "Conservado",
+  "Translated": "Adaptado",
+  "Lost": "Perdido",
+  "Refused": "Rechazado",
+  "Unverified": "Sin verificar",
+  "Conversion report": "Informe de conversión",
+  "Review what the converted project carries into {value1}.": "Revisa qué datos conserva el proyecto convertido al abrirlo en {value1}.",
+  "I understand some settings or project data may change in the target slicer.": "Entiendo que algunos ajustes o datos del proyecto pueden cambiar en el laminador de destino.",
+  "Download converted project": "Descargar proyecto convertido",
+  "The saved project disagrees about which slicer created it. Download the original file.": "El proyecto guardado contiene información contradictoria sobre el laminador que lo creó. Descarga el archivo original.",
+  "The conversion report must be reviewed again before opening or downloading this project.": "Vuelve a revisar el informe de conversión antes de abrir o descargar este proyecto.",
+  "The target slicer may resolve this preset name differently.": "El laminador de destino puede asociar este nombre a otro perfil.",
+  "This list compares settings with the source slicer’s presets.": "Esta lista compara los ajustes con los perfiles del laminador original.",
+  "This file is specific to the source slicer.": "Este archivo es específico del laminador original.",
+  "The tested target version discarded this setting.": "La versión de destino probada descartó este ajuste."
 }

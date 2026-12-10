@@ -9,18 +9,19 @@ import zipfile
 
 import pytest
 
-from app.modules.media import project_conversion
+from app.modules.media import project_conversion, project_report
 from app.modules.media.mesh_contracts import ThumbnailFailureReason
 from app.modules.media.project_conversion import (
     ConversionFailure,
     ProjectConversionError,
 )
-from app.modules.media.three_mf_profile import ProjectSlicer
+from app.modules.media.three_mf_profile import ProjectSlicer, read_profile, read_slicer
 from tests.fixtures.three_mf_projects import (
     build_bambu_project,
     build_orca_project,
     build_sliced_project,
 )
+from tests.paths import FIXTURES_DIR
 
 LIMITS = {"max_memory_bytes": 256 << 20, "timeout_seconds": 60.0}
 SETTINGS = "Metadata/project_settings.config"
@@ -72,10 +73,66 @@ class TestWrite:
         result = converted(tmp_path, source, ProjectSlicer.ORCA_SLICER)
 
         before, after = members(source), members(result)
+        report = json.loads(after.pop(project_report.REPORT_NAME))
+        assert report["direction"] == "orca_to_bambu"
         assert after.keys() == before.keys()
-        assert {name: data for name, data in after.items() if name != SETTINGS} == {
-            name: data for name, data in before.items() if name != SETTINGS
-        }
+        rewritten = {SETTINGS, "[Content_Types].xml"}
+        assert {
+            name: data for name, data in after.items() if name not in rewritten
+        } == {name: data for name, data in before.items() if name not in rewritten}
+        assert (
+            b'PartName="/Metadata/printstash_conversion.json"'
+            in after["[Content_Types].xml"]
+        )
+
+    @pytest.mark.parametrize(
+        ("name", "slicer", "shell"),
+        [
+            ("orca-2.3.0", ProjectSlicer.ORCA_SLICER, "enabled"),
+            ("orca-2.3.2", ProjectSlicer.ORCA_SLICER, "enabled"),
+            ("orca-2.4.0", ProjectSlicer.ORCA_SLICER, "enabled"),
+            ("orca-2.5.3", ProjectSlicer.ORCA_SLICER, "enabled"),
+            ("bambu-02.09.02.65", ProjectSlicer.BAMBU_STUDIO, "ensure_all"),
+            ("bambu-resaved-by-orca", ProjectSlicer.ORCA_SLICER, "enabled"),
+        ],
+    )
+    def test_real_projects_keep_geometry_and_plate_placements(
+        self, tmp_path, name, slicer, shell
+    ):
+        source = (FIXTURES_DIR / "project-conversion" / f"{name}.3mf").read_bytes()
+        before = members(source)
+        after = members(converted(tmp_path, source, slicer))
+
+        for member in before:
+            if member.endswith(".model") or member == "Metadata/model_settings.config":
+                assert before[member] == after[member]
+        saved = json.loads(after[SETTINGS])
+        assert saved["ensure_vertical_shell_thickness"] == shell
+        if name == "orca-2.5.3":
+            original = json.loads(before[SETTINGS])
+            assert (
+                saved["initial_layer_travel_acceleration"]
+                == original["travel_acceleration"]
+            )
+            report = json.loads(after[project_report.REPORT_NAME])
+            assert any(
+                row["key"] == "paint_seam" and row["status"] == "unverified"
+                for row in report["properties"]
+            )
+
+    def test_records_embedded_conversion_provenance_on_reupload(self, tmp_path):
+        result = converted(tmp_path, build_orca_project(), ProjectSlicer.ORCA_SLICER)
+        embedded = members(result)[project_report.REPORT_NAME]
+
+        path = tmp_path / "converted.3mf"
+        profile = read_profile(path)
+        assert profile is not None
+        assert profile.embedded_conversion is not None
+        assert profile.embedded_conversion.direction == "orca_to_bambu"
+        assert (
+            profile.embedded_conversion.digest == hashlib.sha256(embedded).hexdigest()
+        )
+        assert read_slicer(path) is None
 
     @pytest.mark.parametrize(
         ("source", "reason"),

@@ -6203,6 +6203,108 @@
         "title": "ConsoleEntry",
         "type": "object"
       },
+      "ConversionProperty": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "member": {
+            "title": "Member",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "enum": [
+                  "preset_resolution",
+                  "source_baseline",
+                  "fork_specific",
+                  "target_drops_setting"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "scope": {
+            "enum": [
+              "member",
+              "project_setting",
+              "model_setting",
+              "painting"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "source_value": {
+            "$ref": "#/components/schemas/JsonValue"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FidelityStatus"
+          },
+          "target_value": {
+            "$ref": "#/components/schemas/JsonValue"
+          }
+        },
+        "required": [
+          "scope",
+          "member",
+          "key",
+          "status"
+        ],
+        "title": "ConversionProperty",
+        "type": "object"
+      },
+      "ConversionReport": {
+        "properties": {
+          "direction": {
+            "enum": [
+              "orca_to_bambu",
+              "bambu_to_orca"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "properties": {
+            "items": {
+              "$ref": "#/components/schemas/ConversionProperty"
+            },
+            "title": "Properties",
+            "type": "array"
+          }
+        },
+        "required": [
+          "direction",
+          "properties"
+        ],
+        "title": "ConversionReport",
+        "type": "object"
+      },
+      "ConversionReview": {
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/ConversionReport"
+          },
+          "target": {
+            "$ref": "#/components/schemas/ProjectSlicer"
+          }
+        },
+        "required": [
+          "target",
+          "digest",
+          "report"
+        ],
+        "title": "ConversionReview",
+        "type": "object"
+      },
       "CostedMaterial": {
         "additionalProperties": false,
         "properties": {
@@ -7402,6 +7504,29 @@
         "title": "EditingBase",
         "type": "object"
       },
+      "EmbeddedConversion": {
+        "description": "Conversion provenance claimed by the uploaded package.",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "orca_to_bambu",
+              "bambu_to_orca"
+            ],
+            "title": "Direction",
+            "type": "string"
+          }
+        },
+        "required": [
+          "direction",
+          "digest"
+        ],
+        "title": "EmbeddedConversion",
+        "type": "object"
+      },
       "EndpointProposal": {
         "additionalProperties": false,
         "properties": {
@@ -7875,6 +8000,17 @@
         ],
         "title": "FailureDomainDeclarationInput",
         "type": "object"
+      },
+      "FidelityStatus": {
+        "enum": [
+          "preserved",
+          "translated",
+          "lost",
+          "refused",
+          "unverified"
+        ],
+        "title": "FidelityStatus",
+        "type": "string"
       },
       "FigurePanel": {
         "additionalProperties": false,
@@ -11542,6 +11678,7 @@
         "title": "JogPrinter",
         "type": "object"
       },
+      "JsonValue": {},
       "LaneName": {
         "description": "A lane: a concurrency class of work, and the engine queue behind it.",
         "enum": [
@@ -23581,6 +23718,16 @@
       },
       "ProjectProfile": {
         "properties": {
+          "embedded_conversion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmbeddedConversion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "infill_percent": {
             "anyOf": [
               {
@@ -23655,6 +23802,17 @@
                 "type": "null"
               }
             ]
+          },
+          "slicer_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slicer Version"
           },
           "wall_loops": {
             "anyOf": [
@@ -40396,7 +40554,7 @@
     },
     "/api/v1/files/{file_id}/project-conversion": {
       "get": {
-        "description": "The project with its geometry, plates, embedded profiles and settings, rewriting the settings the two slicers represent differently. The first request records demand and returns 202 while a background Job prepares it; later requests return the project, or 422 with the reason it could not be converted (`not_a_slicer_project`, `sliced_project`, `signed_project`, `unsupported_project_setting`, …). The original stays unchanged. 501 means this server was built without the converter.",
+        "description": "Returns 202 while a background Job prepares the conversion, or 422 with its refusal reason. With `report=true` returns the report and digest once ready. To download a project whose report contains lost or unverified data, pass its digest as `acknowledged_report`; a missing or stale acknowledgement returns 409. 501 means the converter is unavailable.",
         "operationId": "file_as_project_conversion_api_v1_files__file_id__project_conversion_get",
         "parameters": [
           {
@@ -40407,16 +40565,44 @@
               "title": "File Id",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "report",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Report",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "acknowledged_report",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Acknowledged Report"
+            }
           }
         ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ConversionReview"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "Conversion review or 3MF"
           },
           "422": {
             "content": {
@@ -40434,7 +40620,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Download an OrcaSlicer or Bambu Studio project for the other slicer",
+        "summary": "Review or download a converted slicer project",
         "tags": [
           "files"
         ]
@@ -40489,7 +40675,7 @@
     },
     "/api/v1/files/{file_id}/slicer-url": {
       "get": {
-        "description": "Returns a short-lived download URL the slicer (OrcaSlicer, Bambu Studio, …) can fetch without the user's login session. The token is in the path and the original filename is last, so the URL ends in the file's extension and the slicer detects the format. With `slicer`, an OrcaSlicer project opened in Bambu Studio, or a Bambu Studio project opened in OrcaSlicer, is converted first: 202 while the conversion is prepared, 422 with the reason it was refused, and `converted_for` names the slicer the URL's project was converted for.",
+        "description": "Returns a short-lived download URL the slicer (OrcaSlicer, Bambu Studio, …) can fetch without the user's login session. The token is in the path and the original filename is last, so the URL ends in the file's extension and the slicer detects the format. With `slicer`, an OrcaSlicer project opened in Bambu Studio, or a Bambu Studio project opened in OrcaSlicer, is converted first: 202 while the conversion is prepared and 422 if refused. Once prepared it returns the conversion review. Send its digest as `acknowledged_report` for the short-lived URL bound to that report.",
         "operationId": "slicer_download_url_api_v1_files__file_id__slicer_url_get",
         "parameters": [
           {
@@ -40516,6 +40702,22 @@
               ],
               "title": "Slicer"
             }
+          },
+          {
+            "in": "query",
+            "name": "acknowledged_report",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Acknowledged Report"
+            }
           }
         ],
         "responses": {
@@ -40523,7 +40725,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SlicerLinkRead"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SlicerLinkRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConversionReview"
+                    }
+                  ],
+                  "title": "Response Slicer Download Url Api V1 Files  File Id  Slicer Url Get"
                 }
               }
             },

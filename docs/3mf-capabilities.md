@@ -98,53 +98,57 @@ The writer is the `printstash-3mf` crate, built into the image's native
 module. A server built from source without that module answers `501`
 (`canonical_3mf_unavailable`).
 
-## Converting projects between OrcaSlicer and Bambu Studio
+## Converting slicer projects
 
-PrintStash reads which slicer saved a 3MF project from the `Application`
-metadata of its root model (`OrcaSlicer-2.3.0`, `BambuStudio-02.09.02.62`) and
-shows it in the project's settings (`slicer` in
-`GET /api/v1/files/{id}/project-profile`). A project saved by one of the two
-can be converted for the other:
+In **Files**, choose **Download for Bambu Studio** or **Download for OrcaSlicer**.
+Choosing the other slicer in **Open in slicer** uses the same conversion. In both
+places PrintStash prepares a separate file and shows a conversion report. Review
+and acknowledge any lost or unverified properties before continuing. The filename
+says **Converted for** the target slicer. You can always download the original.
 
-- the file's menu in a Model's **Files** tab offers *Download for Bambu Studio*
-  on an OrcaSlicer project and *Download for OrcaSlicer* on a Bambu Studio
-  project (`GET /api/v1/files/{id}/project-conversion`);
-- **Open in slicer** converts first when the chosen slicer is the other one:
-  `GET /api/v1/files/{id}/slicer-url?slicer=bambu_studio` answers `202` while
-  the project is converted, then a login-free link to the converted project
-  with `converted_for` naming the slicer. Opening a project in the slicer that
-  saved it, or in PrusaSlicer, links the original as before. Until the
-  project's settings have been read, the original opens.
+| Source version | Destination version | Fidelity | Evidence and limits |
+| --- | --- | --- | --- |
+| OrcaSlicer 2.4.0, 2.5.3 | Bambu Studio 02.09.02.65 | project-partial | CLI re-export retained two plates, placements, an assembly, filament assignments, object overrides, paint markings and creator/license metadata in the fixture. Fork-specific settings can reset. |
+| Bambu Studio 02.09.02.65 | OrcaSlicer 2.5.3 | project-partial | The same project structure survived CLI re-export. This Orca CLI required `--allow-newer-file` for the Bambu version stamp. Target preset resolution and painting behavior while slicing remain unverified. |
+| OrcaSlicer 2.3.0, 2.3.2 | Bambu Studio 02.09.02.65 | project-partial | The CLI loaded each single-object fixture and exported settings. PrintStash also recognizes the 2.3.1 writer stamp. See the [fixture manifest](../backend/tests/fixtures/project-conversion/README.md). |
+| OrcaSlicer or Bambu Studio | PrusaSlicer 2.9.x and later | geometry | The [PrusaSlicer import matrix](https://github.com/prusa3d/PrusaSlicer/blob/master/doc/3mf-import-matrix.md) documents a shapes-only import. Preservation of the source's plate layout is unverified. |
+| OrcaSlicer or Bambu Studio | Cura 5.14.1 | geometry | Cura has a [3MF mesh reader](https://github.com/Ultimaker/Cura/blob/5.14.1/plugins/3MFReader/ThreeMFReader.py). Its [workspace reader](https://github.com/Ultimaker/Cura/blob/5.14.1/plugins/3MFReader/ThreeMFWorkspaceReader.py) needs Cura's own container stacks. |
+| OrcaSlicer or Bambu Studio | Creality Print 7.x | unsupported | PrintStash has no writer for this direction. The [Creality Print 7.3.3 reader](https://github.com/CrealityOfficial/CrealityPrint/blob/v7.3.3/src/libslic3r/Format/bbs_3mf.cpp) recognizes Bambu Studio and Orca tags. Native settings fidelity is unverified. |
+| Sliced, signed, incompatible, or ambiguous project | Either conversion target | unsupported | The conversion fails with a reason. |
 
-The converted project keeps the geometry, placements, plates, embedded
-profiles and every setting, rewriting only the settings the two slicers save
-differently:
+`project` means the target applies the project settings and plates. `project-partial`
+means the target loads the geometry and plates while some settings may change.
+`geometry` refers to the target’s own import, including placement where its importer
+supports it. `unsupported` means PrintStash does not produce a conversion.
 
-- Orca saves the skin and skeleton infill line widths as a percentage of the
-  nozzle diameter; Bambu Studio needs millimetres.
-- Orca's automatic top and bottom paint penetration (`0`) becomes the matching
-  shell layer count, which Bambu Studio needs explicitly.
-- The enabled vertical shell rule is `ensure_all` in Orca and `enabled` in
-  Bambu Studio.
+For Orca to Bambu, PrintStash resolves skin and skeleton infill widths against
+the saved nozzle diameter, first-layer travel acceleration against saved travel
+acceleration, and automatic paint penetration against the matching shell layer
+counts. It maps equivalent vertical-shell modes in both directions. It refuses
+dependent per-object overrides, missing or ambiguous calculation inputs, and
+vertical-shell modes with no audited equivalent.
 
-Other settings are copied as saved; which of them the destination applies
-depends on its version and printer profile. The pair verified with both
-slicers is OrcaSlicer 2.5.3 and Bambu Studio 02.09.02.62.
+The report records every source archive member and saved project and object
+setting. `preserved` on a member means its bytes were copied. `translated`
+records a specific representation change. `lost` marks settings that the
+tested target discarded even though their bytes remain available. Unverified
+rows include painting, other settings and fork-specific data where target
+behavior still needs checking. Preset names may resolve differently in the
+target, and `different_settings_to_system` refers to the source slicer’s presets.
 
-A project is refused, with its reason, rather than converted wrongly when:
+PrintStash determines the conversion direction from the root model’s
+`Application` and `OrcaSlicer` metadata and the saved settings dialect. Modern
+Orca versions write a padded Bambu compatibility version separately from the
+Orca version. A Bambu re-save can retain an earlier Orca tag. When the evidence
+disagrees, the conversion refuses with `slicer_identity_ambiguous`.
 
-| Reason | Why |
-| --- | --- |
-| `not_a_slicer_project` | Neither OrcaSlicer nor Bambu Studio saved it |
-| `sliced_project` | It already holds sliced G-code |
-| `signed_project` | It carries an OPC signature the conversion would break |
-| `unsupported_project_setting` | A width over mixed nozzle sizes, a zero layer count, or a per-object override of a translated setting |
-| `invalid_project_profile` | Its saved settings are missing or unreadable |
-
-Conversion runs like a compact 3MF download: a background Job in a supervised
-worker, recorded once per file, following the mesh processing setting. The
-converter is the same crate's `convert_project`; a server built without it
-answers `501` (`project_conversion_unavailable`). The original is not changed.
+The download API prepares a conversion through a background Job. Use
+`GET /files/{id}/project-conversion?report=true` to retrieve the report and its
+digest. Pass the digest as `acknowledged_report` on the download or on a follow-up
+`/files/{id}/slicer-url` request for the target slicer. The handoff token is
+bound to that report. The output also carries the report as
+`Metadata/printstash_conversion.json`. A server without the native conversion
+capability returns `501` for conversion requests.
 
 ## Sliced archives (since 0.16.0)
 

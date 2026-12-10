@@ -10,12 +10,15 @@ import zipfile
 import pytest
 
 from app.modules.media.three_mf_profile import (
+    OtherSlicer,
     ProfileError,
     ProjectSlicer,
     read_profile,
     read_slicer,
+    read_slicer_identity,
 )
 from tests.fixtures.three_mf_projects import build_orca_project
+from tests.paths import FIXTURES_DIR
 
 
 def package(tmp_path, settings=None, *, raw=None, slices=None, duplicate=False):
@@ -245,11 +248,15 @@ class TestReadProfile:
             read_profile(path)
 
 
-def saved_by(tmp_path, model: str | bytes, *, root: str = "3D/3dmodel.model"):
+def saved_by(
+    tmp_path, model: str | bytes, *, root: str = "3D/3dmodel.model", settings=None
+):
     """A package whose root part is ``model``, read for the slicer that saved it."""
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(root, model)
+        if settings is not None:
+            archive.writestr("Metadata/project_settings.config", json.dumps(settings))
     path = tmp_path / "project.3mf"
     path.write_bytes(output.getvalue())
     return read_slicer(path)
@@ -267,11 +274,48 @@ def model_naming(*applications: str, after: str = "") -> str:
 
 
 class TestReadSlicer:
+    def test_padded_orca_alias_with_duplicate_tags_and_orca_settings(self, tmp_path):
+        model = model_naming("BambuStudio-02.06.00.51").replace(
+            "<resources/>",
+            '<metadata name="OrcaSlicer">2.4.0</metadata>' * 2 + "<resources/>",
+        )
+        assert (
+            saved_by(tmp_path, model, settings={"skin_infill_line_width": "110%"})
+            is ProjectSlicer.ORCA_SLICER
+        )
+
+    @pytest.mark.parametrize(
+        ("application", "tags", "settings"),
+        [
+            ("BambuStudio-02.09.02.65", ("2.5.3",), {}),
+            (
+                "BambuStudio-02.06.00.51",
+                ("2.4.0",),
+                {"ensure_vertical_shell_thickness": "enabled"},
+            ),
+            ("BambuStudio-02.06.00.51", ("2.4.0", "2.5.3"), {}),
+            ("BambuStudio-02.09.02.65", (), {"skin_infill_line_width": "110%"}),
+            ("OrcaSlicer-2.3.0", (), {"ensure_vertical_shell_thickness": "enabled"}),
+        ],
+    )
+    def test_refuses_conflicting_tags_or_dialect(
+        self, tmp_path, application, tags, settings
+    ):
+        metadata = "".join(
+            f'<metadata name="OrcaSlicer">{version}</metadata>' for version in tags
+        )
+        model = model_naming(application).replace(
+            "<resources/>", metadata + "<resources/>"
+        )
+        with pytest.raises(ProfileError, match="slicer_identity_ambiguous"):
+            saved_by(tmp_path, model, settings=settings)
+
     @pytest.mark.parametrize(
         ("application", "slicer"),
         [
             ("BambuStudio-02.09.02.62", ProjectSlicer.BAMBU_STUDIO),
             ("OrcaSlicer-2.3.0", ProjectSlicer.ORCA_SLICER),
+            ("BambuStudio-2.3.2", ProjectSlicer.ORCA_SLICER),
             ("OrcaSlicer", ProjectSlicer.ORCA_SLICER),
         ],
     )
@@ -287,13 +331,30 @@ class TestReadSlicer:
     def test_names_no_slicer_it_cannot_convert(self, tmp_path, application):
         assert saved_by(tmp_path, model_naming(application)) is None
 
+    @pytest.mark.parametrize(
+        ("application", "family", "version"),
+        [
+            ("PrusaSlicer-2.9.8", OtherSlicer.PRUSA_SLICER, "2.9.8"),
+            ("Creality_Print V7.3.3", OtherSlicer.CREALITY_PRINT, "7.3.3"),
+            ("Cura_SteamEngine 5.14.1", OtherSlicer.CURA, "5.14.1"),
+        ],
+    )
+    def test_identifies_other_slicers_without_offering_conversion(
+        self, tmp_path, application, family, version
+    ):
+        assert saved_by(tmp_path, model_naming(application)) is None
+        identity = read_slicer_identity(tmp_path / "project.3mf")
+        assert identity is not None
+        assert (identity.family, identity.version) == (family, version)
+
     def test_names_no_slicer_without_an_application(self, tmp_path):
         assert saved_by(tmp_path, model_naming()) is None
 
-    def test_names_no_slicer_when_two_applications_disagree(self, tmp_path):
+    def test_refuses_when_two_applications_disagree(self, tmp_path):
         model = model_naming("OrcaSlicer-2.3.0", "BambuStudio-02.09.02.62")
 
-        assert saved_by(tmp_path, model) is None
+        with pytest.raises(ProfileError, match="slicer_identity_ambiguous"):
+            saved_by(tmp_path, model)
 
     def test_ignores_metadata_after_the_resources(self, tmp_path):
         model = model_naming(
@@ -348,3 +409,33 @@ class TestReadSlicer:
 
         assert profile is not None
         assert profile.slicer is ProjectSlicer.ORCA_SLICER
+        assert read_slicer_identity(path).version == profile.slicer_version == "2.3.0"
+
+
+class TestSlicerCorpus:
+    @pytest.mark.parametrize(
+        ("name", "family", "version"),
+        [
+            ("orca-2.3.0", ProjectSlicer.ORCA_SLICER, "2.3.0"),
+            ("orca-2.3.2", ProjectSlicer.ORCA_SLICER, "2.3.2"),
+            ("orca-2.4.0", ProjectSlicer.ORCA_SLICER, "2.4.0"),
+            ("orca-2.5.3", ProjectSlicer.ORCA_SLICER, "2.5.3"),
+            ("bambu-02.09.02.65", ProjectSlicer.BAMBU_STUDIO, "02.09.02.65"),
+            ("bambu-resaved-by-orca", ProjectSlicer.ORCA_SLICER, "2.5.3"),
+        ],
+    )
+    def test_identifies_the_actual_slicer_that_saved_the_project(
+        self, name, family, version
+    ):
+        source = FIXTURES_DIR / "project-conversion" / f"{name}.3mf"
+        identity = read_slicer_identity(source)
+        assert identity is not None
+        assert (identity.family, identity.version) == (family, version)
+        profile = read_profile(source)
+        assert profile is not None
+        assert (profile.slicer, profile.slicer_version) == (family, version)
+
+    def test_refuses_a_bambu_resave_with_a_stale_orca_tag(self):
+        source = FIXTURES_DIR / "project-conversion" / "orca-resaved-by-bambu.3mf"
+        with pytest.raises(ProfileError, match="slicer_identity_ambiguous"):
+            read_slicer(source)
