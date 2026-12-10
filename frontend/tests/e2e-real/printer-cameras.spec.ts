@@ -176,6 +176,7 @@ test.describe("printer cameras", () => {
         "filter",
         /grayscale/,
       );
+      await expect(page.getByText("Stale", { exact: true })).toBeVisible();
       await captureEvidence(page, "camera-outage");
 
       const username = `camera-viewer-${suffix}`;

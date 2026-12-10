@@ -12,6 +12,7 @@ import {
 import { currentLocale, uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import { cameraAccessDenied } from "./queries";
+import "./viewer.css";
 
 const POLL_INTERVAL = 5_000;
 const STALE_AFTER = 10_000;
@@ -183,27 +184,26 @@ export function CameraFrameView({
       <div className="grid aspect-video max-h-128 place-items-center bg-preview-image-matte">
         {frame ? (
           <img
-            className={cn(
-              "h-full min-h-0 w-full object-contain",
-              (unavailable || stale) && "grayscale opacity-60",
-            )}
+            className="printer-camera-frame h-full min-h-0 w-full object-contain"
+            data-outdated={unavailable || stale}
             ref={image}
             alt={uiText("{value1} camera frame", { value1: name })}
           />
         ) : (
-          <div className="grid justify-items-center gap-2 p-4 text-sm text-muted-foreground">
+          <div
+            role={unavailable ? "status" : undefined}
+            className="grid justify-items-center gap-2 p-4 text-sm text-muted-foreground"
+          >
             <Camera className="size-5" aria-hidden />
             {unavailable ? uiText("Camera unavailable") : uiText("Waiting for camera…")}
           </div>
         )}
       </div>
-      {(timestamp || unavailable) && (
+      {timestamp && (
         <figcaption className="flex flex-wrap gap-3 border-t border-border bg-card px-3 py-2 text-xs text-muted-foreground">
-          {timestamp && (
-            <time dateTime={frame?.capturedAt}>
-              {uiText("Captured at {value1}", { value1: timestamp })}
-            </time>
-          )}
+          <time dateTime={frame?.capturedAt}>
+            {uiText("Captured at {value1}", { value1: timestamp })}
+          </time>
           {stale && <span className="text-warning">{uiText("Stale")}</span>}
           {unavailable && (
             <span role="status" className="text-destructive">
