@@ -18,6 +18,43 @@ export function marketplaceOrigin(url: string): string | null {
   }
 }
 
+/**
+ * Hide the frame when its exit transition ends, or at once when nothing
+ * animates (reduced motion). The returned function cancels a pending hide, so
+ * reopening mid-exit retargets from the visible pose.
+ */
+function hideAfterExit(frame: HTMLIFrameElement): () => void {
+  const view = frame.ownerDocument.defaultView;
+  const longest = view?.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    ? 0
+    : Math.max(
+        0,
+        ...(view?.getComputedStyle(frame).transitionDuration ?? "")
+          .split(",")
+          .map((value) => Number.parseFloat(value) * (value.trim().endsWith("ms") ? 1 : 1000))
+          .filter(Number.isFinite),
+      );
+  if (longest === 0) {
+    frame.hidden = true;
+    return () => {};
+  }
+  const done = new AbortController();
+  const hide = () => {
+    done.abort();
+    frame.hidden = true;
+  };
+  frame.addEventListener("transitionend", (event) => event.target === frame && hide(), {
+    signal: done.signal,
+  });
+  // A transition that never starts sends no transitionend.
+  const timer = setTimeout(hide, longest + EXIT_GRACE_MS);
+  done.signal.addEventListener("abort", () => clearTimeout(timer));
+  return () => done.abort();
+}
+
+/** Covers a frame that finishes after the computed transition time. */
+const EXIT_GRACE_MS = 50;
+
 /** Hide the iframe without destroying its extension-owned transfer controller. */
 export function mountMarketplacePanel(
   url: string,
@@ -40,16 +77,63 @@ export function mountMarketplacePanel(
   frame.id = "printstash-import-frame";
   frame.title = "PrintStash import panel";
   frame.hidden = true;
+  frame.dataset.state = "closed";
+  const isOpen = () => frame.dataset.state === "open";
+  let settleExit: (() => void) | null = null;
   const setOpen = (open: boolean, restoreFocus = true) => {
     if (open && !frame.hasAttribute("src")) frame.src = url;
-    frame.hidden = !open;
+    settleExit?.();
+    if (open) {
+      frame.inert = false;
+      if (frame.hidden) {
+        frame.hidden = false;
+        // Commit the closed pose so the entrance animates from it.
+        frame.getBoundingClientRect();
+      }
+      frame.dataset.state = "open";
+    } else {
+      frame.dataset.state = "closed";
+      // Closed panels stop taking input at once; they hide when the exit ends.
+      frame.inert = true;
+      settleExit = hideAfterExit(frame);
+    }
     button.setAttribute("aria-expanded", String(open));
     button.setAttribute("aria-label", open ? "Close PrintStash panel" : "Import to PrintStash");
     if (!open && restoreFocus) button.focus();
   };
-  button.addEventListener("click", () => setOpen(frame.hidden === true));
+  // Some marketplaces stop every click in the capture phase before it reaches
+  // this shadow root (Cults3D does). The gestures that produce a click still
+  // arrive, so one that ends without its click activates the launcher itself.
+  let clickExpected = false;
+  let pressed = false;
+  const activate = () => {
+    clickExpected = false;
+    setOpen(!isOpen());
+  };
+  const expectClick = (gesture: Event) => {
+    clickExpected = true;
+    // A browser dispatches the click in the same task as the gesture.
+    setTimeout(() => clickExpected && !gesture.defaultPrevented && activate(), 0);
+  };
+  button.addEventListener("click", activate);
+  button.addEventListener("pointerdown", (event) => {
+    pressed = event.button === 0;
+  });
+  button.addEventListener("pointerleave", () => {
+    pressed = false;
+  });
+  button.addEventListener("pointerup", (event) => {
+    if (pressed && event.button === 0) expectClick(event);
+    pressed = false;
+  });
+  button.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.repeat) expectClick(event);
+  });
+  button.addEventListener("keyup", (event) => {
+    if (event.key === " ") expectClick(event);
+  });
   shadow.addEventListener("keydown", (event) => {
-    if (event instanceof KeyboardEvent && event.key === "Escape" && !frame.hidden) {
+    if (event instanceof KeyboardEvent && event.key === "Escape" && isOpen()) {
       event.preventDefault();
       setOpen(false);
     }

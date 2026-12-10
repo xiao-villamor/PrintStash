@@ -33,6 +33,7 @@ from app.db.models import (
 )
 from app.db.projections import content_changed
 from app.modules.identity.rbac import effective_collection_role, role_allows
+from app.modules.storage.storage_backend.contracts import StorageTier
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
     PreparedOwnedDeletion,
@@ -291,6 +292,8 @@ def _merge_sources(
             required_proof=True,
             resource_kind="model_source_cover",
             resource_id=obsolete_cover.id,
+            allow_unverified=get_backend().capabilities.tier
+            is not StorageTier.VERIFIED,
         )
         if obsolete_cover is not None and target_cover is not None
         else None

@@ -1,11 +1,19 @@
 import { vaultFetch } from "./vault-fetch.ts";
 import { uploadSlotBytes } from "./slot-upload.ts";
-import type { ByteProgress } from "./transfer-progress.ts";
+import {
+  captureTransferFetch,
+  stallGuard,
+  type ByteProgress,
+  type TransferUpdate,
+} from "./transfer-progress.ts";
+import { CaptureFailure, isAbort } from "./capture-failure.ts";
+import type { ProviderTransfer } from "./provider-adapter.ts";
 import type { ImportIntent } from "./import-status.ts";
 import { validateCaptureProfile } from "./print-profile.ts";
 import type { CaptureSourceDraft, BrowserCaptureMessage } from "./capture-adapter.ts";
 import { CaptureAuthenticationError, CaptureResponseError } from "./core.ts";
 import {
+  CAPTURE_CLEANUP_TIMEOUT_MS,
   CAPTURE_MAX_FILE_SIZE_BYTES,
   CAPTURE_MAX_TOTAL_SIZE_BYTES,
   CaptureCapacityError,
@@ -15,6 +23,24 @@ import {
 } from "./capture-transport.ts";
 
 export type CaptureCandidate = BrowserCaptureMessage["candidates"][number];
+
+/** A request that carries no file bytes: session, declarations, finalize. */
+export const CONTROL_REQUEST_TIMEOUT_MS = 60_000;
+/** A single upload part, at most 8 MiB. */
+export const PART_REQUEST_TIMEOUT_MS = 120_000;
+/** A download or whole-file upload fails only after this long without progress. */
+export const TRANSFER_STALL_MS = 60_000;
+
+function stalledFailure(direction: "download" | "upload", cause: unknown): CaptureFailure {
+  return new CaptureFailure(
+    direction === "download" ? "capture_download_stalled" : "capture_vault_slot_upload_stalled",
+    direction === "download"
+      ? "The download stopped receiving data. Import again to continue; files already sent are kept."
+      : "The upload to PrintStash stopped making progress. Import again to continue; files already sent are kept.",
+    "retry",
+    { providerCode: "timeout", cause },
+  );
+}
 export class CaptureRecoveryError extends CaptureResponseError {
   constructor(message: string, code?: string) {
     super(message, code);
@@ -137,33 +163,98 @@ export async function captureSequentialFiles(options: {
     download(signal?: AbortSignal): Promise<BrowserCaptureFile>;
   }>;
   candidates: CaptureCandidate[];
-  download(candidate: CaptureCandidate, signal?: AbortSignal): Promise<BrowserCaptureFile>;
+  /** Fetch one file's bytes. Report progress: a download without any is stopped. */
+  download(candidate: CaptureCandidate, transfer: ProviderTransfer): Promise<BrowserCaptureFile>;
   storage: {
     get(keys: string | string[]): Promise<Record<string, unknown>>;
     set(values: Record<string, unknown>): Promise<void>;
     remove(keys: string | string[]): Promise<void>;
   };
   progress(message: string): void;
-  /** Bytes of the file being sent, when it goes in parts. */
-  uploadProgress?: ByteProgress;
+  /** How far the whole selection has moved, with the bytes of the file in flight. */
+  transferProgress?: (update: TransferUpdate) => void;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
+  /** Waits before resending bytes; tests shorten them. */
+  retryDelaysMs?: readonly number[];
 }): Promise<{ id: number }> {
   const { vault, authorization, source, candidates, storage, signal, progress } = options;
+  // Each file and gallery image is one unit: half for its download, half for
+  // its upload. A unit already confirmed by an earlier attempt counts as done.
+  let units = candidates.length;
+  let unit = 0;
+  function moved(phase: TransferUpdate["phase"], loaded: number, total: number | null) {
+    const within = total !== null && total > 0 ? Math.min(1, loaded / total) : 0;
+    const share = phase === "download" ? within / 2 : (1 + within) / 2;
+    options.transferProgress?.({
+      fraction: Math.min(1, (unit + share) / Math.max(1, units)),
+      phase,
+      loaded,
+      total,
+    });
+  }
+  const uploadMoved: ByteProgress = (loaded, total) => moved("upload", loaded, total);
   const fetchImpl = options.fetchImpl ?? vaultFetch;
   const base = vault.replace(/\/$/, "");
   const headers = { Authorization: `Bearer ${authorization}`, "Content-Type": "application/json" };
-  async function request(path: string, init?: RequestInit): Promise<Response> {
-    const result = await fetchImpl(`${base}/api/v1/inbox${path}`, {
+  async function request(
+    path: string,
+    init?: RequestInit,
+    limit: AbortSignal = AbortSignal.timeout(CONTROL_REQUEST_TIMEOUT_MS),
+    send: typeof fetch = fetchImpl,
+  ): Promise<Response> {
+    const result = await send(`${base}/api/v1/inbox${path}`, {
       ...init,
       headers: { ...headers, ...init?.headers },
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(120_000)])
-        : AbortSignal.timeout(120_000),
+      signal: signal ? AbortSignal.any([signal, limit]) : limit,
     });
     if (result.status === 401) throw new CaptureAuthenticationError();
     if (result.status === 507) throw new CaptureCapacityError("staging_capacity_exceeded");
     return result;
+  }
+  /**
+   * Send slot bytes. A part has a per-request limit; a whole file has none, only
+   * a stall limit that its upload progress resets.
+   */
+  async function sendBytes(path: string, init: RequestInit): Promise<Response> {
+    if (!(init.body instanceof Blob))
+      return request(path, init, AbortSignal.timeout(PART_REQUEST_TIMEOUT_MS));
+    // Without upload progress nothing could reset a stall limit, and a slow
+    // upload would be cut off. An injected fetch, or a context without XHR,
+    // sends the file until it ends or the import is cancelled.
+    if (options.fetchImpl || typeof XMLHttpRequest === "undefined")
+      return request(path, init, new AbortController().signal);
+    const guard = stallGuard(undefined, TRANSFER_STALL_MS);
+    const transferFetch = captureTransferFetch((loaded, total) => {
+      guard.kick();
+      uploadMoved(loaded, total);
+    }, vaultFetch);
+    try {
+      return await request(path, init, guard.signal, transferFetch);
+    } catch (error) {
+      if (guard.stalled && isAbort(error)) throw stalledFailure("upload", error);
+      throw error;
+    } finally {
+      guard.dispose();
+    }
+  }
+  /** Download one file, stopping it only when it makes no progress. */
+  async function downloadFile(candidate: CaptureCandidate): Promise<BrowserCaptureFile> {
+    const guard = stallGuard(signal, TRANSFER_STALL_MS);
+    try {
+      return await options.download(candidate, {
+        signal: guard.signal,
+        progress: (loaded, total) => {
+          guard.kick();
+          moved("download", loaded, total);
+        },
+      });
+    } catch (error) {
+      if (guard.stalled && isAbort(error)) throw stalledFailure("download", error);
+      throw error;
+    } finally {
+      guard.dispose();
+    }
   }
   // Older releases route this probe to /inbox/{item_id}, which can fail
   // path validation or reject a paired-device credential.
@@ -181,20 +272,25 @@ export async function captureSequentialFiles(options: {
     support.upload_parts === true;
   const sendSlot = (slotId: string, file: Blob, mediaType: string) =>
     uploadSlotBytes({
-      send: request,
+      send: sendBytes,
       server: base,
       slotId,
       file,
       mediaType,
       parts,
-      progress: options.uploadProgress,
+      progress: uploadMoved,
+      signal,
+      ...(options.retryDelaysMs ? { retryDelaysMs: options.retryDelaysMs } : {}),
     });
   if (capability === null || capability.status === 404 || (capability.ok && !resumable)) {
     if (options.gallery?.length)
       throw new CaptureRecoveryError("Update PrintStash to preserve the provider gallery.");
     // Older servers retain their established transport and validation contract.
     const files: BrowserCaptureFile[] = [];
-    for (const candidate of candidates) files.push(await options.download(candidate, signal));
+    for (const [index, candidate] of candidates.entries()) {
+      unit = index;
+      files.push(await downloadFile(candidate));
+    }
     const result = await captureRichFiles({
       ...options,
       onReady: undefined,
@@ -283,7 +379,15 @@ export async function captureSequentialFiles(options: {
   const profiles = Object.fromEntries(
     candidates.filter((c) => c.profile).map((c) => [c.id, validateCaptureProfile(c.profile, c.id)]),
   );
-  const key = `capture-request:${await digest(new TextEncoder().encode(JSON.stringify([base, authorization, source.canonical_url, candidates.map((c) => c.id).sort(), ...(images ? [images.map((image) => [image.id, image.filename])] : [])])).buffer)}`;
+  const account =
+    typeof support === "object" && support !== null && "owner_user_id" in support
+      ? support.owner_user_id
+      : undefined;
+  if (typeof account !== "number" || !Number.isSafeInteger(account) || account <= 0)
+    throw new CaptureRecoveryError("PrintStash returned invalid capture capabilities.");
+  // The account, not the credential, owns a recoverable capture: an API-key
+  // connection signs in again each time the popup opens.
+  const key = `capture-request:${await digest(new TextEncoder().encode(JSON.stringify([base, account, source.canonical_url, candidates.map((c) => c.id).sort(), ...(images ? [images.map((image) => [image.id, image.filename])] : [])])).buffer)}`;
   const saved = (await storage.get(key))[key];
   const requestKey =
     typeof saved === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(saved) ? saved : crypto.randomUUID();
@@ -367,155 +471,195 @@ export async function captureSequentialFiles(options: {
     throw new CaptureRecoveryError(
       "Reselect the original cover to continue this capture. Confirmed model files are preserved.",
     );
-  let total = session.slots
-    .filter((s) => s.state === "uploaded")
-    .reduce((sum, s) => sum + s.size_bytes, 0);
-  for (const [index, candidate] of candidates.entries()) {
-    if (session.slots.some((s) => s.source_file_id === candidate.id && s.state === "uploaded"))
-      continue;
-    progress(`Downloading ${index + 1}/${candidates.length}: ${candidate.filename}`);
-    const upload = await options.download(
-      candidate,
-      signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(120_000)])
-        : AbortSignal.timeout(120_000),
-    );
-    total += upload.file.size;
-    if (upload.file.size > CAPTURE_MAX_FILE_SIZE_BYTES || total > CAPTURE_MAX_TOTAL_SIZE_BYTES)
-      throw new CaptureRecoveryError("Capture exceeds the supported size limit.");
-    const checksum = await digest(await upload.file.arrayBuffer());
-    const declared = await request(`/${session.item.id}/capture-files`, {
-      method: "POST",
-      body: JSON.stringify({
-        id: candidate.id,
-        filename: upload.filename,
-        media_type: upload.mediaType,
-        size_bytes: upload.file.size,
-        sha256: checksum,
-      }),
-    });
-    if (!declared.ok)
-      throw await CaptureRecoveryError.from(
-        declared,
-        `PrintStash could not reserve the next file (${declared.status}). Confirmed files remain available until staging expires.`,
-      );
-    const slot: unknown = await declared.json();
-    if (
-      typeof slot !== "object" ||
-      slot === null ||
-      !("id" in slot) ||
-      typeof slot.id !== "string" ||
-      !slot.id ||
-      !("source_file_id" in slot) ||
-      slot.source_file_id !== candidate.id ||
-      !("filename" in slot) ||
-      slot.filename !== upload.filename ||
-      !("sha256" in slot) ||
-      slot.sha256 !== checksum ||
-      !("size_bytes" in slot) ||
-      slot.size_bytes !== upload.file.size ||
-      !("media_type" in slot) ||
-      slot.media_type !== upload.mediaType
-    )
-      throw new CaptureRecoveryError(
-        "PrintStash returned an invalid capture slot receipt. No bytes were sent to that slot.",
-      );
-    progress(`Transferring ${index + 1}/${candidates.length}: ${candidate.filename}`);
-    const uploaded = await sendSlot(slot.id, upload.file, upload.mediaType);
-    if (!uploaded.ok)
-      throw await CaptureRecoveryError.from(
-        uploaded,
-        `Transfer interrupted (${uploaded.status}). Reopen this source to recover confirmed files.`,
-      );
-  }
-  if (images) {
-    for (const [position, image] of images.entries()) {
-      if (
-        session.slots.some((slot) => slot.imagePosition === position && slot.state === "uploaded")
-      )
+  // A capture that confirmed no bytes is released when its transfer fails,
+  // so it never holds the publication. One with confirmed bytes stays for
+  // recovery. A receipt that does not match this request stays as well: the
+  // user recovers it by reselecting the original files.
+  let bytesConfirmed = session.slots.some((slot) => slot.state === "uploaded");
+  try {
+    let total = session.slots
+      .filter((s) => s.state === "uploaded")
+      .reduce((sum, s) => sum + s.size_bytes, 0);
+    units = candidates.length + (images?.length ?? 0);
+    for (const [index, candidate] of candidates.entries()) {
+      unit = index;
+      if (session.slots.some((s) => s.source_file_id === candidate.id && s.state === "uploaded"))
         continue;
-      progress(`Downloading gallery image ${position + 1}/${images.length}`);
-      const upload = await image.download(signal);
-      if (
-        upload.filename !== image.filename ||
-        upload.file.size === 0 ||
-        upload.file.size > 15 * 1024 * 1024 ||
-        !["image/jpeg", "image/png", "image/webp", "image/gif"].includes(upload.mediaType)
-      )
-        throw new CaptureRecoveryError(
-          "The provider image is unsupported or exceeds 15 MiB. Confirmed files are preserved.",
-        );
+      progress(`Downloading ${index + 1}/${candidates.length}: ${candidate.filename}`);
+      moved("download", 0, null);
+      const upload = await downloadFile(candidate);
       total += upload.file.size;
-      if (total > CAPTURE_MAX_TOTAL_SIZE_BYTES)
+      if (upload.file.size > CAPTURE_MAX_FILE_SIZE_BYTES || total > CAPTURE_MAX_TOTAL_SIZE_BYTES)
         throw new CaptureRecoveryError("Capture exceeds the supported size limit.");
       const checksum = await digest(await upload.file.arrayBuffer());
-      const reserved = await request(`/${session.item.id}/capture-images/${position}`, {
+      const declared = await request(`/${session.item.id}/capture-files`, {
         method: "POST",
         body: JSON.stringify({
-          id: image.id,
-          filename: image.filename,
+          id: candidate.id,
+          filename: upload.filename,
           media_type: upload.mediaType,
           size_bytes: upload.file.size,
           sha256: checksum,
         }),
       });
-      if (!reserved.ok)
+      if (!declared.ok)
         throw await CaptureRecoveryError.from(
-          reserved,
-          `Could not reserve gallery image (${reserved.status}). Confirmed files are preserved.`,
+          declared,
+          `PrintStash could not reserve the next file (${declared.status}). Confirmed files remain available until staging expires.`,
         );
-      const slot: unknown = await reserved.json();
+      const slot: unknown = await declared.json();
       if (
         typeof slot !== "object" ||
         slot === null ||
         !("id" in slot) ||
         typeof slot.id !== "string" ||
         !slot.id ||
-        !("image_position" in slot) ||
-        slot.image_position !== position ||
+        !("source_file_id" in slot) ||
+        slot.source_file_id !== candidate.id ||
+        !("filename" in slot) ||
+        slot.filename !== upload.filename ||
         !("sha256" in slot) ||
         slot.sha256 !== checksum ||
         !("size_bytes" in slot) ||
         slot.size_bytes !== upload.file.size ||
-        !("filename" in slot) ||
-        slot.filename !== image.filename ||
         !("media_type" in slot) ||
-        slot.media_type !== upload.mediaType ||
-        !("role" in slot) ||
-        slot.role !== "cover"
+        slot.media_type !== upload.mediaType
       )
-        throw new CaptureRecoveryError("Invalid gallery slot receipt. No image bytes were sent.");
-      progress(`Transferring gallery image ${position + 1}/${images.length}`);
+        throw new CaptureRecoveryError(
+          "PrintStash returned an invalid capture slot receipt. No bytes were sent to that slot.",
+        );
+      progress(`Transferring ${index + 1}/${candidates.length}: ${candidate.filename}`);
+      moved("upload", 0, null);
       const uploaded = await sendSlot(slot.id, upload.file, upload.mediaType);
       if (!uploaded.ok)
         throw await CaptureRecoveryError.from(
           uploaded,
-          `Gallery transfer interrupted (${uploaded.status}). Reopen this source to recover confirmed files.`,
+          `Transfer interrupted (${uploaded.status}). Reopen this source to recover confirmed files.`,
+        );
+      bytesConfirmed = true;
+    }
+    if (images) {
+      for (const [position, image] of images.entries()) {
+        if (
+          session.slots.some((slot) => slot.imagePosition === position && slot.state === "uploaded")
+        )
+          continue;
+        unit = candidates.length + position;
+        progress(`Downloading gallery image ${position + 1}/${images.length}`);
+        moved("download", 0, null);
+        const upload = await image.download(signal);
+        if (
+          upload.filename !== image.filename ||
+          upload.file.size === 0 ||
+          upload.file.size > 15 * 1024 * 1024 ||
+          !["image/jpeg", "image/png", "image/webp", "image/gif"].includes(upload.mediaType)
+        )
+          throw new CaptureRecoveryError(
+            "The provider image is unsupported or exceeds 15 MiB. Confirmed files are preserved.",
+          );
+        total += upload.file.size;
+        if (total > CAPTURE_MAX_TOTAL_SIZE_BYTES)
+          throw new CaptureRecoveryError("Capture exceeds the supported size limit.");
+        const checksum = await digest(await upload.file.arrayBuffer());
+        const reserved = await request(`/${session.item.id}/capture-images/${position}`, {
+          method: "POST",
+          body: JSON.stringify({
+            id: image.id,
+            filename: image.filename,
+            media_type: upload.mediaType,
+            size_bytes: upload.file.size,
+            sha256: checksum,
+          }),
+        });
+        if (!reserved.ok)
+          throw await CaptureRecoveryError.from(
+            reserved,
+            `Could not reserve gallery image (${reserved.status}). Confirmed files are preserved.`,
+          );
+        const slot: unknown = await reserved.json();
+        if (
+          typeof slot !== "object" ||
+          slot === null ||
+          !("id" in slot) ||
+          typeof slot.id !== "string" ||
+          !slot.id ||
+          !("image_position" in slot) ||
+          slot.image_position !== position ||
+          !("sha256" in slot) ||
+          slot.sha256 !== checksum ||
+          !("size_bytes" in slot) ||
+          slot.size_bytes !== upload.file.size ||
+          !("filename" in slot) ||
+          slot.filename !== image.filename ||
+          !("media_type" in slot) ||
+          slot.media_type !== upload.mediaType ||
+          !("role" in slot) ||
+          slot.role !== "cover"
+        )
+          throw new CaptureRecoveryError("Invalid gallery slot receipt. No image bytes were sent.");
+        progress(`Transferring gallery image ${position + 1}/${images.length}`);
+        moved("upload", 0, null);
+        const uploaded = await sendSlot(slot.id, upload.file, upload.mediaType);
+        if (!uploaded.ok)
+          throw await CaptureRecoveryError.from(
+            uploaded,
+            `Gallery transfer interrupted (${uploaded.status}). Reopen this source to recover confirmed files.`,
+          );
+        bytesConfirmed = true;
+      }
+    }
+    if (coverSlot?.cover && coverSlot.state === "pending" && preparedCover) {
+      progress("Transferring selected cover…");
+      const uploaded = await sendSlot(
+        coverSlot.cover.id,
+        preparedCover.file,
+        preparedCover.declaration.media_type,
+      );
+      if (!uploaded.ok)
+        throw await CaptureRecoveryError.from(
+          uploaded,
+          `Cover transfer interrupted (${uploaded.status}). Confirmed model files are preserved.`,
         );
     }
-  }
-  if (coverSlot?.cover && coverSlot.state === "pending" && preparedCover) {
-    progress("Transferring selected cover…");
-    const uploaded = await sendSlot(
-      coverSlot.cover.id,
-      preparedCover.file,
-      preparedCover.declaration.media_type,
-    );
-    if (!uploaded.ok)
+    unit = units;
+    moved("upload", 0, null);
+    progress("Transfer complete. Preparing review…");
+    const finalized = await request(`/${session.item.id}/capture-upload-finalize`, {
+      method: "POST",
+    });
+    if (!finalized.ok)
       throw await CaptureRecoveryError.from(
-        uploaded,
-        `Cover transfer interrupted (${uploaded.status}). Confirmed model files are preserved.`,
+        finalized,
+        `Could not confirm review (${finalized.status}). Reopen this source to recover the capture.`,
       );
+    await storage.remove(key);
+    return session.item;
+  } catch (error) {
+    if (!bytesConfirmed) {
+      await releaseCapture(fetchImpl, base, authorization, session.item.id);
+      await storage.remove(key);
+    }
+    throw error;
   }
-  progress("Transfer complete. Preparing review…");
-  const finalized = await request(`/${session.item.id}/capture-upload-finalize`, {
-    method: "POST",
-  });
-  if (!finalized.ok)
-    throw await CaptureRecoveryError.from(
-      finalized,
-      `Could not confirm review (${finalized.status}). Reopen this source to recover the capture.`,
-    );
-  await storage.remove(key);
-  return session.item;
+}
+
+/**
+ * Dismiss a capture that holds no confirmed bytes. Best effort: the server
+ * also replaces it at the next capture of the same publication.
+ */
+async function releaseCapture(
+  fetchImpl: typeof fetch,
+  base: string,
+  authorization: string,
+  itemId: number,
+): Promise<void> {
+  try {
+    await fetchImpl(`${base}/api/v1/inbox/${itemId}/capture-upload`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${authorization}` },
+      signal: AbortSignal.timeout(CAPTURE_CLEANUP_TIMEOUT_MS),
+    });
+  } catch {
+    // Keep the original failure; the server supersedes the item later.
+  }
 }

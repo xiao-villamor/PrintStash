@@ -553,6 +553,59 @@ def _require_target(session: Session, user: User, collection_id: int | None) -> 
         raise OperationError("collection_not_found", kind=ErrorKind.NOT_FOUND)
 
 
+def _open_captures_of_source(
+    session: Session, user: User, source_url: str
+) -> list[InboxItem]:
+    """The user's live Pending Imports of this publication, serialized with creation."""
+    # Serialize the publication check with creation, including on SQLite.
+    session.exec(
+        sql_update(User)
+        .where(col(User.id) == user.id)
+        .values(updated_at=col(User.updated_at))
+        .execution_options(synchronize_session=False)
+    )
+    matches = col(InboxItem.source_url) == source_url
+    identity = _publication_key(source_url)
+    if identity:
+        matches = or_(matches, col(InboxItem.source_identity_key) == identity)
+    return list(
+        session.exec(
+            select(InboxItem)
+            .where(
+                InboxItem.owner_user_id == user.id,
+                matches,
+                col(InboxItem.state).not_in(
+                    [InboxItemState.DISMISSED, InboxItemState.FAILED]
+                ),
+            )
+            .order_by(col(InboxItem.id))
+        ).all()
+    )
+
+
+def _is_unfinalized_browser_transfer(session: Session, row: InboxItem) -> bool:
+    """A browser capture still waiting for the extension's bytes.
+
+    A browser item in `captured` with a request key or capture slots belongs to
+    an extension transfer. Without either it is a URL capture that the resolve
+    Work Source is about to fetch, which is real pending work.
+    """
+    if row.source_kind != InboxSourceKind.BROWSER:
+        return False
+    if row.state != InboxItemState.CAPTURED:
+        return False
+    if row.capture_request_key is not None:
+        return True
+    return (
+        session.exec(
+            select(CaptureUploadSlot.id).where(
+                CaptureUploadSlot.inbox_item_id == row.id
+            )
+        ).first()
+        is not None
+    )
+
+
 def _capture_intent(
     session: Session,
     user: User,
@@ -563,27 +616,23 @@ def _capture_intent(
 ) -> tuple[InboxImportIntent, InboxReviewReason | None]:
     reason = None
     if intent is not None:
-        # Serialize the publication check with creation, including on SQLite.
-        session.exec(
-            sql_update(User)
-            .where(col(User.id) == user.id)
-            .values(updated_at=col(User.updated_at))
-            .execution_options(synchronize_session=False)
-        )
-        matches = col(InboxItem.source_url) == source_url
-        identity = _publication_key(source_url)
-        if identity:
-            matches = or_(matches, col(InboxItem.source_identity_key) == identity)
-        previous = session.exec(
-            select(InboxItem.state).where(
-                InboxItem.owner_user_id == user.id,
-                matches,
-                col(InboxItem.state).not_in(
-                    [InboxItemState.DISMISSED, InboxItemState.FAILED]
-                ),
-            )
-        ).all()
-        if any(state != InboxItemState.COMPLETED for state in previous):
+        previous = _open_captures_of_source(session, user, source_url)
+        abandoned = [
+            row for row in previous if _is_unfinalized_browser_transfer(session, row)
+        ]
+        if abandoned and len(abandoned) == sum(
+            row.state != InboxItemState.COMPLETED for row in previous
+        ):
+            # A transfer the extension never finalized blocks nothing: the
+            # popup closed, a download failed or the selection changed. The
+            # user's new capture replaces it through the exact slot and lease
+            # release of an ordinary dismissal. Dismissal commits, which ends
+            # the serialization below, so the check runs once more and refuses
+            # anything that appeared in the gap.
+            for row in abandoned:
+                dismiss(session, row)
+            previous = _open_captures_of_source(session, user, source_url)
+        if any(row.state != InboxItemState.COMPLETED for row in previous):
             raise OperationError("capture_already_pending", kind=ErrorKind.CONFLICT)
         if previous and not import_again and intent == InboxImportIntent.IMPORT:
             reason = InboxReviewReason.ALREADY_IMPORTED
@@ -1693,6 +1742,36 @@ def _attach_capture_cover(
     # Test doubles and legacy adapters may acknowledge without returning the
     # ownership write; production publication always returns it.
     return result if isinstance(result, source_covers.SourceCoverCandidate) else True
+
+
+def _prepare_stale_gallery(
+    session: Session, cover_writes: list[source_covers.SourceCoverCandidate]
+) -> list[source_covers.StaleSourceImage]:
+    """Images an earlier capture left past this capture's gallery.
+
+    Only a source whose cover this capture replaced is trimmed: a capture that
+    carried no images leaves the earlier gallery in place.
+    """
+    counts: dict[int, int] = {}
+    for candidate in cover_writes:
+        source_id = candidate.provenance_source_id
+        counts[source_id] = max(counts.get(source_id, 0), candidate.position + 1)
+    replaced = {
+        candidate.provenance_source_id
+        for candidate in cover_writes
+        if candidate.position == 0
+    }
+    backend = get_backend()
+    return [
+        stale
+        for source_id in sorted(replaced)
+        for stale in source_covers.prepare_stale_images(
+            session,
+            backend,
+            provenance_source_id=source_id,
+            image_count=counts[source_id],
+        )
+    ]
 
 
 def finalize_capture_upload(session: Session, user: User, item_id: int) -> InboxItem:
@@ -3400,6 +3479,7 @@ def _finish_import(
         if row is None:
             return
         cover_writes: list[source_covers.SourceCoverCandidate] = []
+        stale_images: list[source_covers.StaleSourceImage] = []
         # The cover intent uses a separate engine-bound transaction. Keep this
         # terminalization session in ``no_autoflush`` until that intent commit
         # is complete; otherwise result upserts or Inbox state assignment can
@@ -3484,6 +3564,8 @@ def _finish_import(
                                 image_result, source_covers.SourceCoverCandidate
                             ):
                                 cover_writes.append(image_result)
+                    if not row.retryable:
+                        stale_images = _prepare_stale_gallery(session, cover_writes)
                 # Byte publication above precedes the short authority transaction.
                 # Never clean staging or commit completion across a retry.
                 if not _lock_import_completion(session, item_id, execution):
@@ -3502,6 +3584,8 @@ def _finish_import(
                         row.retryable = True
                 for cover_write in cover_writes:
                     source_covers.attach_candidate(session, cover_write)
+                for stale in stale_images:
+                    source_covers.detach_stale_image(session, stale)
                 if not row.retryable and not _cleanup_capture_slots(
                     session,
                     row,
@@ -3529,6 +3613,8 @@ def _finish_import(
             session.flush()
             for cover_write in cover_writes:
                 source_covers.adopt_candidate(session, cover_write)
+            for stale in stale_images:
+                source_covers.retire_stale_image(session, stale)
             session.commit()
         except Exception:
             session.rollback()

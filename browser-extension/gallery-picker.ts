@@ -28,17 +28,34 @@ export function galleryPicker(images: SourceGalleryImage[] | null) {
     thumbnail.alt = "";
     thumbnail.loading = "lazy";
     thumbnail.referrerPolicy = "no-referrer";
+    // A decoded image fades in inside its fixed frame; a cached one shows at once.
+    thumbnail.addEventListener("load", () => (thumbnail.dataset.loaded = "true"), { once: true });
     thumbnail.src = image.url;
+    if (thumbnail.complete && thumbnail.naturalWidth > 0) thumbnail.dataset.loaded = "true";
     const input = document.createElement("input");
     input.type = "checkbox";
     input.checked = true;
+    input.setAttribute("aria-label", name);
+    const number = document.createElement("span");
+    number.textContent = String(index + 1);
+    number.setAttribute("aria-hidden", "true");
+    // The cover choice stays in the select; this marks it on the image itself.
+    const coverTag = document.createElement("span");
+    coverTag.className = "gallery-cover-tag";
+    coverTag.textContent = "Cover";
+    coverTag.setAttribute("aria-hidden", "true");
     const caption = document.createElement("span");
     caption.className = "gallery-caption";
-    caption.append(input, name);
+    caption.append(input, number, coverTag);
     option.append(thumbnail, caption);
     grid.append(option);
-    return { image, name, input };
+    return { image, name, input, option };
   });
+
+  function markCover() {
+    for (const { image, input, option } of options)
+      option.toggleAttribute("data-cover", input.checked && image.id === cover.value);
+  }
 
   function update() {
     const previousCover = cover.value;
@@ -49,6 +66,7 @@ export function galleryPicker(images: SourceGalleryImage[] | null) {
     cover.disabled = included.length < 2;
     cover.replaceChildren(...included.map(({ image, name }) => new Option(name, image.id)));
     if (included.some(({ image }) => image.id === previousCover)) cover.value = previousCover;
+    markCover();
   }
 
   toggleAll.addEventListener("click", () => {
@@ -57,6 +75,7 @@ export function galleryPicker(images: SourceGalleryImage[] | null) {
     update();
   });
   grid.addEventListener("change", update);
+  cover.addEventListener("change", markCover);
   element.append(toggleAll, grid, coverLabel);
   update();
 

@@ -28,6 +28,7 @@ describe("BrowserProviderAdapter", () => {
         query: vi
           .fn()
           .mockResolvedValue([{ id: 9, url: "https://www.printables.com/model/9-safe" }]),
+        get: vi.fn().mockResolvedValue({ id: 9, url: "https://www.printables.com/model/9-safe" }),
         create: vi.fn().mockResolvedValue(undefined),
       },
       scripting: {
