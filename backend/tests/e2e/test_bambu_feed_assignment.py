@@ -262,7 +262,7 @@ async def test_files_and_immediate_send_share_an_uncertain_dispatch_lease(
 
     viewer = build_user(e2e_db, username="dispatch-viewer")
     grant_printer_role(e2e_db, viewer, printer, PrinterRole.VIEW)
-    token = create_access_token(viewer.id, viewer.username)
+    token = create_access_token(viewer.id, viewer.username, scope="user")
     denied = await api.post(
         resolve,
         json={"resolution": "did_not_print"},

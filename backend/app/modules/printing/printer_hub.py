@@ -303,11 +303,11 @@ def _identityless_filename_match_allowed(
     External rows with missing or zero IDs have the same filename-only evidence
     as provider-neutral reports; typed external rows still require identity.
     """
-    return (
-        not bambu_printer
-        or candidate.source == "vault"
-        or not _bambu_identity(candidate)
-    )
+    if not bambu_printer:
+        return True
+    if candidate.state == PrintJobState.UPLOADING:
+        return False
+    return candidate.source == "vault" or not _bambu_identity(candidate)
 
 
 def _bambu_project_task_transition(

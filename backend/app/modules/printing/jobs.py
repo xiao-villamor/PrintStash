@@ -25,13 +25,12 @@ from app.core.time import utcnow
 from app.db.models import (
     JobKind,
     LaneName,
-    PrinterDispatchLease,
     PrintJob,
     PrintJobState,
     WorkPriority,
 )
 from app.db.scopes import live
-from app.modules.printing.dispatch_leases import DISPATCH_LEASE_MAX_AGE
+from app.modules.printing.dispatch_leases import stranded_attempts
 from app.modules.work.async_steps import run_async
 from app.modules.work.contracts import JobContext, JobDefinition, Step, WorkItem
 from app.modules.work.sources import clear_idle, idle_window, mark_idle
@@ -81,29 +80,14 @@ class DispatchSource:
             col(PrintJob.hold_reason).is_(None),
             live(PrintJob),
         )
-        stranded = (
-            select(PrintJob.id)
-            .outerjoin(
-                PrinterDispatchLease,
-                col(PrinterDispatchLease.job_id) == col(PrintJob.id),
-            )
-            .where(
-                PrintJob.state == PrintJobState.UPLOADING,
-                (col(PrinterDispatchLease.acquired_at) <= now - DISPATCH_LEASE_MAX_AGE)
-                | (
-                    col(PrinterDispatchLease.job_id).is_(None)
-                    & col(PrintJob.dispatch_claimed_at).is_not(None)
-                ),
-                live(PrintJob),
-            )
-        )
+        stranded = stranded_attempts(now).limit(1)
         parked = idle_window(session, JobKind.PRINTING_DISPATCH)
         if parked is not None and now < parked[1]:
             # Parked: only work queued since the drain gave up can wake it.
             queued = queued.where(PrintJob.created_at > parked[0])
         if (
             session.exec(queued.limit(1)).first() is None
-            and session.exec(stranded.limit(1)).first() is None
+            and session.exec(stranded).first() is None
         ):
             return []
         return [WorkItem(subject_key=SUBJECT, priority=WorkPriority.INTERACTIVE)]

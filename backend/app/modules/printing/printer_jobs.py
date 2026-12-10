@@ -302,37 +302,10 @@ def reconcile_stranded_dispatches() -> int:
     """Keep ambiguous interrupted attempts fenced until their outcome is known."""
     with get_session_factory().scoped_session() as session:
         now = utcnow()
-        cutoff = now - dispatch_leases.DISPATCH_LEASE_MAX_AGE
-        rows = list(
-            session.exec(
-                select(PrintJob)
-                .outerjoin(
-                    PrinterDispatchLease,
-                    col(PrinterDispatchLease.job_id) == col(PrintJob.id),
-                )
-                .where(
-                    PrintJob.state == PrintJobState.UPLOADING,
-                    live(PrintJob),
-                    or_(
-                        PrinterDispatchLease.acquired_at <= cutoff,
-                        # Claims made before the dispatch lease migration.
-                        col(PrinterDispatchLease.job_id).is_(None)
-                        & col(PrintJob.dispatch_claimed_at).is_not(None),
-                    ),
-                )
-            ).all()
+        rows = session.exec(dispatch_leases.stranded_attempts(now)).all()
+        count = sum(
+            dispatch_leases.reconcile_attempt(session, row, now) for row in rows
         )
-        count = 0
-        for row in rows:
-            assert row.id is not None
-            if (
-                row.printer_id is not None
-                and session.get(PrinterDispatchLease, row.printer_id) is None
-            ):
-                dispatch_leases.acquire(session, row.printer_id, row.id)
-            count += dispatch_leases.fail(
-                session, row.id, dispatch_leases.OUTCOME_UNKNOWN
-            )
         session.commit()
         return count
 

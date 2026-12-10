@@ -1,9 +1,9 @@
 """Database fence shared by all PrintStash paths that talk to a printer to dispatch."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from printstash_core.printers.models import ProviderError
-from sqlalchemy import delete, update
+from sqlalchemy import and_, delete, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
@@ -15,6 +15,7 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
+from app.db.scopes import live
 from app.db.session import get_session_factory
 
 DISPATCH_LEASE_MAX_AGE = timedelta(minutes=30)
@@ -33,18 +34,76 @@ def acquire(session: Session, printer_id: int, job_id: int) -> bool:
     return True
 
 
+def stranded_attempts(now: datetime):
+    cutoff = now - DISPATCH_LEASE_MAX_AGE
+    return (
+        select(PrintJob)
+        .outerjoin(
+            PrinterDispatchLease, col(PrinterDispatchLease.job_id) == col(PrintJob.id)
+        )
+        .where(
+            PrintJob.state == PrintJobState.UPLOADING,
+            live(PrintJob),
+            or_(
+                PrinterDispatchLease.acquired_at <= cutoff,
+                and_(
+                    col(PrinterDispatchLease.job_id).is_(None),
+                    or_(
+                        col(PrintJob.dispatch_claimed_at).is_not(None),
+                        PrintJob.created_at <= cutoff,
+                    ),
+                ),
+            ),
+        )
+    )
+
+
+def _lock_uploading(session: Session, job_id: int) -> bool:
+    # Dispatch transitions take the job lock before the lease lock. This
+    # serializes start and reconciliation across API processes on both stores.
+    return (
+        session.execute(
+            update(PrintJob)
+            .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
+            .values(updated_at=PrintJob.updated_at)
+        ).rowcount
+        == 1
+    )
+
+
+def reconcile_attempt(session: Session, job: PrintJob, now: datetime) -> bool:
+    assert job.id is not None
+    if not _lock_uploading(session, job.id):
+        return False
+    lease = (
+        session.get(PrinterDispatchLease, job.printer_id, populate_existing=True)
+        if job.printer_id is not None
+        else None
+    )
+    if (
+        lease is not None
+        and lease.job_id == job.id
+        and lease.acquired_at > now - DISPATCH_LEASE_MAX_AGE
+    ):
+        return False
+    if not fail(session, job.id, OUTCOME_UNKNOWN):
+        return False
+    if lease is None and job.printer_id is not None:
+        acquire(session, job.printer_id, job.id)
+    return True
+
+
 def begin_start(job_id: int) -> None:
     """Refresh the dispatch fence before starting after a long transfer."""
     now = utcnow()
     with get_session_factory().scoped_session() as session:
+        if not _lock_uploading(session, job_id):
+            raise ProviderError(OUTCOME_UNKNOWN, code=OUTCOME_UNKNOWN)
         result = session.execute(
             update(PrinterDispatchLease)
             .where(
                 PrinterDispatchLease.job_id == job_id,
                 PrinterDispatchLease.acquired_at > now - DISPATCH_LEASE_MAX_AGE,
-                select(col(PrintJob.id))
-                .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
-                .exists(),
             )
             .values(acquired_at=now)
         )

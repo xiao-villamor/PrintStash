@@ -88,7 +88,7 @@ test("corrects a held feed assignment from the queue", async ({ page }, testInfo
   await page.route("**/api/v1/fleet/queue**", async (route) => {
     const method = route.request().method();
     if (method === "POST" || method === "PATCH") {
-      const payload = route.request().postDataJSON() as { feed_assignment: FeedSelection[] };
+      const payload: { feed_assignment: FeedSelection[] } = route.request().postDataJSON();
       saved = payload.feed_assignment.map((item) => ({ ...item, spool_replaced: false }));
       await route.fulfill({ status: method === "POST" ? 201 : 200, json: job() });
       return;
