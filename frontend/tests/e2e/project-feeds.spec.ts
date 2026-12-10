@@ -1,0 +1,133 @@
+/** The browser persists plate-local feed choices and gives a held job an edit path. */
+
+import { expect, test } from "@playwright/test";
+import { aPrinter } from "../../src/test-support/factories";
+import { collapseNavigationSidebar } from "../e2e-real/util";
+import { useMockApi } from "./_setup";
+import type { FeedAssignment, FeedSelection } from "@/types/printers";
+
+useMockApi();
+
+test("corrects a held feed assignment from the queue", async ({ page }, testInfo) => {
+  const printer = aPrinter({ id: 77, name: "Workshop P1S", provider: "bambu_lan" });
+  let revisionId = 0;
+  let changed = false;
+  let saved: FeedAssignment[] = [];
+  await page.route("**/api/v1/printers", (route) => route.fulfill({ json: [printer] }));
+  await page.route("**/api/v1/models/1", async (route) => {
+    const response = await route.fetch();
+    const model = await response.json();
+    const revision = model.files.find((file: { file_type: string }) => file.file_type === "gcode");
+    revisionId = revision.id;
+    revision.original_filename = "project.gcode.3mf";
+    await route.fulfill({ response, json: model });
+  });
+  await page.route("**/api/v1/files/*/gcode-plates", (route) =>
+    route.fulfill({
+      json: {
+        plates: [1, 2],
+        identities: [],
+        plate_metadata: [],
+        filaments_by_plate: {
+          1: [{ tool_index: 1, material_type: "PETG", color_hex: "#000000", used_g: 10 }],
+          2: [
+            { tool_index: 0, material_type: "PLA", color_hex: "#445566", used_g: 2.5 },
+            { tool_index: 2, material_type: "PLA", color_hex: "#112233", used_g: 4.25 },
+          ],
+        },
+      },
+    }),
+  );
+  await page.route("**/api/v1/printers/77/material-state", (route) =>
+    route.fulfill({
+      json: {
+        printer_id: 77,
+        provider_sync_enabled: true,
+        tools: [],
+        slots: [
+          {
+            slot_key: "ams:0:0",
+            label: "AMS 1 tray 1",
+            color_hex: changed ? "#FF6633" : "#445566",
+            tray_uuid: "A1",
+          },
+          { slot_key: "ams:0:1", label: "AMS 1 tray 2", color_hex: "#112233", tray_uuid: "B1" },
+        ].map((slot) => ({
+          ...slot,
+          source: "bambu_ams",
+          state: "loaded",
+          material_type: "PLA",
+          stale: false,
+        })),
+      },
+    }),
+  );
+  await page.route("**/api/v1/fleet/compatibility", (route) =>
+    route.fulfill({
+      json: { file_id: revisionId, printers: [{ printer_id: 77, verdict: "compatible" }] },
+    }),
+  );
+  const job = () => ({
+    id: 901,
+    file_id: revisionId,
+    model_id: 1,
+    printer_id: 77,
+    plate_index: 2,
+    remote_filename: "project.gcode.3mf",
+    state: "queued",
+    source: "vault",
+    routing_strategy: "manual",
+    queue_position: 1,
+    priority: "normal",
+    progress: 0,
+    created_at: "2026-12-10T00:00:00Z",
+    updated_at: "2026-12-10T00:01:00Z",
+    hold_reason: changed && saved[0]?.expected_color !== "#FF6633" ? "feed_color_changed" : null,
+    feed_assignment: saved,
+  });
+  await page.route("**/api/v1/fleet/queue**", async (route) => {
+    const method = route.request().method();
+    if (method === "POST" || method === "PATCH") {
+      const payload = route.request().postDataJSON() as { feed_assignment: FeedSelection[] };
+      saved = payload.feed_assignment.map((item) => ({ ...item, spool_replaced: false }));
+      await route.fulfill({ status: method === "POST" ? 201 : 200, json: job() });
+      return;
+    }
+    await route.fulfill({ json: saved.length ? [job()] : [] });
+  });
+
+  await page.goto("/");
+  await collapseNavigationSidebar(page);
+  await page.goto("/models/1?tab=revisions");
+  await page.getByRole("button", { name: "Prepare print", exact: true }).first().click();
+  const prepare = page.getByRole("dialog", { name: "Prepare print", exact: true });
+  await prepare.getByRole("radio", { name: /^Plate 02/ }).check();
+  await prepare.getByRole("radio", { name: "Add to queue", exact: true }).check();
+  await prepare.getByRole("button", { name: "Destination", exact: true }).click();
+  await page.getByText("Workshop P1S", { exact: true }).last().click();
+  await expect(prepare.getByRole("combobox", { name: /^Filament 1/ })).toHaveValue("ams:0:0");
+  await expect(prepare.getByRole("combobox", { name: /^Filament 3/ })).toHaveValue("ams:0:1");
+  await expect(prepare.getByText("2.5 g estimated")).toBeVisible();
+  expect(await prepare.getByRole("combobox", { name: /^Filament 2/ }).count()).toBe(0);
+  await page.screenshot({ path: testInfo.outputPath("prepare-feeds.png") });
+  await prepare.getByRole("button", { name: "Add to queue", exact: true }).click();
+  await expect(prepare).toBeHidden();
+  expect(saved.map((row) => row.filament_index)).toEqual([0, 2]);
+
+  changed = true;
+  await page.goto("/printers?tab=queue");
+  await expect(page.getByText("An assigned feed has a different color.")).toBeVisible();
+  await page.locator(".queue-register-actions").getByRole("button", { name: /edit/i }).click();
+  const edit = page.getByRole("dialog", { name: "Edit queue job" });
+  const first = edit.getByRole("combobox", { name: /^Filament 1/ });
+  await expect(first).toHaveAttribute("aria-invalid", "true");
+  await expect(edit.getByRole("button", { name: "Save job" })).toBeDisabled();
+  await page.screenshot({ path: testInfo.outputPath("held-feeds.png") });
+  await first.selectOption("");
+  await first.selectOption("ams:0:0");
+  await edit.getByRole("button", { name: "Save job" }).click();
+  await expect(edit).toBeHidden();
+  await page.reload();
+  await expect(page.getByText("An assigned feed has a different color.")).toHaveCount(0);
+  expect(saved[0]?.expected_color).toBe("#FF6633");
+});

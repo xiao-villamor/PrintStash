@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- **Bambu AMS feed assignments.** Choose the physical feeds for a sliced plate in Prepare print, Send, or printer Files. Queued prints stop for review if their assigned feeds change. The plate's filament weights are labeled as slicer estimates.
+
+### Fixed
+
+- A Bambu start uses fresh printer status, refuses to start while slicing, and avoids replaying a start if the MQTT connection drops. The queue keeps an uncertain start visible for operator resolution.
+
 ## 0.17.1
 
 ### Added

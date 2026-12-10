@@ -28,6 +28,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
+    DispatchResolution,
     FileType,
     JobKind,
     MaterialSlotState,
@@ -50,7 +51,9 @@ from app.modules.analytics.jobs import nudge_projection
 from app.modules.ingestion import ingestion
 from app.modules.notifications import notifications
 from app.modules.printing import (
+    dispatch_leases,
     failure_categories,
+    feed_assignments,
     history_sync,
     print_results,
     production_costing,
@@ -566,6 +569,8 @@ class PrinterHub:
             and settings.bambu_external_capture_max_mb > 0
         ):
             sync_print_stats["_capture_available"] = True
+        if isinstance(rfid := status.get("bambu_rfid"), dict):
+            sync_print_stats["_bambu_rfid"] = rfid
         ms_state, vault_status = _derive_printer_status(snap)
         progress = float(snap.get("virtual_sdcard", {}).get("progress") or 0.0)
         filename = print_stats.get("filename") or None
@@ -741,6 +746,10 @@ class PrinterHub:
                     and all(char in "0123456789ABCDEF" for char in color[:6])
                     else None
                 )
+                row.tray_uuid = _reported_text(item.get("tray_uuid"))
+                row.tray_info_idx = _reported_text(item.get("tray_info_idx"))
+                remain = item.get("remain_percent")
+                row.remain_percent = remain if type(remain) in (float, int) else None
                 row.spool_id = (
                     item.get("spool_id")
                     if isinstance(item.get("spool_id"), int)
@@ -1113,6 +1122,30 @@ class PrinterHub:
                         ),
                         None,
                     )
+                if (
+                    job is None
+                    and bambu_printer
+                    and subtask
+                    and ms_state in ("printing", "paused", "complete")
+                ):
+                    now = ensure_utc(utcnow())
+                    job = next(
+                        (
+                            row
+                            for row in rows
+                            if row.provider_job_id == subtask
+                            and row.state == PrintJobState.FAILED
+                            and row.error == dispatch_leases.OUTCOME_UNKNOWN
+                            and timedelta(0)
+                            <= now
+                            - ensure_utc(row.dispatch_claimed_at or row.created_at)
+                            <= dispatch_leases.DISPATCH_LEASE_MAX_AGE
+                            and dispatch_leases.settle_unknown(
+                                session, row, DispatchResolution.REBOUND
+                            )
+                        ),
+                        None,
+                    )
                 # A project-only -> task-only transition has no overlapping
                 # value. Match only that active external row by the same
                 # reported filename; filename alone is never an identity.
@@ -1412,6 +1445,12 @@ class PrinterHub:
                 )
             if just_finished:
                 production_costing.finish_job_cost(job)
+                if (
+                    job.id is not None
+                    and job.plate_index is not None
+                    and isinstance(rfid := print_stats.get("_bambu_rfid"), dict)
+                ):
+                    feed_assignments.record_usage(session, job.id, rfid)
                 if new_state == PrintJobState.COMPLETED:
                     (
                         job.filament_g_effective,
@@ -1424,6 +1463,8 @@ class PrinterHub:
                         and printer.operator_release_required
                     ):
                         job.operator_gate_state = OperatorGateState.PENDING
+            if job.id is not None and changed and job.state != PrintJobState.UPLOADING:
+                dispatch_leases.release(session, job.id)
             if changed:
                 job.updated_at = utcnow()
                 if new_state == PrintJobState.FAILED:

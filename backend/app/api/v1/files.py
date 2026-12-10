@@ -51,7 +51,11 @@ from app.modules.library.model_views.thumbnails import thumbnail_version
 from app.modules.media import thumbnail
 from app.modules.media.preview_contracts import PreviewImageKind
 from app.modules.media.sliced_archive import read_archive_image
-from app.modules.media.sliced_gcode import is_container, plate_metadata
+from app.modules.media.sliced_gcode import (
+    is_container,
+    plate_filament_rows,
+    plate_metadata,
+)
 from app.modules.media.three_mf_preview import (
     EmbeddedGcodeError,
     list_embedded_gcode_plates,
@@ -73,6 +77,7 @@ from app.modules.storage.artifact_delivery import (
 from app.modules.storage.delivery_contracts import content_disposition
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.schemas.editing import EditPrecondition
+from app.schemas.feed_assignments import PlateFilamentRead
 from app.schemas.jobs import DerivativeRead
 from app.schemas.plates import FilePlatesRead, GcodePlateIdentityRead, GcodePlatesRead
 from app.schemas.production_costing import (
@@ -226,9 +231,13 @@ def gcode_plates(
         raise _embedded_gcode_error(exc) from exc
     except (FileNotFoundError, ArtifactContentError) as exc:
         raise HTTPException(status_code=410, detail="file_blob_missing") from exc
+    filaments: dict[int, list[PlateFilamentRead]] = {}
+    for _, number, row in plate_filament_rows(session, {file_id}):
+        filaments.setdefault(number, []).append(PlateFilamentRead(**row.model_dump()))
     return GcodePlatesRead(
         plates=list(numbers),
         plate_metadata=plate_metadata(session, artifact),
+        filaments_by_plate=filaments,
         identities=[
             GcodePlateIdentityRead(
                 number=item.number, name=item.name, object_count=item.object_count

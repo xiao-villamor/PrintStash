@@ -15,25 +15,35 @@ from app.core.security import (
 )
 from app.db.models import (
     CollectionRole,
+    DispatchResolution,
     File,
     FileType,
     Model,
     Printer,
     PrinterRole,
     PrintJob,
+    PrintJobFeedAssignment,
     RoutingStrategy,
     User,
 )
 from app.db.session import get_session
 from app.modules.analytics.queue_advice import QueueAdvice, read_queue_advice
 from app.modules.identity import printer_rbac, rbac
-from app.modules.printing import fleet, materials, print_options, print_spools
+from app.modules.printing import (
+    feed_assignments,
+    fleet,
+    materials,
+    print_options,
+    print_spools,
+)
 from app.modules.printing.jobs import wake_dispatch
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import reproducibility_payload
+from app.schemas.feed_assignments import FeedAssignmentRead
 from app.schemas.fleet import (
     ActiveJobResolution,
     BatchCreate,
+    DispatchOutcomeResolution,
     FleetSummary,
     MaintenanceLogCreate,
     MaintenanceLogRead,
@@ -58,11 +68,26 @@ router = APIRouter(prefix="/fleet", tags=["fleet"])
 
 def _print_job_read(session: Session, job: PrintJob) -> PrintJobRead:
     artifact = session.get(File, job.file_id)
-    return _job_item(job, artifact.file_type if artifact is not None else None)
+    return _job_item(
+        job,
+        artifact.file_type if artifact is not None else None,
+        feed_assignments.selections_for_jobs(session, {int(job.id)}).get(
+            int(job.id), []
+        )
+        if job.plate_index is not None
+        else [],
+    )
 
 
-def _job_item(job: PrintJob, file_type: FileType | None) -> PrintJobRead:
+def _job_item(
+    job: PrintJob,
+    file_type: FileType | None,
+    selections: list[PrintJobFeedAssignment] | None = None,
+) -> PrintJobRead:
     return PrintJobRead(
+        feed_assignment=[
+            FeedAssignmentRead(**row.model_dump()) for row in selections or []
+        ],
         **job.model_dump(
             exclude={"artifact_capture_error_code", "artifact_capture_error_message"}
         ),
@@ -106,6 +131,7 @@ def get_print_options(
     printer_id: int = Query(gt=0),
     cost_basis: PrintCostBasis = Query(default="material"),
     limit: int = Query(default=5, ge=1, le=50),
+    plate_index: int | None = Query(default=None, ge=1),
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> PrintOptionsRead:
@@ -122,7 +148,12 @@ def get_print_options(
     if printer is None or printer.deleted_at is not None:
         raise HTTPException(status_code=404, detail="printer_not_found")
     return print_options.print_options(
-        session, model_id, printer, cost_basis=cost_basis, limit=limit
+        session,
+        model_id,
+        printer,
+        cost_basis=cost_basis,
+        limit=limit,
+        plate_index=plate_index,
     )
 
 
@@ -181,7 +212,13 @@ def get_queue(
                 select(col(File.id), col(File.file_type)).where(col(File.id).in_(ids))
             ).all()
         )
-    return [_job_item(job, types.get(job.file_id)) for job in rows]
+    assignments = feed_assignments.selections_for_jobs(
+        session, {int(job.id) for job in rows if job.plate_index is not None}
+    )
+    return [
+        _job_item(job, types.get(job.file_id), assignments.get(int(job.id)))
+        for job in rows
+    ]
 
 
 @router.post(
@@ -217,7 +254,10 @@ async def create_queue_job(
         job = fleet.enqueue_job(session, payload, current_user, request_id=request_id)
     except fleet.FleetError as exc:
         status_code = (
-            404 if exc.code in {"file_not_found", "printer_not_found"} else 400
+            404
+            if exc.code.startswith("feed_")
+            or exc.code in {"file_not_found", "printer_not_found"}
+            else 400
         )
         if exc.code in {
             "material_mismatch_confirmation_required",
@@ -253,7 +293,7 @@ def check_compatibility(
         )
     try:
         return materials.compatibility_report(
-            session, payload.file_id, payload.printer_ids
+            session, payload.file_id, payload.printer_ids, payload.plate_index
         )
     except materials.MaterialStateError as exc:
         raise HTTPException(status_code=404, detail=exc.code) from exc
@@ -290,7 +330,10 @@ async def create_batch(
         status_code = (
             404 if exc.code in {"file_not_found", "printer_not_found"} else 400
         )
-        if exc.code == "material_mismatch_confirmation_required":
+        if (
+            exc.code.startswith("feed_")
+            or exc.code == "material_mismatch_confirmation_required"
+        ):
             status_code = 409
         raise HTTPException(status_code=status_code, detail=exc.code) from exc
     wake_dispatch()
@@ -306,7 +349,7 @@ async def create_batch(
 def _queue_error(exc: fleet.FleetError) -> HTTPException:
     if exc.code in {"queue_job_not_found", "printer_not_found"}:
         return HTTPException(status_code=404, detail=exc.code)
-    if exc.code in {
+    if exc.code.startswith("feed_") or exc.code in {
         "queue_job_not_editable",
         "queue_job_changed",
         "operator_decision_not_pending",
@@ -403,6 +446,24 @@ def resolve_active_job(
         )
     except fleet.FleetError as exc:
         raise _queue_error(exc) from exc
+    return _print_job_read(session, job)
+
+
+@router.post("/queue/{job_id}/resolve-dispatch", response_model=PrintJobRead)
+def resolve_dispatch_outcome(
+    job_id: int,
+    payload: DispatchOutcomeResolution,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> PrintJobRead:
+    job = _require_queue_job_role(session, current_user, job_id, PrinterRole.CONTROL)
+    try:
+        job = fleet.resolve_dispatch(
+            session, job, DispatchResolution(payload.resolution), current_user
+        )
+    except fleet.FleetError as exc:
+        raise _queue_error(exc) from exc
+    wake_dispatch()
     return _print_job_read(session, job)
 
 

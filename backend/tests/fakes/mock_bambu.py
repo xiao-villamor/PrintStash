@@ -34,6 +34,9 @@ def _status_report(sim: PrintSim) -> dict[str, Any]:
     sim.progress()
     return {
         "print": {
+            "command": "push_status",
+            "msg": 0,
+            "ams": {"ams": []},
             "gcode_state": _SIM_TO_BAMBU_STATE.get(sim.state, "IDLE"),
             "mc_percent": round(sim.progress() * 100),
             "subtask_name": sim.filename or None,

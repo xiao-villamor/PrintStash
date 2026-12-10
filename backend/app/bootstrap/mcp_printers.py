@@ -14,6 +14,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from app.db.models import JobPriority, RoutingStrategy
+from app.schemas.feed_assignments import FeedSelection
 from app.schemas.fleet import QueueJobCreate, QueueJobUpdate
 from app.schemas.print_options import PrintCostBasis
 
@@ -73,12 +74,18 @@ def register_printer_tools(
         printer_id: RecordId,
         cost_basis: PrintCostBasis = "material",
         limit: Annotated[int, Field(ge=1, le=50)] = 5,
+        plate_index: Annotated[int, Field(ge=1)] | None = None,
     ) -> dict[str, Any]:
         """Rank known-good revisions compatible with the printer's stored setup, cheapest run first. Check plate yield before comparing per-piece costs."""
         reply = await request(
             "GET",
             f"fleet/models/{model_id}/print-options",
-            params={"printer_id": printer_id, "cost_basis": cost_basis, "limit": limit},
+            params={
+                "printer_id": printer_id,
+                "cost_basis": cost_basis,
+                "limit": limit,
+                **({"plate_index": plate_index} if plate_index is not None else {}),
+            },
         )
         return reply.json()
 
@@ -106,6 +113,7 @@ def register_printer_tools(
         request_id: UUID,
         priority: JobPriority = JobPriority.NORMAL,
         plate_index: Annotated[int, Field(ge=0)] | None = None,
+        feed_assignment: list[FeedSelection] | None = None,
     ) -> dict[str, Any]:
         """Queue a sliced revision on a printer. It may start automatically. Reuse the same request UUID on retry."""
         payload = QueueJobCreate(
@@ -113,6 +121,7 @@ def register_printer_tools(
             printer_id=printer_id,
             priority=priority,
             plate_index=plate_index,
+            feed_assignment=feed_assignment or [],
         )
         reply = await request(
             "POST",
@@ -129,16 +138,25 @@ def register_printer_tools(
         printer_id: RecordId | None = None,
         queue_position: Annotated[int, Field(ge=1)] | None = None,
         priority: JobPriority | None = None,
+        feed_assignment: list[FeedSelection] | None = None,
     ) -> dict[str, Any]:
         """Reassign, reprioritize or move a queued Job using its latest updated_at value."""
-        if printer_id is None and queue_position is None and priority is None:
-            raise ToolError("Provide a printer, priority or queue position.")
+        if (
+            printer_id is None
+            and queue_position is None
+            and priority is None
+            and feed_assignment is None
+        ):
+            raise ToolError(
+                "Provide a printer, priority, queue position or feed assignment."
+            )
         payload = QueueJobUpdate(
             printer_id=printer_id,
             strategy=RoutingStrategy.MANUAL if printer_id is not None else None,
             queue_position=queue_position,
             priority=priority,
             expected_updated_at=expected_updated_at,
+            feed_assignment=feed_assignment,
         )
         reply = await request(
             "PATCH",

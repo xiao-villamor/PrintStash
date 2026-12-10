@@ -64,6 +64,10 @@ import { useFieldError, useFormValidation } from "@/lib/form-validation";
 import { Input, inputClasses } from "@/components/ui/input";
 import { TabBar } from "@/components/ui/tabs";
 import { PageHeader } from "@/components/ui/page-header";
+import { Modal } from "@/components/ui/modal";
+import { useProjectFeeds } from "@/components/project-feed-picker";
+import { gcodePlatesOptions } from "@/lib/queries/file-plates";
+import type { FeedSelection } from "@/types/printers";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { PrinterServiceWorkspace } from "@/components/printer-service-workspace";
 import { PrinterDiagnosticsPanel } from "@/components/printer-diagnostics";
@@ -302,6 +306,15 @@ function PrinterDetailView({
     router.push(tabUrl(tab), { resetScroll: false });
   }
 
+  const [startTarget, setStartTarget] = useState<PrinterFileRead | null>(null);
+  const targetPlates = useQuery(gcodePlatesOptions(startTarget?.file_id ?? null));
+  const remoteFeeds = useProjectFeeds(
+    String(startTarget?.id ?? ""),
+    startTarget && printer ? [printer] : [],
+    startTarget?.plate_index == null
+      ? []
+      : (targetPlates.data?.filaments_by_plate?.[startTarget.plate_index] ?? []),
+  );
   const [startingFileId, setStartingFileId] = useState<number | null>(null);
   const [deletingFileId, setDeletingFileId] = useState<number | null>(null);
   const [syncingFiles, setSyncingFiles] = useState(false);
@@ -575,7 +588,7 @@ function PrinterDetailView({
     }
   }
 
-  async function startRemoteFile(file: PrinterFileRead) {
+  async function startRemoteFile(file: PrinterFileRead, feedAssignment?: FeedSelection[]) {
     if (!auth.isAuthenticated) {
       auth.showAuthRequiredToast();
       return;
@@ -591,11 +604,13 @@ function PrinterDetailView({
         payload: {
           remote_filename: file.remote_filename,
           file_id: file.file_id,
+          feed_assignment: feedAssignment?.length ? feedAssignment : undefined,
         },
       });
       if (version !== lifetime.current || !job) return;
       toast.success(uiText("Print started (job #{value1})", { value1: String(job.id) }));
       setActiveTab("status");
+      setStartTarget(null);
     } catch (e) {
       if (version === lifetime.current) toast.error(e);
     } finally {
@@ -896,6 +911,42 @@ function PrinterDetailView({
             />
           </Suspense>
         )}
+        <Modal
+          open={startTarget !== null}
+          onClose={() => setStartTarget(null)}
+          title={uiText("Start printer file")}
+          description={startTarget?.remote_filename}
+          dismissible={startingFileId === null}
+          footer={
+            startTarget && (
+              <>
+                <Button
+                  variant="outline"
+                  disabled={startingFileId !== null}
+                  onClick={() => setStartTarget(null)}
+                >
+                  {uiText("Cancel")}
+                </Button>
+                <Button
+                  disabled={remoteFeeds.invalid || targetPlates.isPending || targetPlates.isError}
+                  loading={startingFileId === startTarget.id}
+                  onClick={() =>
+                    void startRemoteFile(startTarget, remoteFeeds.assignments[printerId])
+                  }
+                >
+                  {uiText("Start")}
+                </Button>
+              </>
+            )
+          }
+        >
+          {targetPlates.isPending && <p>{uiText("Loading sliced plates…")}</p>}
+          {targetPlates.isError && <p role="alert">{uiText("Couldn’t load sliced plates")}</p>}
+          {remoteFeeds.fields ??
+            (!targetPlates.isPending && !targetPlates.isError && (
+              <p>{uiText("Printer chooses")}</p>
+            ))}
+        </Modal>
         <ConfirmModal
           open={confirmCancelPrint}
           onClose={() => setConfirmCancelPrint(false)}
@@ -1191,7 +1242,17 @@ function PrinterDetailView({
               deletingId={deletingFileId}
               syncing={syncingFiles}
               onSync={syncFiles}
-              onStart={startRemoteFile}
+              onStart={(file) => {
+                if (
+                  bambu &&
+                  file.plate_index != null &&
+                  file.remote_filename.toLowerCase().endsWith(".3mf")
+                ) {
+                  setStartTarget(file);
+                } else {
+                  void startRemoteFile(file);
+                }
+              }}
               onDelete={deleteRemoteFile}
               onOpenJobs={() => setActiveTab("jobs")}
               notes={

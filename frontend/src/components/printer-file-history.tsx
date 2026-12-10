@@ -820,6 +820,21 @@ export function PrinterJobHistory({
               <Details
                 fields={[
                   [uiText("Result"), <JobOutcome key="result" job={selected.job} />],
+                  ...(selected.job.feed_assignment?.some((feed) => feed.spool_replaced)
+                    ? [[uiText("Filament feeds"), uiText("Spool replaced")] as const]
+                    : []),
+                  ...(selected.job.feed_assignment ?? []).flatMap((feed) =>
+                    feed.printer_estimated_usage_pct_points == null
+                      ? []
+                      : [
+                          [
+                            uiText("Filament {value1}", { value1: feed.filament_index + 1 }),
+                            uiText("{value1} percentage points used (printer-estimated)", {
+                              value1: formatNumber(feed.printer_estimated_usage_pct_points),
+                            }),
+                          ] as const,
+                        ],
+                  ),
                   [uiText("Created"), dateValue(selected.job.created_at)],
                   [uiText("Started"), dateValue(selected.job.started_at)],
                   [uiText("Finished"), dateValue(selected.job.finished_at)],
