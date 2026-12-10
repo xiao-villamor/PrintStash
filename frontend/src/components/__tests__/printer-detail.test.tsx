@@ -90,6 +90,8 @@ const PRINTING = { print_stats: { state: "printing", print_duration: 60, total_d
 
 const EMPTY_HEATER_HISTORY = { sample_interval_ms: 1000, extruder: [], heater_bed: [] };
 
+const cameraAccessDenied = () => json({ detail: "camera_permission_denied" }, 403);
+
 const REPORTED_CONFIG = {
   printer_id: 4,
   klipper_config: {
@@ -126,14 +128,7 @@ function renderPrinter(options: RenderAppOptions & { printer?: PrinterRead } = {
   return renderApp(<PrinterDetailPage printerId={4} initialPrinter={printer} />, {
     routes: {
       "GET /api/v1/printers/4": json(printer),
-      "GET /api/v1/printers/4/cameras": json({
-        printer_name: printer.name,
-        role: "manage",
-        can_configure_source: true,
-        gateway_configured: false,
-        sources_enabled: true,
-        cameras: [],
-      }),
+      "GET /api/v1/printers/4/cameras": cameraAccessDenied,
       "GET /api/v1/printers/4/jobs": json([]),
       "GET /api/v1/printers/4/files": json([]),
       "GET /api/v1/printers/4/status": json({ state: "ready" }),
@@ -2766,6 +2761,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
       {
         routes: {
           "GET /api/v1/printers/4": json(printer),
+          "GET /api/v1/printers/4/cameras": cameraAccessDenied,
           "GET /api/v1/printers/4/jobs": json([]),
           "GET /api/v1/printers/4/files": json([]),
           "GET /api/v1/printers/4/diagnostics": json(aPrinterDiagnostics()),
@@ -2779,8 +2775,9 @@ describe("PrinterDetailPage HTTP ownership", () => {
         },
       },
     );
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(8));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(9));
     for (const path of [
+      "/4/cameras",
       "/4/jobs",
       "/4/files",
       "/4/config",
@@ -2892,7 +2889,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
 
   it("refreshes printer resources after reconnect", async () => {
     const app = renderPrinter();
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(8));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(9));
     const first = FakeSocket.latest;
     await waitFor(() => expect(first?.onopen).not.toBeNull());
     act(() => first?.onopen?.());
@@ -2969,6 +2966,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
     let reads = 0;
     renderApp(<PrinterDetailPage printerId={4} />, {
       routes: {
+        "GET /api/v1/printers/4/cameras": cameraAccessDenied,
         "GET /api/v1/printers/4": () =>
           ++reads === 1
             ? json({ detail: "temporarily_unavailable" }, 503)
@@ -2993,10 +2991,10 @@ describe("PrinterDetailPage HTTP ownership", () => {
 
   it("refreshes printer resources after shared event resync", async () => {
     const app = renderPrinter();
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(8));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(9));
     await waitFor(() => expect(eventSocket.onmessage).not.toBeNull());
     await act(async () => eventSocket.onmessage?.({ data: JSON.stringify({ type: "resync" }) }));
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(13));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(14));
     expect(
       app.requestsWithMethod("GET").filter((call) => call.url.endsWith("/printers/4")),
     ).toHaveLength(2);
