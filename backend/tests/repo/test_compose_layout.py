@@ -86,7 +86,7 @@ class TestRootLayout:
         ("compose_file", "api_service"),
         [(REPO_ROOT / "docker-compose.yml", "printstash"), (ADVANCED, "api")],
     )
-    def test_camera_gateway_is_optional_and_private(
+    def test_camera_profile_keeps_gateway_private(
         self, compose_file: Path, api_service: str
     ) -> None:
         compose_args = ("-f", str(compose_file))
