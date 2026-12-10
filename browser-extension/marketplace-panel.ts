@@ -3,6 +3,7 @@ import launcherStyle from "./launcher.css?inline";
 import panelStyle from "./marketplace-panel.css?inline";
 import { launcherButton, positionLauncher } from "./launcher.ts";
 import {
+  applyTheme,
   defaultLauncherPreferences,
   type LauncherPreferencesOwner,
 } from "./launcher-preferences.ts";
@@ -203,6 +204,7 @@ export function mountMarketplacePanel(
     host.hidden =
       !settings.enabled || !origin || !sourcePublication(page) || settings.hiddenSites.has(origin);
     if (host.hidden) setOpen(false, false);
+    applyTheme(host, settings.theme);
     positionLauncher(shell, settings.corner, settings.variant);
   }
   const unsubscribe = preferences.subscribe((value) => {

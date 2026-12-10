@@ -203,10 +203,8 @@
             <p id="transfer-bytes" class="transfer-bytes"></p>
           </div>
           <button id="capture" class="primary" type="button" disabled>Send to PrintStash</button>
-          <button id="open-pending" class="text-button" type="button" hidden>
-            Open in PrintStash
-          </button>
-          <button id="cancel-import" class="text-button" type="button" hidden>Cancel import</button>
+          <button id="open-pending" class="primary" type="button" hidden>Open in PrintStash</button>
+          <button id="cancel-import" type="button" hidden>Cancel import</button>
           <button id="open-inbox" class="primary" type="button" hidden>Review in PrintStash</button>
           <button id="import-again" class="text-button" type="button" hidden>Import again</button>
         </div>
@@ -421,6 +419,30 @@
               <span class="switch-track" aria-hidden="true"></span>
               <span class="switch-state" aria-hidden="true"><span>Off</span><span>On</span></span>
             </label>
+          </div>
+        </section>
+        <section class="settings-group theme-settings" aria-labelledby="theme-heading">
+          <h2 id="theme-heading">Theme</h2>
+          <div class="segments" role="radiogroup" aria-labelledby="theme-heading">
+            <label
+              ><input
+                class="visually-hidden"
+                type="radio"
+                name="theme"
+                value="system"
+                checked
+              /><span>System</span></label
+            >
+            <label
+              ><input class="visually-hidden" type="radio" name="theme" value="light" /><span
+                >Light</span
+              ></label
+            >
+            <label
+              ><input class="visually-hidden" type="radio" name="theme" value="dark" /><span
+                >Dark</span
+              ></label
+            >
           </div>
         </section>
         <section class="settings-group launcher-settings" aria-labelledby="launcher-heading">

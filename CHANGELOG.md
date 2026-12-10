@@ -4,6 +4,8 @@
 
 ### Added
 
+- Browser extension: a **Theme** setting chooses System, Light or Dark for the popup and the page panel.
+- Browser extension: the popup has a visible edge, and capture history shows each capture as a card with a coloured status.
 - Browser extension: while an import runs, a progress view replaces the form, with a link to open it in PrintStash without waiting.
 - Browser extension: **History** lists the last ten captures sent from this browser on any page and follows the ones still importing.
 

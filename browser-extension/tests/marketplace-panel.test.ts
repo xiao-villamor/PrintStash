@@ -84,6 +84,13 @@ describe("marketplace panel", () => {
     });
   });
 
+  it("draws the launcher in the chosen theme", async () => {
+    await preferences().setTheme("dark");
+    mount();
+
+    await vi.waitFor(() => expect(host().dataset.theme).toBe("dark"));
+  });
+
   it("toggles once when a pointer press is followed by its click", async () => {
     mount();
     const button = host().shadowRoot!.querySelector("button")!;

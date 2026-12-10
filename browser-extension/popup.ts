@@ -39,6 +39,8 @@ import {
   defaultLauncherPreferences,
   launcherPreferences,
   LAUNCHER_CORNERS,
+  THEMES,
+  applyTheme,
   LAUNCHER_VARIANTS,
   type LauncherStorage,
 } from "./launcher-preferences.ts";
@@ -2224,6 +2226,14 @@ async function pageRows(vault: string, authorization: string): Promise<HistoryRo
   }));
 }
 
+function historyTone(status: HistoryRow["status"]) {
+  if (!status) return "muted";
+  if (status.completion === "partial" || status.state === "failed" || status.state === "review")
+    return "attention";
+  if (status.state === "completed") return "done";
+  return status.state === "dismissed" ? "muted" : "running";
+}
+
 function historyRow(row: HistoryRow) {
   const element = document.createElement("li");
   const facts = document.createElement("div");
@@ -2232,10 +2242,10 @@ function historyRow(row: HistoryRow) {
   title.title = row.title;
   const state = document.createElement("span");
   state.className = "history-state";
+  state.dataset.tone = historyTone(row.status);
   state.textContent = row.status ? captureHistoryLabel(row.status) : "Status unavailable";
   const open = document.createElement("button");
   open.type = "button";
-  open.className = "text-button";
   open.textContent = "Open";
   open.setAttribute("aria-label", `Open capture #${row.id}`);
   open.addEventListener("click", () => browser.tabs.create({ url: row.url }));
@@ -2311,7 +2321,13 @@ const cornerFields = LAUNCHER_CORNERS.map((value) =>
   requiredElement(`[name="launcher-corner"][value="${value}"]`, HTMLInputElement),
 );
 
+const themeFields = THEMES.map((value) =>
+  requiredElement(`[name="theme"][value="${value}"]`, HTMLInputElement),
+);
+
 function renderLauncherPreferences() {
+  applyTheme(document.documentElement, launcher.theme);
+  themeFields.forEach((input) => (input.checked = input.value === launcher.theme));
   launcherEnabled.checked = launcher.enabled;
   // Style and corner apply only to a shown button.
   launcherOptions.disabled = !launcher.enabled;
@@ -2346,6 +2362,9 @@ cornerFields.forEach((input, index) =>
   input.addEventListener("change", () =>
     updateLauncher(launcherStore.setCorner(LAUNCHER_CORNERS[index])),
   ),
+);
+themeFields.forEach((input, index) =>
+  input.addEventListener("change", () => updateLauncher(launcherStore.setTheme(THEMES[index]))),
 );
 launcherEnabled.addEventListener("change", () =>
   updateLauncher(launcherStore.setEnabled(launcherEnabled.checked)),

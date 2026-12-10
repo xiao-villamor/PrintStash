@@ -414,6 +414,15 @@ describe("popup browser adapters", () => {
     });
   });
 
+  it("applies the theme chosen in Settings", async () => {
+    await import("../popup.ts");
+    await settle();
+
+    requiredElement('[name="theme"][value="dark"]', HTMLInputElement).click();
+
+    await vi.waitFor(() => expect(document.documentElement.dataset.theme).toBe("dark"));
+  });
+
   it("updates the launcher preview from Settings", async () => {
     await import("../popup.ts");
     await settle();

@@ -4,12 +4,21 @@ export const LAUNCHER_VARIANTS = ["icon", "icon-and-label", "edge-tab"] as const
 export const LAUNCHER_CORNERS = ["top-left", "top-right", "bottom-left", "bottom-right"] as const;
 export type LauncherVariant = (typeof LAUNCHER_VARIANTS)[number];
 export type LauncherCorner = (typeof LAUNCHER_CORNERS)[number];
+export const THEMES = ["system", "light", "dark"] as const;
+export type Theme = (typeof THEMES)[number];
+
+/** `system` leaves the operating system in charge of the tokens. */
+export function applyTheme(element: HTMLElement, theme: Theme): void {
+  if (theme === "system") delete element.dataset.theme;
+  else element.dataset.theme = theme;
+}
 
 export interface LauncherPreferences {
   variant: LauncherVariant;
   corner: LauncherCorner;
   enabled: boolean;
   hiddenSites: ReadonlySet<string>;
+  theme: Theme;
 }
 
 interface StorageArea {
@@ -30,13 +39,20 @@ export interface LauncherStorage {
 const variantKey = "launcher.variant";
 const cornerKey = "launcher.corner";
 const enabledKey = "launcher.enabled";
+const themeKey = "appearance.theme";
 const sites = new Map(
   MARKETPLACE_ORIGINS.map((origin) => [origin, `launcher.hidden:${new URL(origin).hostname}`]),
 );
-const keys = [variantKey, cornerKey, enabledKey, ...sites.values()];
+const keys = [variantKey, cornerKey, enabledKey, themeKey, ...sites.values()];
 
 export function defaultLauncherPreferences(): LauncherPreferences {
-  return { variant: "icon", corner: "bottom-right", enabled: true, hiddenSites: new Set() };
+  return {
+    variant: "icon",
+    corner: "bottom-right",
+    enabled: true,
+    hiddenSites: new Set(),
+    theme: "system",
+  };
 }
 
 function readChoice<T>(stored: unknown, choices: readonly T[], initial: T): T {
@@ -59,10 +75,11 @@ export function launcherPreferences(storage: LauncherStorage) {
       hiddenSites: new Set(
         [...sites].filter(([, key]) => value(key) === true).map(([origin]) => origin),
       ),
+      theme: readChoice(value(themeKey), THEMES, defaults.theme),
     };
   }
 
-  async function set(key: string, value: LauncherVariant | LauncherCorner | boolean) {
+  async function set(key: string, value: LauncherVariant | LauncherCorner | Theme | boolean) {
     const sync = storage.sync;
     if (sync) {
       try {
@@ -85,6 +102,10 @@ export function launcherPreferences(storage: LauncherStorage) {
     setCorner(corner: LauncherCorner) {
       if (!LAUNCHER_CORNERS.includes(corner)) throw new Error("Invalid launcher position.");
       return set(cornerKey, corner);
+    },
+    setTheme(theme: Theme) {
+      if (!THEMES.includes(theme)) throw new Error("Invalid theme.");
+      return set(themeKey, theme);
     },
     setEnabled(enabled: boolean) {
       return set(enabledKey, enabled);

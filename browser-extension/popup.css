@@ -725,7 +725,7 @@ main:has(#view-settings:not([hidden])) {
 
 .history-list {
   display: grid;
-  gap: 0;
+  gap: var(--space-8);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -735,25 +735,86 @@ main:has(#view-settings:not([hidden])) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-8);
-  padding: var(--space-4) 0;
-  border-top: 1px solid var(--border);
+  gap: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-8) var(--space-12);
+  background: var(--background);
 }
 
 .history-list li > div {
   display: grid;
+  justify-items: start;
+  gap: var(--space-4);
   min-width: 0;
 }
 
 .history-list strong {
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.history-list button {
+  flex: none;
+  padding-inline: var(--space-12);
+}
+
 .history-state {
+  border-radius: var(--radius-pill);
+  padding: 0 var(--space-8);
+  background: var(--muted);
   color: var(--muted-foreground);
   font-size: var(--popup-secondary);
+  font-weight: var(--popup-strong);
+}
+
+.history-state[data-tone="done"] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.history-state[data-tone="running"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.history-state[data-tone="attention"] {
+  background: var(--error-soft);
+  color: var(--error);
+}
+
+/* The browser draws no edge of its own that survives a page of the same colour.
+   Drawn over the view, because the popup sizes itself without a root border. */
+html:not([data-panel])::after {
+  position: fixed;
+  inset: 0;
+  border: 1px solid var(--input);
+  content: "";
+  pointer-events: none;
+}
+
+.settings-group.theme-settings {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.theme-settings .segments {
+  width: 210px;
+}
+
+.theme-settings .segments span {
+  min-height: 24px;
+  padding-block: 0;
+  font-size: var(--popup-secondary);
+}
+
+.theme-settings label:has(input:focus-visible) span {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 .connection-facts {
