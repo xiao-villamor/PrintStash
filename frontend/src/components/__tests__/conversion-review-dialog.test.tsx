@@ -99,6 +99,12 @@ describe("ConversionReviewDialog", () => {
     expect(within(unchecked).getByText(/copied as saved/)).toBeVisible();
     expect(within(unchecked).getByText("layer_height")).toBeVisible();
     expect(within(unchecked).getByText("wall_loops")).toBeVisible();
+
+    await user.type(within(unchecked).getByRole("searchbox", { name: "Search settings" }), "wall");
+    expect(within(unchecked).queryByText("layer_height")).toBeNull();
+    expect(within(unchecked).getByText("wall_loops")).toBeVisible();
+    await user.type(within(unchecked).getByRole("searchbox", { name: "Search settings" }), "zzz");
+    expect(within(unchecked).getByText("No settings match")).toBeVisible();
   });
 
   it("keeps repeated plate settings as distinct report rows", () => {

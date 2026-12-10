@@ -7041,6 +7041,6 @@
   "becomes": "变为",
   "Changes": "更改",
   "Kept": "保留",
-  "These settings are copied as saved. PrintStash cannot confirm that {value1} reads each one the same way.": "这些设置按保存时的内容复制。PrintStash 无法确认 {value1} 以相同方式读取每一项。",
-  "Rewritten with the changed settings above.": "已使用上方调整后的设置重写。"
+  "Rewritten with the changed settings above.": "已使用上方调整后的设置重写。",
+  "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.": "{value1} 项设置按保存时的内容复制。PrintStash 无法确认 {value2} 以相同方式读取每一项。"
 }

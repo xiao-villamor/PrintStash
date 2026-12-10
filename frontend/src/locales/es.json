@@ -7108,6 +7108,6 @@
   "becomes": "pasa a ser",
   "Changes": "Cambios",
   "Kept": "Conservado",
-  "These settings are copied as saved. PrintStash cannot confirm that {value1} reads each one the same way.": "Estos ajustes se copian tal como están guardados. PrintStash no puede confirmar que {value1} interprete cada uno de la misma forma.",
-  "Rewritten with the changed settings above.": "Se reescribe con los ajustes adaptados de arriba."
+  "Rewritten with the changed settings above.": "Se reescribe con los ajustes adaptados de arriba.",
+  "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.": "{value1} ajustes se copian tal como están guardados. PrintStash no puede confirmar que {value2} interprete cada uno de la misma forma."
 }

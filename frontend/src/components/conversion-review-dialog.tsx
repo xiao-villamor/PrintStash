@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { TabBar } from "@/components/ui/tabs";
 import { useUiLocale } from "@/lib/i18n";
@@ -123,6 +124,66 @@ function StatusSection({
   );
 }
 
+/**
+ * Hundreds of settings are copied without a check. Listing them as rows buries
+ * the report, so they are a searchable compact list of names.
+ */
+function UncheckedSettings({
+  properties,
+  target,
+}: {
+  properties: ConversionProperty[];
+  target: string;
+}) {
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const shown = needle
+    ? properties.filter((property) => property.key.toLowerCase().includes(needle))
+    : properties;
+  // A note or a saved value needs a full row; the rest read as a list of names.
+  const detailed = (property: ConversionProperty) =>
+    property.note !== undefined || property.source_value !== undefined;
+  const noted = shown.filter(detailed);
+  const plain = shown.filter((property) => !detailed(property));
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        {uiText(
+          "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.",
+          { value1: properties.length, value2: target },
+        )}
+      </p>
+      <Input
+        type="search"
+        value={query}
+        onChange={(event) => setQuery(event.currentTarget.value)}
+        placeholder={uiText("Search settings")}
+        aria-label={uiText("Search settings")}
+      />
+      {noted.length > 0 && (
+        <ul className="divide-y divide-border">
+          {noted.map((property, occurrence) => (
+            <PropertyRow key={occurrence} property={property} />
+          ))}
+        </ul>
+      )}
+      {plain.length > 0 ? (
+        <ul className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
+          {plain.map((property, occurrence) => (
+            <li key={occurrence} className="min-w-0 break-all font-mono text-sm">
+              {property.key}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        noted.length === 0 && (
+          <p className="text-sm text-muted-foreground">{uiText("No settings match")}</p>
+        )
+      )}
+    </div>
+  );
+}
+
 export function ConversionReviewDialog({
   review,
   actionLabel,
@@ -165,7 +226,7 @@ export function ConversionReviewDialog({
         value1: target,
       })}
       className="max-w-2xl"
-      bodyClassName="space-y-4"
+      bodyClassName="min-h-[min(60vh,36rem)] space-y-4"
       footer={
         <div className="flex w-full flex-col gap-3">
           {requiresAcknowledgement && (
@@ -220,24 +281,20 @@ export function ConversionReviewDialog({
               aria-label={viewLabel(key)}
               className="space-y-4"
             >
-              {key === "unchecked" && (
-                <p className="text-sm text-muted-foreground">
-                  {uiText(
-                    "These settings are copied as saved. PrintStash cannot confirm that {value1} reads each one the same way.",
-                    { value1: target },
-                  )}
-                </p>
+              {key === "unchecked" ? (
+                <UncheckedSettings properties={groups.get("unverified") ?? []} target={target} />
+              ) : (
+                VIEW_STATUSES[key]
+                  .filter((status) => count(status) > 0)
+                  .map((status) => (
+                    <StatusSection
+                      key={status}
+                      status={status}
+                      properties={groups.get(status) ?? []}
+                      target={target}
+                    />
+                  ))
               )}
-              {VIEW_STATUSES[key]
-                .filter((status) => count(status) > 0)
-                .map((status) => (
-                  <StatusSection
-                    key={status}
-                    status={status}
-                    properties={groups.get(status) ?? []}
-                    target={target}
-                  />
-                ))}
             </div>
           ))}
         </>
