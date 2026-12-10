@@ -239,11 +239,18 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
   async function reviewPackages(fileNames: string[]) {
     await openCapture();
     await browser.$("#capture").click();
+    await browser.$("#candidate-list input").waitForExist();
+    // Files have their own page: open it unless the review already did.
+    const onFilesPage = () =>
+      browser.execute(() => document.querySelector("#candidate-panel")?.checkVisibility() === true);
+    if (!(await onFilesPage())) await browser.$("#change-files").click();
+    await browser.waitUntil(onFilesPage);
     for (const filename of ["café—第一.3mf", "selected.3mf"]) {
       const option = browser.$(`#candidate-list label:has([title="${filename}"]) input`);
       await option.waitForExist();
       if ((await option.isSelected()) !== fileNames.includes(filename)) await option.click();
     }
+    await browser.$("#page-done").click();
   }
 
   async function savedFor(sourceId: string) {

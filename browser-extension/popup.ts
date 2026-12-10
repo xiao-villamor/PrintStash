@@ -230,7 +230,6 @@ const importAgainButton = requiredElement("#import-again", HTMLButtonElement);
 const inboxButton = requiredElement("#open-inbox", HTMLButtonElement);
 const importPanel = requiredElement("#import-panel", HTMLElement);
 const importHint = requiredElement("#import-hint", HTMLElement);
-const captureContent = requiredElement("#capture-content", HTMLElement);
 const fileSummary = requiredElement("#file-summary", HTMLElement);
 const fileCount = requiredElement("#file-count", HTMLElement);
 const changeFiles = requiredElement("#change-files", HTMLButtonElement);
@@ -250,6 +249,11 @@ const candidatePanel = requiredElement("#candidate-panel", HTMLFieldSetElement);
 const candidateLegend = requiredElement("#candidate-panel legend", HTMLElement);
 const candidateList = requiredElement("#candidate-list", HTMLElement);
 const manualFilePanel = requiredElement("#manual-file-panel", HTMLFieldSetElement);
+const captureLoadingNote = requiredElement("#capture-loading-note", HTMLElement);
+const offlinePanel = requiredElement("#offline", HTMLElement);
+const offlineTitle = requiredElement("#offline-title", HTMLElement);
+const offlineDetail = requiredElement("#offline-detail", HTMLElement);
+const offlineOpen = requiredElement("#offline-open", HTMLButtonElement);
 const manualFileInput = requiredElement("#manual-file", HTMLInputElement);
 const manualFileName = requiredElement("#manual-file-name", HTMLElement);
 const connectionStatus = requiredElement("#connection-status", HTMLElement);
@@ -323,6 +327,7 @@ let activePage: Page | null = null;
 let activeSource: Source = null;
 let connectionState = "checking";
 let connectedConfig: Config | null = null;
+let offline: { config: Config; error: VaultAccessError } | null = null;
 let connectedProfile: Profile | null = null;
 let accessToken: string | null = null;
 let editingConnection = false;
@@ -381,6 +386,8 @@ const PERMISSION_CHECK_DEADLINE_MS = 10_000;
 const CAPTURE_SETTINGS_DEADLINE_MS = 10_000;
 const HISTORY_DEADLINE_MS = 10_000;
 const HISTORY_REFRESH_MS = 3_000;
+/** A server that is down may never refuse the connection; stop waiting for it. */
+const VAULT_DEADLINE_MS = 10_000;
 
 function captureTimeoutMs(defaultMs: number) {
   const configured = globalThis.__PRINTSTASH_CAPTURE_TIMEOUT_MS__;
@@ -1120,6 +1127,10 @@ function renderTabContent() {
     activeTab === "capture" && connectionState !== "connected" && !editingConnection;
   const target = showSetupInCapture ? captureSetup : settingsConnection;
   if (connectionPanel.parentElement !== target) target.append(connectionPanel);
+  const showOffline =
+    offline !== null && activeTab === "capture" && connectionState !== "connected";
+  offlinePanel.hidden = !showOffline;
+  captureSetup.hidden = showOffline;
   connectionOverview.hidden = !showOverview;
   editButton.hidden = panelMode || !showOverview || activeTab === "settings";
   captureEditorHint.hidden = !editingConnection;
@@ -1145,6 +1156,9 @@ function renderConnection(
     const role = profile ? ` · ${profile.is_superuser ? "Admin" : "Member"}` : "";
     connectionDetail.textContent = `${identity} · ${connectionHost(config)}${role}`;
   } else if (state === "checking") {
+    captureLoadingNote.textContent = config
+      ? `Connecting to ${connectionHost(config)}…`
+      : "Reading saved settings…";
     connectionTitle.textContent = "Checking…";
     connectionDetail.textContent =
       detail || (config ? connectionHost(config) : "Reading saved settings");
@@ -1261,7 +1275,11 @@ async function establishConnection(
   const signal = attempt.controller.signal;
   const fetchImpl: typeof fetch = async (input, options) => {
     signal.throwIfAborted();
-    const result = await vaultFetch(input, { ...options, signal });
+    const deadline = AbortSignal.timeout(captureTimeoutMs(VAULT_DEADLINE_MS));
+    const result = await vaultFetch(input, {
+      ...options,
+      signal: AbortSignal.any([signal, deadline]),
+    });
     signal.throwIfAborted();
     return result;
   };
@@ -1270,6 +1288,7 @@ async function establishConnection(
     : null;
   const preservePrevious = Boolean(previous && editingConnection);
   retireCapture();
+  offline = null;
   renderConnection("checking", { config });
   lockConnection(true);
   cancelButton.disabled = !preservePrevious;
@@ -1624,6 +1643,17 @@ function renderOpenServer(error: unknown) {
 }
 openServerButton.addEventListener("click", () => {
   if (openServerUrl) void browser.tabs.create({ url: openServerUrl });
+});
+requiredElement("#retry-connection", HTMLButtonElement).addEventListener("click", () => {
+  if (offline) void connectSaved(offline.config);
+});
+offlineOpen.addEventListener("click", () => {
+  if (offline) void browser.tabs.create({ url: offline.error.url });
+});
+requiredElement("#offline-change", HTMLButtonElement).addEventListener("click", () => {
+  offline = null;
+  renderTabContent();
+  vaultInput.focus();
 });
 
 /** Finish a connection whose popup Chrome closed while asking for access. */
@@ -2307,7 +2337,10 @@ function historyTone(status: HistoryRow["status"]) {
 
 function historyRow(row: HistoryRow) {
   const element = document.createElement("li");
-  const facts = document.createElement("div");
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "history-open";
+  open.addEventListener("click", () => browser.tabs.create({ url: row.url }));
   const title = document.createElement("strong");
   title.textContent = row.title;
   title.title = row.title;
@@ -2315,13 +2348,8 @@ function historyRow(row: HistoryRow) {
   state.className = "history-state";
   state.dataset.tone = historyTone(row.status);
   state.textContent = row.status ? captureHistoryLabel(row.status) : "Status unavailable";
-  const open = document.createElement("button");
-  open.type = "button";
-  open.textContent = "Open";
-  open.setAttribute("aria-label", `Open capture #${row.id}`);
-  open.addEventListener("click", () => browser.tabs.create({ url: row.url }));
-  facts.append(title, state);
-  element.append(facts, open);
+  open.append(title, state);
+  element.append(open);
   return element;
 }
 
@@ -2342,7 +2370,9 @@ async function refreshCaptureHistory(quiet = false) {
   if (!config || !authorization) {
     historyList.hidden = true;
     historyMessage.hidden = false;
-    historyMessage.textContent = "Connect to PrintStash to see your captures.";
+    historyMessage.textContent = offline
+      ? "Your captures appear here once PrintStash answers."
+      : "Connect to PrintStash to see your captures.";
     return;
   }
   try {
@@ -2514,21 +2544,6 @@ async function resolvePageTitle(page: Page) {
   }
 }
 
-function measurePanelHeight(page: Page | null) {
-  if (!panelMode || !page?.url) return;
-  const origin = new URL(page.url).origin;
-  const observer = new ResizeObserver(() => {
-    const height = Math.ceil(
-      Math.max(document.body.scrollHeight, document.body.getBoundingClientRect().height) +
-        Math.max(0, captureContent.scrollHeight - captureContent.clientHeight),
-    );
-    if (height > 0) window.parent.postMessage({ type: "printstash-panel-height", height }, origin);
-  });
-  observer.observe(document.body);
-  observer.observe(captureContent);
-  observer.observe(importPanel);
-}
-
 async function captureTabs(): Promise<Page[]> {
   if (windowTabId !== null) {
     const tab = await browser.tabs.get(windowTabId).catch(() => null);
@@ -2581,7 +2596,6 @@ async function initialize() {
     ).catch(() => null);
   }
   renderActivePage();
-  measurePanelHeight(activePage);
   if (activePage) void resolvePageTitle(activePage);
   if (!tabTouched) {
     const saved = POPUP_TABS.find((tab) => tab === stored.popupTab);
@@ -2653,9 +2667,24 @@ async function initialize() {
   }
 
   connectionPanel.hidden = true;
+  await connectSaved(storedConfig);
+}
+
+/** Check the saved server. When it cannot be reached, say so instead of asking to pair again. */
+async function connectSaved(config: Config) {
   try {
-    await establishConnection(storedConfig, { requestPermission: false, persist: false });
-  } catch {}
+    await establishConnection(config, { requestPermission: false, persist: false });
+  } catch (error) {
+    if (!(error instanceof VaultAccessError)) return;
+    offline = { config, error };
+    offlineTitle.textContent =
+      error.problem === "sign_in" ? "Sign in to PrintStash" : "Can’t reach PrintStash";
+    offlineDetail.textContent = error.message;
+    offlineOpen.textContent =
+      error.problem === "sign_in" ? "Open sign-in page" : "Open server in a tab";
+    renderTabContent();
+    if (activeTab === "history") void refreshCaptureHistory();
+  }
 }
 
 initialize().catch((error) => {

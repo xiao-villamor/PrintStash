@@ -60,6 +60,7 @@
       <section id="view-capture" class="popup-view" role="tabpanel" aria-labelledby="tab-capture">
         <div id="capture-content">
           <div id="capture-loading" class="capture-loading" aria-hidden="true">
+            <p id="capture-loading-note" class="section-description">Reading saved settings…</p>
             <div class="capture-loading-model">
               <span class="skeleton"></span>
               <span class="skeleton"></span>
@@ -68,6 +69,15 @@
             <span class="skeleton"></span>
             <span class="skeleton"></span>
           </div>
+          <section id="offline" class="offline" aria-labelledby="offline-title" hidden>
+            <h1 id="offline-title">Can’t reach PrintStash</h1>
+            <p id="offline-detail" class="section-description" role="alert"></p>
+            <button id="retry-connection" class="primary" type="button">Try again</button>
+            <button id="offline-open" type="button">Open server in a tab</button>
+            <button id="offline-change" class="text-button text-action" type="button">
+              Change connection
+            </button>
+          </section>
           <div id="capture-setup"></div>
           <p id="capture-editor-hint" class="section-description" hidden>
             Finish updating the connection in Settings to resume capture.
@@ -247,7 +257,7 @@
         aria-labelledby="tab-history"
         hidden
       >
-        <h1>Capture history</h1>
+        <h1 class="visually-hidden">Capture history</h1>
         <p id="history-message" class="section-description" role="status"></p>
         <ul id="history-list" class="history-list" aria-label="Recent captures" hidden></ul>
       </section>

@@ -8,7 +8,8 @@
 - Browser extension: the page panel has the same **Capture**, **History** and **Settings** tabs as the toolbar popup.
 - Browser extension: the page button lifts on hover and turns into a close button, pages slide, and a placeholder holds the view while it loads.
 - Browser extension: a **Theme** setting chooses System, Light or Dark for the popup and the page panel.
-- Browser extension: the popup has a visible edge, and capture history shows each capture as a card with a coloured status.
+- Browser extension: the popup has a visible edge and rounder corners, and capture history is one list with a status under each title.
+- Browser extension: the popup and the page panel keep one size on every tab.
 - Browser extension: while an import runs, a progress view replaces the form, with a link to open it in PrintStash without waiting.
 - Browser extension: **History** lists the last ten captures sent from this browser on any page and follows the ones still importing.
 
@@ -17,6 +18,7 @@
 - Browser extension: moving to another model without reloading the page opens a fresh panel. The panel used to keep the previous model, and an attached file was saved under it.
 - Browser extension: files the server received are no longer discarded when its reply gets lost.
 - Browser extension: removing or replacing the connection in one window stops other open windows from using it.
+- Browser extension: when the server is down or silent, the popup stops after 10 seconds and offers **Try again** instead of loading for minutes.
 - Browser extension: **Stop waiting** during an import no longer reports it as cancelled, and a server that never answers no longer leaves **Import** disabled.
 
 ## 0.17.1

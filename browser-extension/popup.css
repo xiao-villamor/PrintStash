@@ -33,21 +33,27 @@ body {
   line-height: 1.4;
 }
 
-.popup:has(#view-capture:not([hidden])) {
+/* One height for every tab and state, so switching never resizes the window. */
+body.popup {
   display: flex;
   flex-direction: column;
-  max-height: 600px;
+  height: var(--popup-height);
 }
 
-html[data-panel] .popup:has(#view-capture:not([hidden])) {
-  max-height: 100dvh;
+html[data-panel] body.popup {
+  height: 100dvh;
 }
 
-.popup:has(#view-capture:not([hidden])) main,
+.popup main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 #view-capture {
   display: flex;
   flex-direction: column;
-  min-height: 0;
 }
 
 #capture-content {
@@ -61,6 +67,10 @@ html[data-panel] .popup:has(#view-capture:not([hidden])) {
 .capture-action-bar,
 .popup-footer {
   flex-shrink: 0;
+}
+
+.capture-action-bar {
+  margin-top: auto;
 }
 
 .capture-row {
@@ -168,6 +178,9 @@ input:not([type="radio"], [type="checkbox"]):focus-visible {
   display: flex;
   align-items: center;
   gap: var(--space-8);
+  flex-shrink: 0;
+  /* Holds its height when the Edit button comes and goes between tabs. */
+  min-height: calc(var(--control-height) + 2 * var(--space-12));
   padding: var(--space-12) var(--space-16);
   border-bottom: 1px solid var(--border);
 }
@@ -689,17 +702,28 @@ button:disabled,
 .popup-view,
 .connection-overview {
   display: grid;
+  align-content: start;
   min-width: 0;
   gap: var(--space-12);
+}
+
+/* Each view scrolls inside the fixed popup; the margin leaves room for focus rings. */
+.popup-view {
+  flex: 1;
+  min-height: 0;
+  margin-inline: calc(-1 * var(--space-4));
+  padding-inline: var(--space-4);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
 }
 
 #view-settings {
   gap: var(--space-8);
 }
 
+/* Same top padding and gap as the other views, so the tabs never move. */
 main:has(#view-settings:not([hidden])) {
-  gap: var(--space-8);
-  padding-top: var(--space-12);
   padding-bottom: var(--space-8);
 }
 
@@ -707,65 +731,87 @@ main:has(#view-settings:not([hidden])) {
   display: none;
 }
 
+/* One grouped list, like the review rows: the whole row opens the capture. */
 .history-list {
-  display: grid;
-  gap: var(--space-8);
   margin: 0;
   padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   list-style: none;
 }
 
-.history-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-12);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: var(--space-8) var(--space-12);
-  background: var(--background);
+.history-list li + li {
+  border-top: 1px solid var(--border);
 }
 
-.history-list li > div {
+.history-list .history-open {
   display: grid;
-  justify-items: start;
-  gap: var(--space-4);
-  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--space-12);
+  align-items: center;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  padding: var(--space-8) var(--space-12);
+  background: transparent;
+  color: var(--foreground);
+  text-align: left;
+}
+
+.history-list .history-open:hover {
+  background: var(--muted);
+}
+
+.history-list .history-open:active:not(:disabled) {
+  transform: none;
+}
+
+.history-list .history-open:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Leaves the popup for PrintStash. */
+.history-open::after {
+  content: "\2197";
+  grid-area: 1 / 2 / span 2;
+  color: var(--muted-foreground);
 }
 
 .history-list strong {
-  max-width: 100%;
   overflow: hidden;
+  font-weight: var(--popup-strong);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.history-list button {
-  flex: none;
-  padding-inline: var(--space-12);
-}
-
 .history-state {
-  border-radius: var(--radius-pill);
-  padding: 0 var(--space-8);
-  background: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
   color: var(--muted-foreground);
   font-size: var(--popup-secondary);
-  font-weight: var(--popup-strong);
+  font-weight: var(--popup-regular);
 }
 
-.history-state[data-tone="done"] {
-  background: var(--success-soft);
-  color: var(--success);
+.history-state::before {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: currentcolor;
+  content: "";
 }
 
-.history-state[data-tone="running"] {
-  background: var(--accent);
-  color: var(--accent-foreground);
+.history-state[data-tone="done"]::before {
+  background: var(--success);
+}
+
+.history-state[data-tone="running"]::before {
+  background: var(--primary);
 }
 
 .history-state[data-tone="attention"] {
-  background: var(--error-soft);
   color: var(--error);
 }
 
@@ -774,7 +820,8 @@ main:has(#view-settings:not([hidden])) {
 html:not([data-panel])::after {
   position: fixed;
   inset: 0;
-  border: 1px solid var(--input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   content: "";
   pointer-events: none;
 }
@@ -1284,7 +1331,7 @@ label.file-picker-button:active {
 
 @keyframes view-enter {
   from {
-    opacity: 0;
+    opacity: var(--opacity-content-enter);
     transform: translateY(var(--space-8));
   }
 }
@@ -1545,7 +1592,7 @@ legend:not(.visually-hidden) {
 
 @keyframes page-enter {
   from {
-    opacity: 0;
+    opacity: var(--opacity-content-enter);
     transform: translateX(var(--space-16));
   }
 }
@@ -1630,6 +1677,26 @@ button.gallery-set-cover[aria-pressed="true"] {
   border: 1px dashed var(--border);
   border-radius: var(--radius-lg);
   padding: var(--space-8) var(--space-12) var(--space-12);
+}
+
+.offline {
+  display: grid;
+  justify-items: stretch;
+  gap: var(--space-8);
+  padding-block: var(--space-16);
+  text-align: center;
+}
+
+.offline .section-description {
+  margin: 0 0 var(--space-8);
+}
+
+.offline .text-button.text-action {
+  justify-self: center;
+}
+
+.capture-loading .section-description {
+  margin: 0;
 }
 
 /* The view's shape while the server is asked, so nothing jumps when it answers. */

@@ -126,6 +126,76 @@ describe("popup browser adapters", () => {
     expect(JSON.stringify(await fakeBrowser.storage.local.get(null))).not.toContain("Parts");
   });
 
+  /** A server that accepts the connection and then says nothing. */
+  const silentServer = (_input: RequestInfo | URL, init: RequestInit = {}) =>
+    new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    });
+
+  it.each([
+    { label: "never answers", server: silentServer, says: "didn’t answer" },
+    {
+      label: "answers with a proxy error",
+      server: async () => new Response("<h1>502 Bad Gateway</h1>", { status: 502 }),
+      says: "error 502",
+    },
+    {
+      label: "refuses the connection",
+      server: async () => {
+        throw new TypeError("Failed to fetch");
+      },
+      says: "Couldn't reach",
+    },
+  ])("stops checking when the saved server $label", async ({ server, says }) => {
+    vi.stubGlobal("__PRINTSTASH_CAPTURE_TIMEOUT_MS__", 20);
+    await fakeBrowser.storage.local.set({ vault: pairedVault, deviceCredential: "device-secret" });
+    vi.stubGlobal("fetch", server);
+
+    await import("../popup.ts");
+
+    await vi.waitFor(() => expect(element("#offline").hidden).toBe(false));
+    expect(element("#offline-detail").textContent).toContain("prints.example.com");
+    expect(element("#offline-detail").textContent).toContain(says);
+    expect(element("#capture-loading").hidden).toBe(true);
+    expect(element("#capture-setup").hidden).toBe(true);
+    expect(element("#connection-title").textContent).toBe("Connection problem");
+    button("#tab-history").click();
+    await settle();
+    expect(element("#history-message").textContent).toContain("once PrintStash answers");
+  });
+
+  it("connects when the user tries again and the server is back", async () => {
+    await fakeBrowser.storage.local.set({ vault: pairedVault, deviceCredential: "device-secret" });
+    let down = true;
+    vi.stubGlobal("fetch", async () => {
+      if (down) throw new TypeError("Failed to fetch");
+      return response({ status: "ok", name: "PrintStash" });
+    });
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(element("#offline").hidden).toBe(false));
+
+    down = false;
+    button("#retry-connection").click();
+
+    await vi.waitFor(() => expect(element("#connection-title").textContent).toBe("Connected"));
+    expect(element("#offline").hidden).toBe(true);
+  });
+
+  it("offers the saved connection form when the server moved", async () => {
+    await fakeBrowser.storage.local.set({ vault: pairedVault, deviceCredential: "device-secret" });
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(element("#offline").hidden).toBe(false));
+
+    button("#offline-change").click();
+
+    expect(element("#offline").hidden).toBe(true);
+    expect(element("#capture-setup").hidden).toBe(false);
+    expect(requiredElement("#vault", HTMLInputElement).value).toBe(pairedVault);
+  });
+
   it("ignores suggestions returned after disconnecting", async () => {
     await fakeBrowser.storage.local.set({
       vault: "https://vault.test",
@@ -322,7 +392,7 @@ describe("popup browser adapters", () => {
     await vi.waitFor(() => expect(element("#history-list").hidden).toBe(false));
 
     expect(element("#history-list").textContent).toContain("#47Needs review");
-    button('#history-list button[aria-label="Open capture #47"]').click();
+    button("#history-list button").click();
     expect(fakeBrowser.tabs.create).toHaveBeenCalledWith({
       url: "https://prints.example.com/inbox/47",
     });

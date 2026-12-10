@@ -61,26 +61,25 @@ iframe {
     )
   );
   height: min(
-    max(160px, var(--panel-content-height, 260px)),
+    var(--popup-height),
     calc(
       100dvh - var(--launcher-offset) - 2 * var(--launcher-gutter) - env(safe-area-inset-top) -
         env(safe-area-inset-bottom)
     )
   );
-  border: 1px solid var(--input);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--card);
   box-shadow: var(--launcher-shadow);
-  /* The panel grows out of the launcher's corner and returns along the same path.
-     Its height follows the view inside, so a new step never snaps. */
+  /* The panel grows out of the launcher's corner and returns along the same path. */
   transform-origin: bottom right;
-  transition-property: opacity, transform, height;
+  transition-property: opacity, transform;
   transition-duration: var(--duration-fast);
   transition-timing-function: var(--ease-out);
 }
 
 iframe[data-state="open"] {
-  transition-duration: var(--duration-slow), var(--duration-slow), var(--duration-fast);
+  transition-duration: var(--duration-slow);
 }
 
 iframe[data-state="closed"] {

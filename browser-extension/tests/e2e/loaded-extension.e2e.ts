@@ -218,7 +218,7 @@ describe("loaded extension", () => {
     }
   });
 
-  it("shows import as the only view in the embedded panel", async () => {
+  it("shows setup in the embedded panel's import view", async () => {
     const views = await browser.execute(async () => {
       const frame = document.createElement("iframe");
       frame.src = new URL("?panel=1", location.href).href;
@@ -257,7 +257,7 @@ describe("loaded extension", () => {
     });
     assert.deepEqual(views, {
       toolbar: ["Capture", "History", "Settings"],
-      panelTabs: 0,
+      panelTabs: 3,
       panelViews: ["view-capture"],
       setupVisible: true,
     });
@@ -332,7 +332,9 @@ describe("loaded extension", () => {
         return {
           hasHoverLabel: button.textContent?.includes("Import to PrintStash"),
           visibleText: Array.from(button.children)
-            .filter((child) => child.checkVisibility({ visibilityProperty: true }))
+            .filter((child) =>
+              child.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+            )
             .map((child) => child.textContent)
             .join(""),
           tooltip: button.getAttribute("title"),
