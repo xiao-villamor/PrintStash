@@ -6,7 +6,8 @@ was written by the named Linux slicer using `--export-3mf`. The inputs were a
 14 × 12 × 8 mm cuboid and an authored fixture project with a rotated block, a
 second plate, a smaller assembly component, two filament colors and
 temperatures, per-object wall and extruder overrides, support/seam/color paint
-attributes, and designer and license metadata.
+attributes, and designer and license metadata. Custom G-code fields are empty
+or use a PrintStash-authored fixture comment.
 
 | Archive | Slicer that saved it | Input |
 | --- | --- | --- |
