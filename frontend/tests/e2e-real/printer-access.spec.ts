@@ -65,6 +65,29 @@ test.describe("printer access", () => {
       ).json();
       expect(remaining).not.toContainEqual(expect.objectContaining({ user_id: userId }));
       expect(reads).toHaveLength(1);
+
+      const cameraAccess = card.getByRole("combobox", { name: "Camera access", exact: true });
+      await expect(cameraAccess).toBeEnabled();
+      await cameraAccess.selectOption("manage");
+      await expect(cameraAccess).toHaveValue("manage");
+      await expect
+        .poll(
+          async () =>
+            await (
+              await page.request.get(`/api/v1/printers/${printerId}/camera-permissions`)
+            ).json(),
+        )
+        .toContainEqual({ user_id: userId, role: "manage" });
+      await cameraAccess.selectOption("");
+      await expect(cameraAccess).toHaveValue("");
+      await expect
+        .poll(
+          async () =>
+            await (
+              await page.request.get(`/api/v1/printers/${printerId}/camera-permissions`)
+            ).json(),
+        )
+        .toEqual([]);
     } finally {
       if (printerId !== null)
         expect((await page.request.delete(`/api/v1/printers/${printerId}`)).status()).toBe(204);

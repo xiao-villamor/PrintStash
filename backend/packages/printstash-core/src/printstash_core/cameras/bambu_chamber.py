@@ -6,7 +6,8 @@ import struct
 from functools import lru_cache
 
 from printstash_core.networking.url_safety import PinnedTarget
-from printstash_core.printers.bambu import _BAMBU_CA_CERTIFICATES
+# The existing Bambu provider owns the manufacturer's trust roots.
+from printstash_core.printers.bambu import _BAMBU_CA_CERTIFICATES  # pyright: ignore[reportPrivateUsage]
 
 
 @lru_cache(maxsize=1)
@@ -33,7 +34,10 @@ async def read_frame(
         tls = writer.get_extra_info("ssl_object")
         if not isinstance(tls, ssl.SSLObject):
             raise OSError("chamber_tls_required")
-        subjects = tls.getpeercert().get("subject", ())
+        certificate = tls.getpeercert()
+        if certificate is None:
+            raise OSError("chamber_tls_required")
+        subjects = certificate.get("subject", ())
         if ("commonName", serial) not in [
             entry for group in subjects for entry in group
         ]:

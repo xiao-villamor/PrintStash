@@ -97,10 +97,9 @@ test("add and verify distinct printer cameras, then open them from fleet @pr-smo
 
     const gateway = Boolean(process.env.VAULT_CAMERA_GATEWAY_URL);
     const printerNames = [`Workshop ${suffix}`, `Office ${suffix}`];
-    const moonrakerPort = process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? "7530";
     for (const name of printerNames) {
       const result = await page.request.post("/api/v1/printers", {
-        data: { name, provider: "moonraker", moonraker_url: `http://127.0.0.1:${moonrakerPort}` },
+        data: { name, provider: "moonraker", moonraker_url: "http://127.0.0.1:13" },
       });
       expect(result.ok()).toBe(true);
       printerIds.push((await result.json()).id);

@@ -86,7 +86,8 @@ def resolve_public_target(
         infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
     except socket.gaierror as exc:
         raise UnsafeUrlError("url_dns_resolution_failed") from exc
-    return _validate_answers(normalized, host, port, infos, ip_validator)
+    addresses = [cast(str, info[4][0]) for info in infos]
+    return _validate_addresses(normalized, host, port, addresses, ip_validator)
 
 
 async def resolve_http_target(
@@ -100,7 +101,8 @@ async def resolve_http_target(
         )
     except socket.gaierror as exc:
         raise UnsafeUrlError("url_dns_resolution_failed") from exc
-    return _validate_answers(normalized, host, port, infos, ip_validator)
+    addresses = [cast(str, info[4][0]) for info in infos]
+    return _validate_addresses(normalized, host, port, addresses, ip_validator)
 
 
 def _http_endpoint(url: str) -> tuple[str, str, int]:
@@ -119,14 +121,13 @@ def _http_endpoint(url: str) -> tuple[str, str, int]:
     return normalized, host, port
 
 
-def _validate_answers(
+def _validate_addresses(
     normalized: str,
     host: str,
     port: int,
-    infos: list[tuple],
+    addrs: list[str],
     ip_validator: Callable[[str], bool],
 ) -> PinnedTarget:
-    addrs = [cast(str, info[4][0]) for info in infos]
     if not addrs:
         raise UnsafeUrlError("url_dns_resolution_failed")
     if any(not ip_validator(addr) for addr in addrs):
