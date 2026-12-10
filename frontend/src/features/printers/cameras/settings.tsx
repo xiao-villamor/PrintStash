@@ -34,7 +34,7 @@ function kindName(kind: CameraKind) {
     case "http_snapshot":
       return uiText("HTTP snapshot");
     case "mjpeg":
-      return "MJPEG";
+      return uiText("MJPEG");
     case "moonraker_webcam":
       return uiText("Moonraker webcam");
     case "bambu_chamber":
@@ -437,8 +437,8 @@ function CameraEditor({
                 }}
               >
                 <option value="none">{uiText("None")}</option>
-                <option value="mjpeg">MJPEG</option>
-                <option value="h264">H.264</option>
+                <option value="mjpeg">{uiText("MJPEG")}</option>
+                <option value="h264">{uiText("H.264")}</option>
               </select>
             </FormField>
             <FormField label={uiText("Hardware acceleration")}>
@@ -453,10 +453,10 @@ function CameraEditor({
               >
                 <option value="none">{uiText("None")}</option>
                 <option value="auto">{uiText("Auto")}</option>
-                <option value="vaapi">VA-API</option>
-                <option value="cuda">CUDA</option>
-                <option value="v4l2m2m">V4L2 M2M</option>
-                <option value="qsv">Intel Quick Sync</option>
+                <option value="vaapi">{uiText("VA-API")}</option>
+                <option value="cuda">{uiText("CUDA")}</option>
+                <option value="v4l2m2m">{uiText("V4L2 M2M")}</option>
+                <option value="qsv">{uiText("Intel Quick Sync")}</option>
               </select>
             </FormField>
           </div>

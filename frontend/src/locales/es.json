@@ -7132,5 +7132,11 @@
   "View cameras": "Ver cámaras",
   "Waiting for camera…": "Esperando a la cámara…",
   "go2rtc gateway": "Pasarela go2rtc",
-  "{value1} camera frame": "Imagen de la cámara {value1}"
+  "{value1} camera frame": "Imagen de la cámara {value1}",
+  "MJPEG": "MJPEG",
+  "H.264": "H.264",
+  "VA-API": "VA-API",
+  "CUDA": "CUDA",
+  "V4L2 M2M": "V4L2 M2M",
+  "Intel Quick Sync": "Intel Quick Sync"
 }

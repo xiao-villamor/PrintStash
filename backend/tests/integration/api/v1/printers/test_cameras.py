@@ -295,3 +295,51 @@ def test_camera_denies_loopback_and_does_not_follow_redirects(
     for secret in ("blocked-secret", "redirect-secret"):
         assert secret not in response.text
         assert secret not in caplog.text
+
+
+def test_digest_camera_retries_from_headers_without_buffering_challenge_body(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    printer = build_printer(db_session, name="Digest camera printer")
+    calls = 0
+
+    class UnreadableChallenge(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            raise AssertionError("The Digest challenge body must not be read")
+            yield b""
+
+    async def upstream(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                401,
+                headers={
+                    "WWW-Authenticate": 'Digest realm="camera", nonce="nonce", qop="auth"'
+                },
+                stream=UnreadableChallenge(),
+            )
+        assert request.headers["Authorization"].startswith('Digest username="camera"')
+        return httpx.Response(200, stream=FrameBytes(b"\xff\xd8\xffframe\xff\xd9"))
+
+    monkeypatch.setattr(
+        network, "pinned_transport", lambda _: httpx.MockTransport(upstream)
+    )
+    response = client.post(
+        f"/api/v1/printers/{printer.id}/cameras/test",
+        headers=auth_headers,
+        json={
+            "kind": "http_snapshot",
+            "url": "http://192.168.10.2/image",
+            "credential": {
+                "mode": "digest",
+                "username": "camera",
+                "password": "secret-password",
+            },
+        },
+    )
+    assert response.status_code == 200
+    assert calls == 2

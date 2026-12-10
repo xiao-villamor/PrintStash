@@ -70,6 +70,16 @@ async def camera_target(url: str, networks: str) -> PinnedTarget:
         raise CameraUnavailable("camera_unsafe_target") from None
 
 
+async def _discard_auth_challenge_body(response: httpx.Response) -> None:
+    # Digest needs the challenge headers. HTTPX otherwise buffers the entire
+    # intermediate 401 response before retrying an authenticated request.
+    if response.status_code == 401 and isinstance(
+        response.stream, httpx.AsyncByteStream
+    ):
+        await response.stream.aclose()
+        response.stream = httpx.ByteStream(b"")
+
+
 @asynccontextmanager
 async def camera_client(target: PinnedTarget) -> AsyncIterator[httpx.AsyncClient]:
     # Secrets may be present even in path components. Event hooks and logs
@@ -80,6 +90,7 @@ async def camera_client(target: PinnedTarget) -> AsyncIterator[httpx.AsyncClient
         trust_env=False,
         timeout=5,
         headers={"Accept-Encoding": "identity"},
+        event_hooks={"response": [_discard_auth_challenge_body]},
     ) as client:
         yield client
 

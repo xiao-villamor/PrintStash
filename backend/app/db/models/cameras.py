@@ -61,13 +61,13 @@ class PrinterCamera(SQLModel, table=True):
     name: str = Field(max_length=128)
     kind: CameraKind = Field(sa_column=Column(EnumText(CameraKind), nullable=False))
     url: str | None = Field(
-        default=None, sa_column=Column(EncryptedText(), nullable=True)
+        default=None, repr=False, sa_column=Column(EncryptedText(), nullable=True)
     )
     stream_url: str | None = Field(
-        default=None, sa_column=Column(EncryptedText(), nullable=True)
+        default=None, repr=False, sa_column=Column(EncryptedText(), nullable=True)
     )
     credential: str | None = Field(
-        default=None, sa_column=Column(EncryptedText(), nullable=True)
+        default=None, repr=False, sa_column=Column(EncryptedText(), nullable=True)
     )
     transcode: CameraTranscode = Field(
         default=CameraTranscode.NONE,
