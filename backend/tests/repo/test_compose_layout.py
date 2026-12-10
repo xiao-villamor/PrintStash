@@ -83,6 +83,28 @@ class TestRootLayout:
         assert LOCAL_VOLUMES <= set(advanced["volumes"])
 
     @pytest.mark.parametrize(
+        ("compose_file", "api_service"),
+        [(REPO_ROOT / "docker-compose.yml", "printstash"), (ADVANCED, "api")],
+    )
+    def test_camera_gateway_is_optional_and_private(
+        self, compose_file: Path, api_service: str
+    ) -> None:
+        compose_args = ("-f", str(compose_file))
+        default = _render(*compose_args)["services"]
+        enabled = _render(
+            *compose_args,
+            "--profile",
+            "cameras",
+            VAULT_CAMERA_ALLOWED_NETWORKS="",
+        )["services"]
+
+        assert "camera-gateway" not in default
+        gateway = enabled["camera-gateway"]
+        assert not gateway.get("ports")
+        assert set(gateway["networks"]) <= set(enabled[api_service]["networks"])
+        assert enabled[api_service]["environment"]["VAULT_CAMERA_ALLOWED_NETWORKS"] == ""
+
+    @pytest.mark.parametrize(
         "document",
         sorted(
             str(path.relative_to(REPO_ROOT))
