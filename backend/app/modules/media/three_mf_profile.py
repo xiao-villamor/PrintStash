@@ -1,7 +1,7 @@
 """A bounded projection of Bambu/Orca project settings, without executing G-code.
 
-Only the two named metadata members are read, plus the opening of the root
-model part for the slicer that saved the project. Values describe the saved
+The reader uses saved settings and slice metadata, the root model header and
+an embedded conversion report when present. Values describe the saved
 project, not effective per-object overrides, measured results, or printer
 compatibility. Unknown dialects and missing estimates are never filled from
 provider metadata.

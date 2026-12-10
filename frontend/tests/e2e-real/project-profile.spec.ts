@@ -133,6 +133,9 @@ test("reviews a converted 3MF before saving or opening it in the target slicer",
     await dialog.getByText(/^Translated \(/).click();
     await expect(dialog.getByText("skin_infill_line_width", { exact: true })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("conversion-review.png") });
+    await dialog.getByText(/^Unverified \(/).click();
+    await expect(dialog.getByRole("checkbox", { name: /I understand/ })).toBeInViewport();
+    await expect(download).toBeInViewport();
     expect(conversionRequests).toEqual([]);
 
     await dialog.getByRole("button", { name: "Cancel" }).click();

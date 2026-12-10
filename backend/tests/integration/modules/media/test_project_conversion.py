@@ -120,6 +120,32 @@ class TestWrite:
                 for row in report["properties"]
             )
 
+    @pytest.mark.parametrize(
+        ("name", "slicer"),
+        [
+            ("orca-inherited-2.5.3", ProjectSlicer.ORCA_SLICER),
+            ("bambu-inherited-02.09.02.65", ProjectSlicer.BAMBU_STUDIO),
+        ],
+    )
+    def test_reports_inherited_preset_names_as_unverified(self, tmp_path, name, slicer):
+        source = (FIXTURES_DIR / "project-conversion" / f"{name}.3mf").read_bytes()
+        settings = json.loads(members(source)[SETTINGS])
+
+        after = members(converted(tmp_path, source, slicer))
+        report = json.loads(after[project_report.REPORT_NAME])
+        property_ = next(
+            row for row in report["properties"] if row["key"] == "inherits_group"
+        )
+
+        assert len(settings["inherits_group"]) == 4
+        assert all(settings["inherits_group"])
+        assert property_["source_value"] == settings["inherits_group"]
+        assert property_["status"] == "unverified"
+        assert property_["note"] == "preset_resolution"
+        assert (
+            json.loads(after[SETTINGS])["inherits_group"] == settings["inherits_group"]
+        )
+
     def test_records_embedded_conversion_provenance_on_reupload(self, tmp_path):
         result = converted(tmp_path, build_orca_project(), ProjectSlicer.ORCA_SLICER)
         embedded = members(result)[project_report.REPORT_NAME]

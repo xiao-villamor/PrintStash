@@ -121,6 +121,10 @@ means the target loads the geometry and plates while some settings may change.
 `geometry` refers to the target’s own import, including placement where its importer
 supports it. `unsupported` means PrintStash does not produce a conversion.
 
+The latest Orca and Bambu pair also sliced both fixture plates and exported
+filament records for each. The inherited presets in the corpus were tested
+with matching base presets installed in the target.
+
 For Orca to Bambu, PrintStash resolves skin and skeleton infill widths against
 the saved nozzle diameter, first-layer travel acceleration against saved travel
 acceleration, and automatic paint penetration against the matching shell layer

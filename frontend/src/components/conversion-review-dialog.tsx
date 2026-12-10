@@ -72,14 +72,29 @@ export function ConversionReviewDialog({
       className="max-w-2xl"
       bodyClassName="space-y-3"
       footer={
-        <>
-          <Button variant="outline" onClick={onClose}>
-            {uiText("Cancel")}
-          </Button>
-          <Button disabled={requiresAcknowledgement && !acknowledged} onClick={onConfirm}>
-            {actionLabel}
-          </Button>
-        </>
+        <div className="flex w-full flex-col gap-3">
+          {requiresAcknowledgement && (
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={acknowledged}
+                onChange={(event) => setAcknowledged(event.currentTarget.checked)}
+              />
+              {uiText(
+                "I understand some settings or project data may change in the target slicer.",
+              )}
+            </label>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="outline" onClick={onClose}>
+              {uiText("Cancel")}
+            </Button>
+            <Button disabled={requiresAcknowledgement && !acknowledged} onClick={onConfirm}>
+              {actionLabel}
+            </Button>
+          </div>
+        </div>
       }
     >
       {(["lost", "unverified", "refused", "translated", "preserved"] as const).map((status) => {
@@ -110,17 +125,6 @@ export function ConversionReviewDialog({
           </details>
         );
       })}
-      {requiresAcknowledgement && (
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            checked={acknowledged}
-            onChange={(event) => setAcknowledged(event.currentTarget.checked)}
-          />
-          {uiText("I understand some settings or project data may change in the target slicer.")}
-        </label>
-      )}
     </Modal>
   );
 }

@@ -309,6 +309,24 @@ fn translates_first_layer_travel_ratio_using_its_travel_acceleration() {
 }
 
 #[test]
+fn translates_the_legacy_first_layer_travel_scalar() {
+    let source = project(
+        &json!({
+            "initial_layer_travel_acceleration": "100%",
+            "travel_acceleration": "10000",
+        })
+        .to_string(),
+        &[],
+    );
+    let result = convert(&source, ProjectConversion::OrcaToBambu).unwrap();
+    let settings: Value = serde_json::from_str(&read_member(&result, SETTINGS)).unwrap();
+    assert_eq!(
+        settings["initial_layer_travel_acceleration"],
+        json!(["10000"])
+    );
+}
+
+#[test]
 fn refuses_a_first_layer_travel_ratio_without_a_known_base() {
     let source = project(
         &json!({"initial_layer_travel_acceleration": ["50%"], "travel_acceleration": ["nil"]})

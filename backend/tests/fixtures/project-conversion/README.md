@@ -15,6 +15,8 @@ attributes, and designer and license metadata.
 | `orca-2.4.0.3mf` | OrcaSlicer 2.4.0 | Two-plate fixture project |
 | `orca-2.5.3.3mf` | OrcaSlicer 2.5.3 | Two-plate fixture project |
 | `bambu-02.09.02.65.3mf` | Bambu Studio 02.09.02.65, Ubuntu 24.04 | Two-plate fixture project |
+| `orca-inherited-2.5.3.3mf` | OrcaSlicer 2.5.3 | Two-plate fixture with named process, printer and filament parent presets |
+| `bambu-inherited-02.09.02.65.3mf` | Bambu Studio 02.09.02.65, Ubuntu 24.04 | Two-plate fixture with the same parent names |
 | `orca-resaved-by-bambu.3mf` | Bambu Studio 02.09.02.65, Ubuntu 24.04 | Converted Orca 2.5.3 fixture. The Bambu writer retained the Orca tag. |
 | `bambu-resaved-by-orca.3mf` | OrcaSlicer 2.5.3 | Converted Bambu Studio fixture. Orca wrote its own compatibility and application tags. |
 
@@ -24,3 +26,8 @@ OrcaSlicer 2.5.3 additionally required `--allow-newer-file` for the
 02.09.02.65 source stamp. Re-exported project metadata lets the tests check
 writer identity separately from the converter's preservation of the original
 source. A saved paint marking alone does not establish a sliced toolpath.
+
+The inherited fixtures and their target loads used matching base printer and
+process profiles installed in the extracted AppImages' preset directories. This
+exercises named-parent resolution where the base presets are available. The
+plain fixtures exercise loading without those installed parents.

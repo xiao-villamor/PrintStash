@@ -315,6 +315,24 @@ fn width_replacements(
 const FIRST_LAYER_TRAVEL: &str = "initial_layer_travel_acceleration";
 const TRAVEL_ACCELERATION: &str = "travel_acceleration";
 
+// Orca 2.4 saves these values as scalars. Newer Orca and Bambu files
+// save one value per nozzle configuration.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SavedAcceleration {
+    Scalar(String),
+    PerNozzle(Vec<String>),
+}
+
+impl SavedAcceleration {
+    fn into_values(self) -> Vec<String> {
+        match self {
+            Self::Scalar(value) => vec![value],
+            Self::PerNozzle(values) => values,
+        }
+    }
+}
+
 fn first_layer_travel_replacement(
     profile: &Profile,
     overrides: &[ModelSetting],
@@ -326,16 +344,18 @@ fn first_layer_travel_replacement(
     let Some(value) = profile.0.get(FIRST_LAYER_TRAVEL) else {
         return Ok(None);
     };
-    let mut values: Vec<String> = serde_json::from_str(value.get()).map_err(|_| INVALID)?;
+    let saved: SavedAcceleration = serde_json::from_str(value.get()).map_err(|_| INVALID)?;
+    let legacy_scalar = matches!(saved, SavedAcceleration::Scalar(_));
+    let mut values = saved.into_values();
     if !values.iter().any(|value| value.ends_with('%')) {
-        return Ok(None);
+        return Ok(legacy_scalar.then_some(values));
     }
     if matching_override(overrides, TRAVEL_ACCELERATION) {
         return Err(unsupported());
     }
     // Orca's first-layer travel ratio is relative to each nozzle's travel
     // acceleration. Bambu Studio expects an absolute acceleration per nozzle.
-    let travel: Vec<String> = serde_json::from_str(
+    let travel: SavedAcceleration = serde_json::from_str(
         profile
             .0
             .get(TRAVEL_ACCELERATION)
@@ -343,6 +363,7 @@ fn first_layer_travel_replacement(
             .get(),
     )
     .map_err(|_| unsupported())?;
+    let travel = travel.into_values();
     if values.len() != travel.len() {
         return Err(unsupported());
     }
