@@ -829,7 +829,7 @@ export function PrinterJobHistory({
                       : [
                           [
                             uiText("Filament {value1}", { value1: feed.filament_index + 1 }),
-                            uiText("{value1} percentage points used (printer-estimated)", {
+                            uiText("Used about {value1}% of the spool (printer estimate)", {
                               value1: formatNumber(feed.printer_estimated_usage_pct_points),
                             }),
                           ] as const,

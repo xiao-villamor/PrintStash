@@ -541,23 +541,33 @@ export function FleetQueuePanel({
           description={uiText("Check the printer before recording whether this job printed.")}
           dismissible={busy !== unresolved?.id}
           footer={
-            unresolved &&
-            (["did_not_print", "printed"] as const).map((outcome) => (
-              <Button
-                key={outcome}
-                variant={outcome === "printed" ? "default" : "outline"}
-                disabled={busy === unresolved.id}
-                onClick={() =>
-                  void mutate(unresolved.id, () =>
-                    resolveDispatchOutcome(unresolved.id, outcome),
-                  ).then((saved) => {
-                    if (saved) setUnresolved(null);
-                  })
-                }
-              >
-                {uiText(outcome === "printed" ? "Printed" : "Did not print")}
-              </Button>
-            ))
+            unresolved && (
+              <>
+                <Button
+                  variant="outline"
+                  disabled={busy === unresolved.id}
+                  onClick={() => setUnresolved(null)}
+                >
+                  {uiText("Cancel")}
+                </Button>
+                {(["did_not_print", "printed"] as const).map((outcome) => (
+                  <Button
+                    key={outcome}
+                    variant={outcome === "printed" ? "default" : "outline"}
+                    disabled={busy === unresolved.id}
+                    onClick={() =>
+                      void mutate(unresolved.id, () =>
+                        resolveDispatchOutcome(unresolved.id, outcome),
+                      ).then((saved) => {
+                        if (saved) setUnresolved(null);
+                      })
+                    }
+                  >
+                    {outcome === "printed" ? uiText("Printed") : uiText("Did not print")}
+                  </Button>
+                ))}
+              </>
+            )
           }
         />
         <Modal
@@ -1103,9 +1113,6 @@ function QueueSection({
         {job.error === "dispatch_outcome_unknown" && (
           <small>{uiText("Print outcome unknown")}</small>
         )}
-        {job.plate_index != null &&
-          (job.feed_assignment?.length ?? 0) === 0 &&
-          !job.hold_reason && <small>{uiText("Printer chooses")}</small>}
         {job.feed_assignment?.some((feed) => feed.spool_replaced) && (
           <small>{uiText("Spool replaced")}</small>
         )}

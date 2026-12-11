@@ -7097,8 +7097,6 @@
   "Current feed information is unavailable.": "Aktuelle Informationen zur Zuführung fehlen.",
   "Filament {value1}": "Filament {value1}",
   "{value1} g estimated": "ca. {value1} g",
-  "Choose feed": "Zuführung auswählen",
-  "Printer chooses": "Drucker wählt",
   "Choose a current feed to continue.": "Wähle eine aktuelle Zuführung, um fortzufahren.",
   "Filament feeds": "Filamentzuführungen",
   "Resolve print outcome": "Druckergebnis klären",
@@ -7108,6 +7106,14 @@
   "Spool replaced": "Spule ersetzt",
   "Start printer file": "Druckerdatei starten",
   "Print outcome unknown. Check the printer before resolving this job.": "Druckergebnis unbekannt. Prüfe den Drucker, bevor du den Auftrag klärst.",
-  "{value1}% remaining (printer-estimated)": "{value1} % verbleibend (Druckerschätzung)",
-  "{value1} percentage points used (printer-estimated)": "{value1} Prozentpunkte verbraucht (Druckerschätzung)"
+  "Let the printer choose": "Den Drucker wählen lassen",
+  "About {value1}% left (printer estimate)": "Etwa {value1} % übrig (Schätzung des Druckers)",
+  "No loaded feed has {value1}.": "Keine geladene Zuführung enthält {value1}.",
+  "No loaded feed matches this filament.": "Keine geladene Zuführung passt zu diesem Filament.",
+  "{value1} other feeds are empty or hold a different material.": "{value1} weitere Zuführungen sind leer oder enthalten ein anderes Material.",
+  "{value1} no longer holds the filament you chose. Choose a feed again.": "{value1} enthält nicht mehr das gewählte Filament. Wähle erneut eine Zuführung.",
+  "Loading AMS feeds…": "AMS-Zuführungen werden geladen…",
+  "Feed choices need the file’s plate details.": "Für die Wahl der Zuführung werden die Plattendetails der Datei benötigt.",
+  "The printer uses the filament it has loaded.": "Der Drucker verwendet das geladene Filament.",
+  "Used about {value1}% of the spool (printer estimate)": "Etwa {value1} % der Spule verbraucht (Schätzung des Druckers)"
 }

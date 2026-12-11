@@ -603,27 +603,29 @@ export function SendToButtons({
   // Say what is missing beside the disabled primary action instead of leaving it silent.
   const blockedReason = !selectedFile
     ? uiText("Choose revision")
-    : feeds.invalid
-      ? uiText("Assign a feed for each filament.")
-      : sliced && !plateReady
-        ? platesQuery.isPending
-          ? uiText("Loading sliced plates…")
-          : platesQuery.isError
-            ? uiText("Couldn’t load sliced plates")
-            : uiText("modelDetail.chooseSlicedPlate")
-        : queuing
-          ? missingGroup
-            ? uiText("Choose a target group to continue.")
-            : routingStrategy === "manual" && !queuePrinter
-              ? uiText("modelDetail.chooseQueuePrinter")
-              : !validQuantity
-                ? uiText("Enter a whole number of copies, at least 1.")
-                : null
-          : selectedPrinters.length === 0
-            ? uiText("modelDetail.choosePrinter")
-            : preparingModel && onlineCount !== selectedPrinters.length
-              ? uiText("Choose online printers to send now.")
-              : null;
+    : feeds.loading
+      ? uiText("Loading AMS feeds…")
+      : feeds.invalid
+        ? uiText("Assign a feed for each filament.")
+        : sliced && !plateReady
+          ? platesQuery.isPending
+            ? uiText("Loading sliced plates…")
+            : platesQuery.isError
+              ? uiText("Couldn’t load sliced plates")
+              : uiText("modelDetail.chooseSlicedPlate")
+          : queuing
+            ? missingGroup
+              ? uiText("Choose a target group to continue.")
+              : routingStrategy === "manual" && !queuePrinter
+                ? uiText("modelDetail.chooseQueuePrinter")
+                : !validQuantity
+                  ? uiText("Enter a whole number of copies, at least 1.")
+                  : null
+            : selectedPrinters.length === 0
+              ? uiText("modelDetail.choosePrinter")
+              : preparingModel && onlineCount !== selectedPrinters.length
+                ? uiText("Choose online printers to send now.")
+                : null;
   const queueDestination =
     routingStrategy === "manual"
       ? (queuePrinter?.name ?? uiText("Choose printer"))

@@ -3,6 +3,7 @@
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ErrorState } from "@/components/ui/error-state";
+import { Skeleton } from "@/components/ui/skeleton";
 
 import { usePrinterSettingsCommand } from "@/features/printers/settings-edit";
 import { PrinterSettingsReview } from "@/features/printers/settings-review";
@@ -940,12 +941,26 @@ function PrinterDetailView({
             )
           }
         >
-          {targetPlates.isPending && <p>{uiText("Loading sliced plates…")}</p>}
-          {targetPlates.isError && <p role="alert">{uiText("Couldn’t load sliced plates")}</p>}
-          {remoteFeeds.fields ??
-            (!targetPlates.isPending && !targetPlates.isError && (
-              <p>{uiText("Printer chooses")}</p>
-            ))}
+          {targetPlates.isPending ? (
+            <div className="grid gap-2" role="status" aria-label={uiText("Loading sliced plates…")}>
+              <Skeleton className="h-5 w-40" />
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+            </div>
+          ) : targetPlates.isError ? (
+            <ErrorState
+              title={uiText("Couldn’t load sliced plates")}
+              message={uiText("Feed choices need the file’s plate details.")}
+              onRetry={() => void targetPlates.refetch()}
+              retrying={targetPlates.isFetching}
+            />
+          ) : (
+            (remoteFeeds.fields ?? (
+              <p className="text-sm text-muted-foreground">
+                {uiText("The printer uses the filament it has loaded.")}
+              </p>
+            ))
+          )}
         </Modal>
         <ConfirmModal
           open={confirmCancelPrint}

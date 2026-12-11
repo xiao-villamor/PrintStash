@@ -7097,8 +7097,6 @@
   "Current feed information is unavailable.": "Current feed information is unavailable.",
   "Filament {value1}": "Filament {value1}",
   "{value1} g estimated": "{value1} g estimated",
-  "Choose feed": "Choose feed",
-  "Printer chooses": "Printer chooses",
   "Choose a current feed to continue.": "Choose a current feed to continue.",
   "Filament feeds": "Filament feeds",
   "Resolve print outcome": "Resolve print outcome",
@@ -7108,6 +7106,14 @@
   "Spool replaced": "Spool replaced",
   "Start printer file": "Start printer file",
   "Print outcome unknown. Check the printer before resolving this job.": "Print outcome unknown. Check the printer before resolving this job.",
-  "{value1}% remaining (printer-estimated)": "{value1}% remaining (printer-estimated)",
-  "{value1} percentage points used (printer-estimated)": "{value1} percentage points used (printer-estimated)"
+  "Let the printer choose": "Let the printer choose",
+  "About {value1}% left (printer estimate)": "About {value1}% left (printer estimate)",
+  "No loaded feed has {value1}.": "No loaded feed has {value1}.",
+  "No loaded feed matches this filament.": "No loaded feed matches this filament.",
+  "{value1} other feeds are empty or hold a different material.": "{value1} other feeds are empty or hold a different material.",
+  "{value1} no longer holds the filament you chose. Choose a feed again.": "{value1} no longer holds the filament you chose. Choose a feed again.",
+  "Loading AMS feeds…": "Loading AMS feeds…",
+  "Feed choices need the file’s plate details.": "Feed choices need the file’s plate details.",
+  "The printer uses the filament it has loaded.": "The printer uses the filament it has loaded.",
+  "Used about {value1}% of the spool (printer estimate)": "Used about {value1}% of the spool (printer estimate)"
 }

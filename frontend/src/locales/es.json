@@ -7097,8 +7097,6 @@
   "Current feed information is unavailable.": "La información actual de las entradas no está disponible.",
   "Filament {value1}": "Filamento {value1}",
   "{value1} g estimated": "{value1} g estimados",
-  "Choose feed": "Elige una entrada",
-  "Printer chooses": "La impresora elige",
   "Choose a current feed to continue.": "Elige una entrada disponible para continuar.",
   "Filament feeds": "Entradas de filamento",
   "Resolve print outcome": "Confirmar el resultado de la impresión",
@@ -7108,6 +7106,14 @@
   "Spool replaced": "Bobina sustituida",
   "Start printer file": "Imprimir archivo de la impresora",
   "Print outcome unknown. Check the printer before resolving this job.": "Resultado de impresión desconocido. Comprueba la impresora antes de confirmar el resultado.",
-  "{value1}% remaining (printer-estimated)": "{value1}% restante (estimado por la impresora)",
-  "{value1} percentage points used (printer-estimated)": "{value1} puntos porcentuales consumidos (estimados por la impresora)"
+  "Let the printer choose": "Dejar que elija la impresora",
+  "About {value1}% left (printer estimate)": "Queda alrededor del {value1}% (estimación de la impresora)",
+  "No loaded feed has {value1}.": "Ninguna entrada cargada tiene {value1}.",
+  "No loaded feed matches this filament.": "Ninguna entrada cargada coincide con este filamento.",
+  "{value1} other feeds are empty or hold a different material.": "Otras {value1} entradas están vacías o tienen otro material.",
+  "{value1} no longer holds the filament you chose. Choose a feed again.": "{value1} ya no tiene el filamento que elegiste. Vuelve a elegir una entrada.",
+  "Loading AMS feeds…": "Cargando entradas del AMS…",
+  "Feed choices need the file’s plate details.": "Para elegir entradas se necesitan los detalles de las placas del archivo.",
+  "The printer uses the filament it has loaded.": "La impresora usa el filamento que tiene cargado.",
+  "Used about {value1}% of the spool (printer estimate)": "Usó alrededor del {value1}% de la bobina (estimación de la impresora)"
 }

@@ -7030,8 +7030,6 @@
   "Current feed information is unavailable.": "无法获取当前进料槽信息。",
   "Filament {value1}": "耗材 {value1}",
   "{value1} g estimated": "估计 {value1} 克",
-  "Choose feed": "选择进料槽",
-  "Printer chooses": "由打印机选择",
   "Choose a current feed to continue.": "请选择当前可用的进料槽以继续。",
   "Filament feeds": "耗材进料槽",
   "Resolve print outcome": "确认打印结果",
@@ -7041,6 +7039,14 @@
   "Spool replaced": "料卷已更换",
   "Start printer file": "开始打印文件",
   "Print outcome unknown. Check the printer before resolving this job.": "打印结果未知。请先检查打印机，再确认此任务的结果。",
-  "{value1}% remaining (printer-estimated)": "剩余 {value1}%（打印机估计值）",
-  "{value1} percentage points used (printer-estimated)": "已用 {value1} 个百分点（打印机估计值）"
+  "Let the printer choose": "由打印机选择",
+  "About {value1}% left (printer estimate)": "约剩 {value1}%（打印机估算）",
+  "No loaded feed has {value1}.": "没有已装载 {value1} 的进料槽。",
+  "No loaded feed matches this filament.": "没有已装载的进料槽与此耗材匹配。",
+  "{value1} other feeds are empty or hold a different material.": "另有 {value1} 个进料槽为空或装有其他材料。",
+  "{value1} no longer holds the filament you chose. Choose a feed again.": "{value1} 已不再装有你选择的耗材。请重新选择进料槽。",
+  "Loading AMS feeds…": "正在加载 AMS 进料槽…",
+  "Feed choices need the file’s plate details.": "选择进料槽需要文件的打印板信息。",
+  "The printer uses the filament it has loaded.": "打印机将使用已装载的耗材。",
+  "Used about {value1}% of the spool (printer estimate)": "约用掉卷轴的 {value1}%（打印机估算）"
 }
