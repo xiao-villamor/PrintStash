@@ -380,7 +380,7 @@ def move_collection(
     new_name = payload.name.strip() if payload.name is not None else col.name
     if not new_name:
         raise HTTPException(status_code=422, detail="collection_name_required")
-    new_slug = taxonomy.collection_slug(new_name)
+    parent = None
     if new_parent_id is not None:
         parent = get_or_404(session, Collection, new_parent_id, "parent_not_found")
         if moving:
@@ -389,13 +389,15 @@ def move_collection(
             )
         if parent.path == col.path or parent.path.startswith(col.path + "/"):
             raise HTTPException(status_code=400, detail="circular_reference")
-        new_path = taxonomy.collection_child_path(parent.path, new_slug)
-    else:
-        if moving and not current_user.is_superuser:
-            raise HTTPException(
-                status_code=403, detail="root_collection_admin_required"
-            )
-        new_path = new_slug
+    elif moving and not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="root_collection_admin_required")
+
+    new_slug = col.slug if new_name == col.name else taxonomy.collection_slug(new_name)
+    if moving:
+        new_slug = taxonomy.allocate_collection_slug_for_move(
+            session, parent=parent, name=new_name, preferred_slug=new_slug
+        )
+    new_path = taxonomy.collection_child_path(parent.path if parent else None, new_slug)
 
     if new_path == col.path and new_name == col.name:
         return _collection_read(
@@ -405,13 +407,16 @@ def move_collection(
             model_count=_collection_model_count(session, col.path, current_user),
         )
 
-    if session.exec(
-        select(Collection).where(
-            Collection.path == new_path,
-            Collection.id != collection_id,
-            live(Collection),
-        )
-    ).first():
+    if (
+        not moving
+        and session.exec(
+            select(Collection).where(
+                Collection.path == new_path,
+                Collection.id != collection_id,
+                live(Collection),
+            )
+        ).first()
+    ):
         raise HTTPException(status_code=409, detail="collection_already_exists")
 
     old_prefix = col.path
