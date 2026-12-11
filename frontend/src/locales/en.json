@@ -7097,7 +7097,6 @@
   "Camera access is separate from printer access.": "Camera access is separate from printer access.",
   "Camera authentication": "Camera authentication",
   "Camera name": "Camera name",
-  "Camera playback": "Camera playback",
   "Camera settings": "Camera settings",
   "Camera source": "Camera source",
   "Camera sources are disabled on this installation.": "Camera sources are disabled on this installation.",
@@ -7138,5 +7137,10 @@
   "VA-API": "VA-API",
   "CUDA": "CUDA",
   "V4L2 M2M": "V4L2 M2M",
-  "Intel Quick Sync": "Intel Quick Sync"
+  "Intel Quick Sync": "Intel Quick Sync",
+  "Show password": "Show password",
+  "Hide password": "Hide password",
+  "You no longer have access to this camera.": "You no longer have access to this camera.",
+  "The camera isn’t responding. Retrying every few seconds.": "The camera isn’t responding. Retrying every few seconds.",
+  "Save camera access": "Save camera access"
 }

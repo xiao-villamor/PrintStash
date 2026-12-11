@@ -3,10 +3,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { FormField } from "@/components/ui/form-field";
 import { Input, inputClasses } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
+import { PasswordToggle } from "@/components/ui/password-toggle";
+import { RadioOption } from "@/components/ui/radio-option";
 import {
   addCamera,
   editCamera,
@@ -124,7 +127,7 @@ export function CameraSettings({
                 <Button variant="outline" size="sm" onClick={() => setEditor(camera)}>
                   {uiText("Edit")}
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => setRemoving(camera)}>
+                <Button variant="danger" size="sm" onClick={() => setRemoving(camera)}>
                   {uiText("Remove")}
                 </Button>
               </div>
@@ -158,8 +161,32 @@ export function CameraSettings({
 }
 
 const TRANSCODES: CameraTranscode[] = ["none", "mjpeg", "h264"];
+
+function transcodeName(transcode: CameraTranscode) {
+  switch (transcode) {
+    case "none":
+      return uiText("None");
+    case "mjpeg":
+      return uiText("MJPEG");
+    case "h264":
+      return uiText("H.264");
+  }
+}
 const HARDWARE: CameraHardware[] = ["none", "auto", "vaapi", "cuda", "v4l2m2m", "qsv"];
 type AuthMode = "keep" | "none" | CameraCredential["mode"];
+
+function authName(mode: AuthMode) {
+  switch (mode) {
+    case "keep":
+      return uiText("Keep saved credentials");
+    case "none":
+      return uiText("None");
+    case "basic":
+      return uiText("HTTP Basic");
+    case "digest":
+      return uiText("HTTP Digest");
+  }
+}
 
 function CameraEditor({
   printer,
@@ -199,6 +226,13 @@ function CameraEditor({
     ((!needsUrl || Boolean(url.trim())) &&
       (kind !== "moonraker_webcam" || Boolean(webcam)) &&
       (auth === "none" || auth === "keep" || Boolean(username)));
+  const [showPassword, setShowPassword] = useState(false);
+  const authModes: AuthMode[] = [
+    ...(camera?.has_credential ? ["keep" as const] : []),
+    "none",
+    "basic",
+    ...(kind === "gateway" ? [] : ["digest" as const]),
+  ];
   const kinds: CameraKind[] = ["http_snapshot", "mjpeg"];
   if (provider === "moonraker") kinds.push("moonraker_webcam");
   if (provider === "bambu_lan") kinds.push("bambu_chamber");
@@ -312,25 +346,25 @@ function CameraEditor({
           />
         </FormField>
         {!camera && (
-          <FormField label={uiText("Camera source")}>
-            <select
-              className={inputClasses}
-              value={kind}
-              onChange={(event) => {
-                const next = kinds.find((option) => option === event.target.value);
-                if (!next) return;
-                setKind(next);
-                setAuth("none");
-                setFrame(null);
-              }}
-            >
+          <fieldset className="space-y-1">
+            <legend className="mb-1 text-sm font-medium">{uiText("Camera source")}</legend>
+            <div className="grid gap-1 sm:grid-cols-2">
               {kinds.map((option) => (
-                <option key={option} value={option}>
+                <RadioOption
+                  key={option}
+                  name={`${formId}-kind`}
+                  checked={kind === option}
+                  onChange={() => {
+                    setKind(option);
+                    setAuth("none");
+                    setFrame(null);
+                  }}
+                >
                   {kindName(option)}
-                </option>
+                </RadioOption>
               ))}
-            </select>
-          </FormField>
+            </div>
+          </fieldset>
         )}
         {kind === "bambu_chamber" && (
           <p className="text-sm text-muted-foreground">
@@ -366,7 +400,9 @@ function CameraEditor({
           >
             <Input
               required={!camera}
-              type="password"
+              type="text"
+              inputMode="url"
+              spellCheck={false}
               autoComplete="off"
               maxLength={4096}
               value={url}
@@ -376,29 +412,23 @@ function CameraEditor({
         )}
         {mayEditCredential && (
           <div className="space-y-3">
-            <FormField label={uiText("Camera authentication")}>
-              <select
-                className={inputClasses}
-                value={auth}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (
-                    value === "keep" ||
-                    value === "none" ||
-                    value === "basic" ||
-                    value === "digest"
-                  )
-                    setAuth(value);
-                }}
-              >
-                {camera?.has_credential && (
-                  <option value="keep">{uiText("Keep saved credentials")}</option>
-                )}
-                <option value="none">{uiText("None")}</option>
-                <option value="basic">{uiText("HTTP Basic")}</option>
-                {kind !== "gateway" && <option value="digest">{uiText("HTTP Digest")}</option>}
-              </select>
-            </FormField>
+            <fieldset className="space-y-1">
+              <legend className="mb-1 text-sm font-medium">
+                {uiText("Camera authentication")}
+              </legend>
+              <div className="grid gap-1 sm:grid-cols-2">
+                {authModes.map((mode) => (
+                  <RadioOption
+                    key={mode}
+                    name={`${formId}-auth`}
+                    checked={auth === mode}
+                    onChange={() => setAuth(mode)}
+                  >
+                    {authName(mode)}
+                  </RadioOption>
+                ))}
+              </div>
+            </fieldset>
             {(auth === "basic" || auth === "digest") && (
               <div className="grid gap-3 sm:grid-cols-2">
                 <FormField label={uiText("Username")}>
@@ -410,14 +440,24 @@ function CameraEditor({
                     onChange={(event) => setUsername(event.target.value)}
                   />
                 </FormField>
-                <FormField label={uiText("Password")}>
-                  <Input
-                    type="password"
-                    maxLength={1024}
-                    autoComplete="new-password"
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                  />
+                <FormField label={uiText("Password")} htmlFor={`${formId}-password`}>
+                  <div className="relative">
+                    <Input
+                      id={`${formId}-password`}
+                      className="pe-10"
+                      type={showPassword ? "text" : "password"}
+                      maxLength={1024}
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                    />
+                    <PasswordToggle
+                      visible={showPassword}
+                      onToggle={() => setShowPassword((visible) => !visible)}
+                      controls={`${formId}-password`}
+                      label={showPassword ? uiText("Hide password") : uiText("Show password")}
+                    />
+                  </div>
                 </FormField>
               </div>
             )}
@@ -425,22 +465,24 @@ function CameraEditor({
         )}
         {mayConfigure && kind === "gateway" && catalog.gateway_configured && (
           <div className="grid gap-3 sm:grid-cols-2">
-            <FormField label={uiText("Transcode video")}>
-              <select
-                className={inputClasses}
-                value={transcode}
-                onChange={(event) => {
-                  const next = TRANSCODES.find((option) => option === event.target.value);
-                  if (!next) return;
-                  setTranscode(next);
-                  if (next === "none") setHardware("none");
-                }}
-              >
-                <option value="none">{uiText("None")}</option>
-                <option value="mjpeg">{uiText("MJPEG")}</option>
-                <option value="h264">{uiText("H.264")}</option>
-              </select>
-            </FormField>
+            <fieldset className="space-y-1 sm:col-span-2">
+              <legend className="mb-1 text-sm font-medium">{uiText("Transcode video")}</legend>
+              <div className="grid gap-1 sm:grid-cols-3">
+                {TRANSCODES.map((option) => (
+                  <RadioOption
+                    key={option}
+                    name={`${formId}-transcode`}
+                    checked={transcode === option}
+                    onChange={() => {
+                      setTranscode(option);
+                      if (option === "none") setHardware("none");
+                    }}
+                  >
+                    {transcodeName(option)}
+                  </RadioOption>
+                ))}
+              </div>
+            </fieldset>
             <FormField label={uiText("Hardware acceleration")}>
               <select
                 className={inputClasses}
@@ -463,19 +505,15 @@ function CameraEditor({
         )}
         <div className="flex flex-wrap gap-4 text-sm">
           <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={enabled}
-              onChange={(event) => setEnabled(event.target.checked)}
-            />
+            <Checkbox checked={enabled} onChange={setEnabled} ariaLabel={uiText("Enabled")} />
             {uiText("Enabled")}
           </label>
           <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={enabled && primary}
               disabled={!enabled}
-              onChange={(event) => setPrimary(event.target.checked)}
+              onChange={setPrimary}
+              ariaLabel={uiText("Primary camera")}
             />
             {uiText("Primary camera")}
           </label>

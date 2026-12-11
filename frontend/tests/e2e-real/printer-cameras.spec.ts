@@ -42,10 +42,10 @@ async function addCamera(page: Page, name: string, source: string, color: string
   await page.getByRole("button", { name: "Add camera", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Add camera" });
   await dialog.getByLabel("Camera name").fill(name);
-  if (gateway) await dialog.getByLabel("Camera source").selectOption("gateway");
+  if (gateway) await dialog.getByRole("radio", { name: "go2rtc gateway" }).check();
   await dialog.getByLabel("Camera URL").fill(source);
   if (!gateway) {
-    await dialog.getByLabel("Camera authentication").selectOption("basic");
+    await dialog.getByRole("radio", { name: "HTTP Basic" }).check();
     await dialog.getByLabel("Username").fill("camera");
     await dialog.getByLabel("Password", { exact: true }).fill("camera-test-password");
   }
@@ -160,7 +160,7 @@ test.describe("printer cameras", () => {
     await page.getByRole("button", { name: `View camera for ${printerNames[1]}` }).click();
     await expectFrame(page, "Office view", "second");
     if (gateway) {
-      await page.getByRole("button", { name: "Live", exact: true }).click();
+      await page.getByRole("tab", { name: "Live", exact: true }).click();
       await expect
         .poll(async () =>
           page.getByRole("img", { name: "Office view camera frame" }).getAttribute("src"),

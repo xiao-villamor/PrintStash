@@ -7030,7 +7030,6 @@
   "Camera access is separate from printer access.": "摄像头访问权限独立于打印机访问权限。",
   "Camera authentication": "摄像头身份验证",
   "Camera name": "摄像头名称",
-  "Camera playback": "摄像头播放",
   "Camera settings": "摄像头设置",
   "Camera source": "摄像头来源",
   "Camera sources are disabled on this installation.": "此安装已禁用摄像头来源。",
@@ -7071,5 +7070,10 @@
   "VA-API": "VA-API",
   "CUDA": "CUDA",
   "V4L2 M2M": "V4L2 M2M",
-  "Intel Quick Sync": "Intel Quick Sync"
+  "Intel Quick Sync": "Intel Quick Sync",
+  "Show password": "显示密码",
+  "Hide password": "隐藏密码",
+  "You no longer have access to this camera.": "你已无权访问此摄像头。",
+  "The camera isn’t responding. Retrying every few seconds.": "摄像头没有响应。每隔几秒重试一次。",
+  "Save camera access": "保存摄像头权限"
 }

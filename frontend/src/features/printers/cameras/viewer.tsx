@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
+import { TabBar } from "@/components/ui/tabs";
 import { inputClasses } from "@/components/ui/input";
 import {
   snapshotCamera,
@@ -59,24 +59,15 @@ export function CameraViewer({ printer, cameras }: { printer: number; cameras: P
           </select>
         </label>
         {selected.can_live && (
-          <div className="flex gap-1" role="group" aria-label={uiText("Camera playback")}>
-            <Button
-              size="sm"
-              variant={!live ? "secondary" : "ghost"}
-              aria-pressed={!live}
-              onClick={() => setLive(false)}
-            >
-              {uiText("Snapshot")}
-            </Button>
-            <Button
-              size="sm"
-              variant={live ? "secondary" : "ghost"}
-              aria-pressed={live}
-              onClick={() => setLive(true)}
-            >
-              {uiText("Live")}
-            </Button>
-          </div>
+          <TabBar
+            variant="framed"
+            tabs={[
+              { key: "snapshot", label: uiText("Snapshot") },
+              { key: "live", label: uiText("Live") },
+            ]}
+            active={live ? "live" : "snapshot"}
+            onChange={(mode) => setLive(mode === "live")}
+          />
         )}
       </div>
       <Feed
@@ -101,6 +92,7 @@ function Feed({
   const visible = usePageVisible();
   const [frame, setFrame] = useState<CameraFrame | null>(null);
   const [unavailable, setUnavailable] = useState(false);
+  const [denied, setDenied] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -136,7 +128,7 @@ function Feed({
         setNow(Date.now());
         if (cameraAccessDenied(error instanceof Error ? error : null)) {
           setFrame(null);
-          setUnavailable(true);
+          setDenied(true);
           return;
         }
         setUnavailable(true);
@@ -152,7 +144,13 @@ function Feed({
 
   const stale = frame !== null && now - Date.parse(frame.capturedAt) > STALE_AFTER;
   return (
-    <CameraFrameView frame={frame} name={camera.name} unavailable={unavailable} stale={stale} />
+    <CameraFrameView
+      frame={frame}
+      name={camera.name}
+      unavailable={unavailable}
+      denied={denied}
+      stale={stale}
+    />
   );
 }
 
@@ -160,11 +158,13 @@ export function CameraFrameView({
   frame,
   name,
   unavailable = false,
+  denied = false,
   stale = false,
 }: {
   frame: CameraFrame | null;
   name: string;
   unavailable?: boolean;
+  denied?: boolean;
   stale?: boolean;
 }) {
   const image = useRef<HTMLImageElement>(null);
@@ -191,11 +191,15 @@ export function CameraFrameView({
           />
         ) : (
           <div
-            role={unavailable ? "status" : undefined}
-            className="grid justify-items-center gap-2 p-4 text-sm text-muted-foreground"
+            role={unavailable || denied ? "status" : undefined}
+            className="grid max-w-sm justify-items-center gap-2 p-4 text-center text-sm text-muted-foreground"
           >
             <Camera className="size-5" aria-hidden />
-            {unavailable ? uiText("Camera unavailable") : uiText("Waiting for camera…")}
+            {denied
+              ? uiText("You no longer have access to this camera.")
+              : unavailable
+                ? uiText("The camera isn’t responding. Retrying every few seconds.")
+                : uiText("Waiting for camera…")}
           </div>
         )}
       </div>

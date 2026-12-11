@@ -1267,35 +1267,23 @@ function PrinterDetailView({
             </div>
           )}
 
-          {activeTab === "settings" && canManageCameras && printer.access.can_admin && (
-            <TabBar
-              variant="framed"
-              tabs={[
-                { key: "connection", label: uiText("Printer settings") },
-                { key: "cameras", label: uiText("Cameras") },
-              ]}
-              active={cameraSettingsOpen ? "cameras" : "connection"}
-              onChange={(tab) => setCameraSettingsOpen(tab === "cameras")}
-            />
-          )}
-          {activeTab === "settings" &&
-            cameraCatalog &&
-            canManageCameras &&
-            (cameraSettingsOpen || !printer.access.can_admin) && (
-              <CameraSettings
-                printer={printerId}
-                provider={printer.provider}
-                catalog={cameraCatalog}
-              />
-            )}
           {(settingsVisited || activeTab === "settings") && printer.access.can_admin && (
-            <div hidden={activeTab !== "settings" || (canManageCameras && cameraSettingsOpen)}>
+            <div hidden={activeTab !== "settings"}>
               <PrinterSettings
                 printer={printer}
                 canEdit={printer.access.can_admin}
                 key={printer.id}
                 onDiagnostics={() => setActiveTab("diagnostics")}
                 onMaintenance={() => setActiveTab("maintenance")}
+              />
+            </div>
+          )}
+          {activeTab === "settings" && cameraCatalog && canManageCameras && (
+            <div id="camera-settings" className="max-w-4xl">
+              <CameraSettings
+                printer={printerId}
+                provider={printer.provider}
+                catalog={cameraCatalog}
               />
             </div>
           )}
