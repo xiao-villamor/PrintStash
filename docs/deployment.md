@@ -6,9 +6,9 @@ storage. The short file uses the image's built-in defaults and rotates the
 container's logs (three files of 10 MB); you only add settings you need. For every setting, PostgreSQL or S3, see
 [Advanced deployment](#advanced-deployment-every-setting-postgresql-and-s3).
 
-Configure [printer cameras](cameras.md) for LAN snapshots and live views. An
-optional go2rtc Compose profile adds network video protocols and hardware
-transcoding.
+Configure [printer cameras](cameras.md) for LAN snapshots and live views. The
+container includes a go2rtc camera gateway for network video protocols and
+hardware transcoding.
 
 ## Install
 
@@ -25,9 +25,11 @@ to complete setup. Database migrations run automatically at startup.
 From a repository checkout, `docker compose up -d` in the repository root uses
 the same file. The commands below work in either place.
 
-The container runs nginx and the API side by side. `PUID`/`PGID`, automatic
-migrations and the Settings restart button work through the API entrypoint. If
-either process exits, the container exits and Compose restarts it.
+The container runs nginx, the API and the camera gateway side by side. `PUID`/`PGID`, automatic
+migrations and the Settings restart button work through the API entrypoint. The
+gateway runs as its own reserved user (`10002`), which cannot read `/data`, so
+`PUID` and `PGID` cannot be `10002`, and the container must start as root.
+If any process exits, the container exits and Compose restarts it.
 
 ## Images from a fork or a local build
 
@@ -194,7 +196,8 @@ the default `docker-compose.yml` mounts one named volume, `printstash`, there:
 | `/data/ai-models` | Downloaded AI search models |
 
 At startup, PrintStash repairs ownership of `/data` itself and the app-owned
-paths in the table (or their configured overrides). Other directories beneath
+paths in the table (or their configured overrides), and removes access for
+other users from those directories. The `PGID` group keeps its access. Other directories beneath
 `/data`, such as a mounted Library source at `/data/library`, are left untouched
 and can be read-only. Keep source mounts separate from the app-owned paths above;
 those paths must remain writable by PrintStash.
@@ -572,7 +575,8 @@ If a printer shows as offline, open it and run **Diagnostics**:
 [docker-compose.advanced.yml](../docker-compose.advanced.yml) is the reference
 deployment. It runs the web UI and API as separate containers (the API image can
 be swapped for the smaller `printstash-api-lite`), wires every setting on this page to a `${VARIABLE}` with its default, rotates
-container logs, and has opt-in PostgreSQL and SeaweedFS (S3) services. Put your
+container logs, runs the go2rtc camera gateway as its own service, and has
+opt-in PostgreSQL and SeaweedFS (S3) services. Put your
 values in a `.env` file next to it (start from [.env.example](../.env.example)):
 
 ```bash

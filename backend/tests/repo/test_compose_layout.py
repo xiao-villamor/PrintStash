@@ -83,28 +83,6 @@ class TestRootLayout:
         assert LOCAL_VOLUMES <= set(advanced["volumes"])
 
     @pytest.mark.parametrize(
-        ("compose_file", "api_service"),
-        [(REPO_ROOT / "docker-compose.yml", "printstash"), (ADVANCED, "api")],
-    )
-    def test_camera_profile_keeps_gateway_private(
-        self, compose_file: Path, api_service: str
-    ) -> None:
-        compose_args = ("-f", str(compose_file))
-        default = _render(*compose_args)["services"]
-        enabled = _render(
-            *compose_args,
-            "--profile",
-            "cameras",
-            VAULT_CAMERA_ALLOWED_NETWORKS="",
-        )["services"]
-
-        assert "camera-gateway" not in default
-        gateway = enabled["camera-gateway"]
-        assert not gateway.get("ports")
-        assert set(gateway["networks"]) <= set(enabled[api_service]["networks"])
-        assert enabled[api_service]["environment"]["VAULT_CAMERA_ALLOWED_NETWORKS"] == ""
-
-    @pytest.mark.parametrize(
         "document",
         sorted(
             str(path.relative_to(REPO_ROOT))
@@ -162,17 +140,23 @@ class TestAdvancedCompose:
             ("volume", "printstash", "/data")
         ]
 
-    def test_runs_only_the_app_without_profiles(self) -> None:
+    def test_runs_the_app_with_its_camera_gateway_without_profiles(self) -> None:
         config = _render("-f", str(ADVANCED))
 
-        assert set(config["services"]) == {"frontend", "api"}
+        assert set(config["services"]) == {"frontend", "api", "camera-gateway"}
 
     def test_profiles_add_postgres_with_seaweedfs(self) -> None:
         config = _render(
             "-f", str(ADVANCED), "--profile", "postgres", "--profile", "s3"
         )
 
-        assert set(config["services"]) == {"frontend", "api", "postgres", "seaweedfs"}
+        assert set(config["services"]) == {
+            "frontend",
+            "api",
+            "camera-gateway",
+            "postgres",
+            "seaweedfs",
+        }
 
     def test_rotates_logs_for_every_service(self) -> None:
         services = yaml.safe_load(ADVANCED.read_text())["services"]
@@ -188,6 +172,7 @@ class TestAdvancedCompose:
         assert {name: "build" in service for name, service in services.items()} == {
             "frontend": False,
             "api": False,
+            "camera-gateway": False,
         }
 
     def test_accepts_optional_web_port(self) -> None:
@@ -197,6 +182,71 @@ class TestAdvancedCompose:
             (p["published"], p["target"])
             for p in config["services"]["frontend"]["ports"]
         ] == [("8080", 3000)]
+
+
+class TestAdvancedCameraGateway:
+    """The advanced stack runs, as its own service, the gateway the image bundles.
+
+    Cameras then behave the same whichever deployment an operator picks, and the
+    API reaches the gateway with one setting instead of a profile and a URL that
+    must agree.
+    """
+
+    def test_points_the_api_at_its_gateway_by_default(self) -> None:
+        api = _render("-f", str(ADVANCED))["services"]["api"]
+
+        assert (
+            api["environment"]["VAULT_CAMERA_GATEWAY_URL"]
+            == "http://camera-gateway:1984"
+        )
+
+    def test_an_empty_gateway_url_opts_out(self) -> None:
+        api = _render("-f", str(ADVANCED), VAULT_CAMERA_GATEWAY_URL="")["services"][
+            "api"
+        ]
+
+        assert api["environment"]["VAULT_CAMERA_GATEWAY_URL"] == ""
+
+    def test_keeps_the_gateway_private(self) -> None:
+        services = _render("-f", str(ADVANCED))["services"]
+        gateway = services["camera-gateway"]
+
+        assert not gateway.get("ports")
+        assert set(gateway["networks"]) == {"camera_net"}
+        assert "camera_net" in services["api"]["networks"]
+
+    def test_needs_no_checkout_for_its_configuration(self) -> None:
+        gateway = _render("-f", str(ADVANCED))["services"]["camera-gateway"]
+
+        assert gateway["read_only"] is True
+        assert not gateway.get("volumes")
+        assert not gateway.get("configs")
+        assert gateway["command"][:2] == ["go2rtc", "-config"]
+
+    def test_runs_the_release_the_image_bundles(self) -> None:
+        dockerfile = (REPO_ROOT / "backend/unified/Dockerfile").read_text()
+        bundled = re.search(r"^FROM (\S+) AS camera-gateway$", dockerfile, re.MULTILINE)
+        advanced = yaml.safe_load(ADVANCED.read_text())
+
+        assert bundled, "the unified Dockerfile no longer names its gateway stage"
+        assert advanced["services"]["camera-gateway"]["image"] == bundled.group(1)
+        assert "@sha256:" in bundled.group(1)
+
+    def test_configures_the_gateway_like_the_image_except_its_listener(
+        self,
+    ) -> None:
+        # The API's transcode options name these FFmpeg templates.
+        bundled = yaml.safe_load(
+            (REPO_ROOT / "backend/unified/go2rtc.yaml").read_text()
+        )
+        command = _render("-f", str(ADVANCED))["services"]["camera-gateway"]["command"]
+        # go2rtc takes an inline config only as one flow mapping.
+        assert command[2].startswith("{")
+        advanced = yaml.safe_load(command[2])
+
+        assert advanced["api"].pop("listen") == ":1984"
+        assert bundled["api"].pop("listen") == "127.0.0.1:1984"
+        assert advanced == bundled
 
 
 class TestRelocatedStacks:

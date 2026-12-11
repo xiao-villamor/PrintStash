@@ -38,22 +38,21 @@ TLS models with a certificate go2rtc cannot verify is
 `rtspx://bblp:<access-code>@<printer-ip>:322/streaming/live/1`. RTSPX skips TLS
 certificate verification. Prefer RTSPS when go2rtc can verify the certificate.
 
-## Optional go2rtc gateway
+## go2rtc gateway
 
-The default installation handles built-in cameras without FFmpeg. For the
-gateway source, run Compose from the repository with its
-[go2rtc configuration](../deploy/cameras/go2rtc.yaml).
+The go2rtc gateway adds network video protocols and transcoding. The default
+installation includes it: the all-in-one image runs go2rtc beside the API, on
+loopback, as its own reserved user (`10002`), which cannot read PrintStash's
+data. The advanced stack runs the same pinned go2rtc release as the
+`camera-gateway` service, reachable only from the API on a private Compose
+network. Neither publishes a gateway port. PrintStash registers streams in
+memory and proxies authorized media requests. The browser only connects to
+PrintStash.
 
-```sh
-VAULT_CAMERA_GATEWAY_URL=http://camera-gateway:1984 \
-  docker compose --profile cameras up -d
-```
-
-For the advanced stack, add `-f docker-compose.advanced.yml`. Place the gateway
-URL in your Compose `.env` file for subsequent restarts. Keep port 1984 on the
-private Compose network. The internal RTSP socket for FFmpeg binds to gateway
-loopback. PrintStash registers streams in memory and proxies authorized media
-requests. The browser only connects to PrintStash.
+`VAULT_CAMERA_GATEWAY_URL` points the API at the gateway. The image and the
+advanced stack set it. To run without the gateway, set it to an empty value.
+Built-in sources keep working, and the go2rtc source is unavailable. In the
+advanced stack, also add `--scale camera-gateway=0` to Compose commands.
 
 Use direct HTTP sources for Digest authentication. The gateway accepts Basic
 authentication for HTTP sources and URL userinfo for RTSP and other protocols
@@ -64,10 +63,13 @@ browser. H.264 transcode is available as a snapshot source. H.264 live playback
 requires a separate browser transport.
 
 Choose **Auto** to let go2rtc probe for hardware, or **None** for software.
-For VA-API and Intel Quick Sync, add a Compose override mapping `/dev/dri` to
-the gateway service and give its process access to the render node. For CUDA,
-install NVIDIA Container Toolkit, grant the service GPU access, and enable its
-video capability. For V4L2 M2M, map the relevant video devices. Encoder and
+For VA-API and Intel Quick Sync, map `/dev/dri` into the container that runs the
+gateway: the all-in-one container, or `camera-gateway` in the advanced stack.
+The all-in-one gateway joins the group that owns the render nodes, unless that
+group is `PGID`. The image includes the VA-API drivers, and on amd64 Intel's
+media and Quick Sync runtimes. For CUDA, install NVIDIA Container Toolkit,
+grant the container GPU access, and enable its video capability. For V4L2 M2M,
+map the relevant video devices. Encoder and
 codec combinations depend on the FFmpeg build, devices and drivers. Test each
 selected combination before relying on it. The stock CUDA and V4L2 M2M
 templates are intended for H.264. See the [go2rtc FFmpeg guide](https://github.com/AlexxIT/go2rtc/tree/v1.9.15/internal/ffmpeg).
@@ -75,7 +77,9 @@ templates are intended for H.264. See the [go2rtc FFmpeg guide](https://github.c
 ## Network and media security
 
 Have the vault operator set `VAULT_CAMERA_ALLOWED_NETWORKS` to a
-comma-separated list of camera LAN CIDRs, plus the gateway network if used.
+comma-separated list of camera LAN CIDRs. Every source, including each one the
+gateway opens, must resolve within it. The gateway address itself is deployment
+configuration and needs no entry.
 The self-hosted default permits RFC 1918 IPv4 and IPv6 unique local addresses.
 Configure an empty value on hosted vaults. LAN camera access from hosted vaults
 requires a future site connector.
@@ -85,7 +89,8 @@ Loopback, link-local, metadata, multicast, unspecified and local listener
 addresses are blocked even when a configured CIDR includes them. PrintStash
 does not follow redirects. The dedicated gateway interprets its own media
 protocols, including playlists and any follow-up addresses they contain.
-Restrict gateway egress at the host firewall to trusted camera networks.
+Restrict gateway egress at the host firewall to trusted camera networks. The
+bundled gateway shares the PrintStash container's network.
 Keep the gateway config read-only and its logging disabled. PrintStash stores
 whole source URLs and credentials encrypted and never returns them in reads.
 
