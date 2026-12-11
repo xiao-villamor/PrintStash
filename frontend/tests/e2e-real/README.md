@@ -41,7 +41,7 @@ account deletion across reloads, and the API key receipt.
 
 `batch.spec.ts` reveals a Model checkbox on hover before starting selection and applying real tags, deletes and moves, including undo and viewer permission checks.
 
-`multipart-models.spec.ts` selects and deletes sets in desktop and mobile galleries, checks the detail and build planning screens, and verifies that member Models and G-code revisions remain available.
+`multipart-models.spec.ts` selects and deletes sets in desktop and mobile galleries, checks the detail and build planning screens, and verifies that member Models and G-code revisions remain available. It also checks that the Library finds a set by a tag saved through its card and that the tag picker counts Multipart Models.
 
 `library-filters.spec.ts` filters a real uploaded Model through file-type, printed-status and calendar dropdowns, restores the range after reload, and clears a print-history date to recover the result.
 
