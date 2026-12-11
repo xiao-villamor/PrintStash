@@ -1,4 +1,5 @@
 "use client";
+import { CameraGrantField } from "@/features/printers/cameras";
 import {
   SETTINGS_SECTION_LABELS,
   settingsSection,
@@ -4090,6 +4091,13 @@ export function SettingsPanel() {
                           {uiText("Save")}
                         </button>
                       </div>
+                      {printerAccessUserId && accessPrinterId && (
+                        <CameraGrantField
+                          key={`${accessPrinterId}:${printerAccessUserId}`}
+                          printer={Number(accessPrinterId)}
+                          user={Number(printerAccessUserId)}
+                        />
+                      )}
                       <dl className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                         {[
                           {

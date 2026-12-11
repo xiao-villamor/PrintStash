@@ -18,6 +18,8 @@ services:
       - "${PRINTSTASH_HTTP_PORT:-3000}:3000"
     environment:
       VAULT_SETUP_MODE: trusted_network
+      VAULT_CAMERA_GATEWAY_URL: ${VAULT_CAMERA_GATEWAY_URL:-}
+      VAULT_CAMERA_ALLOWED_NETWORKS: ${VAULT_CAMERA_ALLOWED_NETWORKS-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
       VAULT_RESTART_ENABLED: "true"
       VAULT_ANALYTICS_URL: ${VAULT_ANALYTICS_URL-duckdb:///analytics/prints.duckdb}
       VAULT_ANALYTICS_TELEMETRY_ENABLED: ${VAULT_ANALYTICS_TELEMETRY_ENABLED:-true}
@@ -27,6 +29,23 @@ services:
       # backups and caches. Keep it one mount, so imports hard-link into the
       # library instead of copying every file.
       - printstash:/data
+
+  camera-gateway:
+    image: alexxit/go2rtc:1.9.15@sha256:e098de5c2f8040dc3d4784ed2d5cfdac3b0979f9349afe587ef6a670a14b9f4d
+    profiles: [cameras]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    volumes:
+      - ./deploy/cameras/go2rtc.yaml:/config/go2rtc.yaml:ro
+    # The gateway needs outbound LAN access but has no published ports.
 
 volumes:
   printstash:

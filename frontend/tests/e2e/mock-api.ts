@@ -2038,6 +2038,23 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, []);
     return;
   }
+  if (
+    url.pathname === "/api/v1/printer-camera-access" ||
+    url.pathname.endsWith("/camera-permissions")
+  ) {
+    return sendJson(res, []);
+  }
+  if (/^\/api\/v1\/printers\/\d+\/cameras$/.test(url.pathname)) {
+    return sendJson(res, {
+      printer_name: "Test printer",
+      role: null,
+      can_configure_source: false,
+      gateway_configured: false,
+      sources_enabled: true,
+      cameras: [],
+    });
+  }
+
   if (url.pathname === "/api/v1/printers") {
     sendJson(res, [printer]);
     return;

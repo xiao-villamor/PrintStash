@@ -1,0 +1,14 @@
+# The PrintStash API is the only client. Keep these ports off the host.
+api:
+  listen: ":1984"
+  allow_paths: [/api/streams, /api/frame.jpeg, /api/stream.mjpeg]
+rtsp:
+  listen: "127.0.0.1:8554"
+webrtc:
+  listen: ""
+log:
+  # Source paths, arguments and query parameters can contain credentials.
+  level: disabled
+ffmpeg:
+  h264/qsv: "-c:v h264_qsv -g 50 -bf 0"
+  mjpeg/qsv: "-c:v mjpeg_qsv"

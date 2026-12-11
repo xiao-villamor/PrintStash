@@ -89,6 +89,8 @@ from .backups import (
 from .base import (
     SQLModel as SQLModel,
 )
+from .cameras import PrinterCamera as PrinterCamera
+from .cameras import PrinterCameraPermission as PrinterCameraPermission
 from .capacity import CapacityAdmissionEvent as CapacityAdmissionEvent
 from .capacity import CapacityLock as CapacityLock
 from .capacity import CapacityReservation as CapacityReservation

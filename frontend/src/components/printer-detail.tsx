@@ -5,6 +5,12 @@ import { useQuery } from "@tanstack/react-query";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 
+import {
+  useCameraCatalog,
+  cameraAccessDenied,
+  CameraSettings,
+  CameraViewer,
+} from "@/features/printers/cameras";
 import { usePrinterSettingsCommand } from "@/features/printers/settings-edit";
 import { PrinterSettingsReview } from "@/features/printers/settings-review";
 
@@ -130,6 +136,7 @@ const PRINTER_TABS = [
   "maintenance",
   "config",
   "diagnostics",
+  "cameras",
   "settings",
 ] as const;
 type PrinterTab = (typeof PRINTER_TABS)[number];
@@ -165,7 +172,12 @@ function displayCommandReceipts(
   return receipts;
 }
 
-function allowedPrinterTab(tab: string | null, printer: PrinterRead | null): PrinterTab {
+function allowedPrinterTab(
+  tab: string | null,
+  printer: PrinterRead | null,
+  canViewCameras: boolean,
+  canManageCameras: boolean,
+): PrinterTab {
   const requested = PRINTER_TABS.find((candidate) => candidate === tab);
   switch (requested) {
     case "materials":
@@ -174,8 +186,11 @@ function allowedPrinterTab(tab: string | null, printer: PrinterRead | null): Pri
       return printer?.provider === "moonraker" && printer.access.can_admin ? requested : "status";
     case "diagnostics":
     case "maintenance":
-    case "settings":
       return printer?.access.can_admin ? requested : "status";
+    case "settings":
+      return printer?.access.can_admin || canManageCameras ? requested : "status";
+    case "cameras":
+      return canViewCameras ? requested : "status";
     default:
       return requested ?? "status";
   }
@@ -279,7 +294,19 @@ function PrinterDetailView({
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
-  const activeTab = allowedPrinterTab(searchParams.get("tab"), printer);
+  const cameraQuery = useCameraCatalog(printerId, auth.isAuthenticated);
+  const cameraCatalog = cameraAccessDenied(cameraQuery.error) ? undefined : cameraQuery.data;
+  const canManageCameras = cameraCatalog?.role === "manage";
+  const canViewCameras = Boolean(cameraCatalog?.cameras.some((camera) => camera.enabled));
+  const [cameraSettingsOpen, setCameraSettingsOpen] = useState(
+    () => searchParams.get("settings") === "cameras",
+  );
+  const activeTab = allowedPrinterTab(
+    searchParams.get("tab"),
+    printer,
+    canViewCameras,
+    canManageCameras,
+  );
   const [settingsVisited, setSettingsVisited] = useState(
     () => searchParams.get("tab") === "settings",
   );
@@ -669,6 +696,29 @@ function PrinterDetailView({
   const lastJob = jobs.find((job) => job.printer_id === printerId && job.finished_at !== null);
 
   if (!printer) {
+    if (cameraCatalog?.role && accessDenied) {
+      return (
+        <div className="space-y-4">
+          <h1 className="text-xl font-semibold">{cameraCatalog.printer_name}</h1>
+          {canManageCameras && (
+            <TabBar
+              variant="framed"
+              tabs={[
+                { key: "viewer", label: uiText("Cameras") },
+                { key: "settings", label: uiText("Camera settings") },
+              ]}
+              active={cameraSettingsOpen ? "settings" : "viewer"}
+              onChange={(tab) => setCameraSettingsOpen(tab === "settings")}
+            />
+          )}
+          {canManageCameras && cameraSettingsOpen ? (
+            <CameraSettings printer={printerId} catalog={cameraCatalog} />
+          ) : (
+            <CameraViewer printer={printerId} cameras={cameraCatalog.cameras} />
+          )}
+        </div>
+      );
+    }
     if (resources.error)
       return (
         <PageFailure
@@ -1019,6 +1069,7 @@ function PrinterDetailView({
                   </span>
                 }
                 actions={
+                  activeTab === "cameras" ||
                   activeTab === "materials" ||
                   activeTab === "maintenance" ||
                   activeTab === "diagnostics" ||
@@ -1118,6 +1169,7 @@ function PrinterDetailView({
                       },
                     ]
                   : []),
+                ...(canViewCameras ? [{ key: "cameras" as const, label: uiText("Cameras") }] : []),
                 ...(printer.access.can_admin
                   ? [
                       {
@@ -1126,13 +1178,10 @@ function PrinterDetailView({
                           return uiText("Diagnostics");
                         },
                       },
-                      {
-                        key: "settings" as const,
-                        get label() {
-                          return uiText("Settings");
-                        },
-                      },
                     ]
+                  : []),
+                ...(printer.access.can_admin || canManageCameras
+                  ? [{ key: "settings" as const, label: uiText("Settings") }]
                   : []),
               ]}
               active={activeTab === "maintenance" ? "materials" : activeTab}
@@ -1288,6 +1337,12 @@ function PrinterDetailView({
             />
           )}
 
+          {activeTab === "cameras" && cameraCatalog && (
+            <div className="max-w-4xl">
+              <CameraViewer printer={printerId} cameras={cameraCatalog.cameras} />
+            </div>
+          )}
+
           {(settingsVisited || activeTab === "settings") && printer.access.can_admin && (
             <div hidden={activeTab !== "settings"}>
               <PrinterSettings
@@ -1296,6 +1351,15 @@ function PrinterDetailView({
                 key={printer.id}
                 onDiagnostics={() => setActiveTab("diagnostics")}
                 onMaintenance={() => setActiveTab("maintenance")}
+              />
+            </div>
+          )}
+          {activeTab === "settings" && cameraCatalog && canManageCameras && (
+            <div id="camera-settings" className="max-w-4xl">
+              <CameraSettings
+                printer={printerId}
+                provider={printer.provider}
+                catalog={cameraCatalog}
               />
             </div>
           )}

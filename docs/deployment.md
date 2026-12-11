@@ -6,6 +6,10 @@ storage. The short file uses the image's built-in defaults and rotates the
 container's logs (three files of 10 MB); you only add settings you need. For every setting, PostgreSQL or S3, see
 [Advanced deployment](#advanced-deployment-every-setting-postgresql-and-s3).
 
+Configure [printer cameras](cameras.md) for LAN snapshots and live views. An
+optional go2rtc Compose profile adds network video protocols and hardware
+transcoding.
+
 ## Install
 
 Install Docker with the Compose plugin, then follow the

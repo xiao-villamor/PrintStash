@@ -91,6 +91,24 @@
         "title": "ActiveJobResolution",
         "type": "object"
       },
+      "AdvertisedCamera": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "AdvertisedCamera",
+        "type": "object"
+      },
       "AnalyticsUnavailableReason": {
         "enum": [
           "disabled",
@@ -3323,6 +3341,429 @@
         ],
         "title": "CalendarGrain",
         "type": "string"
+      },
+      "CameraCatalog": {
+        "properties": {
+          "cameras": {
+            "items": {
+              "$ref": "#/components/schemas/CameraRead"
+            },
+            "title": "Cameras",
+            "type": "array"
+          },
+          "can_configure_source": {
+            "title": "Can Configure Source",
+            "type": "boolean"
+          },
+          "gateway_configured": {
+            "title": "Gateway Configured",
+            "type": "boolean"
+          },
+          "printer_name": {
+            "title": "Printer Name",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/CameraRole"
+          },
+          "sources_enabled": {
+            "title": "Sources Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "printer_name",
+          "role",
+          "can_configure_source",
+          "gateway_configured",
+          "sources_enabled",
+          "cameras"
+        ],
+        "title": "CameraCatalog",
+        "type": "object"
+      },
+      "CameraCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "credential": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CameraCredential"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "hardware": {
+            "$ref": "#/components/schemas/CameraHardware",
+            "default": "none"
+          },
+          "is_primary": {
+            "default": false,
+            "title": "Is Primary",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CameraKind"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "transcode": {
+            "$ref": "#/components/schemas/CameraTranscode",
+            "default": "none"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "webcam_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webcam Id"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "CameraCreate",
+        "type": "object"
+      },
+      "CameraCredential": {
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/CameraHttpAuth"
+          },
+          "password": {
+            "format": "password",
+            "maxLength": 1024,
+            "title": "Password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "username": {
+            "format": "password",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Username",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "mode",
+          "username",
+          "password"
+        ],
+        "title": "CameraCredential",
+        "type": "object"
+      },
+      "CameraHardware": {
+        "enum": [
+          "auto",
+          "none",
+          "vaapi",
+          "cuda",
+          "v4l2m2m",
+          "qsv"
+        ],
+        "title": "CameraHardware",
+        "type": "string"
+      },
+      "CameraHttpAuth": {
+        "enum": [
+          "basic",
+          "digest"
+        ],
+        "title": "CameraHttpAuth",
+        "type": "string"
+      },
+      "CameraKind": {
+        "enum": [
+          "http_snapshot",
+          "mjpeg",
+          "moonraker_webcam",
+          "bambu_chamber",
+          "gateway"
+        ],
+        "title": "CameraKind",
+        "type": "string"
+      },
+      "CameraPermissionRead": {
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/CameraRole"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "role"
+        ],
+        "title": "CameraPermissionRead",
+        "type": "object"
+      },
+      "CameraPermissionWrite": {
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/CameraRole"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "CameraPermissionWrite",
+        "type": "object"
+      },
+      "CameraRead": {
+        "properties": {
+          "can_live": {
+            "title": "Can Live",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "hardware": {
+            "$ref": "#/components/schemas/CameraHardware"
+          },
+          "has_credential": {
+            "title": "Has Credential",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_primary": {
+            "title": "Is Primary",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CameraKind"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "transcode": {
+            "$ref": "#/components/schemas/CameraTranscode"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "enabled",
+          "is_primary",
+          "has_credential",
+          "can_live",
+          "transcode",
+          "hardware",
+          "updated_at"
+        ],
+        "title": "CameraRead",
+        "type": "object"
+      },
+      "CameraRole": {
+        "enum": [
+          "view",
+          "manage"
+        ],
+        "title": "CameraRole",
+        "type": "string"
+      },
+      "CameraSourceInput": {
+        "additionalProperties": false,
+        "properties": {
+          "credential": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CameraCredential"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hardware": {
+            "$ref": "#/components/schemas/CameraHardware",
+            "default": "none"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CameraKind"
+          },
+          "transcode": {
+            "$ref": "#/components/schemas/CameraTranscode",
+            "default": "none"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "webcam_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webcam Id"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "CameraSourceInput",
+        "type": "object"
+      },
+      "CameraTranscode": {
+        "enum": [
+          "none",
+          "mjpeg",
+          "h264"
+        ],
+        "title": "CameraTranscode",
+        "type": "string"
+      },
+      "CameraUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "credential": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CameraCredential"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "hardware": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CameraHardware"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_primary": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Primary"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "transcode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CameraTranscode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "CameraUpdate",
+        "type": "object"
       },
       "CancelQueued": {
         "properties": {
@@ -55205,6 +55646,36 @@
         ]
       }
     },
+    "/api/v1/printer-camera-access": {
+      "get": {
+        "operationId": "camera_printer_ids_api_v1_printer_camera_access_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "title": "Response Camera Printer Ids Api V1 Printer Camera Access Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Camera Printer Ids",
+        "tags": [
+          "printer cameras"
+        ]
+      }
+    },
     "/api/v1/printer-profiles": {
       "get": {
         "operationId": "list_printer_profiles_api_v1_printer_profiles_get",
@@ -55884,6 +56355,631 @@
         "summary": "Measure the bed with Klipper's automatic probe",
         "tags": [
           "printers"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/camera-permissions": {
+      "get": {
+        "operationId": "camera_permissions_api_v1_printers__printer_id__camera_permissions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CameraPermissionRead"
+                  },
+                  "title": "Response Camera Permissions Api V1 Printers  Printer Id  Camera Permissions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Camera Permissions",
+        "tags": [
+          "printer cameras"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/camera-permissions/{user_id}": {
+      "delete": {
+        "operationId": "revoke_camera_permission_api_v1_printers__printer_id__camera_permissions__user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Revoke Camera Permission",
+        "tags": [
+          "printer cameras"
+        ]
+      },
+      "put": {
+        "operationId": "grant_camera_permission_api_v1_printers__printer_id__camera_permissions__user_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CameraPermissionWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Grant Camera Permission",
+        "tags": [
+          "printer cameras"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/cameras": {
+      "get": {
+        "operationId": "printer_cameras_api_v1_printers__printer_id__cameras_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraCatalog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Printer Cameras",
+        "tags": [
+          "printer cameras"
+        ]
+      },
+      "post": {
+        "operationId": "add_camera_api_v1_printers__printer_id__cameras_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CameraCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Add Camera",
+        "tags": [
+          "printer cameras"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/cameras/advertised": {
+      "get": {
+        "operationId": "advertised_sources_api_v1_printers__printer_id__cameras_advertised_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AdvertisedCamera"
+                  },
+                  "title": "Response Advertised Sources Api V1 Printers  Printer Id  Cameras Advertised Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Advertised Sources",
+        "tags": [
+          "printer cameras"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/cameras/test": {
+      "post": {
+        "operationId": "test_draft_camera_api_v1_printers__printer_id__cameras_test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CameraSourceInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Test Draft Camera",
+        "tags": [
+          "printer cameras"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/cameras/{camera_id}": {
+      "delete": {
+        "operationId": "remove_camera_api_v1_printers__printer_id__cameras__camera_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "camera_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Camera Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Remove Camera",
+        "tags": [
+          "printer cameras"
+        ]
+      },
+      "patch": {
+        "operationId": "edit_camera_api_v1_printers__printer_id__cameras__camera_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "camera_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Camera Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CameraUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Edit Camera",
+        "tags": [
+          "printer cameras"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/cameras/{camera_id}/live": {
+      "get": {
+        "operationId": "camera_live_api_v1_printers__printer_id__cameras__camera_id__live_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "camera_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Camera Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Camera Live",
+        "tags": [
+          "printer cameras"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/cameras/{camera_id}/snapshot": {
+      "get": {
+        "operationId": "camera_snapshot_api_v1_printers__printer_id__cameras__camera_id__snapshot_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "camera_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Camera Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Camera Snapshot",
+        "tags": [
+          "printer cameras"
+        ]
+      }
+    },
+    "/api/v1/printers/{printer_id}/cameras/{camera_id}/test": {
+      "post": {
+        "operationId": "test_saved_camera_api_v1_printers__printer_id__cameras__camera_id__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "printer_id",
+            "required": true,
+            "schema": {
+              "title": "Printer Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "camera_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Camera Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Test Saved Camera",
+        "tags": [
+          "printer cameras"
         ]
       }
     },
