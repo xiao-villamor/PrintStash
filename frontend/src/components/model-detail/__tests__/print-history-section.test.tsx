@@ -149,6 +149,34 @@ afterEach(() => {
 });
 
 describe("PrintHistorySection", () => {
+  it.each([
+    ["operator_marked_failed", "Eine Bedienperson hat diesen Druck als fehlgeschlagen markiert."],
+    ["provider_job_disappeared", "Der Drucker meldet diesen Druckauftrag nicht mehr."],
+    ["printer_not_ready", "Der Drucker ist nicht bereit. Prüfe seinen aktuellen Status."],
+  ])("localizes the recorded failure code %s", (error, label) => {
+    renderHistory({ locale: "de", jobs: [aPrintJob({ state: "failed", error })] });
+
+    expect(screen.getByText(label)).toBeVisible();
+  });
+
+  it.each([
+    { source: "manual" as const, error: "operator_marked_failed" },
+    { source: "printer" as const, error: "Open" },
+  ])("preserves recorded failure text $error from $source", ({ source, error }) => {
+    renderHistory({ locale: "de", jobs: [aPrintJob({ state: "failed", source, error })] });
+
+    expect(screen.getByText(error)).toBeVisible();
+  });
+
+  it("keeps an unknown printer code in the localized failure message", () => {
+    renderHistory({
+      locale: "de",
+      jobs: [aPrintJob({ state: "failed", error: "new_printer_detail" })],
+    });
+
+    expect(screen.getByText(/Fehler: new_printer_detail$/)).toBeVisible();
+  });
+
   it("labels a partial stopped-run cost in its original currency", async () => {
     renderHistory({
       jobs: [

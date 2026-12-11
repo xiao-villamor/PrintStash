@@ -1,10 +1,25 @@
 /** Sidebar tabs keep controls in a bounded panel without discarding their state. */
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { setLocale } from "@/lib/locale";
 import { ToolpathLayout } from "../toolpath-layout";
 
 describe("ToolpathLayout", () => {
+  it("uses the German noun for the active view tab", async () => {
+    const user = userEvent.setup();
+    render(
+      <ToolpathLayout viewAvailable view={<button>Fit</button>}>
+        Canvas
+      </ToolpathLayout>,
+    );
+    act(() => setLocale("de"));
+
+    await user.click(screen.getByRole("tab", { name: "Ansicht" }));
+
+    expect(screen.getByRole("tabpanel", { name: "Ansicht" })).toBeVisible();
+  });
+
   it("shows one control panel at a time", async () => {
     const user = userEvent.setup();
     render(

@@ -222,7 +222,7 @@ function PeriodSelector({
 }) {
   const { t } = useI18n();
   return (
-    <label className="inline-flex items-center gap-2 text-xs text-foreground">
+    <label className="inline-flex items-center gap-2 whitespace-nowrap text-xs text-foreground">
       {t("Period")}
       <select
         value={period}

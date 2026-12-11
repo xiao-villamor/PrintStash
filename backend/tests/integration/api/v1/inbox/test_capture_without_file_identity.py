@@ -483,3 +483,96 @@ class TestStorageWithFileIdentity:
             "reason=capture upload receipt no longer matches"
         ) in caplog.text
         assert get_backend().capabilities.object_identity.value == "inode"
+
+
+def _abandoned_transfer(
+    client: TestClient, headers: dict[str, str], *, request_key: str, data: bytes | None
+) -> int:
+    """A session the extension left behind, with one uploaded file or none."""
+    started = client.post(
+        "/api/v1/inbox/capture-sessions",
+        headers=headers,
+        json={
+            "request_key": request_key,
+            "on_ready": "review",
+            "source_url": DEFAULT_SOURCE_URL,
+            "capture_source": capture_source(),
+            "files": [
+                {"id": "plate.3mf", "name": "plate.3mf", "file_type": "other"},
+                {"id": "clips.3mf", "name": "clips.3mf", "file_type": "other"},
+            ],
+        },
+    )
+    assert started.status_code == 201, started.text
+    item_id = started.json()["item"]["id"]
+    if data is not None:
+        declared = client.post(
+            f"/api/v1/inbox/{item_id}/capture-files",
+            headers=headers,
+            json=_declaration("plate.3mf", "plate.3mf", data, OCTET["content-type"]),
+        )
+        assert declared.status_code == 201, declared.text
+        uploaded = client.put(
+            f"/api/v1/inbox/capture-upload-slots/{declared.json()['id']}",
+            headers={**headers, **OCTET},
+            content=data,
+        )
+        assert uploaded.status_code == 200, uploaded.text
+    return item_id
+
+
+class TestReplacingAnAbandonedCapture:
+    """The extension's recovery paths after a failed import (#768) on this storage."""
+
+    def test_a_new_capture_reclaims_the_abandoned_upload(
+        self,
+        client: TestClient,
+        db_session: Session,
+        user_headers,
+        staging,
+        storage_without_file_identity,
+        unsigned_filesystem_identities,
+    ) -> None:
+        headers = user_headers("no-identity-supersede")
+        abandoned = _abandoned_transfer(
+            client, headers, request_key="abandoned", data=three_mf()
+        )
+        stored = _stored_objects(db_session, abandoned)
+
+        # The user attaches a downloaded file: a new session for the same source.
+        replacement = client.post(
+            "/api/v1/inbox/capture-sessions",
+            headers=headers,
+            json={
+                "request_key": "manual-attach",
+                "on_ready": "review",
+                "source_url": DEFAULT_SOURCE_URL,
+                "capture_source": capture_source(),
+                "files": [
+                    {"id": "manual.3mf", "name": "manual.3mf", "file_type": "other"}
+                ],
+            },
+        )
+
+        assert replacement.status_code == 201, replacement.text
+        assert replacement.json()["item"]["id"] != abandoned
+        _assert_dismissed(db_session, abandoned)
+        _assert_reclaimed(db_session, stored)
+
+    def test_the_extension_releases_a_capture_that_received_nothing(
+        self,
+        client: TestClient,
+        db_session: Session,
+        user_headers,
+        staging,
+        storage_without_file_identity,
+    ) -> None:
+        headers = user_headers("no-identity-release")
+        item_id = _abandoned_transfer(client, headers, request_key="empty", data=None)
+
+        released = client.delete(
+            f"/api/v1/inbox/{item_id}/capture-upload", headers=headers
+        )
+
+        assert released.status_code == 204, released.text
+        _assert_dismissed(db_session, item_id)

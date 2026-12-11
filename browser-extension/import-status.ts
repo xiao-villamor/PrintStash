@@ -43,6 +43,9 @@ export function captureAccount(vault: string, authorization: string, signal: Abo
     headers: { Authorization: `Bearer ${authorization}` },
     signal,
   }).then(async (response) => {
+    // A paired browser is checked only for reachability when the popup opens,
+    // so this is the first answer that proves the server still knows it.
+    if (response.status === 401) throw new CaptureAuthenticationError();
     if (!response.ok) throw new Error("Couldn't load capture settings.");
     const { owner_user_id: id } = await response.json();
     if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Invalid capture account.");

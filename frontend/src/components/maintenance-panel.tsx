@@ -1,4 +1,4 @@
-import { currentLocale, type MessageKey } from "@/lib/locale";
+import { currentLocale, isMessageKey, type MessageKey } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import { useMemo, useState } from "react";
@@ -27,30 +27,6 @@ import { useI18n } from "@/lib/i18n";
 import { formatBytes } from "@/lib/format";
 import type { BackupMeta } from "@/lib/api";
 import type { BackupVerification, VaultAuditFinding } from "@/types";
-
-// Audit codes arrive from the API as plain strings, so the lookup is a Map: a
-// code this build has no wording for reads back as `undefined` and falls back
-// to the raw code instead of silently rendering an empty label.
-const FINDING_LABELS = new Map([
-  ["owned_blob_missing", "Owned Artifact is missing"],
-  ["owned_blob_unreadable", "Owned Artifact cannot be read"],
-  ["owned_blob_size_mismatch", "Artifact size differs from database"],
-  ["owned_blob_hash_mismatch", "Artifact checksum differs from database"],
-  ["external_root_unavailable", "Library source is unavailable"],
-  ["linked_file_missing", "Linked file is missing"],
-  ["thumbnail_missing", "Thumbnail is missing"],
-  ["thumbnail_unreadable", "Thumbnail cannot be decoded"],
-  ["metadata_missing", "Artifact Metadata is missing"],
-  ["model_without_live_artifact", "Model has no live Artifact"],
-  ["recommended_revision_missing", "Recommended Revision is missing"],
-  ["recommended_revision_duplicate", "Multiple Revisions are recommended"],
-  ["embedded_image_missing", "Embedded image is missing"],
-  ["embedded_image_unreferenced", "Embedded image is no longer referenced"],
-  ["background_job_stuck", "Background job may be stuck"],
-  ["backup_manifest_invalid", "Backup manifest or archive is invalid"],
-  ["backup_member_missing", "Backup member is missing"],
-  ["backup_member_size_mismatch", "Backup member size differs from its manifest"],
-]);
 
 const AUDIT_PHASE_LABELS = new Map<string, MessageKey>([
   ["database", "maintenance.phaseDatabase"],
@@ -395,6 +371,7 @@ export function MaintenancePanel() {
                   ) : (
                     findings.map((finding) => {
                       const isUnlinked = finding.code === "unowned_blob_detected";
+                      const findingLabel = `maintenance.finding.${finding.code}`;
                       const fileType = t("settings.auditFileType", {
                         type: storageFileType(finding.resource_identifier),
                       });
@@ -430,7 +407,9 @@ export function MaintenancePanel() {
                             <p className="text-sm font-medium">
                               {isUnlinked
                                 ? t("settings.auditUnlinkedFinding")
-                                : (FINDING_LABELS.get(finding.code) ?? finding.code)}
+                                : isMessageKey(findingLabel)
+                                  ? t(findingLabel)
+                                  : finding.code}
                             </p>
                             <p className="truncate text-xs text-muted-foreground">
                               {finding.resource_identifier}

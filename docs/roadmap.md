@@ -8,17 +8,15 @@ Roadmap feedback belongs in
 [the public roadmap discussion](https://github.com/xiao-villamor/PrintStash/discussions/1).
 Issues are better for confirmed bugs or scoped implementation work.
 
-## 0.17.0 on main
+## 0.17.1 on main
 
-0.17.0 covers the work on `main`, including redesigned Statistics with
-personal dashboards, printer telemetry and failure insights, read-only Library
-sources with archive indexing, compact 3MF downloads, and print history
-recovered from printers. The [0.17.0 changelog](../CHANGELOG.md#0170) tracks
-the detailed scope. The [0.16.0 notes](0.16.0-release-preview.md) cover the
-previous release.
+0.17.1 adds German and Simplified Chinese, and makes browser capture and
+analytics on older CPUs more reliable. The [0.17.1 changelog](../CHANGELOG.md#0171)
+tracks the detailed scope, and the [0.17.0 changelog](../CHANGELOG.md#0170) the
+Statistics and Library source work it builds on.
 
 Check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for published images.
-Read the [0.17.0 upgrade notes](../UPGRADE.md#0170-notes) before updating.
+Read the [0.17.1 upgrade notes](../UPGRADE.md#0171-notes) before updating.
 
 SQLite plus local filesystem storage remain the default path; PostgreSQL,
 remote storage, cloud backups, and provider adapters are optional.

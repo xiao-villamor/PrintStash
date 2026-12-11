@@ -680,3 +680,178 @@ class TestImportStepInputCustody:
         assert not source.exists()
         with factory.scoped_session() as session:
             assert session.get(StagingLease, lease.id) is None
+
+
+class TestImportingAgainWithFewerImages:
+    """The latest capture of a source decides its gallery."""
+
+    def _png(self, color: str) -> bytes:
+        import io
+
+        from PIL import Image
+
+        output = io.BytesIO()
+        Image.new("RGB", (8, 8), color).save(output, format="PNG")
+        return output.getvalue()
+
+    def _import_again(
+        self, db_session, make_job, make_inbox_item, make_model, owner, monkeypatch
+    ):
+        import hashlib
+        import json
+
+        from sqlmodel import select
+
+        from app.db.models import (
+            CaptureUploadSlot,
+            CaptureUploadSlotState,
+            InboxSourceKind,
+            JobState,
+            ModelSourceCover,
+            OwnedStorageObject,
+            StorageDeleteIntent,
+            StorageObjectState,
+        )
+        from app.db.session import get_session_factory
+        from app.modules.library import source_covers
+        from app.modules.storage.storage_backend.runtime import get_backend
+        from app.modules.work.contracts import JobExecution
+        from tests.factories.capture import manifest_for_source
+        from tests.factories.provenance import build_provenance_source
+
+        backend = get_backend()
+        model = make_model()
+        source = build_provenance_source(
+            db_session,
+            model,
+            provider="makerworld",
+            source_item_id="1234",
+            canonical_url="https://makerworld.com/en/models/1234-widget",
+        )
+        db_session.commit()
+        earlier = ["red", "green", "blue", "white"]
+        for position, color in enumerate(earlier):
+            candidate = source_covers.prepare_candidate(
+                db_session,
+                backend,
+                provenance_source_id=source.id,
+                actor_id=None,
+                data=self._png(color),
+                content_type="image/png",
+                position=position,
+            )
+            source_covers.attach_candidate(db_session, candidate)
+            source_covers.adopt_candidate(db_session, candidate)
+            db_session.commit()
+        dropped = source_covers.get(db_session, source.id, position=3)
+        assert dropped is not None
+        dropped_key = dropped.storage_key
+
+        item = make_inbox_item(
+            owner,
+            state=InboxItemState.IMPORTING,
+            source_kind=InboxSourceKind.BROWSER,
+            manifest=manifest_for_source(source),
+        )
+        for position, color in enumerate(["green", "red", "white"]):
+            data = self._png(color)
+            key = f"capture-slots/{item.id}/{position}.png"
+            backend.create_bytes(data, key)
+            db_session.add(
+                CaptureUploadSlot(
+                    id=f"image-{position}",
+                    inbox_item_id=item.id,
+                    role="cover",
+                    image_position=position or None,
+                    filename=f"{position}.png",
+                    media_type="image/png",
+                    size_bytes=len(data),
+                    sha256=hashlib.sha256(data).hexdigest(),
+                    state=CaptureUploadSlotState.UPLOADED,
+                    storage_key=key,
+                )
+            )
+        job = make_job(
+            kind=JobKind.INGESTION_INBOX_IMPORT,
+            subject=f"inbox_item/{item.id}",
+            owner=owner,
+            state=JobState.COMPLETED,
+            attempts=1,
+            status_json=json.dumps({"model_id": model.id}),
+        )
+        item.job_id = job.id
+        db_session.add(item)
+        db_session.commit()
+        monkeypatch.setattr(
+            inbox, "_cleanup_capture_slots", lambda *_args, **_kwargs: True
+        )
+
+        inbox._finish_import(
+            item.id,
+            JobExecution(job.id, job.attempts, job.execution_epoch),
+            get_session_factory(),
+        )
+
+        db_session.expire_all()
+        assert _item(db_session, item.id).state is InboxItemState.COMPLETED
+        covers = db_session.exec(
+            select(ModelSourceCover)
+            .where(ModelSourceCover.provenance_source_id == source.id)
+            .order_by(ModelSourceCover.position)
+        ).all()
+        assert [cover.position for cover in covers] == [0, 1, 2]
+        assert [
+            nearest(backend.read_bytes(cover.storage_key), earlier) for cover in covers
+        ] == ["green", "red", "white"]
+        intents = db_session.exec(select(StorageDeleteIntent)).all()
+        assert dropped_key in {intent.key for intent in intents}
+        owned = db_session.exec(
+            select(OwnedStorageObject).where(OwnedStorageObject.key == dropped_key)
+        ).one()
+        assert owned.state is StorageObjectState.RETIRING
+
+    def test_an_image_left_out_of_the_new_capture_leaves_the_gallery(
+        self,
+        db_session,
+        local_storage,
+        make_job,
+        make_inbox_item,
+        make_model,
+        owner,
+        monkeypatch,
+    ):
+        self._import_again(
+            db_session, make_job, make_inbox_item, make_model, owner, monkeypatch
+        )
+
+    def test_an_image_left_out_also_leaves_storage_without_file_identity(
+        self,
+        db_session,
+        storage_without_file_identity,
+        make_job,
+        make_inbox_item,
+        make_model,
+        owner,
+        monkeypatch,
+    ):
+        self._import_again(
+            db_session, make_job, make_inbox_item, make_model, owner, monkeypatch
+        )
+
+
+def nearest(data: bytes, names: list[str]) -> str:
+    """The named colour closest to the centre pixel of a lossy, resized cover."""
+    import io
+
+    from PIL import Image, ImageColor
+
+    with Image.open(io.BytesIO(data)) as image:
+        rgb = image.convert("RGB")
+        pixel = rgb.getpixel((rgb.width // 2, rgb.height // 2))
+    assert isinstance(pixel, tuple)
+    return min(
+        names,
+        key=lambda name: sum(
+            (a - b) ** 2 for a, b in zip(pixel, ImageColor.getrgb(name), strict=False)
+        ),
+    )

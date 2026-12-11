@@ -12,7 +12,7 @@ describe("previewProgress", () => {
       processed: 25,
       succeeded: 25,
       progress: 25,
-      detail: "100 preview tasks · 25 done · 75 remaining · 0 skipped · 0 failed",
+      detail: { values: { total: 100, completed: 25, remaining: 75, skipped: 0, failed: 0 } },
     });
   });
   it("reports non-generated tasks separately", () => {

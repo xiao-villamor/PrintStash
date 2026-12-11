@@ -212,12 +212,29 @@ class FilePlate(SQLModel, table=True):
     # The slicer leaves a plate unnamed until the user names it.
     name: Optional[str] = Field(default=None, max_length=1024)
     object_count: int
+    project_filament_count: int | None = None
     # The archive member holding the plate's preview, when the slicer saved one.
     image_member: Optional[str] = Field(default=None, max_length=256)
-    min_x: float
-    min_y: float
-    max_x: float
-    max_y: float
+    min_x: float | None = None
+    min_y: float | None = None
+    max_x: float | None = None
+    max_y: float | None = None
+
+
+class FilePlateMaterialRequirement(SQLModel, table=True):
+    """Logical filaments used by this plate's toolpath."""
+
+    __tablename__ = "file_plate_material_requirements"
+
+    plate_id: int = Field(
+        sa_column=Column(
+            Integer, ForeignKey("file_plates.id", ondelete="CASCADE"), primary_key=True
+        )
+    )
+    tool_index: int = Field(primary_key=True)
+    material_type: str | None = Field(default=None, sa_column=Column(Text))
+    color_hex: str | None = Field(default=None, max_length=16)
+    used_g: float | None = None
 
 
 class ProjectVersion(SQLModel, table=True):

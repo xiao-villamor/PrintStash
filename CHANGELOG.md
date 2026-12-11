@@ -5,9 +5,50 @@
 ### Added
 
 - **Edit PrintStash projects in OrcaSlicer.** With a compatible OrcaSlicer build and the PrintStash plugin, save an edited 3MF back to its Model and reopen the original or any saved version. Sources indexed from read-only external libraries are supported: saved versions stay in PrintStash without modifying the original. The project action remains available after printing and when print history is unavailable. The Model’s 3D preview defaults to the latest saved project version. Explicit links to the original or a previous version still show the selected file.
+- **Printer cameras.** Add multiple cameras per printer with a primary view, fresh camera tests, separate camera grants, and a go2rtc gateway for network video protocols and live feeds. The all-in-one image includes the gateway, and the advanced Compose stack runs it as a separate service.
+- French (**Français**) and Japanese (**日本語**) interface languages. Choose a language from the workspace menu, the sign-in screen or Settings.
+- **Bambu AMS feed assignments.** Choose the physical feeds for a sliced plate in Prepare print, Send, or printer Files. Queued prints stop for review if their assigned feeds change. The plate's filament weights are labeled as slicer estimates.
+
+### Changed
+
+- At startup, PrintStash removes access for other host users from its data directories. The `PGID` group keeps its access. The all-in-one image runs its camera gateway as the reserved user `10002`, which cannot read the data. That image must start as root, and `PUID`/`PGID` cannot be `10002`. To run the image as a non-root Docker user, set `VAULT_CAMERA_GATEWAY_URL=` to run without the gateway.
 
 ### Fixed
 
+- A Bambu start uses fresh printer status, refuses to start while slicing, and avoids replaying a start if the MQTT connection drops. The queue keeps an uncertain start visible for operator resolution.
+- 3MF conversions identify the slicer that saved a project and refuse conflicting signatures. Review what the target slicer may change before downloading a conversion or opening it in a slicer.
+- Multipart Model details are beside the parts list when the editor has room, and long part lists stay within the editor's scroll area. ([#784](https://github.com/xiao-villamor/PrintStash/issues/784))
+- Tag suggestions include Multipart Models in their counts, and searching for a Multipart Model's tag finds the set. ([#783](https://github.com/xiao-villamor/PrintStash/issues/783))
+
+## 0.17.1
+
+### Added
+
+- German (**Deutsch**) and Simplified Chinese (**简体中文**) interface languages. Choose one from the workspace menu, the sign-in screen or Settings; the browser remembers it.
+- Browser extension: **Cancel import** stops a running import.
+- Browser extension: the in-page panel grows out of its button and closes along the same path, tabs and review steps fade in with the app's section timing, buttons respond to presses, gallery images fade in as they load, and the chosen gallery cover is marked **Cover** on its image. Reduced motion shows every change at once.
+
+### Fixed
+
+- A 3MF's plates appear without reloading the page when they are ready before the page starts listening for them.
+- Validation messages in Chinese show their reason instead of "This request could not be completed".
+- Cost and nozzle-diameter fields accept a decimal comma as well as a point.
+- Dates, sorting, similarity scores and file counts follow the app language instead of the browser language, and backup summaries use the singular for one file.
+- Switching language updates text already on screen: background tasks, upload progress, printer command results, form errors, queue names and job titles.
+- Settings tiles, storage location labels, drain reasons, Vault Audit findings, failure codes and screen-reader drag instructions are translated instead of staying in English.
+- Quickly changing language no longer leaves the page language or install manifest on an earlier choice, and the installed app caches every language's manifest.
+- Browser extension: Printables imports request download links with the visitor's Printables session, and a signed-out visit asks to sign in or attach a downloaded file instead of reporting that Printables changed its file response. ([#767](https://github.com/xiao-villamor/PrintStash/issues/767))
+- Attaching a downloaded file after a failed browser import, or importing the publication again, replaces the abandoned import instead of failing because a capture is already pending. ([#768](https://github.com/xiao-villamor/PrintStash/issues/768))
+- Browser extension: a large file on a slow connection is no longer cut off by a total time limit; a transfer stops only after 60 seconds without progress. Dropped connections and busy servers are retried, an expired provider link is requested again once, and an import that received no files is released when it fails. Thangs and Creality Cloud download hosts are requested with the marketplace's other hosts, so no second permission prompt appears mid-transfer.
+- Browser extension: recoverable uploads follow the PrintStash account, so reconnecting with a new API-key session resumes them.
+- Browser extension: on Linux, macOS and Firefox, **Choose file** and **Add cover image** in the toolbar popup open the import in a small PrintStash window, because the browser closes the popup when its file dialog opens and the chosen file was lost. The window keeps the attach step and the collection and tag suggestions.
+- Browser extension: Thingiverse imports keep every gallery image instead of one, and wait for the Files view on a slow page. A slow page reports a timeout instead of a block.
+- Importing a publication again into a Model that already has its gallery cover no longer fails with `storage_ownership_unverified` on storage without file identity (FUSE shares such as Unraid, NFS, SMB).
+- Importing a publication again with fewer images no longer keeps the earlier capture's extra images, so the gallery shows only the images you chose, each once.
+- Browser extension: Printables imports keep the gallery of newer publications, which store each image in its own folder, instead of showing **Gallery unavailable**.
+- Browser extension: when the server no longer knows this browser, for example after a reset or a fresh data directory, the popup asks to pair again as soon as it opens instead of showing **Connected** until **Import** fails.
+- Browser extension: a long import shows a progress bar for the whole selection and keeps naming the file in flight; the byte count no longer replaces the step. The bar clears while PrintStash imports the files.
+- Browser extension: the on-page **Import to PrintStash** button opens again on Cults3D, whose page stopped every click before it reached the button.
 - PrintStash no longer restarts in a loop on x86-64 CPUs older than Haswell, such as Sandy Bridge and Ivy Bridge Xeons. DuckDB 2.0 publishes its x86-64 builds for newer CPUs only, so the analytics projection crashed the whole process with `Illegal instruction`. The amd64 image now also carries a DuckDB build for any x86-64 CPU and uses it automatically on an older one. Analytics keeps working there, slightly slower than on a newer CPU. An installation that runs from source on such a CPU pauses analytics instead of crashing.
 - Discarding staged ZIP input from Notifications works again. The confirmation used to close the Notifications panel as it opened, which removed it before the input could be discarded.
 - The Preparing previews notification counts only the previews of the current run. An import used to show every preview in the library as if all of them were being generated again.

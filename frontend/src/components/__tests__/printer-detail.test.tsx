@@ -17,6 +17,7 @@
  * is asserted on the request it produces rather than on the field's value.
  */
 
+import { setLocale, translate } from "@/lib/locale";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -89,6 +90,8 @@ const PRINTING = { print_stats: { state: "printing", print_duration: 60, total_d
 
 const EMPTY_HEATER_HISTORY = { sample_interval_ms: 1000, extruder: [], heater_bed: [] };
 
+const cameraAccessDenied = () => json({ detail: "camera_permission_denied" }, 403);
+
 const REPORTED_CONFIG = {
   printer_id: 4,
   klipper_config: {
@@ -125,6 +128,7 @@ function renderPrinter(options: RenderAppOptions & { printer?: PrinterRead } = {
   return renderApp(<PrinterDetailPage printerId={4} initialPrinter={printer} />, {
     routes: {
       "GET /api/v1/printers/4": json(printer),
+      "GET /api/v1/printers/4/cameras": cameraAccessDenied,
       "GET /api/v1/printers/4/jobs": json([]),
       "GET /api/v1/printers/4/files": json([]),
       "GET /api/v1/printers/4/status": json({ state: "ready" }),
@@ -157,11 +161,25 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setLocale("en");
   vi.unstubAllGlobals();
 });
 
 describe("PrinterDetailPage", () => {
   describe("what it shows", () => {
+    it("keeps the printer status usable when the camera response is invalid", async () => {
+      const app = renderPrinter({
+        routes: { "GET /api/v1/printers/4/cameras": json({ detail: "invalid camera response" }) },
+      });
+      await waitFor(() =>
+        expect(app.requestsWithMethod("GET").some((call) => call.url.endsWith("/cameras"))).toBe(
+          true,
+        ),
+      );
+      expect(await screen.findByRole("heading", { name: /^Voron$/ })).toBeVisible();
+      expect(screen.queryByRole("tab", { name: "Cameras" })).toBeNull();
+    });
+
     it("stages a loaded macro for an explicit console submission", async () => {
       const user = userEvent.setup();
       const app = renderPrinter({
@@ -705,7 +723,7 @@ describe("PrinterDetailPage", () => {
       );
     });
 
-    it("reports a rejected pause beside the measured print state", async () => {
+    it("relocalizes a rejected pause beside the measured print state", async () => {
       const user = userEvent.setup();
       const pending = Promise.withResolvers<Response>();
       renderPrinter({ routes: { "POST /api/v1/printers/4/pause": () => pending.promise } });
@@ -721,6 +739,11 @@ describe("PrinterDetailPage", () => {
       expect(job.getByRole("alert")).toHaveTextContent("The printer is not ready.");
       expect(job.getByText("printing")).toBeVisible();
       expect(job.getByRole("button", { name: "Pause" })).toBeEnabled();
+      act(() => setLocale("zh-CN"));
+
+      expect(job.getByRole("alert")).toHaveTextContent(
+        translate("zh-CN", "The printer is not ready. Check its live status."),
+      );
     });
 
     it("asks the printer to cancel only after the person confirms", async () => {
@@ -817,6 +840,25 @@ describe("PrinterDetailPage", () => {
         heater: "bed",
         target: 55,
       });
+    });
+
+    it("relocalizes a heater receipt with its original target", async () => {
+      const user = userEvent.setup();
+      renderPrinter({ routes: { "POST /api/v1/printers/4/temperature": json({ ok: true }) } });
+      await pushSnapshot(READY);
+      const thermal = within(screen.getByRole("region", { name: "Temperatures" }));
+      await user.type(thermal.getByRole("spinbutton", { name: "Bed target" }), "55.5{Enter}");
+      expect(await thermal.findByText("Target command sent for 55.5 °C")).toBeVisible();
+
+      act(() => setLocale("de"));
+
+      expect(
+        thermal.getByText(
+          translate("de", "Target command sent for {value1} °C", {
+            value1: "55,5",
+          }),
+        ),
+      ).toBeVisible();
     });
 
     it("keeps paired heater actions unavailable during a paused print", async () => {
@@ -2719,6 +2761,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
       {
         routes: {
           "GET /api/v1/printers/4": json(printer),
+          "GET /api/v1/printers/4/cameras": cameraAccessDenied,
           "GET /api/v1/printers/4/jobs": json([]),
           "GET /api/v1/printers/4/files": json([]),
           "GET /api/v1/printers/4/diagnostics": json(aPrinterDiagnostics()),
@@ -2732,8 +2775,9 @@ describe("PrinterDetailPage HTTP ownership", () => {
         },
       },
     );
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(8));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(9));
     for (const path of [
+      "/4/cameras",
       "/4/jobs",
       "/4/files",
       "/4/config",
@@ -2845,7 +2889,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
 
   it("refreshes printer resources after reconnect", async () => {
     const app = renderPrinter();
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(8));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(9));
     const first = FakeSocket.latest;
     await waitFor(() => expect(first?.onopen).not.toBeNull());
     act(() => first?.onopen?.());
@@ -2922,6 +2966,7 @@ describe("PrinterDetailPage HTTP ownership", () => {
     let reads = 0;
     renderApp(<PrinterDetailPage printerId={4} />, {
       routes: {
+        "GET /api/v1/printers/4/cameras": cameraAccessDenied,
         "GET /api/v1/printers/4": () =>
           ++reads === 1
             ? json({ detail: "temporarily_unavailable" }, 503)
@@ -2946,10 +2991,10 @@ describe("PrinterDetailPage HTTP ownership", () => {
 
   it("refreshes printer resources after shared event resync", async () => {
     const app = renderPrinter();
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(8));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(9));
     await waitFor(() => expect(eventSocket.onmessage).not.toBeNull());
     await act(async () => eventSocket.onmessage?.({ data: JSON.stringify({ type: "resync" }) }));
-    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(13));
+    await waitFor(() => expect(app.requestsWithMethod("GET")).toHaveLength(14));
     expect(
       app.requestsWithMethod("GET").filter((call) => call.url.endsWith("/printers/4")),
     ).toHaveLength(2);

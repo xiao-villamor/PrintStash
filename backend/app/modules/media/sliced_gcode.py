@@ -8,10 +8,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
-from app.db.models import DerivativeKind, DerivativeState, File, FileType
+from app.db.models import (
+    DerivativeKind,
+    DerivativeState,
+    File,
+    FilePlate,
+    FilePlateMaterialRequirement,
+    FileType,
+)
 from app.modules.derivatives import records
 from app.modules.media.three_mf_preview import (
     EmbeddedGcodeError,
@@ -75,3 +82,33 @@ def plate_metadata(session: Session, file: File) -> list[GcodePlateMetadataRead]
         GcodePlateMetadataRead.model_validate(item)
         for item in output.get("plate_metadata", [])
     ]
+
+
+def plate_filament_rows(session: Session, file_ids: set[int]):
+    return session.exec(
+        select(FilePlate.file_id, FilePlate.number, FilePlateMaterialRequirement)
+        .join(
+            FilePlateMaterialRequirement,
+            col(FilePlateMaterialRequirement.plate_id) == col(FilePlate.id),
+        )
+        .where(col(FilePlate.file_id).in_(file_ids))
+        .order_by(col(FilePlateMaterialRequirement.tool_index))
+    )
+
+
+def plate_requirements(
+    session: Session, file_id: int, plate_index: int
+) -> tuple[int | None, list[FilePlateMaterialRequirement]]:
+    plate = session.exec(
+        select(FilePlate).where(
+            FilePlate.file_id == file_id, FilePlate.number == plate_index
+        )
+    ).one_or_none()
+    if plate is None:
+        return None, []
+    rows = session.exec(
+        select(FilePlateMaterialRequirement)
+        .where(FilePlateMaterialRequirement.plate_id == plate.id)
+        .order_by(col(FilePlateMaterialRequirement.tool_index))
+    ).all()
+    return plate.project_filament_count, list(rows)

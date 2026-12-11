@@ -231,6 +231,13 @@ beforeEach(() => {
 });
 
 describe("FleetQueuePanel", () => {
+  it("uses a German noun for the queue view group", () => {
+    localStorage.setItem("printstash.locale", "de");
+    renderQueuePanel();
+
+    expect(screen.getByRole("group", { name: "Warteschlangenansicht" })).toBeVisible();
+  });
+
   it("filters jobs from the farm dispatch board", async () => {
     const first = makePrinter();
     const second = makePrinter({ id: 2, name: "Spare" });
@@ -513,6 +520,29 @@ describe("FleetQueuePanel", () => {
     expect(dialog).toBeInTheDocument();
   });
 
+  it("closes the print-outcome question without recording an answer", async () => {
+    renderQueuePanel({
+      jobs: [
+        makeJob({
+          id: 15,
+          state: "failed",
+          error: "dispatch_outcome_unknown",
+          remote_filename: "unconfirmed.3mf",
+        }),
+      ],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+    await userEvent.click(screen.getByRole("button", { name: "Resolve print outcome" }));
+    const dialog = screen.getByRole("dialog", { name: "Resolve print outcome" });
+    expect(within(dialog).getByRole("button", { name: "Did not print" })).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Printed" })).toBeVisible();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(screen.getByText("Print outcome unknown")).toBeVisible();
+  });
+
   it("hides stale-job recovery without printer control access", () => {
     renderQueuePanel({
       printers: [
@@ -567,6 +597,38 @@ describe("FleetMaintenancePanel", () => {
     );
     expect(onPrintersChanged).toHaveBeenCalled();
   });
+
+  it.each([
+    ["Manual soft drain", "Auftragszuweisung manuell pausiert"],
+    ["Operator hold after job 1042", "Durch Bedienperson nach Druckauftrag 1042 pausiert"],
+  ])("localizes the generated drain reason %s", (reason, label) => {
+    renderApp(
+      <FleetMaintenancePanel
+        printers={[makePrinter({ drain_mode: true, drain_reason: reason })]}
+        onPrintersChanged={() => {}}
+        deps={maintenanceDeps}
+      />,
+      { locale: "de" },
+    );
+
+    expect(screen.getByText(label)).toBeVisible();
+  });
+
+  it.each(["Open", "Operator hold after job 1042 for service", "Operator hold after job 1042\n"])(
+    "preserves the operator-written drain reason %j",
+    (reason) => {
+      renderApp(
+        <FleetMaintenancePanel
+          printers={[makePrinter({ drain_mode: true, drain_reason: reason })]}
+          onPrintersChanged={() => {}}
+          deps={maintenanceDeps}
+        />,
+        { locale: "de" },
+      );
+
+      expect(screen.getByText(reason.trim()).textContent).toBe(reason);
+    },
+  );
 
   it("resuming a drained printer calls updatePrinterRouting with drain_mode false", async () => {
     updateRouting.mockResolvedValue({});

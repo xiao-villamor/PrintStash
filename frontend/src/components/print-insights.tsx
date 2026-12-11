@@ -403,15 +403,34 @@ function FindingRow({ finding }: { finding: AnyInsight }) {
   );
 }
 
+// Reference phrases are written for the comparison sentence. Row labels are standalone.
+const headlineReferences = {
+  segment_failure: "insights.referenceComparablePrinters",
+  temperature_failure: "insights.referenceOtherMeasuredPrints",
+  thermal_instability: "insights.referenceCompletedPrints",
+  filament_drift: "insights.referenceComparablePrinters",
+  maintenance_drift: "insights.referenceBefore300Hours",
+  printer_degradation: "insights.referencePrevious30Days",
+  printer_failure: "insights.referenceRestOfFleet",
+  filament_waste: "insights.referencePrevious30Days",
+  cost_drift: "insights.referencePrevious30Days",
+} satisfies Record<Exclude<ComparisonInsight["kind"], "model_failure">, MessageKey>;
+
 function GroupHeadline({ group }: { group: InsightGroup }) {
   const { headline } = group;
   if (!headline) return null;
-  const [, side] = sides(headline);
   // A setting's comparison speaks only for prints with that setting; say which.
   const segment = headline.kind === "segment_failure" ? segmentLabel(headline.label) : null;
+  const referenceKey =
+    headline.kind === "model_failure"
+      ? headline.label === "model"
+        ? "insights.referenceOtherModels"
+        : "insights.referenceOnOtherPrinters"
+      : headlineReferences[headline.kind];
+  const comparison = uiText(referenceKey);
   const reference = segment
-    ? `${side.toLocaleLowerCase()} (${segment.dimension} · ${segment.value})`
-    : side.toLocaleLowerCase();
+    ? uiText("insights.referenceWithSetting", { comparison, ...segment })
+    : comparison;
   const times = ratio(headline.cohort.value, headline.reference.value);
   return (
     <div className="flex flex-col gap-1 border-b px-4 py-3">

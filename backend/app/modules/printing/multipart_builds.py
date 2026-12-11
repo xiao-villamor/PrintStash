@@ -443,6 +443,8 @@ def confirm(
     if payload.valid_units > attempt.planned_units:
         raise OperationError("build_valid_units_exceed_planned", kind=ErrorKind.INVALID)
     job = session.get(PrintJob, attempt.job_id) if attempt.job_id else None
+    if job and job.error == "dispatch_outcome_unknown":
+        raise OperationError("dispatch_outcome_unknown", kind=ErrorKind.CONFLICT)
     if job and job.state not in TERMINAL:
         raise OperationError("build_job_not_finished", kind=ErrorKind.CONFLICT)
     changed = session.execute(

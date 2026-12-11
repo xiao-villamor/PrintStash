@@ -18,6 +18,8 @@ import { NavigationShellProvider } from "@/lib/navigation-shell-provider";
 import { LibraryStartupProvider } from "@/lib/library-startup-provider";
 import { PreviewActivityTracker } from "@/components/preview-activity-tracker";
 import { useAuth } from "@/lib/auth-context";
+import { useCameraCatalog, cameraAccessDenied } from "@/features/printers/cameras";
+import { usePrinters } from "@/lib/queries";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { Localized } from "@/components/ui/localized";
 import { DeferredDialog } from "@/components/deferred-dialog";
@@ -45,6 +47,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
   const chromeless = CHROMELESS_PREFIXES.some((p) => pathname.startsWith(p));
   const isVault = pathname === "/";
+  const member = Boolean(user && !user.is_superuser && !loading);
+  const printerRoute = pathname === "/printers" || pathname.startsWith("/printers/");
+  const printerMatch = /^\/printers\/(\d+)\/?$/.exec(pathname);
+  const printerId = printerMatch ? Number(printerMatch[1]) : null;
+  const printers = usePrinters({ enabled: member });
+  const visiblePrinters = Array.isArray(printers.data) ? printers.data : [];
+  const canBrowsePrinters = Boolean(user?.is_superuser || visiblePrinters.length > 0);
+  const hasPrinterGrant =
+    printerId !== null
+      ? visiblePrinters.some((printer) => printer.id === printerId)
+      : canBrowsePrinters;
+  const needsCameraGrant = member && printerId !== null && !hasPrinterGrant && !printers.isPending;
+  const camera = useCameraCatalog(printerId, needsCameraGrant);
+  const hasCameraGrant = Boolean(camera.data?.role && !cameraAccessDenied(camera.error));
+  const pendingPrinterAccess =
+    member && printerRoute && (printers.isPending || (needsCameraGrant && camera.isPending));
+  const deniedRoute =
+    member &&
+    (pathname.startsWith("/statistics") ||
+      (printerRoute && !pendingPrinterAccess && !hasPrinterGrant && !hasCameraGrant));
+
   const [archiveJobId, setArchiveJobId] = useState<string | null>(null);
   useEffect(() => subscribeArchiveReviewRequests(setArchiveJobId), []);
   useEffect(() => {
@@ -116,18 +139,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       router.replace("/login");
       return;
     }
-    if (
-      !chromeless &&
-      !loading &&
-      user &&
-      !user.is_superuser &&
-      (pathname.startsWith("/printers") || pathname.startsWith("/statistics"))
-    ) {
-      router.replace("/");
-    }
-  }, [chromeless, loading, pathname, router, user]);
+    if (!chromeless && deniedRoute) router.replace("/");
+  }, [chromeless, deniedRoute, loading, router, user]);
 
-  if (!chromeless && loading) {
+  if (!chromeless && (loading || pendingPrinterAccess || deniedRoute)) {
     return <div className="min-h-screen w-full bg-background" aria-busy="true" />;
   }
 
@@ -152,7 +167,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <MobileFilterProvider>
                   <KeyboardShortcuts />
                   <div className="flex h-dvh overflow-hidden">
-                    <SidebarNav />
+                    <SidebarNav canBrowsePrinters={canBrowsePrinters} />
                     <CollectionsPaneHost />
                     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
                       <TopBar />
@@ -166,7 +181,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           {children}
                         </div>
                       </div>
-                      <BottomNavBar />
+                      <BottomNavBar canBrowsePrinters={canBrowsePrinters} />
                     </div>
                     {archiveJobId && (
                       <DeferredDialog

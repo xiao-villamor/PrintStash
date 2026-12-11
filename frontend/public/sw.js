@@ -6,9 +6,9 @@ const PUBLIC_FILES = [
   "/logo-dark.svg",
   "/logo.png",
   "/images/printers/generic-fdm.png",
-  "/manifest.en.webmanifest",
-  "/manifest.es.webmanifest",
 ];
+// Every localized manifest emitted by localization-assets.ts uses this root path.
+const LOCALIZED_MANIFEST = /^\/manifest\.[a-zA-Z0-9-]+\.webmanifest$/;
 const SHELL = [
   "/",
   "/offline.html",
@@ -82,7 +82,8 @@ self.addEventListener("fetch", (event) => {
     !navigation &&
     !immutable &&
     !SHELL.includes(url.pathname) &&
-    !PUBLIC_FILES.includes(url.pathname)
+    !PUBLIC_FILES.includes(url.pathname) &&
+    !LOCALIZED_MANIFEST.test(url.pathname)
   )
     return;
   const key = navigation ? "/" : request;

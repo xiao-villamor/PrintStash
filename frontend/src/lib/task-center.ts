@@ -55,6 +55,17 @@ export function taskStatusOf(state: JobState): TaskStatus {
   }
 }
 
+/**
+ * A remote listing reports `<folder> · <n> folders` as one server string. The
+ * count is ours to translate; the folder is the user's and stays as written.
+ */
+export function listingLocation(currentItem: string): string {
+  const match = /^(.*) · (\d+) folders$/.exec(currentItem);
+  if (!match) return currentItem;
+  const [, folder, count] = match;
+  return `${folder} · ${uiText("counts.listedFolders", { count: Number(count) })}`;
+}
+
 function titleForJob(job: JobStatus): MessageDescriptor | string {
   if (job.kind === "ingestion.archive_inspect") return uiMessage("Prepare archive");
   if (job.kind.startsWith("ingestion.") && job.kind !== "ingestion.scratch_cleanup") {
@@ -350,7 +361,11 @@ export function taskDetail(task: TaskItem): string | undefined {
   if (task.detailMessage) return uiText(task.detailMessage.key, task.detailMessage.values);
   if (task.archiveReviewDone) return uiText("Files selected for import");
   if (task.status === "failed" && task.error) return getErrorMessage(task.error);
-  if ((task.jobId || task.jobIds?.length) && task.stage && task.status !== "failed") {
+  if (
+    (task.jobId || task.jobIds?.length) &&
+    (task.stage || task.jobState) &&
+    task.status !== "failed"
+  ) {
     return detailForJob({
       job_id: task.jobId,
       kind: task.jobKind,
@@ -433,7 +448,7 @@ export function attachTaskToImportJob(taskId: string, jobId: string): void {
     archiveSpeedBytesPerSecond: undefined,
     archiveEtaSeconds: undefined,
     status: "pending",
-    detail: uiText("Queued · continues in background"),
+    detail: uiMessage("Queued · continues in background"),
   });
   const terminal = terminalJobs.get(jobId);
   if (terminal) applyJob(terminal, null, { epoch: taskStoreEpoch, version: getSessionVersion() });
@@ -518,7 +533,7 @@ function detailForJob(job: Pick<JobStatus, "state"> & Partial<JobStatus>): strin
       case "publishing":
         return job.current_item
           ? uiText("Publishing backup to {destination} · continues in background", {
-              destination: knownUiText(job.current_item),
+              destination: job.current_item,
             })
           : uiText("Publishing backup · continues in background");
       case "finalizing":
@@ -528,13 +543,16 @@ function detailForJob(job: Pick<JobStatus, "state"> & Partial<JobStatus>): strin
     }
   }
   if (job.kind === "sources.scan" && job.stage === "discovering") {
-    return uiText(
-      "Listing the remote source · {found} files found · {where} · continues in background",
-      {
-        found: job.processed ?? 0,
-        where: job.current_item ?? "",
-      },
-    );
+    const found = job.processed ?? 0;
+    const where = job.current_item ? listingLocation(job.current_item) : null;
+    return where
+      ? uiText(
+          "Listing the remote source · {found} files found · {where} · continues in background",
+          { found, where },
+        )
+      : uiText("Listing the remote source · {found} files found · continues in background", {
+          found,
+        });
   }
   const stage = knownUiText(job.stage ?? (job.state === "queued" ? "pending" : job.state));
   const count = job.total == null ? "" : ` ${job.processed ?? 0}/${job.total}`;
@@ -725,7 +743,8 @@ function applyGroupedJobs(task: TaskItem, jobs: JobStatus[], scope: TaskScope): 
       ? "running"
       : "pending",
     progress: completedProgress / expected,
-    detail: current ? detailForJob(current) : task.detail,
+    detail: current ? detailForJob(current) : (task.detailMessage ?? task.detail),
+    jobState: current?.state,
     stage: current?.stage,
     currentItem: current?.current_item,
     processed: current?.processed,
@@ -738,7 +757,7 @@ export function trackImportJob(jobId: string, title: TaskText): string {
   if (existing) return existing.id;
   const taskId = createTask({
     title,
-    detail: "Queued · continues in background",
+    detail: uiMessage("Queued · continues in background"),
     status: "pending",
     progress: 0,
     jobId,

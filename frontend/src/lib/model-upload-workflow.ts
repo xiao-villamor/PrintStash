@@ -4,7 +4,7 @@ import { getModel } from "@/lib/api/models";
 import { uploadArtifact, type ArtifactUploadProgress } from "@/lib/artifact-upload";
 import { bulkTargetCollection, type BulkItem } from "@/lib/bulk-upload";
 import { ApiError } from "@/lib/errors";
-import { uiMessage, uiText } from "@/lib/locale";
+import { uiMessage, type MessageDescriptor } from "@/lib/locale";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { createTask, linkTaskToJob, updateTask, waitForImportJob } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
@@ -22,7 +22,7 @@ async function waitForJob(
     completeTask,
   }: {
     progressEnd: number;
-    completedDetail: string;
+    completedDetail: MessageDescriptor;
     completeTask: boolean;
   },
 ): Promise<JobStatus> {
@@ -65,14 +65,14 @@ export async function runModelUpload(
     if (session !== getSessionVersion()) return;
     const ratio = progress.totalBytes ? progress.transferredBytes / progress.totalBytes : 0;
     const phase = {
-      hashing: { detail: uiText("Hashing file"), progress: 8 },
+      hashing: { detail: uiMessage("Hashing file"), progress: 8 },
       transferring: {
-        detail: uiText("Transferring file"),
+        detail: uiMessage("Transferring file"),
         progress: 10 + Math.round(ratio * 55),
       },
-      verifying: { detail: uiText("Verifying upload"), progress: 72 },
-      ingesting: { detail: uiText("Processing upload"), progress: 80 },
-      completed: { detail: uiText("Upload processed"), progress: 100 },
+      verifying: { detail: uiMessage("Verifying upload"), progress: 72 },
+      ingesting: { detail: uiMessage("Processing upload"), progress: 80 },
+      completed: { detail: uiMessage("Upload processed"), progress: 100 },
     }[progress.phase];
     updateTask(taskId, { ...phase, status: phase.progress === 100 ? "completed" : "running" });
   };
@@ -118,7 +118,7 @@ export async function runModelUpload(
       });
       const meshStatus = await waitForJob(session, meshRes.job_id, taskId, {
         progressEnd: gcode ? 55 : 100,
-        completedDetail: gcode ? "Mesh processed; linking G-code" : "Upload processed",
+        completedDetail: uiMessage(gcode ? "Mesh processed; linking G-code" : "Upload processed"),
         completeTask: !gcode,
       });
 
@@ -149,7 +149,7 @@ export async function runModelUpload(
       linkTaskToJob(taskId, gcodeRes.job_id);
       const gcodeStatus = await waitForJob(session, gcodeRes.job_id, taskId, {
         progressEnd: 100,
-        completedDetail: "Upload processed",
+        completedDetail: uiMessage("Upload processed"),
         completeTask: true,
       });
       requireSessionVersion(session);
@@ -171,7 +171,7 @@ export async function runModelUpload(
       linkTaskToJob(taskId, res.job_id);
       const status = await waitForJob(session, res.job_id, taskId, {
         progressEnd: 100,
-        completedDetail: "Upload processed",
+        completedDetail: uiMessage("Upload processed"),
         completeTask: true,
       });
       requireSessionVersion(session);
@@ -186,7 +186,7 @@ export async function runModelUpload(
         status: "running",
         uploadPaused: true,
         retryable: true,
-        detail: uiText("Paused"),
+        detail: uiMessage("Paused"),
       });
       return;
     }

@@ -51,6 +51,7 @@ from app.modules.administration.audit import (
     clear_audit_context,
     set_audit_context,
 )
+from app.modules.printing.camera_media.capture import CameraCapture
 from app.modules.sources.root_binding import ExternalRootBindingError
 from app.modules.storage.access_errors import StorageAccessError
 
@@ -84,6 +85,7 @@ app = FastAPI(
 )
 
 
+app.state.camera_capture = CameraCapture()
 app.add_exception_handler(OperationError, operation_error_response)
 app.add_exception_handler(ExternalRootBindingError, external_root_binding_response)
 app.add_exception_handler(StorageAccessError, storage_access_response)
@@ -119,7 +121,10 @@ async def validation_exception_handler(
     _request: Request, exc: RequestValidationError
 ) -> JSONResponse:
     errors = exc.errors()
-    if _request.url.path.startswith("/api/v1/config/ai-search"):
+    path = _request.url.path
+    if path.startswith("/api/v1/config/ai-search") or (
+        path.startswith("/api/v1/printers/") and path.split("/")[5:6] == ["cameras"]
+    ):
         # Pydantic includes the entire submitted object for a model validator.
         # This boundary accepts credentials, so even invalid inputs stay secret.
         errors = [{"type": error["type"], "loc": error["loc"]} for error in errors]
