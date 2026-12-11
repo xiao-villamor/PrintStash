@@ -62,9 +62,62 @@ export async function previousCaptures(
     };
   });
 }
-export function captureHistoryLabel(item: PreviousCapture): string {
+/** A capture this browser sent, kept so History can follow it from any page. */
+export interface RecentCapture {
+  vault: string;
+  itemId: number;
+  title: string;
+}
+
+const RECENT_KEY = "recentCaptures";
+const RECENT_LIMIT = 10;
+
+interface RecentStorage {
+  get(keys: string[]): Promise<Record<string, unknown>>;
+  set(values: Record<string, unknown>): Promise<void>;
+}
+
+function isRecentCapture(value: unknown): value is RecentCapture {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "vault" in value &&
+    typeof value.vault === "string" &&
+    "itemId" in value &&
+    Number.isSafeInteger(value.itemId) &&
+    "title" in value &&
+    typeof value.title === "string"
+  );
+}
+
+async function storedCaptures(storage: RecentStorage): Promise<RecentCapture[]> {
+  const stored = (await storage.get([RECENT_KEY]))[RECENT_KEY];
+  return Array.isArray(stored) ? stored.filter(isRecentCapture) : [];
+}
+
+/** Newest first, only those sent to `vault`. */
+export async function recentCaptures(
+  storage: RecentStorage,
+  vault: string,
+): Promise<RecentCapture[]> {
+  return (await storedCaptures(storage)).filter((capture) => capture.vault === vault);
+}
+
+export async function rememberCapture(
+  storage: RecentStorage,
+  capture: RecentCapture,
+): Promise<void> {
+  const others = (await storedCaptures(storage)).filter(
+    (stored) => stored.vault !== capture.vault || stored.itemId !== capture.itemId,
+  );
+  await storage.set({ [RECENT_KEY]: [capture, ...others].slice(0, RECENT_LIMIT) });
+}
+
+export function captureHistoryLabel(item: Pick<PreviousCapture, "state" | "completion">): string {
   if (item.completion === "partial") return "Partially imported";
   if (item.state === "completed") return "Imported";
-  if (item.state === "failed") return "Needs attention";
+  if (item.state === "failed" || item.state === "review") return "Needs review";
+  if (item.state === "dismissed") return "Dismissed";
+  if (item.state === "importing") return "Importing";
   return "Pending";
 }

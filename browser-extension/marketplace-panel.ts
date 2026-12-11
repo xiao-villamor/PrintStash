@@ -3,12 +3,19 @@ import launcherStyle from "./launcher.css?inline";
 import panelStyle from "./marketplace-panel.css?inline";
 import { launcherButton, positionLauncher } from "./launcher.ts";
 import {
+  applyTheme,
   defaultLauncherPreferences,
   type LauncherPreferencesOwner,
 } from "./launcher-preferences.ts";
 
 import { MARKETPLACE_ORIGINS, sourcePublication } from "./source-providers.ts";
 export { MARKETPLACE_ORIGINS } from "./source-providers.ts";
+/** Which publication a page shows; its other pages and fragments are the same one. */
+function publicationKey(url: string): string | null {
+  const publication = sourcePublication(url);
+  return publication ? `${publication.code}:${publication.itemId}` : null;
+}
+
 export function marketplaceOrigin(url: string): string | null {
   try {
     const origin = `${new URL(url).origin}/*`;
@@ -73,15 +80,41 @@ export function mountMarketplacePanel(
   const button = launcherButton(new URL("/icon.svg", url).href);
   button.setAttribute("aria-controls", "printstash-import-frame");
   button.setAttribute("aria-expanded", "false");
-  const frame = document.createElement("iframe");
-  frame.id = "printstash-import-frame";
-  frame.title = "PrintStash import panel";
-  frame.hidden = true;
-  frame.dataset.state = "closed";
+  const createFrame = () => {
+    const created = document.createElement("iframe");
+    created.id = "printstash-import-frame";
+    created.title = "PrintStash import panel";
+    created.hidden = true;
+    created.dataset.state = "closed";
+    return created;
+  };
+  let frame = createFrame();
+  // The publication the frame read when it loaded, and whether it is importing.
+  let framePublication: string | null = null;
+  let frameBusy = false;
   const isOpen = () => frame.dataset.state === "open";
   let settleExit: (() => void) | null = null;
+  // Marketplaces change publication without loading a document. A frame reads
+  // its publication once, so one left behind would import into the old Model.
+  // A running import keeps its frame: removing it would stop the transfer.
+  const discardLeftBehind = () => {
+    const current = publicationKey(currentPage());
+    if (!frame.hasAttribute("src") || frameBusy || !current || current === framePublication) return;
+    settleExit?.();
+    const next = createFrame();
+    frame.replaceWith(next);
+    frame = next;
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-label", "Import to PrintStash");
+  };
   const setOpen = (open: boolean, restoreFocus = true) => {
-    if (open && !frame.hasAttribute("src")) frame.src = url;
+    if (open) {
+      discardLeftBehind();
+      if (!frame.hasAttribute("src")) {
+        framePublication = publicationKey(currentPage());
+        frame.src = url;
+      }
+    }
     settleExit?.();
     if (open) {
       frame.inert = false;
@@ -151,24 +184,20 @@ export function mountMarketplacePanel(
       )
         return;
       if (event.data?.type === "printstash-hide-panel") setOpen(false);
-      if (
-        event.data?.type === "printstash-panel-height" &&
-        Number.isSafeInteger(event.data.height) &&
-        event.data.height > 0
-      ) {
-        frame.style.setProperty("--panel-content-height", `${event.data.height + 2}px`);
-      }
+      if (event.data?.type === "printstash-panel-busy") frameBusy = event.data.busy === true;
     },
     { signal: listeners.signal },
   );
 
   let settings = defaultLauncherPreferences();
   function apply() {
+    discardLeftBehind();
     const page = currentPage();
     const origin = marketplaceOrigin(page);
     host.hidden =
       !settings.enabled || !origin || !sourcePublication(page) || settings.hiddenSites.has(origin);
     if (host.hidden) setOpen(false, false);
+    applyTheme(host, settings.theme);
     positionLauncher(shell, settings.corner, settings.variant);
   }
   const unsubscribe = preferences.subscribe((value) => {

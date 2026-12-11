@@ -61,7 +61,7 @@ iframe {
     )
   );
   height: min(
-    max(160px, var(--panel-content-height, 260px)),
+    var(--popup-height),
     calc(
       100dvh - var(--launcher-offset) - 2 * var(--launcher-gutter) - env(safe-area-inset-top) -
         env(safe-area-inset-bottom)
@@ -78,9 +78,17 @@ iframe {
   transition-timing-function: var(--ease-out);
 }
 
+iframe[data-state="open"] {
+  transition-duration: var(--duration-slow);
+}
+
 iframe[data-state="closed"] {
   opacity: 0;
-  transform: scale(var(--scale-content-enter));
+  transform: translateY(var(--space-12)) scale(var(--scale-content-enter));
+}
+
+.shell[data-corner^="top"] iframe[data-state="closed"] {
+  transform: translateY(calc(-1 * var(--space-12))) scale(var(--scale-content-enter));
 }
 
 .shell[data-corner="bottom-left"] iframe {

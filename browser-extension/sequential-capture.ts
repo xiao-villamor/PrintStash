@@ -480,6 +480,15 @@ export async function captureSequentialFiles(options: {
   // recovery. A receipt that does not match this request stays as well: the
   // user recovers it by reselecting the original files.
   let bytesConfirmed = session.slots.some((slot) => slot.state === "uploaded");
+  // The server may hold bytes whose reply never arrived. Only an answer that
+  // refuses them proves it does not, so anything else leaves the capture alone.
+  let unanswered = false;
+  const sendCaptureBytes = async (...request: Parameters<typeof sendSlot>) => {
+    unanswered = true;
+    const reply = await sendSlot(...request);
+    if (reply.ok || reply.status < 500) unanswered = false;
+    return reply;
+  };
   try {
     let total = session.slots
       .filter((s) => s.state === "uploaded")
@@ -534,7 +543,7 @@ export async function captureSequentialFiles(options: {
         );
       progress(`Transferring ${index + 1}/${candidates.length}: ${candidate.filename}`);
       moved("upload", 0, null);
-      const uploaded = await sendSlot(slot.id, upload.file, upload.mediaType);
+      const uploaded = await sendCaptureBytes(slot.id, upload.file, upload.mediaType);
       if (!uploaded.ok)
         throw await CaptureRecoveryError.from(
           uploaded,
@@ -603,7 +612,7 @@ export async function captureSequentialFiles(options: {
           throw new CaptureRecoveryError("Invalid gallery slot receipt. No image bytes were sent.");
         progress(`Transferring gallery image ${position + 1}/${images.length}`);
         moved("upload", 0, null);
-        const uploaded = await sendSlot(slot.id, upload.file, upload.mediaType);
+        const uploaded = await sendCaptureBytes(slot.id, upload.file, upload.mediaType);
         if (!uploaded.ok)
           throw await CaptureRecoveryError.from(
             uploaded,
@@ -614,7 +623,7 @@ export async function captureSequentialFiles(options: {
     }
     if (coverSlot?.cover && coverSlot.state === "pending" && preparedCover) {
       progress("Transferring selected cover…");
-      const uploaded = await sendSlot(
+      const uploaded = await sendCaptureBytes(
         coverSlot.cover.id,
         preparedCover.file,
         preparedCover.declaration.media_type,
@@ -638,7 +647,7 @@ export async function captureSequentialFiles(options: {
     await storage.remove(key);
     return session.item;
   } catch (error) {
-    if (!bytesConfirmed) {
+    if (!bytesConfirmed && !unanswered) {
       await releaseCapture(fetchImpl, base, authorization, session.item.id);
       await storage.remove(key);
     }

@@ -33,21 +33,27 @@ body {
   line-height: 1.4;
 }
 
-.popup:has(#view-capture:not([hidden])) {
+/* One height for every tab and state, so switching never resizes the window. */
+body.popup {
   display: flex;
   flex-direction: column;
-  max-height: 600px;
+  height: var(--popup-height);
 }
 
-html[data-panel] .popup:has(#view-capture:not([hidden])) {
-  max-height: 100dvh;
+html[data-panel] body.popup {
+  height: 100dvh;
 }
 
-.popup:has(#view-capture:not([hidden])) main,
+.popup main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 #view-capture {
   display: flex;
   flex-direction: column;
-  min-height: 0;
 }
 
 #capture-content {
@@ -61,6 +67,10 @@ html[data-panel] .popup:has(#view-capture:not([hidden])) {
 .capture-action-bar,
 .popup-footer {
   flex-shrink: 0;
+}
+
+.capture-action-bar {
+  margin-top: auto;
 }
 
 .capture-row {
@@ -115,32 +125,12 @@ html[data-panel] .popup:has(#view-capture:not([hidden])) {
   padding: var(--space-4);
 }
 
-.gallery-cover-tag {
-  margin-inline-start: auto;
-  color: var(--accent-foreground);
-  font-size: var(--popup-secondary);
-  font-weight: var(--popup-strong);
-}
-
-.gallery-option:not([data-cover]) .gallery-cover-tag {
-  display: none;
-}
-
 .gallery-caption input {
   min-height: 0;
   inline-size: auto;
   flex: none;
   margin: 0;
   accent-color: var(--primary);
-}
-
-.gallery-cover {
-  grid-template-columns: 1fr 1fr;
-  align-items: center;
-}
-
-.gallery-cover select {
-  min-width: 0;
 }
 
 main {
@@ -188,6 +178,9 @@ input:not([type="radio"], [type="checkbox"]):focus-visible {
   display: flex;
   align-items: center;
   gap: var(--space-8);
+  flex-shrink: 0;
+  /* Holds its height when the Edit button comes and goes between tabs. */
+  min-height: calc(var(--control-height) + 2 * var(--space-12));
   padding: var(--space-12) var(--space-16);
   border-bottom: 1px solid var(--border);
 }
@@ -508,18 +501,22 @@ input::placeholder {
 }
 
 label.file-picker-button.text-action,
-button.text-button.text-action {
-  padding-inline: 0;
-  border-color: transparent;
-  background: transparent;
-  color: var(--ring);
+/* Secondary actions are small buttons, never bare links floating in the view. */
+button.text-button.text-action,
+label.file-picker-button.text-action {
+  justify-self: start;
+  width: auto;
+  min-height: 28px;
+  border-color: var(--border);
+  padding: var(--space-4) var(--space-12);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: var(--popup-secondary);
 }
 
-.text-action:hover:not(:disabled),
-.cover-picker input:enabled + .text-action:hover {
-  text-decoration: underline;
-  text-underline-offset: var(--space-4);
-  background: transparent;
+button.text-button.text-action:hover:not(:disabled),
+.cover-picker input:enabled + label.text-action:hover {
+  background: var(--muted);
 }
 
 .file-picker-name {
@@ -705,17 +702,28 @@ button:disabled,
 .popup-view,
 .connection-overview {
   display: grid;
+  align-content: start;
   min-width: 0;
   gap: var(--space-12);
+}
+
+/* Each view scrolls inside the fixed popup; the margin leaves room for focus rings. */
+.popup-view {
+  flex: 1;
+  min-height: 0;
+  margin-inline: calc(-1 * var(--space-4));
+  padding-inline: var(--space-4);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
 }
 
 #view-settings {
   gap: var(--space-8);
 }
 
+/* Same top padding and gap as the other views, so the tabs never move. */
 main:has(#view-settings:not([hidden])) {
-  gap: var(--space-8);
-  padding-top: var(--space-12);
   padding-bottom: var(--space-8);
 }
 
@@ -723,32 +731,121 @@ main:has(#view-settings:not([hidden])) {
   display: none;
 }
 
+/* One grouped list, like the review rows: the whole row opens the capture. */
 .history-list {
-  display: grid;
-  gap: 0;
   margin: 0;
   padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   list-style: none;
 }
 
-.history-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-8);
-  padding: var(--space-4) 0;
+.history-list li + li {
   border-top: 1px solid var(--border);
 }
 
-.history-list li > div {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-8);
+.history-list .history-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--space-12);
+  align-items: center;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  padding: var(--space-8) var(--space-12);
+  background: transparent;
+  color: var(--foreground);
+  text-align: left;
+}
+
+.history-list .history-open:hover {
+  background: var(--muted);
+}
+
+.history-list .history-open:active:not(:disabled) {
+  transform: none;
+}
+
+.history-list .history-open:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Leaves the popup for PrintStash. */
+.history-open::after {
+  content: "\2197";
+  grid-area: 1 / 2 / span 2;
+  color: var(--muted-foreground);
+}
+
+.history-list strong {
+  overflow: hidden;
+  font-weight: var(--popup-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .history-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
   color: var(--muted-foreground);
   font-size: var(--popup-secondary);
+  font-weight: var(--popup-regular);
+}
+
+.history-state::before {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: currentcolor;
+  content: "";
+}
+
+.history-state[data-tone="done"]::before {
+  background: var(--success);
+}
+
+.history-state[data-tone="running"]::before {
+  background: var(--primary);
+}
+
+.history-state[data-tone="attention"] {
+  color: var(--error);
+}
+
+/* The browser draws no edge of its own that survives a page of the same colour.
+   Drawn over the view, because the popup sizes itself without a root border. */
+html:not([data-panel])::after {
+  position: fixed;
+  inset: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  content: "";
+  pointer-events: none;
+}
+
+.settings-group.theme-settings {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.theme-settings .segments {
+  width: 210px;
+}
+
+.theme-settings .segments span {
+  min-height: 24px;
+  padding-block: 0;
+  font-size: var(--popup-secondary);
+}
+
+.theme-settings label:has(input:focus-visible) span {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 .connection-facts {
@@ -1035,6 +1132,7 @@ main:has(#view-settings:not([hidden])) {
 .launcher-preview .launcher {
   position: absolute;
   scale: 0.5;
+  animation: none;
 }
 
 .launcher-preview[data-corner^="top"] .launcher {
@@ -1157,5 +1255,499 @@ button:active:not(:disabled),
   .file-picker input:enabled + label.file-picker-button:active,
   .gallery-option:active {
     transform: none;
+  }
+}
+
+/* A running import replaces the form: only the publication and its progress stay. */
+#import-panel[data-importing] > :not(#page-context, #import-progress, #import-hint) {
+  display: none;
+}
+
+/* The progress heading and hint already say it; the status stays for screen readers. */
+#view-capture:has(#import-panel[data-importing="confirming"]) #status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.import-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.import-progress h2 {
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--popup-strong);
+}
+
+.spinner {
+  box-sizing: border-box;
+  flex: none;
+  width: var(--space-16);
+  height: var(--space-16);
+  border: 2px solid var(--border);
+  border-top-color: var(--ring);
+  border-radius: 50%;
+  animation: import-spin calc(var(--duration-slow) * 3) linear infinite;
+}
+
+@keyframes import-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
+
+#capture-content,
+#candidate-list,
+main {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+/* Motion: DESIGN.md tokens only, nothing past --duration-slow. */
+
+button,
+label.file-picker-button {
+  transition:
+    background-color var(--duration-press) var(--ease-out),
+    transform var(--duration-press) var(--ease-out);
+}
+
+button:active:not(:disabled),
+label.file-picker-button:active {
+  transform: scale(var(--scale-content-enter));
+}
+
+@keyframes view-enter {
+  from {
+    opacity: var(--opacity-content-enter);
+    transform: translateY(var(--space-8));
+  }
+}
+
+.popup-view,
+#import-progress,
+#manual-file-panel,
+#candidate-panel,
+#status,
+#transfer-progress,
+#open-pending,
+#open-inbox {
+  animation: view-enter var(--duration-library-enter) var(--ease-out) both;
+}
+
+.history-list.entering li {
+  animation: view-enter var(--duration-library-enter) var(--ease-out) both;
+  animation-delay: calc(var(--order, 0) * var(--duration-press) / 5);
+}
+
+/* The receipt's check is drawn, not placed. */
+.status-title svg path {
+  stroke-dasharray: 20;
+  animation: check-draw var(--duration-slow) var(--ease-out) both;
+}
+
+@keyframes check-draw {
+  from {
+    stroke-dashoffset: 20;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popup-tabs::after,
+  #import-panel[data-page] > *,
+  button,
+  label.file-picker-button {
+    transition: none;
+  }
+
+  button:active:not(:disabled),
+  label.file-picker-button:active {
+    transform: none;
+  }
+
+  .popup-view,
+  #import-progress,
+  #manual-file-panel,
+  #candidate-panel,
+  #status,
+  #transfer-progress,
+  #open-pending,
+  #open-inbox,
+  .publication-gallery,
+  .history-list.entering li,
+  .status-title svg path {
+    animation: none;
+  }
+}
+
+/* One header line: the server's name is the connection's status. */
+.connection-status {
+  padding: 0;
+  background: transparent;
+}
+
+.connection-status[data-state="connected"] {
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.connection-status[data-state="connected"] .connection-indicator {
+  background: var(--success);
+}
+
+.connection-status[data-state="connected"] #connection-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.connection-status .connection-host {
+  max-width: 150px;
+}
+
+/* Tabs: an underline that slides to the selected one. */
+.popup-tabs {
+  position: relative;
+  gap: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  --tab: 0;
+}
+
+.popup-tabs:has(#tab-history[aria-selected="true"]) {
+  --tab: 1;
+}
+
+.popup-tabs:has(#tab-settings[aria-selected="true"]) {
+  --tab: 2;
+}
+
+.popup-tabs button,
+.popup-tabs button[aria-selected="true"] {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.popup-tabs::after {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  width: calc(100% / 3);
+  height: 2px;
+  background: var(--ring);
+  content: "";
+  transform: translateX(calc(var(--tab) * 100%));
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+/* The Model: its cover, its name, where it comes from. */
+.page-context {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.page-thumb {
+  width: 72px;
+  height: 72px;
+  flex: none;
+  border-radius: var(--radius-lg);
+  background: var(--muted);
+  object-fit: cover;
+}
+
+.page-facts {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.source,
+.source[data-supported="true"] {
+  padding: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+/* What goes with it: one group of rows, each opening its own page. */
+.row-group {
+  display: grid;
+  border-radius: var(--radius-lg);
+  background: var(--muted);
+}
+
+.summary-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 44px;
+  padding: 0 var(--space-12);
+}
+
+.summary-row + .summary-row {
+  border-top: 1px solid var(--border);
+}
+
+.row-value {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+}
+
+.summary-row::after,
+.page-back::before {
+  width: 7px;
+  height: 7px;
+  border-top: 2px solid var(--input);
+  border-right: 2px solid var(--input);
+  content: "";
+  transform: rotate(45deg);
+}
+
+/* The whole row is the button. */
+button.row-open {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+}
+
+button.row-open:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+
+button.row-open:active:not(:disabled) {
+  transform: none;
+}
+
+.cover-picker {
+  order: -1;
+}
+
+/* A custom cover is one more row, not a loose button. */
+.cover-picker label.file-picker-button.text-action {
+  justify-self: stretch;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  padding: 0 var(--space-12);
+  background: var(--muted);
+  font-size: var(--popup-text);
+  font-weight: var(--popup-regular);
+}
+
+.cover-picker label.file-picker-button.text-action:hover {
+  background: color-mix(in srgb, var(--foreground) 6%, var(--muted));
+}
+
+legend:not(.visually-hidden) {
+  font-size: var(--popup-secondary);
+}
+
+#capture-preferences > legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A page replaces the summary; Back or Done return to it. */
+#import-panel[data-page="files"] > :not(#candidate-panel, #selection-message),
+#import-panel[data-page="images"] > :not(.publication-gallery),
+#import-panel:not([data-page="images"]) > .publication-gallery,
+#view-capture:has(#import-panel[data-page]) #status {
+  display: none;
+}
+
+.popup:has(#view-capture:not([hidden]) #import-panel[data-page]) .popup-tabs {
+  display: none;
+}
+
+#import-panel[data-page] > * {
+  animation: page-enter var(--duration-library-enter) var(--ease-out) both;
+}
+
+@keyframes page-enter {
+  from {
+    opacity: var(--opacity-content-enter);
+    transform: translateX(var(--space-16));
+  }
+}
+
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-bottom: var(--space-8);
+}
+
+.page-name {
+  margin-inline-end: auto;
+  font-weight: var(--popup-strong);
+}
+
+button.page-back {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  min-height: 28px;
+  border-color: transparent;
+  padding: 0;
+  background: transparent;
+}
+
+.page-back::before {
+  border-color: var(--foreground);
+  transform: translateX(2px) rotate(-135deg);
+}
+
+.candidate-option {
+  min-height: 40px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+
+.candidate-copy {
+  flex: 1;
+}
+
+.candidate-size {
+  flex: none;
+  color: var(--muted-foreground);
+  font-size: var(--popup-secondary);
+}
+
+.gallery-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-8);
+}
+
+.gallery-caption {
+  justify-content: space-between;
+}
+
+button.gallery-set-cover {
+  min-height: 24px;
+  border-color: transparent;
+  padding: 0 var(--space-8);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--popup-secondary);
+}
+
+button.gallery-set-cover[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+/* The one thing to do stays put under the view. */
+.capture-action-bar:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+/* The error already says why the automatic download stopped. */
+#view-capture:has(#status[data-kind="error"]) #import-hint {
+  display: none;
+}
+
+#manual-file-panel:not([hidden]) {
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-8) var(--space-12) var(--space-12);
+}
+
+/* Nothing else is on the view, so the message sits in the middle of it. */
+#view-capture:has(#offline:not([hidden])) #capture-content {
+  flex: 1;
+  align-content: center;
+}
+
+.offline {
+  display: grid;
+  justify-items: stretch;
+  gap: var(--space-8);
+  padding-block: var(--space-16);
+  text-align: center;
+}
+
+.offline .section-description {
+  margin: 0 0 var(--space-8);
+}
+
+.offline .text-button.text-action {
+  justify-self: center;
+}
+
+.capture-loading .section-description {
+  margin: 0;
+}
+
+/* The view's shape while the server is asked, so nothing jumps when it answers. */
+.connection-status[data-state="checking"] .connection-host {
+  display: none;
+}
+
+.capture-loading {
+  display: grid;
+  gap: var(--space-12);
+}
+
+.capture-loading-model {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.skeleton {
+  display: block;
+  height: 44px;
+  border-radius: var(--radius-lg);
+  background: var(--muted);
+  animation: skeleton-breathe calc(var(--duration-slow) * 3) var(--ease-out) infinite alternate;
+}
+
+.capture-loading-model .skeleton:first-child {
+  width: 72px;
+  height: 72px;
+  flex: none;
+}
+
+.capture-loading-model .skeleton:last-child {
+  height: var(--space-16);
+  flex: 1;
+}
+
+@keyframes skeleton-breathe {
+  to {
+    opacity: var(--opacity-content-enter);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
   }
 }

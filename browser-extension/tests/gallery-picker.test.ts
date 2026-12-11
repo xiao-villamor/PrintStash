@@ -14,37 +14,45 @@ function picker() {
   document.body.replaceChildren(element);
   const options = [...element.querySelectorAll<HTMLElement>(".gallery-option")];
   const inputs = options.map((option) => option.querySelector("input")!);
-  const cover = element.querySelector("select")!;
+  const covers = options.map((option) => option.querySelector("button")!);
   const marked = () =>
     options.flatMap((option, index) => (option.hasAttribute("data-cover") ? [index] : []));
-  return { element, selectedImages, options, inputs, cover, marked };
+  const bulk = element.querySelector<HTMLButtonElement>(".gallery-toggle")!;
+  return { element, selectedImages, options, inputs, covers, marked, bulk };
 }
 
 describe("gallery picker", () => {
-  it("names each image for assistive technology and shows its number", () => {
-    const { options, inputs } = picker();
+  it("names each image for assistive technology", () => {
+    const { inputs, covers } = picker();
     expect(inputs.map((input) => input.getAttribute("aria-label"))).toEqual([
       "Image 1",
       "Image 2",
       "Image 3",
     ]);
-    expect(options[2].querySelector(".gallery-caption")!.textContent).toBe("3Cover");
+    expect(covers[2].getAttribute("aria-label")).toBe("Use image 3 as the cover");
   });
 
   it("marks the chosen cover and follows the choice", () => {
-    const { cover, marked, selectedImages } = picker();
+    const { covers, marked, selectedImages } = picker();
     expect(marked()).toEqual([0]);
-    cover.value = "image-3";
-    cover.dispatchEvent(new Event("change"));
+    covers[2].click();
     expect(marked()).toEqual([2]);
+    expect(covers[2].textContent).toBe("Cover");
     expect(selectedImages()[0]?.id).toBe("image-3");
   });
 
+  it("includes an image chosen as the cover", () => {
+    const { inputs, covers, marked, bulk } = picker();
+    bulk.click();
+    covers[1].click();
+    expect(inputs[1].checked).toBe(true);
+    expect(marked()).toEqual([1]);
+  });
+
   it("moves the mark when the cover image is left out, and clears it with no images", () => {
-    const { element, inputs, marked } = picker();
+    const { inputs, marked, bulk } = picker();
     inputs[0].click();
     expect(marked()).toEqual([1]);
-    const bulk = element.querySelector<HTMLButtonElement>("button")!;
     bulk.click();
     // Selecting the rest keeps the cover that replaced the left-out image.
     expect(marked()).toEqual([1]);

@@ -403,6 +403,13 @@ async function fetchVault(
   try {
     return await fetchImpl(`${base}${path}`, options);
   } catch (error) {
+    // Silence until the deadline: a second probe would only wait as long again.
+    if ((error as { name?: unknown } | null)?.name === "TimeoutError")
+      throw new VaultAccessError(
+        "unreachable",
+        base,
+        `PrintStash at ${new URL(base).host} didn’t answer. Check that it is running and reachable from this computer.`,
+      );
     // A cancelled attempt is not an unreachable server.
     if (options.signal?.aborted || (error as { name?: unknown } | null)?.name === "AbortError")
       throw new DOMException("The operation was aborted.", "AbortError");
@@ -499,6 +506,14 @@ async function verifyVaultHealth({ fetchImpl, base }: { fetchImpl: typeof fetch;
       base: answered,
       ...(healthBody.capture_import_intent === true ? { importIntent: true as const } : {}),
     };
+  }
+  // A proxy answering for a server that is down.
+  if (health.status >= 500 && healthBody === null) {
+    throw new VaultAccessError(
+      "unreachable",
+      answered,
+      `${new URL(answered).host} answered with error ${health.status}. Check that PrintStash is running there.`,
+    );
   }
   // Proxies refuse an unauthenticated API request instead of redirecting it.
   if ([401, 403, 407].includes(health.status) && healthBody === null) {

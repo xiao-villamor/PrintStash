@@ -218,7 +218,7 @@ describe("loaded extension", () => {
     }
   });
 
-  it("shows import as the only view in the embedded panel", async () => {
+  it("shows setup in the embedded panel's import view", async () => {
     const views = await browser.execute(async () => {
       const frame = document.createElement("iframe");
       frame.src = new URL("?panel=1", location.href).href;
@@ -257,7 +257,7 @@ describe("loaded extension", () => {
     });
     assert.deepEqual(views, {
       toolbar: ["Capture", "History", "Settings"],
-      panelTabs: 0,
+      panelTabs: 3,
       panelViews: ["view-capture"],
       setupVisible: true,
     });
@@ -332,7 +332,9 @@ describe("loaded extension", () => {
         return {
           hasHoverLabel: button.textContent?.includes("Import to PrintStash"),
           visibleText: Array.from(button.children)
-            .filter((child) => child.checkVisibility({ visibilityProperty: true }))
+            .filter((child) =>
+              child.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+            )
             .map((child) => child.textContent)
             .join(""),
           tooltip: button.getAttribute("title"),
@@ -472,13 +474,14 @@ describe("loaded extension", () => {
           async () => (await browser.$("#capture").getText()) === "Review files and images",
         );
         await browser.$("#capture").click();
+        await browser.$("#change-images").waitForExist();
+        await browser.$("#change-images").click();
         const secondImage = browser.$(".gallery-option:nth-child(2) input");
         await secondImage.waitForExist();
         assert.equal(writes.length, 0);
         await secondImage.click();
-        await browser.$(".gallery-cover select").click();
-        await browser.keys("End");
-        await browser.keys("Enter");
+        await browser.$(".gallery-option:last-child .gallery-set-cover").click();
+        await browser.$("#page-done").click();
         await browser.$("#capture").click();
         await browser.waitUntil(
           async () => (await browser.$("#open-inbox").getText()) === "Open in PrintStash",
