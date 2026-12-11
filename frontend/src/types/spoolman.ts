@@ -50,6 +50,7 @@ export interface SpoolRead {
   vendor_name: string | null;
   material: string | null;
   color_hex: string | null;
+  is_multicolor?: boolean;
   cost_per_kg: number | null;
   remaining_weight: number | null;
   used_weight: number | null;

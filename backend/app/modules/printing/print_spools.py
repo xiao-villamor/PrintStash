@@ -144,14 +144,17 @@ def check_plan(
     file_id: int,
     plan: Sequence[PlannedSpool],
     plate_index: int | None = None,
+    *,
+    plate_tools: Collection[int] | None = None,
 ) -> None:
-    """Validate ``plan`` against the tools of the Artifact it will print."""
-    tools = (
-        artifact_tools(session, file_id, plate_index)
-        if any(entry.tool_index is not None for entry in plan)
-        else frozenset()
-    )
-    validate_plan(plan, tools)
+    """Validate the plan using the selected plate's tools when available."""
+    if plate_tools is None:
+        plate_tools = (
+            artifact_tools(session, file_id, plate_index)
+            if any(entry.tool_index is not None for entry in plan)
+            else frozenset()
+        )
+    validate_plan(plan, plate_tools)
 
 
 def consumption_spool(plan: Sequence[PlannedSpool]) -> SpoolSnapshot | None:

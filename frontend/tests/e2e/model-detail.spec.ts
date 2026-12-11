@@ -1366,6 +1366,301 @@ test.describe("model detail route", () => {
     expect(problems).toEqual([]);
   });
 
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`Shelf spools for a four-colour plate in ${colorScheme} mode`, async ({
+      page,
+    }, testInfo) => {
+      await page.emulateMedia({ colorScheme });
+      if (colorScheme === "dark") await page.setViewportSize({ width: 390, height: 844 });
+      const loaded = {
+        key: "1",
+        label: "Box slot 1",
+        state: "loaded",
+        spool_id: 12,
+        spool_name: "Black",
+        spool_filament_id: 12,
+        material: "PETG",
+        color_hex: "25272A",
+        remaining_weight_g: 210,
+      };
+      const stock = [
+        [27, 120, "888C90", 8, "Shelf 2"],
+        [31, 700, "888C90", 8, "Shelf 1"],
+        [18, 60, "888C90", 8, "Shelf 2"],
+        [42, 185, "34769A", 9, "Shelf 3"],
+      ] as const;
+      const greyLoaded = {
+        ...loaded,
+        key: "2",
+        label: "Box slot 2",
+        spool_id: 27,
+        spool_name: "Grey",
+        spool_filament_id: 8,
+        color_hex: "888C90",
+        remaining_weight_g: 120,
+      };
+      let greyInBox = false;
+      await page.route("**/api/v1/spoolman", (route) =>
+        route.fulfill({ json: { enabled: true, connected: true } }),
+      );
+      await page.route("**/api/v1/spoolman/spools", (route) =>
+        route.fulfill({
+          json: stock.map(([id, remaining_weight, color_hex, filament_id, location]) => ({
+            id,
+            remaining_weight,
+            color_hex,
+            filament_id,
+            location,
+            material: "PETG",
+            archived: false,
+            filament_name: filament_id === 8 ? "Grey" : "Blue",
+          })),
+        }),
+      );
+      await page.route("**/api/v1/printers", (route) =>
+        route.fulfill({ json: [aPrinter({ id: 7, name: "Workshop printer" })] }),
+      );
+      await page.route("**/api/v1/printers/7/prepare-print?*", (route) =>
+        route.fulfill({
+          json: {
+            slots: greyInBox ? [loaded, greyLoaded] : [loaded],
+            tools: [
+              ["25272A", 46],
+              ["888C90", 90],
+              ["266990", 32],
+              ["FFFFFF", 58],
+            ].map(([color_hex, weight_g], tool_index) => ({
+              requirement: { tool_index, weight_g, color_hex, material_type: "PETG" },
+              match:
+                tool_index === 0
+                  ? { state: "matched", slot: loaded }
+                  : tool_index === 1 && greyInBox
+                    ? { state: "matched", slot: greyLoaded }
+                    : { state: "unmapped", slot: null },
+            })),
+          },
+        }),
+      );
+      const writes: string[] = [];
+      page.on("request", (request) => {
+        if (
+          request.method() === "POST" &&
+          /\/send$|\/queue$|\/spoolman\/spools/.test(request.url())
+        ) {
+          writes.push(request.url());
+        }
+      });
+      await page.goto("/models/1");
+      if (colorScheme === "light") await collapseNavigationSidebar(page);
+      await page.getByRole("button", { name: "Prepare print", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Prepare print", exact: true });
+      await dialog.getByRole("button", { name: "Destination", exact: true }).click();
+      const picker = page.getByRole("dialog", { name: "Destination", exact: true });
+      const option = picker.getByRole("option", { name: /^Workshop printer/ });
+      if ((await option.getAttribute("aria-selected")) !== "true") await option.click();
+      await picker.getByRole("button", { name: "Done" }).click();
+      const review = dialog.getByRole("region", { name: "Used by this plate" });
+      await expect(review.getByText("1 loaded · 2 from stock · 1 still needed")).toBeVisible();
+      await expect(
+        review.getByText("#27 · Shelf 2", { exact: true }).filter({ visible: true }),
+      ).toBeVisible();
+      await expect(review.getByText("#42 · Shelf 3", { exact: true })).toBeVisible();
+      await expect(review.getByText("Close shade", { exact: true })).toBeVisible();
+      const group = review.getByText("2 of 3 spools have enough filament", { exact: true });
+      await group.focus();
+      await group.press("Enter");
+      await expect(review.getByText("#31 · Shelf 1")).toBeVisible();
+      await expect(review.getByText("Short by 30 g")).toBeVisible();
+      expect(await review.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+        true,
+      );
+      await group.locator("..").screenshot({ path: testInfo.outputPath("spool-options.png") });
+      await group.press("Space");
+      await expect(review.getByText("#31 · Shelf 1")).toBeHidden();
+      await review.screenshot({ path: testInfo.outputPath("shelf-spools.png") });
+      await expect(review.getByRole("img", { name: "#34769A" })).toBeVisible();
+      if (colorScheme === "light") {
+        greyInBox = true;
+        await dialog.getByRole("button", { name: "Cancel" }).click();
+        await page.getByRole("button", { name: "Prepare print", exact: true }).click();
+        await dialog.getByRole("button", { name: "Destination", exact: true }).click();
+        if ((await option.getAttribute("aria-selected")) !== "true") await option.click();
+        await picker.getByRole("button", { name: "Done" }).click();
+        await expect(review.getByText("2 loaded · 1 from stock · 1 still needed")).toBeVisible();
+        await expect(review.getByText(/Box slot 2 · Grey · #27/)).toBeVisible();
+        await expect(review.getByText("#27 · Shelf 2", { exact: true })).toHaveCount(0);
+      }
+      expect(writes).toEqual([]);
+    });
+  }
+
+  test("Prepare print identifies the loaded spool for this plate", async ({ page }) => {
+    const printer = aPrinter({ id: 7, name: "Workshop printer" });
+    const slots = [0, 1, 2, 3].map((index) => ({
+      key: String(index),
+      label: `Box slot ${index + 1}`,
+      state: index === 3 ? "empty" : "loaded",
+      spool_id: index === 1 ? 4 : null,
+      spool_name: index === 1 ? "Grey" : null,
+      spool_filament_id: index === 1 ? 8 : null,
+      material: index === 1 ? "PETG" : null,
+      color_hex: index === 1 ? "#808080" : null,
+      remaining_weight_g: index === 1 ? 150 : null,
+    }));
+    await page.route("**/api/v1/printers", (route) => route.fulfill({ json: [printer] }));
+    await page.route("**/api/v1/printers/7/prepare-print?*", (route) =>
+      route.fulfill({
+        json: {
+          slots,
+          tools: [
+            {
+              requirement: {
+                tool_index: 1,
+                material_type: "PETG",
+                color_hex: "#FF4949",
+                weight_g: 93.72,
+              },
+              match: { state: "matched", slot: slots[1] },
+            },
+          ],
+        },
+      }),
+    );
+    await page.route("**/api/v1/spoolman", (route) =>
+      route.fulfill({ json: { enabled: true, connected: true } }),
+    );
+    await page.route("**/api/v1/fleet/compatibility", (route) =>
+      route.fulfill({ json: { file_id: 2, requirements: [], printers: [] } }),
+    );
+    await page.route("**/api/v1/printers/7/send", (route) =>
+      route.fulfill({ status: 409, json: { detail: "printer_unreachable" } }),
+    );
+    await page.goto("/models/1");
+    await collapseNavigationSidebar(page);
+    await page.getByRole("button", { name: "Prepare print", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Prepare print", exact: true });
+    await dialog.getByRole("button", { name: "Destination", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "Destination", exact: true });
+    const option = picker.getByRole("option", { name: /^Workshop printer/ });
+    if ((await option.getAttribute("aria-selected")) !== "true") await option.click();
+    await picker.getByRole("button", { name: "Done" }).click();
+    const setup = dialog.getByRole("region", { name: "Loaded printer slots" });
+    await expect(setup.getByText("Box slot 4")).toBeVisible();
+    await expect(setup.getByText("Grey · #4 · PETG · 150g")).toBeVisible();
+    const review = dialog.getByRole("region", { name: "Used by this plate" });
+    await expect(review.getByText(/T1 · PETG · 93.72/)).toBeVisible();
+    await expect(review.getByText(/Box slot 2 · Grey · #4/)).toBeVisible();
+    await expect(review.getByText("Loaded color differs")).toBeVisible();
+    const sent = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().endsWith("/printers/7/send"),
+    );
+    await dialog.getByRole("button", { name: "Send to printer", exact: true }).click();
+    expect((await sent).postDataJSON()).toMatchObject({
+      start_print: false,
+      spool_id: null,
+      spool_plan: [{ tool_index: 1, spool_id: 4 }],
+    });
+  });
+
+  test("Prepare print confirms a newly insufficient spool before sending", async ({ page }) => {
+    const printer = aPrinter({ id: 7, name: "Workshop printer" });
+    const slots = [0, 1, 2, 3].map((index) => ({
+      key: String(index),
+      label: `Box slot ${index + 1}`,
+      state: index === 3 ? "empty" : "loaded",
+      spool_id: index === 1 ? 4 : null,
+      spool_name: index === 1 ? "Grey" : null,
+      spool_filament_id: index === 1 ? 8 : null,
+      material: index === 1 ? "PETG" : null,
+      color_hex: index === 1 ? "#808080" : null,
+      remaining_weight_g: index === 1 ? 150 : null,
+    }));
+    await page.route("**/api/v1/printers", (route) => route.fulfill({ json: [printer] }));
+    let remaining = 150;
+    await page.route("**/api/v1/printers/7/prepare-print?*", (route) => {
+      const slot = { ...slots[1], remaining_weight_g: remaining };
+      return route.fulfill({
+        json: {
+          slots: slots.map((entry, index) => (index === 1 ? slot : entry)),
+          tools: [
+            {
+              requirement: {
+                tool_index: 1,
+                material_type: "PETG",
+                color_hex: "#FF4949",
+                weight_g: 63.72,
+              },
+              match: { state: "matched", slot },
+            },
+            {
+              requirement: {
+                tool_index: 2,
+                material_type: "PETG",
+                color_hex: "#808080",
+                weight_g: 30,
+              },
+              match: { state: "matched", slot },
+            },
+          ],
+        },
+      });
+    });
+    await page.route("**/api/v1/spoolman", (route) =>
+      route.fulfill({ json: { enabled: true, connected: true } }),
+    );
+    await page.route("**/api/v1/fleet/compatibility", (route) =>
+      route.fulfill({ json: { file_id: 2, requirements: [], printers: [] } }),
+    );
+    let sends = 0;
+    await page.route("**/api/v1/printers/7/send", (route) => {
+      sends++;
+      return route.fulfill({ status: 409, json: { detail: "printer_unreachable" } });
+    });
+    await page.goto("/models/1");
+    await collapseNavigationSidebar(page);
+    await page.getByRole("button", { name: "Prepare print", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Prepare print", exact: true });
+    await dialog.getByRole("button", { name: "Destination", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "Destination", exact: true });
+    const option = picker.getByRole("option", { name: /^Workshop printer/ });
+    if ((await option.getAttribute("aria-selected")) !== "true") await option.click();
+    await picker.getByRole("button", { name: "Done" }).click();
+    const setup = dialog.getByRole("region", { name: "Loaded printer slots" });
+    await expect(setup.getByText("Box slot 4")).toBeVisible();
+    await expect(setup.getByText("Grey · #4 · PETG · 150g")).toBeVisible();
+    const review = dialog.getByRole("region", { name: "Used by this plate" });
+    await expect(review.getByText(/T1, T2 · PETG · 93.72/)).toBeVisible();
+    await expect(review.getByText(/Box slot 2 · Grey · #4/)).toBeVisible();
+    await expect(review.getByText("Loaded color differs")).toBeVisible();
+    remaining = 70;
+    const send = dialog.getByRole("button", { name: "Send to printer", exact: true });
+    const warning = page.getByRole("dialog", { name: "Not enough filament" });
+    await send.click();
+    await expect(warning.getByText(/Workshop printer.*Box slot 2.*Grey.*#4/)).toBeVisible();
+    await expect(warning.getByText(/Need 93.72.*70.*23.72/)).toBeVisible();
+    await warning.getByRole("button", { name: "Cancel" }).click();
+    await expect(warning).toBeHidden();
+    expect(sends).toBe(0);
+    await send.click();
+    await expect(warning).toBeVisible();
+    remaining = 60;
+    await warning.getByRole("button", { name: "Send anyway" }).click();
+    await expect(warning.getByText(/Need 93.72.*60.*33.72/)).toBeVisible();
+    expect(sends).toBe(0);
+    const sent = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().endsWith("/printers/7/send"),
+    );
+    await warning.getByRole("button", { name: "Send anyway" }).click();
+    expect((await sent).postDataJSON()).toMatchObject({
+      start_print: false,
+      spool_id: null,
+      spool_plan: [
+        { tool_index: 1, spool_id: 4 },
+        { tool_index: 2, spool_id: 4 },
+      ],
+    });
+  });
+
   test("keeps the library return URL when opening the captured source", async ({ page }) => {
     const destination = "/?c=examples&scope=here&sort=name-asc&cid=12";
     await page.goto(`/models/1?${new URLSearchParams({ return: destination })}`);

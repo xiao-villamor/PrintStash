@@ -351,7 +351,36 @@ export interface PrintJobReproducibilityRead {
   toolpath_preview_url?: string | null;
 }
 
+export interface PrepareLoadedSlot {
+  key: string;
+  label: string;
+  state: "loaded" | "empty" | "unknown" | "stale";
+  spool_id: number | null;
+  spool_name: string | null;
+  spool_filament_id: number | null;
+  material: string | null;
+  color_hex: string | null;
+  remaining_weight_g: number | null;
+}
+
+export interface PreparePrintRead {
+  slots: PrepareLoadedSlot[];
+  tools: Array<{
+    requirement: {
+      tool_index: number;
+      material_type: string;
+      color_hex: string | null;
+      weight_g?: number | null;
+    };
+    match: {
+      state: "matched" | "unmapped" | "unavailable" | "material_mismatch" | "unknown_spool";
+      slot: PrepareLoadedSlot | null;
+    };
+  }>;
+}
+
 export interface SendToPrinter {
+  spool_plan?: PlannedSpoolWrite[];
   feed_assignment?: FeedSelection[];
   file_id: number;
   plate_index?: number | null;

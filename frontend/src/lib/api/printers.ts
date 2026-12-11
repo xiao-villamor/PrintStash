@@ -1,4 +1,4 @@
-import type { PrinterAxis, PrinterTuning } from "@/types/printers";
+import type { PreparePrintRead, PrinterAxis, PrinterTuning } from "@/types/printers";
 import { editHeaders, requireEditingReceipt } from "./editing";
 import type { EditingBase } from "@/types/editing";
 import { withSessionRequest } from "@/lib/session-transport";
@@ -75,6 +75,20 @@ export async function updatePrinter(
   requireEditingReceipt(saved, options.base);
   if (saved.id !== id) throw new Error("printer_identity_mismatch");
   return saved;
+}
+
+export function getPreparePrint(
+  printerId: number,
+  fileId: number,
+  plate: number | null,
+  options?: GetJsonOptions,
+): Promise<PreparePrintRead> {
+  const params = new URLSearchParams({ file_id: String(fileId) });
+  if (plate !== null) params.set("plate_index", String(plate));
+  return getJson<PreparePrintRead>(
+    `/api/v1/printers/${printerId}/prepare-print?${params}`,
+    options,
+  );
 }
 
 export function getPrinterMaterialState(

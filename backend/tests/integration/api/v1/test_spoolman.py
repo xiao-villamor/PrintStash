@@ -401,6 +401,16 @@ class TestTestConnection:
 
 
 class TestListSpools:
+    def test_inventory_requires_an_administrator(
+        self, client: TestClient, user_headers
+    ):
+        assert (
+            client.get(
+                "/api/v1/spoolman/spools", headers=user_headers("operator")
+            ).status_code
+            == 403
+        )
+
     def test_list_spools_returns_flattened_records(
         self, client: TestClient, auth_headers, monkeypatch
     ):
@@ -430,6 +440,14 @@ class TestListSpools:
                         "vendor": {"name": "Acme"},
                     },
                 },
+                {
+                    "id": 8,
+                    "filament": {
+                        "name": "Silk",
+                        "color_hex": "888888",
+                        "multi_color_hexes": "888888,ffffff",
+                    },
+                },
                 # Entry with no id must be filtered out.
                 {"id": None, "filament": {}},
             ]
@@ -439,12 +457,14 @@ class TestListSpools:
 
         assert resp.status_code == 200
         body = resp.json()
-        assert len(body) == 1
+        assert len(body) == 2
         assert body[0]["id"] == 7
         assert body[0]["filament_name"] == "PLA Red"
         assert body[0]["vendor_name"] == "Acme"
         assert body[0]["location"] == "CANVAS-1"
         assert body[0]["cost_per_kg"] == 20.0
+        assert body[0]["is_multicolor"] is False
+        assert body[1]["is_multicolor"] is True
 
     def test_reports_an_outage_instead_of_an_empty_inventory(
         self, client: TestClient, auth_headers, monkeypatch
