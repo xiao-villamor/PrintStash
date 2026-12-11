@@ -20,6 +20,8 @@ export const captureRecoveryMessages: Record<string, string> = {
     "Some files did not finish transferring. Reopen the source to continue the upload.",
   destination_not_editable: "Choose a collection you can edit.",
   files_need_review: "Check the files and choose what to import.",
+  archive_too_many_entries:
+    "This ZIP holds more files than your PrintStash accepts. Raise VAULT_MAX_ARCHIVE_ENTRIES on the server, then import it again.",
   already_imported: "A capture from this source was already imported.",
 };
 

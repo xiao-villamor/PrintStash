@@ -18,6 +18,8 @@
 - Browser extension: moving to another model without reloading the page opens a fresh panel. The panel used to keep the previous model, and an attached file was saved under it.
 - Browser extension: files the server received are no longer discarded when its reply gets lost.
 - Browser extension: removing or replacing the connection in one window stops other open windows from using it.
+- Browser extension: Printables models with hundreds of files no longer fail with "changed its file response". Above 64 files it offers Printables' own ZIP of the model files. PrintStash imports up to 500 files from a ZIP unless `VAULT_MAX_ARCHIVE_ENTRIES` is raised.
+- Browser extension: the cross on the page button is centred.
 - Browser extension: when the server is down or silent, the popup stops after 10 seconds and offers **Try again** instead of loading for minutes.
 - Browser extension: **Stop waiting** during an import no longer reports it as cancelled, and a server that never answers no longer leaves **Import** disabled.
 

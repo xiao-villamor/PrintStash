@@ -126,6 +126,46 @@ describe("popup browser adapters", () => {
     expect(JSON.stringify(await fakeBrowser.storage.local.get(null))).not.toContain("Parts");
   });
 
+  it("starts a large model on its ZIP and refuses more files than one import takes", async () => {
+    await fakeBrowser.storage.local.set({ vault: pairedVault, deviceCredential: "device-secret" });
+    const metadata = {
+      data: {
+        print: {
+          id: "3161",
+          name: "Miniature people",
+          stls: Array.from({ length: 65 }, (_, index) => ({
+            id: String(index + 1),
+            name: `${index}.stl`,
+            fileSize: 4,
+          })),
+          downloadPacks: [{ id: "801", fileType: "MODEL_FILES", fileSize: 94_029_306 }],
+        },
+      },
+    };
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "https://api.printables.com/graphql/") return response(metadata);
+      if (url.endsWith("/health")) return response({ status: "ok", name: "PrintStash" });
+      return response({}, 404);
+    });
+    fakeBrowser.scripting.executeScript = printablesTab();
+    await import("../popup.ts");
+    await settle();
+
+    button("#capture").click();
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("#candidate-list input")).toHaveLength(66),
+    );
+    expect(element("#files-title").textContent).toBe("1 of 66 files");
+    expect(element("#candidate-list").textContent).toContain("Model files.zip89.7 MB");
+    expect(button("#capture").disabled).toBe(false);
+
+    button("#files-toggle").click();
+
+    expect(button("#capture").disabled).toBe(true);
+    expect(element("#selection-message").textContent).toBe("Choose up to 64 files.");
+  });
+
   /** A server that accepts the connection and then says nothing. */
   const silentServer = (_input: RequestInfo | URL, init: RequestInit = {}) =>
     new Promise<Response>((_resolve, reject) => {

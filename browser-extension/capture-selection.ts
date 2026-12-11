@@ -1,4 +1,5 @@
 import type { BrowserCaptureMessage } from "./capture-adapter.ts";
+import { PRINTABLES_MODEL_PACK_NAME } from "./printables-capture.ts";
 
 type Candidate = BrowserCaptureMessage["candidates"][number];
 
@@ -35,6 +36,12 @@ export function defaultCaptureSelection(
       message: "Choose a file. The file named by this page is unavailable.",
     };
   }
+
+  // A ZIP stands for files that are too many to take one by one.
+  const modelPack = draft.candidates.find(
+    (file) => file.fileType === "pack" && file.filename === PRINTABLES_MODEL_PACK_NAME,
+  );
+  if (modelPack) return { kind: "selected", files: [modelPack] };
 
   if (draft.source.provider === "makerworld" || draft.source.provider === "crealitycloud") {
     const [packageFile, ...otherPackages] = draft.candidates.filter((file) =>

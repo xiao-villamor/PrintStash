@@ -310,9 +310,12 @@ export interface BrowserCaptureMessage {
   candidates: Array<{
     id: string;
     filename: string;
-    fileType: "stl" | "gcode" | "sla" | "other";
+    /** "pack" is a ZIP the provider builds from several of its files. */
+    fileType: "stl" | "gcode" | "sla" | "other" | "pack";
     mediaType?: string;
     sizeBytes?: number;
+    /** The provider's figure for display; the transfer is not held to it. */
+    listedBytes?: number;
     profile?: CaptureProfile;
   }>;
 }

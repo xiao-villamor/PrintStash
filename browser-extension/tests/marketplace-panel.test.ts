@@ -304,7 +304,7 @@ describe("marketplace panel", () => {
 
     expect(shell.dataset.corner).toBe(corner);
     expect(shell.querySelector("iframe")!.hidden).toBe(false);
-    expect(shell.querySelector(".launcher-close")?.textContent).toBe("×");
+    expect(shell.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
     expect(shell.querySelector("button")?.getAttribute("aria-label")).toBe(
       "Close PrintStash panel",
     );

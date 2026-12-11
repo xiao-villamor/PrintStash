@@ -46,6 +46,17 @@ describe("default import selection", () => {
     ).toEqual({ kind: "selected", files: [packageFile] });
   });
 
+  it("selects the ZIP of model files over the files it contains", () => {
+    const zip: Candidate = { id: "pack:801", filename: "Model files.zip", fileType: "pack" };
+    const others: Candidate = { id: "pack:802", filename: "Other files.zip", fileType: "pack" };
+    expect(
+      defaultCaptureSelection(
+        draft("printables", [others, zip, model, secondModel]),
+        "https://www.printables.com/model/123",
+      ),
+    ).toEqual({ kind: "selected", files: [zip] });
+  });
+
   it.each([
     ["https://makerworld.com/en/models/52226#profileId-90123", otherPackage],
     ["https://makerworld.com/en/models/52226?profileId=58047", packageFile],

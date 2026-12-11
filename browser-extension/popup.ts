@@ -84,7 +84,7 @@ import {
   transferSelection,
   type CaptureTransport,
 } from "./capture-controller.ts";
-import { captureDirectFile } from "./capture-transport.ts";
+import { CAPTURE_MAX_FILES, captureDirectFile } from "./capture-transport.ts";
 import {
   PAGE_REQUEST_DEADLINE_MS,
   createProviderPage,
@@ -867,7 +867,8 @@ function renderCandidateSelection(
     copy.append(filename);
     const size = document.createElement("span");
     size.className = "candidate-size";
-    size.textContent = candidate.sizeBytes ? sizeLabel(candidate.sizeBytes) : "";
+    const bytes = candidate.sizeBytes ?? candidate.listedBytes;
+    size.textContent = bytes ? sizeLabel(bytes) : "";
     if (candidate.profile) {
       const facts = document.createElement("small");
       facts.className = "candidate-facts";
@@ -1056,11 +1057,14 @@ function renderImportAvailability() {
   changeFiles.disabled = importBusy || checkingImportContext;
   candidatePanel.disabled = importBusy;
   if (gallerySelection) gallerySelection.element.disabled = importBusy;
-  if (count > 0) selectionMessage.hidden = true;
+  const tooMany = count > CAPTURE_MAX_FILES;
+  if (tooMany) selectionMessage.textContent = `Choose up to ${CAPTURE_MAX_FILES} files.`;
+  if (count > 0) selectionMessage.hidden = !tooMany;
   captureButton.disabled =
     importBusy ||
     checkingImportContext ||
     !canCapture ||
+    tooMany ||
     Boolean(draft && !count && importIntentSupported);
   if (!importBusy && importIntentSupported) {
     const legend = preferenceFields.querySelector("legend");

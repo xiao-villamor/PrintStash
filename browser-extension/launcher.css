@@ -69,16 +69,30 @@
 .launcher-close {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
-  font-size: calc(var(--popup-heading) + var(--space-4));
-  line-height: 1;
   opacity: 0;
   pointer-events: none;
   transform: rotate(-90deg) scale(0.4);
   transition-property: transform, opacity;
   transition-duration: var(--duration-slow);
   transition-timing-function: var(--ease-out);
+}
+
+/* Two bars, not the × character: a font's glyph sits off the middle and wobbles as it turns. */
+.launcher-close::before,
+.launcher-close::after {
+  position: absolute;
+  top: calc(50% - 1px);
+  left: calc(50% - var(--space-8));
+  width: var(--space-16);
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: currentcolor;
+  content: "";
+  transform: rotate(45deg);
+}
+
+.launcher-close::after {
+  transform: rotate(-45deg);
 }
 
 .launcher-label {
@@ -116,10 +130,6 @@
   transform: none;
 }
 
-.launcher[aria-expanded="true"]:hover .launcher-close {
-  transform: rotate(90deg);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .launcher,
   .launcher-mark,
@@ -130,8 +140,7 @@
 
   .launcher:hover,
   .launcher:active,
-  .launcher:hover .launcher-mark,
-  .launcher[aria-expanded="true"]:hover .launcher-close {
+  .launcher:hover .launcher-mark {
     transform: none;
   }
 }
