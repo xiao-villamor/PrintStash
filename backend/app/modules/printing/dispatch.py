@@ -222,6 +222,12 @@ async def send_to_printer(
             code, ErrorKind.CONFLICT if code.startswith("feed_") else ErrorKind.UPSTREAM
         )
         raise OperationError(code, kind=error_kind) from exc
+    except OperationError as exc:
+        # A domain refusal keeps its own code and status; it still ends this
+        # attempt and frees the printer.
+        dispatch_leases.fail(session, job_id, exc.code)
+        session.commit()
+        raise
     except Exception as exc:
         logger.error("send_to_printer failed printer=%s file=%s", printer_id, f.id)
         dispatch_leases.fail(session, job_id, "provider_error")

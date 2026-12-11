@@ -200,12 +200,17 @@ def project_subtask_id(session: Session, printer_id: int) -> str:
 
 
 def start_failure_code(exc: Exception) -> str:
-    if isinstance(exc, ProviderError) and (
-        exc.code in {"printer_not_ready", "provider_command_rejected"}
-        or exc.code.startswith("feed_")
-    ):
+    """The job error for a failed start command.
+
+    A provider reports ``dispatch_outcome_unknown`` once a start may have
+    reached the printer (Bambu raises it for any failure after publishing).
+    Every other provider error happened before the command could take effect.
+    Moonraker cannot tell a refused connection from a lost reply, but Klipper
+    refuses a second start while printing, so a retry cannot duplicate one.
+    """
+    if isinstance(exc, ProviderError):
         return exc.code
-    return dispatch_leases.OUTCOME_UNKNOWN
+    return "provider_error"
 
 
 async def transfer_artifact(
@@ -256,11 +261,12 @@ async def transfer_artifact(
                     size_bytes=local.stat().st_size,
                     sha256=await asyncio.to_thread(sha256_file, local),
                 )
-                try:
-                    await provider.upload(local, remote_filename)
-                    if start_print:
-                        if job_id is not None:
-                            await asyncio.to_thread(dispatch_leases.begin_start, job_id)
+                # An upload alone never starts a print, so its failure is definite.
+                await provider.upload(local, remote_filename)
+                if start_print:
+                    if job_id is not None:
+                        await asyncio.to_thread(dispatch_leases.begin_start, job_id)
+                    try:
                         if (
                             project
                             and plate_index is not None
@@ -279,20 +285,18 @@ async def transfer_artifact(
                             )
                         else:
                             await provider.start(remote_filename)
-                    return receipt
-                except Exception as exc:
-                    # Upload and start are non-transactional remote operations. A
-                    # transport error can arrive after the printer accepted either
-                    # request, therefore automatic replay is unsafe.
-                    if mark_outcome_unknown:
+                    except Exception as exc:
+                        # Only the provider knows whether the start command left
+                        # (start_failure_code); replaying one that may have reached
+                        # the printer could start a second physical print.
                         if (
-                            start_print
+                            mark_outcome_unknown
                             and start_failure_code(exc)
-                            != dispatch_leases.OUTCOME_UNKNOWN
+                            == dispatch_leases.OUTCOME_UNKNOWN
                         ):
-                            raise
-                        raise DispatchOutcomeUnknownError() from exc
-                    raise
+                            raise DispatchOutcomeUnknownError() from exc
+                        raise
+                return receipt
         except ArtifactContentMissingError as exc:
             raise PrinterJobError("file_blob_missing") from exc
         except ArtifactContentError as exc:

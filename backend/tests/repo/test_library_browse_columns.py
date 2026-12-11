@@ -23,6 +23,12 @@ POST_V2_IGNORED_FIELDS = {
     }
 }
 
+# Columns added after the released v6 contract that no library listing reads.
+# v6's UPDATE triggers compare an explicit column list, so these never advance
+# the browse revision. A feed hold is read only by the fleet queue, which has
+# its own refresh.
+POST_V6_TELEMETRY_FIELDS = {"print_jobs": {"hold_reason"}}
+
 
 class TestBrowseColumns:
     @pytest.mark.parametrize("table", sorted(library_browse_v2.WATCHED_FIELDS))
@@ -68,7 +74,9 @@ class TestPrintingAndIdentityColumns:
 
         columns = {column.name for column in SQLModel.metadata.tables[table].columns}
         watched = set(library_browse_v6.WATCHED_FIELDS[table])
-        telemetry = set(library_browse_v6.TELEMETRY_FIELDS[table])
+        telemetry = set(
+            library_browse_v6.TELEMETRY_FIELDS[table]
+        ) | POST_V6_TELEMETRY_FIELDS.get(table, set())
 
         assert not watched & telemetry
         assert columns == watched | telemetry, (
