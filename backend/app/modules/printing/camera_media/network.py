@@ -75,6 +75,21 @@ async def camera_target(url: str, networks: str) -> PinnedTarget:
         raise CameraUnavailable("camera_unsafe_target") from None
 
 
+async def gateway_target(url: str) -> PinnedTarget:
+    """Pin the operator's go2rtc gateway without the camera address policy.
+
+    ``VAULT_CAMERA_GATEWAY_URL`` is deployment configuration, like the database
+    or storage endpoints, never user input. The all-in-one image runs its
+    bundled gateway on loopback, which the camera policy rightly refuses for a
+    source. Every media source the gateway is asked to open is still pinned
+    against ``VAULT_CAMERA_ALLOWED_NETWORKS`` before registration.
+    """
+    try:
+        return await resolve_http_target(url, ip_validator=lambda _: True)
+    except UnsafeUrlError, ValueError, OSError:
+        raise CameraUnavailable("camera_unsafe_target") from None
+
+
 async def _discard_auth_challenge_body(response: httpx.Response) -> None:
     # Digest needs the challenge headers. HTTPX otherwise buffers the entire
     # intermediate 401 response before retrying an authenticated request.

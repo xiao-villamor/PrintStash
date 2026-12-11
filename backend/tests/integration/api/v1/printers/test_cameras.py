@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlmodel import Session, select
 
+from app.core.config import _overlay
 from app.db.models import PrinterRole, User
 from app.modules.printing.camera_media import network
 from tests.factories import build_printer
@@ -366,3 +367,67 @@ class TestPrinterCameras:
         )
         assert response.status_code == 200
         assert calls == 2
+
+    def test_gateway_camera_uses_the_bundled_loopback_gateway(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # The all-in-one image runs go2rtc beside the API on loopback. The
+        # operator's gateway is deployment configuration, not a camera source.
+        printer = build_printer(db_session, name="Gateway printer")
+        requests: list[httpx.Request] = []
+
+        async def gateway(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            if request.method == "GET":
+                return httpx.Response(200, stream=FrameBytes(b"\xff\xd8\xffgw\xff\xd9"))
+            return httpx.Response(200)
+
+        monkeypatch.setitem(_overlay, "camera_gateway_url", "http://127.0.0.1:1984")
+        monkeypatch.setattr(
+            network, "pinned_transport", lambda _: httpx.MockTransport(gateway)
+        )
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/cameras/test",
+            headers=auth_headers,
+            json={"kind": "gateway", "url": "rtsp://192.168.10.5:554/live"},
+        )
+
+        assert response.status_code == 200
+        assert response.content == b"\xff\xd8\xffgw\xff\xd9"
+        registration, frame = requests[0], requests[1]
+        assert (registration.method, registration.url.path) == ("PATCH", "/api/streams")
+        assert registration.url.host == frame.url.host == "127.0.0.1"
+        assert registration.url.params["src"] == "rtsp://192.168.10.5:554/live"
+        assert frame.url.path == "/api/frame.jpeg"
+
+    def test_gateway_source_stays_within_the_lan_policy(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # Trusting the gateway's own address must not let a source reach it.
+        printer = build_printer(db_session, name="Gateway loopback source")
+        requests: list[httpx.Request] = []
+
+        async def gateway(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(200)
+
+        monkeypatch.setitem(_overlay, "camera_gateway_url", "http://127.0.0.1:1984")
+        monkeypatch.setattr(
+            network, "pinned_transport", lambda _: httpx.MockTransport(gateway)
+        )
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/cameras/test",
+            headers=auth_headers,
+            json={"kind": "gateway", "url": "rtsp://127.0.0.1:8554/live"},
+        )
+
+        assert response.status_code == 502
+        assert requests == []

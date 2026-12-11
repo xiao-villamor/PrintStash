@@ -23,6 +23,7 @@ from app.modules.printing.camera_media.network import (
     bounded_body,
     camera_client,
     camera_target,
+    gateway_target,
     http_auth,
 )
 
@@ -136,7 +137,7 @@ async def gateway_response(
 ) -> AsyncIterator[httpx.Response]:
     if not gateway_url:
         raise CameraUnavailable("camera_gateway_unconfigured")
-    gateway = await camera_target(gateway_url, networks)
+    gateway = await gateway_target(gateway_url)
     root = gateway.url.rstrip("/")
     media_source = await _pinned_gateway_source(source, networks)
     registrations = {name: media_source}
