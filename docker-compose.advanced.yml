@@ -14,6 +14,10 @@
 #                        PostgreSQL, VAULT_PROCESS_ROLE=api and
 #                        VAULT_SHARED_STORAGE=true (docs/deployment.md#background-work-and-workers)
 #
+# The go2rtc camera gateway runs by default, as the all-in-one image bundles it.
+# Without cameras, set VAULT_CAMERA_GATEWAY_URL= and add
+# `--scale camera-gateway=0` (docs/cameras.md).
+#
 # Behind a TLS reverse proxy: bind the web port to 127.0.0.1 (see frontend
 # ports), set VAULT_SESSION_COOKIE_SECURE=true, a strong VAULT_JWT_SECRET, and
 # FORWARDED_ALLOW_IPS to the proxy's address. See docs/deployment.md.
@@ -209,6 +213,7 @@ services:
       # Analytics uses a local DuckDB file in the unified process. Leave empty with workers.
       VAULT_ANALYTICS_URL: ${VAULT_ANALYTICS_URL:-}
       VAULT_ANALYTICS_TELEMETRY_ENABLED: ${VAULT_ANALYTICS_TELEMETRY_ENABLED:-false}
+      VAULT_ANALYTICS_TELEMETRY_INTERVAL: ${VAULT_ANALYTICS_TELEMETRY_INTERVAL:-30s}
       VAULT_ANALYTICS_TELEMETRY_RETENTION: ${VAULT_ANALYTICS_TELEMETRY_RETENTION:-${VAULT_ANALYTICS_TELEMETRY_RETENTION_DAYS:-90}d}
       # Native mesh slots across processes sharing the local data root (unset:
       # one per two usable CPUs, 1 to 4; fractional quotas round up). Memory
@@ -236,6 +241,13 @@ services:
       VAULT_DERIVATIVES_PREVIEWS_ENABLED: ${VAULT_DERIVATIVES_PREVIEWS_ENABLED:-false}
       VAULT_DERIVATIVES_PREVIEWS_INCLUDE_POLES: ${VAULT_DERIVATIVES_PREVIEWS_INCLUDE_POLES:-false}
       VAULT_JOBS_INGEST_CONCURRENCY: ${VAULT_JOBS_INGEST_CONCURRENCY:-2}
+      VAULT_JOBS_PERIODIC_CONCURRENCY: ${VAULT_JOBS_PERIODIC_CONCURRENCY:-1}
+
+      # --- Printer cameras ---
+      # The camera-gateway service below. Empty: no network video protocols
+      # or transcoding; built-in camera sources keep working.
+      VAULT_CAMERA_GATEWAY_URL: ${VAULT_CAMERA_GATEWAY_URL-http://camera-gateway:1984}
+      VAULT_CAMERA_ALLOWED_NETWORKS: ${VAULT_CAMERA_ALLOWED_NETWORKS-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
 
       # --- Runtime ---
       VAULT_LOG_LEVEL: ${VAULT_LOG_LEVEL:-INFO}
@@ -257,6 +269,7 @@ services:
     volumes: *vault-volumes
     networks:
       - printstash_net
+      - camera_net
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/v1/health"]
       interval: 30s
@@ -338,7 +351,35 @@ services:
       retries: 5
       start_period: 15s
 
+  camera-gateway:
+    # The same pinned go2rtc release the all-in-one image bundles. It keeps no
+    # state: the API registers streams in memory and proxies every request.
+    image: alexxit/go2rtc:1.9.15@sha256:e098de5c2f8040dc3d4784ed2d5cfdac3b0979f9349afe587ef6a670a14b9f4d
+    restart: unless-stopped
+    logging: *default-logging
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    # A read-only container cannot take a Compose config file, so go2rtc reads
+    # its settings from this argument. They match backend/unified/go2rtc.yaml,
+    # except the API listener, which the PrintStash API reaches over camera_net.
+    # Logging stays disabled: source URLs can contain credentials.
+    command:
+      - go2rtc
+      - -config
+      - >-
+        {api: {listen: ":1984", allow_paths: [/api/streams, /api/frame.jpeg, /api/stream.mjpeg]},
+        rtsp: {listen: "127.0.0.1:8554"}, webrtc: {listen: ""}, log: {level: disabled},
+        ffmpeg: {h264/qsv: "-c:v h264_qsv -g 50 -bf 0", mjpeg/qsv: "-c:v mjpeg_qsv"}}
+    # Outbound LAN access only: no published ports, and only the API shares
+    # its network. Hardware transcoding: docs/cameras.md.
+    networks:
+      - camera_net
+
 networks:
+  camera_net:
+    driver: bridge
   printstash_net:
     driver: bridge
 

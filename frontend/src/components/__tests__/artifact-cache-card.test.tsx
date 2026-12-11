@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ArtifactCacheCard } from "@/components/artifact-cache-card";
 import type { ArtifactCacheRead } from "@/lib/api/artifact-cache";
+import { translate } from "@/lib/locale";
 import { clearLogin } from "@/lib/auth-store";
 import { json, renderApp } from "@/test-support/render";
 import { anArtifactCache } from "@/test-support/factories";
@@ -12,6 +13,29 @@ import { anArtifactCache } from "@/test-support/factories";
 const INITIAL = anArtifactCache();
 
 describe("ArtifactCacheCard", () => {
+  it.each(["Overview", "Activity"] as const)(
+    "shows the cache verification date in the app locale on %s",
+    async (tab) => {
+      const instant = Date.parse("2026-01-19T13:49:50Z");
+      const observed = anArtifactCache({ usage: { last_verification: instant / 1000 } });
+      renderApp(
+        <ArtifactCacheCard
+          api={{
+            read: async () => observed,
+            save: async () => observed,
+            reset: async () => observed,
+            clear: async () => observed,
+          }}
+        />,
+        { locale: "de" },
+      );
+      await userEvent.click(await screen.findByRole("tab", { name: translate("de", tab) }));
+
+      expect(screen.getByRole("tabpanel", { name: translate("de", tab) })).toHaveTextContent(
+        new Date(instant).toLocaleString("de"),
+      );
+    },
+  );
   it("reserves the cache controls while policy loads", async () => {
     let finish: (value: ArtifactCacheRead) => void = () => {};
     const pending = new Promise<ArtifactCacheRead>((resolve) => {

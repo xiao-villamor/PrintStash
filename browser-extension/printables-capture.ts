@@ -1,5 +1,20 @@
 import { downloadProgress, type ByteProgress } from "./transfer-progress.ts";
-import { readBoundedMetadataResponse } from "./capture-adapter.ts";
+import {
+  buildBrowserCaptureMessage,
+  readBoundedMetadataResponse,
+  type BrowserCaptureMessage,
+} from "./capture-adapter.ts";
+import { CaptureFailure, isAbort, providerFailure } from "./capture-failure.ts";
+import type { BrowserCaptureFile } from "./capture-transport.ts";
+import {
+  PAGE_REQUEST_DEADLINE_MS,
+  manualFileDraft,
+  type CaptureCandidate,
+  type ProviderAdapter,
+  type ProviderPage,
+  type ProviderTransfer,
+  type VisiblePage,
+} from "./provider-adapter.ts";
 
 /**
  * The Printables browser boundary.
@@ -110,10 +125,13 @@ export interface PrintablesResolvedLink {
   url: string;
 }
 
-export interface PrintablesLinksPageResult {
-  ok: boolean;
-  links?: PrintablesResolvedLink[];
-  code?: PrintablesFailureCode;
+function printablesFileFailure(problem: string): CaptureFailure {
+  return new CaptureFailure(
+    "capture_download_failed",
+    `${problem} Choose a downloaded Printables file to attach it in Pending Imports.`,
+    "attach_file",
+    { provider: "Printables", providerCode: "invalid_file_data" },
+  );
 }
 
 export async function readBoundedPrintablesResponse(
@@ -129,9 +147,7 @@ export async function readBoundedPrintablesResponse(
       expectedSize < 0 ||
       expectedSize > PRINTABLES_MAX_FILE_SIZE_BYTES)
   ) {
-    throw new Error(
-      "user_file_required: Printables file is too large. Choose a downloaded Printables file to attach it in Pending Imports.",
-    );
+    throw printablesFileFailure("Printables file is too large.");
   }
   const contentLengthHeader = response.headers.get("Content-Length");
   if (contentLengthHeader !== null) {
@@ -142,15 +158,11 @@ export async function readBoundedPrintablesResponse(
       contentLength > PRINTABLES_MAX_FILE_SIZE_BYTES ||
       (expectedSize !== undefined && contentLength !== expectedSize)
     ) {
-      throw new Error(
-        "user_file_required: Printables file size changed. Choose a downloaded Printables file to attach it in Pending Imports.",
-      );
+      throw printablesFileFailure("Printables file size changed.");
     }
   }
   if (!response.body) {
-    throw new Error(
-      "user_file_required: Printables did not provide a bounded file stream. Choose a downloaded Printables file to attach it in Pending Imports.",
-    );
+    throw printablesFileFailure("Printables did not provide a bounded file stream.");
   }
   const report = downloadProgress(response, progress);
   const reader = response.body.getReader();
@@ -174,9 +186,7 @@ export async function readBoundedPrintablesResponse(
         (expectedSize !== undefined && total > expectedSize)
       ) {
         await reader.cancel();
-        throw new Error(
-          "user_file_required: Printables file is too large. Choose a downloaded Printables file to attach it in Pending Imports.",
-        );
+        throw printablesFileFailure("Printables file is too large.");
       }
       const copy = new ArrayBuffer(next.value.byteLength);
       new Uint8Array(copy).set(next.value);
@@ -188,9 +198,7 @@ export async function readBoundedPrintablesResponse(
     reader.releaseLock();
   }
   if (expectedSize !== undefined && total !== expectedSize) {
-    throw new Error(
-      "user_file_required: The selected Printables file changed. Choose a downloaded Printables file to attach it in Pending Imports.",
-    );
+    throw printablesFileFailure("The selected Printables file changed.");
   }
   return new Blob(chunks, {
     type: response.headers.get("Content-Type") || "application/octet-stream",
@@ -655,7 +663,12 @@ export function validatePrintablesResolvedLinks(
   });
 }
 
-function parsePrintablesResolvedLinkPayload(value: unknown): Array<{ id: string; link: string }> {
+/** What Printables answered for a link request. */
+type PrintablesLinkAnswer =
+  | { kind: "denied" }
+  | { kind: "links"; entries: Array<{ id: string; link: string }> };
+
+function parsePrintablesResolvedLinkPayload(value: unknown): PrintablesLinkAnswer {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Printables link response changed.");
   }
@@ -671,6 +684,10 @@ function parsePrintablesResolvedLinkPayload(value: unknown): Array<{ id: string;
   if (!mutation || typeof mutation !== "object" || Array.isArray(mutation)) {
     throw new Error("Printables link response changed.");
   }
+  // Printables answers 200 with `ok: false` and no output when the request
+  // carries no session, or the session may not download this model. That is
+  // an access problem on the provider's side, not a changed response.
+  if ((mutation as { ok?: unknown }).ok === false) return { kind: "denied" };
   const output = (mutation as { output?: unknown }).output;
   if (!output || typeof output !== "object" || Array.isArray(output)) {
     throw new Error("Printables link response changed.");
@@ -679,82 +696,76 @@ function parsePrintablesResolvedLinkPayload(value: unknown): Array<{ id: string;
   if (!Array.isArray(entries) || entries.length > PRINTABLES_MAX_FILES) {
     throw new Error("Printables link response changed.");
   }
-  return entries.map((entry) => {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-      throw new Error("Printables link response changed.");
-    }
-    const item = entry as { id?: unknown; fileId?: unknown; link?: unknown };
-    const id = boundedId(item.id ?? item.fileId);
-    const link = printablesDownloadUrl(item.link);
-    if (!id || !link) throw new Error("Printables link response changed.");
-    return { id, link };
-  });
+  return {
+    kind: "links",
+    entries: entries.map((entry) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        throw new Error("Printables link response changed.");
+      }
+      const item = entry as { id?: unknown; fileId?: unknown; link?: unknown };
+      const id = boundedId(item.id ?? item.fileId);
+      const link = printablesDownloadUrl(item.link);
+      if (!id || !link) throw new Error("Printables link response changed.");
+      return { id, link };
+    }),
+  };
 }
 
-/** Resolve selected Printables links from the extension context after confirmation. */
-export async function requestPrintablesLinksInExtensionContext({
-  fetchImpl = fetch,
-  endpoint,
-  query,
-  sourceItemId,
-  selected,
-  maxResponseBytes,
-  signal,
-}: {
-  fetchImpl?: typeof fetch;
-  endpoint: string;
-  query: string;
-  sourceItemId: string;
-  selected: readonly PrintablesSelectedFile[];
-  maxResponseBytes: number;
-  signal?: AbortSignal;
-}): Promise<PrintablesLinksPageResult> {
-  if (!selected.length) return { ok: false, code: "contract_changed" };
-  let response: Response;
-  try {
-    response = await fetchImpl(endpoint, {
-      method: "POST",
-      credentials: "omit",
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
-      signal,
-      body: JSON.stringify({
-        query,
-        variables: {
-          printId: sourceItemId,
-          source: "model_detail",
-          files: selectedGroups(selected),
-        },
-      }),
-    });
-  } catch {
-    return { ok: false, code: "cors_failure" };
+/**
+ * Turn what the Printables tab returned into validated links for the selection.
+ *
+ * The page result is page-controlled. Every link is checked here, in the
+ * extension, against the selection and the Printables download hosts.
+ */
+export function printablesLinksFromPage(
+  selected: readonly PrintablesSelectedFile[],
+  result: unknown,
+): PrintablesResolvedLink[] {
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    throw printablesFailure("printables_links_http", "contract_changed");
   }
-  if (response.status === 401 || response.status === 403) {
-    return { ok: false, code: "auth_required" };
+  const page = result as { ok?: unknown; code?: unknown; payload?: unknown };
+  if (page.ok !== true) {
+    const code = PRINTABLES_PAGE_FAILURES.find((known) => known === page.code) ?? "request_failed";
+    throw printablesFailure("printables_links_http", code);
   }
-  if (!response.ok) return { ok: false, code: "request_failed" };
-  let body: string;
+  if (!complexityCheck(page.payload as JsonValue)) {
+    throw printablesFailure("printables_links_http", "response_too_deep");
+  }
+  let answer: PrintablesLinkAnswer;
   try {
-    body = await readBoundedMetadataResponse(response, maxResponseBytes, signal);
+    answer = parsePrintablesResolvedLinkPayload(page.payload);
   } catch (error) {
-    if (error instanceof Error && error.message === "response too large") {
-      return { ok: false, code: "response_too_large" };
-    }
-    return { ok: false, code: "cors_failure" };
+    throw printablesFailure("printables_links_http", "contract_changed", error);
   }
-  let parsed: JsonValue;
+  if (answer.kind === "denied") throw printablesFailure("printables_links_http", "auth_required");
   try {
-    parsed = JSON.parse(body) as JsonValue;
-  } catch {
-    return { ok: false, code: "contract_changed" };
+    return validatePrintablesResolvedLinks(selected, answer.entries);
+  } catch (error) {
+    throw printablesFailure("printables_links_http", "contract_changed", error);
   }
-  if (!complexityCheck(parsed)) return { ok: false, code: "response_too_deep" };
-  try {
-    const links = parsePrintablesResolvedLinkPayload(parsed);
-    return { ok: true, links: validatePrintablesResolvedLinks(selected, links) };
-  } catch {
-    return { ok: false, code: "contract_changed" };
-  }
+}
+
+const PRINTABLES_PAGE_FAILURES: readonly PrintablesFailureCode[] = [
+  "auth_required",
+  "cors_failure",
+  "contract_changed",
+  "response_too_large",
+  "request_failed",
+];
+
+export function printablesFailure(
+  diagnosticCode: string,
+  code: PrintablesFailureCode,
+  cause?: unknown,
+): CaptureFailure {
+  return providerFailure(
+    "Printables",
+    diagnosticCode,
+    code,
+    printablesFailureMessage(code),
+    cause === undefined ? {} : { cause },
+  );
 }
 
 /**
@@ -991,8 +1002,11 @@ export async function requestPrintablesMetadataInMainWorld(args: {
 }
 
 /**
- * Injected into the active Printables tab after confirmation. It resolves
- * fresh links with the tab's session and returns no provider payload.
+ * Injected into the Printables tab after the user confirms a selection.
+ *
+ * The request carries the tab's Printables session: download links are only
+ * issued to a signed-in session. It returns the bounded JSON answer for the
+ * extension to validate, or a transport failure category.
  */
 export async function requestPrintablesLinksInMainWorld(args: {
   endpoint: string;
@@ -1000,113 +1014,251 @@ export async function requestPrintablesLinksInMainWorld(args: {
   sourceItemId: string;
   groups: Array<{ fileType: PrintablesFileType; ids: string[] }>;
   maxResponseBytes: number;
-}): Promise<{
-  ok: boolean;
-  links?: Array<{ id: string; link: string }>;
-  code?: PrintablesFailureCode;
-}> {
-  const maxFiles = 256;
-  const id = (value: unknown): string | undefined => {
-    if (typeof value !== "string" && typeof value !== "number") return undefined;
-    const result = String(value);
-    return /^[a-zA-Z0-9._:-]{1,255}$/.test(result) ? result : undefined;
-  };
-  const safeUrl = (value: unknown): string | undefined => {
-    if (typeof value !== "string") return undefined;
-    try {
-      const parsed = new URL(value);
-      const hostname = parsed.hostname.toLowerCase();
-      if (
-        parsed.protocol !== "https:" ||
-        (hostname !== "printables.com" && !hostname.endsWith(".printables.com")) ||
-        parsed.username ||
-        parsed.password ||
-        parsed.hash
-      ) {
-        return undefined;
-      }
-      return parsed.toString();
-    } catch {
-      return undefined;
+}): Promise<
+  | { ok: true; payload: unknown }
+  | {
+      ok: false;
+      code:
+        | "auth_required"
+        | "cors_failure"
+        | "contract_changed"
+        | "response_too_large"
+        | "request_failed";
     }
-  };
+> {
+  let body: string;
   try {
     const response = await fetch(args.endpoint, {
       method: "POST",
       credentials: "include",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      },
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
       body: JSON.stringify({
         query: args.query,
-        variables: {
-          printId: args.sourceItemId,
-          source: "model_detail",
-          files: args.groups,
-        },
+        variables: { printId: args.sourceItemId, source: "model_detail", files: args.groups },
       }),
     });
     if (response.status === 401 || response.status === 403)
       return { ok: false, code: "auth_required" };
     if (!response.ok) return { ok: false, code: "request_failed" };
-    const body = await response.text();
-    if (new TextEncoder().encode(body).byteLength > args.maxResponseBytes) {
-      return { ok: false, code: "response_too_large" };
-    }
-    const parsed: unknown = JSON.parse(body);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { ok: false, code: "contract_changed" };
-    }
-    const root = parsed as { data?: unknown; errors?: unknown };
-    if (Array.isArray(root.errors) && root.errors.length > 0) {
-      return { ok: false, code: "contract_changed" };
-    }
-    const data =
-      root.data && typeof root.data === "object" && !Array.isArray(root.data)
-        ? (root.data as { getDownloadLink?: unknown })
-        : null;
-    const result = data?.getDownloadLink;
-    if (!result || typeof result !== "object" || Array.isArray(result)) {
-      return { ok: false, code: "contract_changed" };
-    }
-    const output = (result as { output?: unknown }).output;
-    if (!output || typeof output !== "object" || Array.isArray(output)) {
-      return { ok: false, code: "contract_changed" };
-    }
-    const entries = (output as { files?: unknown }).files;
-    if (!Array.isArray(entries) || entries.length > maxFiles) {
-      return { ok: false, code: "contract_changed" };
-    }
-    const links: Array<{ id: string; link: string }> = [];
-    for (const entry of entries) {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-        return { ok: false, code: "contract_changed" };
-      }
-      const item = entry as { id?: unknown; fileId?: unknown; link?: unknown };
-      const fileId = id(item.id ?? item.fileId);
-      const link = safeUrl(item.link);
-      if (!fileId || !link) return { ok: false, code: "contract_changed" };
-      links.push({ id: fileId, link });
-    }
-    return { ok: true, links };
+    body = await response.text();
   } catch {
     return { ok: false, code: "cors_failure" };
+  }
+  if (new TextEncoder().encode(body).byteLength > args.maxResponseBytes) {
+    return { ok: false, code: "response_too_large" };
+  }
+  try {
+    return { ok: true, payload: JSON.parse(body) as unknown };
+  } catch {
+    return { ok: false, code: "contract_changed" };
   }
 }
 
 export function printablesFailureMessage(code: PrintablesFailureCode | undefined): string {
   switch (code) {
     case "auth_required":
-      return "user_file_required: Sign in to Printables in this tab, or choose a downloaded Printables file to attach it in Pending Imports.";
+      return "Sign in to Printables in this tab, or choose a downloaded Printables file to attach it in Pending Imports.";
     case "challenge":
-      return "user_file_required: Printables requires a browser check. Choose a downloaded Printables file to attach it in Pending Imports.";
+      return "Printables requires a browser check. Choose a downloaded Printables file to attach it in Pending Imports.";
     case "response_too_large":
     case "response_too_deep":
     case "too_many_files":
     case "contract_changed":
-      return "user_file_required: Printables changed its file response. Choose a downloaded Printables file to attach it in Pending Imports.";
+      return "Printables changed its file response. Choose a downloaded Printables file to attach it in Pending Imports.";
     default:
-      return "user_file_required: Printables file capture is unavailable. Choose a downloaded Printables file to attach it in Pending Imports.";
+      return "Printables file capture is unavailable. Choose a downloaded Printables file to attach it in Pending Imports.";
   }
+}
+
+function printablesMediaType(filename: string, fileType: PrintablesFileType): string {
+  if (fileType === "gcode") return "text/plain";
+  if (fileType === "stl") return "model/stl";
+  if (fileType === "sla") return "application/octet-stream";
+  if (/\.3mf$/i.test(filename)) return "model/3mf";
+  if (/\.stl$/i.test(filename)) return "model/stl";
+  if (/\.(?:gcode|gco|g|bgcode)$/i.test(filename)) return "text/plain";
+  return "application/octet-stream";
+}
+
+/** Download one Printables file from a link `printablesLinksFromPage` accepted. */
+export async function downloadPrintablesCandidate(
+  candidate: CaptureCandidate,
+  link: string,
+  transfer: ProviderTransfer,
+  fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+): Promise<BrowserCaptureFile> {
+  transfer.signal.throwIfAborted();
+  if (printablesDownloadUrl(link) === undefined) {
+    throw printablesFileFailure("Printables returned an unsupported download host.");
+  }
+  let response: Response;
+  try {
+    response = await fetchImpl(link, {
+      credentials: "omit",
+      cache: "no-store",
+      signal: transfer.signal,
+    });
+  } catch (error) {
+    if (isAbort(error)) throw error;
+    throw new CaptureFailure(
+      "capture_download_failed",
+      "Printables could not be reached. Import again, or choose a downloaded Printables file.",
+      "retry",
+      { provider: "Printables", providerCode: "request_failed", cause: error },
+    );
+  }
+  if (!response.ok) {
+    throw new CaptureFailure(
+      "capture_download_failed",
+      "Printables could not provide the selected file. Attach it manually in Pending Imports.",
+      "attach_file",
+      { provider: "Printables", providerCode: "request_failed" },
+    );
+  }
+  if (response.url && printablesDownloadUrl(response.url) === undefined) {
+    throw printablesFileFailure("Printables redirected the selected file to an unsafe host.");
+  }
+  const file = await readBoundedPrintablesResponse(
+    response,
+    candidate.sizeBytes,
+    transfer.signal,
+    transfer.progress,
+  );
+  return {
+    id: candidate.id,
+    file,
+    filename: candidate.filename,
+    mediaType: printablesMediaType(candidate.filename, candidate.fileType),
+  };
+}
+
+async function discoverPrintables(
+  page: ProviderPage,
+  visible: VisiblePage,
+  fetchImpl: typeof fetch,
+): Promise<BrowserCaptureMessage> {
+  const draftPage = { url: page.url, title: visible.pageTitle };
+  if (visible.challengeDetected) {
+    return manualFileDraft(
+      "Printables",
+      draftPage,
+      printablesFailureMessage("challenge"),
+      visible.jsonLd,
+    );
+  }
+  const capture = buildBrowserCaptureMessage({
+    provider: "Printables",
+    pageUrl: page.url,
+    pageTitle: visible.pageTitle,
+    jsonLd: visible.jsonLd,
+  });
+  const sourceItemId = capture.source.source_item_id;
+  if (!sourceItemId) {
+    return manualFileDraft(
+      "Printables",
+      draftPage,
+      printablesFailureMessage("contract_changed"),
+      visible.jsonLd,
+    );
+  }
+  await page.requireOrigins([PRINTABLES_METADATA_PERMISSION_ORIGIN]);
+  const deadline = AbortSignal.any([page.signal, AbortSignal.timeout(PAGE_REQUEST_DEADLINE_MS)]);
+  const result = await requestPrintablesMetadataInExtensionContext({
+    fetchImpl,
+    endpoint: PRINTABLES_GRAPHQL_ENDPOINT,
+    query: PRINTABLES_METADATA_QUERY,
+    sourceItemId,
+    fixtureVersion: PRINTABLES_METADATA_FIXTURE_VERSION,
+    maxResponseBytes: PRINTABLES_MAX_RESPONSE_BYTES,
+    signal: deadline,
+  });
+  page.signal.throwIfAborted();
+  if (!result.ok || !result.metadata) {
+    throw providerFailure(
+      "Printables",
+      deadline.aborted ? "printables_metadata_timeout" : "printables_metadata_http",
+      result.code ?? "request_failed",
+      printablesFailureMessage(result.code),
+      { jsonLd: visible.jsonLd },
+    );
+  }
+  let metadata: PrintablesMetadataResponse;
+  try {
+    metadata = validatePrintablesMetadataDto(result.metadata, sourceItemId);
+  } catch (error) {
+    throw providerFailure(
+      "Printables",
+      "printables_metadata_http",
+      "contract_changed",
+      printablesFailureMessage("contract_changed"),
+      { jsonLd: visible.jsonLd, cause: error },
+    );
+  }
+  const enriched = buildBrowserCaptureMessage({
+    provider: "Printables",
+    pageUrl: page.url,
+    pageTitle: visible.pageTitle,
+    jsonLd: visible.jsonLd,
+    sourceMetadata: metadata.source,
+  });
+  const candidates = metadata.files.map((file) => ({
+    id: file.id,
+    filename: file.filename,
+    fileType: file.fileType,
+    ...(file.sizeBytes === undefined ? {} : { sizeBytes: file.sizeBytes }),
+  }));
+  return {
+    ...enriched,
+    source: { ...enriched.source, adapter_version: PRINTABLES_METADATA_ADAPTER_VERSION },
+    state: candidates.length > 0 ? "ready" : "manual_file_required",
+    candidates,
+    ...(candidates.length > 0
+      ? {}
+      : {
+          message: printablesFailureMessage("contract_changed"),
+          manual_file: { mapping: "user_selected_file", source_item_id: sourceItemId },
+        }),
+  };
+}
+
+function selectedPrintablesFiles(selected: readonly CaptureCandidate[]): PrintablesSelectedFile[] {
+  return selected.map((candidate) => ({
+    id: candidate.id,
+    filename: candidate.filename,
+    fileType: candidate.fileType,
+    ...(candidate.sizeBytes === undefined ? {} : { sizeBytes: candidate.sizeBytes }),
+  }));
+}
+
+/** Printables reads public metadata directly and resolves links in the signed-in tab. */
+export function printablesProvider(
+  fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+): ProviderAdapter<string> {
+  return {
+    label: "Printables",
+    discover: (page, visible) => discoverPrintables(page, visible, fetchImpl),
+    async resolve(page, draft, selected) {
+      const sourceItemId = draft.source.source_item_id;
+      if (!sourceItemId) throw printablesFailure("printables_links_http", "contract_changed");
+      const files = selectedPrintablesFiles(selected);
+      const result = await page.inPage(
+        requestPrintablesLinksInMainWorld,
+        [
+          {
+            endpoint: PRINTABLES_GRAPHQL_ENDPOINT,
+            query: PRINTABLES_LINK_MUTATION,
+            sourceItemId,
+            groups: selectedGroups(files),
+            maxResponseBytes: PRINTABLES_MAX_RESPONSE_BYTES,
+          },
+        ],
+        { diagnosticCode: "printables_links_timeout" },
+      );
+      const links = printablesLinksFromPage(files, result);
+      await page.requireOrigins([...new Set(links.map((link) => `${new URL(link.url).origin}/*`))]);
+      return new Map(links.map((link) => [link.id, link.url]));
+    },
+    download: (_page, candidate, link, transfer) =>
+      downloadPrintablesCandidate(candidate, link, transfer, fetchImpl),
+  };
 }

@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from datetime import UTC, datetime
+from math import isfinite
 from pathlib import Path
 from typing import Any, Never, Protocol, cast
 
@@ -13,6 +15,7 @@ from pycentauri.cc2 import CC2Printer
 from pycentauri.client import Printer, PrinterError
 
 from .contracts import PrinterClient, SnapshotCallback
+from .history import HistoryPage, ProviderRun, RunOutcome
 from .models import (
     Capability,
     ElegooCentauriConfig,
@@ -45,6 +48,7 @@ ELEGOO_CENTAURI_CAPABILITIES = ProviderCapabilities(
             Capability.LIVE_STATUS,
             Capability.SERVER_INFO,
             Capability.UPLOAD,
+            Capability.PRINT_HISTORY,
         }
     ),
     support_level="beta",
@@ -52,9 +56,75 @@ ELEGOO_CENTAURI_CAPABILITIES = ProviderCapabilities(
     support_notes=(
         "Centauri Carbon uses local SDCP; Carbon 2 uses local authenticated MQTT.",
         "Upload runs over plain HTTP, independent of the SDCP/MQTT control channel.",
-        "File inventory, deletion, and print-history import remain unavailable.",
+        "Print history is read only while the printer is not printing.",
+        "File inventory and deletion remain unavailable.",
     ),
 )
+
+# SDCP history commands, sent exactly as specified: the Carbon's daemon can
+# crash on a command it does not know.
+_CMD_HISTORY_IDS = 320
+_CMD_HISTORY_DETAIL = 321
+_CC2_METHOD_HISTORY = 1036
+_HISTORY_DETAIL_BATCH = 20
+_CC1_OUTCOMES = {
+    1: RunOutcome.COMPLETED,
+    2: RunOutcome.FAILED,  # SDCP "exceptional"
+    3: RunOutcome.CANCELLED,  # stopped before the last layer
+}
+_CC2_OUTCOMES = {1: RunOutcome.COMPLETED, 2: RunOutcome.CANCELLED}
+_BUSY_STATES = frozenset({"printing", "paused"})
+
+
+def _history_instant(value: object) -> datetime | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not isfinite(value) or value <= 0:
+        return None
+    # SDCP documents seconds; a millisecond value would land millennia ahead.
+    seconds = value / 1000 if value > 100_000_000_000 else value
+    return datetime.fromtimestamp(seconds, tz=UTC)
+
+
+def _history_run(
+    *,
+    run_id: object,
+    name: object,
+    status: object,
+    begin: object,
+    end: object,
+    outcomes: Mapping[int, RunOutcome],
+) -> ProviderRun | None:
+    """One finished task, or None when it lacks an outcome, file, or start."""
+    outcome = (
+        outcomes.get(status)
+        if isinstance(status, int) and not isinstance(status, bool)
+        else None
+    )
+    filename = name.rsplit("/", 1)[-1].strip() if isinstance(name, str) else ""
+    started_at = _history_instant(begin)
+    if outcome is None or not filename or started_at is None:
+        return None
+    finished_at = _history_instant(end)
+    if finished_at is not None and finished_at < started_at:
+        finished_at = None
+    return ProviderRun(
+        filename=filename,
+        started_at=started_at,
+        outcome=outcome,
+        status=str(status),
+        run_id=run_id.strip() if isinstance(run_id, str) and run_id.strip() else None,
+        finished_at=finished_at,
+        total_duration_s=(finished_at - started_at).total_seconds()
+        if finished_at is not None
+        else None,
+    )
+
+
+def _sdcp_data(message: object) -> Mapping[str, Any]:
+    inner = getattr(message, "inner", None)
+    data = inner.get("Data") if isinstance(inner, Mapping) else None
+    return data if isinstance(data, Mapping) else {}
 
 
 class _CentauriConnection(Protocol):
@@ -242,6 +312,7 @@ class ElegooCentauriClient:
         except TypeError, ValueError:
             progress = 0.0
         print_info = getattr(status, "print_info", None)
+        task_id = getattr(print_info, "task_id", None) if print_info else None
         raw = getattr(status, "raw", {})
         raw_mapping = raw if isinstance(raw, Mapping) else {}
         message = raw_mapping.get("Message") or raw_mapping.get("Error") or ""
@@ -255,6 +326,11 @@ class ElegooCentauriClient:
                     if print_info is not None
                     else None
                 ),
+                # The Carbon's TaskId and the Carbon 2's uuid name one run and
+                # are the IDs its history reports.
+                "run_id": task_id.strip()
+                if isinstance(task_id, str) and task_id.strip()
+                else None,
             },
             "virtual_sdcard": {"progress": max(0.0, min(1.0, progress))},
             "heater_bed": {
@@ -272,6 +348,82 @@ class ElegooCentauriClient:
 
     async def list_files(self) -> list[Mapping[str, Any]]:
         self._unsupported()
+
+    async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
+        """Finished tasks the printer keeps, oldest first.
+
+        Read only while the printer is idle: these commands are untested on
+        every stock firmware, and a daemon crash must not cost a print.
+        """
+        if limit <= 0:
+            raise ValueError("history limit must be positive")
+
+        async def read(connection: _CentauriConnection) -> list[ProviderRun]:
+            state = self.normalize_status(await connection.status())["print_stats"][
+                "state"
+            ]
+            if state in _BUSY_STATES:
+                raise ElegooCentauriError(
+                    "Centauri history is read only while the printer is idle",
+                    code="provider_busy",
+                )
+            if self.model == "elegoo_centauri_carbon_2":
+                return await self._cc2_history(connection)
+            return await self._cc1_history(connection)
+
+        runs = await self._with_connection(False, read)
+        runs = sorted(
+            (run for run in runs if since is None or run.started_at > since),
+            key=lambda run: run.started_at,
+        )
+        return HistoryPage(runs=tuple(runs[:limit]), complete=len(runs) <= limit)
+
+    async def _cc1_history(self, connection: Any) -> list[ProviderRun]:
+        mainboard = await connection.wait_for_mainboard()
+        ids_reply = await connection._request(_CMD_HISTORY_IDS, {}, mainboard)
+        ids = _sdcp_data(ids_reply).get("HistoryData")
+        task_ids: Sequence[object] = ids if isinstance(ids, list) else []
+        task_ids = [task for task in task_ids if isinstance(task, str) and task]
+        runs: list[ProviderRun] = []
+        for offset in range(0, len(task_ids), _HISTORY_DETAIL_BATCH):
+            batch = list(task_ids[offset : offset + _HISTORY_DETAIL_BATCH])
+            reply = await connection._request(
+                _CMD_HISTORY_DETAIL, {"Id": batch}, mainboard
+            )
+            details = _sdcp_data(reply).get("HistoryDetailList")
+            for detail in details if isinstance(details, list) else []:
+                if not isinstance(detail, Mapping):
+                    continue
+                run = _history_run(
+                    run_id=detail.get("TaskId"),
+                    name=detail.get("TaskName"),
+                    status=detail.get("TaskStatus"),
+                    begin=detail.get("BeginTime"),
+                    end=detail.get("EndTime"),
+                    outcomes=_CC1_OUTCOMES,
+                )
+                if run is not None:
+                    runs.append(run)
+        return runs
+
+    async def _cc2_history(self, connection: Any) -> list[ProviderRun]:
+        result = await connection._cc2_request(_CC2_METHOD_HISTORY, {})
+        tasks = result.get("history_task_list") if isinstance(result, Mapping) else None
+        runs: list[ProviderRun] = []
+        for task in tasks if isinstance(tasks, list) else []:
+            if not isinstance(task, Mapping):
+                continue
+            run = _history_run(
+                run_id=task.get("task_id"),
+                name=task.get("task_name"),
+                status=task.get("task_status"),
+                begin=task.get("begin_time"),
+                end=task.get("end_time"),
+                outcomes=_CC2_OUTCOMES,
+            )
+            if run is not None:
+                runs.append(run)
+        return runs
 
     async def upload(self, local_path: Path, remote_filename: str) -> dict[str, Any]:
         remote_name = await self._with_connection(

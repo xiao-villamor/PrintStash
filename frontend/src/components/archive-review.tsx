@@ -45,7 +45,7 @@ function manifestFromJob(job: JobStatus): ArchiveManifest {
     !result.archive_name ||
     !Array.isArray(result.entries)
   ) {
-    throw new ArchiveReviewUnavailableError(uiText("This ZIP is not ready for review."));
+    throw new ArchiveReviewUnavailableError();
   }
   return {
     archive_id: result.archive_id,
@@ -116,7 +116,7 @@ function ArchiveReview({
   const manifest = denied ? null : (manifestQuery.data ?? null);
   const loadError =
     manifestQuery.error instanceof ArchiveReviewUnavailableError
-      ? manifestQuery.error.message
+      ? uiText("This ZIP is not ready for review.")
       : manifestQuery.error
         ? userMessage(manifestQuery.error)
         : null;

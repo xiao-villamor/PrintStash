@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FLEET_LIVE_REFRESH_MS, refreshFleet } from "@/features/printers/queries";
 import { knownUiText } from "@/lib/locale";
 import { currentLocale } from "@/lib/locale";
@@ -28,6 +28,7 @@ import {
   decideFleetOperatorGate,
   retryFleetJob,
   resolveFleetJob,
+  resolveDispatchOutcome,
   updateFleetJob,
 } from "@/lib/api";
 import { useFleetQueue, useFleetSummary } from "@/lib/queries";
@@ -58,10 +59,21 @@ import { SettingsRowMenu } from "@/components/settings-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Localized } from "@/components/ui/localized";
 import { FleetRoutingCanvas } from "./fleet-routing-canvas";
+import { gcodePlatesOptions } from "@/lib/queries/file-plates";
+import { feedHoldLabel, useProjectFeeds } from "./project-feed-picker";
 import "./fleet-panels.css";
 import "./fleet-queue-workspace.css";
 
 const ACTIVE = new Set(["uploading", "started", "printing", "paused"]);
+
+const MANUAL_SOFT_DRAIN = "Manual soft drain";
+
+function drainReasonText(reason: string | null): string {
+  if (!reason) return uiText("Soft drain active");
+  if (reason === MANUAL_SOFT_DRAIN) return uiText("fleet.manualSoftDrain");
+  const hold = /^Operator hold after job ([1-9]\d*)$/.exec(reason);
+  return hold ? uiText("fleet.operatorHoldAfterJob", { jobId: hold[1] }) : reason;
+}
 
 interface QueueEditDraft {
   strategy: RoutingStrategy;
@@ -376,6 +388,22 @@ export function FleetQueuePanel({
     }
   }
 
+  const [unresolved, setUnresolved] = useState<PrintJobRead | null>(null);
+  const draftPrinter =
+    draft?.strategy === "manual"
+      ? printers.find((printer) => String(printer.id) === draft.printerId)
+      : undefined;
+  const draftPlate = editTarget?.plate_index;
+  const draftPlates = useQuery(
+    gcodePlatesOptions(draftPlate != null ? (editTarget?.file_id ?? null) : null),
+  );
+  const feeds = useProjectFeeds(
+    `${editTarget?.id}/${editTarget?.updated_at}`,
+    draftPrinter?.provider === "bambu_lan" && draftPlate != null ? [draftPrinter] : [],
+    draftPlate != null ? (draftPlates.data?.filaments_by_plate?.[draftPlate] ?? []) : [],
+    draftPrinter?.id === editTarget?.printer_id ? editTarget?.feed_assignment : undefined,
+  );
+
   function beginEdit(job: PrintJobRead, destination?: PrinterRead) {
     setEditTarget(job);
     const initial = editDraft(job);
@@ -392,7 +420,7 @@ export function FleetQueuePanel({
   }
 
   async function saveEdit() {
-    if (!editTarget || !draft) return;
+    if (!editTarget || !draft || feeds.invalid) return;
     const payload: QueueJobUpdate = { expected_updated_at: editTarget.updated_at };
     const targetGroup = draft.targetGroup.trim() || null;
     const queuePosition = Math.max(1, Number(draft.queuePosition) || 1);
@@ -411,6 +439,15 @@ export function FleetQueuePanel({
       payload.compatibility_policy = draft.compatibilityPolicy;
     }
     if (queuePosition !== editTarget.queue_position) payload.queue_position = queuePosition;
+    if (draftPrinter && feeds.assignments[draftPrinter.id]) {
+      const assignment = feeds.assignments[draftPrinter.id];
+      if (
+        assignment.length ||
+        (draftPrinter.id === editTarget.printer_id && editTarget.feed_assignment?.length)
+      ) {
+        payload.feed_assignment = assignment;
+      }
+    }
     const saved = await mutate(editTarget.id, () => updateJob(editTarget.id, payload));
     if (saved) {
       setEditTarget(null);
@@ -498,6 +535,42 @@ export function FleetQueuePanel({
           }
         />
         <Modal
+          open={unresolved !== null}
+          onClose={() => setUnresolved(null)}
+          title={uiText("Resolve print outcome")}
+          description={uiText("Check the printer before recording whether this job printed.")}
+          dismissible={busy !== unresolved?.id}
+          footer={
+            unresolved && (
+              <>
+                <Button
+                  variant="outline"
+                  disabled={busy === unresolved.id}
+                  onClick={() => setUnresolved(null)}
+                >
+                  {uiText("Cancel")}
+                </Button>
+                {(["did_not_print", "printed"] as const).map((outcome) => (
+                  <Button
+                    key={outcome}
+                    variant={outcome === "printed" ? "default" : "outline"}
+                    disabled={busy === unresolved.id}
+                    onClick={() =>
+                      void mutate(unresolved.id, () =>
+                        resolveDispatchOutcome(unresolved.id, outcome),
+                      ).then((saved) => {
+                        if (saved) setUnresolved(null);
+                      })
+                    }
+                  >
+                    {outcome === "printed" ? uiText("Printed") : uiText("Did not print")}
+                  </Button>
+                ))}
+              </>
+            )
+          }
+        />
+        <Modal
           open={editTarget !== null && draft !== null}
           onClose={() => {
             if (busy !== editTarget?.id) {
@@ -528,7 +601,11 @@ export function FleetQueuePanel({
                   disabled={
                     (draft.strategy === "manual" && !draft.printerId) ||
                     !Number.isInteger(Number(draft.queuePosition)) ||
-                    Number(draft.queuePosition) < 1
+                    Number(draft.queuePosition) < 1 ||
+                    feeds.invalid ||
+                    (draftPlate != null &&
+                      draftPrinter?.provider === "bambu_lan" &&
+                      draftPlates.isPending)
                   }
                 >
                   {uiText("Save job")}
@@ -588,6 +665,10 @@ export function FleetQueuePanel({
                   />
                 </label>
               </fieldset>
+              {editTarget.hold_reason && (
+                <p className="text-sm text-warning">{feedHoldLabel(editTarget.hold_reason)}</p>
+              )}
+              {feeds.fields}
               <fieldset className="space-y-4 border-t border-border pt-4">
                 <legend className="pr-3 text-sm font-semibold">{uiText("Queue settings")}</legend>
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -704,7 +785,7 @@ export function FleetQueuePanel({
               <ListOrdered size={19} />
               {uiText("Print queue")}
             </h2>
-            <div className="farm-queue-scopes" role="group" aria-label={uiText("View")}>
+            <div className="farm-queue-scopes" role="group" aria-label={uiText("fleet.queueView")}>
               {(["queued", "active", "recent"] as const).map((view) => {
                 const label =
                   view === "queued"
@@ -911,6 +992,14 @@ export function FleetQueuePanel({
                       </Button>
                     </>
                   )}
+                  {job.error === "dispatch_outcome_unknown" &&
+                    printers.some(
+                      (printer) => printer.id === job.printer_id && printer.access.can_control,
+                    ) && (
+                      <Button size="sm" variant="outline" onClick={() => setUnresolved(job)}>
+                        {uiText("Resolve print outcome")}
+                      </Button>
+                    )}
                   {job.retryable && (
                     <Button
                       variant="outline"
@@ -1010,14 +1099,23 @@ function QueueSection({
       <div
         className="queue-register-state"
         data-state={
-          job.blocked_reason || job.operator_gate_state === "pending" ? "held" : job.state
+          job.hold_reason || job.blocked_reason || job.operator_gate_state === "pending"
+            ? "held"
+            : job.state
         }
       >
         <strong>
           <i />
           {knownUiText(job.state)}
         </strong>
+        {job.hold_reason && <small>{feedHoldLabel(job.hold_reason)}</small>}
         {job.blocked_reason && <small>{knownUiText(job.blocked_reason)}</small>}
+        {job.error === "dispatch_outcome_unknown" && (
+          <small>{uiText("Print outcome unknown")}</small>
+        )}
+        {job.feed_assignment?.some((feed) => feed.spool_replaced) && (
+          <small>{uiText("Spool replaced")}</small>
+        )}
         {job.operator_gate_state === "pending" && <small>{uiText("release needed")}</small>}
         {["printing", "paused"].includes(job.state) && (
           <div className="queue-register-progress">
@@ -1141,7 +1239,7 @@ export function FleetMaintenancePanel({
             ? { is_default: !printer.is_default }
             : {
                 drain_mode: !printer.drain_mode,
-                drain_reason: printer.drain_mode ? null : "Manual soft drain",
+                drain_reason: printer.drain_mode ? null : MANUAL_SOFT_DRAIN,
               },
       });
       if (scope === getSessionVersion()) onPrintersChanged();
@@ -1463,7 +1561,7 @@ export function FleetMaintenancePanel({
                         {printer.group ? `${printer.group} · ` : ""}
                         {printer.is_default ? `${uiText("Default printer")} · ` : ""}
                         {printer.drain_mode
-                          ? printer.drain_reason || uiText("Soft drain active")
+                          ? drainReasonText(printer.drain_reason)
                           : uiText("Accepting scheduled work")}
                       </p>
                     </div>

@@ -96,7 +96,9 @@ def verify_access_token(token: str) -> Optional[dict]:
         return None
 
 
-def create_file_download_token(file_id: int) -> str:
+def create_file_download_token(
+    file_id: int, *, report_digest: str | None = None
+) -> str:
     """Mint a short-lived, file-scoped token for "Open in slicer" downloads.
 
     An external slicer process opens the download URL with no Authorization
@@ -108,20 +110,25 @@ def create_file_download_token(file_id: int) -> str:
     )
     payload = {
         "scope": "file_download",
+        "report_digest": report_digest,
         "file_id": int(file_id),
         "exp": expire,
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def verify_file_download_token(token: str, file_id: int) -> bool:
+def verify_file_download_token(
+    token: str, file_id: int, *, report_digest: str | None = None
+) -> bool:
     """True iff *token* is a valid, unexpired download token for *file_id*."""
     payload = verify_access_token(token)
     if not payload:
         return False
     if payload.get("scope") != "file_download":
         return False
-    return payload.get("file_id") == int(file_id)
+    return payload.get("file_id") == int(file_id) and (
+        report_digest is None or payload.get("report_digest") == report_digest
+    )
 
 
 def revoke_access_token(token: str) -> None:

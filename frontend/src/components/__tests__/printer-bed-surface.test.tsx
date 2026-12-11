@@ -1,12 +1,13 @@
 /** Bed measurements require an eligible idle machine and preserve operator feedback through readback or recovery. */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { describe, expect, it } from "vitest";
 
 import { PrinterBedSurface } from "@/components/printer-bed-surface";
 import type { BedMesh } from "@/features/printers/inspection";
-import { userMessage } from "@/lib/errors";
+import { parseApiError } from "@/lib/errors";
+import { setLocale, translate } from "@/lib/locale";
 import { aPrinter, printerAccess } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
 
@@ -42,9 +43,9 @@ function readyControl(override: Partial<Control> = {}): Control {
     async run(_key, command, _success, report) {
       try {
         await command();
-        report("success", "Bed measured");
+        report({ kind: "success" });
       } catch (error) {
-        report("error", userMessage(error));
+        report({ kind: "error", error: parseApiError(error) });
       }
     },
     ...override,
@@ -262,6 +263,20 @@ describe("printer bed surface", () => {
     expect(screen.getByText("0.09 mm")).toBeVisible();
     expect(section.getByText("Bed measured")).toBeVisible();
     expect(screen.queryByText("Measuring bed…")).not.toBeInTheDocument();
+  });
+
+  it("relocalizes the measurement receipt after a language switch", async () => {
+    renderApp(<PrinterBedSurface printerId={8} control={readyControl()} />, {
+      routes: { ...automaticBed, [measurementPost]: () => json(activeMesh) },
+    });
+    const dialog = await openMeasurement();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Measure bed" }));
+    await screen.findByText("Bed measured");
+
+    act(() => setLocale("de"));
+
+    expect(screen.queryByText("Bed measured")).not.toBeInTheDocument();
+    expect(screen.getByText(translate("de", "Bed measured"))).toBeVisible();
   });
 
   it.each([

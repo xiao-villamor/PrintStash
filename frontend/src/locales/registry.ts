@@ -15,6 +15,10 @@ export type Locale = keyof typeof localeDefinitions;
 export const localeMetadata = {
   en: { name: "English", direction: "ltr" },
   es: { name: "Español", direction: "ltr" },
+  de: { name: "Deutsch", direction: "ltr" },
+  "zh-CN": { name: "简体中文", direction: "ltr" },
+  fr: { name: "Français", direction: "ltr" },
+  ja: { name: "日本語", direction: "ltr" },
 } satisfies Record<Locale, { name: string; direction: "ltr" | "rtl" }>;
 
 const loaders = import.meta.glob<MessageCatalog>("./*.json", { import: "default" });
@@ -23,5 +27,10 @@ const loaders = import.meta.glob<MessageCatalog>("./*.json", { import: "default"
 export function loadLocaleCatalog(locale: Locale): Promise<MessageCatalog> {
   const load = loaders[`./${locale}.json`];
   if (!load) throw new Error(`locale_catalog_missing: ${locale}`);
-  return load();
+  if (locale !== "ja") return load();
+  // Keep the large Japanese font stylesheet out of other locales' startup.
+  const font = import("@fontsource-variable/noto-sans-jp/index.css").catch((error) => {
+    console.warn("Japanese font stylesheet failed to load:", error);
+  });
+  return Promise.all([load(), font]).then(([catalog]) => catalog);
 }

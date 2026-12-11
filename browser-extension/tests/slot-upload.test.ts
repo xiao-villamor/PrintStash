@@ -159,3 +159,116 @@ describe("slot uploads", () => {
     ).rejects.toThrow("different number of bytes");
   });
 });
+
+describe("slot upload retries", () => {
+  beforeEach(() => forgetLearnedPartSizes());
+
+  function flaky(failures: Array<number | "network">) {
+    const attempts: string[] = [];
+    const send = async (path: string) => {
+      attempts.push(path);
+      const failure = failures.shift();
+      if (failure === "network") throw new TypeError("Failed to fetch");
+      if (failure !== undefined) return new Response(null, { status: failure });
+      return json({ id: "slot-a", state: "uploaded" });
+    };
+    return { send, attempts };
+  }
+
+  it.each([["network" as const], [502], [503], [504]])(
+    "sends the bytes again after %s",
+    async (failure) => {
+      const server = flaky([failure, failure]);
+      const response = await uploadSlotBytes({
+        send: server.send,
+        server: "https://vault.test",
+        slotId: "a",
+        file: new Blob(["x"]),
+        mediaType: "model/stl",
+        parts: false,
+        retryDelaysMs: [0, 0, 0],
+      });
+      expect(response.status).toBe(200);
+      expect(server.attempts).toHaveLength(3);
+    },
+  );
+
+  it("retries a part, not the parts already sent", async () => {
+    const size = FIRST_PART_BYTES + 1;
+    const requests: string[] = [];
+    let failedOnce = false;
+    const send = async (path: string, init: RequestInit) => {
+      requests.push(`${init.method} ${path}`);
+      if (path.endsWith("/parts/0")) return json({ received_bytes: FIRST_PART_BYTES });
+      if (path.includes("/parts/") && !failedOnce) {
+        failedOnce = true;
+        throw new TypeError("Failed to fetch");
+      }
+      if (path.includes("/parts/")) return json({ received_bytes: size });
+      return json({ id: "slot-a", state: "uploaded" });
+    };
+    const response = await uploadSlotBytes({
+      send,
+      server: "https://vault.test",
+      slotId: "a",
+      file: new Blob([new Uint8Array(size)]),
+      mediaType: "model/stl",
+      parts: true,
+      retryDelaysMs: [0],
+    });
+    expect(response.status).toBe(200);
+    expect(requests.filter((request) => request.endsWith("/parts/0"))).toHaveLength(1);
+    expect(
+      requests.filter((request) => request.endsWith(`/parts/${FIRST_PART_BYTES}`)),
+    ).toHaveLength(2);
+  });
+
+  it("gives up after the last retry", async () => {
+    const server = flaky([503, 503, 503, 503]);
+    const response = await uploadSlotBytes({
+      send: server.send,
+      server: "https://vault.test",
+      slotId: "a",
+      file: new Blob(["x"]),
+      mediaType: "model/stl",
+      parts: false,
+      retryDelaysMs: [0, 0, 0],
+    });
+    expect(response.status).toBe(503);
+    expect(server.attempts).toHaveLength(4);
+  });
+
+  it("does not resend after a refusal that is not transient", async () => {
+    const server = flaky([500]);
+    const response = await uploadSlotBytes({
+      send: server.send,
+      server: "https://vault.test",
+      slotId: "a",
+      file: new Blob(["x"]),
+      mediaType: "model/stl",
+      parts: false,
+      retryDelaysMs: [0, 0, 0],
+    });
+    expect(response.status).toBe(500);
+    expect(server.attempts).toHaveLength(1);
+  });
+
+  it("stops waiting between retries when cancelled", async () => {
+    const controller = new AbortController();
+    const server = flaky(["network"]);
+    const pending = uploadSlotBytes({
+      send: server.send,
+      server: "https://vault.test",
+      slotId: "a",
+      file: new Blob(["x"]),
+      mediaType: "model/stl",
+      parts: false,
+      signal: controller.signal,
+      retryDelaysMs: [60_000],
+    });
+    await Promise.resolve();
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(server.attempts).toHaveLength(1);
+  });
+});

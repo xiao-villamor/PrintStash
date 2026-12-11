@@ -121,6 +121,7 @@ export interface PrinterCapabilities {
   can_send_gcode: boolean;
   can_measure_consumption: boolean;
   can_report_material_state?: boolean;
+  can_import_history: boolean;
   support_level: "stable" | "beta" | string;
   support_notes: string[];
   unsupported_actions: string[];
@@ -150,6 +151,7 @@ export interface PrinterDiagnostics {
     can_list_files: boolean;
     can_send_gcode: boolean;
     can_measure_consumption: boolean;
+    can_import_history: boolean;
   };
   unsupported_actions: string[];
   notes: string[];
@@ -239,7 +241,22 @@ export interface PrinterUpdate {
   cost_profile_id?: number | null;
 }
 
+export interface FeedSelection {
+  filament_index: number;
+  slot_key: string;
+  expected_material: string;
+  expected_color: string;
+  expected_tray_uuid?: string | null;
+}
+
+export interface FeedAssignment extends FeedSelection {
+  spool_replaced: boolean;
+  printer_estimated_usage_pct_points?: number | null;
+}
+
 export interface PrintJobRead {
+  feed_assignment?: FeedAssignment[];
+  hold_reason?: string | null;
   id: number;
   printer_id: number | null;
   file_id: number;
@@ -364,6 +381,7 @@ export interface PreparePrintRead {
 
 export interface SendToPrinter {
   spool_plan?: PlannedSpoolWrite[];
+  feed_assignment?: FeedSelection[];
   file_id: number;
   plate_index?: number | null;
   start_print?: boolean;
@@ -375,6 +393,7 @@ export interface SendToPrinter {
 }
 
 export interface StartPrinterFile {
+  feed_assignment?: FeedSelection[];
   remote_filename: string;
   file_id?: number | null;
 }
@@ -482,6 +501,7 @@ export interface FleetSummary {
 }
 
 export interface QueueJobCreate {
+  feed_assignment?: FeedSelection[];
   file_id: number;
   plate_index?: number | null;
   strategy: RoutingStrategy;
@@ -497,6 +517,7 @@ export interface QueueJobCreate {
 }
 
 export interface QueueJobUpdate {
+  feed_assignment?: FeedSelection[];
   strategy?: RoutingStrategy;
   printer_id?: number | null;
   queue_position?: number;
@@ -516,6 +537,9 @@ export interface MaterialToolRead {
 }
 
 export interface MaterialSlotRead {
+  tray_uuid?: string | null;
+  tray_info_idx?: string | null;
+  remain_percent?: number | null;
   slot_key: string;
   label: string;
   tool_key: string | null;

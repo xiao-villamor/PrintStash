@@ -3797,7 +3797,7 @@ describe("ModelBrowser", () => {
             browse_revision: "r1",
             authorization_revision: "a1",
             geometry_revision: null,
-            total: 120,
+            total: 40,
             next_cursor: "next",
           }),
         },

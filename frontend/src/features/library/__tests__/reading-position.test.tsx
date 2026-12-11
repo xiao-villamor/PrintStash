@@ -294,6 +294,22 @@ describe("Explicit Library refresh", () => {
     expect(screen.getByLabelText("Loaded pages")).toHaveTextContent("1");
   });
 
+  it("keeps the place a reader scrolled to while the pages were replaced", async () => {
+    const response = Promise.withResolvers<void>();
+    renderApp(<RefreshLibrary replace={() => response.promise} />);
+    const main = screen.getByRole("main");
+    main.scrollTop = 240;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    // The displayed pages stay mounted during the re-read; the reader moves on.
+    fireEvent.wheel(main, { deltaY: 400 });
+    main.scrollTop = 640;
+    await act(async () => response.resolve());
+
+    expect(screen.getByLabelText("Reading status")).toHaveTextContent("ready");
+    expect(main.scrollTop).toBe(640);
+  });
+
   it("resets reading position when refresh replacement rejects", async () => {
     const response = Promise.withResolvers<void>();
     renderApp(<RefreshLibrary replace={() => response.promise} />);

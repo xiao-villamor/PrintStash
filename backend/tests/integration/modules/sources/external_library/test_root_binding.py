@@ -6,12 +6,13 @@ import errno
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from sqlmodel import Session, select
 
 import app.modules.sources.root_binding as source_root_binding
-from app.db.models import File
+from app.db.models import File, LibrarySourceKind
 from app.db.scopes import live
 from app.modules.administration import runtime_config
 from app.modules.ingestion.ingestion import resolve_write_target
@@ -696,4 +697,202 @@ class TestExternalRootBinding:
         # The marker is retained because a commit exception has an unknown
         # outcome; without a matching durable DB row it is never trusted.
         assert (root / root_markers.ROOT_MARKER_FILENAME).exists()
+        assert library.root_identity is None
+
+
+def _foreign_marker() -> dict[str, object]:
+    """A well-formed marker that another library wrote."""
+    return {
+        "format": root_markers.ROOT_MARKER_FORMAT,
+        "installation": "a" * 64,
+        "role": root_markers.ROOT_MARKER_ROLE,
+        "library_id": 999,
+        "root_identity": "c" * 64,
+    }
+
+
+def _refusal(call) -> tuple[str, str]:
+    with pytest.raises(source_root_binding.ExternalRootBindingError) as refused:
+        call()
+    return refused.value.state, str(refused.value)
+
+
+class TestRootBindingRefusals:
+    def test_a_legacy_row_reports_another_librarys_marker(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        library = _writeback_library(
+            db_session, root, root_identity=None, name="legacy-foreign"
+        )
+        (root / root_markers.ROOT_MARKER_FILENAME).write_text(
+            json.dumps(_foreign_marker()), encoding="utf-8"
+        )
+
+        assert source_root_binding.root_binding_state(library) == (
+            "mismatch",
+            "root_marker_conflict",
+        )
+
+    def test_a_bound_root_that_disappeared_is_missing(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        library = _writeback_library(db_session, root, name="unmounted")
+        (root / root_markers.ROOT_MARKER_FILENAME).unlink()
+        root.rmdir()
+
+        assert source_root_binding.root_binding_state(library) == (
+            "missing",
+            "root_path_missing",
+        )
+
+    def test_a_read_only_root_that_cannot_be_listed_is_unreadable(
+        self,
+        tmp_path: Path,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        library = build_external_library(db_session, root, name="unlistable")
+        monkeypatch.setattr(source_root_binding.os, "access", lambda *_args: False)
+
+        assert _refusal(lambda: source_root_binding.assert_source_root(library)) == (
+            "unreadable",
+            "root_path_unreadable",
+        )
+
+    def test_a_remote_source_has_no_root_to_probe(self) -> None:
+        remote = SimpleNamespace(source_kind=LibrarySourceKind.S3)
+
+        with pytest.raises(ValueError, match="library_source_is_remote"):
+            source_root_binding.root_binding_state(remote)
+
+    def test_a_read_only_source_refuses_every_write(self) -> None:
+        library = SimpleNamespace(writeback_enabled=False)
+
+        assert _refusal(lambda: source_root_binding.assert_root_binding(library)) == (
+            "read_only",
+            "library_source_read_only",
+        )
+
+
+class TestEnrollmentRefusals:
+    def test_a_remote_source_cannot_enable_write_back(self, db_session) -> None:
+        remote = SimpleNamespace(source_kind=LibrarySourceKind.WEBDAV)
+
+        assert _refusal(
+            lambda: source_root_binding.enroll_external_root(db_session, remote)
+        ) == ("read_only", "remote_writeback_disabled")
+
+    def test_a_missing_root_is_never_created(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        library = build_external_library(db_session, root, name="gone")
+        root.rmdir()
+
+        assert _refusal(
+            lambda: source_root_binding.enroll_external_root(db_session, library)
+        ) == ("missing", "root_path_missing")
+        assert not root.exists()
+
+    def test_an_unreadable_root_is_refused(
+        self,
+        tmp_path: Path,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        library = build_external_library(db_session, root, name="sealed")
+        monkeypatch.setattr(source_root_binding.os, "access", lambda *_args: False)
+
+        assert _refusal(
+            lambda: source_root_binding.enroll_external_root(db_session, library)
+        ) == ("unreadable", "root_path_unreadable")
+        assert not (root / root_markers.ROOT_MARKER_FILENAME).exists()
+
+    def test_requires_an_installation_identity(
+        self,
+        tmp_path: Path,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        library = build_external_library(db_session, root, name="anonymous")
+        monkeypatch.setattr(source_root_binding, "_installation_identity", lambda: "")
+
+        assert _refusal(
+            lambda: source_root_binding.enroll_external_root(db_session, library)
+        ) == ("invalid", "installation_identity_missing")
+        assert not (root / root_markers.ROOT_MARKER_FILENAME).exists()
+
+    def test_a_bound_root_switches_write_back_on_again(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        library = _writeback_library(db_session, root, name="paused")
+        identity = library.root_identity
+        marker = (root / root_markers.ROOT_MARKER_FILENAME).read_bytes()
+        source_root_binding.disable_writeback(db_session, library)
+
+        source_root_binding.enroll_external_root(db_session, library)
+
+        db_session.refresh(library)
+        assert library.writeback_enabled is True
+        assert library.root_identity == identity
+        assert (root / root_markers.ROOT_MARKER_FILENAME).read_bytes() == marker
+
+    def test_a_bound_library_never_adopts_a_conflicting_marker(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        library = _writeback_library(db_session, root, name="swapped")
+        identity = library.root_identity
+        marker = root / root_markers.ROOT_MARKER_FILENAME
+        marker.write_text(json.dumps(_foreign_marker()), encoding="utf-8")
+
+        assert _refusal(
+            lambda: source_root_binding.enroll_external_root(db_session, library)
+        ) == ("mismatch", "root_marker_mismatch")
+        db_session.refresh(library)
+        assert library.root_identity == identity
+        assert json.loads(marker.read_text(encoding="utf-8")) == _foreign_marker()
+
+    def test_an_unexpected_marker_write_failure_propagates(
+        self,
+        tmp_path: Path,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _enable_feature(db_session)
+        root = tmp_path / "nas"
+        root.mkdir()
+        library = build_external_library(db_session, root, name="failing-disk")
+
+        def failing(*_args):
+            raise OSError(errno.EIO, "disk failed")
+
+        monkeypatch.setattr(source_root_binding, "_create_marker", failing)
+
+        with pytest.raises(OSError, match="disk failed"):
+            source_root_binding.enroll_external_root(db_session, library)
+        db_session.refresh(library)
+        assert library.writeback_enabled is False
         assert library.root_identity is None

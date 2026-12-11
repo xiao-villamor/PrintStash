@@ -13,6 +13,7 @@ import { collectionTreeRoutes } from "@/test-support/collection-tree";
 import { clearCompletedTasks, createTask, listTasks, updateTask } from "@/lib/task-center";
 import { aCollection, aJob } from "@/test-support/factories";
 import { json, renderApp, type RouteAnswer } from "@/test-support/render";
+import { setLocale, translate } from "@/lib/locale";
 import { storeLogin } from "@/lib/auth-store";
 import type { ArchiveEntry, ExpandedArchive, SkippedArchive } from "@/types";
 
@@ -77,6 +78,7 @@ function openReview(
 }
 
 afterEach(() => {
+  setLocale("en");
   for (const task of listTasks())
     updateTask(task.id, { archiveReviewDone: true, status: "completed" });
   clearCompletedTasks();
@@ -304,6 +306,20 @@ describe("ArchiveReviewDialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("not ready for review");
     expect(screen.queryByRole("button", { name: /Import \d+ selected/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+  });
+
+  it("relocalizes the cached ZIP review error", async () => {
+    const { requestsWithMethod } = openReview({ broken: true });
+    expect(await screen.findByRole("alert")).toHaveTextContent("not ready for review");
+
+    act(() => setLocale("zh-CN"));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      translate("zh-CN", "This ZIP is not ready for review."),
+    );
+    expect(
+      requestsWithMethod("GET").filter((request) => request.url.includes("/jobs/")),
+    ).toHaveLength(1);
   });
 
   it("selects a folder's nested files without opening it", async () => {

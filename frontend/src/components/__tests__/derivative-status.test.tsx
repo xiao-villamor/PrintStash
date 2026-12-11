@@ -120,6 +120,23 @@ describe("DerivativeStatus", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Preparing Metadata, Preview…");
   });
 
+  it("formats the pending derivative list in German", async () => {
+    const api = stubApi([
+      aDerivative({ kind: "metadata", state: "running" }),
+      aDerivative({ kind: "thumbnail", state: "pending" }),
+    ]);
+    renderApp(<DerivativeStatus modelId={3} fileId={7} canRetry api={api} />, { locale: "de" });
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Metadaten und Vorschau");
+  });
+
+  it("formats the failed derivative list in Chinese", async () => {
+    const api = stubApi([FAILED, { ...FAILED, kind: "metadata" }]);
+    renderApp(<DerivativeStatus modelId={3} fileId={7} canRetry api={api} />, { locale: "zh-CN" });
+
+    expect(await screen.findByText(/预览、元数据/)).toBeVisible();
+  });
+
   it("renders nothing once every output is finished", async () => {
     const api = stubApi([
       aDerivative({ kind: "metadata" }),

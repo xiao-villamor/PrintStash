@@ -9,8 +9,8 @@ from app.db.models import AuditLog, FileType, SearchDependency, SearchPassage
 from app.db.projections import bind_content_projection, content_changed
 from app.modules.administration.audit import install_audit_listeners
 from app.modules.ingestion.ingestion import ArtifactCommand, persist_artifact
-from app.modules.library import commands, provenance, revisions, trash
-from app.modules.search.projection import LibraryProjection
+from app.modules.library import commands, provenance, revisions, taxonomy, trash
+from app.modules.search.projection import LibraryProjection, process_pending
 from app.schemas.models import (
     FileRevisionUpdate,
     ModelBatchMove,
@@ -137,6 +137,73 @@ class TestDocumentProjection:
             passage_text(db_session, "document", response.json()["id"])
             == "Title: assembly-manual\nFiles: assembly-manual.pdf"
         )
+
+
+def projections_until_idle(session) -> int:
+    """How many Subject projections the queued work costs, drained to idle."""
+    session.commit()
+    projected = 0
+    while worked := process_pending(session):
+        projected += worked
+        session.commit()
+    session.expire_all()
+    return projected
+
+
+class TestCollectionCreation:
+    """A new collection has no members yet; each member added later notifies itself.
+
+    Re-projecting the members again for every ancestor created on the way
+    multiplied a first scan's search work by the depth of its folders.
+    """
+
+    @pytest.mark.parametrize(
+        "create",
+        [
+            taxonomy.resolve_or_create_collection,
+            taxonomy.resolve_or_create_mirrored_collection,
+            taxonomy.resolve_or_create_collection_in_transaction,
+        ],
+        ids=["named", "mirrored", "in-transaction"],
+    )
+    def test_a_created_tree_projects_each_subject_once(
+        self, db_session, make_model, create
+    ):
+        leaf = create(db_session, "Shelf/Box/Tray")
+        models = [make_model(f"Part {index}", collection=leaf) for index in range(20)]
+        content_changed(db_session, "model", [model.id for model in models])
+
+        assert projections_until_idle(db_session) == 3 + len(models)
+
+    def test_members_of_a_created_tree_carry_its_path(self, db_session, make_model):
+        leaf = taxonomy.resolve_or_create_collection(db_session, "Shelf/Box/Tray")
+        model = make_model("Part", collection=leaf)
+        content_changed(db_session, "model", [model.id])
+
+        drain_search(db_session)
+
+        assert "Collection: shelf/box/tray" in passage_text(
+            db_session, "model", model.id
+        )
+        assert "Tray" in passage_text(db_session, "collection", leaf.id)
+
+    def test_a_collection_created_through_the_api_projects_each_subject_once(
+        self, client, actor, db_session, make_model
+    ):
+        response = client.post(
+            "/api/v1/collections", headers=bearer(actor), json={"name": "Shelf"}
+        )
+        assert response.status_code in (200, 201), response.text
+        collection_id = response.json()["id"]
+        from app.db.models import Collection
+
+        collection = db_session.get(Collection, collection_id)
+        models = [
+            make_model(f"Part {index}", collection=collection) for index in range(20)
+        ]
+        content_changed(db_session, "model", [model.id for model in models])
+
+        assert projections_until_idle(db_session) == 1 + len(models)
 
 
 class TestTaxonomyProjection:

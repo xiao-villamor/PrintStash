@@ -9,6 +9,7 @@ from app.db import (
     library_browse_v2,
     library_browse_v3,
     library_browse_v4,
+    library_browse_v6,
 )
 from app.db.library_contracts_v1 import BROWSE_TABLES
 from app.db.models import User
@@ -129,6 +130,7 @@ def catalog_writer(db_session: Session, table: str) -> User:
 NARROWED = {
     *library_browse_v2.SILENT_TABLES,
     *library_browse_v2.WATCHED_FIELDS,
+    *library_browse_v6.WATCHED_FIELDS,
     "index_generations",
     "metadata",
 }
@@ -184,6 +186,13 @@ class TestInstall:
                 "ps_browse_metadata_insert_v1",
                 "ps_browse_metadata_update_v5",
                 "ps_browse_metadata_delete_v1",
+            }
+        elif table in library_browse_v6.WATCHED_FIELDS:
+            # Printer, print and sign-in telemetry leaves the revision alone.
+            expected = {
+                f"ps_browse_{table}_insert_v1",
+                f"ps_browse_{table}_update_v6",
+                f"ps_browse_{table}_delete_v1",
             }
         elif table in library_browse_v2.WATCHED_FIELDS:
             expected = {

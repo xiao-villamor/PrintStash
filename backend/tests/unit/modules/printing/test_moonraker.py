@@ -275,19 +275,6 @@ class TestMoonrakerClientHTTP:
             call_args = mock_get_client.return_value.request.call_args
             assert call_args[0][1].endswith("/printer/emergency_stop")
 
-    def test_get_print_history_returns_jobs_list(self):
-        client = MoonrakerClient("http://printer.local:7125")
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"result": {"jobs": [{"filename": "a.gcode"}]}}
-
-        with patch("app.modules.printing.moonraker.get_http_client") as mock_get_client:
-            mock_get_client.return_value.request = AsyncMock(return_value=mock_resp)
-            result = asyncio.run(client.get_print_history(limit=5))
-            assert result == [{"filename": "a.gcode"}]
-            call_args = mock_get_client.return_value.request.call_args
-            assert call_args[1]["params"] == {"limit": 5}
-
     def test_ws_url_falls_back_for_unknown_scheme(self):
         client = MoonrakerClient("printer.local:7125")
         assert client._ws_url() == "printer.local:7125/websocket"
@@ -370,7 +357,13 @@ class TestMoonrakerWS:
             async def ping(self):
                 pass
 
-        with patch("websockets.connect", return_value=MockWS()):
+        # A printer without Moonraker's history component still streams status.
+        no_history = AsyncMock(return_value=httpx.Response(404, text="not found"))
+        with (
+            patch("websockets.connect", return_value=MockWS()),
+            patch("app.modules.printing.moonraker.get_http_client") as http,
+        ):
+            http.return_value.request = no_history
             task = asyncio.create_task(client.subscribe(on_status, stop_event=stop))
             try:
                 await asyncio.wait_for(stop.wait(), timeout=2.0)
@@ -380,7 +373,7 @@ class TestMoonrakerWS:
             task.cancel()
             try:
                 await task
-            except (asyncio.CancelledError, asyncio.TimeoutError):
+            except asyncio.CancelledError, asyncio.TimeoutError:
                 pass
 
         assert len(received) >= 1
@@ -519,7 +512,13 @@ class TestMoonrakerWS:
                     stop.set()
                     return await asyncio.sleep(10)
 
-        with patch("websockets.connect", return_value=MockWS()):
+        # A printer without Moonraker's history component still streams status.
+        no_history = AsyncMock(return_value=httpx.Response(404, text="not found"))
+        with (
+            patch("websockets.connect", return_value=MockWS()),
+            patch("app.modules.printing.moonraker.get_http_client") as http,
+        ):
+            http.return_value.request = no_history
             task = asyncio.create_task(client.subscribe(on_status, stop_event=stop))
             await asyncio.wait_for(stop.wait(), timeout=2.0)
             task.cancel()

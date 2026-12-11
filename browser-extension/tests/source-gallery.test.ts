@@ -18,6 +18,25 @@ describe("source gallery", () => {
       (await sourceGallery(page, ["https://cdn.thingiverse.com/a.jpg?token=rotated"]))[0].id,
     );
   });
+  it("keeps each Thingiverse image that the resize service wraps as url", async () => {
+    const images = await sourceGallery(page, [
+      "https://resize.thingiverse.com/?url=https://cdn.thingiverse.com/assets/1c/IMG_6322.jpeg&w=200&h=150&fit=inside",
+      "https://resize.thingiverse.com/?url=https://cdn.thingiverse.com/assets/80/IMG_6323.jpeg&w=200&h=150&fit=inside",
+      "https://resize.thingiverse.com/?url=https://cdn.thingiverse.com/assets/1c/IMG_6322.jpeg&w=1024&h=1024&fit=in",
+    ]);
+    expect(images.map((image) => image.url)).toEqual([
+      "https://cdn.thingiverse.com/assets/1c/IMG_6322.jpeg",
+      "https://cdn.thingiverse.com/assets/80/IMG_6323.jpeg",
+    ]);
+  });
+  it("drops a Thingiverse resize URL that wraps no CDN image", async () => {
+    expect(
+      await sourceGallery(page, [
+        "https://resize.thingiverse.com/?w=200",
+        "https://resize.thingiverse.com/?url=https://evil.test/a.jpeg",
+      ]),
+    ).toEqual([]);
+  });
   it("rejects arbitrary hosts and unsafe image URLs", async () => {
     expect(
       await sourceGallery(page, [
@@ -130,6 +149,33 @@ it("rejects a Printables image outside the selected publication", async () => {
             print: { id: "949852", images: [{ filePath: "media/prints/10/images/other.jpg" }] },
           },
         }),
+    ),
+  ).rejects.toThrow("invalid image path");
+});
+
+it("reads a Printables gallery stored under per-image folders", async () => {
+  const { readPrintablesGallery } = await import("../source-gallery.ts");
+  const path =
+    "media/prints/0f67df45-4516-4e8d-b7a5-3e9e7604cf26/images/14416151_9dd4d85a-6944-4fe8-8c80-4ac3e8e2368c/thumbnail.png";
+  const images = await readPrintablesGallery(
+    "https://www.printables.com/model/1908169-clean-storage-boxes-16-sizes",
+    undefined,
+    async () => Response.json({ data: { print: { id: "1908169", images: [{ filePath: path }] } } }),
+  );
+  expect(images.map((image) => image.url)).toEqual([`https://media.printables.com/${path}`]);
+});
+
+it.each([
+  ["a folder that is not a UUID", "media/prints/not-a-uuid/images/a.png"],
+  [
+    "an escape from the images folder",
+    "media/prints/0f67df45-4516-4e8d-b7a5-3e9e7604cf26/images/../../10/images/a.png",
+  ],
+])("rejects a Printables image path with %s", async (_name, filePath) => {
+  const { readPrintablesGallery } = await import("../source-gallery.ts");
+  await expect(
+    readPrintablesGallery("https://www.printables.com/model/949852-part", undefined, async () =>
+      Response.json({ data: { print: { id: "949852", images: [{ filePath }] } } }),
     ),
   ).rejects.toThrow("invalid image path");
 });

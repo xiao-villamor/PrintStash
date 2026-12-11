@@ -4,6 +4,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from datetime import datetime
 
+from app.core.telemetry_sampling import LEGACY_SAMPLE_SECONDS
 from app.modules.analytics.layout import (
     TELEMETRY_LEDGER,
     TELEMETRY_TARGET_COLUMNS,
@@ -15,6 +16,14 @@ _TEMPLATE = "printer_telemetry_schema"
 _LEGACY = "printer_telemetry_unpartitioned"
 _COLUMNS = ", ".join(column.name for column in TELEMETRY_LEDGER)
 _PLACEHOLDERS = ", ".join("?" for _ in TELEMETRY_LEDGER)
+
+
+# Columns added to the ledger after its first release, with their types. A
+# partition written before one was added gains it as NULL on the next write.
+_ADDED_COLUMNS = {
+    **{column: "DOUBLE" for column in TELEMETRY_TARGET_COLUMNS},
+    "cadence_seconds": "INTEGER",
+}
 
 
 def has_telemetry_target(engine, table: str, column: str = "nozzle_target_c") -> bool:
@@ -29,14 +38,28 @@ def has_telemetry_target(engine, table: str, column: str = "nozzle_target_c") ->
 
 
 def ledger_projection(engine, table: str) -> str:
-    if has_telemetry_target(engine, table):
-        return _COLUMNS
+    missing = {
+        column
+        for column in _ADDED_COLUMNS
+        if not has_telemetry_target(engine, table, column)
+    }
     return ", ".join(
-        f"NULL::DOUBLE AS {column.name}"
-        if column.name in TELEMETRY_TARGET_COLUMNS
+        f"NULL::{_ADDED_COLUMNS[column.name]} AS {column.name}"
+        if column.name in missing
         else column.name
         for column in TELEMETRY_LEDGER
     )
+
+
+def sample_seconds(engine, alias: str = "") -> str:
+    """SQL for how long each ledger row covers, for rows of any age.
+
+    A ledger no write has touched since the upgrade has no interval column
+    yet; every row in it was sampled every 5 seconds.
+    """
+    if has_telemetry_target(engine, _RAW, "cadence_seconds"):
+        return f"coalesce({alias}cadence_seconds, {LEGACY_SAMPLE_SECONDS})"
+    return str(LEGACY_SAMPLE_SECONDS)
 
 
 def _month_table(at: datetime) -> str:
@@ -88,11 +111,19 @@ def ensure_duckdb_ledger(engine) -> None:
         [_RAW],
     ).fetchone()
     if kind is not None and kind[0] == "VIEW":
-        if not has_telemetry_target(engine, _TEMPLATE):
+        missing = [
+            column
+            for column in _ADDED_COLUMNS
+            if not has_telemetry_target(engine, _TEMPLATE, column)
+        ]
+        if missing:
             partitions = _partitions(engine)
             for table in sorted(partitions | {_TEMPLATE}):
-                for column in TELEMETRY_TARGET_COLUMNS:
-                    engine.execute(f"ALTER TABLE {table} ADD COLUMN {column} DOUBLE")
+                for column in missing:
+                    engine.execute(
+                        f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS "
+                        f"{column} {_ADDED_COLUMNS[column]}"
+                    )
             _replace_view(engine, partitions)
         return
     _create_partition(engine, _TEMPLATE)

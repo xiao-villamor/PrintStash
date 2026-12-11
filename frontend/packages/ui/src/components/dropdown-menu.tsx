@@ -79,6 +79,9 @@ export function DropdownMenu({
   const wrapperRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const descendants = useRef(new Set<HTMLElement>());
+  // React delivers a portaled layer's events through this wrapper, so a dialog
+  // opened from the panel stays part of it although it renders elsewhere.
+  const pointerFromLayer = useRef(false);
   const parent = useContext(DropdownContext);
   const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
   const transition = useMountTransition(animate && open, field ? DURATION.fast : DURATION.press);
@@ -251,6 +254,9 @@ export function DropdownMenu({
   useEffect(() => {
     if (!open) return;
     function onPointerDown(e: PointerEvent) {
+      const fromLayer = pointerFromLayer.current;
+      pointerFromLayer.current = false;
+      if (fromLayer) return;
       const target = e.target;
       if (
         target instanceof Node &&
@@ -276,6 +282,8 @@ export function DropdownMenu({
   }, [open, role]);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    // A layer this panel opened, such as a confirmation, owns its own keys.
+    if (e.target instanceof Node && !ownsNode(e.target)) return;
     if (!open && !submenu) return;
     const triggerElement =
       returnFocusRef?.current ??
@@ -368,6 +376,14 @@ export function DropdownMenu({
     items[next]?.focus();
   }
 
+  function ownsNode(node: Node) {
+    return (
+      !!wrapperRef.current?.contains(node) ||
+      !!panelRef.current?.contains(node) ||
+      [...descendants.current].some((panel) => panel.contains(node))
+    );
+  }
+
   // Keep the visible options in place during exit, even when the search is cleared.
   const [lastOpenChildren, setLastOpenChildren] = useState(children);
   if (field && open && children !== lastOpenChildren) {
@@ -398,7 +414,15 @@ export function DropdownMenu({
   );
   return (
     <DropdownContext.Provider value={scope}>
-      <div ref={wrapperRef} className={cn("relative", className)} onKeyDown={onKeyDown}>
+      <div
+        ref={wrapperRef}
+        className={cn("relative", className)}
+        onKeyDown={onKeyDown}
+        onPointerDownCapture={(e) => {
+          if (open && e.target instanceof Node && !ownsNode(e.target))
+            pointerFromLayer.current = true;
+        }}
+      >
         {trigger}
         {portal ? portalHost && createPortal(panel, portalHost) : panel}
       </div>

@@ -117,9 +117,7 @@ describe("ModelCardRevision", () => {
     });
     await userEvent.click(screen.getByRole("button", { name: "Download Rev 2" }));
     expect(
-      await screen.findByText(
-        "The server had a problem. Try again in a moment. Error: File unavailable",
-      ),
+      await screen.findByText("The server had a problem. Try again in a moment."),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Download Rev 2" })).toBeEnabled();
   });
@@ -155,6 +153,35 @@ describe("ModelCardRevision", () => {
     expect(screen.queryByText("Revision")).not.toBeInTheDocument();
     expect(screen.queryByTitle("Print results not available")).not.toBeInTheDocument();
     expect(document.querySelector(".library-card-meta")).toBeInTheDocument();
+  });
+  it("keeps no print history or printer files query for a Model without G-code", () => {
+    const app = renderApp(
+      <ModelCardRevision
+        model={aModelListItem()}
+        admitted
+        status={null}
+        statusLabel={null}
+        dimensions={null}
+      >
+        <span>30m</span>
+      </ModelCardRevision>,
+    );
+    // A grid mounts one footer per card as it scrolls; most have no G-code.
+    expect(app.client.getQueryCache().getAll()).toEqual([]);
+    expect(app.requests()).toEqual([]);
+  });
+  it("reads printer files only once sending is opened", async () => {
+    const app = renderRevision(model, {
+      routes: { "GET /api/v1/models/1/printer-files": json([]) },
+    });
+    await waitFor(() =>
+      expect(app.requests().some((request) => request.url.endsWith("/print-jobs"))).toBe(true),
+    );
+    expect(app.requests().some((request) => request.url.endsWith("/printer-files"))).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Print Rev 2" }));
+    await waitFor(() =>
+      expect(app.requests().some((request) => request.url.endsWith("/printer-files"))).toBe(true),
+    );
   });
   it("reserves the revision lines before the detail loads when the list row has G-code", () => {
     renderApp(

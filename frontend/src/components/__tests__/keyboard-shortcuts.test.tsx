@@ -111,6 +111,15 @@ describe("KeyboardShortcuts", () => {
     ])
       expect(within(dialog).getByText(name)).toBeVisible();
   });
+  it("shows both key sets under one collection-tree action", async () => {
+    renderShortcuts();
+    await userEvent.keyboard("?");
+    const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+    const action = within(dialog).getByText("Move in the collection tree");
+    const keySets = action.nextElementSibling;
+    expect(keySets).toBeVisible();
+    expect(Array.from(keySets!.children, (set) => set.textContent)).toEqual(["↑↓←→", "WASD"]);
+  });
   it("switches to Search from a focused input", async () => {
     renderShortcuts();
     screen.getByRole("textbox", { name: "Global search" }).focus();

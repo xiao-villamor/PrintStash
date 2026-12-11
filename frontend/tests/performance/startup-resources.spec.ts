@@ -126,7 +126,11 @@ test.describe("instrumented startup resources", () => {
     const first = await snapshot();
     expect(first.commits).toBeGreaterThan(0);
     expect(first.cpu.ScriptDuration).toBeGreaterThan(0);
-    expect(first.blobBytes).toBeGreaterThan(0);
+    // Card thumbnails are plain same-origin images the browser schedules and
+    // decodes itself; a first render that retains object URLs has regressed to
+    // fetching each one into a Blob.
+    expect(first.blobUrls).toBe(0);
+    expect(first.blobBytes).toBe(0);
     await visitDenseModels(page);
     await page.waitForLoadState("networkidle");
     const expanded = await snapshot();

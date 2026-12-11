@@ -232,8 +232,9 @@ class TestLaneConcurrency:
         assert queue.set == [(bound, 5)]
 
     def test_a_lane_without_a_queue_is_a_bug(self) -> None:
-        # Every lane is registered at launch; an unlaunched engine has none.
-        with pytest.raises(KeyError):
+        # Every lane is registered at launch; an unlaunched engine has none,
+        # and nothing is launching, so it refuses at once instead of waiting.
+        with pytest.raises(RuntimeError, match="engine_lane_unregistered"):
             _engine().set_lane_concurrency(LaneName.INGEST, 5)
 
 

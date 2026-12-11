@@ -16,6 +16,11 @@ import urllib.error
 import urllib.request
 import uuid
 
+GATEWAY = "/usr/local/bin/go2rtc"
+CAMERA_ID = "10002"
+JPEG = b"\xff\xd8\xff"
+ADMIN = {"username": "image-admin", "password": "image-test-password-1"}
+
 
 def docker(*args: str, timeout: int = 90) -> str:
     try:
@@ -70,6 +75,19 @@ class TestUnifiedImage(unittest.TestCase):
             self.fail(docker("logs", container))
         return container
 
+    def request(
+        self, path: str, body: dict, *, token: str | None = None, raw: bool = False
+    ):
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        request = urllib.request.Request(
+            self.url + path, json.dumps(body).encode(), headers, method="POST"
+        )
+        with urllib.request.urlopen(request, timeout=30) as response:
+            data = response.read()
+        return data if raw else json.loads(data)
+
     def test_serves_the_application_on_one_port(self) -> None:
         self.start()
 
@@ -119,6 +137,116 @@ class TestUnifiedImage(unittest.TestCase):
 
         self.assertGreaterEqual(len(services), 2)
         self.assertEqual({(p[1], p[2]) for p in services}, {("12345", "12345")})
+
+    def test_runs_the_camera_gateway_as_its_own_identity(self) -> None:
+        container = self.start("PUID=12345", "PGID=12345")
+
+        processes = docker("top", container, "-eo", "pid,uid,gid,args").splitlines()
+        (gateway,) = [line.split(maxsplit=3) for line in processes if GATEWAY in line]
+
+        self.assertEqual((gateway[1], gateway[2]), (CAMERA_ID, CAMERA_ID))
+
+    def test_keeps_the_camera_gateway_out_of_the_data(self) -> None:
+        container = self.start()
+
+        # Every file in the volume, including the database, stays out of reach.
+        result = subprocess.run(
+            [
+                "docker",
+                "exec",
+                "--user",
+                f"{CAMERA_ID}:{CAMERA_ID}",
+                container,
+                "cat",
+                "/data/db/printstash.sqlite",
+            ],
+            capture_output=True,
+            timeout=30,
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"Permission denied", result.stderr)
+
+    def test_listens_beyond_loopback_only_on_the_web_port(self) -> None:
+        container = self.start()
+
+        listeners = docker(
+            "exec",
+            container,
+            "/app/.venv/bin/python",
+            "-c",
+            "import pathlib; print('\\n'.join("
+            "f.split()[1] for name in ('tcp', 'tcp6') "
+            "for f in pathlib.Path('/proc/net', name).read_text().splitlines()[1:] "
+            "if f.split()[3] == '0A'))",
+        ).split()
+        public = {
+            int(port, 16)
+            for address, port in (listener.split(":") for listener in listeners)
+            if address not in {"0100007F", "00000000000000000000000001000000"}
+        }
+
+        self.assertEqual(public, {3000})
+
+    def test_serves_a_transcoded_camera_frame_through_the_bundled_gateway(
+        self,
+    ) -> None:
+        # An H.264 stream on the Docker LAN stands in for an RTSP camera: only
+        # the bundled FFmpeg can turn it into the JPEG the API returns. MPEG-TS
+        # needs no seeking, which the fixture's plain HTTP server cannot serve.
+        camera = docker(
+            "run",
+            "-d",
+            "--entrypoint",
+            "sh",
+            self.image,
+            "-c",
+            "mkdir /tmp/www && ffmpeg -loglevel error -f lavfi "
+            "-i testsrc=size=320x240:rate=10 -t 30 -c:v libx264 -pix_fmt yuv420p "
+            "-f mpegts /tmp/www/clip.ts && cd /tmp/www && exec python3 -m http.server 8080",
+        )
+        self.addCleanup(docker, "rm", "-f", camera)
+        address = docker(
+            "inspect",
+            "-f",
+            "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+            camera,
+        )
+        self.start(
+            "VAULT_SETUP_MODE=environment",
+            f"VAULT_SETUP_ADMIN_USERNAME={ADMIN['username']}",
+            f"VAULT_SETUP_ADMIN_PASSWORD={ADMIN['password']}",
+        )
+        token = self.request("/api/v1/auth/login", ADMIN)["access_token"]
+        printer = self.request(
+            "/api/v1/printers",
+            {"name": "Image camera", "moonraker_url": "http://192.168.10.9:7125"},
+            token=token,
+        )
+        source = {
+            "kind": "gateway",
+            "url": f"ffmpeg:http://{address}:8080/clip.ts",
+            "transcode": "mjpeg",
+        }
+
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                frame = self.request(
+                    f"/api/v1/printers/{printer['id']}/cameras/test",
+                    source,
+                    token=token,
+                    raw=True,
+                )
+                break
+            except urllib.error.HTTPError as error:
+                # The clip may still be encoding when the first test runs.
+                error.close()
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(1)
+
+        self.assertTrue(frame.startswith(JPEG))
 
     def test_runs_the_api_in_the_group_owning_a_mapped_gpu(self) -> None:
         # Unraid maps /dev/dri as a path; its nodes belong to the host's render
@@ -175,7 +303,8 @@ class TestUnifiedImage(unittest.TestCase):
         self.assertEqual(docker("wait", container), "0")
 
     def test_exits_when_a_service_exits(self) -> None:
-        for service in ("api", "nginx"):
+        executables = {"api": "/app/.venv/bin/uvicorn", "gateway": GATEWAY}
+        for service in ("api", "nginx", "gateway"):
             with self.subTest(service=service):
                 container = self.start()
 
@@ -183,6 +312,8 @@ class TestUnifiedImage(unittest.TestCase):
                     "exec",
                     "-e",
                     f"SERVICE={service}",
+                    "-e",
+                    f"EXECUTABLE={executables.get(service, '')}",
                     container,
                     "/app/.venv/bin/python",
                     "-c",
@@ -191,7 +322,7 @@ class TestUnifiedImage(unittest.TestCase):
                     "if os.environ['SERVICE'] == 'nginx' else next("
                     "int(p.name) for p in pathlib.Path('/proc').iterdir() "
                     "if p.name.isdigit() and p.joinpath('cmdline').exists() "
-                    "and b'/app/.venv/bin/uvicorn' in "
+                    "and os.environ['EXECUTABLE'].encode() in "
                     "p.joinpath('cmdline').read_bytes().split(b'\\x00')); "
                     "os.kill(pid, signal.SIGKILL)",
                 )

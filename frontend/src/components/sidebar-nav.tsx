@@ -62,7 +62,7 @@ function subscribeLastVaultHref(onStoreChange: () => void): () => void {
 }
 
 /** Compact desktop navigation; the mobile navigation owns the same destinations on phones. */
-export function SidebarNav() {
+export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: boolean } = {}) {
   useUiLocale();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -115,7 +115,8 @@ export function SidebarNav() {
     }`;
 
   function itemLink(item: NavItem) {
-    if (item.adminOnly && !user?.is_superuser) return null;
+    if (item.adminOnly && !user?.is_superuser && !(item.id === "printers" && canBrowsePrinters))
+      return null;
     const label = t(item.labelKey);
     const active = isActive(item.id);
     return (

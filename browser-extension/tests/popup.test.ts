@@ -43,6 +43,28 @@ async function settle() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/**
+ * A Printables tab: it answers the visible-page read, and runs the link
+ * mutation in its own world, through the stubbed fetch, as Chrome would.
+ */
+function printablesTab(
+  page: { pageTitle: string; jsonLd: string[] } = {
+    pageTitle: "3DBenchy",
+    jsonLd: [],
+  },
+) {
+  return vi.fn(async (details: { func?: (...args: never[]) => unknown; args?: unknown[] }) => {
+    const first = details.args?.[0];
+    if (first && typeof first === "object" && "groups" in first) {
+      const run = details.func as (...args: unknown[]) => unknown;
+      return [{ frameId: 0, result: await run(...(details.args ?? [])) }];
+    }
+    if (first && typeof first === "object" && "maxScripts" in first)
+      return [{ frameId: 0, result: page }];
+    return [{ frameId: 0, result: null }];
+  });
+}
+
 describe("popup browser adapters", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -947,6 +969,51 @@ describe("popup browser adapters", () => {
   const pairedDevice = { vault: "https://prints.example.com", deviceCredential: "test-device" };
   const readyVault = () => response({ status: "ok", name: "PrintStash" });
 
+  it("asks to pair again when the server no longer knows this browser", async () => {
+    // A reset or reinstalled server answers its health check but rejects the
+    // old pairing. Saying so at once beats a review that fails on Import.
+    await fakeBrowser.storage.local.set(pairedDevice);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/health"))
+          return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+        if (path.endsWith("/capture-capabilities")) return new Response(null, { status: 401 });
+        throw new Error(`Unexpected request: ${path}`);
+      }),
+    );
+    await import("../popup.ts");
+    await vi.waitFor(() =>
+      expect(element("#connection-title").textContent).toBe("Connection problem"),
+    );
+    expect(element("#connection-detail").textContent).toBe(
+      "Reconnect PrintStash to continue importing.",
+    );
+    expect(element("#connection-panel").hidden).toBe(false);
+    expect(button("#capture").disabled).toBe(true);
+    // The saved server stays so pairing again needs only a new code.
+    expect(await fakeBrowser.storage.local.get()).toMatchObject(pairedDevice);
+  });
+
+  it("keeps the connection when the capture settings fail for another reason", async () => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/health"))
+          return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+        if (path.endsWith("/capture-capabilities")) return new Response(null, { status: 503 });
+        throw new Error(`Unexpected request: ${path}`);
+      }),
+    );
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(element("#connection-title").textContent).toBe("Connected"));
+    await settle();
+    expect(element("#connection-title").textContent).toBe("Connected");
+  });
+
   it("identifies the server when connection permission is denied", async () => {
     fakeBrowser.permissions.request = vi.fn().mockResolvedValue(false);
     await import("../popup.ts");
@@ -1356,11 +1423,6 @@ describe("popup browser adapters", () => {
       username: "owner",
       apiKey: "psk_vault_secret",
     });
-    fakeBrowser.permissions.contains = vi.fn(({ origins }: { origins: string[] }) =>
-      origins[0] === "https://api.printables.com/*"
-        ? new Promise<boolean>(() => {})
-        : Promise.resolve(true),
-    );
     const fetchImpl = vi.fn(async (url: string) => {
       if (url.endsWith("/capture-capabilities")) return response({}, 404);
       if (url.endsWith("/health")) return response({ status: "ok", name: "PrintStash" });
@@ -1375,6 +1437,11 @@ describe("popup browser adapters", () => {
     await settle();
     vi.mocked(fakeBrowser.scripting.executeScript).mockClear();
     fetchImpl.mockClear();
+    fakeBrowser.permissions.contains = vi.fn(({ origins }: { origins: string[] }) =>
+      origins.includes("https://*.printables.com/*")
+        ? new Promise<boolean>(() => {})
+        : Promise.resolve(true),
+    );
     button("#capture").click();
     await new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -1392,7 +1459,7 @@ describe("popup browser adapters", () => {
     });
     const permission = deferred<boolean>();
     fakeBrowser.permissions.contains = vi.fn(
-      async ({ origins }: { origins: string[] }) => origins[0] !== "https://api.printables.com/*",
+      async ({ origins }: { origins: string[] }) => !origins.includes("https://*.printables.com/*"),
     );
     fakeBrowser.permissions.request = vi.fn(() => permission.promise);
     vi.stubGlobal(
@@ -1418,6 +1485,44 @@ describe("popup browser adapters", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("cancels a running import, ignoring its late result", async () => {
+    await fakeBrowser.storage.local.set({
+      vault: "https://prints.example.com",
+      username: "owner",
+      apiKey: "psk_test",
+    });
+    const pageRead = deferred<unknown>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/health")) return response({ status: "ok", name: "PrintStash" });
+        if (url.endsWith("/login")) return response({ access_token: "test-jwt" });
+        if (url.endsWith("/me")) return response({ username: "owner", is_superuser: false });
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
+    await import("../popup.ts");
+    await settle();
+    expect(button("#cancel-import").hidden).toBe(true);
+    fakeBrowser.scripting.executeScript = vi.fn(() => pageRead.promise) as never;
+
+    button("#capture").click();
+    await settle();
+    expect(button("#capture").disabled).toBe(true);
+    expect(button("#cancel-import").hidden).toBe(false);
+
+    button("#cancel-import").click();
+    expect(element("#status").textContent).toContain("Import cancelled.");
+    expect(button("#capture").disabled).toBe(false);
+    expect(button("#cancel-import").hidden).toBe(true);
+
+    pageRead.resolve([{ frameId: 0, result: { pageTitle: "Late", jsonLd: [] } }]);
+    await settle();
+    expect(element("#status").textContent).toContain("Import cancelled.");
+    expect(element("#candidate-panel").hidden).toBe(true);
+    expect(element("#manual-file-panel").hidden).toBe(true);
   });
 
   it("reports a safe code when visible capture execution rejects or times out", async () => {
@@ -1548,7 +1653,7 @@ describe("popup browser adapters", () => {
       apiKey: "psk_vault_secret",
     });
     fakeBrowser.permissions.contains = vi.fn(
-      async ({ origins }: { origins: string[] }) => origins[0] !== "https://api.printables.com/*",
+      async ({ origins }: { origins: string[] }) => !origins.includes("https://*.printables.com/*"),
     );
     fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
       {
@@ -1591,7 +1696,7 @@ describe("popup browser adapters", () => {
     expect(element("#candidate-panel").hidden).toBe(false);
     expect(document.querySelectorAll("#candidate-list input")).toHaveLength(2);
     expect(fakeBrowser.permissions.request).toHaveBeenCalledWith({
-      origins: ["https://api.printables.com/*"],
+      origins: ["https://*.printables.com/*"],
     });
     const metadataCall = fetchImpl.mock.calls.find(
       ([url]) => url === "https://api.printables.com/graphql/",
@@ -1686,7 +1791,7 @@ describe("popup browser adapters", () => {
       apiKey: "psk_vault_secret",
     });
     fakeBrowser.permissions.contains = vi.fn(
-      async ({ origins }: { origins: string[] }) => origins[0] !== "https://api.printables.com/*",
+      async ({ origins }: { origins: string[] }) => !origins.includes("https://*.printables.com/*"),
     );
     fakeBrowser.permissions.request = vi.fn().mockResolvedValue(false);
     const fetchImpl = vi.fn(async (url: string) => {
@@ -2765,11 +2870,7 @@ describe("popup browser adapters", () => {
       username: "owner",
       apiKey: "psk_vault_secret",
     });
-    fakeBrowser.scripting.executeScript = vi
-      .fn()
-      .mockResolvedValueOnce([{ result: null }])
-      .mockResolvedValueOnce([{ result: { pageTitle: "3DBenchy", jsonLd: [] } }])
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    fakeBrowser.scripting.executeScript = printablesTab();
     const fetchImpl = vi.fn(async (url: string, options: RequestInit = {}) => {
       if (url.endsWith("/capture-capabilities")) return response({}, 404);
       if (url.endsWith("/health")) return response({ status: "ok", name: "PrintStash" });
@@ -2888,8 +2989,9 @@ describe("popup browser adapters", () => {
     );
     expect(linkCalls).toHaveLength(2);
     const linkCall = linkCalls[1];
-    if (!linkCall?.[1]) throw new Error("Missing extension-context Printables link request");
-    expect(linkCall[1].credentials).toBe("omit");
+    if (!linkCall?.[1]) throw new Error("Missing Printables link request");
+    // Links come from the tab, with the visitor's Printables session (#767).
+    expect(linkCall[1].credentials).toBe("include");
     expect(linkCall[1].headers).not.toHaveProperty("Authorization");
     expect(JSON.parse(stringBody(linkCall[1]))).toMatchObject({
       variables: { files: [{ fileType: "other", ids: ["file-3mf"] }] },
@@ -2904,7 +3006,12 @@ describe("popup browser adapters", () => {
             typeof details.args[0] === "object" &&
             "groups" in details.args[0],
         ),
-    ).toBe(false);
+    ).toBe(true);
+    // Every link is resolved before PrintStash is asked to hold the import.
+    const urls = fetchImpl.mock.calls.map(([url]) => url);
+    expect(urls.lastIndexOf("https://api.printables.com/graphql/")).toBeLessThan(
+      urls.findIndex((url) => url.endsWith("/capture-upload-slots")),
+    );
     const createCall = fetchImpl.mock.calls.find(([url]) => url.endsWith("/capture-upload-slots"));
     if (createCall === undefined || createCall[1] === undefined) {
       throw new Error(
@@ -2955,13 +3062,13 @@ describe("popup browser adapters", () => {
 
   it.each([
     {
-      name: "requests file-host permission before sequential Printables downloads",
+      name: "asks once at the click for every Printables host the download uses",
       alreadyGranted: false,
       grant: true,
     },
-    { name: "uses an existing Printables file-host permission", alreadyGranted: true, grant: true },
+    { name: "uses an existing Printables host permission", alreadyGranted: true, grant: true },
     {
-      name: "stops Printables downloads when file-host permission is denied",
+      name: "offers a downloaded file when Printables host permission is denied",
       alreadyGranted: false,
       grant: false,
     },
@@ -2971,25 +3078,16 @@ describe("popup browser adapters", () => {
       username: "owner",
       apiKey: "psk_vault_secret",
     });
-    fakeBrowser.scripting.executeScript = vi
-      .fn()
-      .mockResolvedValueOnce([{ result: null }])
-      .mockResolvedValueOnce([{ result: { pageTitle: "3DBenchy", jsonLd: [] } }])
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    let permissionPending = false;
+    fakeBrowser.scripting.executeScript = printablesTab();
+    // As in Chrome, the subdomain pattern also grants files.printables.com.
     let hostGranted = alreadyGranted;
-    const fileHostRequests: string[][] = [];
+    const printablesHost = (origin: string) => /^https:\/\/[^/]*printables\.com\/\*$/.test(origin);
+    const hostRequests: string[][] = [];
     fakeBrowser.permissions.contains = vi.fn(
-      async ({ origins }: { origins: string[] }) =>
-        !origins.includes("https://files.printables.com/*") || hostGranted,
+      async ({ origins }: { origins: string[] }) => hostGranted || !origins.some(printablesHost),
     );
     fakeBrowser.permissions.request = vi.fn(async ({ origins }: { origins: string[] }) => {
-      if (!origins.includes("https://files.printables.com/*")) return true;
-      fileHostRequests.push(origins);
-      if (permissionPending) throw new Error("Another permission prompt is already open");
-      permissionPending = true;
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      permissionPending = false;
+      hostRequests.push(origins.filter(printablesHost));
       hostGranted = grant;
       return grant;
     });
@@ -3066,21 +3164,30 @@ describe("popup browser adapters", () => {
 
     await import("../popup.ts");
     await settle();
+    vi.mocked(fakeBrowser.permissions.request).mockClear();
+    hostRequests.length = 0;
     button("#capture").click();
     for (let attempt = 0; attempt < 4; attempt += 1) await settle();
+
+    expect(hostRequests).toEqual(
+      alreadyGranted ? [] : [expect.arrayContaining(["https://*.printables.com/*"])],
+    );
+    if (!grant) {
+      expect(element("#status").textContent).toContain("Permission to download");
+      expect(element("#manual-file-panel").hidden).toBe(false);
+      expect(
+        fetchImpl.mock.calls.some(([url]) => url.startsWith("https://api.printables.com/")),
+      ).toBe(false);
+      expect(fetchImpl.mock.calls.some(([url]) => url.includes("/api/v1/inbox"))).toBe(false);
+      return;
+    }
     expect(document.querySelectorAll("#candidate-list input")).toHaveLength(2);
     button("#capture").click();
     for (let attempt = 0; attempt < 12; attempt += 1) await settle();
 
-    expect(fileHostRequests).toEqual(alreadyGranted ? [] : [["https://files.printables.com/*"]]);
-    if (grant || alreadyGranted) {
-      expect(element("#status").textContent).toContain("Sent to Pending Imports");
-    } else {
-      expect(element("#status").textContent).toContain("Permission to download");
-      expect(fetchImpl.mock.calls.some(([url]) => url.endsWith("/capture-upload-slots"))).toBe(
-        false,
-      );
-    }
+    // No second prompt mid-transfer: it could close the toolbar popup.
+    expect(hostRequests).toHaveLength(alreadyGranted ? 0 : 1);
+    expect(element("#status").textContent).toContain("Sent to Pending Imports");
   });
 
   it.each([
@@ -3396,6 +3503,248 @@ describe("popup browser adapters", () => {
     if (!expected.length) expect(JSON.parse(requests[0])).not.toHaveProperty("gallery");
   });
 
+  it("hides the transfer bar once the files have arrived and PrintStash imports them", async () => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
+      {
+        id: 42,
+        title: "Torch planter",
+        url: "https://makerworld.com/en/models/52226#profileId-58047",
+      },
+    ]);
+    fakeBrowser.scripting.executeScript = vi
+      .fn()
+      .mockResolvedValueOnce([{ result: null }])
+      .mockResolvedValueOnce([{ result: { pageTitle: "Torch planter", jsonLd: [] } }])
+      .mockResolvedValueOnce([
+        {
+          result: {
+            ok: true,
+            metadata: {
+              fixtureVersion: "makerworld-design-service-v1",
+              sourceItemId: "52226",
+              source: { title: "Torch planter" },
+              files: [{ id: "58047", filename: "planter.3mf", fileType: "other" }],
+            },
+          },
+        },
+      ])
+      .mockResolvedValueOnce([{ result: [] }])
+      .mockResolvedValueOnce([
+        {
+          result: {
+            ok: true,
+            links: [{ id: "58047", url: "https://makerworld.bblmw.com/planter.3mf" }],
+          },
+        },
+      ]);
+    // Bytes go through fetch, so every request stays in this test.
+    vi.stubGlobal("XMLHttpRequest", undefined);
+    const importing = deferred<Response>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, options: RequestInit = {}) => {
+        const url = new URL(String(input));
+        const path = url.pathname;
+        if (path.endsWith("/health"))
+          return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+        if (path.endsWith("/capture-capabilities"))
+          return response({
+            owner_user_id: 9,
+            import_intent: true,
+            resumable_slots: true,
+            resumable_gallery: true,
+          });
+        if (path.endsWith("/capture-source-status")) return response([]);
+        if (path.endsWith("/capture-sessions"))
+          return response({ item: { id: 90, state: "captured" }, slots: [], recoverable: true });
+        if (url.href === "https://makerworld.bblmw.com/planter.3mf")
+          return new Response(new Uint8Array([1, 2, 3, 4]), {
+            headers: { "Content-Type": "application/octet-stream", "Content-Length": "4" },
+          });
+        if (path.endsWith("/90/capture-files"))
+          return response({
+            ...JSON.parse(stringBody(options)),
+            id: "slot-1",
+            source_file_id: "58047",
+          });
+        if (path.endsWith("/capture-upload-slots/slot-1")) return response({});
+        if (path.endsWith("/90/capture-upload-finalize")) return response({ id: 90 });
+        if (path.endsWith("/90/capture-status")) return importing.promise;
+        throw new Error(`Unexpected request: ${url.href}`);
+      }),
+    );
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+    button("#capture").click();
+    await vi.waitFor(() => expect(button("#capture").textContent).toBe("Import"));
+    button("#capture").click();
+
+    await vi.waitFor(() =>
+      expect(element("#status").textContent).toContain("Importing into PrintStash…"),
+    );
+    expect(element("#transfer-progress").hidden).toBe(true);
+    expect(element("#transfer-bar").getAttribute("aria-valuenow")).toBe("0");
+
+    importing.resolve(
+      response({ state: "completed", completion: "complete", resulting_model_id: 91 }),
+    );
+    await vi.waitFor(() => expect(button("#open-inbox").textContent).toBe("Open in PrintStash"));
+    expect(element("#transfer-progress").hidden).toBe(true);
+  });
+
+  it("shows the whole transfer's progress while a package downloads, and clears it on cancel", async () => {
+    await fakeBrowser.storage.local.set(pairedDevice);
+    fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
+      {
+        id: 42,
+        title: "Torch planter",
+        url: "https://makerworld.com/en/models/52226#profileId-58047",
+      },
+    ]);
+    fakeBrowser.scripting.executeScript = vi
+      .fn()
+      .mockResolvedValueOnce([{ result: null }])
+      .mockResolvedValueOnce([{ result: { pageTitle: "Torch planter", jsonLd: [] } }])
+      .mockResolvedValueOnce([
+        {
+          result: {
+            ok: true,
+            metadata: {
+              fixtureVersion: "makerworld-design-service-v1",
+              sourceItemId: "52226",
+              source: { title: "Torch planter" },
+              files: [{ id: "58047", filename: "planter.3mf", fileType: "other" }],
+            },
+          },
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          result: ["one", "two", "three"].map((name) => `https://makerworld.bblmw.com/${name}.png`),
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          result: {
+            ok: true,
+            links: [{ id: "58047", url: "https://makerworld.bblmw.com/planter.3mf" }],
+          },
+        },
+      ]);
+    // Half of the package arrives, then the download waits.
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2]));
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith("/health"))
+          return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+        if (url.pathname.endsWith("/capture-capabilities"))
+          return response({
+            owner_user_id: 9,
+            import_intent: true,
+            resumable_slots: true,
+            resumable_gallery: true,
+          });
+        if (url.pathname.endsWith("/capture-source-status")) return response([]);
+        if (url.pathname.endsWith("/capture-sessions"))
+          return response({ item: { id: 90, state: "captured" }, slots: [], recoverable: true });
+        if (url.href === "https://makerworld.bblmw.com/planter.3mf")
+          return new Response(body, {
+            headers: { "Content-Type": "application/octet-stream", "Content-Length": "4" },
+          });
+        throw new Error(`Unexpected request: ${url.href}`);
+      }),
+    );
+    await import("../popup.ts");
+    await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+    button("#capture").click();
+    await vi.waitFor(() => expect(button("#capture").textContent).toBe("Import"));
+    expect(element("#transfer-progress").hidden).toBe(true);
+
+    button("#capture").click();
+    await vi.waitFor(() => expect(element("#transfer-bytes").textContent).toContain("50%"));
+    // The step keeps naming the file while its bytes move.
+    expect(element("#status").textContent).toContain("Downloading 1/1: planter.3mf");
+    expect(element("#transfer-progress").hidden).toBe(false);
+    expect(element("#transfer-bytes").textContent).toBe("Downloading 0.0 MiB · 50%");
+    // One package and three images: half of the first download is 1/16.
+    expect(element("#transfer-bar").getAttribute("aria-valuenow")).toBe("6");
+    expect(element("#transfer-bar").style.getPropertyValue("--transfer-fraction")).toBe("0.0625");
+
+    button("#cancel-import").click();
+    expect(element("#status").textContent).toContain("Import cancelled.");
+    expect(element("#transfer-progress").hidden).toBe(true);
+    expect(element("#transfer-bar").getAttribute("aria-valuenow")).toBe("0");
+  });
+
+  it("tries the automatic import again after signing in, without a chosen file", async () => {
+    await fakeBrowser.storage.local.set({
+      vault: "https://prints.example.com",
+      username: "owner",
+      apiKey: "psk_vault_secret",
+    });
+    fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
+      {
+        id: 42,
+        title: "Calibration cube",
+        url: "https://makerworld.com/en/models/1234-calibration-cube",
+      },
+    ]);
+    const metadataRequests = () =>
+      vi
+        .mocked(fakeBrowser.scripting.executeScript)
+        .mock.calls.filter(
+          ([details]) =>
+            Array.isArray(details.args) &&
+            details.args[0] !== null &&
+            typeof details.args[0] === "object" &&
+            "sourceItemId" in details.args[0],
+        ).length;
+    fakeBrowser.scripting.executeScript = vi.fn(async (details: { args?: unknown[] }) => {
+      const first = details.args?.[0];
+      if (first && typeof first === "object" && "sourceItemId" in first)
+        return [{ frameId: 0, result: { ok: false, code: "auth_required" } }];
+      if (first && typeof first === "object" && "maxScripts" in first)
+        return [{ frameId: 0, result: { pageTitle: "Calibration cube", jsonLd: [] } }];
+      return [{ frameId: 0, result: null }];
+    }) as never;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/capture-capabilities")) return response({}, 404);
+        if (url.endsWith("/health")) return response({ status: "ok", name: "PrintStash" });
+        if (url.endsWith("/login")) return response({ access_token: "vault-jwt" });
+        if (url.endsWith("/me")) return response({ username: "owner", is_superuser: false });
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
+
+    await import("../popup.ts");
+    await settle();
+    button("#capture").click();
+    for (let attempt = 0; attempt < 6; attempt += 1) await settle();
+    expect(element("#manual-file-panel").hidden).toBe(false);
+    expect(button("#capture").textContent).toBe("Import again");
+    expect(metadataRequests()).toBe(1);
+
+    button("#capture").click();
+    for (let attempt = 0; attempt < 6; attempt += 1) await settle();
+    expect(metadataRequests()).toBe(2);
+    expect(element("#status").textContent).not.toContain("Choose a downloaded model file before");
+
+    const input = requiredElement("#manual-file", HTMLInputElement);
+    const file = new File(["mesh"], "cube.3mf");
+    Object.defineProperty(input, "files", { value: { item: () => file, 0: file, length: 1 } });
+    input.dispatchEvent(new Event("change"));
+    expect(button("#capture").textContent).toBe("Upload selected file");
+  });
+
   it("explains MakerWorld sign-in without creating an import", async () => {
     await fakeBrowser.storage.local.set({
       vault: "https://prints.example.com",
@@ -3430,11 +3779,12 @@ describe("popup browser adapters", () => {
     button("#capture").click();
     for (let attempt = 0; attempt < 6; attempt += 1) await settle();
 
-    expect(element("#manual-file-panel").hidden).toBe(true);
+    // Signing in and importing again, or attaching a downloaded file, both work.
+    expect(element("#manual-file-panel").hidden).toBe(false);
     expect(element("#status-message").textContent).toBe(
-      "Sign in to MakerWorld in this browser, then try again",
+      "Sign in to MakerWorld in this browser and import again, or choose a downloaded MakerWorld file.",
     );
-    expect(element("#status-details").hidden).toBe(true);
+    expect(element("#status-code").textContent).toContain("auth_required");
     expect(fetchImpl).toHaveBeenCalledTimes(3);
     expect(fetchImpl.mock.calls.some(([url]) => url.endsWith("/api/v1/inbox"))).toBe(false);
     expect(fetchImpl.mock.calls.some(([url]) => url.endsWith("/browser-upload"))).toBe(false);
@@ -4189,5 +4539,132 @@ describe("popup browser adapters", () => {
     releaseDownload(1);
     await settle();
     expect(downloads[1]?.signal?.aborted).toBe(true);
+  });
+
+  describe("file dialogs from the toolbar popup", () => {
+    const page = {
+      id: 42,
+      title: "Calibration cube",
+      url: "https://makerworld.com/en/models/1234-calibration-cube",
+    };
+
+    async function failMakerWorldCapture(os: string) {
+      await fakeBrowser.storage.local.set({
+        vault: "https://prints.example.com",
+        username: "owner",
+        apiKey: "psk_vault_secret",
+      });
+      fakeBrowser.tabs.query = vi.fn().mockResolvedValue([page]);
+      fakeBrowser.tabs.get = vi.fn().mockResolvedValue(page);
+      fakeBrowser.runtime.getPlatformInfo = vi.fn().mockResolvedValue({ os }) as never;
+      fakeBrowser.windows.create = vi.fn().mockResolvedValue({ id: 7 }) as never;
+      fakeBrowser.scripting.executeScript = vi.fn(async (details: { args?: unknown[] }) => {
+        const first = details.args?.[0];
+        if (first && typeof first === "object" && "sourceItemId" in first)
+          return [{ frameId: 0, result: { ok: false, code: "auth_required" } }];
+        if (first && typeof first === "object" && "maxScripts" in first)
+          return [{ frameId: 0, result: { pageTitle: page.title, jsonLd: [] } }];
+        return [{ frameId: 0, result: null }];
+      }) as never;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          if (url.endsWith("/capture-capabilities")) return response({}, 404);
+          if (url.endsWith("/health")) return response({ status: "ok", name: "PrintStash" });
+          if (url.endsWith("/login")) return response({ access_token: "vault-jwt" });
+          if (url.endsWith("/me")) return response({ username: "owner", is_superuser: false });
+          throw new Error(`Unexpected request: ${url}`);
+        }),
+      );
+      await import("../popup.ts");
+      await settle();
+      button("#capture").click();
+      for (let attempt = 0; attempt < 6; attempt += 1) await settle();
+      expect(element("#manual-file-panel").hidden).toBe(false);
+    }
+
+    function clickFileInput(selector: string) {
+      const click = new MouseEvent("click", { cancelable: true });
+      requiredElement(selector, HTMLInputElement).dispatchEvent(click);
+      return click;
+    }
+
+    it("hands the attach step to a window where the file dialog cannot close it", async () => {
+      const close = vi.spyOn(window, "close").mockImplementation(() => {});
+      await failMakerWorldCapture("linux");
+      requiredElement("#capture-tags", HTMLInputElement).value = "calibration, test";
+
+      expect(clickFileInput("#manual-file").defaultPrevented).toBe(true);
+      await settle();
+
+      expect(fakeBrowser.windows.create).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "popup", url: expect.stringMatching(/\?tab=42$/) }),
+      );
+      expect(close).toHaveBeenCalled();
+      const stored = await fakeBrowser.storage.session.get("printstash.detached-capture:v1");
+      expect(stored["printstash.detached-capture:v1"]).toMatchObject({
+        tabId: 42,
+        pageUrl: page.url,
+        tags: "calibration, test",
+        manual: { kind: "publication" },
+      });
+    });
+
+    it("picks a cover from a window too", async () => {
+      vi.spyOn(window, "close").mockImplementation(() => {});
+      await failMakerWorldCapture("mac");
+
+      expect(clickFileInput("#capture-cover").defaultPrevented).toBe(true);
+      await settle();
+
+      expect(fakeBrowser.windows.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("opens the file dialog in place where the popup stays open", async () => {
+      await failMakerWorldCapture("win");
+
+      expect(clickFileInput("#manual-file").defaultPrevented).toBe(false);
+      await settle();
+
+      expect(fakeBrowser.windows.create).not.toHaveBeenCalled();
+    });
+
+    it("continues the capture in the window bound to the same tab", async () => {
+      vi.spyOn(window, "close").mockImplementation(() => {});
+      await failMakerWorldCapture("linux");
+      requiredElement("#capture-tags", HTMLInputElement).value = "calibration, test";
+      clickFileInput("#manual-file");
+      await settle();
+      const windowUrl = vi.mocked(fakeBrowser.windows.create).mock.calls[0][0] as { url: string };
+
+      vi.resetModules();
+      document.documentElement.innerHTML = popupHtml;
+      fakeBrowser.tabs.query = vi.fn().mockResolvedValue([{ id: 99, url: windowUrl.url }]);
+      const previous = location.href;
+      history.replaceState(null, "", `/popup.html${new URL(windowUrl.url).search}`);
+      try {
+        await import("../popup.ts");
+        for (let attempt = 0; attempt < 6; attempt += 1) await settle();
+
+        expect(fakeBrowser.tabs.get).toHaveBeenCalledWith(42);
+        expect(element("#manual-file-panel").hidden).toBe(false);
+        expect(element("#status-message").textContent).toBe(
+          "Choose the downloaded file to attach.",
+        );
+        expect(requiredElement("#capture-tags", HTMLInputElement).value).toBe("calibration, test");
+        // The window's own dialog opens in place.
+        expect(clickFileInput("#manual-file").defaultPrevented).toBe(false);
+        const input = requiredElement("#manual-file", HTMLInputElement);
+        const file = new File(["mesh"], "cube.3mf");
+        Object.defineProperty(input, "files", { value: { item: () => file, 0: file, length: 1 } });
+        input.dispatchEvent(new Event("change"));
+        expect(button("#capture").textContent).toBe("Upload selected file");
+        // The hand-off restores once.
+        const stored = await fakeBrowser.storage.session.get("printstash.detached-capture:v1");
+        expect(stored["printstash.detached-capture:v1"]).toBeUndefined();
+      } finally {
+        history.replaceState(null, "", previous);
+      }
+    });
   });
 });

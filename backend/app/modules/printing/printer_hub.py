@@ -15,7 +15,8 @@ import math
 import tempfile
 import threading
 import time
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict
 from urllib.parse import unquote, urlparse
@@ -27,6 +28,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
+    DispatchResolution,
     FileType,
     JobKind,
     MaterialSlotState,
@@ -48,7 +50,14 @@ from app.modules.administration.runtime_config import auto_mark_known_good_enabl
 from app.modules.analytics.jobs import nudge_projection
 from app.modules.ingestion import ingestion
 from app.modules.notifications import notifications
-from app.modules.printing import failure_categories, print_results, production_costing
+from app.modules.printing import (
+    dispatch_leases,
+    failure_categories,
+    feed_assignments,
+    history_sync,
+    print_results,
+    production_costing,
+)
 from app.modules.printing import filament as filament_svc
 from app.modules.printing.printer_provider import (
     PrinterProviderClient,
@@ -155,6 +164,56 @@ def _reported_float(value: Any) -> float | None:
         return None
 
 
+# Two reports of one run carry the same printer-clock start; float rounding
+# and a provider that rounds to whole seconds stay well inside this.
+_RUN_START_TOLERANCE = timedelta(seconds=2)
+
+
+@dataclass(frozen=True)
+class _ReportedRun:
+    """The run identity a provider-neutral report carries, when it has one.
+
+    ``run_id`` is the provider's run ID (a PrusaLink job counter, a Centauri
+    TaskId, a Moonraker history job); ``started_at`` is the run's start on
+    the printer's clock (Moonraker, Bambu ``gcode_start_time``). Either may
+    be missing. Neither is a key on its own: providers reuse or wrap IDs, so
+    they only ever rule a candidate *out*.
+    """
+
+    run_id: str | None
+    started_at: datetime | None
+
+    @classmethod
+    def from_print_stats(cls, print_stats: Dict[str, Any]) -> _ReportedRun:
+        started = _reported_float(print_stats.get("run_started_at"))
+        return cls(
+            run_id=_reported_text(print_stats.get("run_id")),
+            started_at=(
+                datetime.fromtimestamp(started, tz=UTC).replace(tzinfo=None)
+                if started is not None and math.isfinite(started) and started > 0
+                else None
+            ),
+        )
+
+    def contradicts(self, job: PrintJob) -> bool:
+        """Whether ``job`` is provably a different run from this report."""
+        if (
+            self.run_id is not None
+            and job.provider_job_id is not None
+            and job.provider_job_id != self.run_id
+        ):
+            return True
+        return (
+            self.started_at is not None
+            and job.provider_started_at is not None
+            and abs(job.provider_started_at - self.started_at) > _RUN_START_TOLERANCE
+        )
+
+    def names(self, job: PrintJob) -> bool:
+        """Whether ``job`` already carries this report's run ID."""
+        return self.run_id is not None and job.provider_job_id == self.run_id
+
+
 def _capture_job_measurements(
     session: Session,
     job: PrintJob,
@@ -244,11 +303,11 @@ def _identityless_filename_match_allowed(
     External rows with missing or zero IDs have the same filename-only evidence
     as provider-neutral reports; typed external rows still require identity.
     """
-    return (
-        not bambu_printer
-        or candidate.source == "vault"
-        or not _bambu_identity(candidate)
-    )
+    if not bambu_printer:
+        return True
+    if candidate.state == PrintJobState.UPLOADING:
+        return False
+    return candidate.source == "vault" or not _bambu_identity(candidate)
 
 
 def _bambu_project_task_transition(
@@ -312,6 +371,9 @@ class PrinterHub:
         # printer_id -> (filename, state, progress, monotonic time) for DB write coalescing
         self._last_job_sync_write: Dict[int, tuple[str, str, float, float]] = {}
         self._capture_tasks: Dict[tuple[int, int], asyncio.Task] = {}
+        # Printers whose current connection already requested a history
+        # sync; cleared when the connection is lost.
+        self._history_requested: set[int] = set()
 
     @staticmethod
     def _channel(printer_id: int) -> str:
@@ -355,6 +417,7 @@ class PrinterHub:
             self._last_status_write.pop(printer_id, None)
             self._job_sync_breakers.pop(printer_id, None)
             self._last_job_sync_write.pop(printer_id, None)
+            self._history_requested.discard(printer_id)
             capture_tasks = [
                 self._capture_tasks.pop(key)
                 for key in list(self._capture_tasks)
@@ -437,6 +500,7 @@ class PrinterHub:
                 initial_status = initial.get("result", {}).get("status", {})
                 if isinstance(initial_status, dict) and initial_status:
                     await self._handle_status(printer_id, initial_status, client=client)
+                await self._request_history_after_connect(printer_id)
             except Exception as exc:  # noqa: BLE001 - provider-specific failures
                 await self._provider_offline(printer_id, str(exc))
                 logger.warning(
@@ -459,7 +523,26 @@ class PrinterHub:
                 await asyncio.sleep(reconnect_delay)
                 reconnect_delay = min(reconnect_delay * 2, 30.0)
 
+    async def _request_history_after_connect(self, printer_id: int) -> None:
+        """Ask for a history read once per connection.
+
+        Runs the printer finished while it was unreachable, or while
+        PrintStash was stopped, are only in its own history now.
+        """
+        if printer_id in self._history_requested or not begin_mutating_operation():
+            return
+        try:
+            await asyncio.to_thread(history_sync.request_for, printer_id)
+            self._history_requested.add(printer_id)
+        except Exception:
+            logger.exception(
+                "printer hub: history sync request failed for %s", printer_id
+            )
+        finally:
+            end_mutating_operation()
+
     async def _provider_offline(self, printer_id: int, error: str) -> None:
+        self._history_requested.discard(printer_id)
         self.snapshots.pop(printer_id, None)
         self._last_job_sync_write.pop(printer_id, None)
         await self._mark_status(printer_id, PrinterStatus.OFFLINE, error=error)
@@ -486,6 +569,8 @@ class PrinterHub:
             and settings.bambu_external_capture_max_mb > 0
         ):
             sync_print_stats["_capture_available"] = True
+        if isinstance(rfid := status.get("bambu_rfid"), dict):
+            sync_print_stats["_bambu_rfid"] = rfid
         ms_state, vault_status = _derive_printer_status(snap)
         progress = float(snap.get("virtual_sdcard", {}).get("progress") or 0.0)
         filename = print_stats.get("filename") or None
@@ -661,6 +746,10 @@ class PrinterHub:
                     and all(char in "0123456789ABCDEF" for char in color[:6])
                     else None
                 )
+                row.tray_uuid = _reported_text(item.get("tray_uuid"))
+                row.tray_info_idx = _reported_text(item.get("tray_info_idx"))
+                remain = item.get("remain_percent")
+                row.remain_percent = remain if type(remain) in (float, int) else None
                 row.spool_id = (
                     item.get("spool_id")
                     if isinstance(item.get("spool_id"), int)
@@ -959,6 +1048,14 @@ class PrinterHub:
             )
             cached = self._active_job_cache.get(printer_id)
             incoming_identity = _bambu_identity(print_stats)
+            # Typed Bambu identities have their own matcher below; every other
+            # report is reconciled by filename, and its run identity rules
+            # out a candidate that is provably another run.
+            run = (
+                _ReportedRun(None, None)
+                if incoming_identity
+                else _ReportedRun.from_print_stats(print_stats)
+            )
             if job is None and cached is not None:
                 cached_job = session.get(PrintJob, cached[1])
                 # Keep identity continuity ahead of the printer's transient
@@ -977,6 +1074,7 @@ class PrinterHub:
                             and _identityless_filename_match_allowed(
                                 bambu_printer, cached_job
                             )
+                            and not run.contradicts(cached_job)
                         )
                         or (
                             incoming_identity
@@ -1024,6 +1122,30 @@ class PrinterHub:
                         ),
                         None,
                     )
+                if (
+                    job is None
+                    and bambu_printer
+                    and subtask
+                    and ms_state in ("printing", "paused", "complete")
+                ):
+                    now = ensure_utc(utcnow())
+                    job = next(
+                        (
+                            row
+                            for row in rows
+                            if row.provider_job_id == subtask
+                            and row.state == PrintJobState.FAILED
+                            and row.error == dispatch_leases.OUTCOME_UNKNOWN
+                            and timedelta(0)
+                            <= now
+                            - ensure_utc(row.dispatch_claimed_at or row.created_at)
+                            <= dispatch_leases.DISPATCH_LEASE_MAX_AGE
+                            and dispatch_leases.settle_unknown(
+                                session, row, DispatchResolution.REBOUND
+                            )
+                        ),
+                        None,
+                    )
                 # A project-only -> task-only transition has no overlapping
                 # value. Match only that active external row by the same
                 # reported filename; filename alone is never an identity.
@@ -1062,11 +1184,28 @@ class PrinterHub:
                     ]
                     if len(starting) == 1:
                         job = starting[0]
+                # A report naming a run PrintStash already recorded under
+                # that ID belongs to that row, finished or not: a terminal
+                # report repeated after the row closed stays idempotent, and
+                # a newly dispatched row of the same file is not mistaken for
+                # the previous run the printer is still reporting.
+                if job is None and run.run_id is not None:
+                    job = next(
+                        (
+                            candidate
+                            for candidate in rows
+                            if candidate.remote_filename == filename
+                            and candidate.dedupe_absorbed_at is None
+                            and run.names(candidate)
+                            and not run.contradicts(candidate)
+                        ),
+                        None,
+                    )
                 # Provider-neutral reports (Moonraker, OctoPrint, PrusaLink,
-                # manual vault dispatch, and identityless Bambu external
-                # runs) have only a filename to reconcile to an active row.
-                # Typed external Bambu identities cannot be overridden by
-                # filename fallback.
+                # Centauri, manual vault dispatch, and identityless Bambu
+                # external runs) reconcile to an active row by filename,
+                # unless the run identity proves it is another run. Typed
+                # external Bambu identities cannot be overridden by filename.
                 if job is None and not incoming_identity:
                     for candidate in rows:
                         if (
@@ -1076,14 +1215,18 @@ class PrinterHub:
                             and _identityless_filename_match_allowed(
                                 bambu_printer, candidate
                             )
+                            and not run.contradicts(candidate)
                         ):
                             job = candidate
                             break
                 # A repeated provider-neutral terminal report arrives after
                 # the active row has already been finished. Select the latest
                 # matching history row so the terminal guard below makes the
-                # update idempotent. Printing/paused reports intentionally do
-                # not use this path and create a fresh reprint row.
+                # update idempotent. A run identity that contradicts that row
+                # means the printer finished another run of the file while
+                # PrintStash was not watching: it becomes its own attempt.
+                # Printing/paused reports intentionally do not use this path
+                # and create a fresh reprint row.
                 if (
                     job is None
                     and not incoming_identity
@@ -1095,17 +1238,21 @@ class PrinterHub:
                         "failed",
                     )
                 ):
-                    for candidate in rows:
-                        if (
-                            candidate.remote_filename == filename
+                    latest = next(
+                        (
+                            candidate
+                            for candidate in rows
+                            if candidate.remote_filename == filename
                             and candidate.finished_at is not None
                             and candidate.dedupe_absorbed_at is None
                             and _identityless_filename_match_allowed(
                                 bambu_printer, candidate
                             )
-                        ):
-                            job = candidate
-                            break
+                        ),
+                        None,
+                    )
+                    if latest is not None and not run.contradicts(latest):
+                        job = latest
 
             # A finished job is history, not the live print — its state never
             # moves again. When the printer starts a *new* run of the same
@@ -1142,7 +1289,8 @@ class PrinterHub:
                         model_id=sentinel_model_id,
                         remote_filename=filename,
                         source="external",
-                        provider_job_id=provider_job_id,
+                        provider_job_id=provider_job_id or run.run_id,
+                        provider_started_at=run.started_at,
                         artifact_evidence="metadata_only",
                     )
                     session.add(job)
@@ -1223,6 +1371,14 @@ class PrinterHub:
             if provider_job_id and job.provider_job_id != provider_job_id:
                 job.provider_job_id = provider_job_id
                 changed = True
+            # Selection never pairs a contradicting run, so a run identity
+            # only fills what the row does not know yet.
+            if run.run_id is not None and job.provider_job_id is None:
+                job.provider_job_id = run.run_id
+                changed = True
+            if run.started_at is not None and job.provider_started_at is None:
+                job.provider_started_at = run.started_at
+                changed = True
             capture_path = _reported_text(
                 print_stats.get("external_artifact_path")
                 or print_stats.get("external_gcode_file")
@@ -1289,6 +1445,12 @@ class PrinterHub:
                 )
             if just_finished:
                 production_costing.finish_job_cost(job)
+                if (
+                    job.id is not None
+                    and job.plate_index is not None
+                    and isinstance(rfid := print_stats.get("_bambu_rfid"), dict)
+                ):
+                    feed_assignments.record_usage(session, job.id, rfid)
                 if new_state == PrintJobState.COMPLETED:
                     (
                         job.filament_g_effective,
@@ -1301,11 +1463,17 @@ class PrinterHub:
                         and printer.operator_release_required
                     ):
                         job.operator_gate_state = OperatorGateState.PENDING
+            if job.id is not None and changed and job.state != PrintJobState.UPLOADING:
+                dispatch_leases.release(session, job.id)
             if changed:
                 job.updated_at = utcnow()
                 if new_state == PrintJobState.FAILED:
                     job.error = _reported_text(print_stats.get("message"))
                 session.add(job)
+                if just_finished and printer is not None:
+                    # The printer's history now holds what it measured for
+                    # this run (energy, an authoritative outcome).
+                    history_sync.request(session, printer)
                 # Enqueue the terminal-state notification in the *same*
                 # transaction as the job writeback (transactional outbox).
                 # ``just_finished`` guarantees this fires exactly once per job.

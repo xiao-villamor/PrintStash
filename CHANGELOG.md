@@ -2,6 +2,65 @@
 
 ## Unreleased
 
+### Added
+
+- **Printer cameras.** Add multiple cameras per printer with a primary view, fresh camera tests, separate camera grants, and a go2rtc gateway for network video protocols and live feeds. The all-in-one image includes the gateway, and the advanced Compose stack runs it as a separate service.
+- French (**Français**) and Japanese (**日本語**) interface languages. Choose a language from the workspace menu, the sign-in screen or Settings.
+- **Bambu AMS feed assignments.** Choose the physical feeds for a sliced plate in Prepare print, Send, or printer Files. Queued prints stop for review if their assigned feeds change. The plate's filament weights are labeled as slicer estimates.
+
+### Changed
+
+- At startup, PrintStash removes access for other host users from its data directories. The `PGID` group keeps its access. The all-in-one image runs its camera gateway as the reserved user `10002`, which cannot read the data. That image must start as root, and `PUID`/`PGID` cannot be `10002`. To run the image as a non-root Docker user, set `VAULT_CAMERA_GATEWAY_URL=` to run without the gateway.
+
+### Fixed
+
+- A Bambu start uses fresh printer status, refuses to start while slicing, and avoids replaying a start if the MQTT connection drops. The queue keeps an uncertain start visible for operator resolution.
+- 3MF conversions identify the slicer that saved a project and refuse conflicting signatures. Review what the target slicer may change before downloading a conversion or opening it in a slicer.
+- Multipart Model details are beside the parts list when the editor has room, and long part lists stay within the editor's scroll area. ([#784](https://github.com/xiao-villamor/PrintStash/issues/784))
+- Tag suggestions include Multipart Models in their counts, and searching for a Multipart Model's tag finds the set. ([#783](https://github.com/xiao-villamor/PrintStash/issues/783))
+
+## 0.17.1
+
+### Added
+
+- German (**Deutsch**) and Simplified Chinese (**简体中文**) interface languages. Choose one from the workspace menu, the sign-in screen or Settings; the browser remembers it.
+- Browser extension: **Cancel import** stops a running import.
+- Browser extension: the in-page panel grows out of its button and closes along the same path, tabs and review steps fade in with the app's section timing, buttons respond to presses, gallery images fade in as they load, and the chosen gallery cover is marked **Cover** on its image. Reduced motion shows every change at once.
+
+### Fixed
+
+- A 3MF's plates appear without reloading the page when they are ready before the page starts listening for them.
+- Validation messages in Chinese show their reason instead of "This request could not be completed".
+- Cost and nozzle-diameter fields accept a decimal comma as well as a point.
+- Dates, sorting, similarity scores and file counts follow the app language instead of the browser language, and backup summaries use the singular for one file.
+- Switching language updates text already on screen: background tasks, upload progress, printer command results, form errors, queue names and job titles.
+- Settings tiles, storage location labels, drain reasons, Vault Audit findings, failure codes and screen-reader drag instructions are translated instead of staying in English.
+- Quickly changing language no longer leaves the page language or install manifest on an earlier choice, and the installed app caches every language's manifest.
+- Browser extension: Printables imports request download links with the visitor's Printables session, and a signed-out visit asks to sign in or attach a downloaded file instead of reporting that Printables changed its file response. ([#767](https://github.com/xiao-villamor/PrintStash/issues/767))
+- Attaching a downloaded file after a failed browser import, or importing the publication again, replaces the abandoned import instead of failing because a capture is already pending. ([#768](https://github.com/xiao-villamor/PrintStash/issues/768))
+- Browser extension: a large file on a slow connection is no longer cut off by a total time limit; a transfer stops only after 60 seconds without progress. Dropped connections and busy servers are retried, an expired provider link is requested again once, and an import that received no files is released when it fails. Thangs and Creality Cloud download hosts are requested with the marketplace's other hosts, so no second permission prompt appears mid-transfer.
+- Browser extension: recoverable uploads follow the PrintStash account, so reconnecting with a new API-key session resumes them.
+- Browser extension: on Linux, macOS and Firefox, **Choose file** and **Add cover image** in the toolbar popup open the import in a small PrintStash window, because the browser closes the popup when its file dialog opens and the chosen file was lost. The window keeps the attach step and the collection and tag suggestions.
+- Browser extension: Thingiverse imports keep every gallery image instead of one, and wait for the Files view on a slow page. A slow page reports a timeout instead of a block.
+- Importing a publication again into a Model that already has its gallery cover no longer fails with `storage_ownership_unverified` on storage without file identity (FUSE shares such as Unraid, NFS, SMB).
+- Importing a publication again with fewer images no longer keeps the earlier capture's extra images, so the gallery shows only the images you chose, each once.
+- Browser extension: Printables imports keep the gallery of newer publications, which store each image in its own folder, instead of showing **Gallery unavailable**.
+- Browser extension: when the server no longer knows this browser, for example after a reset or a fresh data directory, the popup asks to pair again as soon as it opens instead of showing **Connected** until **Import** fails.
+- Browser extension: a long import shows a progress bar for the whole selection and keeps naming the file in flight; the byte count no longer replaces the step. The bar clears while PrintStash imports the files.
+- Browser extension: the on-page **Import to PrintStash** button opens again on Cults3D, whose page stopped every click before it reached the button.
+- PrintStash no longer restarts in a loop on x86-64 CPUs older than Haswell, such as Sandy Bridge and Ivy Bridge Xeons. DuckDB 2.0 publishes its x86-64 builds for newer CPUs only, so the analytics projection crashed the whole process with `Illegal instruction`. The amd64 image now also carries a DuckDB build for any x86-64 CPU and uses it automatically on an older one. Analytics keeps working there, slightly slower than on a newer CPU. An installation that runs from source on such a CPU pauses analytics instead of crashing.
+- Discarding staged ZIP input from Notifications works again. The confirmation used to close the Notifications panel as it opened, which removed it before the input could be discarded.
+- The Preparing previews notification counts only the previews of the current run. An import used to show every preview in the library as if all of them were being generated again.
+
+## 0.17.0
+
+**Back up before upgrading.** This release migrates the application database,
+including the Statistics catalog, print failure categories and Library source
+settings. Stop all API and worker processes and restart them together on the
+same image. Printer telemetry now samples every 30 seconds by default, and
+PrintStash is now licensed under the Elastic License 2.0. See the
+[0.17.0 upgrade notes](UPGRADE.md#0170-notes).
+
 **Development builds with ClickHouse analytics require a telemetry backup before
 upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse-to-duckdb).
 
@@ -33,14 +92,35 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - **Download an STL or 3MF as a compact 3MF.** The file's menu in a Model's Files tab offers *Download compact 3MF*: a geometry-only package in millimetres with one object per unique mesh and one build item per placement, without slicer settings, thumbnails or metadata. An STL usually shrinks to a fifth of its size (3DBenchy: 11.3 MB → 2.2 MB) and keeps its float32 coordinates exactly. The original is never changed. Scripts use `GET /api/v1/files/{id}/canonical-3mf`, which answers 202 while a background Job prepares the package. See [3MF capabilities](docs/3mf-capabilities.md#compact-3mf-downloads).
 - **Move projects between OrcaSlicer and Bambu Studio.** PrintStash now knows which slicer saved a 3MF project. *Open in slicer* converts an OrcaSlicer project before opening it in Bambu Studio, and a Bambu Studio project before opening it in OrcaSlicer; the file's menu also offers *Download for Bambu Studio* or *Download for OrcaSlicer*. The conversion keeps plates, profiles and settings, rewrites the settings the two slicers save differently (infill line widths, paint penetration layers, the vertical shell rule), and refuses sliced, signed or ambiguous projects with the reason. The original is never changed. See [3MF capabilities](docs/3mf-capabilities.md#converting-projects-between-orcaslicer-and-bambu-studio).
 - Library sources can index the models inside their archives, and inside the archives those hold, without extracting anything into the source. Choose **Index models inside archives** for a mounted or remote source in Settings; each archive and its folders become collections, and a model opens or downloads by extracting just that file on demand. Unchanged archives are not read again, moved archives keep their Artifacts, and parts that cannot be opened (password-protected, damaged, too deep, over a limit) are listed with their reason in the scan summary.
+- **Prints a printer finished while PrintStash was away still count.** Moonraker, OctoPrint and Elegoo Centauri printers are read for the runs in their own history when they come online, when one of their prints ends, and hourly. Each run PrintStash missed becomes an attempt, on its G-code revision when exactly one Library file has its name and unattributed otherwise; a run PrintStash saw start but not end takes the printer's outcome. The first read starts when the printer was added. See [Printer history](docs/provider-support.md#printer-history).
+- A run's production cost uses the energy the printer host measured, where a Moonraker power sensor records it, in place of the estimate from the printer's power rating.
+- **Import from printer** on a Model works for OctoPrint and Elegoo Centauri printers as well as Moonraker.
 - **Repeat a print with the spools it used.** Each print attempt records its planned spools, per G-code tool or for the whole print, apart from the spools the printer reported. Moonraker print-history import reads the `spool_ids` that Spoolman and other providers add to a run. A Model's Activity shows both, and **Queue again** is offered there as well as in printer Jobs, for failed and cancelled prints too. It starts from the previous plan, or from the one Spoolman spool the printer reported, and warns about a spool that is gone or not loaded. Scripts send a per-tool `spool_plan` when queueing, sending or logging a print, and read an attempt's spools from `GET /api/v1/fleet/queue/{job_id}/spools`. Existing prints keep their spool as a whole-print plan.
 
 ### Changed
 
+- The default `docker-compose.yml` rotates the container's logs, keeping three files of 10 MB, so a long-running install no longer grows its log without limit. Docker applies it when the container is recreated (`docker compose up -d`).
+- Statistics catches up with a large print history several times faster. Each batch of prints passed its ids to the analytics database in a form that took ten times longer to read than the lookup itself.
+- Search indexing after a library scan does a fraction of the work. A scan indexed each Model once for every folder above it, because each folder it created asked for its whole contents to be indexed again; a new collection now indexes only itself. Each indexing page also reuses its prepared queries instead of building them again, which halves its cost when Models change one at a time.
+- An open Tasks panel downloads less while imports and scans run. `GET /api/v1/jobs` lists an archive, page or collection review manifest without its entries, files or members; `GET /api/v1/jobs/{job_id}` still returns the whole result. A library scan reports its progress once a second instead of four times.
+- **Printer telemetry is sampled every 30 seconds by default, instead of every 5.** The first-run wizard has a **Telemetry** step between Appearance and Review, and Settings → Maintenance → **Printer telemetry sampling**, to turn telemetry off or sample every 5, 15, 30 or 60 seconds (`VAULT_ANALYTICS_TELEMETRY_INTERVAL`). A longer interval stores a sixth of the readings and runs a sixth of the background Jobs; charts, coverage and thermal summaries account for the interval each reading was taken at, so earlier 5-second history reads as before. Without a printer that reports live status, sampling stops and only retention runs, hourly. See [UPGRADE.md](UPGRADE.md#printer-telemetry-interval).
+- **PrintStash is now licensed under the Elastic License 2.0** instead of the GNU AGPL-3.0. Self-hosting, including inside a business, and modifying PrintStash stay allowed; offering it to others as a hosted or managed service does not. Earlier releases keep the AGPL-3.0 they were published under. Pull requests now require an issue a maintainer has accepted; see [CONTRIBUTING.md](CONTRIBUTING.md#pull-request-policy).
 - The browser extension's Settings tab groups its preferences like PrintStash Settings. The page button's style and corner sit beside a live preview and dim while the button is off. Its switches match the app's.
 
 ### Fixed
 
+- Resizing the window or the inspector keeps the card you were reading in view. After the column count changed, the grid could land about two thousand pixels away from it.
+- A server error no longer shows the server's own error text. The message names the error only when it is a code, such as `index_rebuild_unavailable`, and keeps its Reference; free text from the server could include file paths or a provider's response.
+- The library scrolls smoothly while printers are connected. Printer heartbeats, print progress, file sync and sign-ins counted as library changes, so open views refreshed their pages every few seconds; now only changes a card or filter shows do. A background refresh keeps the cards already loaded and your position instead of dropping the grid back to its first page, and it waits until you stop scrolling.
+- Scrolling a large collection no longer stutters, jumps or bounces. Cards keep one height, so a row no longer moves when its revision details or a long title arrive, and scrolling back to the top no longer overshoots and springs back. The grid reads up to 100 cards per page, and opening a folder draws the cards it shows first and the rows below once their thumbnails are in. It then loads thumbnails a screen ahead so they are there when you reach them, and shows them without a fade when they arrive off screen. Thumbnails load as ordinary images the browser schedules and decodes itself, so the cards a fast scroll lands on fill in sooner and scrolling does less work. Cards that slide under a resting pointer while you scroll no longer light up, show their view controls or reflow their footer; hover returns once the grid is still. On a display at 100% or 125% scaling the grid now scrolls on the compositor instead of waiting for each wheel step to be drawn. Each card does much less work as it scrolls into view: a Model without G-code reads no print history, the gallery opens on demand, and cards whose data did not change are not drawn again.
+- An installation upgraded to 0.16.0 on SQLite lost three sets of database triggers when migrations rebuilt their tables: two people editing the same printer or library source could overwrite each other without a conflict, and library views did not refresh after a printer or a Model's source covers changed. Upgrading restores them; a new installation always had them.
+- Background work that found its lane busy with other kinds of work looks again a few seconds later, instead of waiting up to five minutes for the next sweep. Statistics could stop catching up with print history for minutes after a couple of short maintenance Jobs queued behind its projection.
+- Printer telemetry keeps sampling during a long library scan, backup or audit, and background-work housekeeping keeps its schedule. Short scheduled upkeep now runs on its own `periodic` lane (`VAULT_JOBS_PERIODIC_CONCURRENCY`) instead of waiting behind the maintenance lane's one slot, where a one-hour scan cancelled every telemetry sample.
+- Failed imports no longer block uploads. A failed import keeps its staged input for a retry, and it used to count toward the four uploads in flight a user may have, so four ordinary failures (for example archives over `VAULT_MAX_ARCHIVE_ENTRIES`) refused every upload by that user for 24 hours. Only uploads being received, queued or running now count toward `VAULT_STAGING_MAX_ACTIVE_PER_USER` and `VAULT_STAGING_MAX_PENDING`. Failed imports and Pending Imports awaiting review still count toward `VAULT_STAGING_MAX_GB`.
+- Restarting with background work pending no longer logs `KeyError: <LaneName…>` tracebacks. Work the engine recovers while it starts now waits for its lane to be registered instead of failing.
+- Uploading several files into the same new collection at once no longer fails one of them with `UNIQUE constraint failed: collections.path`. An import that finds the collection or tag another import just created uses it.
+- A reprint finished while PrintStash was disconnected is recorded as its own attempt instead of being taken for the previous run of the same file, using PrusaLink's job ID, the Centauri task ID, the Moonraker history job and the run start Bambu and Moonraker report. A print just sent to a printer is no longer closed by the previous run's report of the same file.
+- OctoPrint status follows OctoPrint's push socket where it is available, so a cancelled print is recorded as cancelled instead of as a failed print that disappeared.
 - The library grid and collection covers load while a large library is being scanned or imported, on SQLite and PostgreSQL. Each page is now read from one consistent snapshot, so catalog changes committed during the read no longer reject it and leave the grid on placeholders; on PostgreSQL every page was rejected while a scan ran, so folders stayed empty until it finished. A permission change during the read still requires a refresh.
 - The library stays scrollable while a newly added library's meshes are being measured, which takes hours for a large one. Each measured size used to count as a library change, so open views kept reloading their pages and refused to load more. Measurements now only refresh views filtered by size, and cards on screen pick up their size as it arrives, like thumbnails.
 - Scrolling the library keeps loading more cards while a scan or import changes it. Each next page now continues after the last card shown instead of at a fixed count, so changes elsewhere in the library no longer stop it with a refresh. Cards added above your position appear at the next background refresh, which slows down to once every 32 seconds while the library keeps changing. A search ordered by relevance and a permission change still refresh the list first. A page link issued by an earlier release asks the open view to reload once.
@@ -54,9 +134,9 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 - Moonraker history import records each run of a G-code file as its own attempt, so reprints appear on the Model and count in Statistics. Importing again, or importing a run PrintStash already tracked, no longer adds a duplicate. An unattributed live capture of the run moves onto the Model instead. Runs still in progress wait for a later import, and Klipper shutdowns or disconnects record as failures instead of completions.
 - The container image runs SQLite 3.54.1 on amd64 and arm64 instead of Debian's 3.46.1, which carries the WAL-reset corruption race fixed upstream in 3.51.3. The build keeps Debian's compile options and connection defaults and refuses to build if Python would load any other SQLite.
 - Exclude prints from Statistics while their printer, Model, Artifact, or collection is in Trash. Restoring those records restores their contribution to the totals.
-
 - Fix browser-extension uploads returning a server error on filesystems that use unsigned 64-bit inode numbers.
 - Fix importing a reviewed browser capture into the library on those filesystems. The upload reached review, then the import failed with `Python int too large to convert to SQLite INTEGER`.
+- Fix deleting, cancelling or expiring a browser capture in Pending Imports when the data volume cannot keep a file's identity: a FUSE volume such as an Unraid user share or mergerfs, Docker Desktop's virtiofs, or an NFS or SMB mount. Each attempt failed with `staging_cleanup_failed`, and an imported capture left its uploaded files behind. PrintStash now removes those files only while their size and the SHA-256 checked at upload still match, and keeps changed files. A refused cleanup logs its reason.
 - Keep MakerWorld packages selectable when a print profile name contains a greater-than sign.
 - Fix the thermal deviation calendar series in the analytics API, which returned a server error.
 - **Scan large NAS libraries on PostgreSQL.** Folder names up to 255 characters, deep folder trees, long file paths and long slicer header values no longer fail with `value too long for type character varying`. A file that does fail no longer stops the rest of the scan. Very long folder names get a shortened, unique collection slug.

@@ -1,3 +1,4 @@
+import { useProjectFeeds } from "@/components/project-feed-picker";
 import { useQueueAdvice } from "@/lib/queries/insights";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
@@ -252,6 +253,13 @@ function AddJobForm({
     requestedPrinterId === null
       ? (targets.find((printer) => printer.is_default) ?? targets[0])
       : targets.find((printer) => printer.id === requestedPrinterId);
+  const feeds = useProjectFeeds(
+    `${file?.id}/${repeatedPlate}`,
+    effectiveStrategy === "manual" && target?.provider === "bambu_lan" && repeatedPlate != null
+      ? [target]
+      : [],
+    repeatedPlate == null ? [] : (plates.data?.filaments_by_plate?.[repeatedPlate] ?? []),
+  );
   const spoolPlan = useSpoolPlan({
     fileId: file?.id ?? null,
     printerId: effectiveStrategy === "manual" ? (target?.id ?? null) : null,
@@ -277,7 +285,11 @@ function AddJobForm({
     if (!submitting.current) onClose();
   }
   const canSubmit =
-    file !== undefined && plateReady && !pickerOpen && (effectiveStrategy !== "manual" || !!target);
+    file !== undefined &&
+    plateReady &&
+    !feeds.invalid &&
+    !pickerOpen &&
+    (effectiveStrategy !== "manual" || !!target);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (submitting.current || !canSubmit) return;
@@ -287,7 +299,10 @@ function AddJobForm({
     try {
       requireSessionVersion(session);
       if (effectiveStrategy === "manual" && target && policy === "safe") {
-        const report = await checkFleetCompatibility(file.id, [target.id]);
+        const report =
+          repeatedPlate == null
+            ? await checkFleetCompatibility(file.id, [target.id])
+            : await checkFleetCompatibility(file.id, [target.id], repeatedPlate);
         requireSessionVersion(session);
         const assessment = report.printers.find((printer) => printer.printer_id === target.id);
         if (report.file_id !== file.id || !assessment)
@@ -309,6 +324,10 @@ function AddJobForm({
           strategy: effectiveStrategy,
           printer_id: effectiveStrategy === "manual" ? target?.id : undefined,
           target_group: group || null,
+          ...(target &&
+            feeds.assignments[target.id]?.length && {
+              feed_assignment: feeds.assignments[target.id],
+            }),
           priority,
           compatibility_policy: policy,
           ...(spoolPlan.submitted.length > 0 && { spool_plan: spoolPlan.submitted }),
@@ -484,6 +503,7 @@ function AddJobForm({
               )}
             </>
           )}
+          {feeds.fields}
           {spoolPlan.inventoryFailed && (
             <ErrorState
               title={uiText("Couldn't load Spoolman spools.")}

@@ -3,6 +3,7 @@
 import hashlib
 import json
 from collections.abc import Iterator, Sequence
+from dataclasses import astuple, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TypeAlias
@@ -19,7 +20,18 @@ from app.modules.analytics.telemetry import TelemetrySample
 ARTIFACT = "printer-telemetry.jsonl"
 _BATCH = 4096
 _COLUMN_NAMES = tuple(column.name for column in TELEMETRY_LEDGER)
-_R_SQL = TypeAdapter(TelemetrySample)
+
+
+@dataclass(frozen=True)
+class LedgerRow(TelemetrySample):
+    """One archived ledger row: a sample and how long it covered."""
+
+    # Absent from backups taken before the interval was recorded; those rows
+    # were sampled every 5 seconds and restore as such.
+    cadence_seconds: int | None = None
+
+
+_R_SQL = TypeAdapter(LedgerRow)
 _Row: TypeAlias = Sequence
 
 
@@ -53,7 +65,7 @@ def export_ledger(path: Path) -> dict[str, int | str] | None:
     from app.modules.analytics.duckdb_projection import connect
 
     with connect(config.path) as engine:
-        if not engine.sql(
+        if not engine.execute(
             "SELECT 1 FROM information_schema.tables WHERE table_name = 'printer_telemetry'"
         ).fetchone():
             return None
@@ -64,8 +76,8 @@ def export_ledger(path: Path) -> dict[str, int | str] | None:
         return _write_rows(path, iter(lambda: cursor.fetchmany(_BATCH), []))
 
 
-def read_ledger_batches(path: Path) -> Iterator[list[TelemetrySample]]:
-    batch: list[TelemetrySample] = []
+def read_ledger_batches(path: Path) -> Iterator[list[LedgerRow]]:
+    batch: list[LedgerRow] = []
     previous: tuple[int, datetime] | None = None
     with path.open("rb") as file:
         while line := file.readline(8192):
@@ -98,6 +110,11 @@ def require_ledger_destination(path: Path) -> None:
         raise RuntimeError("backup_telemetry_destination_required")
 
 
+def _record(row: LedgerRow) -> tuple:
+    printer_id, sampled_at, *columns = astuple(row)
+    return (printer_id, ensure_utc(sampled_at).replace(tzinfo=None), *columns)
+
+
 def restore_ledger(path: Path) -> None:
     config = configured_analytics()
     if config is None:
@@ -112,10 +129,7 @@ def restore_ledger(path: Path) -> None:
         ensure_duckdb_ledger,
         insert_duckdb_records,
     )
-    from app.modules.analytics.telemetry import (
-        _ensure_duckdb_retention,
-        duckdb_record,
-    )
+    from app.modules.analytics.telemetry import _ensure_duckdb_retention
 
     batches = read_ledger_batches(path) if path.exists() else iter(())
     config.path.parent.mkdir(parents=True, exist_ok=True)
@@ -127,9 +141,7 @@ def restore_ledger(path: Path) -> None:
             _ensure_duckdb_retention(engine)
             engine.execute("DELETE FROM printer_telemetry_retention")
             for batch in batches:
-                insert_duckdb_records(
-                    engine, [duckdb_record(sample) for sample in batch]
-                )
+                insert_duckdb_records(engine, [_record(row) for row in batch])
             rebuild_duck_rollups(engine)
             engine.commit()
         except BaseException:

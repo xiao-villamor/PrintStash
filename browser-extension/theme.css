@@ -49,8 +49,15 @@
   --popup-strong: 650;
   --control-height: 36px;
   --gallery-thumbnail-width: 68px;
+  /* The app's motion tokens (DESIGN.md → Motion). Never type a raw timing. */
   --duration-press: 150ms;
+  --duration-fast: 200ms;
+  --duration-slow: 300ms;
+  --duration-library-enter: 240ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-library-enter: cubic-bezier(0.2, 0.6, 0.35, 1);
+  --scale-content-enter: 0.98;
+  --opacity-content-enter: 0.55;
 }
 
 @media (prefers-color-scheme: dark) {

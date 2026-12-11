@@ -28,6 +28,7 @@ const capabilityGroups = [
     keys: [
       ["can_live_status", "Live status"],
       ["can_measure_consumption", "Measured filament consumption"],
+      ["can_import_history", "Print history"],
     ],
   },
 ] as const;

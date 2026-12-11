@@ -100,6 +100,12 @@ html[data-panel] .popup:has(#view-capture:not([hidden])) {
   border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
   background: var(--muted);
   object-fit: cover;
+  opacity: 0;
+  transition: opacity var(--duration-slow) var(--ease-out);
+}
+
+.gallery-option img[data-loaded] {
+  opacity: 1;
 }
 
 .gallery-caption {
@@ -107,6 +113,17 @@ html[data-panel] .popup:has(#view-capture:not([hidden])) {
   align-items: center;
   gap: var(--space-4);
   padding: var(--space-4);
+}
+
+.gallery-cover-tag {
+  margin-inline-start: auto;
+  color: var(--accent-foreground);
+  font-size: var(--popup-secondary);
+  font-weight: var(--popup-strong);
+}
+
+.gallery-option:not([data-cover]) .gallery-cover-tag {
+  display: none;
 }
 
 .gallery-caption input {
@@ -693,7 +710,7 @@ button:disabled,
 }
 
 #view-settings {
-  gap: var(--space-12);
+  gap: var(--space-8);
 }
 
 main:has(#view-settings:not([hidden])) {
@@ -788,7 +805,8 @@ main:has(#view-settings:not([hidden])) {
 }
 
 .settings-row {
-  padding-block: var(--space-12);
+  /* Tight rows keep Settings and its footer inside the 600px toolbar popup. */
+  padding-block: var(--space-8);
   border-bottom: 1px solid var(--border);
 }
 
@@ -1067,5 +1085,77 @@ main:has(#view-settings:not([hidden])) {
 @media (max-width: 300px) {
   html[data-panel] .launcher-look {
     grid-template-columns: 1fr;
+  }
+}
+
+/* One bar for the whole selection; the step above names the file in flight. */
+.transfer-progress {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.transfer-bar {
+  overflow: hidden;
+  height: var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--muted);
+}
+
+.transfer-fill {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  transform: scaleX(var(--transfer-fraction, 0));
+  transform-origin: left center;
+  transition: transform var(--duration-fast) linear;
+}
+
+.transfer-bytes {
+  color: var(--muted-foreground);
+  font-size: var(--popup-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.transfer-bytes:empty {
+  display: none;
+}
+
+/* Press and hover feedback, as in the app (DESIGN.md → Motion). */
+button,
+label.file-picker-button,
+.candidate-option,
+.segments span,
+#collection-options li,
+.gallery-option {
+  transition-property: background-color, border-color, color, transform;
+  transition-duration: var(--duration-press);
+  transition-timing-function: var(--ease-out);
+}
+
+button:active:not(:disabled),
+.file-picker input:enabled + label.file-picker-button:active {
+  transform: scale(0.98);
+}
+
+.gallery-option:active {
+  transform: scale(0.99);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  label.file-picker-button,
+  .candidate-option,
+  .segments span,
+  #collection-options li,
+  .gallery-option,
+  .gallery-option img,
+  .transfer-fill {
+    transition: none;
+  }
+
+  button:active:not(:disabled),
+  .file-picker input:enabled + label.file-picker-button:active,
+  .gallery-option:active {
+    transform: none;
   }
 }

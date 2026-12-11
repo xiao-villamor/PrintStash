@@ -1,3 +1,4 @@
+import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import type { PlannedSpoolRead, ReportedSpoolRead } from "@/types";
 
@@ -14,7 +15,7 @@ function spoolText(spool: { spool_id: number; spool_name: string | null }): stri
 function plannedText(spool: PlannedSpoolRead): string {
   return spool.tool_index === null
     ? spoolText(spool)
-    : `${uiText("Tool {value1}", { value1: String(spool.tool_index) })}: ${spoolText(spool)}`;
+    : uiText("printJob.toolSpool", { tool: spool.tool_index, spool: spoolText(spool) });
 }
 
 /**
@@ -29,23 +30,23 @@ export function PrintJobSpools({
   planned: readonly PlannedSpoolRead[];
   reported: readonly ReportedSpoolRead[];
 }) {
+  useUiLocale();
   if (planned.length === 0 && reported.length === 0) return null;
   const providers = [...new Set(reported.map((spool) => spool.provider))];
   return (
     <dl className="grid gap-0.5 text-sm text-muted-foreground">
       {planned.length > 0 && (
         <div className="flex flex-wrap gap-x-1.5">
-          <dt>{uiText("Planned spools")}:</dt>
+          <dt>{uiText("printJob.plannedSpoolsLabel")}</dt>
           <dd className="break-words">{planned.map(plannedText).join(" · ")}</dd>
         </div>
       )}
       {providers.map((provider) => (
         <div key={provider} className="flex flex-wrap gap-x-1.5">
           <dt>
-            {uiText("Reported by {value1}", {
-              value1: PROVIDER_LABELS.get(provider) ?? provider,
+            {uiText("printJob.reportedSpoolsLabel", {
+              provider: PROVIDER_LABELS.get(provider) ?? provider,
             })}
-            :
           </dt>
           <dd className="break-words">
             {reported

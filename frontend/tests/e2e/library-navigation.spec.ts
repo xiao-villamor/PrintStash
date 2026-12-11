@@ -423,7 +423,7 @@ test.describe("Library navigation", () => {
         aModelListItem({ id: 100 + index, name: `First ${index}` }),
       );
       // Keep the next-page sentinel offscreen while refresh restores the anchor,
-      // and every loaded card native (60 at most) so the inserted one mounts.
+      // and every card native (a total of 60 at most) so the inserted one mounts.
       const second = Array.from({ length: 39 }, (_, index) =>
         aModelListItem({ id: 200 + index, name: `Second ${index}` }),
       );
@@ -455,7 +455,7 @@ test.describe("Library navigation", () => {
             items: models
               .filter((model) => !(changed && model.id === removed))
               .map((model) => ({ kind: "model", model })),
-            total: first.length + second.length + 20,
+            total: first.length + second.length + 1,
             next_cursor: cursor ? "unvisited-third" : changed ? "second-new" : "second-old",
             browse_revision: changed ? "r2" : "r1",
             authorization_revision: "a1",
@@ -464,10 +464,16 @@ test.describe("Library navigation", () => {
         });
       });
       await page.goto("/?c=maraio&type=all&sort=name-asc");
-      await scrollToEnd(page);
+      // Read into the second page but stay well short of the grid's foot: a
+      // refresh re-reads the pages the reader loaded and never the third.
       await page
         .getByRole("main")
-        .getByRole("link", { name: /Second 10/ })
+        .getByRole("link", { name: /First 19/ })
+        .first()
+        .scrollIntoViewIfNeeded();
+      await page
+        .getByRole("main")
+        .getByRole("link", { name: /Second 0/ })
         .first()
         .scrollIntoViewIfNeeded();
       const bookmark = await page.getByRole("main").evaluate((main) => {

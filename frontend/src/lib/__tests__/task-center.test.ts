@@ -611,6 +611,42 @@ describe("groupUploadJobs", () => {
     );
   });
 
+  it.each([
+    { locale: "de" as const, folders: "thingi10k/part · 7 Ordner" },
+    { locale: "zh-CN" as const, folders: "thingi10k/part · 7 个文件夹" },
+  ])("translates the listed folder count in $locale", async ({ locale, folders }) => {
+    const { setLocale } = await import("@/lib/locale");
+    setLocale(locale);
+
+    expect(tc.listingLocation("thingi10k/part · 7 folders")).toBe(folders);
+  });
+
+  it("keeps a location that carries no folder count", async () => {
+    const { setLocale } = await import("@/lib/locale");
+    setLocale("de");
+
+    expect(tc.listingLocation("7 folders/part.stl")).toBe("7 folders/part.stl");
+  });
+
+  it("omits the location separator when the remote listing has no current location", async () => {
+    tc.trackImportJob("remote-scan", "Remote scan");
+    listJobs.mockResolvedValue([
+      aJob({
+        job_id: "remote-scan",
+        kind: "sources.scan",
+        state: "running",
+        stage: "discovering",
+        processed: 0,
+        current_item: null,
+      }),
+    ]);
+    await tc.syncImportJobs();
+
+    expect(tc.taskDetail(tc.listTasks()[0])).toBe(
+      "Listing the remote source · 0 files found · continues in background",
+    );
+  });
+
   it("keeps unknown grouped progress pending", async () => {
     const taskId = tc.createTask({ title: "Upload Benchy", expectedJobCount: 2 });
     tc.linkTaskToJob(taskId, "mesh-job");
@@ -1100,6 +1136,28 @@ describe("syncImportJobs", () => {
 
     expect(tc.taskDetail(tc.listTasks()[0])).toBe(
       "Publishing backup to Offsite · continues in background",
+    );
+  });
+
+  it("keeps a backup destination named like a catalog entry", async () => {
+    const { setLocale, translate } = await import("@/lib/locale");
+    listJobs.mockResolvedValue([
+      aJob({
+        job_id: "scheduled-backup",
+        kind: "backups.automatic",
+        state: "running",
+        stage: "publishing",
+        current_item: "Backups",
+      }),
+    ]);
+    await tc.syncImportJobs();
+
+    setLocale("zh-CN");
+
+    expect(tc.taskDetail(tc.listTasks()[0])).toBe(
+      translate("zh-CN", "Publishing backup to {destination} · continues in background", {
+        destination: "Backups",
+      }),
     );
   });
 
@@ -1866,6 +1924,24 @@ describe("task localization", () => {
     vi.resetModules();
     const reloaded = await loadTaskCenter();
     expect(reloaded.taskTitle(reloaded.listTasks()[0])).toBe("Cargar Files {value2}");
+  });
+
+  it("relocalizes the queued stage of a linked upload without a progress report", async () => {
+    const { setLocale, translate } = await import("@/lib/locale");
+    const id = tc.createTask({ title: "Test upload" });
+    tc.linkTaskToJob(id, "queued-upload");
+    listJobs.mockResolvedValue([aJob({ job_id: "queued-upload", state: "queued", stage: null })]);
+    await tc.syncImportJobs();
+
+    setLocale("zh-CN");
+
+    expect(tc.taskDetail(tc.listTasks()[0])).toBe(
+      translate("zh-CN", "{stage}{count}{item} · continues in background", {
+        stage: translate("zh-CN", "pending"),
+        count: "",
+        item: "",
+      }),
+    );
   });
 
   it("translates legacy controlled task titles", async () => {

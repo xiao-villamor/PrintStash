@@ -3,9 +3,8 @@
 import { ReadFailure } from "@/components/read-failure";
 import { ErrorState } from "@/components/ui/error-state";
 import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
-import { knownUiText } from "@/lib/locale";
-
-import { uiText } from "@/lib/locale";
+import { getErrorMessage } from "@/lib/errors";
+import { isMessageKey, knownUiText, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { lazy, Suspense, useId, useState } from "react";
@@ -71,6 +70,14 @@ const OUTCOME_DOT = {
   cancelled: "bg-warning",
 } satisfies Record<RecordOutcome, string>;
 
+function printJobErrorText(job: ModelPrintJobRead, error: string): string {
+  if (job.source === "manual") return error;
+  const key = `printHistory.error.${error}`;
+  if (isMessageKey(key)) return uiText(key);
+  // Printer history can carry a recorded diagnostic sentence or a stable code.
+  return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(error) ? getErrorMessage(error) : error;
+}
+
 export function PrintHistorySection({
   jobs,
   modelName,
@@ -110,9 +117,7 @@ export function PrintHistorySection({
   // Manual form state
   const printersQuery = usePrinters();
   const printers = printersQuery.data ?? [];
-  const importPrinters = printers.filter(
-    (printer) => printer.provider === "moonraker" && printer.moonraker_url,
-  );
+  const importPrinters = printers.filter((printer) => printer.capabilities.can_import_history);
   // `null` is "nothing selected"; the empty-string the <select> needs for that is
   // produced at the JSX boundary, so the ids stay numbers everywhere else.
   const [selectedPrinterId, setSelectedPrinterId] = useState<number | null>(null);
@@ -139,7 +144,9 @@ export function PrintHistorySection({
 
   // Auto mode state
   const [importing, setImporting] = useState(false);
-  const [importResults, setImportResults] = useState<{ filename: string; imported: boolean }[]>([]);
+  const [importResults, setImportResults] = useState<
+    { filename: string; startTime: number | null; imported: boolean }[]
+  >([]);
   const [importDone, setImportDone] = useState(false);
 
   function openAdd() {
@@ -225,7 +232,13 @@ export function PrintHistorySection({
     setImportDone(false);
     try {
       const results = await importPrintJobsFromPrinter(modelId, selectedPrinterId);
-      setImportResults(results.map((r) => ({ filename: r.filename, imported: r.imported })));
+      setImportResults(
+        results.map((r) => ({
+          filename: r.filename,
+          startTime: r.start_time ?? null,
+          imported: r.imported,
+        })),
+      );
       setImportDone(true);
       const imported = results.filter((r) => r.imported).length;
       if (imported > 0) {
@@ -560,7 +573,7 @@ export function PrintHistorySection({
               <div className="space-y-2">
                 <p className="text-xs text-on-surface-variant">
                   {uiText(
-                    "Fetch recent print history from a Moonraker printer and import jobs matching this model's G-code files.",
+                    "Read the print history a printer keeps and import the runs of this model's G-code files.",
                   )}
                 </p>
                 {printersQuery.isPending ? (
@@ -575,7 +588,7 @@ export function PrintHistorySection({
                 ) : importPrinters.length === 0 ? (
                   <div className="space-y-3 border-t border-border pt-3">
                     <p className="text-sm">
-                      {uiText("No Moonraker printer is available to import history.")}
+                      {uiText("No printer that keeps a print history is available.")}
                     </p>
                     <Button variant="outline" size="sm" onClick={openAdd}>
                       {uiText("Add record manually")}
@@ -601,7 +614,10 @@ export function PrintHistorySection({
                 {importDone && importResults.length > 0 && (
                   <div className="space-y-1">
                     {importResults.map((r) => (
-                      <div key={r.filename} className="flex items-center gap-2 text-xs">
+                      <div
+                        key={`${r.filename}:${r.startTime ?? ""}`}
+                        className="flex items-center gap-2 text-xs"
+                      >
                         {r.imported ? (
                           <CheckCircle2 className="h-3.5 w-3.5 text-success shrink-0" />
                         ) : (
@@ -726,7 +742,11 @@ export function PrintHistorySection({
                           onSaved={onCategorySaved}
                         />
                       )}
-                      {job.error && <p className="break-words text-sm text-error">{job.error}</p>}
+                      {job.error && (
+                        <p className="break-words text-sm text-error">
+                          {printJobErrorText(job, job.error)}
+                        </p>
+                      )}
                     </div>
                   </article>
                 );

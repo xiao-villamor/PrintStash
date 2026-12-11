@@ -1,7 +1,7 @@
 # PrintStash — agent guide
 
-PrintStash is a self-hosted 3D print library for Models, Artifacts, Revisions,
-printers, and filament. Keep the local-first installation usable with SQLite
+PrintStash is a self-hosted 3D printing workspace, from model library to
+printer: Models, Artifacts, Revisions, printers, and filament. Keep the local-first installation usable with SQLite
 and local storage. PostgreSQL and S3 are optional. Keep queues and cloud
 services out of the default deployment.
 
@@ -46,7 +46,7 @@ Rows are cumulative. Revisit the relevant routes if the scope grows.
 | --- | --- |
 | Any production code change, including ownership and failure handling | [implementation-principles](.agents/skills/implementation-principles/SKILL.md), with [codebase-design](.agents/skills/codebase-design/SKILL.md) |
 | Module placement, dependency boundaries, or a shared package | [codebase-architecture](.agents/skills/codebase-architecture/SKILL.md) |
-| Backend, configuration, database, Jobs, or printer providers | [backend-engineering](.agents/skills/backend-engineering/SKILL.md) and its matching references |
+| Backend, configuration, packaging, database, Jobs, or printer providers | [backend-engineering](.agents/skills/backend-engineering/SKILL.md) and its matching references |
 | React, UI, routing, or motion | [frontend-engineering](.agents/skills/frontend-engineering/SKILL.md), plus [ui-capture](.agents/skills/ui-capture/SKILL.md) for visual and motion checks |
 | UI design, visual feedback, or accessibility review | [printstash-design](.agents/skills/printstash-design/SKILL.md) |
 | API, events, or server-backed reads and writes | [frontend-backend-integration](.agents/skills/frontend-backend-integration/SKILL.md) |

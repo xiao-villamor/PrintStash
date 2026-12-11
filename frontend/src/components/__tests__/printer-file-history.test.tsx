@@ -270,6 +270,14 @@ describe("Printer files", () => {
 });
 
 describe("Printer Jobs", () => {
+  it("uses the German noun for the print history column", () => {
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[completed]} />, {
+      locale: "de",
+    });
+
+    expect(screen.getByRole("columnheader", { name: "Druck" })).toBeVisible();
+  });
+
   it("qualifies a completed external run with no recorded start", () => {
     renderApp(
       <PrinterJobHistory
@@ -343,6 +351,26 @@ describe("Printer Jobs", () => {
     const button = within(row).getByRole("button", { name: "Prime tower" });
     expect(button).toHaveFocus();
     expect(button).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("describes each feed's printer-estimated spool use in plain words", () => {
+    const fed = {
+      ...completed,
+      feed_assignment: [
+        {
+          filament_index: 0,
+          slot_key: "ams:0:0",
+          expected_material: "PLA",
+          expected_color: "#445566FF",
+          expected_tray_uuid: null,
+          spool_replaced: false,
+          printer_estimated_usage_pct_points: 12,
+        },
+      ],
+    };
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[fed]} />);
+    const run = within(screen.getByRole("complementary", { name: "Selected run" }));
+    expect(run.getByText("Used about 12% of the spool (printer estimate)")).toBeVisible();
   });
 
   it("retains the full instant behind a compact row timestamp", () => {

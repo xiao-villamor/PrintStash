@@ -1,8 +1,17 @@
 import { downloadProgress, type ByteProgress } from "./transfer-progress.ts";
 import type { BrowserCaptureMessage } from "./capture-adapter.ts";
 import type { BrowserCaptureFile } from "./capture-transport.ts";
+import { CaptureFailure, isAbort, type CaptureRecovery } from "./capture-failure.ts";
 
-export class MarketplaceDownloadError extends Error {}
+/** A marketplace download the provider refused or could not complete. */
+export class MarketplaceDownloadError extends CaptureFailure {
+  constructor(message: string, recovery: CaptureRecovery = "attach_file") {
+    super("capture_download_failed", message, recovery, {
+      providerCode: recovery === "sign_in" ? "auth_required" : "request_failed",
+    });
+    this.name = "MarketplaceDownloadError";
+  }
+}
 
 /** Downloads only from adapter-approved hosts. Signed URLs and bytes stay in memory. */
 export async function downloadMarketplaceFile(options: {
@@ -29,11 +38,20 @@ export async function downloadMarketplaceFile(options: {
   signal?.throwIfAborted();
   await options.ensureOriginPermission(`${url.origin}/*`);
   signal?.throwIfAborted();
-  const response = await (options.fetchImpl ?? fetch)(url.href, {
-    credentials: "omit",
-    redirect: "error",
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await (options.fetchImpl ?? fetch)(url.href, {
+      credentials: "omit",
+      redirect: "error",
+      signal,
+    });
+  } catch (error) {
+    if (isAbort(error)) throw error;
+    throw new MarketplaceDownloadError(
+      `${provider} could not be reached. Import again, or download the file and attach it.`,
+      "retry",
+    );
+  }
   return readMarketplaceFile(response, candidate, provider, signal, options.progress);
 }
 

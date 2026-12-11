@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from .bambu_feeds import ProjectFeeds
+from .history import HistoryPage
 from .models import (
     MotionAxis,
     PrinterConfig,
@@ -64,7 +67,13 @@ class PrinterClient(Protocol):
 @runtime_checkable
 class ProjectPrintClient(Protocol):
     async def start_project(
-        self, remote_filename: str, plate_index: int, subtask_id: str
+        self,
+        remote_filename: str,
+        plate_index: int,
+        subtask_id: str,
+        *,
+        feeds: ProjectFeeds | None = None,
+        on_validated: Callable[[dict[str, Any]], None] | None = None,
     ) -> Mapping[str, Any]: ...
 
 
@@ -73,6 +82,21 @@ class ArtifactCaptureClient(Protocol):
     async def download_artifact(
         self, remote_path: str, destination: Path, *, max_bytes: int
     ) -> None: ...
+
+
+@runtime_checkable
+class PrintHistoryClient(Protocol):
+    """A printer that keeps its own record of finished runs.
+
+    ``print_history`` returns at most ``limit`` finished runs that started
+    strictly after ``since`` (all of them when ``since`` is None), oldest
+    first, so a caller continues from the last run's start without reading it
+    again. Implementations read only; they never alter the printer's history.
+    """
+
+    async def print_history(
+        self, *, since: datetime | None, limit: int
+    ) -> HistoryPage: ...
 
 
 @runtime_checkable

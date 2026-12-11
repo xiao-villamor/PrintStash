@@ -52,6 +52,7 @@ const ATTRIBUTES = new Set([
   "hint",
   "help",
   "emptyText",
+  "desc",
   "cancelLabel",
   "closeLabel",
 ]);

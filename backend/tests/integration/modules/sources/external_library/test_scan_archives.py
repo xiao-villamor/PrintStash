@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import (
     Collection,
@@ -58,10 +58,16 @@ def _drop(folder: Path, name: str, data: bytes = b"archive bytes") -> Path:
 
 
 def _listed(session: Session) -> dict[str, str | None]:
-    """Each listed archive's source key and its collection's path (a slug)."""
+    """Each listed archive's source key and its collection's path (a slug), by key.
+
+    Ordered explicitly: an unordered read follows the query plan, which the
+    shared test database's statistics can change between runs.
+    """
     session.expire_all()
     rows = session.exec(
-        select(SourceArchive.source_key, Collection.path).join(Collection, isouter=True)
+        select(SourceArchive.source_key, Collection.path)
+        .join(Collection, isouter=True)
+        .order_by(col(SourceArchive.source_key))
     ).all()
     return dict(rows)
 

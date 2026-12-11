@@ -24,7 +24,15 @@ export interface GcodePlateMetadata {
   nozzle_diameter_mm?: number | null;
 }
 
+export interface PlateFilament {
+  tool_index: number;
+  material_type: string | null;
+  color_hex: string | null;
+  used_g: number | null;
+}
+
 export interface GcodePlates {
+  filaments_by_plate?: Record<number, PlateFilament[]>;
   plates: number[];
   identities: GcodePlateIdentity[];
   plate_metadata: { number: number; metadata: GcodePlateMetadata }[];

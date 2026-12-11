@@ -101,10 +101,21 @@ class TestSendToPrinter:
             bambu_access_code="access",
         )
 
-        with patch(
-            "app.modules.printing.printer_provider.BambuLanProvider.query_status",
-            new_callable=AsyncMock,
-            return_value={"result": {"status": {"print_stats": {"state": "printing"}}}},
+        # The file exists; the printer state decides, under the dispatch lease.
+        with (
+            patch(
+                "app.api.v1.printers.get_backend",
+                return_value=type(
+                    "FB", (), {"exists": staticmethod(lambda _p: True)}
+                )(),
+            ),
+            patch(
+                "app.modules.printing.printer_provider.BambuLanProvider.query_status",
+                new_callable=AsyncMock,
+                return_value={
+                    "result": {"status": {"print_stats": {"state": "printing"}}}
+                },
+            ),
         ):
             resp = client.post(
                 f"/api/v1/printers/{p.id}/send",
@@ -112,7 +123,7 @@ class TestSendToPrinter:
                 headers=auth_headers,
             )
 
-        assert resp.status_code == 409
+        assert resp.status_code == 409, resp.json()
         assert resp.json()["detail"] == "printer_not_ready"
         jobs = db_session.exec(
             select(PrintJob).where(PrintJob.printer_id == p.id)
@@ -322,10 +333,19 @@ class TestSendToPrinter:
             bambu_access_code="access",
         )
 
-        with patch(
-            "app.modules.printing.printer_provider.BambuLanProvider.query_status",
-            new_callable=AsyncMock,
-            side_effect=ProviderError("boom", code="printer_offline"),
+        # The file exists; the printer state decides, under the dispatch lease.
+        with (
+            patch(
+                "app.api.v1.printers.get_backend",
+                return_value=type(
+                    "FB", (), {"exists": staticmethod(lambda _p: True)}
+                )(),
+            ),
+            patch(
+                "app.modules.printing.printer_provider.BambuLanProvider.query_status",
+                new_callable=AsyncMock,
+                side_effect=ProviderError("boom", code="printer_offline"),
+            ),
         ):
             resp = client.post(
                 f"/api/v1/printers/{p.id}/send",

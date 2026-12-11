@@ -1,5 +1,6 @@
 import type { ByteProgress } from "./transfer-progress.ts";
-import { downloadMarketplaceFile } from "./marketplace-download.ts";
+import { downloadMarketplaceFile, MarketplaceDownloadError } from "./marketplace-download.ts";
+import type { ProviderAdapter, ProviderPage, VisiblePage } from "./provider-adapter.ts";
 import {
   buildBrowserCaptureMessage,
   type BrowserCaptureMessage,
@@ -7,7 +8,7 @@ import {
 } from "./capture-adapter.ts";
 import type { BrowserCaptureFile } from "./capture-transport.ts";
 
-export class ThangsCaptureError extends Error {}
+export class ThangsCaptureError extends MarketplaceDownloadError {}
 
 export type ThangsPageResult =
   | { ok: true; kind: "metadata"; source: BrowserSourceMetadata; filename: string }
@@ -147,21 +148,17 @@ export function thangsCaptureFromPage(
   };
 }
 
-export async function downloadThangsCandidate(options: {
-  candidate: BrowserCaptureMessage["candidates"][number];
-  result: ThangsPageResult;
-  ensureOriginPermission(origin: string): Promise<void>;
-  signal?: AbortSignal;
-  progress?: ByteProgress;
-  fetchImpl?: typeof fetch;
-}): Promise<BrowserCaptureFile> {
-  const { result, candidate } = options;
+/** The archive URL Thangs issued for the model, or why it cannot be downloaded. */
+export function thangsDownloadUrl(
+  candidate: BrowserCaptureMessage["candidates"][number],
+  result: ThangsPageResult,
+): string {
   if (!result.ok)
-    throw new ThangsCaptureError(
-      result.code === "sign_in_required"
-        ? "Sign in to Thangs in this tab, then retry."
-        : "Thangs did not authorize this download. Check ownership and your download allowance on the site.",
-    );
+    throw result.code === "sign_in_required"
+      ? new ThangsCaptureError("Sign in to Thangs in this tab, then retry.", "sign_in")
+      : new ThangsCaptureError(
+          "Thangs did not authorize this download. Check ownership and your download allowance on the site.",
+        );
   if (result.kind !== "download") throw new ThangsCaptureError("Thangs download contract changed.");
   const url = new URL(result.url);
   if (
@@ -177,10 +174,63 @@ export async function downloadThangsCandidate(options: {
     throw new ThangsCaptureError(
       "Thangs returned a different file format or download host. Refresh the file selection.",
     );
+  return url.href;
+}
+
+export async function downloadThangsCandidate(options: {
+  candidate: BrowserCaptureMessage["candidates"][number];
+  result: ThangsPageResult;
+  ensureOriginPermission(origin: string): Promise<void>;
+  signal?: AbortSignal;
+  progress?: ByteProgress;
+  fetchImpl?: typeof fetch;
+}): Promise<BrowserCaptureFile> {
   return downloadMarketplaceFile({
     ...options,
-    url: result.url,
+    url: thangsDownloadUrl(options.candidate, options.result),
     provider: "Thangs",
     allowedHosts: ["storage.googleapis.com"],
   });
+}
+
+export const THANGS_DOWNLOAD_ORIGINS = ["https://storage.googleapis.com/*"];
+
+/** Thangs issues one archive per model inside the page. */
+export function thangsProvider(): ProviderAdapter<ThangsPageResult> {
+  return {
+    label: "Thangs",
+    async discover(page: ProviderPage, visible: VisiblePage) {
+      const capture = buildBrowserCaptureMessage({
+        provider: "Thangs",
+        pageUrl: page.url,
+        pageTitle: visible.pageTitle,
+        jsonLd: visible.jsonLd,
+      });
+      const modelId = capture.source.source_item_id;
+      if (!modelId) return capture;
+      const result = await page.inPage(requestThangsInMainWorld, [
+        { modelId, operation: "metadata" },
+      ]);
+      return result ? thangsCaptureFromPage(page.url, result) : capture;
+    },
+    async resolve(page, draft, selected) {
+      const modelId = draft.source.source_item_id;
+      if (!modelId) throw new ThangsCaptureError("Reopen the Thangs model page to continue.");
+      const result = await page.inPage(requestThangsInMainWorld, [
+        { modelId, operation: "download" },
+      ]);
+      if (!result) throw new ThangsCaptureError("Thangs did not return a download response.");
+      for (const candidate of selected) thangsDownloadUrl(candidate, result);
+      await page.requireOrigins(THANGS_DOWNLOAD_ORIGINS);
+      return new Map(selected.map((candidate) => [candidate.id, result]));
+    },
+    download: (page, candidate, result, transfer) =>
+      downloadThangsCandidate({
+        candidate,
+        result,
+        ensureOriginPermission: (origin) => page.requireOrigins([origin]),
+        signal: transfer.signal,
+        progress: transfer.progress,
+      }),
+  };
 }
