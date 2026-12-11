@@ -1677,6 +1677,14 @@
             "$ref": "#/components/schemas/CompatibilityPolicy",
             "default": "safe"
           },
+          "feed_assignment": {
+            "items": {
+              "$ref": "#/components/schemas/FeedSelection"
+            },
+            "maxItems": 256,
+            "title": "Feed Assignment",
+            "type": "array"
+          },
           "file_id": {
             "exclusiveMinimum": 0.0,
             "title": "File Id",
@@ -6182,6 +6190,18 @@
             "title": "File Id",
             "type": "integer"
           },
+          "plate_index": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plate Index"
+          },
           "printer_ids": {
             "items": {
               "type": "integer"
@@ -6642,6 +6662,108 @@
           "message"
         ],
         "title": "ConsoleEntry",
+        "type": "object"
+      },
+      "ConversionProperty": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "member": {
+            "title": "Member",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "enum": [
+                  "preset_resolution",
+                  "source_baseline",
+                  "fork_specific",
+                  "target_drops_setting"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "scope": {
+            "enum": [
+              "member",
+              "project_setting",
+              "model_setting",
+              "painting"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "source_value": {
+            "$ref": "#/components/schemas/JsonValue"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FidelityStatus"
+          },
+          "target_value": {
+            "$ref": "#/components/schemas/JsonValue"
+          }
+        },
+        "required": [
+          "scope",
+          "member",
+          "key",
+          "status"
+        ],
+        "title": "ConversionProperty",
+        "type": "object"
+      },
+      "ConversionReport": {
+        "properties": {
+          "direction": {
+            "enum": [
+              "orca_to_bambu",
+              "bambu_to_orca"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "properties": {
+            "items": {
+              "$ref": "#/components/schemas/ConversionProperty"
+            },
+            "title": "Properties",
+            "type": "array"
+          }
+        },
+        "required": [
+          "direction",
+          "properties"
+        ],
+        "title": "ConversionReport",
+        "type": "object"
+      },
+      "ConversionReview": {
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/ConversionReport"
+          },
+          "target": {
+            "$ref": "#/components/schemas/ProjectSlicer"
+          }
+        },
+        "required": [
+          "target",
+          "digest",
+          "report"
+        ],
+        "title": "ConversionReview",
         "type": "object"
       },
       "CostedMaterial": {
@@ -7332,6 +7454,23 @@
         "title": "DismissInsight",
         "type": "object"
       },
+      "DispatchOutcomeResolution": {
+        "properties": {
+          "resolution": {
+            "enum": [
+              "printed",
+              "did_not_print"
+            ],
+            "title": "Resolution",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resolution"
+        ],
+        "title": "DispatchOutcomeResolution",
+        "type": "object"
+      },
       "DocumentCreate": {
         "additionalProperties": false,
         "description": "Create a markdown document. Binary docs come in via the upload endpoint.",
@@ -7843,6 +7982,29 @@
         "title": "EditingBase",
         "type": "object"
       },
+      "EmbeddedConversion": {
+        "description": "Conversion provenance claimed by the uploaded package.",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "orca_to_bambu",
+              "bambu_to_orca"
+            ],
+            "title": "Direction",
+            "type": "string"
+          }
+        },
+        "required": [
+          "direction",
+          "digest"
+        ],
+        "title": "EmbeddedConversion",
+        "type": "object"
+      },
       "EndpointProposal": {
         "additionalProperties": false,
         "properties": {
@@ -8316,6 +8478,128 @@
         ],
         "title": "FailureDomainDeclarationInput",
         "type": "object"
+      },
+      "FeedAssignmentRead": {
+        "properties": {
+          "expected_color": {
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Expected Color",
+            "type": "string"
+          },
+          "expected_material": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Material",
+            "type": "string"
+          },
+          "expected_tray_uuid": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Tray Uuid"
+          },
+          "filament_index": {
+            "exclusiveMaximum": 256.0,
+            "minimum": 0.0,
+            "title": "Filament Index",
+            "type": "integer"
+          },
+          "printer_estimated_usage_pct_points": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Estimated Usage Pct Points"
+          },
+          "slot_key": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Slot Key",
+            "type": "string"
+          },
+          "spool_replaced": {
+            "title": "Spool Replaced",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "filament_index",
+          "slot_key",
+          "expected_material",
+          "expected_color",
+          "spool_replaced"
+        ],
+        "title": "FeedAssignmentRead",
+        "type": "object"
+      },
+      "FeedSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_color": {
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Expected Color",
+            "type": "string"
+          },
+          "expected_material": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Material",
+            "type": "string"
+          },
+          "expected_tray_uuid": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Tray Uuid"
+          },
+          "filament_index": {
+            "exclusiveMaximum": 256.0,
+            "minimum": 0.0,
+            "title": "Filament Index",
+            "type": "integer"
+          },
+          "slot_key": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Slot Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "filament_index",
+          "slot_key",
+          "expected_material",
+          "expected_color"
+        ],
+        "title": "FeedSelection",
+        "type": "object"
+      },
+      "FidelityStatus": {
+        "enum": [
+          "preserved",
+          "translated",
+          "lost",
+          "refused",
+          "unverified"
+        ],
+        "title": "FidelityStatus",
+        "type": "string"
       },
       "FigurePanel": {
         "additionalProperties": false,
@@ -9918,6 +10202,16 @@
       "GcodePlatesRead": {
         "description": "Numbers of the sliced plates actually present in a 3MF archive.",
         "properties": {
+          "filaments_by_plate": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/PlateFilamentRead"
+              },
+              "type": "array"
+            },
+            "title": "Filaments By Plate",
+            "type": "object"
+          },
           "identities": {
             "items": {
               "$ref": "#/components/schemas/GcodePlateIdentityRead"
@@ -11983,6 +12277,7 @@
         "title": "JogPrinter",
         "type": "object"
       },
+      "JsonValue": {},
       "LaneName": {
         "description": "A lane: a concurrency class of work, and the engine queue behind it.",
         "enum": [
@@ -13413,6 +13708,17 @@
             ],
             "title": "Observed At"
           },
+          "remain_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remain Percent"
+          },
           "slot_key": {
             "title": "Slot Key",
             "type": "string"
@@ -13471,6 +13777,28 @@
               }
             ],
             "title": "Tool Key"
+          },
+          "tray_info_idx": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tray Info Idx"
+          },
+          "tray_uuid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tray Uuid"
           }
         },
         "required": [
@@ -19921,6 +20249,55 @@
         "title": "PlateEstimate",
         "type": "object"
       },
+      "PlateFilamentRead": {
+        "properties": {
+          "color_hex": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Hex"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
+          },
+          "tool_index": {
+            "title": "Tool Index",
+            "type": "integer"
+          },
+          "used_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used G"
+          }
+        },
+        "required": [
+          "tool_index",
+          "material_type",
+          "color_hex",
+          "used_g"
+        ],
+        "title": "PlateFilamentRead",
+        "type": "object"
+      },
       "PlateRegionRead": {
         "description": "A plate's rectangle of the build, in the package's millimetres.",
         "properties": {
@@ -20831,6 +21208,13 @@
             ],
             "title": "External Total Layers"
           },
+          "feed_assignment": {
+            "items": {
+              "$ref": "#/components/schemas/FeedAssignmentRead"
+            },
+            "title": "Feed Assignment",
+            "type": "array"
+          },
           "file_id": {
             "title": "File Id",
             "type": "integer"
@@ -20846,6 +21230,17 @@
               }
             ],
             "title": "Finished At"
+          },
+          "hold_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Reason"
           },
           "id": {
             "title": "Id",
@@ -21272,6 +21667,13 @@
               }
             ],
             "title": "Filament G"
+          },
+          "filaments": {
+            "items": {
+              "$ref": "#/components/schemas/PlateFilamentRead"
+            },
+            "title": "Filaments",
+            "type": "array"
           },
           "file_id": {
             "title": "File Id",
@@ -24022,6 +24424,16 @@
       },
       "ProjectProfile": {
         "properties": {
+          "embedded_conversion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmbeddedConversion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "infill_percent": {
             "anyOf": [
               {
@@ -24096,6 +24508,17 @@
                 "type": "null"
               }
             ]
+          },
+          "slicer_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slicer Version"
           },
           "wall_loops": {
             "anyOf": [
@@ -24605,6 +25028,14 @@
             "$ref": "#/components/schemas/CompatibilityPolicy",
             "default": "safe"
           },
+          "feed_assignment": {
+            "items": {
+              "$ref": "#/components/schemas/FeedSelection"
+            },
+            "maxItems": 256,
+            "title": "Feed Assignment",
+            "type": "array"
+          },
           "file_id": {
             "exclusiveMinimum": 0.0,
             "title": "File Id",
@@ -24734,6 +25165,21 @@
               }
             ],
             "title": "Expected Updated At"
+          },
+          "feed_assignment": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FeedSelection"
+                },
+                "maxItems": 256,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feed Assignment"
           },
           "printer_id": {
             "anyOf": [
@@ -26153,11 +26599,18 @@
       },
       "SendToPrinter": {
         "additionalProperties": false,
-        "description": "Upload (and optionally start) an Artifact.\n\nSpool labels are caller-supplied (the UI already has the spool list) and\ncached for readable history without a backend Spoolman round-trip.",
         "properties": {
           "compatibility_policy": {
             "$ref": "#/components/schemas/CompatibilityPolicy",
             "default": "safe"
+          },
+          "feed_assignment": {
+            "items": {
+              "$ref": "#/components/schemas/FeedSelection"
+            },
+            "maxItems": 256,
+            "title": "Feed Assignment",
+            "type": "array"
           },
           "file_id": {
             "exclusiveMinimum": 0.0,
@@ -28167,6 +28620,14 @@
       "StartPrinterFile": {
         "additionalProperties": false,
         "properties": {
+          "feed_assignment": {
+            "items": {
+              "$ref": "#/components/schemas/FeedSelection"
+            },
+            "maxItems": 256,
+            "title": "Feed Assignment",
+            "type": "array"
+          },
           "file_id": {
             "anyOf": [
               {
@@ -40837,7 +41298,7 @@
     },
     "/api/v1/files/{file_id}/project-conversion": {
       "get": {
-        "description": "The project with its geometry, plates, embedded profiles and settings, rewriting the settings the two slicers represent differently. The first request records demand and returns 202 while a background Job prepares it; later requests return the project, or 422 with the reason it could not be converted (`not_a_slicer_project`, `sliced_project`, `signed_project`, `unsupported_project_setting`, …). The original stays unchanged. 501 means this server was built without the converter.",
+        "description": "Returns 202 while a background Job prepares the conversion, or 422 with its refusal reason. With `report=true` returns the report and digest once ready. To download a project whose report contains lost or unverified data, pass its digest as `acknowledged_report`; a missing or stale acknowledgement returns 409. 501 means the converter is unavailable.",
         "operationId": "file_as_project_conversion_api_v1_files__file_id__project_conversion_get",
         "parameters": [
           {
@@ -40848,16 +41309,44 @@
               "title": "File Id",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "report",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Report",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "acknowledged_report",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Acknowledged Report"
+            }
           }
         ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ConversionReview"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "Conversion review or 3MF"
           },
           "422": {
             "content": {
@@ -40875,7 +41364,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Download an OrcaSlicer or Bambu Studio project for the other slicer",
+        "summary": "Review or download a converted slicer project",
         "tags": [
           "files"
         ]
@@ -40930,7 +41419,7 @@
     },
     "/api/v1/files/{file_id}/slicer-url": {
       "get": {
-        "description": "Returns a short-lived download URL the slicer (OrcaSlicer, Bambu Studio, …) can fetch without the user's login session. The token is in the path and the original filename is last, so the URL ends in the file's extension and the slicer detects the format. With `slicer`, an OrcaSlicer project opened in Bambu Studio, or a Bambu Studio project opened in OrcaSlicer, is converted first: 202 while the conversion is prepared, 422 with the reason it was refused, and `converted_for` names the slicer the URL's project was converted for.",
+        "description": "Returns a short-lived download URL the slicer (OrcaSlicer, Bambu Studio, …) can fetch without the user's login session. The token is in the path and the original filename is last, so the URL ends in the file's extension and the slicer detects the format. With `slicer`, an OrcaSlicer project opened in Bambu Studio, or a Bambu Studio project opened in OrcaSlicer, is converted first: 202 while the conversion is prepared and 422 if refused. Once prepared it returns the conversion review. Send its digest as `acknowledged_report` for the short-lived URL bound to that report.",
         "operationId": "slicer_download_url_api_v1_files__file_id__slicer_url_get",
         "parameters": [
           {
@@ -40957,6 +41446,22 @@
               ],
               "title": "Slicer"
             }
+          },
+          {
+            "in": "query",
+            "name": "acknowledged_report",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Acknowledged Report"
+            }
           }
         ],
         "responses": {
@@ -40964,7 +41469,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SlicerLinkRead"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SlicerLinkRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConversionReview"
+                    }
+                  ],
+                  "title": "Response Slicer Download Url Api V1 Files  File Id  Slicer Url Get"
                 }
               }
             },
@@ -41382,6 +41895,23 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "plate_index",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Plate Index"
             }
           }
         ],
@@ -42344,6 +42874,63 @@
           }
         ],
         "summary": "Resolve Active Job",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/queue/{job_id}/resolve-dispatch": {
+      "post": {
+        "operationId": "resolve_dispatch_outcome_api_v1_fleet_queue__job_id__resolve_dispatch_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchOutcomeResolution"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintJobRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Resolve Dispatch Outcome",
         "tags": [
           "fleet"
         ]

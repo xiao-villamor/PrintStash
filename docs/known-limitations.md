@@ -212,7 +212,7 @@ for published builds. Anything marked beta here remains beta.
   have no toolpath to preview. Explicit `.gcode.3mf` files are Revisions, and
   the Send dialog separately selects the plate to send, queue or batch.
   A single sliced plate is selected automatically; multiple plates require a choice.
-  Bambu LAN sends the archive and selected plate. Other providers receive the extracted toolpath. PrintStash does not set per-print AMS mappings.
+  Bambu LAN sends the archive and selected plate. Other providers receive the extracted toolpath. Supported Bambu configurations offer [explicit AMS feed assignments](provider-support.md#assign-feeds-to-a-sliced-plate). Existing sliced Revisions show unknown per-plate filament requirements until metadata regeneration finishes.
   Multi-plate revision-wide estimates and material requirements are left unknown
   because the plates can use different settings; single-plate metadata is parsed.
 
@@ -433,10 +433,10 @@ for published builds. Anything marked beta here remains beta.
   material, or account for consumption across multiple spools in one print.
 - A multi-material G-code needs a distinct loaded feed per material it uses.
   On a printer whose feeds share one tool (a Bambu AMS) any feed will do, so
-  two PLA requirements need two PLA feeds. PrintStash does not choose which
-  tray feeds which slicer filament; the printer applies its own mapping. On a
-  printer reporting several tools, a G-code naming a tool the printer does not
-  report remains `unknown` rather than being declared compatible or mismatched.
+  two PLA requirements need two PLA feeds in the compatibility preview.
+  PrintStash revalidates explicit Bambu assignments against the live tray
+  report before the start. On a printer reporting several tools, a G-code
+  naming a tool the printer does not report remains `unknown`.
 
 ## Storage preset evidence
 

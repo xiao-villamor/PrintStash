@@ -1,8 +1,8 @@
 """add printer cameras and camera grants
 
-Revision ID: 2c744dc2811c
-Revises: be5cd8cdd20b
-Create Date: 2026-12-10 14:38:18.818636
+Revision ID: 607732bccdaa
+Revises: acddd669980c
+Create Date: 2026-12-11 08:02:21.660628
 
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "2c744dc2811c"
-down_revision: Union[str, Sequence[str], None] = "be5cd8cdd20b"
+revision: str = "607732bccdaa"
+down_revision: Union[str, Sequence[str], None] = "acddd669980c"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
