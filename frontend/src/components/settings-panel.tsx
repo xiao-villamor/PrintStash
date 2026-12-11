@@ -1,4 +1,5 @@
 "use client";
+import { CameraGrantField } from "@/features/printers/cameras";
 import {
   SETTINGS_SECTION_LABELS,
   settingsSection,
@@ -191,7 +192,8 @@ import {
   writeCardMetrics,
 } from "@/lib/card-metrics";
 import { toast } from "@/lib/toast";
-import { localeDefinitions, SUPPORTED_LOCALES, useI18n, type MessageKey } from "@/lib/i18n";
+import { useI18n, type MessageKey } from "@/lib/i18n";
+import { LocaleToggle } from "@/components/locale-toggle";
 import "./settings-panel.css";
 import {
   SettingsCard,
@@ -582,7 +584,7 @@ export function SettingsPanel() {
   useUiLocale();
   const { user } = useAuth();
   const [addingSamples, setAddingSamples] = useState(false);
-  const { locale, setLocale, t } = useI18n();
+  const { locale, t } = useI18n();
   const themeMode = useThemeMode();
   const [storageTab, setStorageTab] = useState<"location" | "usage" | "cache">("location");
   const [migrationOpen, setMigrationOpen] = useState(false);
@@ -993,7 +995,7 @@ export function SettingsPanel() {
       const section = visibleSettingsSections.find((item) => item.id === id);
       return section ? [{ id: section.id, label: t(section.labelKey), icon: section.icon }] : [];
     });
-    return sections.length ? [{ label: uiText(group.labelKey), sections }] : [];
+    return sections.length ? [{ id: group.labelKey, label: uiText(group.labelKey), sections }] : [];
   });
 
   function changeSection(section: SettingsSection) {
@@ -3167,7 +3169,7 @@ export function SettingsPanel() {
                                       })
                                     : remoteConfigData.automatic_backups_enabled
                                       ? t("Unavailable")
-                                      : t("Disabled")}
+                                      : t("Off")}
                             </dd>
                           </div>
                           <div>
@@ -4089,6 +4091,13 @@ export function SettingsPanel() {
                           {uiText("Save")}
                         </button>
                       </div>
+                      {printerAccessUserId && accessPrinterId && (
+                        <CameraGrantField
+                          key={`${accessPrinterId}:${printerAccessUserId}`}
+                          printer={Number(accessPrinterId)}
+                          user={Number(printerAccessUserId)}
+                        />
+                      )}
                       <dl className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                         {[
                           {
@@ -5592,15 +5601,7 @@ export function SettingsPanel() {
                     </div>
                     <div className="settings-preference-row border-t border-border">
                       <span>{t("locale.label")}</span>
-                      <SettingsSegmented
-                        label={t("locale.label")}
-                        value={locale}
-                        options={SUPPORTED_LOCALES.map((option) => ({
-                          value: option,
-                          label: localeDefinitions[option].name,
-                        }))}
-                        onChange={setLocale}
-                      />
+                      <LocaleToggle variant="field" />
                     </div>
                   </div>
                 </SettingsCard>

@@ -43,9 +43,10 @@ test.describe("localization", () => {
     test(`language selection survives reload at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/settings?section=design");
+      await page.getByRole("button", { name: "Language: English", exact: true }).click();
       await page
-        .getByRole("radiogroup", { name: "Language", exact: true })
-        .getByRole("radio", { name: "Español", exact: true })
+        .getByRole("menu", { name: "Language" })
+        .getByRole("menuitemradio", { name: "Español", exact: true })
         .click();
       await expect(
         page.getByRole("heading", { name: "Apariencia", exact: true, level: 1 }),
@@ -56,10 +57,8 @@ test.describe("localization", () => {
         page.getByRole("heading", { name: "Apariencia", exact: true, level: 1 }),
       ).toBeVisible();
       await expect(
-        page
-          .getByRole("radiogroup", { name: "Idioma", exact: true })
-          .getByRole("radio", { name: "Español", exact: true }),
-      ).toBeChecked();
+        page.getByRole("button", { name: "Idioma: Español", exact: true }),
+      ).toBeVisible();
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true);
@@ -69,7 +68,11 @@ test.describe("localization", () => {
   test("search shortcut works with localized accessible labels", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("button", { name: "My workspace", exact: true }).click();
-    await page.getByRole("menuitemradio", { name: "Español" }).click();
+    await page.getByRole("menuitem", { name: "Language: English", exact: true }).click();
+    await page
+      .getByRole("menu", { name: "Language" })
+      .getByRole("menuitemradio", { name: "Español" })
+      .click();
     await page.keyboard.press("Escape");
     await page.keyboard.press("/");
     await expect(

@@ -2,9 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- **Printer cameras.** Add multiple cameras per printer with a primary view, fresh camera tests, separate camera grants, and a go2rtc gateway for network video protocols and live feeds. The all-in-one image includes the gateway, and the advanced Compose stack runs it as a separate service.
+- French (**Français**) and Japanese (**日本語**) interface languages. Choose a language from the workspace menu, the sign-in screen or Settings.
+- **Bambu AMS feed assignments.** Choose the physical feeds for a sliced plate in Prepare print, Send, or printer Files. Queued prints stop for review if their assigned feeds change. The plate's filament weights are labeled as slicer estimates.
+
+### Changed
+
+- At startup, PrintStash removes access for other host users from its data directories. The `PGID` group keeps its access. The all-in-one image runs its camera gateway as the reserved user `10002`, which cannot read the data. That image must start as root, and `PUID`/`PGID` cannot be `10002`. To run the image as a non-root Docker user, set `VAULT_CAMERA_GATEWAY_URL=` to run without the gateway.
+
 ### Fixed
 
 - Collections with different names can be moved to the same parent even when their names produce the same internal URL segment.
+
+- A Bambu start uses fresh printer status, refuses to start while slicing, and avoids replaying a start if the MQTT connection drops. The queue keeps an uncertain start visible for operator resolution.
+- 3MF conversions identify the slicer that saved a project and refuse conflicting signatures. Review what the target slicer may change before downloading a conversion or opening it in a slicer.
+- Multipart Model details are beside the parts list when the editor has room, and long part lists stay within the editor's scroll area. ([#784](https://github.com/xiao-villamor/PrintStash/issues/784))
+- Tag suggestions include Multipart Models in their counts, and searching for a Multipart Model's tag finds the set. ([#783](https://github.com/xiao-villamor/PrintStash/issues/783))
 
 ## 0.17.1
 

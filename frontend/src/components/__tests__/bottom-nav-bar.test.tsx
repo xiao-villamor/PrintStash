@@ -259,7 +259,7 @@ describe("BottomNavBar", () => {
       expect(
         within(sheet)
           .getAllByRole("menuitem")
-          .map((link) => link.textContent),
+          .map((item) => item.getAttribute("aria-label") ?? item.textContent),
       ).toEqual([
         "Favorites",
         "Profiles",
@@ -267,6 +267,7 @@ describe("BottomNavBar", () => {
         "Trash",
         "Statistics",
         "Settings",
+        "Language: English",
         "Connect MCP",
         "Docsprintstash.org",
         "Keyboard shortcuts",

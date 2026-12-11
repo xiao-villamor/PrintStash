@@ -25,6 +25,7 @@ from app.db.models import (
     FileType,
     Printer,
     PrinterPermission,
+    PrinterProvider,
     PrinterRole,
     PrinterStatus,
     PrintJob,
@@ -93,6 +94,32 @@ def _seeded_upload_job(db_session: Session) -> tuple[Printer, PrintJob]:
 # ---------------------------------------------------------------------------
 
 
+class TestProjectSubtaskId:
+    """New project attempts never reuse an identity a printer already reported."""
+
+    def test_rejects_stored_subtask_candidates(self, db_session, monkeypatch):
+        printer = build_printer(db_session, provider=PrinterProvider.BAMBU_LAN)
+        artifact = a_gcode_artifact(db_session)
+        build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            provider_job_id="2147483647",
+            external_subtask_id="2147483646",
+        )
+        build_print_job(db_session, artifact, printer=printer, provider_job_id="42")
+        proposed = iter([2147483645, 41, 104])
+        limits = []
+
+        def next_candidate(limit):
+            limits.append(limit)
+            return next(proposed)
+
+        monkeypatch.setattr(printer_jobs.secrets, "randbelow", next_candidate)
+        assert printer_jobs.project_subtask_id(db_session, printer.id) == "105"
+        assert limits == [2147483646] * 3
+
+
 class TestTransferArtifact:
     def test_transfer_artifact_wraps_download_failure_as_storage_error(
         self,
@@ -143,7 +170,7 @@ class TestTransferArtifact:
 
         asyncio.run(_run())
 
-    def test_transfer_artifact_marks_provider_upload_timeout_as_outcome_unknown(
+    def test_transfer_artifact_reports_an_upload_timeout_as_a_definite_failure(
         self,
         tmp_path: Path,
     ) -> None:
@@ -171,6 +198,54 @@ class TestTransferArtifact:
         )
         provider.upload.side_effect = ProviderError(
             "timed out", code="provider_timeout"
+        )
+
+        async def _run() -> None:
+            # The start command is never sent after a failed upload, so a
+            # retry cannot duplicate a print.
+            with pytest.raises(ProviderError) as raised:
+                await transfer_artifact(
+                    provider=provider,
+                    backend=Backend(),
+                    artifact=artifact,
+                    remote_filename="x.gcode",
+                    start_print=True,
+                    mark_outcome_unknown=True,
+                )
+            assert raised.value.code == "provider_timeout"
+            assert not isinstance(raised.value, DispatchOutcomeUnknownError)
+            provider.start.assert_not_called()
+
+        asyncio.run(_run())
+
+    def test_transfer_artifact_marks_a_start_the_provider_cannot_confirm_as_unknown(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        class Backend:
+            def exists(self, _key: str) -> bool:
+                return True
+
+            @contextmanager
+            def local_path(self, _key: str):
+                target = tmp_path / "x.gcode"
+                target.write_bytes(b"G28\n")
+                yield target
+
+        artifact = detached_file(
+            id=1,
+            path="vault-data/x.gcode",
+            original_filename="x.gcode",
+            file_type=FileType.GCODE,
+            sha256="a" * 64,
+        )
+        provider = AsyncMock()
+        provider.capabilities = ProviderCapabilities(
+            supported=frozenset({Capability.START, Capability.UPLOAD}),
+            accepted_print_formats=frozenset({PrintArtifactFormat.GCODE_TEXT}),
+        )
+        provider.start.side_effect = ProviderError(
+            "dispatch_outcome_unknown", code="dispatch_outcome_unknown"
         )
 
         async def _run() -> None:
@@ -307,6 +382,32 @@ class TestTransferArtifact:
 
         provider.upload.assert_awaited_once()
         provider.start.assert_not_awaited()
+
+
+class TestReconcileStrandedDispatches:
+    def test_stale_immediate_attempt_retains_the_dispatch_lease(self, db_session):
+        from datetime import timedelta
+
+        from app.core.time import utcnow
+        from app.db.models import PrinterDispatchLease, PrintJobState
+        from app.modules.printing import dispatch_leases
+
+        printer = build_printer(db_session, provider=PrinterProvider.BAMBU_LAN)
+        artifact = a_gcode_artifact(db_session)
+        job = build_print_job(
+            db_session, artifact, printer=printer, state=PrintJobState.UPLOADING
+        )
+        assert dispatch_leases.acquire(db_session, printer.id, job.id)
+        lease = db_session.get(PrinterDispatchLease, printer.id)
+        lease.acquired_at = utcnow() - timedelta(minutes=31)
+        db_session.commit()
+
+        assert printer_jobs.reconcile_stranded_dispatches() == 1
+        db_session.refresh(job)
+        assert job.error == "dispatch_outcome_unknown"
+        assert job.state == PrintJobState.FAILED
+        assert job.retryable is False
+        assert db_session.get(PrinterDispatchLease, printer.id).job_id == job.id
 
 
 class TestDispatchClaimed:

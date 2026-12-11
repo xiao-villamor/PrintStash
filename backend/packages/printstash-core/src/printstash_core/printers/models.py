@@ -488,6 +488,9 @@ class MaterialSlotSnapshot:
     material_type: str | None = None
     material_brand: str | None = None
     color_hex: str | None = None
+    tray_uuid: str | None = None
+    tray_info_idx: str | None = None
+    remain_percent: float | None = None
     external_spool_id: int | None = None
     tool_key: str | None = None
 
@@ -605,6 +608,11 @@ class PrinterSnapshot:
                             material_type=_optional_str(source.get("material_type")),
                             material_brand=_optional_str(source.get("material_brand")),
                             color_hex=_optional_str(source.get("color_hex")),
+                            tray_uuid=_optional_str(source.get("tray_uuid")),
+                            tray_info_idx=_optional_str(source.get("tray_info_idx")),
+                            remain_percent=_optional_number(
+                                source.get("remain_percent")
+                            ),
                             external_spool_id=_optional_int(
                                 source.get("external_spool_id")
                             ),
@@ -835,6 +843,9 @@ class PrinterSnapshot:
                         "material_type": row.material_type,
                         "material_brand": row.material_brand,
                         "color_hex": row.color_hex,
+                        "tray_uuid": row.tray_uuid,
+                        "tray_info_idx": row.tray_info_idx,
+                        "remain_percent": row.remain_percent,
                         "external_spool_id": row.external_spool_id,
                         "tool_key": row.tool_key,
                     }.items()

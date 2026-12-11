@@ -27,6 +27,7 @@ from app.api.v1 import (
     notifications,
     outliner,
     pricing_templates,
+    printer_cameras,
     printer_config_files,
     printer_inspection,
     printer_profiles,
@@ -85,6 +86,7 @@ api_router.include_router(pricing_templates.router)
 api_router.include_router(slicer_profiles.router)
 api_router.include_router(taxonomy.router)
 api_router.include_router(documents.router)
+api_router.include_router(printer_cameras.router)
 api_router.include_router(printers.router)
 api_router.include_router(printer_config_files.router)
 api_router.include_router(printer_inspection.router)

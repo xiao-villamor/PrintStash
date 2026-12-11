@@ -15,13 +15,15 @@ runs in a supervised worker (``project_conversion_worker``) through
 from __future__ import annotations
 
 import sys
+import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from enum import StrEnum
 from pathlib import Path
 from types import ModuleType
+from typing import BinaryIO
 
-from app.modules.media import native_packages
+from app.modules.media import native_packages, project_report
 from app.modules.media.mesh_contracts import ThumbnailFailureReason
 from app.modules.media.mesh_isolation import MeshWorkerError
 from app.modules.media.stl_isolation import (
@@ -35,12 +37,12 @@ from app.modules.media.three_mf_profile import ProjectSlicer
 # The contract of ``convert_project`` this adapter speaks
 # (``PROJECT_CONVERSION_ABI`` in ``backend/rust/src/python.rs``).
 CONVERTER = native_packages.NativeEntry(
-    "project_conversion", "PROJECT_CONVERSION_ABI", 1
+    "project_conversion", "PROJECT_CONVERSION_ABI", 2
 )
 OUTPUT_NAME = "converted.3mf"
-# The converter copies every member as stored and rewrites only the project
-# settings, which it bounds at 2 MiB; the rest covers ZIP records.
-_OUTPUT_OVERHEAD_BYTES = 4 * 1024 * 1024
+# The converter bounds rewritten settings and the embedded report at 2 MiB
+# each. The remaining overhead covers ZIP records.
+_OUTPUT_OVERHEAD_BYTES = 6 * 1024 * 1024
 MEDIA_TYPE = "application/vnd.ms-package.3dmanufacturing-3dmodel+xml"
 
 # Each slicer's project converts to the other one's.
@@ -52,7 +54,7 @@ _DIRECTIONS = {
     ProjectSlicer.ORCA_SLICER: "orca_to_bambu",
     ProjectSlicer.BAMBU_STUDIO: "bambu_to_orca",
 }
-# How each target names a converted download: ``part (Bambu Studio).3mf``.
+# How each target names a converted download: ``part (Converted for Bambu Studio).3mf``.
 DISPLAY_NAMES = {
     ProjectSlicer.BAMBU_STUDIO: "Bambu Studio",
     ProjectSlicer.ORCA_SLICER: "OrcaSlicer",
@@ -62,6 +64,7 @@ DISPLAY_NAMES = {
 class ConversionFailure(StrEnum):
     """Why a project could not be converted, beyond reading or resources."""
 
+    SLICER_IDENTITY_AMBIGUOUS = "slicer_identity_ambiguous"
     NOT_A_SLICER_PROJECT = "not_a_slicer_project"
     SLICED_PROJECT = "sliced_project"
     SIGNED_PROJECT = "signed_project"
@@ -94,8 +97,19 @@ def output_limit(source_bytes: int) -> int:
 
 
 def converted_filename(original: str, target: ProjectSlicer) -> str:
-    """``part.3mf`` for Bambu Studio → ``part (Bambu Studio).3mf``."""
-    return f"{Path(original).stem} ({DISPLAY_NAMES[target]}).3mf"
+    """``part.3mf`` for Bambu Studio → ``part (Converted for Bambu Studio).3mf``."""
+    return f"{Path(original).stem} (Converted for {DISPLAY_NAMES[target]}).3mf"
+
+
+def read_report(stream: BinaryIO) -> tuple[project_report.ConversionReport, str]:
+    """Read the report from the same verified descriptor used for storage."""
+    try:
+        with zipfile.ZipFile(stream) as archive:
+            return project_report.read(archive)
+    except (OSError, KeyError, zipfile.BadZipFile, ValueError) as exc:
+        raise MeshWorkerError(ThumbnailFailureReason.WORKER_FAILED) from exc
+    finally:
+        stream.seek(0)
 
 
 def failure_reason(error_class: str, code: str) -> Failure:

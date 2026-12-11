@@ -146,6 +146,10 @@ class Settings(BaseSettings):
     s3_presigned_url_expire_seconds: int = Field(default=900, gt=0)
     s3_multipart_threshold_mb: int = Field(default=50, gt=0)
 
+    # An empty camera allowlist disables LAN camera access on hosted vaults.
+    camera_allowed_networks: str = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+    camera_gateway_url: str = ""
+
     db_url: str = Field(default=None, validate_default=True)
     sqlite_synchronous: str = "NORMAL"
     sqlite_busy_timeout_ms: int = Field(default=30_000, ge=1)

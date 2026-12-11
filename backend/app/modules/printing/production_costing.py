@@ -208,6 +208,16 @@ def _job_receipt(
     ).model_dump()
 
 
+def restore_launch_cost(job: PrintJob) -> None:
+    """Rebuild the provisional receipt from the original frozen rates."""
+    if job.production_rates is None:
+        return
+    rates = JobCostRates.model_validate(job.production_rates)
+    job.production_cost = _job_receipt(
+        rates, rates.slicer_seconds, rates.slicer_grams, estimated=True
+    )
+
+
 def finish_job_cost(job: PrintJob) -> None:
     if job.production_rates is None:
         return

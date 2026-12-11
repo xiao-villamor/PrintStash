@@ -613,7 +613,7 @@ fn canonical_3mf(
 }
 
 /// Python adapters refuse a module whose project conversion contract differs.
-const PROJECT_CONVERSION_ABI: u32 = 1;
+const PROJECT_CONVERSION_ABI: u32 = 2;
 
 pyo3::create_exception!(
     printstash_native,
@@ -677,13 +677,13 @@ fn convert_project(
     max_memory_bytes: usize,
     max_output_bytes: u64,
     timeout_ns: u64,
-) -> PyResult<()> {
+) -> PyResult<String> {
     use std::fs::{File, OpenOptions};
     use std::io::{BufWriter, Read, Write};
 
     use printstash_3mf::{Control, Limits, ProjectConversion, Reason, contract};
 
-    let converted = detached(py, move || -> Result<(), ProjectFailure> {
+    let converted = detached(py, move || -> Result<String, ProjectFailure> {
         let direction = match direction.as_str() {
             "orca_to_bambu" => ProjectConversion::OrcaToBambu,
             "bambu_to_orca" => ProjectConversion::BambuToOrca,
@@ -716,11 +716,13 @@ fn convert_project(
                 inner: &output,
                 remaining: max_output_bytes,
             });
-            printstash_3mf::convert_project(&bytes, &mut sink, direction, &control)?;
+            let report = printstash_3mf::convert_project(&bytes, &mut sink, direction, &control)?;
             sink.flush()?;
             drop(sink);
             output.sync_all()?;
-            Ok(())
+            report
+                .to_json()
+                .map_err(|error| ProjectFailure::Io(error.into()))
         })();
         if result.is_err() {
             // Best effort: the caller's workspace is discarded with the job.
@@ -729,7 +731,7 @@ fn convert_project(
         result
     })?;
     match converted {
-        Ok(()) => Ok(()),
+        Ok(report) => Ok(report),
         Err(ProjectFailure::Refused(class, code)) => {
             Err(ProjectConversionError::new_err((class, code)))
         }

@@ -17,6 +17,7 @@ from app.db.models import (
     RoutingStrategy,
 )
 from app.schemas.editing import EditingBase
+from app.schemas.feed_assignments import FeedAssignmentRead, FeedSelection
 from app.schemas.print_spools import SpoolPlanRequest
 from app.schemas.production_costing import JobProductionCost
 
@@ -278,6 +279,7 @@ class MoonrakerConfigRead(BaseModel):
 
 
 class SendToPrinter(SpoolPlanRequest):
+    feed_assignment: list[FeedSelection] = Field(default_factory=list, max_length=256)
     """Upload (and optionally start) an Artifact.
 
     Spool labels are caller-supplied (the UI already has the spool list) and
@@ -299,6 +301,7 @@ class SendToPrinter(SpoolPlanRequest):
 
 
 class StartPrinterFile(BaseModel):
+    feed_assignment: list[FeedSelection] = Field(default_factory=list, max_length=256)
     model_config = ConfigDict(extra="forbid")
 
     remote_filename: str = Field(min_length=1, max_length=512)
@@ -440,6 +443,8 @@ class PrintJobRead(BaseModel):
     routing_strategy: RoutingStrategy = RoutingStrategy.MANUAL
     queue_position: int = 0
     provider_job_id: Optional[str] = None
+    hold_reason: str | None = None
+    feed_assignment: list[FeedAssignmentRead] = Field(default_factory=list)
     blocked_reason: Optional[str] = None
     dispatch_claimed_at: Optional[datetime] = None
     dispatch_attempts: int = 0

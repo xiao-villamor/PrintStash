@@ -89,6 +89,8 @@ from .backups import (
 from .base import (
     SQLModel as SQLModel,
 )
+from .cameras import PrinterCamera as PrinterCamera
+from .cameras import PrinterCameraPermission as PrinterCameraPermission
 from .capacity import CapacityAdmissionEvent as CapacityAdmissionEvent
 from .capacity import CapacityLock as CapacityLock
 from .capacity import CapacityReservation as CapacityReservation
@@ -167,6 +169,7 @@ from .library import (
 from .library import (
     FilePlate as FilePlate,
 )
+from .library import FilePlateMaterialRequirement as FilePlateMaterialRequirement
 from .library import (
     FileTagLink as FileTagLink,
 )
@@ -247,7 +250,13 @@ from .printing import (
     PrintBatch as PrintBatch,
 )
 from .printing import (
+    PrintDispatchResolution as PrintDispatchResolution,
+)
+from .printing import (
     Printer as Printer,
+)
+from .printing import (
+    PrinterDispatchLease as PrinterDispatchLease,
 )
 from .printing import (
     PrinterFile as PrinterFile,
@@ -275,6 +284,9 @@ from .printing import (
 )
 from .printing import (
     PrintJob as PrintJob,
+)
+from .printing import (
+    PrintJobFeedAssignment as PrintJobFeedAssignment,
 )
 from .printing import (
     PrintJobSpool as PrintJobSpool,
@@ -390,6 +402,7 @@ from .types import (
 from .types import (
     DerivativeState as DerivativeState,
 )
+from .types import DispatchResolution as DispatchResolution
 from .types import (
     DocumentKind as DocumentKind,
 )
@@ -408,6 +421,7 @@ from .types import (
 from .types import (
     FailureCategory as FailureCategory,
 )
+from .types import FeedHoldReason as FeedHoldReason
 from .types import (
     FileRevisionStatus as FileRevisionStatus,
 )

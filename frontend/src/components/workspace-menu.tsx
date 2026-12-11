@@ -16,10 +16,11 @@ import {
 import { useI18n, useUiLocale } from "@/lib/i18n";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { APP_VERSION } from "@/lib/app-version";
-import { localeDefinitions, SUPPORTED_LOCALES, uiText } from "@/lib/locale";
+import { uiText } from "@/lib/locale";
 import { useThemeMode, setThemeMode, type ThemeMode } from "@/lib/theme";
 import { openKeyboardShortcuts } from "@/lib/keyboard-commands";
 import { WorkspaceMcpMenu } from "@/components/workspace-mcp-menu";
+import { LocaleToggle } from "@/components/locale-toggle";
 
 export function WorkspaceMenu({
   pathname,
@@ -41,7 +42,7 @@ export function WorkspaceMenu({
   mobile?: boolean;
 }) {
   useUiLocale();
-  const { locale, setLocale, t } = useI18n();
+  const { t } = useI18n();
   const theme = useThemeMode();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -149,28 +150,7 @@ export function WorkspaceMenu({
           ))}
         </div>
       </div>
-      <div
-        role="group"
-        aria-label={t("locale.label")}
-        className="flex flex-col gap-1.5 px-1 py-1.5"
-      >
-        <span className="px-1.5 text-field">{t("locale.label")}</span>
-        <div className="flex gap-0.5 rounded-md bg-muted p-0.5">
-          {SUPPORTED_LOCALES.map((option) => (
-            <button
-              key={option}
-              type="button"
-              role="menuitemradio"
-              lang={option}
-              aria-checked={locale === option}
-              onClick={() => setLocale(option)}
-              className={`h-6.5 flex-1 whitespace-nowrap rounded-sm px-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${locale === option ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:bg-card"}`}
-            >
-              {localeDefinitions[option].name}
-            </button>
-          ))}
-        </div>
-      </div>
+      <LocaleToggle variant="submenu" />
       <div role="separator" className="mx-0.5 my-1 border-t border-border" />
       {userId !== null && <WorkspaceMcpMenu userId={userId} onNavigate={onNavigate} />}
       <a

@@ -251,17 +251,22 @@ test.describe("language choices", () => {
     await page.goto("/");
     const trigger = page.getByRole("button", { name: "My workspace", exact: true });
     await trigger.click();
-    const menu = page.getByRole("menu");
-    const english = menu.getByRole("menuitemradio", { name: "English", exact: true });
+    const language = page.getByRole("menuitem", { name: "Language: English", exact: true });
+    await language.focus();
+    await page.keyboard.press("ArrowRight");
+    const picker = page.getByRole("menu", { name: "Language", exact: true });
+    const english = picker.getByRole("menuitemradio", { name: "English", exact: true });
     await expect(english).toHaveAttribute("aria-checked", "true");
     await english.focus();
     await page.keyboard.press("ArrowDown");
-    const spanish = menu.getByRole("menuitemradio", { name: "Español", exact: true });
+    const spanish = picker.getByRole("menuitemradio", { name: "Español", exact: true });
     await expect(spanish).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(spanish).toHaveAttribute("aria-checked", "true");
+    await expect(
+      page.getByRole("menuitem", { name: "Idioma: Español", exact: true }),
+    ).toBeFocused();
     await page.keyboard.press("Escape");
-    await expect(menu).toHaveCount(0);
+    await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "Mi espacio de trabajo", exact: true }),
     ).toBeFocused();
