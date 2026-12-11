@@ -4,6 +4,7 @@
 
 ### Added
 
+- French (**Français**) and Japanese (**日本語**) interface languages. Choose a language from the workspace menu, the sign-in screen or Settings.
 - **Bambu AMS feed assignments.** Choose the physical feeds for a sliced plate in Prepare print, Send, or printer Files. Queued prints stop for review if their assigned feeds change. The plate's filament weights are labeled as slicer estimates.
 
 ### Fixed

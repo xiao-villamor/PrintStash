@@ -18,7 +18,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -50,10 +50,16 @@ function renderButton(options: RenderAppOptions & { fileType?: string } = {}) {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   window.localStorage.clear();
 });
 
 afterEach(() => {
+  // Sonner schedules a delayed removal after its exit animation, even if the
+  // toaster unmounts first. Keep those callbacks inside this test's timeline.
+  cleanup();
+  vi.clearAllTimers();
+  vi.useRealTimers();
   Object.defineProperty(window, "location", { configurable: true, value: realLocation });
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
