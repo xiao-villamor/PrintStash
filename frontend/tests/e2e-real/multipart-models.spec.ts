@@ -1,10 +1,80 @@
 /** Multipart groupings link existing Models without taking ownership of their files. */
 import type { ModelPageRead, MultipartModelRead } from "../../src/types";
-import { openModelPage } from "./util";
+import { collapseNavigationSidebar, openModelPage } from "./util";
 import { test, expect } from "./helpers";
 import { createCollectionViaVault, modelCard, uploadModel } from "./util";
 
 test.describe("multipart models", () => {
+  test("finds a multipart set by a tag saved from the UI", async ({ page }) => {
+    const stamp = Date.now();
+    const title = `Bracket assembly ${stamp}`;
+    const tag = `workshopquartz-${stamp}`;
+    const created = await page.request.post("/api/v1/multipart-models", { data: { name: title } });
+    expect(created.ok()).toBe(true);
+    const set: MultipartModelRead = await created.json();
+    const path = `/multipart-models/${set.id}`;
+    try {
+      await page.goto("/");
+      await collapseNavigationSidebar(page);
+      await page.getByRole("button", { name: `Add tags to ${title}` }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("textbox", { name: "Find or create tag" }).fill(tag);
+      await dialog.getByRole("button", { name: /^Create tag/ }).click();
+      await dialog.getByRole("button", { name: "Save tags" }).click();
+      await expect(dialog).toHaveCount(0);
+
+      await page.goto("/");
+      await page.getByRole("link", { name: "Search", exact: true }).click();
+      const search = page.getByRole("searchbox", { name: "Search library", exact: true });
+      await expect(search).toBeFocused();
+      const results = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === "/api/v1/models/browse" && url.searchParams.get("q") === tag;
+      });
+      await search.fill(tag);
+      const response = await results;
+      expect(response.ok()).toBe(true);
+      expect((await response.json()).items).toEqual([
+        expect.objectContaining({
+          kind: "multipart",
+          multipart: expect.objectContaining({ id: set.id }),
+        }),
+      ]);
+      await expect(page.getByRole("link", { name: title, exact: true })).toBeVisible();
+    } finally {
+      await page.request.delete(`/api/v1${path}`);
+    }
+  });
+
+  test("counts a tag used only on a different multipart set", async ({ page }) => {
+    const stamp = Date.now();
+    const tagged = await page.request.post("/api/v1/multipart-models", {
+      data: { name: `Tagged assembly ${stamp}` },
+    });
+    const title = `Other assembly ${stamp}`;
+    const other = await page.request.post("/api/v1/multipart-models", { data: { name: title } });
+    expect(tagged.ok()).toBe(true);
+    expect(other.ok()).toBe(true);
+    const first: MultipartModelRead = await tagged.json();
+    const second: MultipartModelRead = await other.json();
+    const tag = `workshopquartz-${stamp}`;
+    try {
+      const updated = await page.request.put(`/api/v1/multipart-models/${first.id}/tags`, {
+        data: { tags: [tag] },
+      });
+      expect(updated.ok()).toBe(true);
+      await page.goto("/");
+      await collapseNavigationSidebar(page);
+      await page.getByRole("button", { name: `Add tags to ${title}` }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("textbox", { name: "Find or create tag" }).fill(tag);
+      await expect(dialog.getByText("1 model", { exact: true })).toBeVisible();
+    } finally {
+      await page.request.delete(`/api/v1/multipart-models/${first.id}`);
+      await page.request.delete(`/api/v1/multipart-models/${second.id}`);
+    }
+  });
+
   test("preserves Models plus G-code after grouping deletion", async ({ page }) => {
     const stamp = Date.now();
     const base = `e2e-base-${stamp}`;

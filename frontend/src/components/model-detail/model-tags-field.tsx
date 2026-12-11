@@ -347,7 +347,9 @@ export function ModelTagsField({
                       </span>
                       <span className="truncate">{tag.name}</span>
                     </span>
-                    <span className="text-muted-foreground">{tag.model_count}</span>
+                    <span className="text-muted-foreground">
+                      {tag.model_count + (tag.multipart_model_count ?? 0)}
+                    </span>
                   </button>
                 ))}
                 {canCreate && (

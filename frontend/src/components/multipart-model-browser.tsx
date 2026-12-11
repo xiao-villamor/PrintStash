@@ -722,7 +722,7 @@ function PartEditorRow({
   const { t } = useI18n();
   return (
     <fieldset
-      className="min-w-0 overflow-hidden rounded-lg border border-border bg-card"
+      className="relative min-w-0 overflow-hidden rounded-lg border border-border bg-card"
       aria-labelledby={`multipart-part-${part.id}`}
     >
       <legend className="sr-only">{part.name}</legend>
@@ -1448,7 +1448,7 @@ function MultipartDetail({ id }: { id: number }) {
       </header>
       {isEditing ? (
         <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-4 py-5 pb-24 sm:px-6 md:pb-6">
-          <div className="grid min-w-0 items-start gap-5">
+          <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
             <section className="min-w-0 overflow-hidden rounded-lg border border-border bg-card [&>fieldset]:border-x-0 [&>fieldset]:border-t-0">
               <div className="border-b border-border px-5 py-4">
                 <div>
@@ -1520,7 +1520,7 @@ function MultipartDetail({ id }: { id: number }) {
                 </Button>
               </div>
             </section>
-            <aside className="grid min-w-0 gap-5 lg:grid-cols-2">
+            <aside className="grid min-w-0 gap-5">
               <section className="space-y-3 rounded-lg border border-border bg-card p-4">
                 <div>
                   <h2 className="font-semibold">{t("multipart.detailsHeading")}</h2>

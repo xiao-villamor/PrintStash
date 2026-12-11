@@ -78,12 +78,15 @@ def prepare_subjects(
             )
         else:
             projection = project_subject(session, subject)
-            value = PreparedSubject(
-                projection,
-                frozenset(extraction_dependencies(session, subject))
-                if projection
-                else frozenset(),
-            )
+            if projection is None:
+                value = PreparedSubject(None, frozenset())
+            else:
+                dependencies = extraction_dependencies(session, subject)
+                # Tag links may already be gone when a catalog deletion is processed.
+                dependencies.update(
+                    ContentSource("tag", tag_id) for tag_id in projection.tag_ids
+                )
+                value = PreparedSubject(projection, frozenset(dependencies))
         prepared.append((subject, value))
     return tuple(prepared)
 

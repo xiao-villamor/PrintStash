@@ -36,6 +36,7 @@ from app.db.models import (
     ModelProvenanceSource,
     MultipartModel,
     MultipartModelChoice,
+    MultipartModelTagLink,
     MultipartPart,
     Tag,
 )
@@ -55,6 +56,7 @@ class PassageSegment:
 class SubjectProjection:
     segments: tuple[PassageSegment, ...]
     source_updated_at: datetime
+    tag_ids: tuple[int, ...] = ()
 
 
 def _collection_path(session: Session, collection_id: int | None) -> str:
@@ -344,6 +346,13 @@ def _multipart(session: Session, subject_id: int) -> SubjectProjection | None:
     ).first()
     if multipart is None:
         return None
+    tags = session.exec(
+        select(col(Tag.id), Tag.name)
+        .join(MultipartModelTagLink, MultipartModelTagLink.tag_id == Tag.id)
+        .where(MultipartModelTagLink.multipart_model_id == subject_id, live(Tag))
+        .order_by(col(Tag.name), col(Tag.id))
+        .limit(MAX_FIELD_ITEMS + 1)
+    ).all()
     parts = session.exec(
         select(MultipartPart.name)
         .where(MultipartPart.multipart_model_id == subject_id)
@@ -372,6 +381,7 @@ def _multipart(session: Session, subject_id: int) -> SubjectProjection | None:
                 collection=_collection_path(session, multipart.collection_id),
                 description=multipart.description or "",
                 parts=tuple(parts),
+                tags=tuple(name for _, name in tags),
             ),
             truncated=len(choices) > MAX_FIELD_ITEMS,
         )
@@ -391,7 +401,9 @@ def _multipart(session: Session, subject_id: int) -> SubjectProjection | None:
                 (SearchSubject(SubjectType.MODEL, model_id),),
             )
         )
-    return SubjectProjection(tuple(segments), multipart.updated_at)
+    return SubjectProjection(
+        tuple(segments), multipart.updated_at, tag_ids=tuple(id for id, _ in tags)
+    )
 
 
 def _document(session: Session, subject_id: int) -> SubjectProjection | None:

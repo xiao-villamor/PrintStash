@@ -330,6 +330,17 @@ def _multipart_statement(session: Session, user: User, filters: ModelFilters, vi
                 _fold(session, col(MultipartModel.description)).like(
                     pattern, escape="\\"
                 ),
+                col(MultipartModel.id).in_(
+                    select(col(MultipartModelTagLink.multipart_model_id))
+                    .join(Tag, col(Tag.id) == col(MultipartModelTagLink.tag_id))
+                    .where(
+                        live(Tag),
+                        or_(
+                            _fold(session, col(Tag.name)).like(pattern, escape="\\"),
+                            _fold(session, col(Tag.slug)).like(pattern, escape="\\"),
+                        ),
+                    )
+                ),
             )
         )
     member_filters = filters.model_copy(
