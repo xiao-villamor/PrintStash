@@ -3168,7 +3168,7 @@ export function SettingsPanel() {
                                       })
                                     : remoteConfigData.automatic_backups_enabled
                                       ? t("Unavailable")
-                                      : t("Disabled")}
+                                      : t("Off")}
                             </dd>
                           </div>
                           <div>
