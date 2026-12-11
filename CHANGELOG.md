@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Edit PrintStash projects in OrcaSlicer.** With a compatible OrcaSlicer build and the PrintStash plugin, save an edited 3MF back to its Model and reopen the original or any saved version. Sources indexed from read-only external libraries are supported: saved versions stay in PrintStash without modifying the original. The project action remains available after printing and when print history is unavailable. The Model’s 3D preview defaults to the latest saved project version. Explicit links to the original or a previous version still show the selected file.
 - **Printer cameras.** Add multiple cameras per printer with a primary view, fresh camera tests, separate camera grants, and a go2rtc gateway for network video protocols and live feeds. The all-in-one image includes the gateway, and the advanced Compose stack runs it as a separate service.
 - French (**Français**) and Japanese (**日本語**) interface languages. Choose a language from the workspace menu, the sign-in screen or Settings.
 - **Bambu AMS feed assignments.** Choose the physical feeds for a sliced plate in Prepare print, Send, or printer Files. Queued prints stop for review if their assigned feeds change. The plate's filament weights are labeled as slicer estimates.

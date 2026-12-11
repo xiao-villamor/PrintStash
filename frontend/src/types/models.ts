@@ -107,6 +107,7 @@ export interface FileRead {
     | "resin";
   version: number;
   gcode_revision_number?: number | null;
+  project_source_id?: number;
   size_bytes: number;
   sha256: string;
   geometric_sha256: string | null;

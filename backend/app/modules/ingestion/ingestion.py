@@ -31,7 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from app.core.cancellation import OperationCancelled, checkpoint
-from app.core.errors import OperationError
+from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import (
@@ -49,6 +49,7 @@ from app.db.models import (
     Model,
     ModelTagLink,
     OwnedStorageObject,
+    ProjectVersion,
     StorageObjectState,
     User,
 )
@@ -57,6 +58,7 @@ from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
 from app.db.text_bounds import column_length, fits
 from app.modules.identity import rbac
+from app.modules.ingestion import project_versions
 from app.modules.library import taxonomy
 from app.modules.library.volume_metadata import apply_volume, incoming_volume
 from app.modules.storage import storage
@@ -228,8 +230,7 @@ def unique_model_slug(session: Session, name: str) -> str:
     return storage.ensure_unique_slug(
         base,
         lambda slug: (
-            session.exec(select(Model.id).where(Model.slug == slug)).first()
-            is not None
+            session.exec(select(Model.id).where(Model.slug == slug)).first() is not None
         ),
         max_length=limit,
     )
@@ -518,6 +519,8 @@ class ArtifactCommand:
     provenance_context: ProvenanceContext | None = None
     staged_origin: StagedRemoteObject | None = None
     batch_commit: BatchCommitReference | None = None
+    project_source_id: int | None = None
+    project_actor_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -728,6 +731,18 @@ def _record(
 
     model_id = command.model.id
     assert model_id is not None
+    if command.project_source_id is not None:
+        actor_id = command.project_actor_id
+        actor = session.get(User, actor_id) if actor_id is not None else None
+        if actor is None:
+            raise OperationError(
+                "project_source_access_denied", kind=ErrorKind.FORBIDDEN
+            )
+        source_model = project_versions.require_source(
+            session, command.project_source_id, actor, CollectionRole.EDIT
+        )
+        if source_model.id != model_id:
+            raise OperationError("project_source_changed", kind=ErrorKind.CONFLICT)
     destination = command.destination
     external = not isinstance(destination, VaultDestination)
     revision = command.revision
@@ -783,6 +798,11 @@ def _record(
     session.add(file_row)
     session.flush()
     assert file_row.id is not None
+    if command.project_source_id is not None:
+        session.add(
+            ProjectVersion(file_id=file_row.id, source_id=command.project_source_id)
+        )
+
     if isinstance(destination, ExternalArchived):
         session.add(
             ArchiveMember(
@@ -887,6 +907,13 @@ def persist_artifact(
             select(File).where(File.ingestion_key == command.ingestion_key)
         ).first()
         if existing_ingestion is not None:
+            if command.project_source_id is not None:
+                project_versions.verify_replay(
+                    session,
+                    existing_ingestion,
+                    command.project_source_id,
+                    command.blob_hash,
+                )
             return existing_ingestion
 
     # Callers hand this service transaction ownership and it commits on
@@ -1147,6 +1174,7 @@ class StagedArtifact:
     # proof the staged file is still that one (``staging_leases.received_digest``).
     # Without it the commit hashes the file.
     received_sha256: str | None = None
+    project_source_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1187,11 +1215,33 @@ def commit_staged_artifact(
     if is_sliced_filename(artifact.original_filename):
         artifact = replace(artifact, file_type=FileType.GCODE)
     session_factory = session_factory or get_session_factory()
+    received_hash = artifact.received_sha256
+    if artifact.project_source_id is not None and received_hash is None:
+        received_hash = sha256_file(artifact.staged_path, on_chunk=checkpoint)
+
+    def project_model(session: Session) -> Model:
+        assert artifact.project_source_id is not None
+        actor = session.get(User, actor_user_id) if actor_user_id is not None else None
+        if actor is None:
+            raise OperationError(
+                "project_source_access_denied", kind=ErrorKind.FORBIDDEN
+            )
+        return project_versions.require_source(
+            session, artifact.project_source_id, actor, CollectionRole.EDIT
+        )
+
     with session_factory.scoped_session() as recovery:
+        if artifact.project_source_id is not None:
+            project_model(recovery)
         committed = recovery.exec(
             select(File).where(File.ingestion_key == ingestion_key)
         ).first()
         if committed is not None:
+            if artifact.project_source_id is not None:
+                assert received_hash is not None
+                project_versions.verify_replay(
+                    recovery, committed, artifact.project_source_id, received_hash
+                )
             assert committed.id is not None
             if batch_commit is not None:
                 from .batch_store import record_committed
@@ -1207,9 +1257,9 @@ def commit_staged_artifact(
                 resumed=True,
             )
 
-    if artifact.received_sha256 is not None:
+    if received_hash is not None:
         # Hashed as the bytes arrived, and proven to be the same file since.
-        blob_hash = artifact.received_sha256
+        blob_hash = received_hash
     else:
         report(stage="hashing", label="hashing", step=1, total_steps=2, progress=0)
         blob_hash = sha256_file(artifact.staged_path, on_chunk=checkpoint)
@@ -1270,23 +1320,29 @@ def commit_staged_artifact(
             if not artifact.collection
             else _resolved_once(session, artifact.collection)
         )
-        model, created = resolve_or_create_model(
-            session,
-            dedup_hash=dedup_hash,
-            model_name=artifact.model_name,
-            source_url=artifact.source_url,
-            actor=actor,
-            collection=collection,
-        )
+        if artifact.project_source_id is not None:
+            model, created = project_model(session), False
+            destination = VaultDestination()
+        else:
+            model, created = resolve_or_create_model(
+                session,
+                dedup_hash=dedup_hash,
+                model_name=artifact.model_name,
+                source_url=artifact.source_url,
+                actor=actor,
+                collection=collection,
+            )
+            assert model.id is not None
+            _apply_taxonomy(session, model, collection, artifact.tags)
+            dest = resolve_write_target(
+                session,
+                model=model,
+                original_filename=artifact.original_filename,
+                collection=artifact.collection,
+                target_library_id=artifact.target_library_id,
+            )
+            destination = dest.destination()
         assert model.id is not None
-        _apply_taxonomy(session, model, collection, artifact.tags)
-        dest = resolve_write_target(
-            session,
-            model=model,
-            original_filename=artifact.original_filename,
-            collection=artifact.collection,
-            target_library_id=artifact.target_library_id,
-        )
         _fault_injection_checkpoint("before_commit", ingestion_key)
         file_row = persist_artifact(
             session,
@@ -1296,7 +1352,7 @@ def commit_staged_artifact(
                 original_filename=artifact.original_filename,
                 file_type=artifact.file_type,
                 blob_hash=blob_hash,
-                destination=dest.destination(),
+                destination=destination,
                 revision=Revision(
                     label=artifact.revision_label,
                     status=artifact.revision_status,
@@ -1317,6 +1373,8 @@ def commit_staged_artifact(
                 provenance_context=provenance_context,
                 staged_origin=artifact.staged_origin,
                 batch_commit=batch_commit,
+                project_source_id=artifact.project_source_id,
+                project_actor_id=actor_user_id,
             ),
             session_factory=session_factory,
         )
@@ -1399,6 +1457,11 @@ def ingest_staged_file(
             report=job_context.update,
         )
     except Exception as exc:  # noqa: BLE001 - the Job records the failure
+        if artifact.project_source_id is not None and isinstance(exc, OperationError):
+            job_context.finish(
+                JobOutcome.FAILED, error=failure_of(exc), retryable=False
+            )
+            return None
         logger.exception("ingestion commit failed", extra={"job_id": job_id})
         committed = _committed_by_key(key, session_factory)
         if committed is None:

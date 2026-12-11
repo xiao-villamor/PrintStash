@@ -21,6 +21,22 @@ function renderSummary(overrides: Partial<ComponentProps<typeof ModelPrintSummar
 }
 
 describe("ModelPrintSummary", () => {
+  it.each([
+    { history: "empty", jobs: [] },
+    { history: "completed", jobs: [aModelPrintJob({ file_id: 55, state: "completed" })] },
+    { history: "unavailable", jobs: null },
+  ])("keeps the editable project reachable with $history print history", async ({ jobs }) => {
+    const source = aRevision({ id: 77, file_type: "3mf" });
+    renderSummary({
+      revision: aRevision({ id: 55 }),
+      source,
+      orcaProject: { sourceId: 77, fileId: 77 },
+      jobs,
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Open in slicer" }));
+    expect(screen.getByRole("menuitem", { name: "Open project in OrcaSlicer" })).toBeVisible();
+  });
+
   it("presents the recommended revision as the route to its print details", async () => {
     const user = userEvent.setup();
     const prepare = vi.fn<() => void>();
