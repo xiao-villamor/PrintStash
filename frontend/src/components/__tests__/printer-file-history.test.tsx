@@ -353,6 +353,26 @@ describe("Printer Jobs", () => {
     expect(button).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("describes each feed's printer-estimated spool use in plain words", () => {
+    const fed = {
+      ...completed,
+      feed_assignment: [
+        {
+          filament_index: 0,
+          slot_key: "ams:0:0",
+          expected_material: "PLA",
+          expected_color: "#445566FF",
+          expected_tray_uuid: null,
+          spool_replaced: false,
+          printer_estimated_usage_pct_points: 12,
+        },
+      ],
+    };
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[fed]} />);
+    const run = within(screen.getByRole("complementary", { name: "Selected run" }));
+    expect(run.getByText("Used about 12% of the spool (printer estimate)")).toBeVisible();
+  });
+
   it("retains the full instant behind a compact row timestamp", () => {
     renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[completed]} />);
     const finished = new Date("2026-01-01T03:23:06Z");

@@ -1659,6 +1659,14 @@
             "$ref": "#/components/schemas/CompatibilityPolicy",
             "default": "safe"
           },
+          "feed_assignment": {
+            "items": {
+              "$ref": "#/components/schemas/FeedSelection"
+            },
+            "maxItems": 256,
+            "title": "Feed Assignment",
+            "type": "array"
+          },
           "file_id": {
             "exclusiveMinimum": 0.0,
             "title": "File Id",
@@ -5741,6 +5749,18 @@
             "title": "File Id",
             "type": "integer"
           },
+          "plate_index": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plate Index"
+          },
           "printer_ids": {
             "items": {
               "type": "integer"
@@ -6993,6 +7013,23 @@
         "title": "DismissInsight",
         "type": "object"
       },
+      "DispatchOutcomeResolution": {
+        "properties": {
+          "resolution": {
+            "enum": [
+              "printed",
+              "did_not_print"
+            ],
+            "title": "Resolution",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resolution"
+        ],
+        "title": "DispatchOutcomeResolution",
+        "type": "object"
+      },
       "DocumentCreate": {
         "additionalProperties": false,
         "description": "Create a markdown document. Binary docs come in via the upload endpoint.",
@@ -7999,6 +8036,117 @@
           "failure_domain"
         ],
         "title": "FailureDomainDeclarationInput",
+        "type": "object"
+      },
+      "FeedAssignmentRead": {
+        "properties": {
+          "expected_color": {
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Expected Color",
+            "type": "string"
+          },
+          "expected_material": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Material",
+            "type": "string"
+          },
+          "expected_tray_uuid": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Tray Uuid"
+          },
+          "filament_index": {
+            "exclusiveMaximum": 256.0,
+            "minimum": 0.0,
+            "title": "Filament Index",
+            "type": "integer"
+          },
+          "printer_estimated_usage_pct_points": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Estimated Usage Pct Points"
+          },
+          "slot_key": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Slot Key",
+            "type": "string"
+          },
+          "spool_replaced": {
+            "title": "Spool Replaced",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "filament_index",
+          "slot_key",
+          "expected_material",
+          "expected_color",
+          "spool_replaced"
+        ],
+        "title": "FeedAssignmentRead",
+        "type": "object"
+      },
+      "FeedSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_color": {
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Expected Color",
+            "type": "string"
+          },
+          "expected_material": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Material",
+            "type": "string"
+          },
+          "expected_tray_uuid": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Tray Uuid"
+          },
+          "filament_index": {
+            "exclusiveMaximum": 256.0,
+            "minimum": 0.0,
+            "title": "Filament Index",
+            "type": "integer"
+          },
+          "slot_key": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Slot Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "filament_index",
+          "slot_key",
+          "expected_material",
+          "expected_color"
+        ],
+        "title": "FeedSelection",
         "type": "object"
       },
       "FidelityStatus": {
@@ -9613,6 +9761,16 @@
       "GcodePlatesRead": {
         "description": "Numbers of the sliced plates actually present in a 3MF archive.",
         "properties": {
+          "filaments_by_plate": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/PlateFilamentRead"
+              },
+              "type": "array"
+            },
+            "title": "Filaments By Plate",
+            "type": "object"
+          },
           "identities": {
             "items": {
               "$ref": "#/components/schemas/GcodePlateIdentityRead"
@@ -13109,6 +13267,17 @@
             ],
             "title": "Observed At"
           },
+          "remain_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remain Percent"
+          },
           "slot_key": {
             "title": "Slot Key",
             "type": "string"
@@ -13167,6 +13336,28 @@
               }
             ],
             "title": "Tool Key"
+          },
+          "tray_info_idx": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tray Info Idx"
+          },
+          "tray_uuid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tray Uuid"
           }
         },
         "required": [
@@ -19617,6 +19808,55 @@
         "title": "PlateEstimate",
         "type": "object"
       },
+      "PlateFilamentRead": {
+        "properties": {
+          "color_hex": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Hex"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
+          },
+          "tool_index": {
+            "title": "Tool Index",
+            "type": "integer"
+          },
+          "used_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used G"
+          }
+        },
+        "required": [
+          "tool_index",
+          "material_type",
+          "color_hex",
+          "used_g"
+        ],
+        "title": "PlateFilamentRead",
+        "type": "object"
+      },
       "PlateRegionRead": {
         "description": "A plate's rectangle of the build, in the package's millimetres.",
         "properties": {
@@ -20527,6 +20767,13 @@
             ],
             "title": "External Total Layers"
           },
+          "feed_assignment": {
+            "items": {
+              "$ref": "#/components/schemas/FeedAssignmentRead"
+            },
+            "title": "Feed Assignment",
+            "type": "array"
+          },
           "file_id": {
             "title": "File Id",
             "type": "integer"
@@ -20542,6 +20789,17 @@
               }
             ],
             "title": "Finished At"
+          },
+          "hold_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Reason"
           },
           "id": {
             "title": "Id",
@@ -20968,6 +21226,13 @@
               }
             ],
             "title": "Filament G"
+          },
+          "filaments": {
+            "items": {
+              "$ref": "#/components/schemas/PlateFilamentRead"
+            },
+            "title": "Filaments",
+            "type": "array"
           },
           "file_id": {
             "title": "File Id",
@@ -24322,6 +24587,14 @@
             "$ref": "#/components/schemas/CompatibilityPolicy",
             "default": "safe"
           },
+          "feed_assignment": {
+            "items": {
+              "$ref": "#/components/schemas/FeedSelection"
+            },
+            "maxItems": 256,
+            "title": "Feed Assignment",
+            "type": "array"
+          },
           "file_id": {
             "exclusiveMinimum": 0.0,
             "title": "File Id",
@@ -24451,6 +24724,21 @@
               }
             ],
             "title": "Expected Updated At"
+          },
+          "feed_assignment": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FeedSelection"
+                },
+                "maxItems": 256,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feed Assignment"
           },
           "printer_id": {
             "anyOf": [
@@ -25870,11 +26158,18 @@
       },
       "SendToPrinter": {
         "additionalProperties": false,
-        "description": "Upload (and optionally start) an Artifact.\n\nSpool labels are caller-supplied (the UI already has the spool list) and\ncached for readable history without a backend Spoolman round-trip.",
         "properties": {
           "compatibility_policy": {
             "$ref": "#/components/schemas/CompatibilityPolicy",
             "default": "safe"
+          },
+          "feed_assignment": {
+            "items": {
+              "$ref": "#/components/schemas/FeedSelection"
+            },
+            "maxItems": 256,
+            "title": "Feed Assignment",
+            "type": "array"
           },
           "file_id": {
             "exclusiveMinimum": 0.0,
@@ -27884,6 +28179,14 @@
       "StartPrinterFile": {
         "additionalProperties": false,
         "properties": {
+          "feed_assignment": {
+            "items": {
+              "$ref": "#/components/schemas/FeedSelection"
+            },
+            "maxItems": 256,
+            "title": "Feed Assignment",
+            "type": "array"
+          },
           "file_id": {
             "anyOf": [
               {
@@ -41152,6 +41455,23 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "plate_index",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Plate Index"
+            }
           }
         ],
         "responses": {
@@ -42113,6 +42433,63 @@
           }
         ],
         "summary": "Resolve Active Job",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/queue/{job_id}/resolve-dispatch": {
+      "post": {
+        "operationId": "resolve_dispatch_outcome_api_v1_fleet_queue__job_id__resolve_dispatch_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchOutcomeResolution"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintJobRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Resolve Dispatch Outcome",
         "tags": [
           "fleet"
         ]

@@ -72,6 +72,9 @@ class MaterialSlotRead(BaseModel):
     material_type: str | None = None
     material_brand: str | None = None
     color_hex: str | None = None
+    tray_uuid: str | None = None
+    tray_info_idx: str | None = None
+    remain_percent: float | None = None
     spool_id: int | None = None
     spool_name: str | None = None
     spool_filament_id: int | None = None
@@ -98,6 +101,7 @@ class CompatibilityPrinterRead(BaseModel):
 class CompatibilityRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    plate_index: int | None = Field(default=None, ge=1)
     file_id: int = Field(gt=0)
     printer_ids: list[int] = Field(min_length=1, max_length=100)
 
