@@ -87,6 +87,7 @@ from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
     StorageBackend,
     StorageCollisionError,
+    StorageTier,
 )
 from app.modules.storage.storage_backend.runtime import (
     StorageBackendNotBound,
@@ -94,6 +95,7 @@ from app.modules.storage.storage_backend.runtime import (
 )
 from app.modules.storage.storage_deletion import (
     enqueue_prevalidated_receipt,
+    receipt_deletion_tier,
 )
 from app.modules.storage.storage_ownership import (
     abandon_publication,
@@ -551,6 +553,59 @@ def _require_target(session: Session, user: User, collection_id: int | None) -> 
         raise OperationError("collection_not_found", kind=ErrorKind.NOT_FOUND)
 
 
+def _open_captures_of_source(
+    session: Session, user: User, source_url: str
+) -> list[InboxItem]:
+    """The user's live Pending Imports of this publication, serialized with creation."""
+    # Serialize the publication check with creation, including on SQLite.
+    session.exec(
+        sql_update(User)
+        .where(col(User.id) == user.id)
+        .values(updated_at=col(User.updated_at))
+        .execution_options(synchronize_session=False)
+    )
+    matches = col(InboxItem.source_url) == source_url
+    identity = _publication_key(source_url)
+    if identity:
+        matches = or_(matches, col(InboxItem.source_identity_key) == identity)
+    return list(
+        session.exec(
+            select(InboxItem)
+            .where(
+                InboxItem.owner_user_id == user.id,
+                matches,
+                col(InboxItem.state).not_in(
+                    [InboxItemState.DISMISSED, InboxItemState.FAILED]
+                ),
+            )
+            .order_by(col(InboxItem.id))
+        ).all()
+    )
+
+
+def _is_unfinalized_browser_transfer(session: Session, row: InboxItem) -> bool:
+    """A browser capture still waiting for the extension's bytes.
+
+    A browser item in `captured` with a request key or capture slots belongs to
+    an extension transfer. Without either it is a URL capture that the resolve
+    Work Source is about to fetch, which is real pending work.
+    """
+    if row.source_kind != InboxSourceKind.BROWSER:
+        return False
+    if row.state != InboxItemState.CAPTURED:
+        return False
+    if row.capture_request_key is not None:
+        return True
+    return (
+        session.exec(
+            select(CaptureUploadSlot.id).where(
+                CaptureUploadSlot.inbox_item_id == row.id
+            )
+        ).first()
+        is not None
+    )
+
+
 def _capture_intent(
     session: Session,
     user: User,
@@ -561,27 +616,23 @@ def _capture_intent(
 ) -> tuple[InboxImportIntent, InboxReviewReason | None]:
     reason = None
     if intent is not None:
-        # Serialize the publication check with creation, including on SQLite.
-        session.exec(
-            sql_update(User)
-            .where(col(User.id) == user.id)
-            .values(updated_at=col(User.updated_at))
-            .execution_options(synchronize_session=False)
-        )
-        matches = col(InboxItem.source_url) == source_url
-        identity = _publication_key(source_url)
-        if identity:
-            matches = or_(matches, col(InboxItem.source_identity_key) == identity)
-        previous = session.exec(
-            select(InboxItem.state).where(
-                InboxItem.owner_user_id == user.id,
-                matches,
-                col(InboxItem.state).not_in(
-                    [InboxItemState.DISMISSED, InboxItemState.FAILED]
-                ),
-            )
-        ).all()
-        if any(state != InboxItemState.COMPLETED for state in previous):
+        previous = _open_captures_of_source(session, user, source_url)
+        abandoned = [
+            row for row in previous if _is_unfinalized_browser_transfer(session, row)
+        ]
+        if abandoned and len(abandoned) == sum(
+            row.state != InboxItemState.COMPLETED for row in previous
+        ):
+            # A transfer the extension never finalized blocks nothing: the
+            # popup closed, a download failed or the selection changed. The
+            # user's new capture replaces it through the exact slot and lease
+            # release of an ordinary dismissal. Dismissal commits, which ends
+            # the serialization below, so the check runs once more and refuses
+            # anything that appeared in the gap.
+            for row in abandoned:
+                dismiss(session, row)
+            previous = _open_captures_of_source(session, user, source_url)
+        if any(row.state != InboxItemState.COMPLETED for row in previous):
             raise OperationError("capture_already_pending", kind=ErrorKind.CONFLICT)
         if previous and not import_again and intent == InboxImportIntent.IMPORT:
             reason = InboxReviewReason.ALREADY_IMPORTED
@@ -1411,20 +1462,33 @@ def _cleanup_capture_slots(
     durable_only: bool = False,
     cover_candidates: tuple[source_covers.SourceCoverCandidate, ...] = (),
 ) -> bool:
-    """Release exact slot receipts only after the whole inbox job is terminal."""
+    """Release exact slot receipts only after the whole inbox job is terminal.
+
+    Every refusal is logged with its reason: the caller maps it to a bounded
+    code such as ``staging_cleanup_failed``, which alone cannot say why.
+    """
     if row.id is None:
         return False
+
+    def refuse(reason: str) -> bool:
+        logger.warning(
+            "capture upload cleanup refused inbox_item_id=%s reason=%s",
+            row.id,
+            reason,
+        )
+        return False
+
     # Claim and release share Job -> Inbox authority. An older execution's
     # receipt remains a source custodian until its descriptor is closed.
     if row.job_id is not None:
         job = registry.lock_execution(session, row.job_id)
         if job is None or job.state not in TERMINAL_STATES:
-            return False
+            return refuse("capture import job is not terminal")
     current_binding = session.exec(
         select(InboxItem.job_id).where(InboxItem.id == row.id).with_for_update()
     ).first()
     if current_binding != row.job_id:
-        return False
+        return refuse("capture import job changed")
     active_source = session.exec(
         select(IngestionScratchWindow.id)
         .join(Job, col(Job.id) == col(IngestionScratchWindow.origin_job_id))
@@ -1432,18 +1496,24 @@ def _cleanup_capture_slots(
         .limit(1)
     ).first()
     if active_source is not None:
-        return False
+        return refuse("capture import still reads its source")
     slots = list(
         session.exec(
             select(CaptureUploadSlot).where(CaptureUploadSlot.inbox_item_id == row.id)
         )
     )
     backend = get_backend()
+    # Where storage keeps file identity, the receipt proves each object now
+    # and again when the delete worker removes it. FUSE, virtiofs and network
+    # volumes cannot keep it, so a receipt never matches there. Their objects
+    # are proven by the SHA-256 the upload was verified against instead: the
+    # worker re-checks it inside its quarantine and retains changed bytes.
+    deletion_tier = receipt_deletion_tier(backend)
     existing_intent_ids = {
         intent.id for intent in session.exec(select(StorageDeleteIntent)).all()
     }
     created_intents: list[StorageDeleteIntent] = []
-    validated_receipts: list[tuple[str, CreationReceipt]] = []
+    validated_receipts: list[tuple[str, str, CreationReceipt]] = []
     try:
         # Do not relinquish any slot ownership until every deletion intent is
         # durable. Compensate intents made in this caller transaction on a
@@ -1507,10 +1577,14 @@ def _cleanup_capture_slots(
                 or receipt.provider_ref not in (None, expected_ref)
             ):
                 raise ValueError("capture upload receipt provider mismatch")
-            if not durable_only and not backend.creation_matches(receipt):
+            if (
+                not durable_only
+                and deletion_tier is StorageTier.VERIFIED
+                and not backend.creation_matches(receipt)
+            ):
                 raise ValueError("capture upload receipt no longer matches")
             validated_receipts.append(
-                (slot.id, replace(receipt, provider_ref=expected_ref))
+                (slot.id, slot.sha256, replace(receipt, provider_ref=expected_ref))
             )
         # Lock all domain owners before acquiring any locator anchor. Their
         # deletion happens only after every exact outbox insert succeeds, so
@@ -1531,7 +1605,7 @@ def _cleanup_capture_slots(
                 .with_for_update()
             ).all()
         if cover_candidates:
-            receipts = [receipt for _slot_id, receipt in validated_receipts]
+            receipts = [receipt for _slot_id, _sha256, receipt in validated_receipts]
             for candidate in cover_candidates:
                 receipts.append(candidate.publication.receipt)
                 if candidate.previous is not None:
@@ -1548,17 +1622,18 @@ def _cleanup_capture_slots(
                 )
         # Every probe/spool operation and domain mutation above precedes the
         # first storage anchor. Attach only validated exact receipts below.
-        for slot_id, receipt in sorted(
+        for slot_id, sha256, receipt in sorted(
             validated_receipts,
-            key=lambda item: (item[1].backend, item[1].namespace, item[1].key),
+            key=lambda item: (item[2].backend, item[2].namespace, item[2].key),
         ):
             intent = enqueue_prevalidated_receipt(
                 session,
                 receipt,
                 object_kind="capture_upload_slot",
-                sha256=None,
+                sha256=sha256,
                 resource_kind="capture_upload_slot",
                 resource_id=slot_id,
+                authorization=deletion_tier,
             )
             if intent.id not in existing_intent_ids:
                 created_intents.append(intent)
@@ -1583,10 +1658,17 @@ def _cleanup_capture_slots(
         # a request/test reads its already-known id for a postcondition.
         for slot in slots:
             session.expunge(slot)
-    except Exception:
+    except Exception as exc:
         for intent in created_intents:
             session.delete(intent)
         session.flush()
+        logger.warning(
+            "capture upload cleanup refused inbox_item_id=%s reason=%s",
+            row.id,
+            exc,
+            # A refusal raised here names its reason; anything else is a fault.
+            exc_info=not isinstance(exc, ValueError),
+        )
         return False
     return True
 
@@ -1660,6 +1742,36 @@ def _attach_capture_cover(
     # Test doubles and legacy adapters may acknowledge without returning the
     # ownership write; production publication always returns it.
     return result if isinstance(result, source_covers.SourceCoverCandidate) else True
+
+
+def _prepare_stale_gallery(
+    session: Session, cover_writes: list[source_covers.SourceCoverCandidate]
+) -> list[source_covers.StaleSourceImage]:
+    """Images an earlier capture left past this capture's gallery.
+
+    Only a source whose cover this capture replaced is trimmed: a capture that
+    carried no images leaves the earlier gallery in place.
+    """
+    counts: dict[int, int] = {}
+    for candidate in cover_writes:
+        source_id = candidate.provenance_source_id
+        counts[source_id] = max(counts.get(source_id, 0), candidate.position + 1)
+    replaced = {
+        candidate.provenance_source_id
+        for candidate in cover_writes
+        if candidate.position == 0
+    }
+    backend = get_backend()
+    return [
+        stale
+        for source_id in sorted(replaced)
+        for stale in source_covers.prepare_stale_images(
+            session,
+            backend,
+            provenance_source_id=source_id,
+            image_count=counts[source_id],
+        )
+    ]
 
 
 def finalize_capture_upload(session: Session, user: User, item_id: int) -> InboxItem:
@@ -3367,6 +3479,7 @@ def _finish_import(
         if row is None:
             return
         cover_writes: list[source_covers.SourceCoverCandidate] = []
+        stale_images: list[source_covers.StaleSourceImage] = []
         # The cover intent uses a separate engine-bound transaction. Keep this
         # terminalization session in ``no_autoflush`` until that intent commit
         # is complete; otherwise result upserts or Inbox state assignment can
@@ -3451,6 +3564,8 @@ def _finish_import(
                                 image_result, source_covers.SourceCoverCandidate
                             ):
                                 cover_writes.append(image_result)
+                    if not row.retryable:
+                        stale_images = _prepare_stale_gallery(session, cover_writes)
                 # Byte publication above precedes the short authority transaction.
                 # Never clean staging or commit completion across a retry.
                 if not _lock_import_completion(session, item_id, execution):
@@ -3469,6 +3584,8 @@ def _finish_import(
                         row.retryable = True
                 for cover_write in cover_writes:
                     source_covers.attach_candidate(session, cover_write)
+                for stale in stale_images:
+                    source_covers.detach_stale_image(session, stale)
                 if not row.retryable and not _cleanup_capture_slots(
                     session,
                     row,
@@ -3496,6 +3613,8 @@ def _finish_import(
             session.flush()
             for cover_write in cover_writes:
                 source_covers.adopt_candidate(session, cover_write)
+            for stale in stale_images:
+                source_covers.retire_stale_image(session, stale)
             session.commit()
         except Exception:
             session.rollback()

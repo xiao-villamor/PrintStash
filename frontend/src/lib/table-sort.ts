@@ -1,3 +1,5 @@
+import { currentLocale } from "./locale";
+
 /** A table or list ordered by one of its columns, either way. */
 export type SortDirection = "asc" | "desc";
 
@@ -8,9 +10,6 @@ export interface SortState<Key extends string> {
 
 export type SortValue = number | string | null;
 
-// Names compare as people read them: case aside, and "v10" after "v9".
-const TEXT = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-
 /**
  * Rows ordered by `value`, keeping equal rows in their given order. Rows with
  * nothing to compare go last in either direction, so a gap never leads.
@@ -20,6 +19,8 @@ export function sortRows<Row>(
   value: (row: Row) => SortValue,
   direction: SortDirection,
 ): Row[] {
+  // Names compare as people read them: case aside, and "v10" after "v9".
+  const text = new Intl.Collator(currentLocale(), { numeric: true, sensitivity: "base" });
   const sign = direction === "asc" ? 1 : -1;
   return rows
     .map((row, index) => ({ row, index, value: value(row) }))
@@ -31,7 +32,7 @@ export function sortRows<Row>(
       const order =
         Number.isFinite(left.value) && Number.isFinite(right.value)
           ? Number(left.value) - Number(right.value)
-          : TEXT.compare(String(left.value), String(right.value));
+          : text.compare(String(left.value), String(right.value));
       return order === 0 ? left.index - right.index : sign * order;
     })
     .map(({ row }) => row);

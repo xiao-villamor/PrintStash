@@ -10,6 +10,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    ForeignKey,
     Index,
     Integer,
     Text,
@@ -28,7 +29,9 @@ from .base import SQLModel
 from .library import LibraryRevision
 from .types import (
     CompatibilityPolicy,
+    DispatchResolution,
     FailureCategory,
+    FeedHoldReason,
     JobPriority,
     MaterialSlotState,
     MaterialSource,
@@ -296,6 +299,9 @@ class PrinterMaterialSlot(SQLModel, table=True):
         default=None, sa_column=Column(Text, nullable=True)
     )
     color_hex: Optional[str] = Field(default=None, max_length=16)
+    tray_uuid: str | None = Field(default=None, max_length=128)
+    tray_info_idx: str | None = Field(default=None, max_length=128)
+    remain_percent: float | None = None
     spool_id: Optional[int] = Field(default=None, index=True)
     spool_name: Optional[str] = Field(default=None, max_length=256)
     spool_filament_id: Optional[int] = Field(default=None, index=True)
@@ -374,6 +380,7 @@ LIVE_FAILURE_PREDICATE = text(
 class PrintJob(SQLModel, table=True):
     __tablename__ = "print_jobs"
     __table_args__ = (
+        enum_check("hold_reason", FeedHoldReason),
         Index("ix_print_jobs_printer_history", "printer_id", "created_at"),
         Index("ix_print_jobs_model_history", "model_id", "created_at"),
         Index(
@@ -494,8 +501,17 @@ class PrintJob(SQLModel, table=True):
     )
     operator_decided_by: Optional[int] = Field(default=None, foreign_key="users.id")
     operator_decided_at: Optional[NaiveDatetime] = None
+    # The provider's identifier for this run (a Bambu task or subtask ID, a
+    # Moonraker history job, a PrusaLink job counter, a Centauri TaskId) and
+    # the run's start on the printer's own clock. Together they tell two runs
+    # of one file apart; neither is unique on its own, because providers reuse
+    # or wrap their IDs.
     provider_job_id: Optional[str] = Field(default=None, max_length=255, index=True)
+    provider_started_at: Optional[NaiveDatetime] = None
     blocked_reason: Optional[str] = Field(default=None, max_length=255)
+    hold_reason: FeedHoldReason | None = Field(
+        default=None, sa_column=Column(EnumText(FeedHoldReason), nullable=True)
+    )
     dispatch_claimed_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     dispatch_attempts: int = Field(
         default=0, sa_column=Column(Integer, nullable=False, server_default="0")
@@ -510,8 +526,10 @@ class PrintJob(SQLModel, table=True):
     enqueue_request_key: str | None = Field(default=None, max_length=64)
     enqueue_request_fingerprint: str | None = Field(default=None, max_length=64)
 
-    # Distinguishes vault-initiated jobs from those detected on the printer.
-    source: str = Field(default="vault", max_length=16)  # "vault" or "external"
+    # Where the attempt was recorded from: "vault" (dispatched by PrintStash),
+    # "external" (seen live on a printer), "printer_history" (read back from
+    # the printer's own history) or "manual" (logged by a person).
+    source: str = Field(default="vault", max_length=16)
 
     # Provider-side identity and evidence for prints started outside PrintStash.
     # These fields intentionally describe what the printer reported; they do
@@ -548,6 +566,9 @@ class PrintJob(SQLModel, table=True):
     filament_used_mm: Optional[float] = None
     filament_used_g: Optional[float] = None
     actual_duration_s: Optional[int] = None
+    # Measured by an energy sensor the printer host tracks per job (Moonraker
+    # ``[sensor]`` history fields). Null when no sensor reported it.
+    energy_kwh: Optional[float] = None
 
     # Resolved once at completion (`filament_cost_for_job`) and frozen from
     # then on — editing a filament profile's price afterwards does not
@@ -584,6 +605,29 @@ class PrintJob(SQLModel, table=True):
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
+class PrinterHistorySync(SQLModel, table=True):
+    """How far PrintStash has read a printer's own print history.
+
+    ``requested_at`` is the intent: the printer reconnected or finished a
+    print, so its history may hold runs PrintStash has not recorded.
+    ``cursor`` is the printer-clock start of the newest run read, so the next
+    read continues after it. ``printer_total_runs`` is the printer's own
+    lifetime count of runs, when it keeps one.
+    """
+
+    __tablename__ = "printer_history_syncs"
+
+    printer_id: int = Field(
+        primary_key=True, foreign_key="printers.id", ondelete="CASCADE"
+    )
+    requested_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    attempted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    synced_at: Optional[NaiveDatetime] = None
+    cursor: Optional[NaiveDatetime] = None
+    printer_total_runs: Optional[int] = None
+    last_error: Optional[str] = Field(default=None, max_length=255)
+
+
 class PrintFailure(SQLModel, table=True):
     """One explicit failure classification for a print job."""
 
@@ -596,6 +640,56 @@ class PrintFailure(SQLModel, table=True):
     category: FailureCategory = Field(
         sa_column=Column(EnumText(FailureCategory), nullable=False)
     )
+
+
+class PrinterDispatchLease(SQLModel, table=True):
+    """The exclusive right to attempt a start or transfer on one printer."""
+
+    __tablename__ = "printer_dispatch_leases"
+
+    printer_id: int = Field(primary_key=True, foreign_key="printers.id")
+    job_id: int = Field(
+        sa_column=Column(
+            Integer, ForeignKey("print_jobs.id"), nullable=False, unique=True
+        )
+    )
+    acquired_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class PrintDispatchResolution(SQLModel, table=True):
+    __tablename__ = "print_dispatch_resolutions"
+    __table_args__ = (enum_check("resolution", DispatchResolution),)
+
+    job_id: int = Field(
+        sa_column=Column(
+            Integer, ForeignKey("print_jobs.id", ondelete="CASCADE"), primary_key=True
+        )
+    )
+    resolution: DispatchResolution = Field(
+        sa_column=Column(EnumText(DispatchResolution), nullable=False)
+    )
+    resolved_by: int | None = Field(default=None, foreign_key="users.id")
+    resolved_at: NaiveDatetime = Field(default_factory=utcnow, primary_key=True)
+
+
+class PrintJobFeedAssignment(SQLModel, table=True):
+    __tablename__ = "print_job_feed_assignments"
+
+    job_id: int = Field(
+        sa_column=Column(
+            Integer, ForeignKey("print_jobs.id", ondelete="CASCADE"), primary_key=True
+        )
+    )
+    filament_index: int = Field(primary_key=True)
+    slot_key: str = Field(max_length=64)
+    expected_material: str = Field(max_length=128)
+    expected_color: str = Field(max_length=7)
+    expected_tray_uuid: str | None = Field(default=None, max_length=128)
+    initial_remain_percent: float | None = None
+    printer_estimated_usage_pct_points: float | None = None
+    spool_replaced: bool = False
+    assigned_by: int = Field(foreign_key="users.id")
+    assigned_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class PrintJobSpool(SQLModel, table=True):

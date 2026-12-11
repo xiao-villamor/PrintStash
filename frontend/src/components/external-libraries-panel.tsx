@@ -22,7 +22,7 @@ import {
 } from "@/lib/storage-transports";
 import { Link } from "@/lib/link";
 import { currentLocale } from "@/lib/locale";
-import { uiText } from "@/lib/locale";
+import { uiMessage, uiText, type MessageDescriptor } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
@@ -44,7 +44,7 @@ import { onAuthChange } from "@/lib/auth-store";
 import { captureEditingBase } from "@/lib/api/editing";
 import type { VaultConfigRead } from "@/types";
 import { getSessionVersion } from "@/lib/session-transport";
-import { parseApiError, userMessage } from "@/lib/errors";
+import { parseApiError, userMessage, type ApiError } from "@/lib/errors";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -471,7 +471,7 @@ function AdminLibrarySourcesPanel({
   }
   // Add-library draft.
   const [name, setName] = useState("");
-  const [createError, setCreateError] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<MessageDescriptor | ApiError | null>(null);
   const [rootPath, setRootPath] = useState(initialRootPath);
   const [sourceKind, setSourceKind] = useState<LibrarySourceKind>("mounted");
   const [connectionId, setConnectionId] = useState<number | "">("");
@@ -550,10 +550,10 @@ function AdminLibrarySourcesPanel({
     if (!name.trim() || (sourceKind === "mounted" ? !rootPath.trim() : connectionId === "")) {
       setCreateError(
         !name.trim()
-          ? uiText("Enter a name for this source.")
+          ? uiMessage("Enter a name for this source.")
           : sourceKind === "mounted"
-            ? uiText("Enter the folder path to scan.")
-            : uiText("Choose a compatible remote connection."),
+            ? uiMessage("Enter the folder path to scan.")
+            : uiMessage("Choose a compatible remote connection."),
       );
       return;
     }
@@ -599,7 +599,7 @@ function AdminLibrarySourcesPanel({
       }
       toast.success(uiText("Library source added."));
     } catch (error) {
-      if (current(session)) setCreateError(userMessage(error));
+      if (current(session)) setCreateError(parseApiError(error));
     }
   }
   async function handleScan(lib: ExternalLibrary) {
@@ -610,7 +610,7 @@ function AdminLibrarySourcesPanel({
         session,
         kind: "scan",
         id: lib.id,
-        title: uiText("Scan {value1}", { value1: lib.name }),
+        title: uiMessage("Scan {value1}", { value1: lib.name }),
       });
       if (!current(session)) return;
       const pending = pendingRemovals(lib.id);
@@ -638,7 +638,7 @@ function AdminLibrarySourcesPanel({
         kind: "approve",
         id: target.source.id,
         expected: target.expected,
-        title: uiText("Scan {value1}", { value1: target.source.name }),
+        title: uiMessage("Scan {value1}", { value1: target.source.name }),
       });
       if (!current(target.session)) return;
       setApproveTarget((previous) => (previous === target ? null : previous));
@@ -1325,7 +1325,9 @@ function AdminLibrarySourcesPanel({
               >
                 {createError && (
                   <p role="alert" className="text-xs text-destructive">
-                    {createError}
+                    {"key" in createError
+                      ? t(createError.key, createError.values)
+                      : userMessage(createError)}
                   </p>
                 )}
                 <div className="grid gap-3 sm:grid-cols-2">

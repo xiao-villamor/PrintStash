@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import warnings
@@ -225,3 +226,73 @@ def read_archive_image(path: Path, image: ArchiveImage) -> bytes:
             return archive.read(item)
         except (KeyError, RuntimeError, zipfile.BadZipFile) as exc:
             raise EmbeddedGcodeError("embedded_gcode_not_found") from exc
+
+
+def read_plate_filaments(
+    path: Path,
+) -> tuple[int | None, dict[int, list[dict[str, Any]]]]:
+    """Read project-wide cardinality and plate-local, zero-based filament slots."""
+    from app.modules.media.three_mf_profile import (
+        PROJECT_SETTINGS,
+        SLICE_INFO,
+        ProfileError,
+        _read,
+    )
+
+    with preview_capacity(), _archive(path) as archive:
+        settings = [
+            entry for entry in archive.infolist() if entry.filename == PROJECT_SETTINGS
+        ]
+        count = None
+        if len(settings) == 1:
+            try:
+                config = json.loads(_read(archive, settings[0]))
+            except ValueError, UnicodeError, ProfileError:
+                config = None
+            if isinstance(config, dict):
+                filament_types = config.get("filament_type")
+                if isinstance(filament_types, list) and 0 < len(filament_types) <= 256:
+                    count = len(filament_types)
+        root = _xml(archive, SLICE_INFO)
+        if root is None:
+            return count, {}
+        requirements = {}
+        for plate in root.findall("plate"):
+            fields = _fields(plate)
+            if fields is None or not re.fullmatch(
+                r"[1-9][0-9]{0,8}", fields.get("index", "")
+            ):
+                continue
+            number = int(fields["index"])
+            if number in requirements:
+                requirements[number] = []
+                continue
+            entries = []
+            seen = set()
+            for filament in plate.findall("filament"):
+                if filament.get("directly_used") in {"0", "false"} and not _number(
+                    filament.get("used_g")
+                ):
+                    continue
+                identifier = filament.get("id", "")
+                if not re.fullmatch(r"[1-9][0-9]{0,2}", identifier):
+                    entries = []
+                    break
+                index = int(identifier) - 1
+                if index in seen or index >= (count or 256):
+                    entries = []
+                    break
+                seen.add(index)
+                color = filament.get("color", "").strip().upper()
+                entries.append(
+                    {
+                        "tool_index": index,
+                        "material_type": filament.get("type", "").strip()[:128] or None,
+                        "color_hex": color[:7]
+                        if re.fullmatch(r"#[0-9A-F]{6}(?:[0-9A-F]{2})?", color)
+                        else None,
+                        "used_g": _number(filament.get("used_g")),
+                    }
+                )
+            requirements[number] = entries
+        return count, requirements

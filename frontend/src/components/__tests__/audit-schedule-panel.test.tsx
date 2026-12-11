@@ -11,8 +11,63 @@ import { clearLogin } from "@/lib/auth-store";
 import { AuditSchedulePanel } from "@/components/audit-schedule-panel";
 import { anAuditPolicy } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
+import type { VaultAuditRun } from "@/types";
 
 describe("Audit schedules", () => {
+  it("shows schedule timestamps in the app locale", async () => {
+    const due = "2026-10-19T13:49:50Z";
+    const success = "2026-10-12T13:49:50Z";
+    renderApp(<AuditSchedulePanel />, {
+      locale: "de",
+      routes: {
+        "GET /api/v1/maintenance/audit-policies": json([
+          anAuditPolicy({ enabled: true, next_due_at: due, last_success_at: success }),
+        ]),
+        "GET /api/v1/maintenance/audits": json([]),
+      },
+    });
+    const dates = await screen.findByText(
+      (_, node) =>
+        node?.tagName === "P" &&
+        Boolean(node.textContent?.includes(new Date(due).toLocaleString("de"))),
+    );
+    expect(dates.textContent).toContain(new Date(success).toLocaleString("de"));
+  });
+
+  it("shows the audit history timestamp in the app locale", async () => {
+    const finished = "2026-10-19T13:49:50Z";
+    const run: VaultAuditRun = {
+      id: 1,
+      requested_by: 1,
+      mode: "quick",
+      state: "completed",
+      trigger: "manual",
+      finished_at: finished,
+      started_at: "2026-10-19T13:46:00Z",
+      created_at: "2026-10-19T13:45:00Z",
+      critical_count: 0,
+      warning_count: 0,
+      info_count: 0,
+      progress: 100,
+      current_phase: null,
+      error_code: null,
+      findings: [],
+    };
+    renderApp(<AuditSchedulePanel />, {
+      locale: "de",
+      routes: {
+        "GET /api/v1/maintenance/audit-policies": json([]),
+        "GET /api/v1/maintenance/audits": json([run]),
+      },
+    });
+    expect(
+      await screen.findByText(
+        (_, node) =>
+          node?.tagName === "P" &&
+          Boolean(node.textContent?.includes(new Date(finished).toLocaleString("de"))),
+      ),
+    ).toBeVisible();
+  });
   it("retires a schedule command on session change", async () => {
     const pending = Promise.withResolvers<Response>();
     let signal: AbortSignal | null | undefined;

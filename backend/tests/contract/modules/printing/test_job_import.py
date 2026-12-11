@@ -65,12 +65,13 @@ def _import(db_session: Session, running: RunningServer) -> PrintJob:
     )
     runtime_config.set_spoolman_enabled(db_session, True)
     assert model.id is not None and printer.id is not None
+    client = MoonrakerClient(running.base_url, None)
     asyncio.run(
         job_import.import_print_jobs_from_printer(
             model_id=model.id,
             printer_id=printer.id,
-            moonraker_url=running.base_url,
-            moonraker_api_key=None,
+            client=client,
+            capabilities=client.capabilities,
         )
     )
     db_session.expire_all()

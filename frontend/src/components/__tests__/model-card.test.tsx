@@ -13,7 +13,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useLocation } from "@tanstack/react-router";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { ModelCard } from "@/components/model-card";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
@@ -504,5 +504,68 @@ describe("OpenDesign Model card facts", () => {
     await openCardMenu();
     await userEvent.click(screen.getByRole("menuitem", { name: "Edit tags for Cam Holder v4" }));
     expect(onEditTags).toHaveBeenCalledWith(expect.objectContaining({ tags: [tag] }));
+  });
+
+  it("mounts the preview gallery only when it is opened", async () => {
+    const user = userEvent.setup();
+    // jsdom has no scrolling; the gallery strip keeps its selected view in sight.
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      value: () => undefined,
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    });
+    renderCard({
+      thumbnail_url: "/cover",
+      previews: {
+        kind: "artifact",
+        cover_camera: "unknown",
+        file_id: 3,
+        state: "ready",
+        reason: null,
+        published: {
+          profile: "orbit",
+          manifest_url: "/m",
+          views: [
+            { id: "orbit-0", role: "orbit", url: "/m/orbit-0" },
+            { id: "orbit-1", role: "orbit", url: "/m/orbit-1" },
+          ],
+        },
+      },
+    });
+    // A grid mounts a card per Model as it scrolls; none carries a closed dialog.
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Model views" }));
+    expect(await screen.findByRole("dialog", { name: "Model views" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("renders again only when its own props change", () => {
+    // Rendering reads the Model's id; comparing props for a skipped render does not.
+    let reads = 0;
+    const base = { ...model, gcode_file_count: 0 };
+    const counted: ModelListItem = {
+      ...base,
+      get id() {
+        reads += 1;
+        return base.id;
+      },
+    };
+    const onEditTags = vi.fn<(model: ModelListItem) => void>();
+    function Grid({ tick, selected }: { tick: number; selected: boolean }) {
+      return (
+        <div data-tick={tick}>
+          <ModelCard model={counted} selected={selected} onEditTags={onEditTags} />
+        </div>
+      );
+    }
+    const app = renderModelCard(<Grid tick={0} selected={false} />);
+    const mounted = reads;
+    app.rerender(<Grid tick={1} selected={false} />);
+    expect(reads).toBe(mounted);
+    app.rerender(<Grid tick={2} selected />);
+    expect(reads).toBeGreaterThan(mounted);
   });
 });

@@ -9,7 +9,14 @@ import {
   type InfiniteData,
 } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { afterSettle, QUIET_CADENCE, settleDelay, useLibraryAuthority } from "../authority";
+import {
+  afterSettle,
+  QUIET_CADENCE,
+  SETTLE_SCROLL_QUIET_MS,
+  scrollQuietWait,
+  settleDelay,
+  useLibraryAuthority,
+} from "../authority";
 import { libraryBrowseKeys } from "../browse";
 import { acquireAssetUrl, peekCachedAssetUrl } from "@/lib/asset-cache";
 import { getJson } from "@/lib/api/request";
@@ -620,5 +627,16 @@ describe("settle cadence", () => {
 
     expect(settleDelay(cadence, 164_001)).toEqual({ at: 100_000, interval: 2000, wait: 800 });
     expect(settleDelay(cadence, 164_000)).toEqual({ at: 100_000, interval: 32_000, wait: 800 });
+  });
+});
+
+describe("scrollQuietWait", () => {
+  it("settles at once when the reader has not scrolled", () => {
+    expect(scrollQuietWait(Number.NEGATIVE_INFINITY, 10_000)).toBe(0);
+  });
+
+  it("waits until the reader has been still for the quiet period", () => {
+    expect(scrollQuietWait(10_000, 10_250)).toBe(SETTLE_SCROLL_QUIET_MS - 250);
+    expect(scrollQuietWait(10_000, 10_000 + SETTLE_SCROLL_QUIET_MS)).toBe(0);
   });
 });

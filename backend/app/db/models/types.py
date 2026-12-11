@@ -78,6 +78,22 @@ class PrintJobState(str, Enum):
     FAILED = "failed"
 
 
+class FeedHoldReason(StrEnum):
+    REQUIRED = "feed_assignment_required"
+    SLOT_EMPTY = "feed_slot_empty"
+    MATERIAL_CHANGED = "feed_material_changed"
+    COLOR_CHANGED = "feed_color_changed"
+    UNIT_MISSING = "feed_unit_missing"
+    STATE_UNKNOWN = "feed_state_unknown"
+    UNSUPPORTED = "feed_mapping_unsupported"
+
+
+class DispatchResolution(StrEnum):
+    REBOUND = "rebound"
+    PRINTED = "printed"
+    DID_NOT_PRINT = "did_not_print"
+
+
 class FailureCategory(StrEnum):
     ADHESION = "adhesion"
     SPAGHETTI = "spaghetti"
@@ -263,6 +279,7 @@ class JobKind(StrEnum):
     NOTIFICATIONS_DELIVER = "notifications.deliver"
     NOTIFICATIONS_RETENTION = "notifications.retention"
     PRINTING_DISPATCH = "printing.dispatch"
+    PRINTING_HISTORY_SYNC = "printing.history_sync"
     SEARCH_CAPTION = "search.caption"
     SEARCH_CAPTION_QUEUE = "search.caption_queue"
     SEARCH_EXPAND = "search.expand"
@@ -289,6 +306,7 @@ class LaneName(StrEnum):
     MAINTENANCE = "maintenance"
     NETWORK = "network"
     NOTIFY = "notify"
+    PERIODIC = "periodic"
     PRINTING = "printing"
     RECONCILE = "reconcile"
     SEARCH = "search"

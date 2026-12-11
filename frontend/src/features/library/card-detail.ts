@@ -12,7 +12,7 @@ import { modelDetailOptions } from "./model-detail";
 /** Read revision details for admitted cards after the first Model row's previews
  * settle, sharing the inspector's cache and cancellation. */
 export function useCardDetail(id: number, enabled: boolean) {
-  const { ref, admitted } = useViewportAdmission();
+  const { ref, admitted } = useViewportAdmission(enabled);
   const startup = useLibraryStartup();
   const [session] = useState(getSessionVersion);
   const currentSession = useSyncExternalStore(onAuthChange, getSessionVersion);

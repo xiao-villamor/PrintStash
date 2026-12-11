@@ -14,7 +14,7 @@ from sqlmodel import Session
 
 from app.core.config import _overlay
 from app.core.time import utcnow
-from app.db.models import ArtifactUploadSession, ArtifactUploadState
+from app.db.models import ArtifactUploadSession, ArtifactUploadState, JobKind, JobState
 from app.modules.ingestion.artifact_uploads import (
     ArtifactUploadError,
     NativeMultipartError,
@@ -24,12 +24,14 @@ from app.modules.ingestion.artifact_uploads import (
 from app.modules.ingestion.artifact_uploads import manager as manager_module
 from app.modules.ingestion.artifact_uploads.api_chunks import CHUNK_SIZE
 from app.modules.ingestion.artifact_uploads.contracts import ChunkReceipt
+from app.modules.ingestion.staging_leases import create_job_lease
 from app.modules.storage.storage_backend.contracts import (
     NativeMultipartCapability,
     NativeMultipartHandle,
     NativeMultipartPart,
 )
 from app.modules.storage.storage_backend.runtime import StorageBackendNotBound
+from tests.factories import build_job
 
 
 class _NativeBackend:
@@ -274,6 +276,44 @@ class TestSqlArtifactUploadManager:
             SqlArtifactUploadManager(db_session, staging_root=tmp_path).create(
                 request, make_user("capacity-owner")
             )
+
+    @pytest.mark.parametrize(
+        ("state", "admitted"), [(JobState.FAILED, True), (JobState.QUEUED, False)]
+    )
+    def test_only_an_import_in_flight_holds_an_upload_slot(
+        self,
+        db_session: Session,
+        make_user,
+        tmp_path,
+        monkeypatch,
+        state: JobState,
+        admitted: bool,
+    ) -> None:
+        monkeypatch.setitem(_overlay, "staging_max_active_per_user", 1)
+        monkeypatch.setitem(_overlay, "staging_max_pending", 1)
+        monkeypatch.setitem(_overlay, "staging_min_free_gb", 0)
+        owner = make_user("slot-owner")
+        staged = tmp_path / "earlier.stl"
+        staged.write_bytes(b"staged")
+        job = build_job(
+            db_session, kind=JobKind.INGESTION_UPLOAD, owner=owner, state=state
+        )
+        create_job_lease(
+            db_session,
+            job_id=job.id,
+            owner_user_id=owner.id,
+            path=staged,
+            size_bytes=6,
+            sha256="a" * 64,
+        )
+        db_session.commit()
+        manager = SqlArtifactUploadManager(db_session, staging_root=tmp_path)
+
+        if admitted:
+            assert manager.create(_upload_request(), owner).id
+        else:
+            with pytest.raises(ArtifactUploadError, match="staging_capacity_exceeded"):
+                manager.create(_upload_request(), owner)
 
     def test_rejects_concurrent_finalize_claim(
         self, db_session: Session, make_user, make_artifact_upload, tmp_path

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Activity,
   ArrowLeft,
   ArrowRight,
   Box,
@@ -373,6 +374,14 @@ export default function GettingStartedPage() {
                 >
                   <Eye className="h-4 w-4 text-muted-foreground" aria-hidden />
                   <span className="flex-1">{t("setup.customizePreviews")}</span>
+                  <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
+                </Link>
+                <Link
+                  className="flex items-center gap-3 py-3 text-foreground hover:text-primary"
+                  href="/setup-telemetry"
+                >
+                  <Activity className="h-4 w-4 text-muted-foreground" aria-hidden />
+                  <span className="flex-1">{t("setup.telemetry")}</span>
                   <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
                 </Link>
               </nav>

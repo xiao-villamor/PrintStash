@@ -10,8 +10,8 @@ En GitHub, abre **Actions → CI**, elige una ejecución y descarga
 `printstash-browser-extension-<version>-chrome.zip` desde **Artifacts**.
 El job **Browser extension** instala el ZIP en Chrome y prueba el emparejamiento,
 las pestañas no compatibles, la carga manual desde Printables y la captura de
-MakerWorld con instalaciones limpias de PrintStash v0.15.1 y v0.16.0. Si ambas
-pruebas pasan, publica durante 30 días el mismo ZIP para subir a Chrome Web
+MakerWorld con instalaciones limpias de PrintStash v0.15.1, v0.16.0 y v0.17.0.
+Si todas las pruebas pasan, publica durante 30 días el mismo ZIP para subir a Chrome Web
 Store. Para generarlo a demanda, usa **Run workflow** sobre `main`.
 
 Para generarlo en tu equipo:

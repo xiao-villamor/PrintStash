@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 from sqlmodel import Session
 
+from app.core.telemetry_sampling import TelemetryInterval
 from app.db.models import (
     SENTINEL_FILE_HASH,
     SENTINEL_MODEL_HASH,
@@ -224,4 +225,4 @@ def build_insight_projection(path, kind, sample_case: str, *, end: datetime) -> 
             jobs,
         )
     if telemetry:
-        append_duckdb(path, telemetry, None)
+        append_duckdb(path, telemetry, None, interval=TelemetryInterval.SECONDS_5)

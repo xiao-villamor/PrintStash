@@ -32,24 +32,56 @@ export const SLICER_NAMES = {
   orca_slicer: "OrcaSlicer",
 } as const satisfies Record<ProjectSlicer, string>;
 
-/** `part.3mf` for Bambu Studio → `part (Bambu Studio).3mf`, as the server names it. */
+export interface ConversionProperty {
+  scope: "member" | "project_setting" | "model_setting" | "painting";
+  member: string;
+  key: string;
+  status: "preserved" | "translated" | "lost" | "refused" | "unverified";
+  note?: "preset_resolution" | "source_baseline" | "fork_specific" | "target_drops_setting";
+  source_value?: SettingValue;
+  target_value?: SettingValue;
+}
+
+/** Values from the source project are kept as JSON in the fidelity report. */
+export type SettingValue =
+  | string
+  | number
+  | boolean
+  | null
+  | SettingValue[]
+  | { [key: string]: SettingValue };
+
+export interface ConversionReview {
+  target: ProjectSlicer;
+  digest: string;
+  report: { direction: string; properties: ConversionProperty[] };
+}
+
 export function convertedProjectFilename(originalFilename: string, target: ProjectSlicer): string {
   const dot = originalFilename.lastIndexOf(".");
   const stem = dot > 0 ? originalFilename.slice(0, dot) : originalFilename;
-  return `${stem} (${SLICER_NAMES[target]}).3mf`;
+  return `${stem} (Converted for ${SLICER_NAMES[target]}).3mf`;
 }
 
-/** Wait for the converted project and save it. */
+export async function prepareConversionReview(fileId: number) {
+  return waitForConversion(
+    `/api/v1/files/${fileId}/project-conversion?report=true`,
+    getDerivedJson<ConversionReview>,
+    delay,
+  );
+}
+
 export function downloadConvertedProject(
   fileId: number,
   originalFilename: string,
-  target: ProjectSlicer,
+  review: ConversionReview,
   io: OnDemandDownload = {},
 ): Promise<DownloadOutcome> {
+  const query = new URLSearchParams({ acknowledged_report: review.digest });
   return downloadOnDemand(
-    `/api/v1/files/${fileId}/project-conversion`,
-    convertedProjectFilename(originalFilename, target),
-    uiText("The converted project is still being prepared. Try again in a few minutes."),
+    `/api/v1/files/${fileId}/project-conversion?${query}`,
+    convertedProjectFilename(originalFilename, review.target),
+    stillPreparing(),
     io,
   );
 }
@@ -60,55 +92,68 @@ export interface SlicerLink {
   converted_for: ProjectSlicer | null;
 }
 
+type SlicerAnswer = SlicerLink | ConversionReview;
+type Preparation<T> = { ready: true; value: T } | { ready: false; message: string };
+
 export type SlicerLinkOutcome =
-  /** `waitedMs` is how long the conversion kept the link back; 0 when none was needed. */
-  { ready: true; link: SlicerLink; waitedMs: number } | { ready: false; message: string };
+  | { ready: true; link: SlicerLink; waitedMs: number }
+  | { ready: true; review: ConversionReview }
+  | { ready: false; message: string };
 
 export interface SlicerLinkRequest {
-  fetch?: typeof getDerivedJson<SlicerLink>;
+  fetch?: typeof getDerivedJson<SlicerAnswer>;
   wait?: (ms: number) => Promise<void>;
-  /** Called once, when the server starts converting the project. */
   onPreparing?: () => void;
   now?: () => number;
+  acknowledgedReport?: string;
 }
 
-/**
- * The link a slicer opens this Artifact from. Naming a slicer lets the server
- * convert a project the other slicer saved first. Rejects on any API error
- * other than a refusal.
- */
+function stillPreparing() {
+  return uiText("The converted project is still being prepared. Try again in a few minutes.");
+}
+
+async function waitForConversion<T>(
+  path: string,
+  fetch: typeof getDerivedJson<T>,
+  wait: (ms: number) => Promise<void>,
+  onPreparing?: () => void,
+): Promise<Preparation<T>> {
+  for (let poll = 0; poll < MAX_POLLS; poll += 1) {
+    try {
+      const response = await fetch(path);
+      if (response.ready) return response;
+    } catch (cause) {
+      return { ready: false, message: refusalMessage(cause) };
+    }
+    if (poll === 0) onPreparing?.();
+    await wait(POLL_MS);
+  }
+  return { ready: false, message: stillPreparing() };
+}
+
+/** A same-slicer link or the review required before a converted handoff. */
 export async function slicerLink(
   fileId: number,
   slicer: ProjectSlicer | null,
   {
-    fetch = getDerivedJson<SlicerLink>,
+    fetch = getDerivedJson<SlicerAnswer>,
     wait = delay,
     onPreparing,
     now = () => performance.now(),
+    acknowledgedReport,
   }: SlicerLinkRequest = {},
 ): Promise<SlicerLinkOutcome> {
   let preparingSince: number | null = null;
-  const query = slicer === null ? "" : `?slicer=${slicer}`;
-  const path = `/api/v1/files/${fileId}/slicer-url${query}`;
-  for (let poll = 0; poll < MAX_POLLS; poll += 1) {
-    let response;
-    try {
-      response = await fetch(path);
-    } catch (cause) {
-      return { ready: false, message: refusalMessage(cause) };
-    }
-    if (response.ready) {
-      const waitedMs = preparingSince === null ? 0 : now() - preparingSince;
-      return { ready: true, link: response.value, waitedMs };
-    }
-    if (preparingSince === null) {
-      preparingSince = now();
-      onPreparing?.();
-    }
-    await wait(POLL_MS);
-  }
-  return {
-    ready: false,
-    message: uiText("The converted project is still being prepared. Try again in a few minutes."),
-  };
+  const query = new URLSearchParams();
+  if (slicer !== null) query.set("slicer", slicer);
+  if (acknowledgedReport !== undefined) query.set("acknowledged_report", acknowledgedReport);
+  const path = `/api/v1/files/${fileId}/slicer-url${query.size ? `?${query}` : ""}`;
+  const result = await waitForConversion(path, fetch, wait, () => {
+    preparingSince = now();
+    onPreparing?.();
+  });
+  if (!result.ready) return result;
+  if ("report" in result.value) return { ready: true, review: result.value };
+  const waitedMs = preparingSince === null ? 0 : now() - preparingSince;
+  return { ready: true, link: result.value, waitedMs };
 }

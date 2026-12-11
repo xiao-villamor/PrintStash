@@ -1,5 +1,6 @@
 "use client";
 
+import { useProjectFeeds } from "@/components/project-feed-picker";
 import { useQueueAdvice } from "@/lib/queries/insights";
 import { ReadFailure } from "@/components/read-failure";
 import { ErrorState } from "@/components/ui/error-state";
@@ -319,13 +320,29 @@ export function SendToButtons({
   const missingGroup =
     preparingModel && routingStrategy !== "manual" && !groups.includes(targetGroup);
 
+  const feedTargets =
+    !showSend || !sliced || plateIndex == null
+      ? []
+      : deliveryMode === "queue"
+        ? routingStrategy === "manual" && queuePrinter?.provider === "bambu_lan"
+          ? [queuePrinter]
+          : []
+        : startPrint
+          ? selectedPrinters.filter((printer) => printer.provider === "bambu_lan")
+          : [];
+  const feeds = useProjectFeeds(
+    `${selectedFile}/${plateIndex}`,
+    feedTargets,
+    plateIndex == null ? [] : (platesQuery.data?.filaments_by_plate?.[plateIndex] ?? []),
+  );
+
   function reportDelivery(message: string) {
     if (onDelivered) onDelivered(selectedFile, message);
     else toast.success(message);
   }
 
   async function send(allowMismatch = false) {
-    if (sending) return;
+    if (sending || feeds.invalid) return;
     const session = getSessionVersion();
     if (!selectedFile || !plateReady || (deliveryMode === "queue" && !validQuantity)) return;
     const targetPrinterIds =
@@ -336,7 +353,10 @@ export function SendToButtons({
           : [];
     if (!allowMismatch && targetPrinterIds.length > 0) {
       try {
-        const report = await commands.checkFleetCompatibility(selectedFile, targetPrinterIds);
+        const report =
+          plateIndex == null
+            ? await commands.checkFleetCompatibility(selectedFile, targetPrinterIds)
+            : await commands.checkFleetCompatibility(selectedFile, targetPrinterIds, plateIndex);
         requireSessionVersion(session);
         setCompatibility(report);
         if (
@@ -373,6 +393,10 @@ export function SendToButtons({
               uiText("Spool {value1}", { value1: String(spool.id) })
             : null,
           spool_filament_id: spool?.filament_id ?? null,
+          feed_assignment:
+            queuePrinter && feeds.assignments[queuePrinter.id]?.length
+              ? feeds.assignments[queuePrinter.id]
+              : undefined,
           priority,
           target_group: targetGroup.trim() || null,
           compatibility_policy: allowMismatch ? ("allow_mismatch" as const) : ("safe" as const),
@@ -435,6 +459,9 @@ export function SendToButtons({
             file_id: selectedFile,
             plate_index: sliced ? plateIndex : undefined,
             start_print: startPrint,
+            feed_assignment: feeds.assignments[printer.id]?.length
+              ? feeds.assignments[printer.id]
+              : undefined,
             spool_id: selectedSpoolId === "" ? null : selectedSpoolId,
             spool_name: spool
               ? spool.filament_name ||
@@ -582,25 +609,29 @@ export function SendToButtons({
   // Say what is missing beside the disabled primary action instead of leaving it silent.
   const blockedReason = !selectedFile
     ? uiText("Choose revision")
-    : sliced && !plateReady
-      ? platesQuery.isPending
-        ? uiText("Loading sliced plates…")
-        : platesQuery.isError
-          ? uiText("Couldn’t load sliced plates")
-          : uiText("modelDetail.chooseSlicedPlate")
-      : queuing
-        ? missingGroup
-          ? uiText("Choose a target group to continue.")
-          : routingStrategy === "manual" && !queuePrinter
-            ? uiText("modelDetail.chooseQueuePrinter")
-            : !validQuantity
-              ? uiText("Enter a whole number of copies, at least 1.")
-              : null
-        : selectedPrinters.length === 0
-          ? uiText("modelDetail.choosePrinter")
-          : preparingModel && onlineCount !== selectedPrinters.length
-            ? uiText("Choose online printers to send now.")
-            : null;
+    : feeds.loading
+      ? uiText("Loading AMS feeds…")
+      : feeds.invalid
+        ? uiText("Assign a feed for each filament.")
+        : sliced && !plateReady
+          ? platesQuery.isPending
+            ? uiText("Loading sliced plates…")
+            : platesQuery.isError
+              ? uiText("Couldn’t load sliced plates")
+              : uiText("modelDetail.chooseSlicedPlate")
+          : queuing
+            ? missingGroup
+              ? uiText("Choose a target group to continue.")
+              : routingStrategy === "manual" && !queuePrinter
+                ? uiText("modelDetail.chooseQueuePrinter")
+                : !validQuantity
+                  ? uiText("Enter a whole number of copies, at least 1.")
+                  : null
+            : selectedPrinters.length === 0
+              ? uiText("modelDetail.choosePrinter")
+              : preparingModel && onlineCount !== selectedPrinters.length
+                ? uiText("Choose online printers to send now.")
+                : null;
   const queueDestination =
     routingStrategy === "manual"
       ? (queuePrinter?.name ?? uiText("Choose printer"))
@@ -1197,6 +1228,7 @@ export function SendToButtons({
                           printerId={queuePrinter.id}
                         />
                       )}
+                      {feeds.fields}
                       <QueuePriorityField
                         value={priority}
                         onChange={setPriority}
@@ -1358,6 +1390,7 @@ export function SendToButtons({
                     </PrintConfirmationField>
                   )}
 
+                  {deliveryMode === "send" && feeds.fields}
                   {selectedUploads.length > 0 && (
                     <div className="border-t border-border pt-3 text-xs text-muted-foreground">
                       {uiText("Already uploaded to {value1}.", {

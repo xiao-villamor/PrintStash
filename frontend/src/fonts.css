@@ -1,6 +1,4 @@
-/* Latin-only variable fonts cover the supported English and Spanish UI while
-   leaving other scripts to the system fallback instead of shipping every
-   Fontsource subset to each installation. */
+/* Keep the Inter and JetBrains faces limited to their Latin subsets. */
 @font-face {
   font-family: "Inter Variable";
   font-style: normal;

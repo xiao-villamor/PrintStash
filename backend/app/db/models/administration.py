@@ -16,6 +16,7 @@ from sqlalchemy import (
 )
 from sqlmodel import Field
 
+from app.core.telemetry_sampling import TelemetryInterval
 from app.core.time import utcnow
 from app.db.encrypted import EncryptedText
 from app.db.enum_columns import EnumText, enum_check
@@ -46,6 +47,7 @@ class SystemConfig(SQLModel, table=True):
     __table_args__ = (
         enum_check("preview_look", PreviewLook),
         enum_check("model_thumbnail_supersample", ThumbnailSupersample),
+        enum_check("analytics_telemetry_interval", TelemetryInterval),
     )
 
     id: Optional[int] = Field(default=1, primary_key=True)
@@ -161,6 +163,13 @@ class SystemConfig(SQLModel, table=True):
     storage_min_free_bytes: Optional[int] = Field(default=None)
     trash_retention_days: Optional[int] = Field(default=None)
     analytics_telemetry_retention: str | None = Field(default=None, max_length=8)
+    # Printer telemetry sampling chosen in setup or Settings. Null keeps
+    # VAULT_ANALYTICS_TELEMETRY_ENABLED / VAULT_ANALYTICS_TELEMETRY_INTERVAL.
+    analytics_telemetry_enabled: Optional[bool] = None
+    analytics_telemetry_interval: Optional[TelemetryInterval] = Field(
+        default=None,
+        sa_column=Column(EnumText(TelemetryInterval), nullable=True),
+    )
 
     # Backup S3 destination (separate from vault S3 — allows local vault + cloud backups)
     backup_s3_bucket: Optional[str] = Field(default=None, max_length=256)

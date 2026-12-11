@@ -304,7 +304,9 @@ export function EntityTagsEditor({
                   <div>
                     <p className="text-sm font-semibold">{tag.name}</p>
                     <p className="mt-1 text-sm text-muted-foreground">
-                      {tag.model_count} {uiText("Models")}
+                      {uiText("counts.models", {
+                        count: tag.model_count + (tag.multipart_model_count ?? 0),
+                      })}
                     </p>
                   </div>
                   <Button

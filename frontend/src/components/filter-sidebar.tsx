@@ -50,7 +50,7 @@ import type {
 } from "@/types/outliner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Localized } from "@/components/ui/localized";
-import { useI18n } from "@/lib/i18n";
+import { useCollectionDragAccessibility, useI18n } from "@/lib/i18n";
 import {
   Box,
   Boxes,
@@ -179,6 +179,7 @@ function DraggableModelLeaf({
   const router = useRouter();
   const { attributes, listeners, setNodeRef } = useDraggable({
     id: `model-${model.id}`,
+    attributes: { roleDescription: uiText("dnd.draggableRole") },
     disabled: !enabled || moving,
     data: { type: "model", model } satisfies DragPayload,
   });
@@ -234,6 +235,7 @@ function MultipartLeaf({
   const router = useRouter();
   const { attributes, listeners, setNodeRef } = useDraggable({
     id: `multipart-${multipart.id}`,
+    attributes: { roleDescription: uiText("dnd.draggableRole") },
     disabled: !enabled || moving,
     data: { type: "multipart", multipart } satisfies DragPayload,
   });
@@ -612,6 +614,7 @@ function CollectionTreeRow({
     isDragging,
   } = useDraggable({
     id: dragId,
+    attributes: { roleDescription: uiText("dnd.draggableRole") },
     disabled: !ctx.dragEnabled || moving,
     data: { type: "collection", collection: node } satisfies DragPayload,
   });
@@ -844,6 +847,10 @@ function DroppableAllModels({
   );
 }
 
+// Module-level: dnd-kit memoizes sensors by these options' identity, so a literal
+// would give every render a new drag context for each tree row.
+const MOUSE_SENSOR_OPTIONS = { activationConstraint: { distance: 6 } };
+
 export function FilterSidebarContent({
   outlinerFilters,
   onClearOutlinerFilter,
@@ -1051,7 +1058,8 @@ export function FilterSidebarContent({
     [...pendingMoves.values()].map(({ target }) => target.collectionId),
   );
 
-  const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }));
+  const accessibility = useCollectionDragAccessibility();
+  const sensors = useSensors(useSensor(MouseSensor, MOUSE_SENSOR_OPTIONS));
 
   const sortedTags = useMemo(
     () =>
@@ -1228,6 +1236,7 @@ export function FilterSidebarContent({
   return (
     <Localized>
       <DndContext
+        accessibility={accessibility}
         sensors={navigationOnly ? [] : sensors}
         collisionDetection={pointerWithin}
         onDragStart={handleDragStart}

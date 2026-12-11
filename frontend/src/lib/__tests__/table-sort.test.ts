@@ -1,4 +1,5 @@
 /** Tables sort by any column, either way, with gaps kept at the bottom. */
+import { setLocale } from "@/lib/locale";
 import { describe, expect, it } from "vitest";
 
 import { nextSort, sortRows } from "@/lib/table-sort";
@@ -11,6 +12,14 @@ const rows = [
 ];
 
 describe("sortRows", () => {
+  it("sorts text rows using Chinese collation", () => {
+    setLocale("zh-CN");
+    try {
+      expect(sortRows(["中", "北"], (name) => name, "asc")).toEqual(["北", "中"]);
+    } finally {
+      setLocale("en");
+    }
+  });
   it("orders figures largest first", () => {
     expect(sortRows(rows, (row) => row.rate, "desc").map((row) => row.name)).toEqual([
       "Prusa",

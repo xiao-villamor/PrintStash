@@ -1,11 +1,11 @@
 [project]
 name = "printstash"
-version = "0.16.0"
-description = "PrintStash — self-hosted 3D printing asset manager"
+version = "0.17.1"
+description = "PrintStash — self-hosted 3D printing workspace, from model library to printer"
 requires-python = ">=3.14"
 dependencies = [
     "printstash-core[mesh,network,printers-all]",
-    "cryptography>=50,<51",
+    "cryptography>=50,<52",
     "alembic>=1.19,<2",
     "anyio>=4.15.1,<5",
     "boto3>=1.43,<2",
@@ -19,7 +19,7 @@ dependencies = [
     # at runtime on a developer Mac while passing in CI. Declare it ourselves so
     # the async DB capability is present on every platform we support.
     "greenlet>=3.5,<4",
-    "httpx>=0.28,<0.29",
+    "httpx>=0.28,<0.30",
     "mcp>=2.3,<3",
     "lxml>=6.1.3,<7",
     # The 3MF reference reader. PyPI ships x86_64 only; elsewhere 3MF scenes
@@ -59,7 +59,7 @@ dependencies = [
 [project.optional-dependencies]
 # Ibis loads its SQL compiler registry at runtime, which imports packaging
 # even when only compiling DuckDB SQL.
-analytics = ["duckdb>=1.4,<2", "ibis-framework>=12,<13", "packaging>=25,<27"]
+analytics = ["duckdb>=1.4,<3", "ibis-framework>=12,<13", "packaging>=25,<27"]
 async-db = [
     "aiosqlite>=0.22,<1",
 ]
@@ -83,7 +83,7 @@ storage-opendal = [
     "opendal==0.47.12",
 ]
 dev = [
-    "duckdb>=1.4,<2",
+    "duckdb>=1.4,<3",
     "ibis-framework>=12,<13",
     # Builds tiny licensed ONNX contract fixtures; never downloads model weights.
     "onnx>=1.22,<2",

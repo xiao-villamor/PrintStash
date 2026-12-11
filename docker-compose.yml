@@ -1,5 +1,6 @@
 # PrintStash — start here: docker compose up -d, then open http://localhost:3000
-# One container (web UI + API), SQLite and local storage. No .env needed.
+# One container (web UI, API and camera gateway), SQLite and local storage.
+# No .env needed.
 # Optional settings: docs/deployment.md
 # Every setting, PostgreSQL and S3: docker-compose.advanced.yml
 services:
@@ -8,10 +9,17 @@ services:
     image: ${PRINTSTASH_IMAGE:-ghcr.io/xiao-villamor/printstash}:${PRINTSTASH_VERSION:-latest}
     restart: unless-stopped
     stop_grace_period: 60s
+    logging:
+      # Rotate container logs so a long-running install cannot fill the disk.
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - "${PRINTSTASH_HTTP_PORT:-3000}:3000"
     environment:
       VAULT_SETUP_MODE: trusted_network
+      VAULT_CAMERA_ALLOWED_NETWORKS: ${VAULT_CAMERA_ALLOWED_NETWORKS-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
       VAULT_RESTART_ENABLED: "true"
       VAULT_ANALYTICS_URL: ${VAULT_ANALYTICS_URL-duckdb:///analytics/prints.duckdb}
       VAULT_ANALYTICS_TELEMETRY_ENABLED: ${VAULT_ANALYTICS_TELEMETRY_ENABLED:-true}

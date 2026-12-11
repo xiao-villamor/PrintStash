@@ -70,7 +70,13 @@ class SeriesWindow:
         step: SeriesStep | None = None,
         *,
         manual_limits: bool = True,
+        shortest: timedelta = timedelta(0),
     ) -> "SeriesWindow":
+        """Plan buckets; an automatic step is never shorter than ``shortest``.
+
+        Telemetry passes its sampling interval, so a short range sampled every
+        30 seconds is not split into 5-second buckets that are mostly empty.
+        """
         if start.utcoffset() is None or end.utcoffset() is None:
             raise SeriesWindowError("Series bounds must include a timezone")
         try:
@@ -87,7 +93,11 @@ class SeriesWindow:
             raise SeriesWindowError("Unknown IANA timezone") from None
 
         maximum = AUTO_MAX_POINTS if step is None else MANUAL_MAX_POINTS
-        candidates = tuple(SeriesStep) if step is None else (step,)
+        candidates = (
+            tuple(candidate for candidate in SeriesStep if candidate.width >= shortest)
+            if step is None
+            else (step,)
+        )
         try:
             for candidate in candidates:
                 buckets = tuple(

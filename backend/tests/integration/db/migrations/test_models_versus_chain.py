@@ -92,33 +92,57 @@ def _foreign_keys(url: str) -> set[tuple[str, str]]:
         engine.dispose()
 
 
-@pytest.fixture(scope="module")
-def fresh_install_keys(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> set[tuple[str, str]]:
-    """The foreign keys `create_all` builds — what a new installation gets."""
+def _triggers(url: str) -> dict[str, str]:
+    """Every SQLite trigger by name, with its DDL's whitespace collapsed."""
+    engine = create_engine(url)
+    try:
+        with engine.connect() as connection:
+            rows = connection.exec_driver_sql(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'trigger'"
+            ).all()
+    finally:
+        engine.dispose()
+    return {name: " ".join(sql.split()) for name, sql in rows}
+
+
+def _fresh_install(path: Path) -> str:
+    """`create_all`, as a new installation gets it."""
     # Module fixtures run before the function-scoped metadata cleanup.
     # A previous module finalizer may have compiled PostgreSQL ALTER DDL.
     restore_inline_foreign_key_rendering()
-    path: Path = tmp_path_factory.mktemp("fresh") / "fresh.sqlite"
     url = f"sqlite:///{path}"
     engine = create_engine(url)
     try:
         SQLModel.metadata.create_all(engine)
     finally:
         engine.dispose()
-    return _foreign_keys(url)
+    return url
 
 
 @pytest.fixture(scope="module")
-def upgraded_install_keys(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> set[tuple[str, str]]:
-    """The foreign keys the chain builds — what an upgraded installation has."""
+def fresh_install_url(tmp_path_factory: pytest.TempPathFactory) -> str:
+    return _fresh_install(tmp_path_factory.mktemp("fresh") / "fresh.sqlite")
+
+
+@pytest.fixture(scope="module")
+def upgraded_install_url(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """The migration chain, as an upgraded installation has it."""
     path: Path = tmp_path_factory.mktemp("upgraded") / "upgraded.sqlite"
     url = f"sqlite:///{path}"
     command.upgrade(migrate_mod._alembic_config(url), "head")  # noqa: SLF001
-    return _foreign_keys(url)
+    return url
+
+
+@pytest.fixture(scope="module")
+def fresh_install_keys(fresh_install_url: str) -> set[tuple[str, str]]:
+    """The foreign keys `create_all` builds — what a new installation gets."""
+    return _foreign_keys(fresh_install_url)
+
+
+@pytest.fixture(scope="module")
+def upgraded_install_keys(upgraded_install_url: str) -> set[tuple[str, str]]:
+    """The foreign keys the chain builds — what an upgraded installation has."""
+    return _foreign_keys(upgraded_install_url)
 
 
 class TestForeignKeyParity:
@@ -136,7 +160,9 @@ class TestForeignKeyParity:
             for column in constraint.columns
         }
 
-        actual = fresh_install_keys.__wrapped__(tmp_path_factory)
+        actual = _foreign_keys(
+            _fresh_install(tmp_path_factory.mktemp("fresh-pg") / "fresh.sqlite")
+        )
 
         assert actual == expected
 
@@ -174,6 +200,27 @@ class TestForeignKeyParity:
             "the migration chain creates foreign keys the models do not declare, so "
             f"only upgraded installs enforce them: {extra}"
         )
+
+
+class TestTriggerParity:
+    """Browse, authorization and edit-version triggers, by name and DDL.
+
+    SQLite rebuilds a table for `batch_alter_table` and drops its triggers with
+    it, so a migration that rebuilds a table has to put them back. Three did
+    not (`55955029adf2`, `caddac5a1ee4`, `0de006785c54`): upgraded installs
+    stopped advancing the browse revision for printers and source covers and the
+    edit version of printers and library sources, which a fresh install does.
+    """
+
+    def test_an_upgraded_install_has_the_triggers_of_a_fresh_one(
+        self, fresh_install_url: str, upgraded_install_url: str
+    ) -> None:
+        fresh = _triggers(fresh_install_url)
+        upgraded = _triggers(upgraded_install_url)
+
+        assert sorted(set(fresh) - set(upgraded)) == []
+        assert sorted(set(upgraded) - set(fresh)) == []
+        assert sorted(name for name in fresh if fresh[name] != upgraded[name]) == []
 
 
 # The migrated schema and the models are structurally identical: zero differences by

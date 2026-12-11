@@ -217,6 +217,58 @@ class TestListJobs:
     def test_requires_authentication(self, client: TestClient) -> None:
         assert client.get("/api/v1/jobs").status_code == 401
 
+    @pytest.mark.parametrize(
+        ("kind", "items"),
+        [
+            (
+                "archive_manifest",
+                ("entries", "expanded_archives", "skipped_archives"),
+            ),
+            ("model_files_manifest", ("files",)),
+            ("collection_manifest", ("members",)),
+        ],
+    )
+    def test_a_review_manifest_is_listed_without_its_items(
+        self, client: TestClient, owner: User, make_job, kind: str, items: tuple
+    ) -> None:
+        # An open Tasks panel re-reads the list for hours; a tracked archive's
+        # 400-entry manifest made every snapshot over 100 KB. The review reads
+        # the items from the Job itself.
+        result = {
+            "kind": kind,
+            "archive_id": "a-1",
+            **{key: [{}] * 400 for key in items},
+        }
+        job = make_job(
+            owner=owner,
+            state=JobState.COMPLETED,
+            status_json=json.dumps({"result": result}),
+        )
+
+        (listed,) = client.get(
+            "/api/v1/jobs", headers=_headers(owner), params={"tracked_job_id": job.id}
+        ).json()
+
+        assert listed["result"] == {"kind": kind, "archive_id": "a-1"}
+
+    def test_other_results_are_listed_whole(
+        self, client: TestClient, owner: User, make_job
+    ) -> None:
+        result = {
+            "kind": "collection_import",
+            "documents": [{"name": "notes.pdf", "document_id": 3}],
+            "multipart_model_id": 7,
+        }
+        make_job(
+            owner=owner,
+            state=JobState.RUNNING,
+            status_json=json.dumps({"result": result}),
+        )
+
+        (listed,) = client.get("/api/v1/jobs", headers=_headers(owner)).json()
+
+        assert listed["result"] == result
+
 
 class TestGetJob:
     def test_returns_the_callers_job(
@@ -239,6 +291,20 @@ class TestGetJob:
             40.0,
         )
         assert response.headers["cache-control"] == "no-store"
+
+    def test_returns_a_review_manifest_whole(
+        self, client: TestClient, owner: User, make_job
+    ) -> None:
+        result = {"kind": "archive_manifest", "archive_id": "a-1", "entries": [{}] * 3}
+        job = make_job(
+            owner=owner,
+            state=JobState.COMPLETED,
+            status_json=json.dumps({"result": result}),
+        )
+
+        body = client.get(f"/api/v1/jobs/{job.id}", headers=_headers(owner)).json()
+
+        assert body["result"] == result
 
     def test_another_users_job_is_not_found(
         self, client: TestClient, owner: User, stranger: User, make_job

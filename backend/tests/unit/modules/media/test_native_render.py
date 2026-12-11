@@ -128,6 +128,70 @@ class TestFallback:
         assert native_render.main(["--require"]) == 1
 
 
+class TestDelegatedVerification:
+    def test_explains_its_usage(self, capsys) -> None:
+        assert native_render.main([]) == 2
+        assert "usage:" in capsys.readouterr().out
+
+    def test_the_verify_child_refuses_without_the_module(self, monkeypatch) -> None:
+        monkeypatch.setitem(sys.modules, "printstash_native", None)
+
+        with pytest.raises(RuntimeError, match="native_render_kernels_unavailable"):
+            native_render.main(["--verify-default"])
+
+    def test_warm_starts_no_check_without_the_module(self, monkeypatch) -> None:
+        import subprocess
+
+        monkeypatch.setitem(sys.modules, "printstash_native", None)
+        monkeypatch.setattr(
+            subprocess, "run", lambda *_a, **_k: pytest.fail("no check to delegate")
+        )
+
+        native_render.warm()
+
+        assert native_render._verified == {}
+
+    def test_warm_records_no_verdict_when_the_check_cannot_start(
+        self, monkeypatch
+    ) -> None:
+        import subprocess
+
+        started: list[object] = []
+
+        def unavailable(*args, **_kwargs):
+            started.append(args)
+            raise OSError("interpreter missing")
+
+        monkeypatch.setattr(native_render, "kernels", lambda: _fake_extension())
+        monkeypatch.setattr(subprocess, "run", unavailable)
+
+        native_render.warm()
+
+        assert started
+        assert native_render._verified == {}
+        assert native_render.counters().delegated_checks == 0
+
+    def test_warm_records_no_verdict_from_a_failed_check(self, monkeypatch) -> None:
+        import subprocess
+
+        monkeypatch.setattr(native_render, "kernels", lambda: _fake_extension())
+        started: list[object] = []
+
+        def failed(*args, **_kwargs):
+            started.append(args)
+            return subprocess.CompletedProcess(
+                [], 1, stdout=b"verified=true\n", stderr=b"Traceback\nboom\n"
+            )
+
+        monkeypatch.setattr(subprocess, "run", failed)
+
+        native_render.warm()
+
+        assert started
+        assert native_render._verified == {}
+        assert native_render.counters().delegated_checks == 0
+
+
 class TestShaderRecognition:
     def test_recognises_the_studio_shader_by_its_fields(self) -> None:
         look = next(iter(core.STUDIO_LOOKS.values()))

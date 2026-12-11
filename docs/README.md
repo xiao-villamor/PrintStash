@@ -1,6 +1,6 @@
 # PrintStash guides
 
-See the [0.16.0 release preview](0.16.0-release-preview.md) for what changed on
+See the [0.17.1 changelog](../CHANGELOG.md#0171) for what changed on
 `main` and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases/latest)
 for the latest published build.
 

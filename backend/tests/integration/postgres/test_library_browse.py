@@ -680,3 +680,113 @@ class TestProvenanceSnapshot:
             finally:
                 event.remove(connection, "after_cursor_execute", write_during_read)
             assert changed
+
+
+class TestPrinterTelemetry:
+    """Printer, print-progress and sign-in telemetry leave the browse revision."""
+
+    @staticmethod
+    def _browse_revision(session: Session) -> str:
+        session.commit()
+        return revision(session).browse_revision
+
+    @pytest.fixture
+    def job(self, pg_library):
+        from tests.factories import build_printer
+
+        with Session(pg_library) as session:
+            printer = build_printer(session)
+            file = build_file(session, build_model(session), file_type=FileType.GCODE)
+            job = build_print_job(session, file, printer=printer)
+            return job.id, printer.id
+
+    @pytest.mark.parametrize(
+        ("table", "assignment"),
+        [
+            ("printers", "status='OFFLINE', last_seen_at=now(), last_error='lost'"),
+            ("print_jobs", "progress=0.5, external_current_layer=12"),
+            ("print_jobs", "filament_used_g=3.1, energy_kwh=0.2, updated_at=now()"),
+        ],
+        ids=["heartbeat", "progress", "running-material"],
+    )
+    def test_telemetry_advances_nothing(self, pg_library, job, table, assignment):
+        job_id, printer_id = job
+        row = printer_id if table == "printers" else job_id
+        with Session(pg_library) as session:
+            before = self._browse_revision(session)
+            session.execute(
+                text(f"UPDATE {table} SET {assignment} WHERE id=:id"), {"id": row}
+            )
+
+            assert self._browse_revision(session) == before
+
+    def test_a_signin_advances_nothing(self, pg_library):
+        with Session(pg_library) as session:
+            user = build_user(session)
+            before = self._browse_revision(session)
+            session.execute(
+                text("UPDATE users SET updated_at=now() WHERE id=:id"), {"id": user.id}
+            )
+
+            assert self._browse_revision(session) == before
+
+    @pytest.mark.parametrize(
+        ("table", "assignment"),
+        [
+            ("printers", "name='Renamed', last_seen_at=now()"),
+            ("print_jobs", "state='COMPLETED', finished_at=now()"),
+            ("print_jobs", "deleted_at=now()"),
+            # json has no equality operator; the trigger compares its text.
+            ("print_jobs", """production_rates='{"machine_hour": 2}'::json"""),
+        ],
+        ids=["rename-with-heartbeat", "outcome", "trash", "json-rates"],
+    )
+    def test_a_listed_fact_advances_the_revision(
+        self, pg_library, job, table, assignment
+    ):
+        job_id, printer_id = job
+        row = printer_id if table == "printers" else job_id
+        with Session(pg_library) as session:
+            before = self._browse_revision(session)
+            session.execute(
+                text(f"UPDATE {table} SET {assignment} WHERE id=:id"), {"id": row}
+            )
+
+            assert self._browse_revision(session) != before
+
+    @pytest.mark.parametrize("action", ["insert", "delete"])
+    def test_a_job_appearing_or_leaving_advances_the_revision(
+        self, pg_library, job, action
+    ):
+        job_id, _ = job
+        with Session(pg_library) as session:
+            before = self._browse_revision(session)
+            if action == "insert":
+                file = build_file(
+                    session, build_model(session), file_type=FileType.GCODE
+                )
+                build_print_job(session, file)
+            else:
+                session.execute(
+                    text("DELETE FROM print_jobs WHERE id=:id"), {"id": job_id}
+                )
+
+            assert self._browse_revision(session) != before
+
+    def test_downgrade_restores_the_v1_triggers(self, pg_library, job):
+        from app.db import library_browse_v6
+
+        _, printer_id = job
+        heartbeat = text("UPDATE printers SET last_seen_at=now() WHERE id=:id")
+        with Session(pg_library) as session:
+            library_browse_v6.uninstall(session.connection())
+            assert not library_browse_v6.installed(session.connection())
+            before = self._browse_revision(session)
+            session.execute(heartbeat, {"id": printer_id})
+            assert self._browse_revision(session) != before
+
+            library_browse_v6.install(session.connection())
+            assert library_browse_v6.installed(session.connection())
+            before = self._browse_revision(session)
+            session.execute(heartbeat, {"id": printer_id})
+            assert self._browse_revision(session) == before

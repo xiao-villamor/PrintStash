@@ -163,6 +163,7 @@ const initialPrinter = aPrinter({
     can_list_files: true,
     can_send_gcode: true,
     can_measure_consumption: true,
+    can_import_history: true,
     support_level: "stable",
     support_notes: [],
     unsupported_actions: [],
@@ -238,6 +239,7 @@ const printerDiagnostics = {
     can_list_files: true,
     can_send_gcode: true,
     can_measure_consumption: true,
+    can_import_history: true,
   },
   unsupported_actions: [],
   notes: [],
@@ -1914,6 +1916,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         error: null,
         started_at: "2026-06-04T00:00:00.000000",
         finished_at: now,
+        planned_spools: [],
+        reported_spools: [],
         created_at: "2026-06-04T00:00:00.000000",
       },
       {
@@ -1959,6 +1963,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         error: null,
         started_at: null,
         finished_at: now,
+        planned_spools: [],
+        reported_spools: [],
         created_at: "2026-06-03T00:00:00.000000",
       },
       {
@@ -2004,6 +2010,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         error: null,
         started_at: null,
         finished_at: now,
+        planned_spools: [],
+        reported_spools: [],
         created_at: "2026-06-02T00:00:00.000000",
       },
     ]);
@@ -2030,6 +2038,23 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, []);
     return;
   }
+  if (
+    url.pathname === "/api/v1/printer-camera-access" ||
+    url.pathname.endsWith("/camera-permissions")
+  ) {
+    return sendJson(res, []);
+  }
+  if (/^\/api\/v1\/printers\/\d+\/cameras$/.test(url.pathname)) {
+    return sendJson(res, {
+      printer_name: "Test printer",
+      role: null,
+      can_configure_source: false,
+      gateway_configured: false,
+      sources_enabled: true,
+      cameras: [],
+    });
+  }
+
   if (url.pathname === "/api/v1/printers") {
     sendJson(res, [printer]);
     return;
@@ -2438,6 +2463,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
           ]
         : [],
     );
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/v1/jobs/archive-job-1/discard-staging") {
+    drainRequest(req, () => {
+      res.writeHead(204, { "access-control-allow-origin": "*" });
+      res.end();
+    });
     return;
   }
 

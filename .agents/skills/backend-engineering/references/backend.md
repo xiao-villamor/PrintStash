@@ -53,10 +53,9 @@ absolute default. A file that will be published into storage is written under
 `move_in` / `publish_file(move=True)`: on the library's mount that is a hard
 link, not a copy. If the public site also needs an update, identify
 the separate `printstash-landing` change without widening scope implicitly.
-Compose files: `docker-compose.yml` (default, minimal, single-container unified image),
-`docker-compose.advanced.yml` (every setting wired, postgres/s3 profiles,
-commented `build:` blocks); maintainer stacks live under `deploy/`. A new
-user-facing setting goes into the advanced file and `docs/deployment.md`.
+A new user-facing setting goes into `docker-compose.advanced.yml` and
+`docs/deployment.md`. Images, Compose files and new runtime dependencies follow
+[distribution and packaging](distribution.md).
 
 ## Migration checklist
 

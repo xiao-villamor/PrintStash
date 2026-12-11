@@ -90,25 +90,26 @@ export async function sourceGallery(pageUrl: string, raw: unknown): Promise<Sour
       !SOURCE_IMAGE_HOSTS[publication.code].includes(url.hostname)
     )
       continue;
-    // Thingiverse's resize URL wraps the original CDN image; retain that image once.
+    // Thingiverse's resize service wraps the original CDN image (as `url`, formerly `src`).
+    // Keep that original once; a resize URL without one has no image identity of its own.
     if (url.hostname === "resize.thingiverse.com") {
-      const original = url.searchParams.get("src");
-      if (original) {
-        try {
-          const candidate = new URL(original);
-          if (
-            candidate.protocol === "https:" &&
-            candidate.hostname === "cdn.thingiverse.com" &&
-            !candidate.port &&
-            !candidate.username &&
-            !candidate.password &&
-            !candidate.hash
-          )
-            url = candidate;
-        } catch {
-          continue;
-        }
+      const original = url.searchParams.get("url") ?? url.searchParams.get("src");
+      let candidate: URL;
+      try {
+        candidate = new URL(original ?? "");
+      } catch {
+        continue;
       }
+      if (
+        candidate.protocol !== "https:" ||
+        candidate.hostname !== "cdn.thingiverse.com" ||
+        candidate.port ||
+        candidate.username ||
+        candidate.password ||
+        candidate.hash
+      )
+        continue;
+      url = candidate;
     }
     let identity = `${url.origin}${url.pathname}`;
     if (publication.code === "thangs" && url.pathname === "/_next/image") {
@@ -171,6 +172,16 @@ export async function downloadSourceImage(
   return { ...file, mediaType };
 }
 
+/** Older publications keep images under their numeric id, newer ones under a UUID folder. */
+function printablesImageFolder(filePath: string, itemId: string) {
+  const folder = /^media\/prints\/([^/]+)\/images\//.exec(filePath)?.[1];
+  return (
+    folder === itemId ||
+    (folder !== undefined &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(folder))
+  );
+}
+
 /** Printables publishes the complete image list separately from its lazy page thumbnails. */
 export async function readPrintablesGallery(
   pageUrl: string,
@@ -220,7 +231,7 @@ export async function readPrintablesGallery(
       !("filePath" in image) ||
       typeof image.filePath !== "string" ||
       image.filePath.length > 4096 ||
-      !image.filePath.startsWith(`media/prints/${publication.itemId}/images/`) ||
+      !printablesImageFolder(image.filePath, publication.itemId) ||
       /[?#\\]|(?:^|\/)\.\.(?:\/|$)|%(?:2e|2f|5c)/i.test(image.filePath)
     )
       throw new Error("Printables returned an invalid image path.");

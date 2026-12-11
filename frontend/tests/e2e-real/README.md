@@ -41,7 +41,7 @@ account deletion across reloads, and the API key receipt.
 
 `batch.spec.ts` reveals a Model checkbox on hover before starting selection and applying real tags, deletes and moves, including undo and viewer permission checks.
 
-`multipart-models.spec.ts` selects and deletes sets in desktop and mobile galleries, checks the detail and build planning screens, and verifies that member Models and G-code revisions remain available.
+`multipart-models.spec.ts` selects and deletes sets in desktop and mobile galleries, checks the detail and build planning screens, and verifies that member Models and G-code revisions remain available. It also checks that the Library finds a set by a tag saved through its card and that the tag picker counts Multipart Models.
 
 `library-filters.spec.ts` filters a real uploaded Model through file-type, printed-status and calendar dropdowns, restores the range after reload, and clears a print-history date to recover the result.
 
@@ -309,6 +309,7 @@ sends no further setup probe.
   draft and explicitly save revised changes without replacing untouched settings.
 
 - `production-costing.spec.ts`: normalizes filament spool pricing, configures printer expenses, uses Moonraker print measurements, and verifies saved per-piece estimates and reusable pricing rates.
+- `project-profile.spec.ts` checks saved project settings and, with the native converter available, reviews and acknowledges a converted 3MF before download or handoff.
 - `profiles.spec.ts` covers selecting a printer model and nozzle, saving the
   operating cost defaults, and reloading custom overrides. Two editors per
   preset kind also recover a conflict while preserving the other editor's notes.
@@ -347,3 +348,5 @@ Diagnostics and browser history at the desktop viewport.
 `analytics/telemetry.spec.ts` registers an emulated printer, waits for committed
 DuckDB samples, and opens a shareable telemetry range in the real printer view.
 Run it with `pnpm exec playwright test --config=playwright.analytics.config.ts`.
+
+- `printer-cameras.spec.ts` covers camera setup, fresh frame verification, primary selection, fleet and detail playback, outages, and independent grants with a private Linux Docker camera fixture. Set `VAULT_CAMERA_GATEWAY_URL` to a reachable go2rtc instance to also exercise live MJPEG.

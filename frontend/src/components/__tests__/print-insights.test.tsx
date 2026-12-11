@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { PrintInsights } from "@/components/print-insights";
+import type { Locale } from "@/lib/locale";
 import type { ComparisonInsight, DurationInsight, OperationalInsight } from "@/lib/api/insights";
 import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
 
@@ -93,9 +94,11 @@ function renderCatalog(
   findings: (ComparisonInsight | OperationalInsight)[],
   routes: RouteTable = {},
   at?: string,
+  locale?: Locale,
 ) {
   return renderApp(<PrintInsights standalone />, {
     ...(at && { at }),
+    locale,
     auth: memberSession(),
     routes: {
       [CATALOG]: json(findings),
@@ -177,6 +180,33 @@ describe("PrintInsights", () => {
       "href",
       "/printers/3?tab=jobs",
     );
+  });
+
+  it.each([
+    { locale: "en", headline: "Fails 6× as often as the rest of the fleet" },
+    { locale: "es", headline: "La tasa de fallos es 6× la de las demás impresoras de la flota" },
+    { locale: "de", headline: "Die Fehldruckquote ist 6× so hoch wie im Rest der Druckerflotte" },
+    { locale: "zh-CN", headline: "与打印机群中的其他打印机相比，打印失败率为其 6×" },
+  ] satisfies { locale: Locale; headline: string }[])(
+    "uses the fleet reference in the $locale headline",
+    async ({ locale, headline }) => {
+      renderCatalog([comparison({ kind: "printer_failure" })], {}, undefined, locale);
+
+      expect(await screen.findByText(headline)).toBeVisible();
+    },
+  );
+
+  it("uses the German comparison phrase when the reference has zero failures", async () => {
+    renderCatalog(
+      [comparison({ kind: "model_failure", label: "model", reference: rate(0, 40) })],
+      {},
+      undefined,
+      "de",
+    );
+
+    expect(
+      await screen.findByText("Die Fehldruckquote ist höher als bei anderen Modellen"),
+    ).toBeVisible();
   });
 
   it("compares each finding with its reference", async () => {

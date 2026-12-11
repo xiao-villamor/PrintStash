@@ -2,9 +2,10 @@
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.db.models import PrinterStatus
+from app.schemas.feed_assignments import PlateFilamentRead
 
 PrintCostBasis = Literal["material", "machine_and_material"]
 MaterialCostSource = Literal["filament_profile", "slicer"]
@@ -28,6 +29,7 @@ class PrintOption(BaseModel):
     machine_cost: float | None
     estimated_cost_per_run: float
     color_advisories: tuple[str, ...]
+    filaments: list[PlateFilamentRead] = Field(default_factory=list)
 
 
 class PrintOptionsRead(BaseModel):

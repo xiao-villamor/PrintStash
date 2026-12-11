@@ -13,6 +13,7 @@ from app.db import (
     models,  # noqa: F401
 )
 from app.db.derived_objects import managed_names
+from app.db.encrypted import EncryptedText
 from app.db.enum_columns import EnumText  # also registers the enum CHECK comparator
 from app.db.migration_guards import (
     acknowledged_drops,
@@ -110,7 +111,7 @@ def _render_item(type_: str, obj: object, autogen_context: object) -> str | bool
     An enum column (`EnumText`) is TEXT in the database, so it renders as
     `sa.Text()`; its values live in the CHECK constraint beside it.
     """
-    if type_ == "type" and isinstance(obj, EnumText):
+    if type_ == "type" and isinstance(obj, (EnumText, EncryptedText)):
         return "sa.Text()"
     if type_ == "type" and type(obj).__module__.startswith("sqlmodel"):
         length = getattr(obj, "length", None)

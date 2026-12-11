@@ -773,7 +773,7 @@ test.describe("settings route", () => {
       page.getByText("Preview or metadata failures across the library: 1", { exact: false }),
     ).toBeVisible();
     await page.getByRole("tab", { name: "Worker settings" }).click();
-    await expect(page.getByLabel("Concurrency for derive.native")).toHaveValue("2");
+    await expect(page.getByLabel("Concurrency for Native derivation")).toHaveValue("2");
     await expect(page.getByText("mock-host")).toBeVisible();
     await page.getByRole("tab", { name: "All work types" }).click();
 
@@ -804,7 +804,7 @@ test.describe("settings route", () => {
       page.getByRole("progressbar", { name: "Preview of skadis kitchen roll screw" }),
     ).toHaveAttribute("aria-valuenow", "45");
     await expect(page.getByText(/Open the model and look in Files/)).toBeVisible();
-    await expect(page.getByLabel("Concurrency for derive.native")).toHaveCount(0);
+    await expect(page.getByLabel("Concurrency for Native derivation")).toHaveCount(0);
     await expect(page.getByRole("tab", { name: "All work types" })).toBeVisible();
 
     await page.getByRole("link", { name: "Browse models" }).click();

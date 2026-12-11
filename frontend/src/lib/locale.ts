@@ -23,6 +23,9 @@ export const SUPPORTED_LOCALES = Object.keys(localeDefinitions).filter((key): ke
 // its catalog has arrived, so the interface never shows a language it cannot
 // yet speak.
 let shownLocale: Locale | null = null;
+// Set during app startup. Until then, bootstrap consumers can read any
+// preloaded catalog. Once running, readers see the same activated snapshot.
+let activeRequest: Locale | null = null;
 const catalogs = new Map<Locale, MessageCatalog>();
 const loading = new Map<Locale, Promise<void>>();
 let catalogLoader: (locale: Locale) => Promise<MessageCatalog> = loadLocaleCatalog;
@@ -35,6 +38,7 @@ export function setLocaleCatalogLoader(
   catalogs.clear();
   loading.clear();
   shownLocale = null;
+  activeRequest = null;
 }
 
 /**
@@ -97,6 +101,7 @@ export function requestedLocale(): Locale {
 }
 
 export function currentLocale(): Locale {
+  if (activeRequest !== null && shownLocale !== null) return shownLocale;
   const requested = requestedLocale();
   if (catalogs.has(requested)) shownLocale = requested;
   // Before the requested catalog arrives, show whichever locale can be shown.
@@ -104,10 +109,21 @@ export function currentLocale(): Locale {
   return shownLocale ?? requested;
 }
 
-/** Announce a locale once it can be shown; a catalog that cannot be fetched leaves the current one. */
+function publishLocale(locale: Locale): void {
+  shownLocale = locale;
+  // The shell may execute after activation. Give it the same value it would
+  // have received from the event, even when storage still holds another choice.
+  if (globalThis.document) document.documentElement.dataset.activeLocale = locale;
+  globalThis.dispatchEvent?.(new CustomEvent(LOCALE_EVENT, { detail: locale }));
+}
+
+/** A failed or superseded catalog request leaves the active locale alone. */
 function showWhenLoaded(locale: Locale): void {
-  const announce = () =>
-    globalThis.dispatchEvent?.(new CustomEvent(LOCALE_EVENT, { detail: locale }));
+  const announce = () => {
+    if (locale !== requestedLocale()) return;
+    if (activeRequest !== null) activeRequest = locale;
+    publishLocale(locale);
+  };
   // A catalog already here switches at once; only a first use waits for its fetch.
   if (catalogs.has(locale)) {
     announce();
@@ -123,15 +139,22 @@ function showWhenLoaded(locale: Locale): void {
  * be fetched starts in English instead of leaving the app without any text.
  */
 export async function activateLocale(): Promise<Locale> {
-  const requested = requestedLocale();
-  try {
-    await ensureLocaleCatalog(requested);
-  } catch (error) {
-    if (requested === "en") throw error;
-    await ensureLocaleCatalog("en");
-    shownLocale = "en";
+  for (;;) {
+    const requested = requestedLocale();
+    let active = requested;
+    try {
+      await ensureLocaleCatalog(requested);
+    } catch (error) {
+      if (requested !== requestedLocale()) continue;
+      if (requested === "en") throw error;
+      await ensureLocaleCatalog("en");
+      active = "en";
+    }
+    if (requested !== requestedLocale()) continue;
+    activeRequest = requested;
+    publishLocale(active);
+    return active;
   }
-  return currentLocale();
 }
 
 export function setLocale(locale: Locale): void {
@@ -145,16 +168,26 @@ export function setLocale(locale: Locale): void {
   showWhenLoaded(locale);
 }
 
+function onLocaleStorage(event: StorageEvent): void {
+  if (event.key !== LOCALE_STORAGE_KEY && event.key !== null) return;
+  storedLocale = null;
+  showWhenLoaded(requestedLocale());
+}
+
+let subscriberCount = 0;
+
 export function subscribeLocale(listener: () => void): () => void {
-  const onStorage = (event: StorageEvent) => {
-    // Another tab chose a locale; this tab may not have its catalog yet.
-    if (event.key === LOCALE_STORAGE_KEY || event.key === null) showWhenLoaded(requestedLocale());
-  };
   globalThis.addEventListener?.(LOCALE_EVENT, listener);
-  globalThis.addEventListener?.("storage", onStorage);
+  if (subscriberCount++ === 0) {
+    globalThis.addEventListener?.("storage", onLocaleStorage);
+    // Initial route code and the startup catalog load in parallel. Catch a
+    // storage change that arrived after activation but before React subscribed.
+    const requested = requestedLocale();
+    if (activeRequest !== null && activeRequest !== requested) showWhenLoaded(requested);
+  }
   return () => {
     globalThis.removeEventListener?.(LOCALE_EVENT, listener);
-    globalThis.removeEventListener?.("storage", onStorage);
+    if (--subscriberCount === 0) globalThis.removeEventListener?.("storage", onLocaleStorage);
   };
 }
 

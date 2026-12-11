@@ -6,10 +6,9 @@
  * chrome, because a nav rail full of links that will all bounce them reads as
  * the app being broken.
  *
- * The second is RBAC over routes. A member reaching /printers or /statistics is
- * put back on the vault: those pages are admin-only, and hiding the nav links is
- * not enough — a bookmark, a shared URL and the back button all arrive without
- * ever touching the nav.
+ * The second is route access. Members need a printer grant for fleet or a
+ * corresponding printer or camera grant for detail. Statistics is admin-only.
+ * Shared links and browser history must apply the same rules as navigation.
  *
  * Login and setup are deliberately chromeless. They are the two screens where
  * there is no session yet, so the nav would advertise pages the visitor cannot
@@ -32,6 +31,7 @@ import { toast } from "@/lib/toast";
 import { AppShell } from "@/components/app-shell";
 import { queryClient, queryKeys } from "@/lib/query-client";
 import { aJob } from "@/test-support/factories";
+import { aPrinter } from "@/test-support/factories";
 import {
   adminSession,
   json,
@@ -58,6 +58,7 @@ function renderShell(options: RenderAppOptions = {}) {
     {
       routes: {
         "GET /api/v1/inbox": json([]),
+        "GET /api/v1/printers": json([]),
         "GET /api/v1/models/stats": json({ model_count: 0, file_count: 0, total_size_bytes: 0 }),
         ...routes,
       },
@@ -243,6 +244,34 @@ describe("AppShell", () => {
       renderShell({ at: "/printers", auth: memberSession() });
 
       expect(await screen.findByText("at /")).toBeInTheDocument();
+    });
+
+    it("opens the printer fleet for a member with printer access", async () => {
+      renderShell({
+        at: "/printers",
+        auth: memberSession(),
+        routes: { "GET /api/v1/printers": json([aPrinter({ id: 8 })]) },
+      });
+      expect(await screen.findByText("at /printers")).toBeVisible();
+      expect(screen.getAllByRole("link", { name: "Printers" }).length).toBeGreaterThan(0);
+    });
+
+    it("opens the specific printer for a camera-only grant", async () => {
+      renderShell({
+        at: "/printers/8?tab=cameras",
+        auth: memberSession(),
+        routes: {
+          "GET /api/v1/printers/8/cameras": json({
+            printer_name: "Operator camera",
+            role: "view",
+            can_configure_source: false,
+            gateway_configured: false,
+            sources_enabled: true,
+            cameras: [],
+          }),
+        },
+      });
+      expect(await screen.findByText("at /printers/8")).toBeVisible();
     });
 
     it("keeps a member off the statistics page too", async () => {

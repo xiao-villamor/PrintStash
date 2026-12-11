@@ -7,7 +7,7 @@ import {
 import { listLibraryPage } from "@/lib/api/library-browse";
 import { ApiError } from "@/lib/errors";
 import { markStartup } from "@/lib/startup-timing";
-import { acquireAssetUrl } from "@/lib/asset-cache";
+import { preloadThumbnail } from "@/lib/thumbnail-delivery";
 import type {
   LibraryBrowseEntry,
   LibraryBrowsePage,
@@ -50,21 +50,16 @@ export function libraryBrowseOptions(params: LibraryBrowseParams, firstRowSize =
         signal.throwIfAborted();
         page = await listLibraryPage(params, { signal });
       }
-      // The active grid already measured its first row. Start those authorized
-      // bytes before React renders the cards and waits for intersection delivery.
-      // Display consumers share the same leases; metadata-only prefetches and
+      // The active grid already measured its first row. Start those thumbnails
+      // before React renders the cards and waits for intersection delivery; the
+      // cards' images reuse the browser's requests. Metadata-only prefetches and
       // continuation pages retain viewport admission.
       signal.throwIfAborted();
       if (pageParam === null && firstRowSize > 0) {
         for (const item of page.items.slice(0, firstRowSize)) {
           const path =
             item.kind === "model" ? item.model.thumbnail_url : item.multipart.cover_thumbnail_url;
-          if (!path || path.startsWith("http://") || path.startsWith("https://")) continue;
-          const lease = acquireAssetUrl(path, signal);
-          void lease.url.then(
-            () => lease.release(),
-            () => lease.release(),
-          );
+          if (path) preloadThumbnail(path, signal);
         }
       }
       return page;
@@ -110,4 +105,18 @@ export function uniqueEntries(pages: readonly LibraryBrowsePage[]): LibraryBrows
       entries.push(entry);
     }
   return entries;
+}
+
+/** Browse's largest page. */
+const BROWSE_PAGE_MAX = 100;
+
+/**
+ * Every page reads as many whole rows as browse allows, and at least the rows
+ * the viewport shows. A cursor is bound to its page size, so the first page
+ * sets it: a viewport-sized page made a large collection a read per screen.
+ */
+export function libraryPageSize(columns: number, viewportRows: number): number {
+  const perRow = Math.max(1, columns);
+  const wholeRows = Math.floor(BROWSE_PAGE_MAX / perRow) * perRow;
+  return Math.min(BROWSE_PAGE_MAX, Math.max(perRow * viewportRows, wholeRows));
 }

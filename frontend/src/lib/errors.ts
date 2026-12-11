@@ -49,6 +49,17 @@ function thrownMessage(cause: unknown): string {
   return "Unknown error";
 }
 
+const BARE_DETAIL_CODE = /^[a-z][a-z0-9_]*$/;
+const HTTP_ERROR = /^HTTP\s+(\d{3}):\s*([\s\S]+)$/;
+
+/** The string overload of toast.error also accepts messages authored by the UI. */
+export function isAuthoredErrorMessage(message: string): boolean {
+  const text = message.trim();
+  const isDetailCode =
+    BARE_DETAIL_CODE.test(text) && (text.includes("_") || isKnownErrorCode(text));
+  return text !== "" && !isDetailCode && !HTTP_ERROR.test(text);
+}
+
 /** `fetch` rejection messages: Chromium, Firefox, WebKit, then Node/undici. */
 const FETCH_FAILURE =
   /^(Failed to fetch|NetworkError when attempting to fetch resource\.?|Load failed|fetch failed)$/;
@@ -75,13 +86,13 @@ export function parseApiError(cause: unknown): ApiError {
 
   const message = thrownMessage(cause);
 
-  const match = message.match(/^HTTP\s+(\d{3}):\s*([\s\S]+)$/);
+  const match = message.trim().match(HTTP_ERROR);
   if (!match) {
     // No HTTP envelope. Background-job failures surface a bare server detail
     // code (e.g. "unsupported_file_type") with no status, so treat a
     // snake_case token as the code and let it map to friendly copy. Free-form
     // text (exception strings, etc.) stays "unknown".
-    const code = /^[a-z][a-z0-9_]*$/.test(message) ? message : "unknown";
+    const code = BARE_DETAIL_CODE.test(message.trim()) ? message.trim() : "unknown";
     return new ApiError(0, code, message);
   }
 
@@ -140,6 +151,15 @@ const ERROR_MESSAGES = {
   // Printers
   printer_not_found: "This printer no longer exists.",
   printer_offline: "The printer is offline.",
+  dispatch_outcome_unknown: "Print outcome unknown. Check the printer before resolving this job.",
+  feed_assignment_required: "Assign a feed for each filament.",
+  feed_assignment_incomplete: "Assign a feed for each filament.",
+  feed_slot_empty: "An assigned feed is empty.",
+  feed_material_changed: "An assigned feed has a different material.",
+  feed_color_changed: "An assigned feed has a different color.",
+  feed_unit_missing: "An assigned AMS unit is missing.",
+  feed_state_unknown: "Current feed information is unavailable.",
+  feed_mapping_unsupported: "Feed assignment is unavailable for this printer or AMS.",
   printer_not_ready: "The printer is not ready. Check its live status.",
   printer_not_idle: "Wait until the printer is idle to use this control.",
   axis_not_homed: "Home this axis before moving it.",
@@ -176,7 +196,8 @@ const ERROR_MESSAGES = {
   staging_ownership_uncertain:
     "Staged input ownership could not be verified. Its capacity remains reserved.",
   staging_job_not_terminal: "Wait for this import to finish before discarding its staged input.",
-  staging_capacity_exceeded: "Upload staging is full. Free space or wait for active uploads.",
+  staging_capacity_exceeded:
+    "Too many uploads are in progress, or staging is out of space. Wait for current uploads to finish.",
   // The backstop, not the upload limit: `BodyLimitMiddleware` bounds the whole
   // request — which sits above the per-file cap — so a merely-large file gets the
   // specific `upload_too_large` above and only a runaway body lands here.
@@ -309,6 +330,8 @@ const ERROR_MESSAGES = {
   derivative_group_disabled: "Derivative processing is disabled by the administrator.",
   canonical_3mf_unavailable:
     "This PrintStash server was built without the compact 3MF writer. Download the original instead.",
+  conversion_acknowledgement_required:
+    "The conversion report must be reviewed again before opening or downloading this project.",
   project_conversion_unavailable:
     "This PrintStash server was built without the slicer project converter. Download the original instead.",
   backup_retry_cancelled: "The retry was cancelled before it published a copy.",
@@ -349,6 +372,9 @@ function quotedReason(reason: string): string | null {
   });
 }
 
+/** A machine code or bare HTTP status, the only server details safe to repeat. */
+const SERVER_CODE = /^(?:[a-z][a-z0-9_]*|\d{3})$/;
+
 function withDetails(message: string, details: readonly (string | null)[]): string {
   const present = details.filter((detail) => detail !== null);
   return present.length === 0 ? message : `${message} ${present.join(" ")}`;
@@ -374,5 +400,8 @@ export function userMessage(cause: unknown): string {
   if (api.status < 500 || hasCopy(api.code)) {
     return withDetails(getErrorMessage(api.code), [reference]);
   }
-  return withDetails(knownUiText(ERROR_MESSAGES.server_error), [quotedReason(api.code), reference]);
+  // A server failure's detail is repeated only when it is a code: free text from
+  // a 5xx can carry internals (paths, provider responses) a user must not see.
+  const code = SERVER_CODE.test(api.code.trim()) ? quotedReason(api.code) : null;
+  return withDetails(knownUiText(ERROR_MESSAGES.server_error), [code, reference]);
 }

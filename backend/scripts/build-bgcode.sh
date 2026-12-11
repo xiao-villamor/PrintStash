@@ -6,7 +6,8 @@ checksum=d26778992d44b7cfaab99b542d871355f7a66210a512a5503a5b8a941a7d409b
 build_root="${1:-/tmp/libbgcode-build}"
 prefix="${2:-/opt/libbgcode}"
 mkdir -p "$build_root/source"
-curl -fsSL "https://github.com/prusa3d/libbgcode/archive/$revision.tar.gz" -o "$build_root/source.tar.gz"
+# GitHub rate-limits archive downloads (HTTP 429); retry instead of failing the build.
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 "https://github.com/prusa3d/libbgcode/archive/$revision.tar.gz" -o "$build_root/source.tar.gz"
 echo "$checksum  $build_root/source.tar.gz" | sha256sum -c -
 tar -xzf "$build_root/source.tar.gz" -C "$build_root/source" --strip-components=1
 # Upstream pins heatshrink 0.4.1 with SHA256 in deps/heatshrink/heatshrink.cmake.

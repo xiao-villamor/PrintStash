@@ -2,6 +2,16 @@ import { httpPanelNetwork, vaultFetch } from "./vault-fetch.ts";
 
 export type ByteProgress = (loaded: number, total: number | null) => void;
 
+/** How far a capture has moved: its whole selection, and the file in flight. */
+export type TransferUpdate = {
+  /** Share of the selected files and images moved, from 0 to 1. */
+  fraction: number;
+  phase: "download" | "upload";
+  /** Bytes of the file in flight; `total` is null when its size is unknown. */
+  loaded: number;
+  total: number | null;
+};
+
 /** Encoded Content-Length describes wire bytes, not the decoded stream we consume. */
 export function downloadProgress(response: Response, progress?: ByteProgress) {
   const length = response.headers.get("Content-Length");
@@ -47,7 +57,8 @@ export function captureTransferFetch(
         fail(new DOMException("The operation was aborted.", "AbortError"));
       };
       request.open("PUT", String(input));
-      request.timeout = 120_000;
+      // No total timeout: a large file on a slow link is not a failure. The
+      // caller's signal carries a stall limit that progress events reset.
       // PrintStash authorization is the explicit Bearer header. Cookies for the
       // server's host still go along, so a sign-in proxy in front of it passes.
       request.withCredentials = true;
@@ -66,12 +77,13 @@ export function captureTransferFetch(
           }),
         );
       };
+      // A TypeError, like fetch's own network failure, marks it as retryable.
       request.onerror = () =>
         fail(
-          new Error("Transfer connection failed. Reopen this source to recover confirmed files."),
+          new TypeError(
+            "Transfer connection failed. Reopen this source to recover confirmed files.",
+          ),
         );
-      request.ontimeout = () =>
-        fail(new Error("Transfer timed out. Reopen this source to recover confirmed files."));
       request.onabort = () => fail(new DOMException("The operation was aborted.", "AbortError"));
       signal?.addEventListener("abort", abort, { once: true });
       try {
@@ -82,5 +94,41 @@ export function captureTransferFetch(
         reject(error);
       }
     });
+  };
+}
+
+/**
+ * Abort a transfer that stops making progress, however long it takes overall.
+ *
+ * Every `kick` (a progress event) restarts the window. `stalled` tells a
+ * caller that the abort came from the guard, not from the user.
+ */
+export function stallGuard(parent: AbortSignal | undefined, windowMs: number) {
+  const controller = new AbortController();
+  let stalled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const forward = () => controller.abort(parent?.reason);
+  const arm = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(() => {
+      stalled = true;
+      controller.abort(new DOMException("The transfer stopped making progress.", "AbortError"));
+    }, windowMs);
+  };
+  if (parent?.aborted) forward();
+  else parent?.addEventListener("abort", forward, { once: true });
+  arm();
+  return {
+    signal: controller.signal,
+    get stalled() {
+      return stalled;
+    },
+    kick() {
+      if (!controller.signal.aborted) arm();
+    },
+    dispose() {
+      if (timer !== undefined) clearTimeout(timer);
+      parent?.removeEventListener("abort", forward);
+    },
   };
 }

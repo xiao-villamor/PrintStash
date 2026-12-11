@@ -6,6 +6,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.config import _overlay
+from app.core.telemetry_sampling import TelemetryInterval
 from app.modules.analytics.telemetry import TelemetryPrinterState as State
 from app.modules.analytics.telemetry import TelemetrySample, append_duckdb
 from tests.factories.printers import build_printer
@@ -42,6 +43,7 @@ class TestTelemetrySeries:
                 )
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
 
         response = await api.get(

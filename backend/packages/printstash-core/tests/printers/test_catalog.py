@@ -31,12 +31,17 @@ import json
 
 import pytest
 
+from printstash_core.printers.bambu import BambuClient
 from printstash_core.printers.catalog import (
     PROVIDER_DEFINITIONS,
     SETUP_OPTIONS,
     catalog_document,
 )
+from printstash_core.printers.elegoo_centauri import ElegooCentauriClient
 from printstash_core.printers.models import Capability, ProviderId
+from printstash_core.printers.moonraker import MoonrakerClient
+from printstash_core.printers.octoprint import OctoPrintClient
+from printstash_core.printers.prusalink import PrusaLinkClient
 
 SECRET_BEARING_PROVIDERS = [
     ProviderId.BAMBU_LAN,
@@ -62,6 +67,24 @@ class TestProviderDefinitions:
             definition.capabilities.supported <= frozenset(Capability)
             for definition in PROVIDER_DEFINITIONS.values()
         )
+
+    @pytest.mark.parametrize(
+        ("provider_id", "client"),
+        [
+            (ProviderId.MOONRAKER, MoonrakerClient),
+            (ProviderId.BAMBU_LAN, BambuClient),
+            (ProviderId.PRUSALINK, PrusaLinkClient),
+            (ProviderId.OCTOPRINT, OctoPrintClient),
+            (ProviderId.ELEGOO_CENTAURI, ElegooCentauriClient),
+        ],
+    )
+    def test_matches_what_each_client_declares(
+        self, provider_id: ProviderId, client: type
+    ) -> None:
+        # The application gates calls and schedules history reads by the
+        # catalog; a client that can do more than its entry says is never
+        # asked, and one that can do less is asked and fails.
+        assert PROVIDER_DEFINITIONS[provider_id].capabilities == client.capabilities
 
     def test_declares_moonraker_as_fully_capable(self) -> None:
         # PrintStash is Moonraker-first, and Moonraker is the reference against
