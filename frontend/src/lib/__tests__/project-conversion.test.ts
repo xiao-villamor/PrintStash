@@ -6,12 +6,19 @@ import {
   convertedProjectFilename,
   downloadConvertedProject,
   slicerLink,
+  type ConversionReview,
   type SlicerLink,
 } from "../project-conversion";
 
+const REVIEW: ConversionReview = {
+  target: "bambu_studio",
+  digest: "review-digest",
+  report: { direction: "orca_to_bambu", properties: [] },
+};
+
 const ORIGINAL: SlicerLink = { url: "/api/v1/files/7/slicer/t/bracket.3mf", converted_for: null };
 const CONVERTED: SlicerLink = {
-  url: "/api/v1/files/7/slicer/t/project-conversion/bracket%20(Bambu%20Studio).3mf",
+  url: "/api/v1/files/7/slicer/t/project-conversion/bracket%20(Converted%20for%20Bambu%20Studio).3mf",
   converted_for: "bambu_studio",
 };
 
@@ -19,8 +26,8 @@ function refusal(code: string): ApiError {
   return new ApiError(422, code, code);
 }
 
-function linkRequests(...answers: (SlicerLink | null | Error)[]) {
-  const fetch = vi.fn<typeof getDerivedJson<SlicerLink>>();
+function linkRequests(...answers: (SlicerLink | ConversionReview | null | Error)[]) {
+  const fetch = vi.fn<typeof getDerivedJson<SlicerLink | ConversionReview>>();
   for (const answer of answers) {
     if (answer instanceof Error) fetch.mockRejectedValueOnce(answer);
     else if (answer === null) fetch.mockResolvedValueOnce({ ready: false });
@@ -36,9 +43,11 @@ function linkRequests(...answers: (SlicerLink | null | Error)[]) {
 describe("convertedProjectFilename", () => {
   it("names the slicer the project was converted for", () => {
     expect(convertedProjectFilename("bracket v2.3mf", "bambu_studio")).toBe(
-      "bracket v2 (Bambu Studio).3mf",
+      "bracket v2 (Converted for Bambu Studio).3mf",
     );
-    expect(convertedProjectFilename("shelf.3mf", "orca_slicer")).toBe("shelf (OrcaSlicer).3mf");
+    expect(convertedProjectFilename("shelf.3mf", "orca_slicer")).toBe(
+      "shelf (Converted for OrcaSlicer).3mf",
+    );
   });
 });
 
@@ -50,15 +59,17 @@ describe("downloadConvertedProject", () => {
     const save = vi.fn<typeof saveBlob>();
     const wait = vi.fn<(ms: number) => Promise<void>>().mockResolvedValue();
 
-    const outcome = await downloadConvertedProject(7, "bracket.3mf", "bambu_studio", {
+    const outcome = await downloadConvertedProject(7, "bracket.3mf", REVIEW, {
       fetch,
       save,
       wait,
     });
 
     expect(outcome).toEqual({ saved: true });
-    expect(fetch).toHaveBeenCalledWith("/api/v1/files/7/project-conversion");
-    expect(save).toHaveBeenCalledWith(expect.any(Blob), "bracket (Bambu Studio).3mf");
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/v1/files/7/project-conversion?acknowledged_report=review-digest",
+    );
+    expect(save).toHaveBeenCalledWith(expect.any(Blob), "bracket (Converted for Bambu Studio).3mf");
   });
 
   it("explains a project it could not convert", async () => {
@@ -66,7 +77,7 @@ describe("downloadConvertedProject", () => {
     fetch.mockRejectedValueOnce(refusal("sliced_project"));
     const save = vi.fn<typeof saveBlob>();
 
-    const outcome = await downloadConvertedProject(7, "bracket.3mf", "bambu_studio", {
+    const outcome = await downloadConvertedProject(7, "bracket.3mf", REVIEW, {
       fetch,
       save,
     });
@@ -107,6 +118,18 @@ describe("slicerLink", () => {
     expect(outcome).toEqual({ ready: true, link: CONVERTED, waitedMs: 1000 });
     expect(io.onPreparing).toHaveBeenCalledTimes(1);
     expect(io.wait).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns a review before asking for a handoff token bound to its digest", async () => {
+    const initial = linkRequests(REVIEW);
+    expect(await slicerLink(7, "bambu_studio", initial)).toEqual({ ready: true, review: REVIEW });
+
+    const approved = linkRequests(CONVERTED);
+    await slicerLink(7, "bambu_studio", { ...approved, acknowledgedReport: REVIEW.digest });
+
+    expect(approved.fetch).toHaveBeenCalledWith(
+      "/api/v1/files/7/slicer-url?slicer=bambu_studio&acknowledged_report=review-digest",
+    );
   });
 
   it("explains a refused conversion", async () => {

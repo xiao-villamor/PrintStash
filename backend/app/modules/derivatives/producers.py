@@ -1656,12 +1656,23 @@ def _converted_project(
     file: File, source: Path, workspace: Path
 ) -> Iterator[tuple[PreparedSTL, dict[str, Any]]]:
     from app.modules.media import project_conversion
-    from app.modules.media.three_mf_profile import ProfileError, read_slicer
+    from app.modules.media.three_mf_profile import (
+        ProfileError,
+        ProfileFailure,
+        read_slicer,
+    )
 
     try:
         slicer = read_slicer(source)
-    except ProfileError:
-        raise ProjectConversionError(ThumbnailFailureReason.INVALID_SOURCE) from None
+    except ProfileError as exc:
+        reason = {
+            ProfileFailure.SLICER_IDENTITY_AMBIGUOUS: (
+                project_conversion.ConversionFailure.SLICER_IDENTITY_AMBIGUOUS
+            ),
+            ProfileFailure.MALFORMED: ThumbnailFailureReason.INVALID_SOURCE,
+            ProfileFailure.LIMITS: ThumbnailFailureReason.RESOURCE_LIMIT,
+        }[exc.failure]
+        raise ProjectConversionError(reason) from None
     if slicer is None:
         raise ProjectConversionError(
             project_conversion.ConversionFailure.NOT_A_SLICER_PROJECT
@@ -1669,7 +1680,15 @@ def _converted_project(
     with project_conversion.prepare(
         source, slicer=slicer, expected_sha256=file.sha256, workspace=workspace
     ) as output:
-        yield output, {"target": project_conversion.TARGETS[slicer].value}
+        report, digest = project_conversion.read_report(output.stream)
+        yield (
+            output,
+            {
+                "target": project_conversion.TARGETS[slicer].value,
+                "report": report.model_dump(mode="json", exclude_unset=True),
+                "digest": digest,
+            },
+        )
 
 
 def _derive_project_conversion(

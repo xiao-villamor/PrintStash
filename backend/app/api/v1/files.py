@@ -85,6 +85,7 @@ from app.schemas.production_costing import (
     ArtifactCostingUpdate,
     ProductionEstimate,
 )
+from app.schemas.project_conversion import ConversionReview
 from app.schemas.project_profiles import FileProjectProfileRead
 from app.schemas.slicer_links import SlicerLinkRead
 
@@ -587,12 +588,14 @@ def slicer_project_conversion_download(
 
     if not auth.verify_file_download_token(slicer_token, file_id):
         raise HTTPException(status_code=401, detail="not_authenticated")
-    return slicer_conversion_response(session, _live_file(session, file_id), request)
+    return slicer_conversion_response(
+        session, _live_file(session, file_id), request, slicer_token
+    )
 
 
 @router.get(
     "/{file_id}/slicer-url",
-    response_model=SlicerLinkRead,
+    response_model=SlicerLinkRead | ConversionReview,
     summary="Signed, login-free download URL for opening in a slicer",
     description=(
         "Returns a short-lived download URL the slicer (OrcaSlicer, Bambu "
@@ -601,8 +604,9 @@ def slicer_project_conversion_download(
         "file's extension and the slicer detects the format. With `slicer`, an "
         "OrcaSlicer project opened in Bambu Studio, or a Bambu Studio project "
         "opened in OrcaSlicer, is converted first: 202 while the conversion is "
-        "prepared, 422 with the reason it was refused, and `converted_for` names "
-        "the slicer the URL's project was converted for."
+        "prepared and 422 if refused. Once prepared it returns the conversion "
+        "review. Send its digest as `acknowledged_report` for the short-lived "
+        "URL bound to that report."
     ),
     responses={
         202: {"description": "The converted project is being prepared"},
@@ -613,12 +617,18 @@ def slicer_project_conversion_download(
 def slicer_download_url(
     file_id: int,
     slicer: ProjectSlicer | None = None,
+    acknowledged_report: str | None = None,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ):
     from app.api.project_conversion_response import slicer_url
 
-    return slicer_url(session, _accessible_file(session, file_id, current_user), slicer)
+    return slicer_url(
+        session,
+        _accessible_file(session, file_id, current_user),
+        slicer,
+        acknowledged_report,
+    )
 
 
 @router.get(
@@ -748,27 +758,32 @@ def file_as_canonical_3mf(
 
 @router.get(
     "/{file_id}/project-conversion",
-    summary="Download an OrcaSlicer or Bambu Studio project for the other slicer",
+    summary="Review or download a converted slicer project",
     description=(
-        "The project with its geometry, plates, embedded profiles and settings, "
-        "rewriting the settings the two slicers represent differently. The first "
-        "request records demand and returns 202 while a background Job prepares "
-        "it; later requests return the project, or 422 with the reason it could "
-        "not be converted (`not_a_slicer_project`, `sliced_project`, "
-        "`signed_project`, `unsupported_project_setting`, …). The original stays "
-        "unchanged. 501 means this server was built without the converter."
+        "Returns 202 while a background Job prepares the conversion, or 422 "
+        "with its refusal reason. With `report=true` returns the report and "
+        "digest once ready. To download a project whose report contains lost "
+        "or unverified data, pass its digest as `acknowledged_report`; a missing "
+        "or stale acknowledgement returns 409. 501 means the converter is unavailable."
     ),
+    responses={
+        200: {"model": ConversionReview, "description": "Conversion review or 3MF"}
+    },
 )
 def file_as_project_conversion(
     file_id: int,
     request: Request,
+    report: bool = False,
+    acknowledged_report: str | None = None,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ):
     from app.api.project_conversion_response import project_conversion_response
 
     f = _accessible_file(session, file_id, current_user)
-    return project_conversion_response(session, f, request, DeliveryPurpose.DOWNLOAD)
+    return project_conversion_response(
+        session, f, request, report=report, acknowledged_report=acknowledged_report
+    )
 
 
 @router.get(
