@@ -14,6 +14,8 @@
 
 ### Fixed
 
+- Statistics now averages filament cost over completed prints with a recorded cost in both the Overview and the printer table. Dashboard panels label filament costs explicitly and distinguish missing costs from zero.
+- Printer telemetry shows the time covered in each chart interval when you zoom in or change the sampling rate.
 - A Bambu start uses fresh printer status, refuses to start while slicing, and avoids replaying a start if the MQTT connection drops. The queue keeps an uncertain start visible for operator resolution.
 - 3MF conversions identify the slicer that saved a project and refuse conflicting signatures. Review what the target slicer may change before downloading a conversion or opening it in a slicer.
 - Multipart Model details are beside the parts list when the editor has room, and long part lists stay within the editor's scroll area. ([#784](https://github.com/xiao-villamor/PrintStash/issues/784))

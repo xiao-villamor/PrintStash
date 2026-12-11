@@ -7,7 +7,6 @@ from enum import StrEnum
 from itertools import islice, pairwise
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.modules.analytics.layout import SAMPLE_SECONDS
 from app.modules.analytics.rollups import PUBLIC_RESOLUTIONS, Resolution
 
 AUTO_MAX_POINTS = 720
@@ -46,13 +45,6 @@ class SeriesBucket:
     starts_at: datetime
     ends_at: datetime
     boundary: datetime
-
-    @property
-    def expected_samples(self) -> int:
-        cadence = timedelta(seconds=SAMPLE_SECONDS)
-        # Count the capture slots intersecting the clipped bucket.
-        slots, remainder = divmod(self.ends_at - self.starts_at, cadence)
-        return slots + bool(remainder)
 
 
 @dataclass(frozen=True)

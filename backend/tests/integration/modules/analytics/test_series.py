@@ -332,6 +332,91 @@ class TestReadSeries:
 class TestSamplingIntervals:
     """Coverage and the automatic step follow the interval samples were taken at."""
 
+    def test_short_buckets_share_coverage_without_repeating_readings(self, ledger):
+        append_duckdb(
+            ledger,
+            [TelemetrySample(1, _START, State.PRINTING, None, 200, *(None,) * 5)],
+            None,
+            interval=TelemetryInterval.SECONDS_30,
+        )
+        result = read_series(
+            1,
+            (SeriesName.NOZZLE,),
+            _START,
+            _START + timedelta(minutes=3),
+            "UTC",
+            SeriesStep.FIVE_SECONDS,
+            interval=TelemetryInterval.SECONDS_30,
+        )
+
+        assert isinstance(result, TelemetrySeries)
+        assert [(c.received, c.expected) for c in result.coverage[:7]] == [
+            (1, 1)
+        ] * 6 + [(0, 1)]
+        assert result.series[SeriesName.NOZZLE].n[:7] == [1, 0, 0, 0, 0, 0, 0]
+
+    def test_clipped_coverage_stops_at_offline_transition(self, ledger):
+        append_duckdb(
+            ledger,
+            [
+                TelemetrySample(1, _START, State.IDLE, None, *(None,) * 6),
+                TelemetrySample(
+                    1, _START + timedelta(seconds=20), State.OFFLINE, None, *(None,) * 6
+                ),
+            ],
+            None,
+            interval=TelemetryInterval.SECONDS_30,
+        )
+        result = read_series(
+            1,
+            (SeriesName.NOZZLE,),
+            _START + timedelta(seconds=8),
+            _START + timedelta(minutes=16),
+            "UTC",
+            SeriesStep.THIRTY_SECONDS,
+            interval=TelemetryInterval.SECONDS_30,
+        )
+
+        assert isinstance(result, TelemetrySeries)
+        assert [(c.received, c.expected) for c in result.coverage[:3]] == [
+            (3, 5),
+            (0, 6),
+            (0, 6),
+        ]
+
+    def test_cadence_change_counts_only_elapsed_online_time(self, ledger):
+        for second, interval in [
+            (0, TelemetryInterval.SECONDS_60),
+            (15, TelemetryInterval.SECONDS_5),
+        ]:
+            append_duckdb(
+                ledger,
+                [
+                    TelemetrySample(
+                        1,
+                        _START + timedelta(seconds=second),
+                        State.IDLE,
+                        None,
+                        *(None,) * 6,
+                    )
+                ],
+                None,
+                interval=interval,
+            )
+
+        result = read_series(
+            1,
+            (SeriesName.NOZZLE,),
+            _START,
+            _START + timedelta(minutes=31),
+            "UTC",
+            SeriesStep.MINUTE,
+            interval=TelemetryInterval.SECONDS_5,
+        )
+
+        assert isinstance(result, TelemetrySeries)
+        assert (result.coverage[0].received, result.coverage[0].expected) == (4, 12)
+
     @pytest.mark.parametrize("rolled", [True, False], ids=["rollups", "raw"])
     def test_a_minute_sampled_every_30_seconds_is_fully_covered(self, ledger, rolled):
         start = _START

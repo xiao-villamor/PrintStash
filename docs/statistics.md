@@ -34,7 +34,10 @@ A date labels the start of its local bucket. A local day can contain 23 or
 The dashboard's **average filament per print** divides total effective grams
 by the number of completed jobs with known effective grams. Its cost and
 filament series count completed jobs and sum known values in each bucket.
-The collection, Model, and filament rankings use completed job counts.
+The Overview and its printer table divide filament cost by the number of
+completed prints with a recorded cost. A recorded zero counts, and a missing
+cost leaves that print out of the average. The collection, Model, and
+filament rankings use completed job counts.
 The printer ranking uses print time, and the printer filament breakdown ranks
 by total known grams. The printer failure list ranks printers by failed job
 count and includes their completed count for context.
@@ -90,9 +93,9 @@ print analytics, and for all history, the Overview shows the earlier totals.
 Each signed-in user can also keep their own dashboards under **Statistics →
 Dashboards**. Nobody else sees them, administrators included. A dashboard
 holds up to 24 panels in a three-column grid. A panel stores only what to read,
-never figures: completed or failed prints, success rate, print hours, filament
-or production cost, each by day, week or month, by printer, or over the
-period. The other two kinds are failure causes and material use. Each panel
+never figures. It can show completed or failed prints, success rate, print
+hours, filament use or filament cost by day, week, month or printer, or over
+the period. The other two kinds are failure causes and material use. Each panel
 reads the catalog when the page loads, with the viewer's own permissions and
 the period chosen at the top of the page.
 
@@ -170,9 +173,10 @@ covers `[starts_at, ends_at)`. Both timestamps and the printer ID are required.
 The nullable state is `printing`, `idle`, `paused`, or `offline`. A null state
 represents coverage missing from the ledger.
 
-A sample covers at most its five-second capture slot. A newer sample can
-end the slot early. DuckDB keeps rebuildable hourly fragments from the
-ledger and joins adjacent fragments of the same state when reading. The
+A sample covers at most its recorded sampling interval (5, 15, 30 or 60
+seconds). Older samples without an interval cover five seconds. A newer
+sample can end the interval early. DuckDB keeps rebuildable hourly fragments
+from the ledger and joins adjacent fragments of the same state when reading. The
 reader clips intervals to the requested range and returns a gap for uncovered
 time, including before the earliest retained sample and after the last slot.
 After an upgrade, historical intervals are available immediately. The next
@@ -306,8 +310,9 @@ bucket. Older samples have null setpoints.
 
 The `step` defaults to `auto`. The available steps in ascending order are
 `5s`, `15s`, `30s`, `1m`, `5m`, `15m`, `1h`, `6h`, and `1d`. Automatic
-selection uses the finest step with at most 720 intersecting buckets.
-For example, an hour aligned to the five-second grid has 720 points at
+selection uses the finest step at least as long as the configured sampling
+interval with at most 720 intersecting buckets. For example, with five-second
+sampling, an hour aligned to the five-second grid has 720 points at
 `5s`. The same hour shifted by one second touches 721 buckets at `5s`
 and uses `15s`. A manual step must produce 30–2,000 points or the server
 returns HTTP 422. Counts include clipped buckets at both ends.
@@ -321,10 +326,13 @@ complete hour, quarter-hour, and minute rollups where they fit and uses raw
 samples for portions smaller than a minute.
 
 The UTC start of each bucket appears in `t`. Samples are counted within
-the half-open request range. Coverage gives the received online samples and
-the expected count based on the five-second cadence within the requested
-part of each bucket. Individual series also report the number of known
-values. A bucket with no known values has null measurements. A clipped
+the half-open request range. Coverage compares observed online time with
+the requested part of each bucket. Both durations are rounded up to
+five-second units. A 30-second sample can cover six five-second buckets.
+If the range starts partway through the sample, only the remaining time
+counts. Offline and missing time do not count as online.
+Individual series count actual readings only in the bucket where they were
+recorded. A bucket with no known values has null measurements. A clipped
 or still-open final bucket sets `partial_last`. The `state` intervals and
 `gaps` cover the returned portion of the request. Gaps distinguish recorded
 `offline` time, `no_data`, and missing time before the committed

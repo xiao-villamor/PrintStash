@@ -44,8 +44,8 @@
   "dashboards.moreNames": {
     "other": "ほか{count}件"
   },
-  "dashboards.metric.costPerPrint": "プリント完了あたりの費用",
-  "dashboards.metricNote.costPerPrint": "完了したプリントに配賦した製造費用です。",
+  "dashboards.metric.costPerPrint": "完了したプリントあたりのフィラメント費用",
+  "dashboards.metricNote.costPerPrint": "フィラメント費用が記録された完了済みプリントの平均です。",
   "dashboards.metric.costPerKg": "キログラムあたりの費用",
   "dashboards.metricNote.costPerKg": "印刷した材料1kgあたりの実質費用です。",
   "dashboards.metric.failedWaste": "失敗プリントの損失",
@@ -140,7 +140,7 @@
   "dashboards.note.byPrinter": "プリンターごとに並べて表示します。",
   "dashboards.note.failureCauses": "分類された失敗原因を多い順に表示します。",
   "dashboards.note.successTrend": "プリント失敗が続いていないか確認できます。",
-  "dashboards.note.costTrend": "材料、機械、人件費を週ごとに表示します。",
+  "dashboards.note.costTrend": "週ごとに記録されたフィラメント費用です。",
   "dashboards.note.materials": "材料とブランドごとの重量（kg）です。",
   "dashboards.note.filamentTrend": "週ごとのフィラメント使用量（kg）です。",
   "dashboards.reorderHint": "つまみをドラッグして並べ替えるか、メニューを使ってください。",
@@ -149,7 +149,7 @@
   "dashboards.successRate": "成功率",
   "dashboards.printHours": "印刷時間",
   "dashboards.filament": "使用フィラメント",
-  "dashboards.cost": "製造費用",
+  "dashboards.cost": "フィラメント費用",
   "dashboards.failureCauses": "失敗原因",
   "dashboards.materials": "材料使用量",
   "dashboards.byDay": "日別",

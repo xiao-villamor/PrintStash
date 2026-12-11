@@ -20,7 +20,7 @@ from app.modules.analytics.duckdb_state_intervals import (
     StateIntervalRange,
     read_printer_state_intervals,
 )
-from app.modules.analytics.duckdb_telemetry import has_telemetry_target, sample_seconds
+from app.modules.analytics.duckdb_telemetry import has_telemetry_target
 from app.modules.analytics.layout import SAMPLE_SECONDS, TELEMETRY_TARGET_COLUMNS
 from app.modules.analytics.reads import MonthlyAnalyticsUnavailable
 from app.modules.analytics.rollups import (
@@ -234,7 +234,6 @@ def read_series(
         )
         engine.commit()
 
-    counts = [rows[index][0] if index in rows else 0 for index in range(len(buckets))]
     return TelemetrySeries(
         step=window.step,
         tier={
@@ -246,10 +245,7 @@ def read_series(
         ends_at=window.buckets[-1].ends_at,
         tz=timezone,
         t=[bucket.at for bucket in buckets],
-        coverage=[
-            Coverage(received, bucket.expected_samples)
-            for received, bucket in zip(counts, buckets, strict=True)
-        ],
+        coverage=_coverage(buckets, intervals),
         series={
             name: _columns(name, _series_values(rows, len(buckets), index))
             for index, name in enumerate(names)
@@ -262,6 +258,41 @@ def read_series(
         as_of=as_of,
         job=job,
     )
+
+
+def _coverage_slots(duration: timedelta) -> int:
+    slots, remainder = divmod(duration, timedelta(seconds=SAMPLE_SECONDS))
+    return slots + bool(remainder)
+
+
+def _coverage(
+    buckets: Sequence[SeriesBucket], intervals: Sequence[PrinterStateInterval]
+) -> list[Coverage]:
+    """Intersect the two ordered timelines once, including carry-in at zoom edges.
+
+    A sample can cover several buckets, or be cut short by a newer state.
+    Only sensor values belong exclusively to the bucket of the reading.
+    """
+    result = []
+    timeline = iter(intervals)
+    current = next(timeline, None)
+    for bucket in buckets:
+        online = timedelta()
+        while current is not None and current.starts_at < bucket.ends_at:
+            if current.state not in (None, TelemetryPrinterState.OFFLINE):
+                online += min(current.ends_at, bucket.ends_at) - max(
+                    current.starts_at, bucket.starts_at
+                )
+            if current.ends_at > bucket.ends_at:
+                break
+            current = next(timeline, None)
+        result.append(
+            Coverage(
+                _coverage_slots(online),
+                _coverage_slots(bucket.ends_at - bucket.starts_at),
+            )
+        )
+    return result
 
 
 def _retention_from(engine: "DuckDBPyConnection") -> datetime | None:
@@ -337,7 +368,7 @@ def _read_buckets(
             f"{column}::DOUBLE, ({column} IS NOT NULL)::BIGINT, {column}, {column}, {column}"
             for column in raw_columns
         )
-        queries.append(_source(None, fields, sample_seconds(engine, "source.")))
+        queries.append(_source(None, fields))
         bindings.extend(_bindings(raw, printer_id))
     for level, windows in rolled.items():
         if not windows:
@@ -352,7 +383,7 @@ def _read_buckets(
             for column in columns
             for field in ("sum", "count", "min", "max", "last")
         )
-        queries.append(_source(level, fields, ""))
+        queries.append(_source(level, fields))
         bindings.extend(_bindings(windows, printer_id))
 
     aliases = ", ".join(
@@ -369,8 +400,8 @@ def _read_buckets(
         index: tuple(values)
         for index, *values in engine.execute(
             f"""
-            WITH readings(b, reading_at, samples, {aliases}) AS ({" UNION ALL ".join(queries)})
-            SELECT b, sum(samples), {aggregates}
+            WITH readings(b, reading_at, {aliases}) AS ({" UNION ALL ".join(queries)})
+            SELECT b, {aggregates}
             FROM readings GROUP BY b
             """,
             bindings,
@@ -378,19 +409,14 @@ def _read_buckets(
     }
 
 
-def _source(level: Resolution | None, fields: str, seconds: str) -> str:
-    """One reading source; ``seconds`` is how long a raw row covers, in SQL.
-
-    A raw row counts the 5-second coverage slots its sample covers, as a
-    rollup's ``samples`` does, so coverage reads the same at any interval.
-    """
+def _source(level: Resolution | None, fields: str) -> str:
     windows = """
         SELECT bounds.b, bounds.lo, bounds.hi
         FROM unnest(from_json_strict(?, '[{"b":"INTEGER","lo":"TIMESTAMP","hi":"TIMESTAMP"}]')) AS windows(bounds)
     """
     if level is None:
         return f"""
-            SELECT windows.b, source.sampled_at, {seconds} // {SAMPLE_SECONDS}, {fields}
+            SELECT windows.b, source.sampled_at, {fields}
             FROM printer_telemetry AS source JOIN ({windows}) AS windows
               ON source.sampled_at >= windows.lo AND source.sampled_at < windows.hi
             WHERE printer_id = ? AND source.sampled_at >= ? AND source.sampled_at < ? AND state != 'offline'
@@ -398,7 +424,7 @@ def _source(level: Resolution | None, fields: str, seconds: str) -> str:
     # Expand only the requested rollup keys so the join uses equality even for
     # disjoint minute windows around civil time boundaries.
     return f"""
-        SELECT windows.b, source.bucket, samples, {fields}
+        SELECT windows.b, source.bucket, {fields}
         FROM {level.name_sql} AS source JOIN (
             SELECT b, unnest(range(lo, hi, INTERVAL {int(level)} SECOND)) AS bucket
             FROM ({windows})
@@ -429,7 +455,7 @@ def _bindings(
 
 
 def _series_values(rows: dict[int, tuple], count: int, index: int) -> list[tuple]:
-    start = 1 + index * 5
+    start = index * 5
     return [
         rows[bucket][start : start + 5]
         if bucket in rows
