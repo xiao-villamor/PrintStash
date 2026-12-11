@@ -10,6 +10,8 @@
 
 ### Changed
 
+- Prepare print preselects the sole eligible printer for sending or manually queueing a revision.
+
 - At startup, PrintStash removes access for other host users from its data directories. The `PGID` group keeps its access. The all-in-one image runs its camera gateway as the reserved user `10002`, which cannot read the data. That image must start as root, and `PUID`/`PGID` cannot be `10002`. To run the image as a non-root Docker user, set `VAULT_CAMERA_GATEWAY_URL=` to run without the gateway.
 
 ### Fixed

@@ -220,6 +220,7 @@ export function SendToButtons({
   const printers = useMemo(() => printersQuery.data ?? [], [printersQuery.data]);
   const printersLoading = printersQuery.isLoading;
   const [selectedPrinterIds, setSelectedPrinterIds] = useState<number[]>([]);
+  const hasEditedDestination = useRef(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Send failures live in local `error`; surface a printers load failure too.
@@ -241,9 +242,11 @@ export function SendToButtons({
       const kept = current.filter((id) => capableIds.includes(id));
       return kept.length > 0
         ? kept
-        : preparingModel || (showSend && preselectPrinterId !== undefined)
+        : showSend && preselectPrinterId !== undefined
           ? []
-          : [capableIds[0]];
+          : preparingModel && (capableIds.length !== 1 || hasEditedDestination.current)
+            ? []
+            : [capableIds[0]];
     });
   }, [printers, selectedFileFormat, showSend, preselectPrinterId, preparingModel]);
 
@@ -308,7 +311,10 @@ export function SendToButtons({
   );
   const requestedQueuePrinterId = queuePrinterId ?? preselectPrinterId ?? selectedPrinters[0]?.id;
   const queuePrinter = preparingModel
-    ? queuePrinters.find((printer) => printer.id === queuePrinterId)
+    ? (queuePrinters.find((printer) => printer.id === queuePrinterId) ??
+      (queuePrinterId === null && preselectPrinterId === undefined && queuePrinters.length === 1
+        ? queuePrinters[0]
+        : undefined))
     : (queuePrinters.find((printer) => printer.id === requestedQueuePrinterId) ??
       (queuePrinterId === null && preselectPrinterId === undefined ? queuePrinters[0] : undefined));
   const missingGroup =
@@ -1244,7 +1250,10 @@ export function SendToButtons({
                         placeholder={uiText("Choose printers")}
                         searchPlaceholder={uiText("Search printers")}
                         value={selectedPrinterIds}
-                        onChange={setSelectedPrinterIds}
+                        onChange={(ids) => {
+                          hasEditedDestination.current = true;
+                          setSelectedPrinterIds(ids);
+                        }}
                         disabled={sending}
                         options={printers.map((printer) => {
                           const allowed = availablePrinters.some(
@@ -1305,11 +1314,12 @@ export function SendToButtons({
                                   disabled={sending}
                                   aria-label={uiText("Remove {value1}", { value1: printer.name })}
                                   title={uiText("Remove")}
-                                  onClick={() =>
+                                  onClick={() => {
+                                    hasEditedDestination.current = true;
                                     setSelectedPrinterIds((ids) =>
                                       ids.filter((id) => id !== printer.id),
-                                    )
-                                  }
+                                    );
+                                  }}
                                 >
                                   <X className="size-4" aria-hidden />
                                 </Button>
