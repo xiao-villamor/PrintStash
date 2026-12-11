@@ -1447,8 +1447,8 @@ function MultipartDetail({ id }: { id: number }) {
         )}
       </header>
       {isEditing ? (
-        <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-4 py-5 pb-24 sm:px-6 md:pb-6">
-          <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="@container min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-4 py-5 pb-24 sm:px-6 md:pb-6">
+          <div className="grid min-w-0 items-start gap-5 @min-[58rem]:grid-cols-[minmax(0,1fr)_360px]">
             <section className="min-w-0 overflow-hidden rounded-lg border border-border bg-card [&>fieldset]:border-x-0 [&>fieldset]:border-t-0">
               <div className="border-b border-border px-5 py-4">
                 <div>
