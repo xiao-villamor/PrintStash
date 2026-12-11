@@ -138,7 +138,7 @@ describe("printerSummaries", () => {
       completed: 4,
       failed: 3,
       cancelled: 1,
-      cost: 2,
+      costPerPrint: 2,
     });
     expect(first?.rate).toBeCloseTo(4 / 7);
     expect(first?.daily.slice(-2)).toEqual([0.8, 0]);
