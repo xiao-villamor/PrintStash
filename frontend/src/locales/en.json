@@ -7192,5 +7192,7 @@
   "Changes": "Changes",
   "Kept": "Kept",
   "Rewritten with the changed settings above.": "Rewritten with the changed settings above.",
-  "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.": "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way."
+  "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.": "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.",
+  "Open project in OrcaSlicer": "Open project in OrcaSlicer",
+  "OrcaSlicer project launch requested. The PrintStash plugin must be enabled.": "OrcaSlicer project launch requested. The PrintStash plugin must be enabled."
 }

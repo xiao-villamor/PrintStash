@@ -7125,5 +7125,7 @@
   "Hide password": "パスワードを隠す",
   "You no longer have access to this camera.": "このカメラへのアクセス権がなくなりました。",
   "The camera isn’t responding. Retrying every few seconds.": "カメラが応答していません。数秒ごとに再試行します。",
-  "Save camera access": "カメラへのアクセスを保存"
+  "Save camera access": "カメラへのアクセスを保存",
+  "Open project in OrcaSlicer": "OrcaSlicer でプロジェクトを開く",
+  "OrcaSlicer project launch requested. The PrintStash plugin must be enabled.": "OrcaSlicer にプロジェクトを開くよう要求しました。PrintStash プラグインを有効にしてください。"
 }

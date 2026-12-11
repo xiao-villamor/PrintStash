@@ -208,6 +208,7 @@ from .library import (
 from .library import (
     PartOption as PartOption,
 )
+from .library import ProjectVersion as ProjectVersion
 from .library import (
     SavedView as SavedView,
 )
@@ -244,6 +245,9 @@ from .printing import (
 )
 from .printing import (
     MultipartBuildPart as MultipartBuildPart,
+)
+from .printing import (
+    OrcaPrintReceipt as OrcaPrintReceipt,
 )
 from .printing import PricingTemplate as PricingTemplate
 from .printing import (

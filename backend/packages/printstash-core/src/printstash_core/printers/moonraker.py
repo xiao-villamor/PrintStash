@@ -530,6 +530,22 @@ class MoonrakerClient:
     async def emergency_stop(self) -> dict[str, Any]:
         return await self._request("POST", "/printer/emergency_stop")
 
+    async def get_print_history(
+        self,
+        limit: int = 50,
+        *,
+        start: int = 0,
+        since: float | None = None,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, int | float] = {"limit": limit}
+        if start:
+            params["start"] = start
+        if since is not None:
+            params["since"] = since
+        data = await self._request("GET", "/server/history/list", params=params)
+        jobs = data.get("result", {}).get("jobs", [])
+        return cast(list[dict[str, Any]], jobs)
+
     async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
         """Finished runs that started after ``since``, oldest first."""
         if limit <= 0:
@@ -650,6 +666,8 @@ class MoonrakerClient:
                             raw = await asyncio.wait_for(websocket.recv(), timeout=60.0)
                         except asyncio.TimeoutError:
                             await websocket.ping()
+                            if not reconnect:
+                                await on_status({})
                             # Python 3.12 reimplemented `asyncio.wait_for` to
                             # await the coroutine directly instead of wrapping
                             # it in a task, so a `recv()` that finishes without
@@ -700,6 +718,10 @@ class MoonrakerClient:
                                 run = runs.changed()
                                 if run is not None:
                                     await on_status({"print_stats": run})
+                            if not reconnect:
+                                await on_status(
+                                    {"moonraker_history": {"changed": True}}
+                                )
                             continue
                         if message.get("method") == "notify_active_spool_set":
                             params = message.get("params") or []

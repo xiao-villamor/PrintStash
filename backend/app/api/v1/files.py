@@ -5,22 +5,32 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
 from fastapi import (
     APIRouter,
     Depends,
+    Form,
     HTTPException,
     Query,
     Request,
+    UploadFile,
+    status,
+)
+from fastapi import (
+    File as UploadFileParam,
 )
 from fastapi.responses import (
     PlainTextResponse,
     Response,
 )
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.api.artifact_responses import delivery_request, render_delivery
+from app.api.command_actor import CommandActor, command_session, require_command_writer
+from app.api.command_execution import bounded_command
 from app.api.edit_preconditions import edit_precondition
+from app.api.staged_uploads import accept_staged, stage_upload
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
 from app.core.http import get_or_404
@@ -38,7 +48,9 @@ from app.db.models import (
     DerivativeKind,
     File,
     FileType,
+    IngestRequestKind,
     Model,
+    ProjectVersion,
     User,
 )
 from app.db.scopes import live
@@ -46,6 +58,7 @@ from app.db.session import get_session
 from app.modules.administration import runtime_config
 from app.modules.derivatives.sliced_reads import meshless_archives
 from app.modules.identity import auth, rbac
+from app.modules.ingestion import project_versions
 from app.modules.library import edit_preconditions
 from app.modules.library.model_views.thumbnails import thumbnail_version
 from app.modules.media import thumbnail
@@ -78,7 +91,7 @@ from app.modules.storage.delivery_contracts import content_disposition
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.schemas.editing import EditPrecondition
 from app.schemas.feed_assignments import PlateFilamentRead
-from app.schemas.jobs import DerivativeRead
+from app.schemas.jobs import DerivativeRead, JobAccepted
 from app.schemas.plates import FilePlatesRead, GcodePlateIdentityRead, GcodePlatesRead
 from app.schemas.production_costing import (
     ArtifactCostingRead,
@@ -629,6 +642,62 @@ def slicer_download_url(
         slicer,
         acknowledged_report,
     )
+
+
+@router.post(
+    "/{file_id}/project-versions",
+    response_model=JobAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+@bounded_command
+def save_project_version(
+    file_id: int,
+    file: UploadFile = UploadFileParam(...),
+    operation_id: UUID = Form(...),
+    actor: CommandActor = Depends(require_command_writer),
+) -> JobAccepted:
+    with command_session(actor) as (session, user):
+        model = project_versions.require_source(
+            session, file_id, user, CollectionRole.EDIT
+        )
+        filename = Path(file.filename or "").name
+        if not filename.lower().endswith(".3mf") or filename.lower().endswith(
+            ".gcode.3mf"
+        ):
+            raise HTTPException(status_code=400, detail="editable_3mf_required")
+        assert user.id is not None
+        key = project_versions.operation_key(user.id, file_id, operation_id)
+        staged, size, sha256 = stage_upload(file, ".3mf")
+        return accept_staged(
+            session,
+            kind=IngestRequestKind.UPLOAD,
+            user=user,
+            staged=staged,
+            size=size,
+            sha256=sha256,
+            original_filename=filename,
+            model_name=model.name,
+            file_type=FileType.THREE_MF.value,
+            selection={"project_source_id": file_id, "ingestion_key": key},
+        )
+
+
+@router.get("/{file_id}/project-versions")
+def list_project_versions(
+    file_id: int,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> dict[str, int | list[int] | None]:
+    project_versions.require_source(session, file_id, current_user, CollectionRole.VIEW)
+    ids = list(
+        session.exec(
+            select(ProjectVersion.file_id)
+            .join(File, col(ProjectVersion.file_id) == col(File.id))
+            .where(ProjectVersion.source_id == file_id, live(File))
+            .order_by(col(File.version).desc())
+        )
+    )
+    return {"latest_file_id": ids[0] if ids else None, "file_ids": ids}
 
 
 @router.get(

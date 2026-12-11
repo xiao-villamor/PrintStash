@@ -1397,7 +1397,10 @@ class TestWsUrl:
 
 class TestSubscribe:
     @pytest.mark.asyncio
-    async def test_names_the_run_once_history_announces_it(self) -> None:
+    @pytest.mark.parametrize("reconnect", [True, False])
+    async def test_names_the_run_once_history_announces_it(
+        self, reconnect: bool
+    ) -> None:
         stop = asyncio.Event()
         new_job = _history_job("00000B", status="in_progress", end=None)
         websocket = _FakeWebSocket(
@@ -1427,13 +1430,16 @@ class TestSubscribe:
             if len(received) == 2:
                 stop.set()
 
-        await client.subscribe(on_status, stop_event=stop)
+        await client.subscribe(on_status, stop_event=stop, reconnect=reconnect)
         await client.aclose()
 
         assert "run_id" not in received[0]["print_stats"]
         assert received[1] == {
             "print_stats": {"run_id": "00000B", "run_started_at": 1_700_000_000.0}
         }
+        assert received[2:] == (
+            [] if reconnect else [{"moonraker_history": {"changed": True}}]
+        )
 
     @pytest.mark.asyncio
     async def test_names_the_run_history_already_holds_at_connect(self) -> None:

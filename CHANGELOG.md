@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Edit PrintStash projects in OrcaSlicer.** With a compatible OrcaSlicer build and the PrintStash plugin, save an edited 3MF back to its Model and reopen the original or any saved version. Sources indexed from read-only external libraries are supported: saved versions stay in PrintStash without modifying the original. The project action remains available after printing and when print history is unavailable. The Model’s 3D preview defaults to the latest saved project version. Explicit links to the original or a previous version still show the selected file.
 - **Printer cameras.** Add multiple cameras per printer with a primary view, fresh camera tests, separate camera grants, and a go2rtc gateway for network video protocols and live feeds. The all-in-one image includes the gateway, and the advanced Compose stack runs it as a separate service.
 - French (**Français**) and Japanese (**日本語**) interface languages. Choose a language from the workspace menu, the sign-in screen or Settings.
 - **Bambu AMS feed assignments.** Choose the physical feeds for a sliced plate in Prepare print, Send, or printer Files. Queued prints stop for review if their assigned feeds change. The plate's filament weights are labeled as slicer estimates.
@@ -66,6 +67,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Added
 
+- **Track direct OrcaSlicer prints.** With a compatible OrcaSlicer build, its PrintStash plugin archives the selected plate from a linked project sent as a sliced 3MF to a registered Moonraker printer. Activity records each recognized attempt, including reprints started on the printer.
 - Statistics opens on a redesigned overview read from the analytics catalog: the period against the one before it, daily completed prints against the previous period, failure causes split by printer, and each printer against the fleet success rate. Members see the collections they can view. Without the analytics projection the previous overview remains.
 - Statistics Insights list the printers and Models with findings, most striking first and searchable, beside the selected one's findings. Each finding reads as a sentence with both sides' rates and counts, and the headline says how much more often the printer fails and against what. Failure causes say where each cause comes from instead of colouring a bar per printer, and every ranking and table can be sorted by any column, either way.
 - Insights flag a printer that fails more often than the rest of the fleet over the last 30 days, and headline the printer with that comparison. Fleet analytics fits the page at any width: utilization is a heatmap with a legend, and state history names its colours.

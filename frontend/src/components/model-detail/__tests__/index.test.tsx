@@ -174,6 +174,27 @@ afterEach(() => {
 });
 
 describe("ModelDetail", () => {
+  it("offers the editable project for a read-only external 3MF source", async () => {
+    const user = userEvent.setup();
+    renderDetail({ model: aModel({ files: [aFile({ file_type: "3mf", is_external: true })] }) });
+    await user.click(await screen.findByRole("button", { name: "Open in slicer" }));
+    expect(screen.getByRole("menuitem", { name: "Open project in OrcaSlicer" })).toBeVisible();
+  });
+
+  it("withholds project editing from a collection viewer", async () => {
+    const user = userEvent.setup();
+    renderDetail({
+      model: aModel({
+        effective_role: "view",
+        files: [aFile({ file_type: "3mf", is_external: true })],
+      }),
+      auth: memberSession(),
+    });
+    await user.click(await screen.findByRole("button", { name: "Open in slicer" }));
+    expect(screen.queryByRole("menuitem", { name: "Open project in OrcaSlicer" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Download original file" })).toBeVisible();
+  });
+
   describe("quick name editing", () => {
     it("keeps a single model heading click in read mode", async () => {
       const user = userEvent.setup();

@@ -135,13 +135,13 @@ def _file_reads_with_revisions(
     )
     gcode_revision_numbers: dict[int, int] = {}
     gcode_index = 1
-    for f, _md in files_with_meta:
+    for f, _md, _source_id in files_with_meta:
         if f.file_type == FileType.GCODE and f.id is not None:
             gcode_revision_numbers[f.id] = gcode_index
             gcode_index += 1
     tags_by_file = _file_tag_names(
         session,
-        [f.id for f, _md in files_with_meta if f.id is not None],
+        [f.id for f, _md, _source_id in files_with_meta if f.id is not None],
     )
     meshless = meshless_archives(session, [model_id])
     profiles = cost_profiles(session)
@@ -154,6 +154,7 @@ def _file_reads_with_revisions(
             file_type=f.file_type,
             version=f.version,
             gcode_revision_number=gcode_revision_numbers.get(f.id),
+            project_source_id=project_source_id,
             size_bytes=f.size_bytes,
             sha256=f.sha256,
             geometric_sha256=geometric_hashes.get(f.id),
@@ -166,7 +167,7 @@ def _file_reads_with_revisions(
             tags=tags_by_file.get(f.id, []),
             metadata=metadata_read(session, md, profiles) if md else None,
         )
-        for f, md in files_with_meta
+        for f, md, project_source_id in files_with_meta
     ]
 
 

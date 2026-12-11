@@ -15,8 +15,6 @@ from an async handler while passing its Session across execution boundaries.
 
 from __future__ import annotations
 
-import hashlib
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -37,6 +35,8 @@ from sqlmodel import Session, select
 
 from app.api.command_actor import CommandActor, command_session, require_command_writer
 from app.api.command_execution import bounded_command
+from app.api.staged_uploads import accept_staged as _accept_staged
+from app.api.staged_uploads import stage_upload as _stage_upload
 from app.core.config import settings
 from app.core.errors import OperationError
 from app.core.logging import get_logger
@@ -59,8 +59,9 @@ from app.modules.ingestion import (
     staging_leases,
 )
 from app.modules.ingestion import background as ingest_background
+from app.modules.ingestion.project_versions import require_source
 from app.modules.library import taxonomy
-from app.modules.storage import storage
+from app.modules.printing import direct_print as direct
 from app.modules.work import service as work_service
 from app.schemas.ingest import (
     ArchiveSelectRequest,
@@ -143,79 +144,6 @@ def _validate_target_library(session: Session, library_id: int | None) -> None:
         raise HTTPException(status_code=400, detail="library_not_found")
 
 
-def _stage_upload(upload: UploadFile, suffix: str) -> tuple[Path, int, str]:
-    """Stream an UploadFile into the staging dir; reject if it exceeds the limit."""
-    staged = settings.incoming_dir / f"{uuid.uuid4().hex}{suffix}"
-    digest = hashlib.sha256()
-    from app.db.session import get_session_factory
-    from app.modules.storage.capacity import CapacityManager, CapacityResource
-
-    declared_size = getattr(upload, "size", None)
-    estimate = declared_size if declared_size is not None else settings.max_upload_bytes
-    try:
-        with CapacityManager(get_session_factory()).hold(
-            f"upload:{staged.name}",
-            [CapacityResource.for_path(staged.parent, estimate, role="upload staging")],
-            transient=True,
-        ):
-            size = storage.stream_to_path(
-                upload.file,
-                staged,
-                max_bytes=settings.max_upload_bytes,
-                digest=digest,
-            )
-    except storage.UploadTooLarge as exc:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="upload_too_large",
-        ) from exc
-    return staged, size, digest.hexdigest()
-
-
-def _accept_staged(
-    session: Session,
-    *,
-    kind: IngestRequestKind,
-    user: User,
-    staged: Path,
-    size: int,
-    sha256: str,
-    **columns,
-) -> JobAccepted:
-    """Record the request, its Job and its lease together; then dispatch.
-
-    Capacity is checked by the lease before anything is recorded. A request
-    that cannot be recorded leaves no staged bytes behind.
-    """
-    assert user.id is not None
-    try:
-        request = requests.create(session, kind=kind, owner_user_id=user.id, **columns)
-        staging_leases.create_job_lease(
-            session,
-            job_id=request.job_id,
-            owner_user_id=user.id,
-            path=staged,
-            size_bytes=size,
-            sha256=sha256,
-        )
-        # Read before the commit expires the row: afterwards it is a second
-        # transaction.
-        job_id = request.job_id
-        session.commit()
-    except staging_leases.StagingCapacityExceeded as exc:
-        session.rollback()
-        staged.unlink(missing_ok=True)
-        raise HTTPException(
-            status_code=507, detail="staging_capacity_exceeded"
-        ) from exc
-    except Exception:
-        session.rollback()
-        staged.unlink(missing_ok=True)
-        raise
-    work_service.dispatch(job_id, requests.DEFINITIONS[kind])
-    return JobAccepted(job_id=job_id)
-
-
 def _resolve_name(model_name: Optional[str], original_filename: str) -> str:
     """Return a non-empty display name, falling back to the file stem."""
     stem = Path(original_filename).stem
@@ -261,6 +189,9 @@ def ingest_orca(
         None,
         description="Versioned normalized native OrcaSlicer context as JSON",
     ),
+    direct_print: Optional[str] = Form(
+        None, description="Linked project, selected plate and Moonraker upload receipt"
+    ),
     strict_mapping: bool = Form(
         False,
         description="Reject exports that cannot attach to exactly one source Model",
@@ -299,9 +230,47 @@ def ingest_orca(
         except orca.OrcaContextError as exc:
             raise HTTPException(status_code=422, detail=exc.code) from exc
 
+        receipt = (
+            direct.parse_direct_print(direct_print)
+            if direct_print is not None
+            else None
+        )
         resolved_source_hash = source_hash
         attached_to_source = False
-        if context is None:
+        if receipt is not None:
+            if source_hash or collection or tags or target_library_id or submission_id:
+                raise HTTPException(
+                    status_code=422, detail="orca_direct_print_conflict"
+                )
+            if file.size is not None and file.size != receipt.remote_size:
+                raise HTTPException(
+                    status_code=422, detail="orca_direct_print_size_mismatch"
+                )
+            require_source(
+                session, receipt.source_id, current_user, CollectionRole.EDIT
+            )
+            printer_id = direct.resolve_printer(
+                session, current_user, receipt.printer_origin
+            )
+            selection = {
+                "direct_print": receipt.model_dump(mode="json"),
+                "direct_printer_id": printer_id,
+                "ingestion_key": direct.receipt_key(
+                    printer_id,
+                    receipt.remote_filename,
+                    receipt.remote_modified,
+                    receipt.remote_size,
+                ),
+                "native_context": orca.stored_context(context),
+            }
+            attached_to_source = True
+            if revision_label is None:
+                revision_label = (
+                    f"Plate {receipt.plate_index}: {receipt.plate_name}"
+                    if receipt.plate_name
+                    else f"Plate {receipt.plate_index}"
+                )
+        elif context is None:
             if strict_mapping:
                 raise HTTPException(
                     status_code=422, detail="orca_source_metadata_required"
@@ -364,6 +333,11 @@ def ingest_orca(
         _validate_target_library(session, target_library_id)
 
         staged, staged_size, staged_hash = _stage_upload(file, suffix)
+        if receipt is not None and staged_size != receipt.remote_size:
+            staged.unlink(missing_ok=True)
+            raise HTTPException(
+                status_code=422, detail="orca_direct_print_size_mismatch"
+            )
         return _accept_staged(
             session,
             kind=IngestRequestKind.UPLOAD,

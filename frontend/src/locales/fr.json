@@ -7192,5 +7192,7 @@
   "Hide password": "Masquer le mot de passe",
   "You no longer have access to this camera.": "Vous n’avez plus accès à cette caméra.",
   "The camera isn’t responding. Retrying every few seconds.": "La caméra ne répond pas. Nouvel essai toutes les quelques secondes.",
-  "Save camera access": "Enregistrer l’accès aux caméras"
+  "Save camera access": "Enregistrer l’accès aux caméras",
+  "Open project in OrcaSlicer": "Ouvrir le projet dans OrcaSlicer",
+  "OrcaSlicer project launch requested. The PrintStash plugin must be enabled.": "Ouverture du projet dans OrcaSlicer demandée. Le module complémentaire PrintStash doit être activé."
 }
