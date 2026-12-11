@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Collections with different names can be moved to the same parent even when their names produce the same internal URL segment.
+
 ## 0.17.1
 
 ### Added

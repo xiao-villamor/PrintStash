@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, SQLModel, select
 from sqlmodel.sql.expression import SelectOfScalar
 
-from app.core.errors import OperationError
+from app.core.errors import ErrorKind, OperationError
 from app.db.models import Collection, Tag
 from app.db.projections import NEW_COLLECTION, content_changed
 from app.db.scopes import live, trashed
@@ -150,6 +150,28 @@ def _path_taken(session: Session, parent_path: str | None) -> Callable[[str], bo
         )
 
     return taken
+
+
+def allocate_collection_slug_for_move(
+    session: Session, *, parent: Collection | None, name: str, preferred_slug: str
+) -> str:
+    """Reuse the slug when possible, without merging names at the destination."""
+    same_name = (
+        select(Collection.id)
+        .where(
+            Collection.parent_id == (parent.id if parent else None),
+            Collection.name == name,
+            live(Collection),
+        )
+        .limit(1)
+    )
+    if session.exec(same_name).first() is not None:
+        raise OperationError("collection_already_exists", kind=ErrorKind.CONFLICT)
+    return ensure_unique_slug(
+        preferred_slug,
+        _path_taken(session, parent.path if parent else None),
+        max_length=column_length(Collection.slug),
+    )
 
 
 def resolve_or_create_mirrored_collection(

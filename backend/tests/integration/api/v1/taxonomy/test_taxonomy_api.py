@@ -23,6 +23,7 @@ from app.modules.storage.storage_backend.runtime import get_backend
 from tests._statements import StatementLog
 from tests.factories import (
     bearer,
+    build_collection,
     build_external_library,
     build_file,
     build_model,
@@ -340,6 +341,99 @@ class TestMoveCollection:
         )
         assert resp.status_code == 200
         assert resp.json()["path"] == "same"
+
+    def test_move_to_root_allocates_a_slug_for_a_distinct_name(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        root = build_collection(db_session, "Дом", slug="model")
+        source = build_collection(db_session, "Workshop")
+        moved = build_collection(db_session, "Аксессуары", parent=source, slug="model")
+        descendant = build_collection(db_session, "Brackets", parent=moved)
+
+        resp = client.patch(
+            f"/api/v1/collections/{moved.id}",
+            json={"parent_id": None},
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert (resp.json()["id"], resp.json()["name"], resp.json()["path"]) == (
+            moved.id,
+            "Аксессуары",
+            "model-2",
+        )
+        db_session.refresh(moved)
+        db_session.refresh(descendant)
+        db_session.refresh(root)
+        assert (moved.parent_id, descendant.path, root.path) == (
+            None,
+            "model-2/brackets",
+            "model",
+        )
+
+    def test_move_keeps_the_existing_slug_when_available(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        source = build_collection(db_session, "Workshop")
+        target = build_collection(db_session, "Storage")
+        moved = build_collection(
+            db_session, "Аксессуары", parent=source, slug="model-3"
+        )
+
+        resp = client.patch(
+            f"/api/v1/collections/{moved.id}",
+            json={"parent_id": target.id},
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["path"] == "storage/model-3"
+        retry = client.patch(
+            f"/api/v1/collections/{moved.id}",
+            json={"parent_id": target.id},
+            headers=auth_headers,
+        )
+        assert retry.status_code == 200, retry.text
+        assert retry.json()["path"] == "storage/model-3"
+
+    def test_move_refuses_an_existing_name_with_a_different_slug(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        target = build_collection(db_session, "Storage")
+        build_collection(db_session, "Аксессуары", parent=target, slug="model-2")
+        moved = build_collection(db_session, "Аксессуары", slug="model")
+
+        resp = client.patch(
+            f"/api/v1/collections/{moved.id}",
+            json={"parent_id": target.id},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json().get("detail")) == (
+            409,
+            "collection_already_exists",
+        )
+        db_session.refresh(moved)
+        assert (moved.parent_id, moved.path) == (None, "model")
+
+    def test_move_leaves_a_trashed_collection_path_reserved(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        trashed = build_collection(db_session, "Old Parts", slug="model", trashed=True)
+        source = build_collection(db_session, "Workshop")
+        moved = build_collection(db_session, "Аксессуары", parent=source, slug="model")
+
+        resp = client.patch(
+            f"/api/v1/collections/{moved.id}",
+            json={"parent_id": None},
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["path"] == "model-2"
+        db_session.refresh(trashed)
+        assert trashed.path == "model"
+        assert trashed.deleted_at is not None
 
     def test_rename_keeping_same_parent_updates_path(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
