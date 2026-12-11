@@ -102,6 +102,31 @@ test.describe("multipart models", () => {
     expect(cardX + cardWidth).toBe(actionX + actionWidth);
   });
 
+  test("contains scrolling in the populated desktop editor", async ({ page }) => {
+    const parts = Array.from({ length: 24 }, (_, index) => ({
+      ...populatedMobileDetail.parts[0],
+      id: index + 1,
+      name: `Part ${index + 1}`,
+    }));
+    await page.route("**/api/v1/multipart-models/90", (route) =>
+      route.fulfill({ json: { ...populatedMobileDetail, parts, part_count: parts.length } }),
+    );
+    await page.goto("/multipart-models/90");
+    await collapseNavigationSidebar(page);
+    await page.getByRole("button", { name: "Edit multipart set" }).click();
+
+    await expect.soft(page.getByRole("textbox", { name: "Name", exact: true })).toBeInViewport();
+    const lastPart = page.getByRole("group", { name: "Part 24", exact: true });
+    await lastPart.getByRole("button", { name: "Add variant" }).scrollIntoViewIfNeeded();
+    await expect(lastPart.getByRole("button", { name: "Add variant" })).toBeInViewport();
+    expect(
+      await page.evaluate(() => {
+        const documentPane = document.scrollingElement!;
+        return documentPane.scrollHeight - documentPane.clientHeight;
+      }),
+    ).toBe(0);
+  });
+
   for (const width of [320, 390]) {
     test(`keeps the complete multipart heading above actions at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });

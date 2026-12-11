@@ -29,7 +29,7 @@ from tests.fixtures.three_mf_projects import (
     build_sliced_project,
 )
 from tests.integration.api.v1._ingest_assertions import drain_work
-from tests.paths import TESTDATA_DIR
+from tests.paths import FIXTURES_DIR, TESTDATA_DIR
 
 SETTINGS = "Metadata/project_settings.config"
 ORCA = build_orca_project()
@@ -72,6 +72,16 @@ def slicer_url(file, slicer: str | None = None) -> str:
     return f"/api/v1/files/{file.id}/slicer-url{query}"
 
 
+def acknowledged_download(client, headers, file):
+    review = client.get(url(file), params={"report": True}, headers=headers)
+    assert review.status_code == 200, review.text
+    return client.get(
+        url(file),
+        params={"acknowledged_report": review.json()["digest"]},
+        headers=headers,
+    )
+
+
 def settings_of(payload: bytes) -> dict:
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
         return json.loads(archive.read(SETTINGS))
@@ -100,14 +110,14 @@ class TestProjectConversionDownload:
         client.get(url(orca), headers=auth_headers)
         drain_work()
 
-        response = client.get(url(orca), headers=auth_headers)
+        response = acknowledged_download(client, auth_headers, orca)
 
         assert response.status_code == 200, response.text
         assert response.headers["content-type"].startswith(
             "application/vnd.ms-package.3dmanufacturing-3dmodel+xml"
         )
         assert (
-            "bracket%20%28Bambu%20Studio%29.3mf"
+            "bracket%20%28Converted%20for%20Bambu%20Studio%29.3mf"
             in response.headers["content-disposition"]
         )
         settings = settings_of(response.content)
@@ -118,10 +128,13 @@ class TestProjectConversionDownload:
         client.get(url(bambu), headers=auth_headers)
         drain_work()
 
-        response = client.get(url(bambu), headers=auth_headers)
+        response = acknowledged_download(client, auth_headers, bambu)
 
         assert response.status_code == 200, response.text
-        assert "shelf%20%28OrcaSlicer%29.3mf" in response.headers["content-disposition"]
+        assert (
+            "shelf%20%28Converted%20for%20OrcaSlicer%29.3mf"
+            in response.headers["content-disposition"]
+        )
         assert settings_of(response.content)["ensure_vertical_shell_thickness"] == (
             "ensure_all"
         )
@@ -133,6 +146,27 @@ class TestProjectConversionDownload:
 
         row = records.rows_for(db_session, orca)[DerivativeKind.PROJECT_CONVERSION]
         assert json.loads(row.output_json)["target"] == "bambu_studio"
+
+    def test_a_ready_conversion_from_the_previous_recipe_cannot_be_served(
+        self, client, auth_headers, orca, make_derivative
+    ):
+        storage_key = "derivatives/previous-conversion.3mf"
+        get_backend().write_bytes(b"old wrong-direction output", storage_key)
+        make_derivative(
+            orca,
+            DerivativeKind.PROJECT_CONVERSION,
+            recipe_version=1,
+            storage_key=storage_key,
+            output_json='{"target":"orca_slicer"}',
+        )
+
+        response = client.get(url(orca), params={"report": True}, headers=auth_headers)
+
+        assert response.status_code == 202
+        drain_work()
+        review = client.get(url(orca), params={"report": True}, headers=auth_headers)
+        assert review.status_code == 200
+        assert review.json()["target"] == "bambu_studio"
 
     def test_keeps_the_original_artifact(self, client, auth_headers, orca):
         client.get(url(orca), headers=auth_headers)
@@ -167,9 +201,13 @@ class TestProjectConversionDownload:
                 build_multi_plate_project(application="PrusaSlicer-2.8.1"),
                 "not_a_slicer_project",
             ),
+            (
+                build_bambu_project(settings={"skin_infill_line_width": "110%"}),
+                "slicer_identity_ambiguous",
+            ),
             (b"not a zip", "invalid_source"),
         ],
-        ids=["sliced", "mixed-nozzles", "other-slicer", "damaged"],
+        ids=["sliced", "mixed-nozzles", "other-slicer", "ambiguous", "damaged"],
     )
     def test_retains_a_refusal(
         self, client, auth_headers, stored, db_session, payload, reason
@@ -211,7 +249,7 @@ class TestProjectConversionDownload:
         drain_work()
 
         assert accepted.status_code == 202, accepted.text
-        assert client.get(url(orca), headers=auth_headers).status_code == 200
+        assert acknowledged_download(client, auth_headers, orca).status_code == 200
 
     def test_refuses_formats_other_than_3mf(
         self, client, auth_headers, stored, db_session
@@ -315,10 +353,27 @@ class TestOpenInSlicer:
 
         assert preparing.status_code == 202, preparing.text
         assert ready.status_code == 200, ready.text
-        body = ready.json()
+        review = ready.json()
+        assert "url" not in review
+        assert review["target"] == "bambu_studio"
+        stale = client.get(
+            slicer_url(orca, "bambu_studio"),
+            params={"slicer": "bambu_studio", "acknowledged_report": "stale"},
+            headers=auth_headers,
+        )
+        assert stale.status_code == 409
+        link = client.get(
+            slicer_url(orca, "bambu_studio")
+            + f"&acknowledged_report={review['digest']}",
+            headers=auth_headers,
+        )
+        assert link.status_code == 200
+        body = link.json()
         assert body["converted_for"] == "bambu_studio"
         assert "/project-conversion/" in body["url"]
-        assert unquote(body["url"]).endswith("/bracket (Bambu Studio).3mf")
+        assert unquote(body["url"]).endswith(
+            "/bracket (Converted for Bambu Studio).3mf"
+        )
         # The slicer has no session: the token in the path is its access.
         download = client.get(body["url"])
         assert download.status_code == 200, download.text
@@ -339,6 +394,20 @@ class TestOpenInSlicer:
 
         assert response.status_code == 422
         assert response.json()["detail"] == "unsupported_project_setting"
+
+    def test_refuses_handoff_on_disagreeing_slicer_identity(
+        self, client, auth_headers, stored
+    ):
+        from app.modules.derivatives import producers
+
+        stale = FIXTURES_DIR / "project-conversion" / "orca-resaved-by-bambu.3mf"
+        file = stored(stale.read_bytes(), stale.name)
+        producers.derive_project_profile(file.id)
+
+        response = client.get(slicer_url(file, "orca_slicer"), headers=auth_headers)
+
+        assert response.status_code == 422
+        assert response.json()["detail"] == "slicer_identity_ambiguous"
 
     def test_opens_the_original_until_the_project_is_read(
         self, client, auth_headers, orca
