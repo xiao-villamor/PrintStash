@@ -321,7 +321,7 @@ function ModelCardInner({
                   <div className="px-3 pt-4 pb-2 flex min-w-0 items-start justify-between gap-2">
                     <h3
                       title={model.name}
-                      className="min-w-0 break-words text-sm font-semibold text-foreground tracking-tight line-clamp-2 leading-snug"
+                      className="min-w-0 break-words text-sm font-semibold text-foreground tracking-tight line-clamp-2 leading-snug [&:lang(ja)]:tracking-normal"
                     >
                       {displayModelName(model.name)}
                     </h3>
@@ -338,7 +338,7 @@ function ModelCardInner({
                   <div className="mx-3 mt-1 flex min-h-8 flex-wrap items-center gap-1.5 border-t border-border pt-2 text-xs">
                     {model.recommended_revision_label ? (
                       <>
-                        <span className="font-mono font-semibold">
+                        <span className="font-mono font-semibold [&:lang(ja)]:font-sans">
                           {model.recommended_revision_label}
                         </span>
                         <span className="text-muted-foreground">★ {uiText("Recommended")}</span>

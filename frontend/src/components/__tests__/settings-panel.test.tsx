@@ -33,6 +33,7 @@ import { backupCatalogKeys } from "@/lib/queries/settings-backup-catalog";
 import { listTasks, syncImportJobs } from "@/lib/task-center";
 import { storageConnectionKeys } from "@/lib/queries/settings-storage";
 import { queryKeys } from "@/lib/query-client";
+import { setLocale } from "@/lib/locale";
 import { clearLogin } from "@/lib/auth-store";
 import { BROWSER_EXTENSION_SETUP_STORAGE_KEY } from "@/lib/browser-extension-setup";
 import {
@@ -194,6 +195,16 @@ describe("SettingsPanel", () => {
       const nav = await screen.findByRole("navigation", { name: "Settings sections" });
       expect(within(nav).getByRole("button", { name: "Library sources" })).toBeVisible();
       expect(within(nav).getByRole("button", { name: "Remote storage" })).toBeVisible();
+    });
+
+    it("keeps keyboard focus on the active Settings control when its language changes", async () => {
+      renderSettings({ at: "/settings?section=design" });
+      const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+      within(nav).getByRole("button", { name: "Appearance" }).focus();
+
+      await act(async () => setLocale("fr"));
+
+      expect(within(nav).getByRole("button", { name: "Apparence" })).toHaveFocus();
     });
 
     it.each([

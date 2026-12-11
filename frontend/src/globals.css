@@ -10,6 +10,10 @@
 @source "../packages/ui/src";
 
 @layer base {
+  :root:lang(ja) {
+    --font-sans: "Inter Variable", "Noto Sans JP Variable", ui-sans-serif, system-ui, sans-serif;
+  }
+
   :root,
   [data-preview-theme="light"] {
     /* Font families (previously injected by next/font; now from @fontsource). */

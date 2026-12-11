@@ -30,6 +30,28 @@ describe("SettingsSwitch", () => {
 });
 
 describe("SettingsCard", () => {
+  it("keeps a unique anchor when settings cards arrive or change language", () => {
+    const cards = (inserted: boolean) => [
+      ...(inserted ? [<SettingsCard key="backup" title="バックアップ" />] : []),
+      <SettingsCard key="storage" title={inserted ? "ストレージ" : "Storage"} />,
+      <SettingsCard key="providers" id="provider-settings" title="Providers" />,
+    ];
+    const { rerender } = render(cards(false));
+    const storageId = screen.getByRole("group", { name: "Storage" }).id;
+    expect(storageId).not.toBe("");
+
+    rerender(cards(true));
+
+    expect(screen.getByRole("group", { name: "ストレージ" })).toHaveAttribute("id", storageId);
+    const addedId = screen.getByRole("group", { name: "バックアップ" }).id;
+    expect(addedId).not.toBe("");
+    expect(addedId).not.toBe(storageId);
+    expect(screen.getByRole("group", { name: "Providers" })).toHaveAttribute(
+      "id",
+      "provider-settings",
+    );
+  });
+
   it("lays out the named settings group with a header action", () => {
     render(
       <SettingsCard
