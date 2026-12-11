@@ -27,6 +27,7 @@ from sqlmodel import Session, col, select
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import ArtifactMaterialRequirement, PrintJob, PrintJobSpool
 from app.db.models import PrintSpoolRole as Role
+from app.modules.media.sliced_gcode import plate_requirements
 
 # One spool per G-code tool, and printers report a short flat list. The bound
 # keeps a malformed request or history entry from writing unbounded rows.
@@ -100,8 +101,15 @@ def plan_from_legacy(
     )
 
 
-def artifact_tools(session: Session, file_id: int) -> frozenset[int]:
+def artifact_tools(
+    session: Session, file_id: int, plate_index: int | None = None
+) -> frozenset[int]:
     """The G-code tools the Artifact's slicer metadata declares."""
+    if plate_index is not None:
+        return frozenset(
+            row.tool_index
+            for row in plate_requirements(session, file_id, plate_index)[1]
+        )
     return frozenset(
         session.exec(
             select(ArtifactMaterialRequirement.tool_index).where(
@@ -131,10 +139,15 @@ def validate_plan(plan: Sequence[PlannedSpool], tools: Collection[int]) -> None:
         raise SpoolPlanError("spool_plan_unknown_tool")
 
 
-def check_plan(session: Session, file_id: int, plan: Sequence[PlannedSpool]) -> None:
+def check_plan(
+    session: Session,
+    file_id: int,
+    plan: Sequence[PlannedSpool],
+    plate_index: int | None = None,
+) -> None:
     """Validate ``plan`` against the tools of the Artifact it will print."""
     tools = (
-        artifact_tools(session, file_id)
+        artifact_tools(session, file_id, plate_index)
         if any(entry.tool_index is not None for entry in plan)
         else frozenset()
     )

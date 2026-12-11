@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlmodel import Session, select
@@ -8,6 +9,7 @@ from app.core.time import utcnow
 from app.db.models import (
     ArtifactMaterialRequirement,
     File,
+    FilePlateMaterialRequirement,
     MaterialSlotState,
     MaterialSource,
     Metadata,
@@ -17,6 +19,7 @@ from app.db.models import (
     PrinterTool,
     User,
 )
+from app.modules.media.sliced_gcode import plate_metadata, plate_requirements
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
 from app.schemas.materials import (
     ArtifactRequirementRead,
@@ -143,6 +146,9 @@ def read_material_state(session: Session, printer_id: int) -> PrinterMaterialSta
                 material_type=row.material_type,
                 material_brand=row.material_brand,
                 color_hex=row.color_hex,
+                tray_uuid=row.tray_uuid,
+                tray_info_idx=row.tray_info_idx,
+                remain_percent=row.remain_percent,
                 spool_id=row.spool_id,
                 spool_name=row.spool_name,
                 spool_filament_id=row.spool_filament_id,
@@ -259,8 +265,22 @@ def _normalise(value: str) -> str:
     return value.strip().casefold()
 
 
+def material_requirements(
+    session: Session, file_id: int, plate_index: int | None
+) -> list[ArtifactMaterialRequirement | FilePlateMaterialRequirement]:
+    if plate_index is not None:
+        return list(plate_requirements(session, file_id, plate_index)[1])
+    return list(
+        session.exec(
+            select(ArtifactMaterialRequirement)
+            .where(ArtifactMaterialRequirement.file_id == file_id)
+            .order_by(ArtifactMaterialRequirement.tool_index)
+        ).all()
+    )
+
+
 def compatibility_for_printer(
-    session: Session, file_id: int, printer_id: int
+    session: Session, file_id: int, printer_id: int, plate_index: int | None = None
 ) -> CompatibilityResult:
     artifact = session.get(File, file_id)
     printer = session.get(Printer, printer_id)
@@ -268,14 +288,22 @@ def compatibility_for_printer(
         raise MaterialStateError("file_not_found")
     if printer is None or printer.deleted_at is not None:
         raise MaterialStateError("printer_not_found")
-    requirements = list(
-        session.exec(
-            select(ArtifactMaterialRequirement).where(
-                ArtifactMaterialRequirement.file_id == file_id
-            )
-        ).all()
-    )
-    metadata = session.exec(select(Metadata).where(Metadata.file_id == file_id)).first()
+    requirements = material_requirements(session, file_id, plate_index)
+    if plate_index is not None:
+        if not requirements:
+            return CompatibilityResult("unknown", ("job_material_unknown",))
+        metadata = next(
+            (
+                row.metadata
+                for row in plate_metadata(session, artifact)
+                if row.number == plate_index
+            ),
+            None,
+        )
+    else:
+        metadata = session.exec(
+            select(Metadata).where(Metadata.file_id == file_id)
+        ).first()
     return compatibility_for_material_state(
         requirements,
         metadata.nozzle_diameter_mm if metadata else None,
@@ -284,7 +312,7 @@ def compatibility_for_printer(
 
 
 def compatibility_for_material_state(
-    requirements: list[ArtifactMaterialRequirement],
+    requirements: Sequence[ArtifactMaterialRequirement | FilePlateMaterialRequirement],
     nozzle: float | None,
     state: PrinterMaterialStateRead,
 ) -> CompatibilityResult:
@@ -368,15 +396,12 @@ def compatibility_for_material_state(
 
 
 def compatibility_report(
-    session: Session, file_id: int, printer_ids: list[int]
+    session: Session,
+    file_id: int,
+    printer_ids: list[int],
+    plate_index: int | None = None,
 ) -> CompatibilityRead:
-    requirements = list(
-        session.exec(
-            select(ArtifactMaterialRequirement)
-            .where(ArtifactMaterialRequirement.file_id == file_id)
-            .order_by(ArtifactMaterialRequirement.tool_index)
-        ).all()
-    )
+    requirements = material_requirements(session, file_id, plate_index)
     metadata = session.exec(select(Metadata).where(Metadata.file_id == file_id)).first()
     return CompatibilityRead(
         file_id=file_id,
@@ -393,7 +418,9 @@ def compatibility_report(
             CompatibilityPrinterRead(
                 printer_id=printer_id,
                 verdict=(
-                    result := compatibility_for_printer(session, file_id, printer_id)
+                    result := compatibility_for_printer(
+                        session, file_id, printer_id, plate_index
+                    )
                 ).verdict,  # type: ignore[arg-type]
                 reasons=list(result.reasons),
                 missing_materials=list(result.missing_materials),

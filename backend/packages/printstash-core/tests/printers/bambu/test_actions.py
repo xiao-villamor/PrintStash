@@ -401,7 +401,7 @@ class TestCapabilities:
 
 
 def _recorder(payloads: list[dict[str, Any]]) -> Any:
-    async def send(payload: dict[str, Any]) -> dict[str, Any]:
+    async def send(payload: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
         payloads.append(payload)
         return {"ok": True}
 

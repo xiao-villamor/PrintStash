@@ -520,6 +520,29 @@ describe("FleetQueuePanel", () => {
     expect(dialog).toBeInTheDocument();
   });
 
+  it("closes the print-outcome question without recording an answer", async () => {
+    renderQueuePanel({
+      jobs: [
+        makeJob({
+          id: 15,
+          state: "failed",
+          error: "dispatch_outcome_unknown",
+          remote_filename: "unconfirmed.3mf",
+        }),
+      ],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+    await userEvent.click(screen.getByRole("button", { name: "Resolve print outcome" }));
+    const dialog = screen.getByRole("dialog", { name: "Resolve print outcome" });
+    expect(within(dialog).getByRole("button", { name: "Did not print" })).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Printed" })).toBeVisible();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(screen.getByText("Print outcome unknown")).toBeVisible();
+  });
+
   it("hides stale-job recovery without printer control access", () => {
     renderQueuePanel({
       printers: [

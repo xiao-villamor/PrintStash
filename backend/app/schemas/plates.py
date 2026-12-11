@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Optional
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
+from app.schemas.feed_assignments import PlateFilamentRead
 from app.schemas.jobs import DerivativeStatus
 
 
@@ -85,3 +86,4 @@ class GcodePlatesRead(BaseModel):
     plates: list[int]
     plate_metadata: list[GcodePlateMetadataRead]
     identities: list[GcodePlateIdentityRead]
+    filaments_by_plate: dict[int, list[PlateFilamentRead]] = Field(default_factory=dict)

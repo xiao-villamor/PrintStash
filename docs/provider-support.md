@@ -185,10 +185,48 @@ Safety rules:
 - On firmware that restricts local write commands, enable LAN Only and Developer
   Mode before qualifying upload and print controls. Record the firmware and
   network mode with the result. [Bambu Lab security white paper](https://cdn1.bambulab.com/trust-center/file/bambulab-security-whitepaper-en.pdf#page=15)
-- PrintStash checks readiness before a Bambu Vault send or a start from Files. A printer reporting `PREPARE` is already busy with its next print.
+- All PrintStash dispatch paths share a per-printer lease. Before publishing
+  a start command, the Bambu client requests a fresh report on the same
+  connection. `PREPARE`, `SLICING`, active prints, and pauses block a start.
+  The start connection closes on disconnect and does not reconnect or replay
+  a command awaiting acknowledgment.
+- If the start outcome is unknown, the job retains the lease. A matching
+  subtask report from the same printer within 30 minutes can recover a project
+  print. Otherwise use **Resolve print outcome** in the queue's Recent view.
+  Check the printer, then report **Printed** or **Did not print**.
 - **Upload from library** transfers the file. Choose **Start** in Files or select
   **Start print immediately** in the send dialog to run it.
 - Upload and start remain beta until validated against more firmware versions.
+
+### Assign feeds to a sliced plate
+
+Select the plate and a printer. Prepare print, Send, queue edit, and Start from
+Files show the filaments used by that plate. For a multicolor plate on a printer
+reporting an AMS, confirm a physical feed for every used filament. For a
+single-filament plate, **Printer chooses** keeps firmware-selected behavior.
+Queue assignments pin the job to its printer. After changing the destination,
+review the feed selections before resuming the job.
+
+PrintStash checks the saved material and color against the fresh report before
+starting. A queued job is held if a feed is missing, empty, changed, or unknown.
+Edit that job to confirm new choices. A different tray UUID with the same
+material and color can start and appears in job detail as **Spool replaced**.
+
+Feed assignment uses unsigned LAN commands and requires **LAN Only** and
+**Developer Mode**. Signed control on restricted firmware is outside this
+integration. The following matrix describes the implemented wire format.
+Physical firmware validation is pending.
+
+| Printer or feed | Feed assignment |
+| --- | --- |
+| A1, A1 mini | AMS lite and external spool |
+| P1P, P1S, X1C, X1E | Standard AMS and external spool |
+| H2 series, X2D, A2L and other models | `feed_mapping_unsupported` |
+| AMS-HT, AMS 2 Pro and rack systems | `feed_mapping_unsupported` |
+
+Per-filament grams come from slicer estimates. When the start and terminal
+reports include RFID percentages for the same spool, the job details show
+the change in remaining percentage points as printer-estimated usage.
 
 Not supported:
 

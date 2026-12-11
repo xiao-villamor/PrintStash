@@ -45,6 +45,7 @@ from app.db.models import (
     DerivativeState,
     File,
     FilePlate,
+    FilePlateMaterialRequirement,
     FileType,
     JobKind,
     Metadata,
@@ -77,6 +78,7 @@ from app.modules.media.sliced_archive import (
     SlicedGeometry,
     inspect_sliced_archive,
     read_archive_image,
+    read_plate_filaments,
 )
 from app.modules.media.sliced_gcode import is_container, plate_toolpath
 from app.modules.media.source_preparation import reserve_sources
@@ -935,6 +937,8 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
     plate_metadata: list[dict[str, Any]] = []
     image: bytes | None = None
     embedded_kind = PreviewImageKind.SLICER_RENDER
+    filament_count = None
+    slice_filaments: dict[int, list[dict[str, Any]]] = {}
     sliced = None
     try:
         with resolve(file_row).materialize() as source:
@@ -946,6 +950,9 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
                     elif is_container(file_row):
                         plates = list_embedded_gcode_plates(source)
                         if plates:
+                            filament_count, slice_filaments = read_plate_filaments(
+                                source
+                            )
                             for number in plates:
                                 with plate_toolpath(source, number) as toolpath:
                                     parsed = gcode_parser.parse(toolpath)
@@ -1065,8 +1072,30 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
                     setattr(row, name, value)
             session.add(row)
             _replace_material_requirements(
-                session, file_id, meta.get("material_requirements")
+                session,
+                file_id,
+                None if is_container(file_row) else meta.get("material_requirements"),
             )
+            if is_container(file_row):
+                session.exec(delete(FilePlate).where(col(FilePlate.file_id) == file_id))
+                for details in plate_metadata:
+                    number = details["number"]
+                    plate = FilePlate(
+                        file_id=file_id,
+                        number=number,
+                        object_count=0,
+                        project_filament_count=filament_count,
+                    )
+                    session.add(plate)
+                    session.flush()
+                    assert plate.id is not None
+                    entries = slice_filaments.get(number)
+                    if entries is None:
+                        entries = details["metadata"].get("material_requirements") or []
+                    for entry in entries:
+                        session.add(
+                            FilePlateMaterialRequirement(plate_id=plate.id, **entry)
+                        )
             session.commit()
             try:
                 if file_row.file_type is not FileType.RESIN:

@@ -1,0 +1,189 @@
+"""Database fence shared by all PrintStash paths that talk to a printer to dispatch."""
+
+from datetime import datetime, timedelta
+
+from printstash_core.printers.models import ProviderError
+from sqlalchemy import and_, delete, or_, update
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session, col, select
+
+from app.core.time import ensure_utc, utcnow
+from app.db.models import (
+    DispatchResolution,
+    PrintDispatchResolution,
+    PrinterDispatchLease,
+    PrintJob,
+    PrintJobState,
+)
+from app.db.scopes import live
+from app.db.session import get_session_factory
+from app.modules.printing.production_costing import restore_launch_cost
+
+DISPATCH_LEASE_MAX_AGE = timedelta(minutes=30)
+OUTCOME_UNKNOWN = "dispatch_outcome_unknown"
+
+
+def acquire(session: Session, printer_id: int, job_id: int) -> bool:
+    try:
+        with session.begin_nested():
+            session.add(PrinterDispatchLease(printer_id=printer_id, job_id=job_id))
+            session.flush()
+    except IntegrityError:
+        if session.get(PrinterDispatchLease, printer_id) is None:
+            raise
+        return False
+    return True
+
+
+def stranded_attempts(now: datetime):
+    cutoff = now - DISPATCH_LEASE_MAX_AGE
+    return (
+        select(PrintJob)
+        .outerjoin(
+            PrinterDispatchLease, col(PrinterDispatchLease.job_id) == col(PrintJob.id)
+        )
+        .where(
+            PrintJob.state == PrintJobState.UPLOADING,
+            live(PrintJob),
+            or_(
+                PrinterDispatchLease.acquired_at <= cutoff,
+                and_(
+                    col(PrinterDispatchLease.job_id).is_(None),
+                    or_(
+                        col(PrintJob.dispatch_claimed_at).is_not(None),
+                        PrintJob.created_at <= cutoff,
+                    ),
+                ),
+            ),
+        )
+    )
+
+
+def _lock_uploading(session: Session, job_id: int) -> bool:
+    # Dispatch transitions take the job lock before the lease lock. This
+    # serializes start and reconciliation across API processes on both stores.
+    return (
+        session.execute(
+            update(PrintJob)
+            .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
+            .values(updated_at=PrintJob.updated_at)
+        ).rowcount
+        == 1
+    )
+
+
+def reconcile_attempt(session: Session, job: PrintJob, now: datetime) -> bool:
+    assert job.id is not None
+    if not _lock_uploading(session, job.id):
+        return False
+    lease = (
+        session.get(PrinterDispatchLease, job.printer_id, populate_existing=True)
+        if job.printer_id is not None
+        else None
+    )
+    if (
+        lease is not None
+        and lease.job_id == job.id
+        and ensure_utc(lease.acquired_at) > now - DISPATCH_LEASE_MAX_AGE
+    ):
+        return False
+    if not fail(session, job.id, OUTCOME_UNKNOWN):
+        return False
+    if lease is None and job.printer_id is not None:
+        acquire(session, job.printer_id, job.id)
+    return True
+
+
+def begin_start(job_id: int) -> None:
+    """Refresh the dispatch fence before starting after a long transfer."""
+    now = utcnow()
+    with get_session_factory().scoped_session() as session:
+        if not _lock_uploading(session, job_id):
+            raise ProviderError(OUTCOME_UNKNOWN, code=OUTCOME_UNKNOWN)
+        result = session.execute(
+            update(PrinterDispatchLease)
+            .where(
+                PrinterDispatchLease.job_id == job_id,
+                PrinterDispatchLease.acquired_at > now - DISPATCH_LEASE_MAX_AGE,
+            )
+            .values(acquired_at=now)
+        )
+        if result.rowcount != 1:
+            raise ProviderError(OUTCOME_UNKNOWN, code=OUTCOME_UNKNOWN)
+        session.commit()
+
+
+def release(session: Session, job_id: int) -> None:
+    session.execute(
+        delete(PrinterDispatchLease).where(PrinterDispatchLease.job_id == job_id)
+    )
+
+
+def fail(session: Session, job_id: int, code: str, *, queued: bool = False) -> bool:
+    """Settle only our still-uploading attempt, so a live report can win."""
+    now = utcnow()
+    unknown = code == OUTCOME_UNKNOWN
+    values = {
+        "state": PrintJobState.FAILED,
+        "error": code,
+        "finished_at": now,
+        "updated_at": now,
+        "retryable": queued and not unknown,
+        "production_cost": None,
+    }
+    changed = (
+        session.execute(
+            update(PrintJob)
+            .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
+            .values(**values)
+        ).rowcount
+        == 1
+    )
+    if changed and not unknown:
+        release(session, job_id)
+    return changed
+
+
+def settle_unknown(
+    session: Session,
+    job: PrintJob,
+    resolution: DispatchResolution,
+    *,
+    actor_id: int | None = None,
+) -> bool:
+    """Compare and set so an operator decision and an MQTT report cannot both win."""
+    assert job.id is not None
+    now = utcnow()
+    values = {
+        "error": None,
+        "updated_at": now,
+        "updated_by": actor_id,
+        "retryable": resolution is DispatchResolution.DID_NOT_PRINT,
+    }
+    if resolution is DispatchResolution.REBOUND:
+        values.update(state=PrintJobState.STARTED, started_at=now, finished_at=None)
+    elif resolution is DispatchResolution.PRINTED:
+        values.update(state=PrintJobState.COMPLETED, finished_at=now, progress=1.0)
+    else:
+        values.update(error="operator_confirmed_not_printed", production_cost=None)
+    result = session.execute(
+        update(PrintJob)
+        .where(
+            PrintJob.id == job.id,
+            PrintJob.state == PrintJobState.FAILED,
+            PrintJob.error == OUTCOME_UNKNOWN,
+        )
+        .values(**values)
+    )
+    if result.rowcount != 1:
+        return False
+    session.refresh(job)
+    if resolution is DispatchResolution.REBOUND:
+        restore_launch_cost(job)
+    session.add(
+        PrintDispatchResolution(
+            job_id=job.id, resolution=resolution, resolved_by=actor_id
+        )
+    )
+    release(session, job.id)
+    return True
