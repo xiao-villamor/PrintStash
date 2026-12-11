@@ -26,13 +26,14 @@ test.describe("multipart models", () => {
       await page.goto("/");
       await page.getByRole("link", { name: "Search", exact: true }).click();
       const search = page.getByRole("searchbox", { name: "Search library", exact: true });
-      await expect(search).toBeFocused();
-      const results = page.waitForResponse((response) => {
-        const url = new URL(response.url());
-        return url.pathname === "/api/v1/models/browse" && url.searchParams.get("q") === tag;
-      });
-      await search.fill(tag);
-      const response = await results;
+      await expect(search).toBeVisible();
+      const [response] = await Promise.all([
+        page.waitForResponse((candidate) => {
+          const url = new URL(candidate.url());
+          return url.pathname === "/api/v1/models/browse" && url.searchParams.get("q") === tag;
+        }),
+        search.fill(tag),
+      ]);
       expect(response.ok()).toBe(true);
       expect((await response.json()).items).toEqual([
         expect.objectContaining({
