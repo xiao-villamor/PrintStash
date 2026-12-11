@@ -7125,5 +7125,22 @@
   "Hide password": "パスワードを隠す",
   "You no longer have access to this camera.": "このカメラへのアクセス権がなくなりました。",
   "The camera isn’t responding. Retrying every few seconds.": "カメラが応答していません。数秒ごとに再試行します。",
-  "Save camera access": "カメラへのアクセスを保存"
+  "Save camera access": "カメラへのアクセスを保存",
+  "Not enough filament": "フィラメントが不足しています",
+  "Could not verify filament weight": "フィラメントの重量を確認できませんでした",
+  "Check the loaded spools before sending this plate.": "このプレートを送信する前に、セット済みのスプールを確認してください。",
+  "Send anyway": "そのまま送信",
+  "Estimated usage or remaining weight is unknown.": "推定使用量または残量が不明です。",
+  "Need {value1} · Remaining {value2} · Short by {value3}": "必要量 {value1} · 残量 {value2} · 不足量 {value3}",
+  "Loaded printer slots": "プリンターのセット済みスロット",
+  "Slot state unavailable": "スロットの状態を取得できません",
+  "Used by this plate": "このプレートで使用",
+  "Tool usage unavailable": "ツールの使用状況を取得できません",
+  "Spool mapping unconfirmed": "スプールの割り当ては未確認です",
+  "Sliced color {value1} · Loaded color {value2}": "スライス時の色 {value1} · セット済みの色 {value2}",
+  "Choose a spool manually": "スプールを手動で選択",
+  "Material mismatch": "素材が一致しません",
+  "Checking loaded spools…": "セット済みのスプールを確認中…",
+  "Loaded spools changed. Review the plate before sending.": "セット済みのスプールが変わりました。送信前にプレートを確認してください。",
+  "T{value1} · {value2}": "T{value1} · {value2}"
 }

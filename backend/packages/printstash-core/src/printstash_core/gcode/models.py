@@ -16,6 +16,7 @@ class MaterialRequirement:
     tool_index: int
     material_type: str
     color_hex: str | None = None
+    weight_g: float | None = None
 
     def to_legacy_dict(self) -> LegacyMaterialRequirement:
         """Serialize to the mapping consumed by the existing application."""
@@ -51,6 +52,7 @@ class GcodeMetadata:
     material_brand: str | None = None
     material_requirements: tuple[MaterialRequirement, ...] | None = None
     printer_preset_name: str | None = None
+    tool_use_confirmed: bool = False
 
     def to_legacy_dict(self) -> LegacyGcodeMetadata:
         """Serialize to the exact mapping shape used by the legacy parser."""

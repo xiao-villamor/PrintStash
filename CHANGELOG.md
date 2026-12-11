@@ -66,6 +66,8 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Added
 
+- **Review loaded spools before printing.** Prepare print shows the selected printer’s slots and which verified spool each tool of the selected plate will use. A confirmed mapping can prefill the spool plan. QIDI Box with FilaMan supplies slot observations through Moonraker.
+
 - Statistics opens on a redesigned overview read from the analytics catalog: the period against the one before it, daily completed prints against the previous period, failure causes split by printer, and each printer against the fleet success rate. Members see the collections they can view. Without the analytics projection the previous overview remains.
 - Statistics Insights list the printers and Models with findings, most striking first and searchable, beside the selected one's findings. Each finding reads as a sentence with both sides' rates and counts, and the headline says how much more often the printer fails and against what. Failure causes say where each cause comes from instead of colouring a bar per printer, and every ranking and table can be sorted by any column, either way.
 - Insights flag a printer that fails more often than the rest of the fleet over the last 30 days, and headline the printer with that comparison. Fleet analytics fits the page at any width: utilization is a heatmap with a legend, and state history names its colours.

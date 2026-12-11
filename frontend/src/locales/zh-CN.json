@@ -7125,5 +7125,22 @@
   "Changes": "更改",
   "Kept": "保留",
   "Rewritten with the changed settings above.": "已使用上方调整后的设置重写。",
-  "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.": "{value1} 项设置按保存时的内容复制。PrintStash 无法确认 {value2} 以相同方式读取每一项。"
+  "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.": "{value1} 项设置按保存时的内容复制。PrintStash 无法确认 {value2} 以相同方式读取每一项。",
+  "Not enough filament": "耗材不足",
+  "Could not verify filament weight": "无法核实耗材重量",
+  "Check the loaded spools before sending this plate.": "发送此打印板之前，请检查已装载的料卷。",
+  "Send anyway": "仍然发送",
+  "Estimated usage or remaining weight is unknown.": "预计用量或剩余重量未知。",
+  "Need {value1} · Remaining {value2} · Short by {value3}": "需要 {value1} · 剩余 {value2} · 缺少 {value3}",
+  "Loaded printer slots": "打印机已装载的料槽",
+  "Slot state unavailable": "无法获取料槽状态",
+  "Used by this plate": "此打印板使用",
+  "Tool usage unavailable": "无法获取工具使用情况",
+  "Spool mapping unconfirmed": "料卷分配尚未确认",
+  "Sliced color {value1} · Loaded color {value2}": "切片颜色 {value1} · 已装载颜色 {value2}",
+  "Choose a spool manually": "手动选择料卷",
+  "Material mismatch": "材料不匹配",
+  "Checking loaded spools…": "正在检查已装载的料卷…",
+  "Loaded spools changed. Review the plate before sending.": "已装载的料卷发生变化。请检查打印板后再发送。",
+  "T{value1} · {value2}": "T{value1} · {value2}"
 }

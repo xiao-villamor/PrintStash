@@ -7192,5 +7192,22 @@
   "Changes": "Changes",
   "Kept": "Kept",
   "Rewritten with the changed settings above.": "Rewritten with the changed settings above.",
-  "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.": "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way."
+  "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.": "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.",
+  "Not enough filament": "Not enough filament",
+  "Could not verify filament weight": "Could not verify filament weight",
+  "Check the loaded spools before sending this plate.": "Check the loaded spools before sending this plate.",
+  "Send anyway": "Send anyway",
+  "Estimated usage or remaining weight is unknown.": "Estimated usage or remaining weight is unknown.",
+  "Need {value1} · Remaining {value2} · Short by {value3}": "Need {value1} · Remaining {value2} · Short by {value3}",
+  "Loaded printer slots": "Loaded printer slots",
+  "Slot state unavailable": "Slot state unavailable",
+  "Used by this plate": "Used by this plate",
+  "Tool usage unavailable": "Tool usage unavailable",
+  "Spool mapping unconfirmed": "Spool mapping unconfirmed",
+  "Sliced color {value1} · Loaded color {value2}": "Sliced color {value1} · Loaded color {value2}",
+  "Choose a spool manually": "Choose a spool manually",
+  "Material mismatch": "Material mismatch",
+  "Checking loaded spools…": "Checking loaded spools…",
+  "Loaded spools changed. Review the plate before sending.": "Loaded spools changed. Review the plate before sending.",
+  "T{value1} · {value2}": "T{value1} · {value2}"
 }

@@ -7192,5 +7192,22 @@
   "Changes": "Änderungen",
   "Kept": "Beibehalten",
   "Rewritten with the changed settings above.": "Mit den oben angepassten Einstellungen neu geschrieben.",
-  "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.": "{value1} Einstellungen werden wie gespeichert übernommen. PrintStash kann nicht bestätigen, dass {value2} jede davon gleich interpretiert."
+  "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.": "{value1} Einstellungen werden wie gespeichert übernommen. PrintStash kann nicht bestätigen, dass {value2} jede davon gleich interpretiert.",
+  "Not enough filament": "Nicht genug Filament",
+  "Could not verify filament weight": "Filamentgewicht konnte nicht überprüft werden",
+  "Check the loaded spools before sending this plate.": "Prüfe die geladenen Spulen, bevor du diese Platte sendest.",
+  "Send anyway": "Trotzdem senden",
+  "Estimated usage or remaining weight is unknown.": "Der geschätzte Verbrauch oder das Restgewicht ist unbekannt.",
+  "Need {value1} · Remaining {value2} · Short by {value3}": "Benötigt: {value1} · Verbleibend: {value2} · Fehlend: {value3}",
+  "Loaded printer slots": "Belegte Druckerplätze",
+  "Slot state unavailable": "Status der Druckerplätze nicht verfügbar",
+  "Used by this plate": "Für diese Platte verwendet",
+  "Tool usage unavailable": "Werkzeugnutzung nicht verfügbar",
+  "Spool mapping unconfirmed": "Spulenzuordnung nicht bestätigt",
+  "Sliced color {value1} · Loaded color {value2}": "Slicing-Farbe: {value1} · Geladene Farbe: {value2}",
+  "Choose a spool manually": "Spule manuell auswählen",
+  "Material mismatch": "Material stimmt nicht überein",
+  "Checking loaded spools…": "Geladene Spulen werden geprüft…",
+  "Loaded spools changed. Review the plate before sending.": "Die geladenen Spulen haben sich geändert. Prüfe die Platte vor dem Senden.",
+  "T{value1} · {value2}": "T{value1} · {value2}"
 }

@@ -65,9 +65,10 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import get_session
 from app.db.transactions import begin_write
+from app.modules.administration import runtime_config
 from app.modules.identity import printer_rbac, rbac, ws_tickets
 from app.modules.identity.auth import get_user_by_id, verify_access_token
-from app.modules.media.sliced_gcode import is_sliced_filename
+from app.modules.media.sliced_gcode import is_sliced_filename, selected_plate
 from app.modules.printing import (
     dispatch,
     dispatch_leases,
@@ -76,6 +77,11 @@ from app.modules.printing import (
     printer_address,
     printer_edits,
     production_costing,
+)
+from app.modules.printing.prepare_print import (
+    PreparePrintRead,
+    prepare_print,
+    read_tool_requirements,
 )
 from app.modules.printing.printer_files import (
     list_printer_files,
@@ -93,6 +99,7 @@ from app.modules.printing.printer_provider import (
     get_provider_client,
     provider_diagnostic_summary,
 )
+from app.modules.printing.spoolman import SpoolmanError, get_spoolman_client
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.work import nudge
@@ -604,6 +611,42 @@ def get_printer_material_state(
         return materials.read_material_state(session, printer_id)
     except materials.MaterialStateError as exc:
         raise HTTPException(status_code=404, detail=exc.code) from exc
+
+
+@router.get("/{printer_id}/prepare-print", response_model=PreparePrintRead)
+async def get_prepare_print(
+    printer_id: int,
+    request: Request,
+    file_id: Annotated[int, Query(gt=0)],
+    plate_index: Annotated[int | None, Query(ge=1)] = None,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> PreparePrintRead:
+    printer_rbac.require_printer_role(
+        session, current_user, printer_id, PrinterRole.PRINT
+    )
+    printer = get_or_404(session, Printer, printer_id, "printer_not_found")
+    artifact = get_or_404(session, File, file_id, "file_not_found")
+    model = get_or_404(session, Model, artifact.model_id, "file_not_found")
+    if artifact.deleted_at is not None or model.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="file_not_found")
+    rbac.require_model_collection_role(
+        session, current_user, model.collection_id, CollectionRole.EDIT
+    )
+    if artifact.file_type is not FileType.GCODE:
+        raise HTTPException(status_code=422, detail="file_not_gcode")
+    plate = await asyncio.to_thread(selected_plate, artifact, plate_index)
+    requirements = await asyncio.to_thread(read_tool_requirements, artifact, plate)
+    state = materials.read_material_state(session, printer_id)
+    inventory = None
+    if runtime_config.spoolman_enabled(session):
+        try:
+            inventory = get_spoolman_client(session)
+        except SpoolmanError:
+            pass
+    return await prepare_print(
+        state, _provider_client(request, printer), inventory, requirements
+    )
 
 
 @router.put(

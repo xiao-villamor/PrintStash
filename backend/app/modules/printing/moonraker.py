@@ -44,6 +44,11 @@ def _dynamic_http_client_factory() -> httpx.AsyncClient:
 class MoonrakerClient(_CoreMoonrakerClient):
     """Legacy constructor over the framework-neutral core implementation."""
 
+    async def query_filament_controller(self) -> dict[str, Any]:
+        return await self._query_objects(
+            {"multi_color_controller": None, "save_variables": None}
+        )
+
     def __init__(
         self, base_url: str, api_key: Optional[str] = None, *, timeout: float = 30.0
     ) -> None:

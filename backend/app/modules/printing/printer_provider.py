@@ -45,9 +45,11 @@ from app.modules.printing.elegoo_centauri import (
     ElegooCentauriClient,
     ElegooCentauriError,
 )
+from app.modules.printing.loaded_spool_plan import LoadedSlot
 from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
 from app.modules.printing.octoprint import OctoPrintClient, OctoPrintError
 from app.modules.printing.prusalink import PrusaLinkClient, PrusaLinkError
+from app.modules.printing.qidi_box_spools import qidi_box_feeds
 
 # Provider method -> capability required before an adapter may perform I/O.
 _METHOD_CAPABILITY: dict[str, Capability] = {
@@ -304,6 +306,44 @@ class MoonrakerProvider(DelegatingProvider):
 
     async def server_info(self) -> dict[str, Any]:
         return await self._call("server_info")
+
+    async def observe_loaded_feeds(
+        self, catalog_url: str | None
+    ) -> tuple[LoadedSlot, ...] | None:
+        status_response = await self._call("query_filament_controller")
+        status = status_response.get("result", {}).get("status", {})
+        if qidi_box_feeds(status, {}) is None:
+            return None
+        configuration = await self.server_config()
+        filaman = configuration.get("result", {}).get("config", {}).get("filaman", {})
+        server = filaman.get("server") if isinstance(filaman, dict) else None
+        same_catalog = (
+            catalog_url is not None
+            and isinstance(server, str)
+            and server.rstrip("/") + "/spoolman" == catalog_url.rstrip("/")
+        )
+        config_response = await self._call("printer_config")
+        settings = (
+            config_response.get("result", {})
+            .get("status", {})
+            .get("configfile", {})
+            .get("settings", {})
+        )
+        feeds = qidi_box_feeds(status, settings) or ()
+        return tuple(
+            LoadedSlot(
+                key=f"qidi-box:{feed.index}",
+                label=f"Box slot {feed.index + 1}",
+                tool_indexes=feed.tool_indexes,
+                state="unknown"
+                if feed.occupied is None
+                else "loaded"
+                if feed.occupied
+                else "empty",
+                spool_id=feed.spool_id if same_catalog else None,
+            )
+            for feed in feeds
+        )
 
     @staticmethod
     def config_from_model(printer: Printer) -> MoonrakerConfig:
