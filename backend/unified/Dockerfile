@@ -22,6 +22,8 @@ RUN groupadd --system --gid 10002 printstash-camera \
       --home-dir /nonexistent --shell /usr/sbin/nologin printstash-camera \
  && install -d -m 0755 /etc/printstash
 COPY --from=camera-gateway /usr/local/bin/go2rtc /usr/local/bin/go2rtc
+# Fail the build, not the first start, if a pinned release cannot run here.
+RUN /usr/local/bin/go2rtc -version
 COPY --chmod=0444 go2rtc.yaml /etc/printstash/go2rtc.yaml
 
 COPY --from=frontend-image /usr/share/nginx/html /usr/share/nginx/html

@@ -47,7 +47,7 @@ policy.
 ## Bundle a sidecar
 
 - **Pin one release** for both deployments, by digest, and assert the match in a
-  repository test. Install static binaries from the pinned upstream image.
+  repository test. Install it as [below](#install-a-dependency).
 - **Supervise it** from `backend/unified/run.sh`. Any process exit stops the
   container, so Compose restarts every service and the migrations.
 - **Listen on loopback only.** Port 3000 is the container's only non-loopback
@@ -63,6 +63,32 @@ policy.
   the API.
 - **Account for the image cost** in the PR: measure the added size. Hardware
   drivers belong in the image when the sidecar uses them.
+
+## Install a dependency
+
+Take the first option that fits:
+
+1. **apt**, when Debian ships an adequate version: FFmpeg, nginx, tini, the
+   VA-API drivers. Dependencies resolve themselves, libraries match the base,
+   and security fixes arrive on rebuild. Versions float, so two builds can
+   differ slightly.
+2. **`COPY --from=<image>@sha256:…`**, only for a statically linked binary: Go
+   binaries usually are, as are Rust binaries built for musl. Examples: go2rtc
+   in the unified `Dockerfile`, `uv` in `backend/Dockerfile`. Pin by digest,
+   share the pin with any Compose service that runs the same release, and run
+   the binary in a `RUN` step (`go2rtc -version`) so the build fails when it
+   cannot execute on our base.
+3. **Build from source** in a builder stage on our own base when there is no
+   adequate package and no static binary. Examples: `bgcode`, SQLite and the
+   DuckDB baseline in `backend/Dockerfile`, built on
+   `python:3.14.10-slim-trixie` so they link against the runtime's glibc and
+   libraries.
+
+A dynamically linked binary always comes from one of these three, never copied
+from another distribution or base image, even with its libraries: across musl
+and glibc it may not run, and nothing patches the copied libraries. The image
+installs FFmpeg with apt rather than taking the musl-linked FFmpeg from the
+Alpine-based go2rtc image.
 
 Update `docs/deployment.md`, the operator guide for the feature, `.env.example`
 and the changelog with the deployment change.
