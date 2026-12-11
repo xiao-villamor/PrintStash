@@ -312,19 +312,21 @@ function FigureBody({
 interface BarRow {
   key: string;
   label: string;
-  value: number;
+  value: number | null;
   shown: string;
   href?: string | null;
 }
 
 function BarList({
   rows,
+  includeEmpty = false,
   label,
   max,
   limit,
   order,
   links = true,
 }: {
+  includeEmpty?: boolean;
   rows: BarRow[];
   label: string;
   max?: number;
@@ -334,12 +336,12 @@ function BarList({
   links?: boolean;
 }) {
   const shown = sortRows(
-    rows.filter((row) => row.value > 0),
+    includeEmpty ? rows : rows.filter((row) => row.value !== null && row.value > 0),
     (row) => (order.sort_by === "name" ? row.label : row.value),
     order.direction,
   ).slice(0, limit);
   if (!shown.length) return <PanelEmpty />;
-  const scale = max ?? Math.max(...shown.map((row) => row.value));
+  const scale = max ?? Math.max(...shown.map((row) => row.value ?? 0));
   return (
     <ol aria-label={label} className="flex flex-col gap-2.5 py-1">
       {shown.map((row) => (
@@ -357,10 +359,12 @@ function BarList({
             </span>
           )}
           <span aria-hidden className="h-1.5 rounded-full bg-muted">
-            <span
-              className="block h-full rounded-full bg-chart-blue"
-              style={{ width: `${Math.max(2, (row.value / scale) * 100)}%` }}
-            />
+            {row.value !== null && row.value > 0 && (
+              <span
+                className="block h-full rounded-full bg-chart-blue"
+                style={{ width: `${Math.max(2, (row.value / scale) * 100)}%` }}
+              />
+            )}
           </span>
           <span className="font-mono text-xs tabular-nums text-muted-foreground">{row.shown}</span>
         </li>
@@ -389,10 +393,11 @@ function PrinterBody({
           label={panelTitle(panel)}
           limit={limit}
           max={panel.measure === "success_rate" ? 1 : undefined}
+          includeEmpty={panel.measure === "print_cost"}
           rows={printerValues(rows, panel.measure).map((printer) => ({
             key: String(printer.id),
             label: printer.name || uiText("dashboards.unknownPrinter"),
-            value: printer.value ?? 0,
+            value: printer.value,
             shown:
               printer.value === null ? "—" : formatMeasure(panel.measure, printer.value, currency),
           }))}

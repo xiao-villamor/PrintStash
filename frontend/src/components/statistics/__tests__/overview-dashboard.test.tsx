@@ -180,6 +180,33 @@ describe("OverviewDashboard", () => {
     expect(ender).toHaveTextContent("€1.50");
   });
 
+  it("keeps zero and unpriced printers visible in the cost panel", async () => {
+    const panel: DashboardPanel = {
+      ...UNSCOPED,
+      id: "cost",
+      kind: "by_printer",
+      measure: "print_cost",
+      sort_by: "value",
+      direction: "desc",
+      width: 1,
+    };
+    renderOverview({
+      ...ROUTES,
+      [`GET ${LAYOUT}`]: json({ panels: [panel], customized: true }),
+      [`${SERIES}monthly_printer_totals/series`]: json({
+        rows: [costRow(today, null, 0, 1), costRow(today, 0, 1, 1)].map((entry, i) => ({
+          ...entry,
+          keys: { ...entry.keys, printer_id: i + 1, printer_name: i ? "Ender" : "Voron" },
+        })),
+      }),
+    });
+
+    const list = await screen.findByRole("list", { name: "Filament cost by printer" });
+    const [free, unknown] = within(list).getAllByRole("listitem");
+    expect(free).toHaveTextContent("Ender€0.00");
+    expect(unknown).toHaveTextContent("Voron—");
+  });
+
   it("colours a change by whether it is good news", async () => {
     renderOverview();
 
@@ -274,7 +301,7 @@ describe("OverviewDashboard", () => {
     await user.click(await screen.findByRole("button", { name: "Add panels" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Add panels" }));
     await user.click(dialog.getByRole("button", { name: /Cost/ }));
-    await user.click(dialog.getByRole("checkbox", { name: "Cost per completed print" }));
+    await user.click(dialog.getByRole("checkbox", { name: "Filament cost per completed print" }));
     await user.click(dialog.getByRole("button", { name: "Add 1 panel" }));
 
     await waitFor(() => {

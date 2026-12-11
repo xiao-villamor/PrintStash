@@ -330,11 +330,11 @@ function tally(rows: readonly BusinessMetricRow[], measure: DashboardMeasure): T
 }
 
 function settle(measure: DashboardMeasure, { sum, numerator, denominator, known }: Tally) {
-  if (!known) return measure === "success_rate" ? null : 0;
+  if (!known) return measure === "success_rate" || measure === "print_cost" ? null : 0;
   return measure === "success_rate" ? numerator / denominator : sum;
 }
 
-/** The measure over the given rows: a sum, or a pooled rate; null when a rate has nothing to rate. */
+/** The measure over the given rows: a sum, or a pooled rate; unknown costs and undefined rates stay null. */
 export function measureValue(rows: readonly BusinessMetricRow[], measure: DashboardMeasure) {
   return settle(measure, tally(rows, measure));
 }
@@ -374,7 +374,7 @@ export function printerValues(
       case "filament_kg":
         return sum("filament_g") / 1000;
       case "print_cost":
-        return sum("total_cost");
+        return measureValue(printerRows, measure);
       case "success_rate": {
         const decided = sum("completed") + sum("failed");
         return decided ? sum("completed") / decided : null;

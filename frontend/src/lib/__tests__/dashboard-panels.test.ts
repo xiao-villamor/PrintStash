@@ -249,6 +249,18 @@ describe("panel lists", () => {
 });
 
 describe("measureValue", () => {
+  it("keeps an unpriced period unknown", () => {
+    expect(
+      measureValue([row("2026-03", { total_cost: { value: null, n: 0 } })], "print_cost"),
+    ).toBeNull();
+  });
+
+  it("counts a recorded zero cost", () => {
+    expect(measureValue([row("2026-03", { total_cost: { value: 0, n: 1 } })], "print_cost")).toBe(
+      0,
+    );
+  });
+
   it("sums a measurement across buckets", () => {
     const rows = [
       row("2026-03-01", { completed: { value: 3, n: 3 } }),
@@ -277,6 +289,15 @@ describe("measureValue", () => {
 });
 
 describe("printerValues", () => {
+  it("distinguishes unpriced printers from printers with zero cost", () => {
+    const costs = [
+      row("2026-03", { total_cost: { value: null, n: 0 } }, [1, "Voron"]),
+      row("2026-03", { total_cost: { value: 0, n: 1 } }, [2, "Ender"]),
+    ];
+
+    expect(printerValues(costs, "print_cost").map((printer) => printer.value)).toEqual([0, null]);
+  });
+
   const rows = [
     row("2026-03", { completed: { value: 8, n: 8 }, failed: { value: 1, n: 1 } }, [1, "Voron"]),
     row("2026-02", { completed: { value: 1, n: 1 }, failed: { value: 0, n: 0 } }, [1, "Voron"]),
@@ -302,6 +323,10 @@ describe("printerValues", () => {
 });
 
 describe("panelTitle", () => {
+  it("identifies the cost of filament in the trend title", () => {
+    expect(panelTitle({ ...trend, measure: "print_cost" })).toBe("Filament cost by week");
+  });
+
   it("names the measure with its grouping", () => {
     expect(panelTitle(trend)).toBe("Completed prints by week");
   });

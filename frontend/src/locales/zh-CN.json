@@ -44,8 +44,8 @@
   "dashboards.moreNames": {
     "other": "以及另外 {count} 个"
   },
-  "dashboards.metric.costPerPrint": "每次完成打印的平均成本",
-  "dashboards.metricNote.costPerPrint": "将生产成本分摊到已完成的打印任务。",
+  "dashboards.metric.costPerPrint": "每次完成打印的耗材成本",
+  "dashboards.metricNote.costPerPrint": "仅统计已记录耗材成本的已完成打印任务的平均值。",
   "dashboards.metric.costPerKg": "每千克成本",
   "dashboards.metricNote.costPerKg": "按材料统计每打印 1 kg 的实际成本。",
   "dashboards.metric.failedWaste": "打印失败损耗",
@@ -140,7 +140,7 @@
   "dashboards.note.byPrinter": "并列显示各台打印机。",
   "dashboards.note.failureCauses": "按类别统计打印失败次数，次数最多的排在前面。",
   "dashboards.note.successTrend": "发现打印连续失败的情况。",
-  "dashboards.note.costTrend": "按周显示材料、设备和人工成本。",
+  "dashboards.note.costTrend": "每周记录的耗材成本。",
   "dashboards.note.materials": "按材料和品牌统计用量（kg）。",
   "dashboards.note.filamentTrend": "按周统计耗材用量（kg）。",
   "dashboards.reorderHint": "拖动面板手柄即可重新排序，也可以使用面板菜单。",
@@ -149,7 +149,7 @@
   "dashboards.successRate": "成功率",
   "dashboards.printHours": "打印时长",
   "dashboards.filament": "耗材用量",
-  "dashboards.cost": "生产成本",
+  "dashboards.cost": "耗材成本",
   "dashboards.failureCauses": "打印失败原因",
   "dashboards.materials": "材料用量",
   "dashboards.byDay": "按天",
