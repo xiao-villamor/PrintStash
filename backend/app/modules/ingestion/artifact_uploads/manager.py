@@ -33,6 +33,7 @@ from app.modules.storage.storage_backend.runtime import (
     get_backend,
 )
 
+from ..staging_leases import holds_a_slot
 from .api_chunks import CHUNK_SIZE, ApiChunkUploadAdapter
 from .contracts import ChunkReceipt, UploadPlan, UploadRequest, VerifiedStagedArtifact
 from .native_parts import NativeMultipartUploadAdapter
@@ -241,13 +242,14 @@ class SqlArtifactUploadManager:
         ).all()
         lease_count, leased_bytes = self.session.exec(
             select(
-                func.count(StagingLease.id),
+                func.count(StagingLease.id).filter(holds_a_slot()),
                 func.coalesce(func.sum(StagingLease.size_bytes), 0),
             )
         ).one()
         owner_leases = self.session.exec(
             select(func.count(StagingLease.id)).where(
-                StagingLease.owner_user_id == owner_user_id
+                holds_a_slot(),
+                StagingLease.owner_user_id == owner_user_id,
             )
         ).one()
         pending_count = len(pre_ingestion) + int(lease_count)

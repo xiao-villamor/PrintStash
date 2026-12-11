@@ -5,6 +5,7 @@ import {
   type BrowserSourceMetadata,
 } from "./capture-adapter.ts";
 import { MarketplaceDownloadError, downloadMarketplaceFile } from "./marketplace-download.ts";
+import type { ProviderAdapter, ProviderPage, VisiblePage } from "./provider-adapter.ts";
 
 export const CULTS_DOWNLOAD_ORIGINS = ["https://cults3d.com/*", "https://download.cults3d.com/*"];
 export type CultsPageResult =
@@ -221,14 +222,11 @@ export function isCultsArchiveUrl(value: string): boolean {
     return false;
   }
 }
-export async function downloadCultsCandidate(options: {
-  candidate: BrowserCaptureMessage["candidates"][number];
-  result: CultsPageResult;
-  signal?: AbortSignal;
-  progress?: ByteProgress;
-  fetchImpl?: typeof fetch;
-}) {
-  const { candidate, result, signal } = options;
+/** The archive URL Cults issued for this candidate, or why it cannot be downloaded. */
+export function cultsDownloadUrl(
+  candidate: BrowserCaptureMessage["candidates"][number],
+  result: CultsPageResult,
+): string {
   if (
     !result.ok ||
     candidate.id !== `cults:${result.publicationId}:archive` ||
@@ -242,9 +240,20 @@ export async function downloadCultsCandidate(options: {
     throw new MarketplaceDownloadError(
       "Cults did not return a supported archive. Download it on Cults and attach it in Pending Imports.",
     );
+  return result.downloadUrl;
+}
+
+export async function downloadCultsCandidate(options: {
+  candidate: BrowserCaptureMessage["candidates"][number];
+  result: CultsPageResult;
+  signal?: AbortSignal;
+  progress?: ByteProgress;
+  fetchImpl?: typeof fetch;
+}) {
+  const { candidate, result, signal } = options;
   return downloadMarketplaceFile({
     candidate,
-    url: result.downloadUrl,
+    url: cultsDownloadUrl(candidate, result),
     provider: "Cults",
     allowedHosts: ["download.cults3d.com"],
     ensureOriginPermission: async () => {},
@@ -252,4 +261,47 @@ export async function downloadCultsCandidate(options: {
     fetchImpl: options.fetchImpl,
     progress: options.progress,
   });
+}
+
+/** Cults resolves its native free download inside the source page. */
+export function cultsProvider(
+  fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+): ProviderAdapter<CultsPageResult> {
+  return {
+    label: "Cults",
+    async discover(page: ProviderPage, visible: VisiblePage) {
+      const capture = buildBrowserCaptureMessage({
+        provider: "Cults",
+        pageUrl: page.url,
+        pageTitle: visible.pageTitle,
+        jsonLd: visible.jsonLd,
+      });
+      const publicationId = capture.source.source_item_id;
+      if (!publicationId) return capture;
+      const result = await page.inPage(requestCultsInMainWorld, [
+        { publicationId, operation: "metadata" },
+      ]);
+      return result ? cultsCaptureFromPage(page.url, result) : capture;
+    },
+    async resolve(page, draft, selected) {
+      const publicationId = draft.source.source_item_id;
+      if (!publicationId)
+        throw new MarketplaceDownloadError("Reopen the Cults publication to continue.");
+      const result = await page.inPage(requestCultsInMainWorld, [
+        { publicationId, operation: "download" },
+      ]);
+      if (!result) throw new MarketplaceDownloadError("Cults download could not be checked.");
+      for (const candidate of selected) cultsDownloadUrl(candidate, result);
+      await page.requireOrigins(CULTS_DOWNLOAD_ORIGINS);
+      return new Map(selected.map((candidate) => [candidate.id, result]));
+    },
+    download: (_page, candidate, result, transfer) =>
+      downloadCultsCandidate({
+        candidate,
+        result,
+        signal: transfer.signal,
+        progress: transfer.progress,
+        fetchImpl,
+      }),
+  };
 }

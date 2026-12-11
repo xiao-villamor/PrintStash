@@ -449,7 +449,9 @@ class TestSelectionWindow:
 
         members = _sized_members({"small.gcode": 2_000, "large.gcode": 50_000})
         source = tmp_path / "refused.zip"
-        source.write_bytes(zip_bytes(members, compress=False))
+        # Kept, not rebuilt: a ZIP stamps each entry with the current time.
+        original = zip_bytes(members, compress=False)
+        source.write_bytes(original)
         entries = importer.iter_archive_entries(source, list(members))
         _, staged = next(entries)
         monkeypatch.setitem(_overlay, "storage_min_free_bytes", 10**18)
@@ -460,7 +462,7 @@ class TestSelectionWindow:
         assert not staged.path.exists()
         assert not staged.path.parent.exists()
         assert _windows() == [] and _claims() == {}
-        assert source.read_bytes() == zip_bytes(members, compress=False)
+        assert source.read_bytes() == original
 
     def test_cancellation_retires_the_selection_window(self, tmp_path, local_storage):
         members = _sized_members({"a.gcode": 2_000, "b.gcode": 3_000, "c.gcode": 1_000})

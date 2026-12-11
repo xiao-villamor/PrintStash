@@ -108,6 +108,7 @@ const SETUP_ENTRY_PATHS: readonly string[] = [
   "/setup",
   "/login",
   "/setup-appearance",
+  "/setup-telemetry",
   "/getting-started",
 ];
 

@@ -9,7 +9,7 @@
 name: printstash
 services:
   printstash:
-    image: ghcr.io/xiao-villamor/printstash:0.16.0
+    image: ghcr.io/xiao-villamor/printstash:0.17.1
     restart: unless-stopped
     stop_grace_period: 60s
     network_mode: bridge
@@ -111,8 +111,8 @@ x-casaos:
     en_US: PrintStash
     es_ES: PrintStash
   tagline:
-    en_US: A self-hosted library for 3D models and the G-code that prints them
-    es_ES: Una biblioteca autoalojada para modelos 3D y el G-code que los imprime
+    en_US: A self-hosted 3D printing workspace, from model library to printer
+    es_ES: Un espacio de trabajo autoalojado para impresión 3D, de la biblioteca de modelos a la impresora
   description:
     en_US: |
       PrintStash keeps your 3D models, sliced G-code revisions and print history in one searchable library on your own server. Preview STL, 3MF, OBJ, STEP and G-code in the browser, with collections, tags and search. Attach several slices to one model, compare slicer settings and mark the revisions that printed well. Index an existing folder or NAS share in place instead of copying it. Send prints and follow jobs on Klipper/Moonraker, with beta support for OctoPrint, PrusaLink, Bambu Lab (LAN) and Elegoo printers.
@@ -133,17 +133,19 @@ x-casaos:
   index: /
   scheme: http
   port_map: "3378"
-  version: "0.16.0"
-  update_at: "2026-12-01"
+  version: "0.17.1"
+  update_at: "2026-12-10"
   release_notes:
     en_US: |-
-      - Read PDFs, play supported videos and edit Markdown in the Model documentation tab.
-      - Select a plate from a sliced multi-plate revision. Inspect the fleet queue and save per-piece production estimates.
-      - Verify a backup and upgrade every API and worker process together. See https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0160-notes
+      - PrintStash adds German and Simplified Chinese.
+      - Browser imports are more reliable: cancel a running import, keep the whole gallery, and import again after a failed attempt.
+      - Fixes a restart loop on x86-64 CPUs older than Haswell and re-imports on FUSE, NFS and SMB storage.
+      - Verify a backup and upgrade every API and worker process together. See https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0171-notes
     es_ES: |-
-      - Lee PDF, reproduce vídeos compatibles y edita Markdown en la pestaña de documentación del modelo.
-      - Selecciona una placa de una revisión laminada, consulta la cola de la flota y guarda estimaciones de costes por pieza.
-      - Verifica una copia de seguridad y actualiza juntos todos los procesos de la API y de trabajo. Consulta https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0160-notes
+      - PrintStash incorpora alemán y chino simplificado.
+      - Las importaciones desde el navegador son más fiables: cancela una importación en curso, conserva toda la galería y vuelve a importar tras un fallo.
+      - Corrige un bucle de reinicios en CPU x86-64 anteriores a Haswell y las reimportaciones en almacenamiento FUSE, NFS y SMB.
+      - Verifica una copia de seguridad y actualiza juntos todos los procesos de la API y de trabajo. Consulta https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0171-notes
   website: https://printstash.org
   repo: https://github.com/xiao-villamor/PrintStash
   support: https://github.com/xiao-villamor/PrintStash/issues

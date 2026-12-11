@@ -355,6 +355,20 @@ class TestFileAsStl:
         db_session.refresh(file)
         assert file.viewer_requested_at is None
 
+    def test_refuses_a_file_without_a_mesh_preview(
+        self, client, auth_headers, make_model, make_file, db_session
+    ):
+        file = make_file(
+            make_model("gcode-viewer"), filename="plate.gcode", ftype="gcode"
+        )
+
+        response = client.get(f"/api/v1/files/{file.id}/stl", headers=auth_headers)
+
+        assert response.status_code == 404
+        assert response.json()["detail"] == "unsupported_format"
+        db_session.refresh(file)
+        assert file.viewer_requested_at is None
+
     def test_hides_trashed_preview(self, client, auth_headers, make_model, make_file):
         file = make_file(
             make_model("trashed-viewer"),

@@ -104,6 +104,11 @@ class JobCostRates(BaseModel):
     material_per_kg: float | None
     slicer_seconds: int | None
     slicer_grams: float | None
+    # The estimated electricity share of ``machine_per_hour`` and the price
+    # of a kWh, so a run whose energy was measured is charged for what it
+    # used instead. Absent from snapshots frozen before they were recorded.
+    electricity_per_hour: float | None = None
+    electricity_per_kwh: float | None = None
 
 
 class JobProductionCost(BaseModel):

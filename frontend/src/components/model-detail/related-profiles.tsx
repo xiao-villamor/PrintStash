@@ -19,6 +19,7 @@ function ProfileCard({
   revision?: { number: number; time: number | null; weight: number | null };
   differs: boolean;
 }) {
+  const locale = useUiLocale();
   const { profile } = item;
   const unknown = uiText("Not captured");
   const estimate =
@@ -80,7 +81,9 @@ function ProfileCard({
           {profile.author ?? unknown}
           {" · "}
           {uiText("captured")}{" "}
-          <time dateTime={item.captured_at}>{new Date(item.captured_at).toLocaleDateString()}</time>
+          <time dateTime={item.captured_at}>
+            {new Date(item.captured_at).toLocaleDateString(locale)}
+          </time>
         </PropertyRow>
       </PropertyList>
       <div className="flex items-start gap-2.5 bg-muted/40 px-4 py-2.5 text-sm leading-5">

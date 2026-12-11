@@ -6,6 +6,7 @@ import {
   downloadThingiverseCandidate,
   requestThingiverseFilesInMainWorld,
   thingiverseCaptureFromPage,
+  thingiverseFailureMessage,
   validateThingiverseFiles,
 } from "../thingiverse-capture.ts";
 
@@ -48,6 +49,43 @@ describe("Thingiverse browser capture", () => {
       });
     } finally {
       create.mockRestore();
+    }
+  });
+
+  it("reports a slow Files view as a timeout, not a block", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("location", { href: "https://www.thingiverse.com/thing:100" });
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response('{"code":401}', {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    const filesView = document.implementation.createHTMLDocument("Thingiverse files");
+    Object.defineProperty(filesView, "URL", {
+      value: "https://www.thingiverse.com/thing:100/files",
+    });
+    const frame = document.createElement("iframe");
+    Object.defineProperty(frame, "contentDocument", { get: () => filesView });
+    const create = vi.spyOn(document, "createElement").mockReturnValue(frame);
+    try {
+      const pending = requestThingiverseFilesInMainWorld({
+        sourceItemId: "100",
+        endpoint: "https://www.thingiverse.com/api/v2/things/100/complete",
+        maxResponseBytes: 1024,
+      });
+      // Still waiting after the former 10s budget: busy pages render the list later.
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(frame.isConnected).toBe(true);
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect(await pending).toEqual({ ok: false, code: "timeout" });
+      expect(frame.isConnected).toBe(false);
+      expect(thingiverseFailureMessage("timeout")).toMatch(/took too long/);
+    } finally {
+      create.mockRestore();
+      vi.useRealTimers();
     }
   });
 

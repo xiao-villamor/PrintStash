@@ -44,7 +44,7 @@ def _run(ctx: JobContext) -> None:
 def definition() -> JobDefinition:
     return JobDefinition(
         name=JobKind.WORK_HOUSEKEEPING,
-        lane=LaneName.MAINTENANCE,
+        lane=LaneName.PERIODIC,
         steps=(Step("work.housekeeping", _run),),
         source=ScheduleSource(JobKind.WORK_HOUSEKEEPING, fixed("*/15 * * * *")),
         label="Background work upkeep",

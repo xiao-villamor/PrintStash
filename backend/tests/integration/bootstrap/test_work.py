@@ -338,13 +338,14 @@ class TestStart:
     ) -> None:
         # The mark says "a pass is already waiting", but the process that
         # queued it died, so that pass never runs.
-        db_session.add(
-            ReconcileCursor(
-                source=JobKind.SOURCES_SCAN,
-                pass_queued_at=utcnow(),
-                pass_priority=WorkPriority.INTERACTIVE,
-            )
-        )
+        # Get or create: a late write from an earlier test can leave the row
+        # behind, and the shared in-memory database would reject a second one.
+        cursor = db_session.get(
+            ReconcileCursor, JobKind.SOURCES_SCAN
+        ) or ReconcileCursor(source=JobKind.SOURCES_SCAN)
+        cursor.pass_queued_at = utcnow()
+        cursor.pass_priority = WorkPriority.INTERACTIVE
+        db_session.add(cursor)
         db_session.commit()
 
         work_bootstrap.start(engine=work_engine, catalog=work_catalog)

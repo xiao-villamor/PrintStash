@@ -1,4 +1,4 @@
-"""Moonraker history import records each print run exactly once.
+"""Printer history import records each print run exactly once.
 
 A printer can run the same G-code many times. Each run must become its own
 attempt on the Model, and so its own print in Statistics. A run PrintStash
@@ -14,16 +14,20 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
+from printstash_core.printers import ProviderRun, RunOutcome, RunSpools
 from sqlalchemy import Engine
 from sqlmodel import Session, col, create_engine, select
 
 from app.db.migrate import run_migrations
 from app.db.models import (
+    FailureCategory,
     File,
     FileRevisionStatus,
     FileType,
     Printer,
+    PrintFailure,
     PrintJob,
     PrintJobSpool,
     PrintJobState,
@@ -37,8 +41,8 @@ from app.db.session import (
 from app.db.url import normalize_database_url
 from app.modules.administration import runtime_config
 from app.modules.analytics.monthly_prints import monthly_printer_totals
-from app.modules.printing import job_import, print_spools
-from app.modules.printing.moonraker import MoonrakerError
+from app.modules.printing import failure_categories, job_import, print_spools
+from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
 from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from tests.containers import fresh_postgres_database
@@ -85,17 +89,31 @@ def _run(
     return entry
 
 
+class _MoonrakerHistory:
+    """Moonraker's history endpoints, answering with fixed jobs."""
+
+    def __init__(self, jobs: list[dict]) -> None:
+        self.jobs = jobs
+
+    async def request(self, _method: str, url: str, **_kwargs: object):
+        if url.endswith("/server/history/totals"):
+            totals = {"job_totals": {"total_jobs": len(self.jobs)}}
+            return httpx.Response(200, json={"result": totals})
+        return httpx.Response(200, json={"result": {"jobs": self.jobs}})
+
+
 def _import(session: Session, file: File, printer: Printer, history: list[dict]):
+    client = MoonrakerClient("http://10.0.0.1:7125")
     with patch(
-        "app.modules.printing.job_import.MoonrakerClient.get_print_history",
-        new=AsyncMock(return_value=history),
+        "app.modules.printing.moonraker.get_http_client",
+        return_value=_MoonrakerHistory(history),
     ):
         report = asyncio.run(
             job_import.import_print_jobs_from_printer(
                 model_id=file.model_id,
                 printer_id=printer.id,
-                moonraker_url="http://10.0.0.1:7125",
-                moonraker_api_key=None,
+                client=client,
+                capabilities=client.capabilities,
             )
         )
     session.expire_all()
@@ -344,7 +362,8 @@ class TestRecordedRuns:
             [_run(SECOND_START, SECOND_END, status="cancelled"), _run()],
         )
 
-        assert [entry.imported for entry in report] == [True, False]
+        # The report lists runs oldest first, as the printer's history does.
+        assert [entry.imported for entry in report] == [False, True]
         attempts = _attempts(db_session, gcode)
         assert [job.state for job in attempts] == [
             PrintJobState.COMPLETED,
@@ -396,8 +415,8 @@ class TestRecordedRuns:
         )
 
         assert [(entry.start_time, entry.imported) for entry in report] == [
-            (SECOND_START, False),
             (FIRST_START, True),
+            (SECOND_START, False),
         ]
 
     def test_counts_an_untimed_attempt_as_one_run(
@@ -508,6 +527,284 @@ class TestStatistics:
 
         [month] = monthly_printer_totals(db_session)
         assert month.completed == 1
+
+
+def _provider_run(
+    start: float = FIRST_START,
+    end: float | None = FIRST_END,
+    *,
+    filename: str = "Benchy.gcode",
+    outcome: RunOutcome = RunOutcome.COMPLETED,
+    status: str = "completed",
+    run_id: str | None = None,
+    energy_kwh: float | None = None,
+    print_duration_s: float | None = None,
+    spools: tuple[RunSpools, ...] = (),
+) -> ProviderRun:
+    return ProviderRun(
+        filename=filename,
+        started_at=datetime.fromtimestamp(start, tz=UTC),
+        finished_at=None if end is None else datetime.fromtimestamp(end, tz=UTC),
+        outcome=outcome,
+        status=status,
+        run_id=run_id,
+        energy_kwh=energy_kwh,
+        print_duration_s=print_duration_s,
+        spools=spools,
+    )
+
+
+def _sync(session: Session, printer: Printer, runs: list[ProviderRun]):
+    report = job_import.import_runs(
+        session, printer_id=printer.id, runs=runs, spoolman={}
+    )
+    session.expire_all()
+    return report
+
+
+def _printer_attempts(session: Session, printer: Printer) -> list[PrintJob]:
+    return list(
+        session.exec(
+            select(PrintJob)
+            .where(PrintJob.printer_id == printer.id)
+            .order_by(col(PrintJob.started_at))
+        ).all()
+    )
+
+
+def _failure(session: Session, job: PrintJob) -> FailureCategory | None:
+    failure = session.get(PrintFailure, job.id)
+    return None if failure is None else failure.category
+
+
+class TestPrinterWideImport:
+    """The history sync Job records every run, in the Library or not."""
+
+    def test_attributes_a_run_of_one_library_file(self, db_session, gcode, printer):
+        [result] = _sync(db_session, printer, [_provider_run(run_id="9")])
+
+        [job] = _printer_attempts(db_session, printer)
+        assert (result.imported, result.file_id) == (True, gcode.id)
+        assert (job.file_id, job.source, job.provider_job_id) == (
+            gcode.id,
+            "printer_history",
+            "9",
+        )
+        assert job.provider_started_at == _instant(FIRST_START)
+
+    def test_records_a_run_outside_the_library_as_unattributed(
+        self, db_session, printer
+    ):
+        [result] = _sync(db_session, printer, [_provider_run(filename="mystery.gcode")])
+
+        external_id, external_model_id = ensure_unattributed_artifact(db_session)
+        [job] = _printer_attempts(db_session, printer)
+        assert (result.imported, result.file_id) == (True, None)
+        assert (job.file_id, job.model_id, job.remote_filename) == (
+            external_id,
+            external_model_id,
+            "mystery.gcode",
+        )
+        assert job.artifact_evidence == "metadata_only"
+
+    def test_keeps_the_spools_an_unattributed_run_reported(self, db_session, printer):
+        run = _provider_run(
+            filename="mystery.gcode", spools=(RunSpools("spoolman", (12,)),)
+        )
+
+        _sync(db_session, printer, [run])
+
+        [job] = _printer_attempts(db_session, printer)
+        assert _reported(db_session, job) == [("spoolman", 12, None)]
+
+    def test_reports_spools_on_the_attempt_that_sent_a_vault_named_upload(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        # PrintStash uploaded the file under its Vault name, which no Library
+        # filename matches: the dispatch's own attempt still takes the report.
+        sent = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.PRINTING,
+            source="vault",
+            remote_filename="ps-7f3a.gcode",
+            started_at=_instant(FIRST_START - 2),
+        )
+        run = _provider_run(
+            filename="ps-7f3a.gcode", spools=(RunSpools("spoolman", (12,)),)
+        )
+
+        [result] = _sync(db_session, printer, [run])
+
+        [job] = _printer_attempts(db_session, printer)
+        assert (job.id, result.imported, result.updated) == (sent.id, False, True)
+        assert _reported(db_session, job) == [("spoolman", 12, None)]
+
+    def test_leaves_a_filename_two_models_share_unattributed(
+        self, db_session, gcode, printer, make_model, make_file
+    ):
+        make_file(make_model(), filename="Benchy.gcode", file_type=FileType.GCODE)
+
+        [result] = _sync(db_session, printer, [_provider_run()])
+
+        external_id, _ = ensure_unattributed_artifact(db_session)
+        assert result.file_id is None
+        assert [job.file_id for job in _printer_attempts(db_session, printer)] == [
+            external_id
+        ]
+
+    def test_resync_records_nothing_twice(self, db_session, gcode, printer):
+        runs = [
+            _provider_run(run_id="1"),
+            _provider_run(SECOND_START, SECOND_END, filename="mystery.gcode"),
+        ]
+        _sync(db_session, printer, runs)
+
+        again = _sync(db_session, printer, runs)
+
+        assert [result.imported for result in again] == [False, False]
+        assert len(_printer_attempts(db_session, printer)) == 2
+
+    def test_categorizes_a_failure_the_history_names(self, db_session, gcode, printer):
+        _sync(
+            db_session,
+            printer,
+            [_provider_run(outcome=RunOutcome.FAILED, status="klippy_shutdown")],
+        )
+
+        [job] = _printer_attempts(db_session, printer)
+        assert job.state is PrintJobState.FAILED
+        assert _failure(db_session, job) is FailureCategory.FIRMWARE_ERROR
+
+    def test_keeps_the_measured_energy(self, db_session, gcode, printer):
+        _sync(db_session, printer, [_provider_run(energy_kwh=0.42)])
+
+        [job] = _printer_attempts(db_session, printer)
+        assert job.energy_kwh == pytest.approx(0.42)
+
+
+class TestRecordedRunCompletion:
+    """A run PrintStash saw live is completed from history, not duplicated."""
+
+    def test_pairs_by_run_id_across_clock_skew(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        # Dispatch timed the attempt on PrintStash's clock, minutes off the
+        # printer's; the run ID still names it.
+        recorded = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            source="vault",
+            provider_job_id="17",
+            started_at=_instant(FIRST_START - 600),
+            finished_at=_instant(FIRST_END - 600),
+        )
+
+        [result] = _sync(
+            db_session,
+            printer,
+            [_provider_run(run_id="17", energy_kwh=0.3, print_duration_s=590.0)],
+        )
+
+        [job] = _printer_attempts(db_session, printer)
+        assert job.id == recorded.id
+        assert (result.imported, result.updated) == (False, True)
+        assert (job.energy_kwh, job.actual_duration_s) == (pytest.approx(0.3), 590)
+        assert job.provider_started_at == _instant(FIRST_START)
+
+    def test_a_reused_run_id_with_another_start_is_a_new_run(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            source="vault",
+            provider_job_id="17",
+            provider_started_at=_instant(FIRST_START),
+            started_at=_instant(FIRST_START),
+            finished_at=_instant(FIRST_END),
+        )
+
+        [result] = _sync(
+            db_session, printer, [_provider_run(SECOND_START, SECOND_END, run_id="17")]
+        )
+
+        assert result.imported is True
+        assert len(_printer_attempts(db_session, printer)) == 2
+
+    def test_closes_an_attempt_left_open_with_the_printed_outcome(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        # PrintStash went offline mid-print and never saw the end.
+        open_job = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.PRINTING,
+            source="vault",
+            started_at=_instant(FIRST_START + 3),
+        )
+
+        _sync(
+            db_session,
+            printer,
+            [_provider_run(outcome=RunOutcome.FAILED, status="interrupted")],
+        )
+
+        [job] = _printer_attempts(db_session, printer)
+        assert job.id == open_job.id
+        assert job.state is PrintJobState.FAILED
+        assert job.finished_at == _instant(FIRST_END)
+        assert _failure(db_session, job) is FailureCategory.POWER_LOSS
+
+    def test_corrects_a_run_live_tracking_lost(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        lost = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.FAILED,
+            source="vault",
+            error="provider_job_disappeared",
+            started_at=_instant(FIRST_START + 3),
+            finished_at=_instant(FIRST_START + 300),
+        )
+        failure_categories.set_failure_category(
+            db_session, lost.id, FailureCategory.UNKNOWN
+        )
+        db_session.commit()
+
+        [result] = _sync(db_session, printer, [_provider_run()])
+
+        job = db_session.get_one(PrintJob, lost.id)
+        assert result.updated is True
+        assert (job.state, job.error, job.progress) == (
+            PrintJobState.COMPLETED,
+            None,
+            1.0,
+        )
+        # The attempt keeps the end PrintStash observed.
+        assert job.finished_at == _instant(FIRST_START + 300)
+        assert _failure(db_session, job) is None
+
+    def test_keeps_an_outcome_printstash_recorded(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        cancelled = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.CANCELLED,
+            source="vault",
+            started_at=_instant(FIRST_START + 3),
+            finished_at=_instant(FIRST_END),
+        )
+
+        _sync(db_session, printer, [_provider_run()])
+
+        assert db_session.get_one(PrintJob, cancelled.id).state is (
+            PrintJobState.CANCELLED
+        )
 
 
 def _spools(session: Session, job_id: int | None, role: PrintSpoolRole) -> list[tuple]:

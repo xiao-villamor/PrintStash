@@ -278,7 +278,7 @@ describe("getErrorMessage", () => {
     expect(getErrorMessage("collection_not_empty")).toMatch(/still has models/);
     expect(getErrorMessage("archive_blob_hash_mismatch")).toMatch(/Vault audit/);
     expect(getErrorMessage("artifact_upload_file_mismatch")).toMatch(/same file/);
-    expect(getErrorMessage("staging_capacity_exceeded")).toMatch(/Free space/);
+    expect(getErrorMessage("staging_capacity_exceeded")).toMatch(/uploads are in progress/);
   });
 
   it("gives unknown codes the localized recovery message", () => {
@@ -294,6 +294,20 @@ describe("getErrorMessage", () => {
   it("names an unexplained server failure's code", () => {
     expect(userMessage(new ApiError(503, "index_rebuild_unavailable", ""))).toBe(
       "The server had a problem. Try again in a moment. Error: index_rebuild_unavailable",
+    );
+  });
+
+  it("keeps a server failure's free-text detail out of the message", () => {
+    // A 5xx detail that is not a code can carry internals such as paths or
+    // provider responses; only a code is safe to repeat to the user.
+    expect(
+      userMessage(new ApiError(503, "internal private detail at /srv/data", "", "3f9a1c2b4d5e")),
+    ).toBe("The server had a problem. Try again in a moment. Reference: 3f9a1c2b4d5e");
+  });
+
+  it("names a server failure's bare HTTP status", () => {
+    expect(userMessage(new ApiError(502, "502", ""))).toBe(
+      "The server had a problem. Try again in a moment. Error: HTTP 502",
     );
   });
 

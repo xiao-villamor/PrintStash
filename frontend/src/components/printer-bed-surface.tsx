@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { printerControlAvailability } from "@/features/printers/controls";
 import { usePrinterBedMesh, type BedMesh } from "@/features/printers/inspection";
-import { ApiError, parseApiError } from "@/lib/errors";
+import { ApiError, parseApiError, userMessage } from "@/lib/errors";
 import { formatNumber } from "@/lib/format";
+import { useUiLocale } from "@/lib/i18n";
 import { uiMessage, uiText, type MessageDescriptor } from "@/lib/locale";
 import type { PrinterRead, PrinterSnapshot } from "@/types";
 
@@ -115,6 +116,9 @@ function BedMeshReadout({ mesh }: { mesh: Extract<BedMesh, { state: "active" }> 
   );
 }
 
+/** How a command ended, kept untranslated so it follows a language switch. */
+export type CommandResult = { kind: "success" } | { kind: "error"; error: ApiError };
+
 interface BedMeasurementControl {
   printer: PrinterRead;
   snapshot: PrinterSnapshot;
@@ -124,14 +128,14 @@ interface BedMeasurementControl {
     key: "measure-bed",
     command: () => Promise<void>,
     success: MessageDescriptor,
-    report: (kind: "success" | "error", message: string) => void,
+    report: (result: CommandResult) => void,
   ) => Promise<void>;
 }
 
 type MeasurementFeedback =
   | { state: "pending" }
-  | { state: "success"; message: string }
-  | { state: "error" | "needs-refresh"; message: string };
+  | { state: "success" }
+  | { state: "error" | "needs-refresh"; error: ApiError };
 
 export function PrinterBedSurface({
   printerId,
@@ -141,6 +145,7 @@ export function PrinterBedSurface({
   control?: BedMeasurementControl;
 }) {
   const title = useId();
+  useUiLocale();
   const controls = control
     ? printerControlAvailability(control.printer, control.snapshot, control.live)
     : null;
@@ -203,12 +208,14 @@ export function PrinterBedSurface({
         }
       },
       uiMessage("Bed measured"),
-      (kind, message) => {
-        setFeedback(
-          kind === "error"
-            ? { session, value: { state: needsRefresh ? "needs-refresh" : "error", message } }
-            : { session, value: { state: "success", message } },
-        );
+      (result) => {
+        setFeedback({
+          session,
+          value:
+            result.kind === "error"
+              ? { state: needsRefresh ? "needs-refresh" : "error", error: result.error }
+              : { state: "success" },
+        });
       },
     );
   }
@@ -245,11 +252,11 @@ export function PrinterBedSurface({
         </p>
       ) : measurement?.state === "success" ? (
         <p role="status" className="text-sm text-muted-foreground">
-          {measurement.message}
+          {uiText("Bed measured")}
         </p>
       ) : measurement ? (
         <p role="alert" className="text-sm text-destructive">
-          {measurement.message}
+          {userMessage(measurement.error)}
         </p>
       ) : permitted && !idle ? (
         <p className="text-sm text-muted-foreground">

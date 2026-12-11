@@ -1,5 +1,5 @@
 import { useLocation, useRouter } from "@tanstack/react-router";
-import { Link, type LinkProps } from "@/lib/link";
+import { Link, StaticLink, type LinkProps } from "@/lib/link";
 import { historyIndex, knownOrigin, type LibraryEntry } from "./navigation-state";
 
 type LibraryLinkProps = Omit<LinkProps, "state"> & { href: string };
@@ -11,15 +11,17 @@ export function LibraryItemLink({
   trackPosition = true,
   ...props
 }: LibraryLinkProps & { origin?: LibraryEntry; trackPosition?: boolean }) {
-  const location = useLocation();
+  const router = useRouter();
   const target = new URL(href, window.location.origin);
   if (origin) target.searchParams.set("return", origin.href);
   return (
-    <Link
+    <StaticLink
       {...props}
       href={`${target.pathname}${target.search}${target.hash}`}
-      state={
-        origin && location.state.__TSR_key === origin.key
+      // Read at click time: a card renders once per scroll into view and must
+      // not re-render with every navigation of the Library entry it came from.
+      state={() =>
+        origin && router.state.location.state.__TSR_key === origin.key
           ? { libraryOrigin: origin.key }
           : undefined
       }

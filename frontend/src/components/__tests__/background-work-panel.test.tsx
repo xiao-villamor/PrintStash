@@ -20,7 +20,7 @@ import { setEventSocketFactory, type EventSocket } from "@/lib/events";
 import { retirePrivateSessionScope } from "@/lib/auth-store";
 import type { meshWorkersApi } from "@/lib/api/mesh-workers";
 import { ApiError } from "@/lib/errors";
-import { setLocale } from "@/lib/locale";
+import { setLocale, translate } from "@/lib/locale";
 import { aJob, aMeshWorkers, aWorkOverview } from "@/test-support/factories";
 import { renderApp } from "@/test-support/render";
 import type { JobStatus, WorkOverview } from "@/types";
@@ -169,6 +169,161 @@ describe("BackgroundWorkPanel", () => {
     );
   });
 
+  it("relocalizes the active backup title", async () => {
+    renderPanel(
+      stubApi(aWorkOverview(), {
+        jobs: vi
+          .fn<BackgroundWorkApi["jobs"]>()
+          .mockResolvedValue([aJob({ kind: "backups.create", state: "running" })]),
+      }),
+    );
+    expect(await screen.findByText("Backups")).toBeVisible();
+
+    act(() => setLocale("zh-CN"));
+
+    expect(screen.getByText(translate("zh-CN", "Backups"))).toBeVisible();
+  });
+
+  it.each([
+    { kind: "ingestion.upload", label: "persisting" },
+    { kind: "search.generation", label: "verify_failed" },
+  ] as const)("relocalizes the $label Job status label", async ({ kind, label }) => {
+    renderPanel(
+      stubApi(aWorkOverview(), {
+        jobs: vi
+          .fn<BackgroundWorkApi["jobs"]>()
+          .mockResolvedValue([aJob({ kind, label, state: "running" })]),
+      }),
+    );
+    expect(await screen.findByText(translate("en", label))).toBeVisible();
+
+    act(() => setLocale("zh-CN"));
+
+    expect(screen.getByText(translate("zh-CN", label))).toBeVisible();
+  });
+
+  it("relocalizes the backup progressbar name", async () => {
+    renderPanel(
+      stubApi(aWorkOverview(), {
+        jobs: vi
+          .fn<BackgroundWorkApi["jobs"]>()
+          .mockResolvedValue([
+            aJob({ kind: "backups.create", label: "Backups", state: "running", progress: 50 }),
+          ]),
+      }),
+    );
+    await screen.findByRole("progressbar", { name: "Backups" });
+
+    act(() => setLocale("zh-CN"));
+
+    expect(
+      screen.getByRole("progressbar", { name: translate("zh-CN", "Backups") }),
+    ).toHaveAttribute("aria-valuenow", "50");
+  });
+
+  it("relocalizes the active backup cancellation confirmation", async () => {
+    const user = userEvent.setup();
+    renderPanel(
+      stubApi(aWorkOverview(), {
+        jobs: vi
+          .fn<BackgroundWorkApi["jobs"]>()
+          .mockResolvedValue([
+            aJob({ kind: "backups.create", label: "Backups", state: "running" }),
+          ]),
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Cancel job" }));
+    expect(screen.getByRole("dialog", { name: "Cancel Backups?" })).toBeVisible();
+
+    act(() => setLocale("zh-CN"));
+
+    expect(
+      screen.getByRole("dialog", {
+        name: translate("zh-CN", "Cancel {label}?", {
+          label: translate("zh-CN", "Backups"),
+        }),
+      }),
+    ).toBeVisible();
+  });
+
+  it("relocalizes queue names in the work type list", async () => {
+    const user = userEvent.setup();
+    const overview = busyOverview();
+    renderPanel(
+      stubApi({
+        ...overview,
+        definitions: [{ ...overview.definitions[0], name: "backups.create", label: "Backups" }],
+      }),
+    );
+    await openAdvanced(user);
+    expect(await screen.findByText("Backups")).toBeVisible();
+
+    act(() => setLocale("zh-CN"));
+
+    expect(screen.getByText(translate("zh-CN", "Backups"))).toBeVisible();
+  });
+
+  it("relocalizes the queued backup cancellation confirmation", async () => {
+    const user = userEvent.setup();
+    const overview = busyOverview();
+    renderPanel(
+      stubApi({
+        ...overview,
+        definitions: [{ ...overview.definitions[0], name: "backups.create", label: "Backups" }],
+      }),
+    );
+    await openAdvanced(user);
+    await user.click(await screen.findByRole("button", { name: "Cancel queued" }));
+
+    act(() => setLocale("zh-CN"));
+
+    expect(
+      screen.getByRole("dialog", {
+        name: translate("zh-CN", "Cancel queued {label} Jobs?", {
+          label: translate("zh-CN", "Backups"),
+        }),
+      }),
+    ).toBeVisible();
+  });
+
+  it("relocalizes a concurrency control's lane name", async () => {
+    const user = userEvent.setup();
+    renderPanel(stubApi());
+    await openAdvanced(user);
+    await user.click(await screen.findByText("Worker settings"));
+    await screen.findByLabelText("Concurrency for Native derivation");
+
+    act(() => setLocale("de"));
+
+    expect(
+      screen.getByLabelText(
+        translate("de", "Concurrency for {lane}", {
+          lane: translate("de", "work.lane.derive.native"),
+        }),
+      ),
+    ).toBeVisible();
+  });
+
+  it("preserves a backup destination named like a catalog message", async () => {
+    renderPanel(
+      stubApi(aWorkOverview(), {
+        jobs: vi.fn<BackgroundWorkApi["jobs"]>().mockResolvedValue([
+          aJob({
+            kind: "backups.create",
+            state: "running",
+            stage: "publishing",
+            current_item: "Backups",
+          }),
+        ]),
+      }),
+    );
+    await screen.findByText(/publishing.* · Backups/);
+
+    act(() => setLocale("zh-CN"));
+
+    expect(screen.getByText(/ · Backups$/)).toBeVisible();
+  });
+
   it("shows the backup archive file count in background work", async () => {
     renderPanel(
       stubApi(aWorkOverview(), {
@@ -260,7 +415,7 @@ describe("BackgroundWorkPanel", () => {
 
     expect(await screen.findByText("Advanced controls")).toBeVisible();
     expect(screen.getByText("Advanced controls").closest("details")).toBeNull();
-    expect(screen.queryByLabelText("Concurrency for derive.native")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Concurrency for Native derivation")).not.toBeInTheDocument();
   });
 
   it("explains when no work has failed", async () => {
@@ -305,7 +460,7 @@ describe("BackgroundWorkPanel", () => {
     await openAdvanced(user);
     await user.click(await screen.findByRole("tab", { name: "Worker settings" }));
 
-    expect(screen.getByLabelText("Concurrency for derive.native")).toHaveValue(1);
+    expect(screen.getByLabelText("Concurrency for Native derivation")).toHaveValue(1);
     expect(screen.getByText("host")).toBeVisible();
     expect(screen.getByText("Healthy")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Derive missing" })).not.toBeInTheDocument();
@@ -339,7 +494,7 @@ describe("BackgroundWorkPanel", () => {
       renderPanel(api);
       await openAdvanced(user);
       await user.click(await screen.findByRole("tab", { name: "Worker settings" }));
-      const input = screen.getByLabelText("Concurrency for derive.native");
+      const input = screen.getByLabelText("Concurrency for Native derivation");
 
       await user.clear(input);
       await user.type(input, "3");
@@ -383,7 +538,7 @@ describe("BackgroundWorkPanel", () => {
       renderPanel(stubApi());
       await openAdvanced(user);
       await user.click(await screen.findByRole("tab", { name: "Worker settings" }));
-      const input = screen.getByLabelText("Concurrency for derive.native");
+      const input = screen.getByLabelText("Concurrency for Native derivation");
 
       await user.clear(input);
       await user.type(input, value);
@@ -726,7 +881,7 @@ describe("work query ownership", () => {
     renderPanel(api);
     await openAdvanced(user);
     await user.click(await screen.findByRole("tab", { name: "Worker settings" }));
-    const input = screen.getByLabelText("Concurrency for derive.native");
+    const input = screen.getByLabelText("Concurrency for Native derivation");
     await user.clear(input);
     await user.type(input, "7");
     const updated = aWorkOverview();
@@ -734,7 +889,7 @@ describe("work query ownership", () => {
     vi.mocked(api.overview).mockResolvedValue(updated);
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(api.overview).toHaveBeenCalledTimes(2));
-    expect(screen.getByLabelText("Concurrency for derive.native")).toHaveValue(7);
+    expect(screen.getByLabelText("Concurrency for Native derivation")).toHaveValue(7);
   });
 
   it("retires work presentation on account scope change", async () => {
@@ -796,7 +951,7 @@ describe("work lifetime", () => {
     renderPanel(api);
     await openAdvanced(user);
     await user.click(screen.getByRole("tab", { name: "Worker settings" }));
-    const input = screen.getByLabelText("Concurrency for derive.native");
+    const input = screen.getByLabelText("Concurrency for Native derivation");
     await user.clear(input);
     await user.type(input, "3");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -807,7 +962,7 @@ describe("work lifetime", () => {
     expect(
       screen.queryByText(/Preview or metadata failures across the library: 3/),
     ).not.toBeInTheDocument();
-    expect(screen.queryByText("Lane derive.native updated")).not.toBeInTheDocument();
+    expect(screen.queryByText("Lane Native derivation updated")).not.toBeInTheDocument();
   });
 
   it("aborts work mutation when its view leaves", async () => {
@@ -827,7 +982,7 @@ describe("work lifetime", () => {
     const view = renderPanel(api);
     await openAdvanced(user);
     await user.click(screen.getByRole("tab", { name: "Worker settings" }));
-    const input = screen.getByLabelText("Concurrency for derive.native");
+    const input = screen.getByLabelText("Concurrency for Native derivation");
     await user.clear(input);
     await user.type(input, "3");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -836,7 +991,7 @@ describe("work lifetime", () => {
     await act(async () => {
       deliver(aWorkOverview());
     });
-    expect(screen.queryByText("Lane derive.native updated")).not.toBeInTheDocument();
+    expect(screen.queryByText("Lane Native derivation updated")).not.toBeInTheDocument();
   });
 
   it("keeps work data after denied writes", async () => {
@@ -867,7 +1022,7 @@ describe("work drafts", () => {
     renderPanel(api);
     await openAdvanced(user);
     await user.click(screen.getByRole("tab", { name: "Worker settings" }));
-    const input = screen.getByLabelText("Concurrency for derive.native");
+    const input = screen.getByLabelText("Concurrency for Native derivation");
     await user.clear(input);
     await user.type(input, "3");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -877,7 +1032,7 @@ describe("work drafts", () => {
     vi.mocked(api.overview).mockResolvedValue(later);
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() =>
-      expect(screen.getByLabelText("Concurrency for derive.native")).toHaveValue(4),
+      expect(screen.getByLabelText("Concurrency for Native derivation")).toHaveValue(4),
     );
   });
 
@@ -897,7 +1052,7 @@ describe("work drafts", () => {
     renderPanel(api);
     await openAdvanced(user);
     await user.click(screen.getByRole("tab", { name: "Worker settings" }));
-    const input = screen.getByLabelText("Concurrency for derive.native");
+    const input = screen.getByLabelText("Concurrency for Native derivation");
     await user.clear(input);
     await user.type(input, "3");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -908,7 +1063,7 @@ describe("work drafts", () => {
       deliver(saved);
     });
     await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
-    expect(screen.getByLabelText("Concurrency for derive.native")).toHaveValue(7);
+    expect(screen.getByLabelText("Concurrency for Native derivation")).toHaveValue(7);
   });
 
   it.each(["anonymous", "member"])("does not read administrator work for %s", async (role) => {

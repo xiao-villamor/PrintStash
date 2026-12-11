@@ -13,7 +13,10 @@ scheduling, stays real.
 from __future__ import annotations
 
 import hashlib
+import os
+import stat
 from collections.abc import Callable
+from functools import wraps
 from typing import Any
 
 import pytest
@@ -164,3 +167,38 @@ def make_item(db_session: Session):
         return row
 
     return build
+
+
+@pytest.fixture
+def unsigned_filesystem_identities(
+    local_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Report every device and inode number with the unsigned high bit set.
+
+    Some volumes (FUSE, NFS and union filesystems among them) hand out 64-bit
+    identities for files, directories and lock files alike. Flipping the bit
+    on every stat result keeps comparisons consistent while making any
+    identity column that cannot hold an unsigned value overflow.
+    """
+
+    def with_unsigned_identity(read_stat):
+        @wraps(read_stat)
+        def read(*args, **kwargs):
+            info = read_stat(*args, **kwargs)
+            fields = list(info)
+            fields[stat.ST_DEV] = info.st_dev | (1 << 63)
+            fields[stat.ST_INO] = info.st_ino | (1 << 63)
+            return os.stat_result(
+                fields,
+                {
+                    "st_atime_ns": info.st_atime_ns,
+                    "st_mtime_ns": info.st_mtime_ns,
+                    "st_ctime_ns": info.st_ctime_ns,
+                },
+            )
+
+        return read
+
+    monkeypatch.setattr(os, "lstat", with_unsigned_identity(os.lstat))
+    monkeypatch.setattr(os, "stat", with_unsigned_identity(os.stat))
+    monkeypatch.setattr(os, "fstat", with_unsigned_identity(os.fstat))

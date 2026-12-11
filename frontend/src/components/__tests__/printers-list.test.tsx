@@ -32,6 +32,7 @@ import { TestRouter } from "@/test-support/router";
 import { PrintersPage } from "@/components/printers-list";
 import { writePrinterCardImagePreference } from "@/lib/printer-card-display";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
+import { cameraKeys } from "@/features/printers/cameras/queries";
 import { queryKeys } from "@/lib/query-client";
 import type {
   FleetSummary,
@@ -118,6 +119,7 @@ function renderPrintersPage(
     client.setQueryData(queryKeys.printers, seed.printers ?? []);
   }
   client.setQueryData([...queryKeys.fleetQueue, FLEET_QUEUE_HISTORY_LIMIT], seed.jobs ?? []);
+  client.setQueryData(cameraKeys.fleet, []);
   client.setQueryData(queryKeys.fleetSummary, seed.summary ?? EMPTY_FLEET_SUMMARY);
 
   return render(
@@ -169,6 +171,7 @@ function makePrinter(overrides: Partial<PrinterRead> = {}): PrinterRead {
       can_list_files: true,
       can_send_gcode: true,
       can_measure_consumption: true,
+      can_import_history: true,
       accepted_print_formats: ["gcode_text"],
       support_level: "stable",
       support_notes: [],

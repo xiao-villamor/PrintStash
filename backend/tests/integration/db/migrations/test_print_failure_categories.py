@@ -65,7 +65,8 @@ class TestPrintFailureCategoriesMigration:
 
             command.downgrade(config, _PREVIOUS)
             assert not inspect(engine).has_table("print_failures")
-            with Session(engine) as session:
+            # Today's model maps columns added after _PREVIOUS.
+            with orm_writable(engine), Session(engine) as session:
                 assert session.get_one(PrintJob, job_id).state is PrintJobState.FAILED
         finally:
             engine.dispose()

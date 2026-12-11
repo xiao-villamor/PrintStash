@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from functools import partial
 from itertools import batched
 from typing import Annotated, Awaitable, Callable, List, Optional
 
@@ -26,6 +27,7 @@ from printstash_core.printers import (
     ProviderRegistry,
 )
 from printstash_core.printers.contracts import ProjectPrintClient
+from sqlalchemy import update
 from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, select
 
@@ -33,6 +35,7 @@ from app.api.command_actor import CommandActor, command_session, require_command
 from app.api.command_execution import run_command
 from app.api.edit_preconditions import edit_precondition
 from app.bootstrap.dependencies import get_hub, get_hub_from_ws
+from app.core.errors import OperationError
 from app.core.http import get_or_404
 from app.core.logging import get_logger
 from app.core.security import (
@@ -47,6 +50,7 @@ from app.db.models import (
     CollectionRole,
     File,
     FileType,
+    JobKind,
     Model,
     Printer,
     PrinterFile,
@@ -67,6 +71,8 @@ from app.modules.identity.auth import get_user_by_id, verify_access_token
 from app.modules.media.sliced_gcode import is_sliced_filename, selected_plate
 from app.modules.printing import (
     dispatch,
+    dispatch_leases,
+    feed_assignments,
     materials,
     printer_address,
     printer_edits,
@@ -85,6 +91,7 @@ from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import (
     project_subtask_id,
     reproducibility_payload,
+    start_failure_code,
 )
 from app.modules.printing.printer_provider import (
     capabilities_for_provider,
@@ -95,7 +102,9 @@ from app.modules.printing.printer_provider import (
 from app.modules.printing.spoolman import SpoolmanError, get_spoolman_client
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.work import nudge
 from app.schemas.editing import EditPrecondition
+from app.schemas.feed_assignments import FeedAssignmentRead
 from app.schemas.materials import ManualMaterialStateUpdate, PrinterMaterialStateRead
 from app.schemas.printers import (
     ExtrudeFilament,
@@ -717,6 +726,8 @@ async def create_printer(
     session.refresh(p)
     assert p.id is not None
     await hub.add_printer(p.id)
+    # The first printer moves telemetry from hourly retention to sampling.
+    nudge(JobKind.ANALYTICS_TELEMETRY)
     return _to_read(p)
 
 
@@ -1056,7 +1067,7 @@ async def start_printer_file(
             raise HTTPException(status_code=409, detail="artifact_format_not_supported")
         if (
             materials.compatibility_for_printer(
-                session, int(file_row.id), printer_id
+                session, int(file_row.id), printer_id, stored_remote.plate_index
             ).verdict
             == "mismatch"
         ):
@@ -1068,7 +1079,6 @@ async def start_printer_file(
         and not payload.remote_filename.lower().endswith((".gcode", ".g", ".gco"))
     ):
         raise HTTPException(status_code=409, detail="artifact_format_not_supported")
-    await dispatch.require_ready_before_send(provider)
 
     if file_row is not None:
         file_id = int(file_row.id)
@@ -1076,27 +1086,49 @@ async def start_printer_file(
     else:
         file_id, model_id = ensure_unattributed_artifact(session)
 
+    selected_index = (
+        stored_remote.plate_index
+        if stored_remote is not None and stored_remote.file_id == file_id
+        else None
+    )
+    feed_assignments.validate(
+        session, p, file_id, selected_index, payload.feed_assignment
+    )
     job = PrintJob(
         printer_id=printer_id,
         file_id=file_id,
         model_id=model_id,
         remote_filename=payload.remote_filename,
-        provider_job_id=project_subtask_id() if native_project else None,
-        plate_index=(
-            stored_remote.plate_index
-            if stored_remote is not None and stored_remote.file_id == file_id
-            else None
-        ),
-        state=PrintJobState.STARTED,
+        plate_index=selected_index,
+        state=PrintJobState.UPLOADING,
         source=source,
-        started_at=utcnow(),
     )
     production_costing.launch_job_cost(session, p, job, file_row)
     session.add(job)
+    session.flush()
+    assert job.id is not None
+    job_id = job.id
+    if not dispatch_leases.acquire(session, printer_id, job_id):
+        session.rollback()
+        raise HTTPException(status_code=409, detail="printer_not_ready")
+    if native_project:
+        job.provider_job_id = project_subtask_id(session, printer_id)
+    assert current_user.id is not None
+    if payload.feed_assignment:
+        feed_assignments.replace(session, job, payload.feed_assignment, current_user.id)
+
     session.commit()
-    session.refresh(job)
 
     try:
+        await dispatch.require_ready_before_send(provider)
+    except OperationError:
+        dispatch_leases.release(session, job_id)
+        session.delete(job)
+        session.commit()
+        raise
+
+    try:
+        await asyncio.to_thread(dispatch_leases.begin_start, job_id)
         if (
             native_project
             and isinstance(provider, ProjectPrintClient)
@@ -1104,31 +1136,42 @@ async def start_printer_file(
             and job.provider_job_id is not None
         ):
             await provider.start_project(
-                payload.remote_filename, job.plate_index, job.provider_job_id
+                payload.remote_filename,
+                job.plate_index,
+                job.provider_job_id,
+                feeds=feed_assignments.project_feeds(session, job),
+                on_validated=partial(feed_assignments.persist_start_evidence, job_id),
             )
         else:
             await provider.start(payload.remote_filename)
-    except ProviderError as exc:
-        job.state = PrintJobState.FAILED
-        job.error = _provider_action_code(exc)
-        job.finished_at = utcnow()
-        job.updated_at = utcnow()
-        job.production_cost = None
-        session.add(job)
-        session.commit()
-        raise HTTPException(status_code=502, detail=_provider_action_code(exc)) from exc
     except Exception as exc:
-        logger.error("printer start failed printer=%s", printer_id)
-        job.state = PrintJobState.FAILED
-        job.error = "provider_error"
-        job.finished_at = utcnow()
-        job.updated_at = utcnow()
-        job.production_cost = None
-        session.add(job)
+        code = start_failure_code(exc)
+        dispatch_leases.fail(session, job_id, code)
         session.commit()
-        raise HTTPException(status_code=502, detail="provider_error") from exc
+        raise HTTPException(
+            status_code=409
+            if code == "printer_not_ready" or code.startswith("feed_")
+            else 502,
+            detail=code,
+        ) from exc
+
+    now = utcnow()
+    session.exec(
+        update(PrintJob)
+        .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
+        .values(state=PrintJobState.STARTED, started_at=now, updated_at=now)
+    )
+    dispatch_leases.release(session, job_id)
+    session.commit()
+    session.refresh(job)
 
     return PrintJobRead(
+        feed_assignment=[
+            FeedAssignmentRead.model_validate(row.model_dump())
+            for row in feed_assignments.selections_for_jobs(
+                session, {job_id} if payload.feed_assignment else set()
+            ).get(job_id, [])
+        ],
         **job.model_dump(
             exclude={"artifact_capture_error_code", "artifact_capture_error_message"}
         ),
@@ -1595,8 +1638,15 @@ def list_jobs(
             select(File).where(File.id.in_({job.file_id for job in rows}))  # type: ignore[attr-defined]
         ).all()
     }
+    assignments = feed_assignments.selections_for_jobs(
+        session, {int(job.id) for job in rows if job.plate_index is not None}
+    )
     return [
         PrintJobRead(
+            feed_assignment=[
+                FeedAssignmentRead(**row.model_dump())
+                for row in assignments.get(int(j.id), [])
+            ],
             **j.model_dump(
                 exclude={
                     "artifact_capture_error_code",

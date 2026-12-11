@@ -66,24 +66,27 @@ def prepare_subjects(
         session,
         tuple(s.subject_id for s in subjects if s.subject_type is SubjectType.MODEL),
     )
-    dependencies = model_dependencies(session, models)
+    model_refs = model_dependencies(session, models)
     prepared = []
     for subject in subjects:
         if subject.subject_type is SubjectType.MODEL:
             model = models.get(subject.subject_id)
             value = (
-                PreparedSubject(model.projection, dependencies[subject.subject_id])
+                PreparedSubject(model.projection, model_refs[subject.subject_id])
                 if model is not None
                 else PreparedSubject(None, frozenset())
             )
         else:
             projection = project_subject(session, subject)
-            value = PreparedSubject(
-                projection,
-                frozenset(extraction_dependencies(session, subject))
-                if projection
-                else frozenset(),
-            )
+            if projection is None:
+                value = PreparedSubject(None, frozenset())
+            else:
+                refs = extraction_dependencies(session, subject)
+                # Tag links may already be gone when a catalog deletion is processed.
+                refs.update(
+                    ContentSource("tag", tag_id) for tag_id in projection.tag_ids
+                )
+                value = PreparedSubject(projection, frozenset(refs))
         prepared.append((subject, value))
     return tuple(prepared)
 

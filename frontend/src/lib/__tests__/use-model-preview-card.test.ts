@@ -34,6 +34,7 @@ function card() {
     arrow: query("#card button"),
     title: query("#card h2"),
     otherFrame: query("#other [data-model-preview]"),
+    article: query("#card"),
   };
 }
 function pointer(from: Element, to: Element | null) {
@@ -60,7 +61,7 @@ describe("useModelPreviewCard", () => {
   it("keeps the hover while the pointer moves onto the card's controls", () => {
     const { frame, arrow } = card();
     const hook = renderHook(() => useModelPreviewCard("/cover", previews));
-    act(() => hook.result.current[1].enter());
+    act(() => hook.result.current[1].enter({ currentTarget: frame }));
     act(() => hook.result.current[1].leave(pointer(frame, arrow)));
     expect(hook.result.current[1].hovered).toBe(true);
   });
@@ -72,7 +73,7 @@ describe("useModelPreviewCard", () => {
   ] as const)("ends the hover when the pointer moves to %s", (_, target) => {
     const elements = card();
     const hook = renderHook(() => useModelPreviewCard("/cover", previews));
-    act(() => hook.result.current[1].enter());
+    act(() => hook.result.current[1].enter({ currentTarget: elements.frame }));
     act(() =>
       hook.result.current[1].leave(
         pointer(elements.arrow, target === null ? null : elements[target]),
@@ -81,9 +82,69 @@ describe("useModelPreviewCard", () => {
     expect(hook.result.current[1].hovered).toBe(false);
   });
 
+  it("leaves a card the grid scrolls under a still pointer unhovered", () => {
+    const { frame, article } = card();
+    article.setAttribute("data-passing", "");
+    const hook = renderHook(() => useModelPreviewCard("/cover", previews));
+    act(() => hook.result.current[1].enter({ currentTarget: frame }));
+    expect(hook.result.current[1].hovered).toBe(false);
+  });
+
+  it("hovers on the pointer's first movement once the grid is still", () => {
+    const { frame, article } = card();
+    article.setAttribute("data-passing", "");
+    const hook = renderHook(() => useModelPreviewCard("/cover", previews));
+    act(() => hook.result.current[1].enter({ currentTarget: frame }));
+    article.removeAttribute("data-passing");
+    act(() => hook.result.current[1].enter({ currentTarget: frame }));
+    expect(hook.result.current[1].hovered).toBe(true);
+  });
+
   it("opens the gallery on request", () => {
     const hook = renderHook(() => useModelPreviewCard("/cover", previews));
     act(() => hook.result.current[1].setOpen(true));
     expect(hook.result.current[1].open).toBe(true);
+  });
+});
+
+describe("useModelPreviewCard admission", () => {
+  class Observer {
+    static observed = new Set<Element>();
+    observe(node: Element) {
+      Observer.observed.add(node);
+    }
+    unobserve(node: Element) {
+      Observer.observed.delete(node);
+    }
+    disconnect() {}
+  }
+  function frameFor(cover: string | null) {
+    const frame = document.createElement("div");
+    document.body.append(frame);
+    const hook = renderHook(() => {
+      const [ref, state] = useModelPreviewCard(cover, previews);
+      return { ref, state };
+    });
+    act(() => {
+      hook.result.current.ref(frame);
+    });
+    return { frame, hook };
+  }
+  beforeEach(() => {
+    Observer.observed = new Set();
+    vi.stubGlobal("IntersectionObserver", Observer);
+  });
+
+  it("leaves a card that shows its cover unobserved", () => {
+    const { frame } = frameFor("/cover");
+    // A scrolled grid mounts many of these; none renders again for admission.
+    expect(Observer.observed.has(frame)).toBe(false);
+  });
+  it("observes a card whose first image is a generated view", () => {
+    const { frame, hook } = frameFor(null);
+    act(() => {
+      hook.result.current.ref(frame);
+    });
+    expect(Observer.observed.has(frame)).toBe(true);
   });
 });

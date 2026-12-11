@@ -172,6 +172,7 @@ class TestQueryStatus:
                         "filename": "cube.gcode",
                         "message": "",
                         "print_duration": 120,
+                        "run_id": "42",
                     },
                     "virtual_sdcard": {"progress": 0.25},
                     "heater_bed": {"temperature": 59.5, "target": 60},
@@ -269,6 +270,8 @@ class TestQueryStatus:
                         "filename": "cube.gcode",
                         "message": "Printing",
                         "print_duration": 120,
+                        # No TaskId reported: a full snapshot clears the run.
+                        "run_id": None,
                     },
                     "virtual_sdcard": {"progress": 0.25},
                     "heater_bed": {"temperature": 59.5, "target": 60.0},
@@ -388,6 +391,7 @@ class TestCapability:
                         Capability.LIST_FILES,
                         Capability.DELETE_FILE,
                         Capability.SERVER_INFO,
+                        Capability.PRINT_HISTORY,
                     }
                 ),
                 "beta",
@@ -404,6 +408,7 @@ class TestCapability:
                         Capability.LIVE_STATUS,
                         Capability.SERVER_INFO,
                         Capability.UPLOAD,
+                        Capability.PRINT_HISTORY,
                     }
                 ),
                 "beta",

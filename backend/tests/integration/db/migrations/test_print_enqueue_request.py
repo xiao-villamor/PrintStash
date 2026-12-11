@@ -43,7 +43,8 @@ class TestPrintEnqueueRequestMigration:
         command.downgrade(config, PARENT)
         command.upgrade(config, REVISION)
 
-        with Session(engine) as session:
+        # Read through today's model, which maps columns added after REVISION.
+        with orm_writable(engine), Session(engine) as session:
             upgraded = session.get(PrintJob, job_id)
             assert upgraded is not None
             assert upgraded.state is PrintJobState.COMPLETED

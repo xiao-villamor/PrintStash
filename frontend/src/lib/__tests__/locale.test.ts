@@ -3,7 +3,15 @@
  * and a locale's messages are fetched only when that locale is shown.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatMessage, getLocale, knownUiText, parseLocale, setLocale, uiText } from "../locale";
+import {
+  formatMessage,
+  getLocale,
+  knownUiText,
+  parseLocale,
+  setLocale,
+  translate,
+  uiText,
+} from "../locale";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -49,6 +57,42 @@ describe("uiText", () => {
 
     expect(uiText("counts.files", { count: 1 })).toBe("1 archivo");
     expect(uiText("counts.files", { count: 2 })).toBe("2 archivos");
+  });
+});
+
+describe("added catalogs", () => {
+  it.each([
+    { locale: "de" as const, count: 1, expected: "1 Datei" },
+    { locale: "de" as const, count: 2, expected: "2 Dateien" },
+    { locale: "zh-CN" as const, count: 1, expected: "1 个文件" },
+    { locale: "zh-CN" as const, count: 2, expected: "2 个文件" },
+    { locale: "fr" as const, count: 1, expected: "1 fichier" },
+    { locale: "fr" as const, count: 2, expected: "2 fichiers" },
+    { locale: "ja" as const, count: 1, expected: "ファイル 1 件" },
+    { locale: "ja" as const, count: 2, expected: "ファイル 2 件" },
+  ])("counts $count files in $locale", ({ locale, count, expected }) => {
+    expect(translate(locale, "counts.files", { count })).toBe(expected);
+  });
+
+  it.each(["fr", "ja"] as const)("preserves the Authorization header name in %s", (locale) => {
+    expect(translate(locale, "Authorization")).toBe("Authorization");
+  });
+
+  it("places the saved-view name before the Japanese copy suffix", () => {
+    expect(translate("ja", "{value1} copy", { value1: "PETG" })).toBe("PETGのコピー");
+    expect(translate("ja", "{value1} copy {value2}", { value1: "PETG", value2: 2 })).toBe(
+      "PETGのコピー 2",
+    );
+  });
+
+  it("uses the supplied Japanese comparison multiplier once", () => {
+    expect(
+      translate("ja", "insights.headlineTimes", { reference: "他のプリンター", times: "2.5×" }),
+    ).toBe("失敗頻度は他のプリンターの2.5×");
+  });
+
+  it("shows a single spool balance in French", () => {
+    expect(translate("fr", " ({value1} left)", { value1: "125 g" })).toBe(" (reste : 125 g)");
   });
 });
 

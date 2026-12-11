@@ -3,7 +3,7 @@
 import { PrintInsights } from "@/components/print-insights";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
-import { formatNumber } from "@/lib/format";
+import { formatNumber, parseDecimalInput } from "@/lib/format";
 import { useSearchParams } from "@/lib/navigation";
 import { Link } from "@/lib/link";
 
@@ -179,8 +179,7 @@ type DeletePresetTarget = {
 
 function parseOptionalNumber(value: string): number | null {
   if (!value.trim()) return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : Number.NaN;
+  return parseDecimalInput(value) ?? Number.NaN;
 }
 
 function formatCost(value: number | null): string {

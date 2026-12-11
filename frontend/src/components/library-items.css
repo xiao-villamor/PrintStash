@@ -121,7 +121,7 @@
 .library-model-card[data-favorites] [data-library-card-tags] {
   opacity: 0;
 }
-.library-model-card[data-favorites]:hover [data-library-card-tags],
+.library-model-card[data-favorites]:not([data-passing]):hover [data-library-card-tags],
 .library-model-card[data-favorites]:has(:focus-visible) [data-library-card-tags] {
   opacity: 1;
 }
@@ -137,11 +137,18 @@
   height: auto;
   aspect-ratio: 4 / 3;
 }
+/* Every standard card has one height: two title lines are always reserved, so
+   a row never grows when a long title wraps or a skeleton becomes a card. */
 .library-card-standard {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  height: calc(10px + 2.275rem);
+  overflow: hidden;
   padding: 10px 12px 0;
+}
+.library-card-standard:has(> p) h3 > span {
+  -webkit-line-clamp: 1;
 }
 .library-card-standard h3 {
   display: flex;
@@ -158,12 +165,18 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+/* The footer keeps the revision layout's height whatever it shows, so a card
+   does not resize when its revision detail arrives after it mounts. */
 .library-card-revision-summary {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  height: 49px;
   min-width: 0;
   background: inherit;
+}
+.library-card-revision-summary > .library-card-context {
+  line-height: 28px;
 }
 .library-card-revision-line {
   position: relative;
@@ -242,13 +255,13 @@
     pointer-events: none;
     transition: opacity var(--duration-press) var(--ease-out);
   }
-  .library-model-card:hover .library-card-revision-actions,
+  .library-model-card:not([data-passing]):hover .library-card-revision-actions,
   .library-model-card:has(:focus-visible) .library-card-revision-actions {
     opacity: 1;
     pointer-events: auto;
   }
   /* The result ends in an ellipsis instead of being cut by the actions. */
-  .library-model-card:hover .library-card-result,
+  .library-model-card:not([data-passing]):hover .library-card-result,
   .library-model-card:has(:focus-visible) .library-card-result {
     padding-right: 68px;
   }
@@ -343,15 +356,16 @@
   }
 }
 
-/* Hover is a neutral lift; the accent ring is reserved for the open (inspected) card. */
-.library-model-card:not([data-inspected]):hover {
+/* Hover is a neutral lift; the accent ring is reserved for the open (inspected) card.
+   A card the grid scrolls under a still pointer is data-passing and stays unlit. */
+.library-model-card:not([data-inspected], [data-passing]):hover {
   border-color: var(--border-strong);
   box-shadow:
     0 8px 20px -10px var(--dialog-shadow),
     0 2px 5px var(--dialog-shadow);
 }
 
-:where(.dark) .library-model-card:not([data-inspected], [data-selected]):hover {
+:where(.dark) .library-model-card:not([data-inspected], [data-selected], [data-passing]):hover {
   background-color: color-mix(in srgb, var(--card) 96%, var(--foreground));
 }
 
@@ -400,7 +414,7 @@
 }
 
 /* A collection card answers the pointer like a model card does, in rounded rings. */
-.library-collection-card:not(:has(> button:disabled)):hover {
+.library-collection-card:not([data-passing], :has(> button:disabled)):hover {
   border-color: var(--border-strong);
   box-shadow:
     0 8px 20px -10px var(--dialog-shadow),
@@ -501,5 +515,19 @@
 @container (min-width: 320px) {
   .library-card-material {
     display: inline;
+  }
+}
+
+/* The next page loads while the reader is still a screen and a half away, so
+   its cards arrive below the fold instead of popping in at the bottom edge. */
+.library-load-more-sentinel {
+  height: max(600px, 150vh);
+}
+
+/* A card's selection box waits for hover like its other controls. */
+@media (hover: hover) and (pointer: fine) {
+  [data-passing] .library-card-selection-reveal {
+    opacity: 0;
+    pointer-events: none;
   }
 }

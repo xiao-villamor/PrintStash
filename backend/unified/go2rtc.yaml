@@ -1,0 +1,17 @@
+# The camera gateway bundled in the all-in-one image. The PrintStash API in the
+# same container is its only client, so every listener stays on loopback.
+# docker-compose.advanced.yml carries the same settings for its separate
+# gateway service, with the API listener on the private Compose network.
+api:
+  listen: "127.0.0.1:1984"
+  allow_paths: [/api/streams, /api/frame.jpeg, /api/stream.mjpeg]
+rtsp:
+  listen: "127.0.0.1:8554"
+webrtc:
+  listen: ""
+log:
+  # Source paths, arguments and query parameters can contain credentials.
+  level: disabled
+ffmpeg:
+  h264/qsv: "-c:v h264_qsv -g 50 -bf 0"
+  mjpeg/qsv: "-c:v mjpeg_qsv"

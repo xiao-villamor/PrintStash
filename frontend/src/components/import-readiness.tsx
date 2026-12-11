@@ -15,7 +15,7 @@ export function ImportReadiness({
   connections: ProviderConnectionRead[];
   checkedAt: number;
 }) {
-  useUiLocale();
+  const locale = useUiLocale();
   const { user } = useAuth();
   const active = devices.filter((device) => device.revoked_at === null);
   const connected = connections
@@ -80,7 +80,7 @@ export function ImportReadiness({
         <span>
           {uiText("Status read at")}{" "}
           <time dateTime={new Date(checkedAt).toISOString()}>
-            {new Date(checkedAt).toLocaleString()}
+            {new Date(checkedAt).toLocaleString(locale)}
           </time>
         </span>
         {user?.is_superuser && (

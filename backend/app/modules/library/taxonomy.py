@@ -2,16 +2,42 @@
 
 from __future__ import annotations
 
-from typing import Callable, Iterable, List, Mapping, Optional
+from typing import Callable, Iterable, List, Mapping, Optional, TypeVar
 
-from sqlmodel import Session, select
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session, SQLModel, select
+from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core.errors import OperationError
 from app.db.models import Collection, Tag
-from app.db.projections import content_changed
+from app.db.projections import NEW_COLLECTION, content_changed
 from app.db.scopes import live, trashed
 from app.db.text_bounds import column_length
 from app.modules.storage.storage import bounded_slug, ensure_unique_slug, slugify
+
+_Row = TypeVar("_Row", bound=SQLModel)
+
+
+def _insert_or_adopt(
+    session: Session, row: _Row, winner: SelectOfScalar[_Row]
+) -> tuple[_Row, bool]:
+    """Insert *row*, or adopt the row a concurrent writer committed first.
+
+    Two imports into the same new folder both miss the lookup and both insert;
+    the unique index refuses the second. The savepoint keeps the caller's
+    transaction usable, and the winner's row is what the loser meant to create.
+    Returns the row and whether this call created it.
+    """
+    try:
+        with session.begin_nested():
+            session.add(row)
+            session.flush()
+    except IntegrityError:
+        adopted = session.exec(winner).first()
+        if adopted is None:
+            raise
+        return adopted, False
+    return row, True
 
 
 def collection_slug(name: str) -> str:
@@ -86,21 +112,24 @@ def resolve_or_create_collection(
     for name in segments:
         slug = collection_slug(name)
         path = collection_child_path(parent.path if parent else None, slug)
-        existing = session.exec(
-            select(Collection).where(Collection.path == path)
-        ).first()
+        at_path = select(Collection).where(Collection.path == path)
+        existing = session.exec(at_path).first()
         if existing is None:
-            existing = Collection(
-                name=collection_name(name),
-                slug=slug,
-                parent_id=parent.id if parent else None,
-                path=path,
+            existing, created = _insert_or_adopt(
+                session,
+                Collection(
+                    name=collection_name(name),
+                    slug=slug,
+                    parent_id=parent.id if parent else None,
+                    path=path,
+                ),
+                at_path,
             )
-            session.add(existing)
-            content_changed(session, "collection", (row.id for row in (existing,)))
-            session.commit()
-            session.refresh(existing)
-        elif existing.deleted_at is not None:
+            if created:
+                content_changed(session, NEW_COLLECTION, (existing.id,))
+                session.commit()
+                session.refresh(existing)
+        if existing.deleted_at is not None:
             # Revive a trashed node rather than attaching models to a dead row.
             existing.deleted_at = None
             existing.deleted_by = None
@@ -158,7 +187,7 @@ def resolve_or_create_mirrored_collection(
                 path=collection_child_path(parent_path, slug),
             )
             session.add(existing)
-            content_changed(session, "collection", (row.id for row in (existing,)))
+            content_changed(session, NEW_COLLECTION, (row.id for row in (existing,)))
             session.commit()
             session.refresh(existing)
         elif existing.deleted_at is not None:
@@ -192,16 +221,20 @@ def resolve_or_create_collection_in_transaction(
                 select(Collection).where(Collection.path == path, trashed(Collection))
             ).first()
         if existing is None:
-            existing = Collection(
-                name=collection_name(name),
-                slug=slug,
-                parent_id=parent.id if parent else None,
-                path=path,
+            existing, created = _insert_or_adopt(
+                session,
+                Collection(
+                    name=collection_name(name),
+                    slug=slug,
+                    parent_id=parent.id if parent else None,
+                    path=path,
+                ),
+                select(Collection).where(Collection.path == path),
             )
-            session.add(existing)
-            content_changed(session, "collection", (row.id for row in (existing,)))
-            session.flush()
-        elif existing.deleted_at is not None:
+            if created:
+                content_changed(session, NEW_COLLECTION, (existing.id,))
+                session.flush()
+        if existing.deleted_at is not None:
             existing.deleted_at = None
             existing.deleted_by = None
             session.add(existing)
@@ -257,13 +290,16 @@ def resolve_or_create_tags(session: Session, names: Iterable[str]) -> List[Tag]:
         if slug in seen:
             continue
         seen.add(slug)
-        existing = session.exec(select(Tag).where(Tag.slug == slug)).first()
+        with_slug = select(Tag).where(Tag.slug == slug)
+        existing = session.exec(with_slug).first()
         if existing is None:
-            existing = Tag(name=tag_name(name), slug=slug)
-            session.add(existing)
-            session.commit()
-            session.refresh(existing)
-        elif existing.deleted_at is not None:
+            existing, created = _insert_or_adopt(
+                session, Tag(name=tag_name(name), slug=slug), with_slug
+            )
+            if created:
+                session.commit()
+                session.refresh(existing)
+        if existing.deleted_at is not None:
             # Revive a trashed tag rather than linking a model to a dead row
             # (mirrors resolve_or_create_collection). Otherwise the link points
             # at a tag that list_tags hides via live(Tag) — a ghost tag.
@@ -294,10 +330,12 @@ def resolve_or_create_tags_in_transaction(
                 select(Tag).where(Tag.slug == slug, trashed(Tag))
             ).first()
         if existing is None:
-            existing = Tag(name=tag_name(name), slug=slug)
-            session.add(existing)
-            session.flush()
-        elif existing.deleted_at is not None:
+            existing, _ = _insert_or_adopt(
+                session,
+                Tag(name=tag_name(name), slug=slug),
+                select(Tag).where(Tag.slug == slug),
+            )
+        if existing.deleted_at is not None:
             existing.deleted_at = None
             existing.deleted_by = None
             session.add(existing)

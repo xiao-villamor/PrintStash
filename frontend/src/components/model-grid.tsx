@@ -52,6 +52,7 @@ import { getSessionVersion, requireSessionVersion } from "@/lib/session-transpor
 import {
   libraryBrowseOptions,
   libraryBrowseKeys,
+  libraryPageSize,
   uniqueEntries,
   useLibraryBrowse,
 } from "@/features/library/browse";
@@ -60,6 +61,7 @@ import { modelSelection } from "@/components/library-collection-selection";
 import {
   QUIET_CADENCE,
   afterSettle,
+  scrollQuietWait,
   settleDelay,
   useLibraryAuthority,
 } from "@/features/library/authority";
@@ -1172,7 +1174,10 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       await queryClient.cancelQueries({ queryKey: folderKey, exact: true });
       if (!isCurrent()) return;
       await Promise.all([
-        queryClient.resetQueries(
+        // Re-read every loaded page from a fresh first page and swap them in
+        // together. A reset would drop the grid to its first page while the
+        // rest arrive, collapsing the scroll range under a reading viewer.
+        queryClient.refetchQueries(
           { queryKey: libraryBrowseKeys.pages(browseParams), exact: true },
           { throwOnError: true },
         ),
@@ -1582,6 +1587,9 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     !authority.authorizationChanged &&
     ((currentRefresh === null && (authority.refreshRequired || modelQuery.refreshRequired)) ||
       currentRefresh?.status === "stale");
+  // A refresh can fail into "stale" before React commits its "pending" state,
+  // so the flag alone may never toggle. Each stale attempt re-arms the timer.
+  const staleRefresh = currentRefresh?.status === "stale" ? currentRefresh : null;
   const settleCadence = useRef(QUIET_CADENCE);
   // The timer must survive re-renders, so it reads the latest refresh through a
   // ref instead of depending on an object that is new on every render.
@@ -1595,12 +1603,30 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   useEffect(() => {
     if (!settlesByItself) return;
     const { interval, wait } = settleDelay(settleCadence.current, Date.now());
-    const timer = setTimeout(() => {
+    // Replacing the pages re-renders every card. Wait for the reader to stop
+    // scrolling so the swap does not land in the middle of a gesture.
+    const main = startupContent.current;
+    let scrolledAt = Number.NEGATIVE_INFINITY;
+    const onScroll = () => {
+      scrolledAt = Date.now();
+    };
+    main?.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    let timer: ReturnType<typeof setTimeout>;
+    const settle = () => {
+      const quiet = scrollQuietWait(scrolledAt, Date.now());
+      if (quiet > 0) {
+        timer = setTimeout(settle, quiet);
+        return;
+      }
       settleCadence.current = afterSettle(interval, Date.now());
       settleNow.current();
-    }, wait);
-    return () => clearTimeout(timer);
-  }, [settlesByItself]);
+    };
+    timer = setTimeout(settle, wait);
+    return () => {
+      clearTimeout(timer);
+      main?.removeEventListener("scroll", onScroll, true);
+    };
+  }, [settlesByItself, staleRefresh]);
 
   useLayoutEffect(() => {
     refreshForAuthority.current = () => reading.refresh(refresh);
@@ -3401,6 +3427,11 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
             }}
           />
         )}
+        {/* bg-local paints the background inside the scrolled content, so
+            Chrome sees opaque content and scrolls the grid on the compositor
+            without giving up LCD text. With the background painted behind
+            the scroller, a display at 100% or 125% scaling scrolled on the
+            main thread: every wheel step waited for script, layout and paint. */}
         <main
           ref={startupContent}
           tabIndex={-1}
@@ -3411,7 +3442,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           data-inspector-layout={docView === "models" ? "grid" : undefined}
           data-inspector-compact-dock={(compact && !!inspectorDock) || undefined}
           style={inspectorDockStyle}
-          className="@container/library relative flex min-w-0 flex-1 flex-col overflow-y-auto bg-background pb-24 md:pb-0"
+          className="@container/library relative flex min-w-0 flex-1 flex-col overflow-y-auto bg-background bg-local pb-24 md:pb-0"
           onDragEnter={onMainDragEnter}
           onDragOver={onMainDragOver}
           onDragLeave={onMainDragLeave}
@@ -4136,6 +4167,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                       scrollRef={startupContent}
                       readingRenderers={readingRenderers}
                       readingId="models"
+                      expectedCount={browseTotal}
                       layout="grid"
                       freezeInspectorTracks={inspectorOpen}
                       onInspectorDockChange={receiveInspectorDock}
@@ -4154,8 +4186,10 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
                       folders
                     />
                     <LoadMore
-                      paused={reading.status === "restoring" || !browseReady}
-                      hasMore={hasMore && !continuationBlocked}
+                      // A blocked continuation pauses instead of unmounting, so
+                      // the grid's foot keeps its height through a refresh.
+                      paused={reading.status === "restoring" || !browseReady || continuationBlocked}
+                      hasMore={hasMore}
                       loading={loadingMore}
                       failed={modelQuery.isFetchNextPageError}
                       onClick={loadMore}
@@ -4409,18 +4443,21 @@ function LoadMore({
             ref={sentinel}
             data-load-more-sentinel
             aria-hidden
-            className="pointer-events-none absolute bottom-0 h-[600px] w-full"
+            className="library-load-more-sentinel pointer-events-none absolute bottom-0 w-full"
           />
         )}
-        {loading ? (
-          <span role="status" className="text-xs text-muted-foreground">
-            {uiText("Loading...")}
-          </span>
-        ) : failed ? (
-          <Button variant="outline" onClick={onClick}>
-            {uiText("Retry")}
-          </Button>
-        ) : null}
+        {/* One height for idle, loading and retry, so the foot never moves. */}
+        <div className="flex h-9 items-center justify-center">
+          {loading ? (
+            <span role="status" className="text-xs text-muted-foreground">
+              {uiText("Loading...")}
+            </span>
+          ) : failed ? (
+            <Button variant="outline" onClick={onClick}>
+              {uiText("Retry")}
+            </Button>
+          ) : null}
+        </div>
       </div>
     </Localized>
   );
@@ -4460,8 +4497,7 @@ function viewportPageSize(node: HTMLElement, columns: number, selector: string):
   const gap = Number.isFinite(rowGap) ? rowGap : 0;
   const available = Math.max(0, main.getBoundingClientRect().bottom - firstRect.top);
   const rows = Math.max(1, Math.ceil((available + gap) / (firstRect.height + gap)));
-  // Browse's maximum page size is 100; a taller surface continues automatically.
-  return Math.min(100, columns * rows);
+  return libraryPageSize(columns, rows);
 }
 
 export function ModelGridSkeleton({

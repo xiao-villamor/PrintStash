@@ -11,6 +11,7 @@ from app.db import (
     config_edit_contracts_v2,
     config_edit_contracts_v4,
     config_edit_contracts_v5,
+    config_edit_contracts_v6,
 )
 from app.db import config_edit_contracts_v3 as contract
 
@@ -18,6 +19,7 @@ VERSIONS = [
     (3, contract),
     (4, config_edit_contracts_v4),
     (5, config_edit_contracts_v5),
+    (6, config_edit_contracts_v6),
 ]
 
 
@@ -106,4 +108,10 @@ class TestFields:
         assert contract.EDIT_FIELDS == (
             *config_edit_contracts_v2.EDIT_FIELDS,
             "derivatives_previews_include_poles",
+        )
+
+    def test_version_six_adds_the_pricing_defaults(self) -> None:
+        assert config_edit_contracts_v6.EDIT_FIELDS == (
+            *config_edit_contracts_v5.EDIT_FIELDS,
+            "pricing_defaults",
         )

@@ -9,6 +9,7 @@
 import type * as React from "react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Activity, AlertTriangle, Cpu, Layers, Server, RefreshCw } from "lucide-react";
+import { listingLocation } from "@/lib/task-center";
 import { Link } from "@/lib/link";
 
 import { SettingsCard, SettingsEmptyRow, SettingsSwitch } from "@/components/settings-card";
@@ -35,11 +36,85 @@ import { getSessionVersion, withSessionRequest } from "@/lib/session-transport";
 export type { BackgroundWorkApi } from "@/features/work/queries";
 import { getErrorMessage, userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
-import { currentLocale, knownUiText, uiText } from "@/lib/locale";
+import { currentLocale, knownUiText, uiText, type MessageKey } from "@/lib/locale";
 import { toast } from "@/lib/toast";
 import type { DerivativeKind, JobStatus, WorkDefinition, WorkLane } from "@/types";
 
 const COLLAPSED_FAILURE_COUNT = 5;
+
+const LANE_LABELS = {
+  captions: "work.lane.captions",
+  "derive.light": "work.lane.derive.light",
+  "derive.native": "work.lane.derive.native",
+  expansion: "work.lane.expansion",
+  ingest: "work.lane.ingest",
+  maintenance: "work.lane.maintenance",
+  network: "work.lane.network",
+  notify: "work.lane.notify",
+  periodic: "work.lane.periodic",
+  printing: "work.lane.printing",
+  reconcile: "work.lane.reconcile",
+  search: "work.lane.search",
+  similarity: "work.lane.similarity",
+} satisfies Record<WorkLane["name"], MessageKey>;
+
+const JOB_LABELS = {
+  "administration.audit": "Vault audits",
+  "analytics.project": "Print analytics projection",
+  "analytics.telemetry": "Printer telemetry samples",
+  "analytics.telemetry_summary": "Print telemetry summary",
+  "analytics.insights": "Print insights",
+  "backups.automatic": "Automatic backups",
+  "backups.create": "Backups",
+  "backups.retry_destination": "Backup destination retries",
+  "backups.trash_gc": "Trash and storage garbage collection",
+  "derivatives.canonical_3mf": "Compact 3MF downloads",
+  "derivatives.gcode": "Sliced-file metadata and thumbnails",
+  "derivatives.mesh": "Mesh geometry and thumbnails",
+  "derivatives.previews": "Multi-angle previews",
+  "derivatives.project_conversion": "Slicer project conversions",
+  "derivatives.plates": "3MF plates",
+  "derivatives.project_profile": "3MF project settings",
+  "derivatives.toolpath": "Toolpath previews",
+  "derivatives.viewer_stl": "3D viewer previews",
+  "identity.retention": "Session token retention",
+  "inference.model_download": "Model downloads",
+  "ingestion.archive_inspect": "Archive inspection",
+  "ingestion.archive_selection": "Archive imports",
+  "ingestion.artifact_upload": "Resumable uploads",
+  "ingestion.collection": "Collection imports",
+  "ingestion.inbox_import": "Pending Imports",
+  "ingestion.inbox_resolve": "Pending Import resolution",
+  "ingestion.inbox_retention": "Pending Import retention",
+  "ingestion.library_import": "Library imports",
+  "ingestion.upload": "Uploads",
+  "ingestion.upload_recovery": "Resumable upload expiry",
+  "ingestion.url": "URL imports",
+  "ingestion.url_selection": "Model page imports",
+  "ingestion.samples": "Sample collection",
+  "ingestion.scratch_cleanup": "Ingestion temporary files",
+  "notifications.deliver": "Notifications",
+  "notifications.retention": "Notification history retention",
+  "printing.dispatch": "Fleet dispatch",
+  "printing.history_sync": "Printer history sync",
+  "search.caption": "Captions",
+  "search.caption_queue": "Caption queue",
+  "search.expand": "Search expansion",
+  "search.generation": "Search index builds",
+  "search.index": "Search indexing",
+  "search.project": "Search projection",
+  "search.repair": "Search repair",
+  "similarity.analyze": "Similarity analysis",
+  "similarity.verify": "Similarity verification",
+  "sources.scan": "Library scans",
+  "storage.inventory": "Storage inventory",
+  "storage.migrate": "Vault migrations",
+  "work.housekeeping": "Background work upkeep",
+} satisfies Record<JobStatus["kind"], MessageKey>;
+
+function jobTitle(job: JobStatus): string {
+  return job.label ? knownUiText(job.label) : uiText(JOB_LABELS[job.kind]);
+}
 
 function formatDateTime(value: string): string {
   return new Intl.DateTimeFormat(currentLocale(), {
@@ -163,12 +238,13 @@ function LaneRow({
       if (latestDraft.current === submitted) updateDraft(null);
     }
   }
+  const label = uiText(LANE_LABELS[lane.name]);
   const valid = Number.isInteger(parsed) && parsed >= 1 && parsed <= 64;
   return (
     <li className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:px-5">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-sm">{lane.name}</span>
+          <span className="text-sm">{label}</span>
           {lane.overridden && <Badge variant="secondary">{uiText("Overridden")}</Badge>}
           {lane.partitioned && <Badge variant="outline">{uiText("Per partition")}</Badge>}
         </div>
@@ -187,7 +263,7 @@ function LaneRow({
           max={64}
           className="w-20"
           value={value}
-          aria-label={uiText("Concurrency for {lane}", { lane: lane.name })}
+          aria-label={uiText("Concurrency for {lane}", { lane: label })}
           onChange={(event) => updateDraft(event.target.value)}
         />
         <Button
@@ -306,7 +382,7 @@ function BackgroundWorkView({
 
   function saveLane(lane: WorkLane, concurrency: number | null) {
     return act(`lane:${lane.name}`, { kind: "lane", lane: lane.name, concurrency }, () => {
-      toast.success(uiText("Lane {lane} updated", { lane: lane.name }));
+      toast.success(uiText("Lane {lane} updated", { lane: uiText(LANE_LABELS[lane.name]) }));
     });
   }
 
@@ -517,13 +593,10 @@ function BackgroundWorkView({
                     ? overview.failed_jobs
                     : overview.failed_jobs.slice(0, COLLAPSED_FAILURE_COUNT)
                   ).map((job) => {
-                    const definition = overview.definitions.find(
-                      (entry) => entry.name === job.kind,
-                    );
-                    const jobName = knownUiText(job.label ?? definition?.label ?? job.kind);
+                    const title = jobTitle(job);
                     const retryName = job.artifact
                       ? `${job.artifact.model_name} · ${job.artifact.filename}`
-                      : (job.current_item ?? jobName);
+                      : (job.current_item ?? title);
                     const failedAt = job.finished_at ?? job.updated_at;
                     return (
                       <li
@@ -545,7 +618,7 @@ function BackgroundWorkView({
                             </>
                           ) : (
                             <p className="break-words text-sm font-medium">
-                              {job.current_item ?? jobName}
+                              {job.current_item ?? title}
                             </p>
                           )}
                           <p className="mt-1 text-xs text-muted-foreground">
@@ -555,7 +628,7 @@ function BackgroundWorkView({
                             {uiText("Failed {when}", { when: formatDateTime(failedAt) })}
                           </time>
                           <p className="mt-1 text-xs text-muted-foreground">
-                            {uiText("Work type")}: <span className="font-mono">{job.kind}</span>
+                            {uiText("Work type")}: <span>{uiText(JOB_LABELS[job.kind])}</span>
                           </p>
                         </div>
                         {job.retryable && (
@@ -651,7 +724,7 @@ function BackgroundWorkView({
                     >
                       <span className="text-sm font-medium">{executor.hostname}</span>
                       <Badge variant="outline">{executor.role}</Badge>
-                      <span className="font-mono text-2xs text-muted-foreground">
+                      <span className="text-2xs text-muted-foreground">
                         {uiText("v{value1}", { value1: executor.app_version })}
                       </span>
                       {executor.stale ? (
@@ -678,9 +751,11 @@ function BackgroundWorkView({
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-medium">{definition.label}</span>
-                          <span className="font-mono text-2xs text-muted-foreground">
-                            {definition.lane}
+                          <span className="text-sm font-medium">
+                            {knownUiText(definition.label)}
+                          </span>
+                          <span className="text-2xs text-muted-foreground">
+                            {uiText(LANE_LABELS[definition.lane])}
                           </span>
                           {definition.failed > 0 && (
                             <Badge variant="warning">
@@ -731,7 +806,7 @@ function BackgroundWorkView({
                             <span className="block text-sm font-medium">
                               {derivativeLabel(kind)}
                             </span>
-                            <span className="font-mono text-2xs text-muted-foreground">{kind}</span>
+                            <span className="text-2xs text-muted-foreground">{kind}</span>
                           </span>
                           <div className="flex gap-2">
                             <Button
@@ -769,9 +844,11 @@ function BackgroundWorkView({
         busy={busy.has("confirm")}
         title={
           pending?.kind === "cancel"
-            ? uiText("Cancel queued {label} Jobs?", { label: pending.definition.label })
+            ? uiText("Cancel queued {label} Jobs?", {
+                label: knownUiText(pending.definition.label),
+              })
             : pending?.kind === "cancel-job"
-              ? uiText("Cancel {label}?", { label: pending.job.label ?? pending.job.kind })
+              ? uiText("Cancel {label}?", { label: jobTitle(pending.job) })
               : uiText("Regenerate every {kind}?", {
                   kind: pending?.kind === "regenerate" ? pending.derivative : "",
                 })
@@ -824,13 +901,13 @@ function ActiveWorkJobs({
           {jobsState.jobs.map((job) => (
             <li key={job.job_id} className="settings-list-row">
               <div className="min-w-0 flex-1">
-                <p className="settings-list-title">{job.label ?? job.kind}</p>
+                <p className="settings-list-title">{jobTitle(job)}</p>
                 <p className="settings-list-meta">
                   {job.kind === "backups.create" || job.kind === "backups.automatic" ? (
                     <>
                       {job.stage ? uiText(job.stage) : uiText("Waiting for a worker")}
                       {job.stage === "publishing" && job.current_item
-                        ? ` · ${knownUiText(job.current_item)}`
+                        ? ` · ${job.current_item}`
                         : ""}
                       {job.total !== null && job.stage === "archiving"
                         ? ` · ${job.processed} / ${job.total}`
@@ -838,8 +915,13 @@ function ActiveWorkJobs({
                     </>
                   ) : (
                     <>
-                      {job.current_item ??
-                        (job.stage ? uiText(job.stage) : uiText("Waiting for a worker"))}
+                      {job.current_item
+                        ? job.kind === "sources.scan" && job.stage === "discovering"
+                          ? listingLocation(job.current_item)
+                          : job.current_item
+                        : job.stage
+                          ? uiText(job.stage)
+                          : uiText("Waiting for a worker")}
                       {job.total !== null ? ` · ${job.processed} / ${job.total}` : ""}
                     </>
                   )}
@@ -853,7 +935,7 @@ function ActiveWorkJobs({
                 {job.progress !== null && (
                   <div
                     role="progressbar"
-                    aria-label={job.label ?? job.kind}
+                    aria-label={jobTitle(job)}
                     aria-valuenow={job.progress}
                     aria-valuemin={0}
                     aria-valuemax={100}

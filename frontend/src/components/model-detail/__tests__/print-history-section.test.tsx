@@ -25,7 +25,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import { PrintHistorySection } from "@/components/model-detail/print-history-section";
 import { queryKeys } from "@/lib/query-client";
-import { aPrinter } from "@/test-support/factories";
+import { aPrinter, printerCapabilities } from "@/test-support/factories";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import type { FileRead, ModelPrintJobRead } from "@/types";
 
@@ -149,6 +149,34 @@ afterEach(() => {
 });
 
 describe("PrintHistorySection", () => {
+  it.each([
+    ["operator_marked_failed", "Eine Bedienperson hat diesen Druck als fehlgeschlagen markiert."],
+    ["provider_job_disappeared", "Der Drucker meldet diesen Druckauftrag nicht mehr."],
+    ["printer_not_ready", "Der Drucker ist nicht bereit. Prüfe seinen aktuellen Status."],
+  ])("localizes the recorded failure code %s", (error, label) => {
+    renderHistory({ locale: "de", jobs: [aPrintJob({ state: "failed", error })] });
+
+    expect(screen.getByText(label)).toBeVisible();
+  });
+
+  it.each([
+    { source: "manual" as const, error: "operator_marked_failed" },
+    { source: "printer" as const, error: "Open" },
+  ])("preserves recorded failure text $error from $source", ({ source, error }) => {
+    renderHistory({ locale: "de", jobs: [aPrintJob({ state: "failed", source, error })] });
+
+    expect(screen.getByText(error)).toBeVisible();
+  });
+
+  it("keeps an unknown printer code in the localized failure message", () => {
+    renderHistory({
+      locale: "de",
+      jobs: [aPrintJob({ state: "failed", error: "new_printer_detail" })],
+    });
+
+    expect(screen.getByText(/Fehler: new_printer_detail$/)).toBeVisible();
+  });
+
   it("labels a partial stopped-run cost in its original currency", async () => {
     renderHistory({
       jobs: [
@@ -480,6 +508,37 @@ describe("PrintHistorySection", () => {
           requestsWithMethod("POST").some((call) => call.url.includes("import-printer/4")),
         ).toBe(true),
       );
+    });
+
+    it("offers only the printers that keep a history", async () => {
+      // History import is a provider capability, not a Moonraker feature: a
+      // Centauri Carbon keeps one, a PrusaLink printer does not.
+      const user = userEvent.setup();
+      const printers = [
+        aPrinter({ id: 4, name: "Voron" }),
+        aPrinter({
+          id: 5,
+          name: "Carbon",
+          provider: "elegoo_centauri",
+        }),
+        aPrinter({
+          id: 6,
+          name: "Mini",
+          provider: "prusalink",
+          capabilities: printerCapabilities({ can_import_history: false }),
+        }),
+      ];
+      renderHistory({
+        seed: [[queryKeys.printers, printers]],
+        routes: { "GET /api/v1/printers": json(printers) },
+      });
+      await user.click(screen.getByRole("button", { name: "Import from printer" }));
+
+      await user.click(await screen.findByRole("button", { name: /^Printer$/ }));
+
+      expect(screen.getByRole("option", { name: "Voron" })).toBeVisible();
+      expect(screen.getByRole("option", { name: "Carbon" })).toBeVisible();
+      expect(screen.queryByRole("option", { name: "Mini" })).toBeNull();
     });
 
     it("offers manual entry when no printer can supply history", async () => {

@@ -68,7 +68,10 @@ METHOD_ARGS: dict[str, tuple] = {
     "server_info": (),
     "server_config": (),
     "printer_config": (),
+    "print_history": (),
 }
+# Keyword-only arguments, for the methods that take them.
+METHOD_KWARGS: dict[str, dict] = {"print_history": {"since": None, "limit": 1}}
 
 ALL_PROVIDERS = list(PrinterProvider)
 
@@ -96,7 +99,9 @@ DELEGATING_PROVIDERS = [
 
 @pytest.mark.parametrize("provider", ALL_PROVIDERS)
 class TestProviderConformance:
-    def test_registry_builds_the_registered_adapter_from_its_typed_config(self, provider):
+    def test_registry_builds_the_registered_adapter_from_its_typed_config(
+        self, provider
+    ):
         adapter = PROVIDERS[provider]
         config = adapter.config_from_model(_printer(provider))
         assert config.provider_id.value == provider.value
@@ -139,7 +144,9 @@ class TestProviderConformance:
             if caps.supports(capability):
                 continue
             with pytest.raises(ProviderError) as exc:
-                await getattr(client, method)(*METHOD_ARGS[method])
+                await getattr(client, method)(
+                    *METHOD_ARGS[method], **METHOD_KWARGS.get(method, {})
+                )
             assert exc.value.code == "operation_not_supported_for_provider", method
 
     def test_methods_are_awaitable(self, provider):
@@ -200,5 +207,7 @@ class TestTransportFaults:
             if not caps.supports(capability):
                 continue
             with pytest.raises(ProviderError) as exc:
-                await getattr(client, method)(*METHOD_ARGS[method])
+                await getattr(client, method)(
+                    *METHOD_ARGS[method], **METHOD_KWARGS.get(method, {})
+                )
             assert exc.value.code, method

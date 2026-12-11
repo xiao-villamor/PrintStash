@@ -72,7 +72,7 @@ class MockState:
         self.config_save_unconfirmed = False
         self.history: list[dict] = []
         self._job_id = 0
-        self._job_started_at = 0.0
+        self._job_started_at: float | None = None
         # Moonraker's ``spoolman`` component: the active spool, and every spool
         # made active while the current job ran (reported as ``spool_ids``).
         self.active_spool_id: int | None = None
@@ -217,17 +217,20 @@ class MockState:
 
     def _record_history(self) -> None:
         self._job_id += 1
+        ended = time.time()
         self.history.insert(
             0,
             {
-                "job_id": str(self._job_id),
+                "job_id": f"{self._job_id:06X}",
                 "filename": self.sim.filename,
                 "status": "completed",
                 "filament_used": self.sim.total_mm,
                 "print_duration": self.sim.total_seconds,
                 "total_duration": self.sim.total_seconds,
-                "start_time": self._job_started_at,
-                "end_time": time.time(),
+                "start_time": self._job_started_at
+                if self._job_started_at is not None
+                else ended - self.sim.total_seconds,
+                "end_time": ended,
                 "auxiliary_data": [
                     {
                         "provider": "spoolman",
@@ -525,9 +528,21 @@ def create_app(
         return ok({"spool_id": state.active_spool_id})
 
     @app.get("/server/history/list")
-    async def history_list(limit: int = 50) -> JSONResponse:
-        jobs = state.history[:limit]
-        return ok({"count": len(state.history), "jobs": jobs})
+    async def history_list(
+        limit: int = 50, order: str = "desc", since: float | None = None
+    ) -> JSONResponse:
+        # Moonraker lists newest first unless asked otherwise, and ``since``
+        # keeps only runs that started after it.
+        jobs = [
+            job for job in state.history if since is None or job["start_time"] > since
+        ]
+        if order == "asc":
+            jobs.reverse()
+        return ok({"count": len(jobs), "jobs": jobs[:limit]})
+
+    @app.get("/server/history/totals")
+    async def history_totals() -> JSONResponse:
+        return ok({"job_totals": {"total_jobs": len(state.history)}})
 
     # -- Moonraker WebSocket ------------------------------------------------
 

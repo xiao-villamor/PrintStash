@@ -71,6 +71,15 @@ describe("ConfirmModal", () => {
     expect(screen.getByRole("button", { name: "Keep model" })).toBeEnabled();
   });
 
+  it("shows the field a confirmation asks for inside the dialog", () => {
+    open({ children: <input aria-label="Type the model name" /> });
+
+    // A typed-name confirmation is useless if its field never reaches the dialog.
+    expect(screen.getByRole("dialog")).toContainElement(
+      screen.getByRole("textbox", { name: "Type the model name" }),
+    );
+  });
+
   it("dismisses without acting when the cancel button is pressed", () => {
     const handlers = open();
 

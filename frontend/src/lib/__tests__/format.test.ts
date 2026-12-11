@@ -1,6 +1,13 @@
 /** Display formats follow the selected application locale, not browser defaults. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatBytes, formatNumber, parseApiInstant, timeAgo, timeAgoShort } from "@/lib/format";
+import {
+  formatBytes,
+  formatNumber,
+  parseApiInstant,
+  parseDecimalInput,
+  timeAgo,
+  timeAgoShort,
+} from "@/lib/format";
 import { formatCurrency } from "@/lib/currency";
 import { setLocale } from "@/lib/locale";
 afterEach(() => {
@@ -46,5 +53,26 @@ describe("localized display", () => {
     expect(METADATA_FIELDS.find((option) => option.id === "printer_profile")?.label).toBe(
       "Perfil de impresora",
     );
+  });
+});
+
+describe("parseDecimalInput", () => {
+  it.each([
+    { input: " 0 ", expected: 0 },
+    { input: " ,65 ", expected: 0.65 },
+    { input: ".65", expected: 0.65 },
+    { input: "19.", expected: 19 },
+    { input: "1e-7", expected: 0.0000001 },
+  ])("reads the decimal input $input", ({ input, expected }) => {
+    expect(parseDecimalInput(input)).toBe(expected);
+  });
+
+  it.each([
+    { label: "empty", input: "" },
+    { label: "separator only", input: "," },
+    { label: "internal spaces", input: "1 234,56" },
+    { label: "out of range", input: "9".repeat(309) },
+  ])("rejects $label decimal input", ({ input }) => {
+    expect(parseDecimalInput(input)).toBeNull();
   });
 });

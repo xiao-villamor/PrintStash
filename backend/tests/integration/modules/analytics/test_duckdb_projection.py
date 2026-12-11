@@ -154,3 +154,25 @@ class TestProjectPrintJobs:
             pass
 
         assert projection_matches(db_session, path) is False
+
+    def test_moves_a_print_out_of_its_previous_month(
+        self, db_session, make_model, make_file, make_printer, make_print_job, tmp_path
+    ):
+        job = make_print_job(
+            make_file(make_model()),
+            printer=make_printer(),
+            state=PrintJobState.COMPLETED,
+            finished_at=datetime(2026, 1, 15),
+        )
+        path = tmp_path / "analytics.duckdb"
+        project_print_jobs(db_session, path)
+        db_session.commit()
+        job.finished_at = datetime(2026, 3, 15)
+        db_session.add(job)
+        db_session.commit()
+
+        project_print_jobs(db_session, path)
+        db_session.commit()
+
+        assert projected_monthly_totals(path) == monthly_printer_totals(db_session)
+        assert [month.month.month for month in projected_monthly_totals(path)] == [3]

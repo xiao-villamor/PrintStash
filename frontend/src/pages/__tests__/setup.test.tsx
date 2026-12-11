@@ -63,6 +63,7 @@ const status: SetupStatus = {
   current_backup_s3_bucket: "",
   current_backup_s3_endpoint_url: "",
   current_backup_s3_region: "auto",
+  telemetry_sampling: { enabled: false, interval: "30s", available: true },
   configured_at: null,
 };
 
@@ -230,11 +231,27 @@ async function reachStorage() {
   return user;
 }
 
-async function continueToReview(user: ReturnType<typeof userEvent.setup>) {
+async function continueToTelemetry(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Continue" }));
   await screen.findByRole("heading", { name: "Customize previews" });
   await user.click(screen.getByRole("button", { name: "Continue" }));
+  await screen.findByRole("heading", { name: "Record printer telemetry" });
+}
+
+async function continueToReview(user: ReturnType<typeof userEvent.setup>) {
+  await continueToTelemetry(user);
+  await user.click(screen.getByRole("button", { name: "Continue" }));
   await screen.findByRole("heading", { name: "Review before creating your account" });
+}
+
+function telemetryReview(heading: HTMLElement): HTMLElement {
+  const section = heading.closest("section");
+  if (!section) throw new Error("the Telemetry review heading is outside a section");
+  return section;
+}
+
+function submittedBody() {
+  return vi.mocked(deps.completeSetup).mock.calls[0]?.[0];
 }
 
 beforeEach(() => {
@@ -255,7 +272,7 @@ describe("SetupPage", () => {
       screen.getByRole("heading", { name: "Create your administrator account", level: 1 }),
     ).toBeVisible();
     const progress = screen.getByRole("list", { name: "Setup progress" });
-    expect(within(progress).getAllByRole("listitem")).toHaveLength(4);
+    expect(within(progress).getAllByRole("listitem")).toHaveLength(5);
     expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Account");
     const fields = screen.getAllByRole("textbox").map((field) => field.getAttribute("id"));
     expect(fields.indexOf("setup-username")).toBeLessThan(fields.indexOf("setup-email"));
@@ -407,6 +424,7 @@ describe("SetupPage", () => {
     expect(within(views).getByRole("option", { name: "4 angled views" })).toBeInTheDocument();
     await user.selectOptions(views, "oblique-poles");
     await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
     const review = within(
       screen.getByRole("group", { name: "Review before creating your account" }),
     );
@@ -416,6 +434,79 @@ describe("SetupPage", () => {
     expect(screen.getByRole("radio", { name: "Sage" })).toBeChecked();
     expect(screen.getByRole("switch", { name: "Floor grid" })).not.toBeChecked();
     expect(screen.getByRole("combobox", { name: "Preview views" })).toHaveValue("oblique-poles");
+  });
+  it("offers telemetry as the fourth step, before review", async () => {
+    const user = await reachStorage();
+    await continueToTelemetry(user);
+
+    const progress = screen.getByRole("list", { name: "Setup progress" });
+    expect(
+      within(progress)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Account", "Storage", "Appearance", "4Telemetry", "5Review"]);
+    expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Telemetry");
+    expect(screen.getByRole("switch", { name: "Record printer telemetry" })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: /^30 seconds/ })).toBeChecked();
+    expect(screen.queryByText(/no analytics store/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("heading", { name: "Customize previews" })).toBeVisible();
+  });
+  it("starts from the deployment's sampling choice", async () => {
+    vi.mocked(deps.getSetupStatus).mockResolvedValue({
+      ...status,
+      telemetry_sampling: { enabled: true, interval: "5s", available: true },
+    });
+    const user = await reachStorage();
+    await continueToTelemetry(user);
+
+    expect(screen.getByRole("switch", { name: "Record printer telemetry" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /^5 seconds/ })).toBeChecked();
+  });
+  it("explains a choice this deployment cannot sample yet", async () => {
+    vi.mocked(deps.getSetupStatus).mockResolvedValue({
+      ...status,
+      telemetry_sampling: { enabled: false, interval: "30s", available: false },
+    });
+    const user = await reachStorage();
+    await continueToTelemetry(user);
+
+    expect(screen.getByText(/no analytics store/)).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Record printer telemetry" })).toBeEnabled();
+  });
+  it("sends the chosen sampling with the new account", async () => {
+    const user = await reachStorage();
+    await continueToTelemetry(user);
+    await user.click(screen.getByRole("switch", { name: "Record printer telemetry" }));
+    await user.click(screen.getByRole("radio", { name: /^60 seconds/ }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+
+    const telemetry = within(
+      telemetryReview(await screen.findByRole("heading", { name: "Telemetry" })),
+    );
+    expect(telemetry.getByText("On")).toBeVisible();
+    expect(telemetry.getByText("60 seconds")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Edit telemetry" }));
+    expect(screen.getByRole("switch", { name: "Record printer telemetry" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /^60 seconds/ })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(await screen.findByRole("button", { name: "Create account" }));
+
+    await waitFor(() => expect(currentPath()).toBe("/getting-started"));
+    expect(submittedBody()?.telemetry_sampling).toEqual({ enabled: true, interval: "60s" });
+  });
+  it("leaves sampling to the deployment when the step is untouched", async () => {
+    const user = await reachStorage();
+    await continueToReview(user);
+    const telemetry = within(telemetryReview(screen.getByRole("heading", { name: "Telemetry" })));
+    expect(telemetry.getByText("Off")).toBeVisible();
+    expect(telemetry.queryByText("Sample every")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    await waitFor(() => expect(currentPath()).toBe("/getting-started"));
+    expect(submittedBody()).not.toHaveProperty("telemetry_sampling", expect.anything());
   });
   it("opens Getting started for the authenticated administrator", async () => {
     const user = await reachStorage();

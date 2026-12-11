@@ -12,6 +12,7 @@ import {
   type Modifier,
 } from "@dnd-kit/core";
 import { Box } from "lucide-react";
+import { useCollectionDragAccessibility } from "@/lib/i18n";
 import { captureModelDrag, type ModelDrag } from "@/lib/model-dnd";
 import { displayModelName } from "@/lib/display-name";
 import type { ModelListItem } from "@/types";
@@ -28,6 +29,11 @@ const besidePointer: Modifier = ({ activatorEvent, activeNodeRect, transform }) 
   };
 };
 
+// Module-level: dnd-kit memoizes sensors by these options' identity. A literal
+// gave every render new sensors, a new drag context and new listeners for each
+// draggable card, which re-rendered every card whenever the grid did.
+const MOUSE_SENSOR_OPTIONS = { activationConstraint: { distance: 6 } };
+
 /** Keep gallery feedback inside the page while leaving file drops native. */
 export function ModelGalleryDrag({
   children,
@@ -36,7 +42,8 @@ export function ModelGalleryDrag({
   children: ReactNode;
   onMove: (source: ModelDrag, path: string) => void | Promise<void>;
 }) {
-  const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }));
+  const accessibility = useCollectionDragAccessibility();
+  const sensors = useSensors(useSensor(MouseSensor, MOUSE_SENSOR_OPTIONS));
   const draggedLink = useRef<HTMLAnchorElement | null>(null);
   const [active, setActive] = useState<{
     source: ModelDrag;
@@ -98,6 +105,7 @@ export function ModelGalleryDrag({
 
   return (
     <DndContext
+      accessibility={accessibility}
       sensors={sensors}
       collisionDetection={pointerWithin}
       onDragStart={onDragStart}

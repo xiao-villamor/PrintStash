@@ -116,6 +116,7 @@ class TestCapability:
             "server_config",
             "printer_config",
             "material_state",
+            "print_history",
         ]
 
 
@@ -215,6 +216,7 @@ class TestProviderCapabilities:
             ("can_send_gcode", Capability.SEND_GCODE),
             ("can_measure_consumption", Capability.MEASURED_CONSUMPTION),
             ("can_report_material_state", Capability.MATERIAL_STATE),
+            ("can_import_history", Capability.PRINT_HISTORY),
         ],
     )
     def test_exposes_each_capability_as_its_own_flag(
@@ -259,6 +261,7 @@ class TestProviderCapabilities:
             "can_send_gcode",
             "can_measure_consumption",
             "can_report_material_state",
+            "can_import_history",
         }
         assert all(flags.values())
 

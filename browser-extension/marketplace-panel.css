@@ -71,6 +71,34 @@ iframe {
   border-radius: var(--radius-lg);
   background: var(--card);
   box-shadow: var(--launcher-shadow);
+  /* The panel grows out of the launcher's corner and returns along the same path. */
+  transform-origin: bottom right;
+  transition-property: opacity, transform;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out);
+}
+
+iframe[data-state="closed"] {
+  opacity: 0;
+  transform: scale(var(--scale-content-enter));
+}
+
+.shell[data-corner="bottom-left"] iframe {
+  transform-origin: bottom left;
+}
+
+.shell[data-corner="top-right"] iframe {
+  transform-origin: top right;
+}
+
+.shell[data-corner="top-left"] iframe {
+  transform-origin: top left;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  iframe {
+    transition: none;
+  }
 }
 
 .shell[data-corner$="left"] iframe {

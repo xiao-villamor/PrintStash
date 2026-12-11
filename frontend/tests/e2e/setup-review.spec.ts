@@ -86,6 +86,8 @@ test.describe("first-run setup review", () => {
       await page.getByRole("button", { name: "Continue" }).click();
       await expect(page.getByRole("heading", { name: "Customize previews" })).toBeVisible();
       await page.getByRole("button", { name: "Continue" }).click();
+      await expect(page.getByRole("heading", { name: "Record printer telemetry" })).toBeVisible();
+      await page.getByRole("button", { name: "Continue" }).click();
       await expect(
         page.getByRole("heading", { name: "Review before creating your account" }),
       ).toBeVisible();
@@ -99,6 +101,8 @@ test.describe("first-run setup review", () => {
       await page.getByLabel("Data directory").fill("/data/new-files");
       await page.getByRole("button", { name: "Continue" }).click();
       await expect(page.getByRole("heading", { name: "Customize previews" })).toBeVisible();
+      await page.getByRole("button", { name: "Continue" }).click();
+      await expect(page.getByRole("heading", { name: "Record printer telemetry" })).toBeVisible();
       await page.getByRole("button", { name: "Continue" }).click();
       await expect(
         page.getByRole("heading", { name: "Review before creating your account" }),

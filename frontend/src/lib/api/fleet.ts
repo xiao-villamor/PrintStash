@@ -51,10 +51,12 @@ export function enqueueFleetJob(payload: QueueJobCreate): Promise<PrintJobRead> 
 export function checkFleetCompatibility(
   fileId: number,
   printerIds: number[],
+  plateIndex?: number,
 ): Promise<CompatibilityRead> {
   return sendJson<CompatibilityRead>("/api/v1/fleet/compatibility", "POST", {
     file_id: fileId,
     printer_ids: printerIds,
+    plate_index: plateIndex,
   });
 }
 
@@ -86,6 +88,15 @@ export function resolveFleetJob(
   resolution: "cancelled" | "failed",
 ): Promise<PrintJobRead> {
   return sendJson<PrintJobRead>(`/api/v1/fleet/queue/${id}/resolve`, "POST", { resolution });
+}
+
+export function resolveDispatchOutcome(
+  id: number,
+  resolution: "printed" | "did_not_print",
+): Promise<PrintJobRead> {
+  return sendJson<PrintJobRead>(`/api/v1/fleet/queue/${id}/resolve-dispatch`, "POST", {
+    resolution,
+  });
 }
 
 export function updatePrinterRouting(id: number, payload: PrinterRoutingUpdate) {

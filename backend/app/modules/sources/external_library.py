@@ -107,7 +107,9 @@ logger = get_logger(__name__)
 # the hash compare in _reindex_changed still catches any genuine edit on the
 # next size change, so this only trades a re-hash storm for the cheap skip.
 _MTIME_TOLERANCE_S = 2.0
-_PROGRESS_FLUSH_INTERVAL_S = 0.25
+# A scan's progress is a Job write and a notice to every open Tasks panel; once
+# a second is as often as a person can read it.
+_PROGRESS_FLUSH_INTERVAL_S = 1.0
 _PROGRESS_PERCENT_STEP = 1
 
 _PINNED_READ_PATHS: contextvars.ContextVar[dict[str, Path] | None] = (

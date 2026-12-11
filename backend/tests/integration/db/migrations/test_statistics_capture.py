@@ -59,7 +59,8 @@ class TestStatisticsCaptureMigration:
                 )
 
             command.downgrade(config, _PREVIOUS)
-            with Session(engine) as session:
+            # Today's model maps columns added after _PREVIOUS.
+            with orm_writable(engine), Session(engine) as session:
                 assert (
                     session.get(AnalyticsChange, (AnalyticsFactKind.MODEL, model_id))
                     is None
