@@ -180,7 +180,7 @@ describe("OverviewDashboard", () => {
     expect(ender).toHaveTextContent("€1.50");
   });
 
-  it("keeps zero and unpriced printers visible in the cost panel", async () => {
+  it("distinguishes a recorded zero from a missing cost in the printer panel", async () => {
     const panel: DashboardPanel = {
       ...UNSCOPED,
       id: "cost",
