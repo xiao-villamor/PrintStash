@@ -321,6 +321,8 @@ const ERROR_MESSAGES = {
   derivative_group_disabled: "Derivative processing is disabled by the administrator.",
   canonical_3mf_unavailable:
     "This PrintStash server was built without the compact 3MF writer. Download the original instead.",
+  conversion_acknowledgement_required:
+    "The conversion report must be reviewed again before opening or downloading this project.",
   project_conversion_unavailable:
     "This PrintStash server was built without the slicer project converter. Download the original instead.",
   backup_retry_cancelled: "The retry was cancelled before it published a copy.",

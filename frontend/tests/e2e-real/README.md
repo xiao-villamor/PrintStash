@@ -309,6 +309,7 @@ sends no further setup probe.
   draft and explicitly save revised changes without replacing untouched settings.
 
 - `production-costing.spec.ts`: normalizes filament spool pricing, configures printer expenses, uses Moonraker print measurements, and verifies saved per-piece estimates and reusable pricing rates.
+- `project-profile.spec.ts` checks saved project settings and, with the native converter available, reviews and acknowledges a converted 3MF before download or handoff.
 - `profiles.spec.ts` covers selecting a printer model and nozzle, saving the
   operating cost defaults, and reloading custom overrides. Two editors per
   preset kind also recover a conflict while preserving the other editor's notes.

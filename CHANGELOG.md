@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- 3MF conversions identify the slicer that saved a project and refuse conflicting signatures. Review what the target slicer may change before downloading a conversion or opening it in a slicer.
+
 ## 0.17.1
 
 ### Added

@@ -35,6 +35,7 @@ pub mod error;
 pub mod measure;
 mod package;
 mod project;
+mod project_report;
 pub mod scene;
 mod stl;
 mod topology;
@@ -56,6 +57,7 @@ pub use measure::{
 };
 pub use package::Inflation;
 pub use project::{ProjectConversion, ProjectConversionError, convert_project};
+pub use project_report::ConversionReport;
 pub use scene::{Affine, ObjectType, Resource, ResourceKey, Scene};
 pub use stl::export_stl;
 
