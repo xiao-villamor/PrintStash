@@ -1,10 +1,13 @@
-"""The ``printing.dispatch`` Job: route queued fleet work onto free printers.
+"""Printing Jobs: fleet dispatch and printer history sync.
+
+The ``printing.dispatch`` Job routes queued fleet work onto free printers.
+``printing.history_sync`` reads each printer's own history
+(:mod:`app.modules.printing.history_sync`).
 
 Dispatch is one drain over the whole queue, because routing is a fleet-wide
 decision (which printer, in what order). The lane is global with concurrency
-one, so exactly one dispatcher runs across every process; at the start of each
-drain, any job it finds left mid-upload was therefore stranded by a dispatcher
-that died, and is settled as ``dispatch_outcome_unknown`` (never retried
+one. Immediate and queued starts share a database lease; attempts that exceed
+the lease age are settled as ``dispatch_outcome_unknown`` (never retried
 automatically: the printer may already be printing it).
 
 A drain that finds nothing it can route (every printer busy) parks the source
@@ -19,8 +22,15 @@ from datetime import datetime
 from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
-from app.db.models import JobKind, LaneName, PrintJob, PrintJobState, WorkPriority
+from app.db.models import (
+    JobKind,
+    LaneName,
+    PrintJob,
+    PrintJobState,
+    WorkPriority,
+)
 from app.db.scopes import live
+from app.modules.printing.dispatch_leases import stranded_attempts
 from app.modules.work.async_steps import run_async
 from app.modules.work.contracts import JobContext, JobDefinition, Step, WorkItem
 from app.modules.work.sources import clear_idle, idle_window, mark_idle
@@ -67,20 +77,17 @@ class DispatchSource:
         queued = select(PrintJob.id).where(
             PrintJob.state == PrintJobState.QUEUED,
             col(PrintJob.dispatch_claimed_at).is_(None),
+            col(PrintJob.hold_reason).is_(None),
             live(PrintJob),
         )
-        stranded = select(PrintJob.id).where(
-            PrintJob.state == PrintJobState.UPLOADING,
-            col(PrintJob.dispatch_claimed_at).is_not(None),
-            live(PrintJob),
-        )
+        stranded = stranded_attempts(now).limit(1)
         parked = idle_window(session, JobKind.PRINTING_DISPATCH)
         if parked is not None and now < parked[1]:
             # Parked: only work queued since the drain gave up can wake it.
             queued = queued.where(PrintJob.created_at > parked[0])
         if (
             session.exec(queued.limit(1)).first() is None
-            and session.exec(stranded.limit(1)).first() is None
+            and session.exec(stranded).first() is None
         ):
             return []
         return [WorkItem(subject_key=SUBJECT, priority=WorkPriority.INTERACTIVE)]
@@ -136,7 +143,7 @@ def scheduler_snapshot() -> dict[str, object]:
         latest = session.exec(
             select(Job)
             .where(Job.kind == JobKind.PRINTING_DISPATCH)
-            .order_by(col(Job.updated_at).desc())
+            .order_by(col(Job.updated_at).desc(), col(Job.id).desc())
             .limit(1)
         ).first()
         result = json.loads(latest.status_json).get("result") or {} if latest else {}
@@ -148,7 +155,15 @@ def scheduler_snapshot() -> dict[str, object]:
         }
 
 
+def _sync_history(ctx: JobContext) -> None:
+    from app.modules.printing import history_sync
+
+    history_sync.run_step(ctx, provider_builder())
+
+
 def definitions() -> list[JobDefinition]:
+    from app.modules.printing.history_sync import HistorySyncSource
+
     return [
         JobDefinition(
             name=JobKind.PRINTING_DISPATCH,
@@ -158,5 +173,14 @@ def definitions() -> list[JobDefinition]:
             retry=lambda _session, _subject: True,
             label="Fleet dispatch",
             drain=True,
-        )
+        ),
+        # Printer I/O, one printer per Job: network-bound like URL imports,
+        # and kept off the single global dispatch lane.
+        JobDefinition(
+            name=JobKind.PRINTING_HISTORY_SYNC,
+            lane=LaneName.NETWORK,
+            steps=(Step(f"{JobKind.PRINTING_HISTORY_SYNC.value}.read", _sync_history),),
+            source=HistorySyncSource(),
+            label="Printer history sync",
+        ),
     ]

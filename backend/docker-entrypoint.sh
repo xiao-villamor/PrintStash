@@ -70,6 +70,23 @@ validate_id PGID "$PGID"
 PUID=$(canonicalize_id "$PUID")
 PGID=$(canonicalize_id "$PGID")
 
+# DuckDB's PyPI wheel needs an x86-64-v3 CPU (AVX2, BMI2, FMA); on an older one
+# its first such instruction kills the whole process (issue #769). The amd64
+# image also carries a baseline build of the same release; put it ahead of the
+# venv's when glibc reports the CPU below x86-64-v3. The entrypoint runs again
+# after dropping privileges, so add the path once.
+duckdb_baseline=$(/app/.venv/bin/python -m app.modules.analytics.duckdb_build)
+if [ -n "$duckdb_baseline" ]; then
+  case ":${PYTHONPATH:-}:" in
+    *":$duckdb_baseline:"*) ;;
+    *)
+      echo "PrintStash: CPU below x86-64-v3; using the baseline DuckDB build" >&2
+      PYTHONPATH="$duckdb_baseline${PYTHONPATH:+:$PYTHONPATH}"
+      export PYTHONPATH
+      ;;
+  esac
+fi
+
 if [ "$(id -u)" = "0" ]; then
   requested_identity="$PUID:$PGID"
 
@@ -110,6 +127,13 @@ if [ "$(id -u)" = "0" ]; then
       \( ! -uid "$PUID" -o ! -gid "$PGID" \) \
       -exec chown -h "$requested_identity" {} +
   done
+  # No other identity needs PrintStash's data. The all-in-one image runs its
+  # camera gateway as one, and files are created world-readable, so close each
+  # root to others; PGID keeps whatever access the operator gave it. Change
+  # only a root that differs, as above.
+  find "$data_root" "$data_root/db" "$files_dir" "$thumb_dir" "$staging_dir" \
+    "$backup_dir" "$artifact_cache_dir" "$embedding_cache_dir" -maxdepth 0 \
+    \( -perm -o=r -o -perm -o=w -o -perm -o=x \) -exec chmod o-rwx {} +
   # A dropped numeric identity has no group memberships of its own, so a GPU
   # handed in as /dev/dri would be visible but unopenable: its nodes belong to
   # the host's render/video group. Keep every group that owns a GPU node, and

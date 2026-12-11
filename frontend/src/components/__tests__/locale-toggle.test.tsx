@@ -89,9 +89,13 @@ describe("LocaleToggle", () => {
 
   it.each([
     { label: "ArrowDown", keys: "{ArrowDown}", expected: "Español" },
-    { label: "ArrowUp", keys: "{ArrowUp}", expected: "Español" },
+    {
+      label: "ArrowUp",
+      keys: "{ArrowUp}",
+      expected: localeDefinitions[SUPPORTED_LOCALES.at(-1)!].name,
+    },
     { label: "Home", keys: "{End}{Home}", expected: "English" },
-    { label: "End", keys: "{End}", expected: "Español" },
+    { label: "End", keys: "{End}", expected: localeDefinitions[SUPPORTED_LOCALES.at(-1)!].name },
   ])("moves to a language with $label", async ({ keys, expected }) => {
     const user = userEvent.setup();
     renderToggle();

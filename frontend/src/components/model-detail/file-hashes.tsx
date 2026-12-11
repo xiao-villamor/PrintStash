@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n";
+import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import type { FileRead } from "@/types";
 
@@ -18,7 +19,7 @@ export function HashValue({
   const [copied, setCopied] = useState(false);
   async function copy() {
     try {
-      await navigator.clipboard.writeText(sha);
+      await copyText(sha);
       setCopied(true);
     } catch {
       setCopied(false);

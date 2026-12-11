@@ -2,15 +2,20 @@
 
 from datetime import datetime, timezone
 
+import pytest
+from printstash_core.printers.moonraker_runs import run_from_history_job
 from sqlmodel import select
 
 from app.db.models import FileType, PrintJob
-from app.modules.printing import direct_print
+from app.modules.printing import direct_print, job_import
 from app.modules.printing.direct_print import DirectPrint, store_receipt
 from tests.factories import build_file, build_model, build_printer
 
 
-def test_history_preserves_each_attempt_for_the_acknowledged_revision(db_session):
+@pytest.mark.parametrize("generic_first", [False, True])
+def test_history_preserves_each_attempt_for_the_acknowledged_revision(
+    db_session, generic_first
+):
     printer = build_printer(db_session, moonraker_url="http://printer.example:7125")
     model = build_model(db_session)
     source = build_file(db_session, model, file_type=FileType.THREE_MF)
@@ -55,8 +60,24 @@ def test_history_preserves_each_attempt_for_the_acknowledged_revision(db_session
             "metadata": {"size": 1024, "modified": 1700000190.25},
         },
     ]
+    runs = tuple(
+        run for row in history if (run := run_from_history_job(row)) is not None
+    )
+    if generic_first:
+        job_import.import_runs(
+            db_session, printer_id=printer.id, runs=runs, spoolman={}
+        )
     for _ in range(2):
         direct_print.apply_history(db_session, printer.id, history)
+    job_import.import_runs(db_session, printer_id=printer.id, runs=runs, spoolman={})
+    all_rows = db_session.exec(
+        select(PrintJob).where(PrintJob.printer_id == printer.id)
+    ).all()
+    assert sorted(row.provider_job_id for row in all_rows) == [
+        "000001",
+        "000002",
+        "000003",
+    ]
     rows = db_session.exec(select(PrintJob).where(PrintJob.model_id == model.id)).all()
     assert {
         (row.provider_job_id, row.state.value, row.file_id, row.plate_index)

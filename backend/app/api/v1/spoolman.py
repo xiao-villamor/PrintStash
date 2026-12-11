@@ -25,6 +25,7 @@ from app.modules.printing import filament_sync, spoolman_editing
 from app.modules.printing.spoolman import (
     SpoolmanClient,
     SpoolmanError,
+    SpoolmanFailure,
     get_spoolman_client,
 )
 from app.schemas.editing import EditingBase, EditPrecondition
@@ -51,7 +52,8 @@ class SpoolmanStatus(EditingBase):
     # Filled in by a live probe when enabled + configured.
     connected: bool = False
     version: Optional[str] = None
-    error: Optional[str] = None
+    error: Optional[SpoolmanFailure] = None
+    http_status: Optional[int] = None
     # True when Moonraker's native Spoolman hook is already decrementing the
     # active spool; the write path skips its own decrement (unless write_force)
     # and the UI warns about it.
@@ -127,6 +129,7 @@ async def _probe(client: SpoolmanClient) -> Dict[str, Any]:
         "connected": False,
         "version": None,
         "error": None,
+        "http_status": None,
         "native_hook_detected": False,
     }
     try:
@@ -135,7 +138,9 @@ async def _probe(client: SpoolmanClient) -> Dict[str, Any]:
         out["version"] = info.get("version") if isinstance(info, dict) else None
         out["native_hook_detected"] = await client.active_spool() is not None
     except SpoolmanError as exc:
-        out["error"] = str(exc)
+        logger.info("Spoolman probe failed: %s", exc)
+        out["error"] = exc.code
+        out["http_status"] = exc.http_status
     return out
 
 
@@ -174,6 +179,7 @@ async def _probe_status(result: SpoolmanStatus, key: str | None) -> SpoolmanStat
         result.connected = probe["connected"]
         result.version = probe["version"]
         result.error = probe["error"]
+        result.http_status = probe["http_status"]
         result.native_hook_detected = probe["native_hook_detected"]
     return result
 
@@ -231,8 +237,16 @@ async def sync_filaments(session: Session = Depends(get_session)) -> Dict[str, A
     try:
         result = await filament_sync.sync_from_spoolman(session)
     except SpoolmanError as exc:
+        logger.warning("Spoolman filament sync failed: %s", exc)
+        switched_off = exc.code in (
+            SpoolmanFailure.DISABLED,
+            SpoolmanFailure.NOT_CONFIGURED,
+        )
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+            status_code=status.HTTP_400_BAD_REQUEST
+            if switched_off
+            else status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=exc.public_detail(),
         ) from exc
     return result.as_dict()
 
@@ -281,7 +295,10 @@ async def list_spools(
         client = get_spoolman_client(session)
         spools = await client.list_spools(include_archived=include_archived)
     except SpoolmanError as exc:
-        # Graceful degradation: a Spoolman outage yields an empty list, not a 500.
+        # An outage is not an empty inventory: say so, so pickers can offer Retry.
         logger.warning("Spoolman spool list unavailable: %s", exc)
-        return []
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=exc.public_detail(),
+        ) from exc
     return [_spool_from_spoolman(s) for s in spools if s.get("id") is not None]

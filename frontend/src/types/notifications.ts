@@ -29,7 +29,9 @@ export interface NotificationChannel extends EditingBase {
   /** null = all printers. */
   printer_ids: number[] | null;
   last_status: string | null;
-  last_error: string | null;
+  last_failure: NotificationFailure | null;
+  /** The receiver's HTTP status when `last_failure` is "http". */
+  last_failure_http_status: number | null;
   last_delivered_at: string | null;
   /** Consecutive permanently-failed deliveries; channel auto-disables past a threshold. */
   consecutive_failures: number;
@@ -60,9 +62,21 @@ export interface NotificationChannelUpdate {
   enabled?: boolean;
 }
 
+/** Why the last notification attempt failed: a closed set from the server. */
+export type NotificationFailure =
+  | "render_failed"
+  | "blocked_host"
+  | "http"
+  | "timeout"
+  | "unreachable"
+  | "transport"
+  | "cancelled"
+  | "insight_subscription_withdrawn";
+
 export interface NotificationTestResult {
   ok: boolean;
-  error: string | null;
+  failure: NotificationFailure | null;
+  http_status: number | null;
 }
 
 export interface NotificationDelivery {
@@ -72,7 +86,8 @@ export interface NotificationDelivery {
   printer_id: number | null;
   status: "pending" | "sent" | "failed";
   attempts: number;
-  last_error: string | null;
+  last_failure: NotificationFailure | null;
+  last_failure_http_status: number | null;
   created_at: string | null;
   delivered_at: string | null;
 }

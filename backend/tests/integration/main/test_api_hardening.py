@@ -104,7 +104,8 @@ class TestSchemaStrictness:
         assert response.status_code == 422
         assert response.json()["detail"] == "request_validation_failed"
 
-    def test_unhandled_errors_return_stable_json(self, app: FastAPI) -> None:
+    @staticmethod
+    def _boom(app: FastAPI) -> TestClient:
         if not any(
             getattr(route, "path", None) == "/__test__/boom" for route in app.routes
         ):
@@ -113,13 +114,37 @@ class TestSchemaStrictness:
             def boom() -> None:
                 raise RuntimeError("secret traceback details")
 
-        client = TestClient(app, raise_server_exceptions=False)
+        return TestClient(app, raise_server_exceptions=False)
 
-        response = client.get("/__test__/boom")
+    def test_unhandled_errors_return_stable_json(self, app: FastAPI) -> None:
+        response = self._boom(app).get("/__test__/boom")
 
         assert response.status_code == 500
-        assert response.json() == {"detail": "internal_server_error"}
+        assert response.json()["detail"] == "internal_server_error"
         assert "secret traceback details" not in response.text
+
+    def test_unhandled_errors_give_the_caller_a_reference(self, app: FastAPI) -> None:
+        response = self._boom(app).get("/__test__/boom")
+
+        reference = response.json()["request_id"]
+        assert reference
+        assert response.headers["X-Request-ID"] == reference
+
+    def test_unhandled_errors_log_the_traceback_under_that_reference(
+        self, app: FastAPI, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        # Production runs at INFO; the log, not the response, carries the cause.
+        monkeypatch.setitem(_overlay, "log_level", "INFO")
+
+        with caplog.at_level("ERROR", logger="app.main"):
+            response = self._boom(app).get("/__test__/boom")
+
+        (record,) = [
+            r for r in caplog.records if "unhandled request error" in r.message
+        ]
+        assert response.json()["request_id"] in record.getMessage()
+        assert record.exc_info is not None
+        assert "secret traceback details" in caplog.text
 
     def test_malformed_json_returns_stable_validation_contract(
         self, client: TestClient

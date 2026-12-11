@@ -6,6 +6,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.config import _overlay
+from app.core.telemetry_sampling import TelemetryInterval
 from app.db.models import JobKind
 from app.modules.analytics.metric_catalog import MetricKind
 from app.modules.analytics.metric_reads import (
@@ -68,6 +69,7 @@ class TestPrinterUtilization:
                 )
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
         filters = MetricFilters(start_at=_START, end_at=_at(30), printer_id=printer.id)
         report = catalog_metric(e2e_db, admin, MetricKind.PRINTER_UTILIZATION, filters)

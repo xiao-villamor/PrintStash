@@ -39,12 +39,7 @@ export function MakerWorldConnectCard() {
           </>
         }
       >
-        <div className="space-y-3 py-4 text-sm">
-          <p className="max-w-[80ch] text-muted-foreground">
-            {uiText(
-              "PrintStash does not store your MakerWorld password, session token, or cookies. The extension downloads the selected package inside your signed-in browser and sends only the model file to Pending Imports.",
-            )}
-          </p>
+        <div className="space-y-3 py-4 text-sm leading-relaxed">
           <ol className="space-y-2">
             {steps.map((step, index) => (
               <li key={step} className="flex items-start gap-3">
@@ -58,6 +53,11 @@ export function MakerWorldConnectCard() {
               </li>
             ))}
           </ol>
+          <p className="max-w-[80ch] text-muted-foreground">
+            {uiText(
+              "PrintStash does not store your MakerWorld password, session token, or cookies. The extension downloads the selected package inside your signed-in browser and sends only the model file to Pending Imports.",
+            )}
+          </p>
           <p className="text-sm text-muted-foreground">
             {uiText(
               "MakerWorld collections are not supported; capture their model pages individually.",

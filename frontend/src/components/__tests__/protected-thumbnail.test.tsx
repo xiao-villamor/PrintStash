@@ -5,7 +5,6 @@ import { Cover } from "@/components/multipart-model-presentation";
 import { SearchSubjectPreview } from "@/components/search-evidence";
 import { ProtectedThumbnail } from "@/components/protected-thumbnail";
 import { retirePrivateSessionScope } from "@/lib/auth-store";
-import { acquireAssetUrl } from "@/lib/asset-cache";
 
 beforeEach(() => {
   vi.stubGlobal("IntersectionObserver", undefined);
@@ -46,13 +45,23 @@ describe("ProtectedThumbnail", () => {
     );
     expect(image).not.toBeInTheDocument();
     expect(screen.getByText("Fallback")).toBeVisible();
-    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("paints cached bytes on mount without waiting for viewport admission", async () => {
-    const lease = acquireAssetUrl("/cached/remount");
-    await lease.url;
-    // An observer that never reports: only the cache can make the image visible.
+  it("paints a decoded thumbnail on remount without waiting for viewport admission", async () => {
+    const first = render(
+      <ProtectedThumbnail
+        path="/cached/remount"
+        alt="Remounted"
+        placeholder={<span>Missing</span>}
+      />,
+    );
+    const image = await screen.findByAltText("Remounted");
+    Object.defineProperty(image, "decode", { value: () => Promise.resolve() });
+    await act(async () => fireEvent.load(image));
+    expect(image.parentElement).toHaveAttribute("data-library-thumbnail", "ready");
+    first.unmount();
+    // An observer that never reports: only the earlier decode can show the image.
     vi.stubGlobal(
       "IntersectionObserver",
       class {
@@ -61,19 +70,67 @@ describe("ProtectedThumbnail", () => {
         disconnect() {}
       },
     );
-    try {
-      render(
-        <ProtectedThumbnail
-          path="/cached/remount"
-          alt="Remounted"
-          placeholder={<span>Missing</span>}
-        />,
-      );
-      expect(screen.getByAltText("Remounted")).toHaveAttribute("src", "blob:decoded");
-      expect(fetch).toHaveBeenCalledOnce();
-    } finally {
-      lease.release();
-    }
+    render(
+      <ProtectedThumbnail
+        path="/cached/remount"
+        alt="Remounted"
+        placeholder={<span>Missing</span>}
+      />,
+    );
+    expect(screen.getByAltText("Remounted")).toHaveAttribute("src", "/cached/remount");
+  });
+
+  it("asks again for a thumbnail decoded under a previous session", async () => {
+    render(
+      <ProtectedThumbnail path="/session/cover" alt="Cover" placeholder={<span>Missing</span>} />,
+    );
+    const before = await screen.findByAltText("Cover");
+    Object.defineProperty(before, "decode", { value: () => Promise.resolve() });
+    await act(async () => fireEvent.load(before));
+    expect(before.parentElement).toHaveAttribute("data-library-thumbnail", "ready");
+    act(() => retirePrivateSessionScope());
+    const after = screen.getByAltText("Cover");
+    // A new element is a new request, sent with the current session's cookie.
+    expect(after).not.toBe(before);
+    expect(after.parentElement).toHaveAttribute("data-library-thumbnail", "pending");
+  });
+
+  it("lets the browser load a protected thumbnail with the session cookie", async () => {
+    render(
+      <ProtectedThumbnail
+        path="/api/v1/files/3/thumbnail?v=1"
+        alt="Part"
+        placeholder={<span>Missing</span>}
+      />,
+    );
+    const image = await screen.findByAltText("Part");
+    expect(image).toHaveAttribute("src", "/api/v1/files/3/thumbnail?v=1");
+    expect(image).toHaveAttribute("fetchpriority", "auto");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("asks the browser to load a collection mosaic at low priority", async () => {
+    render(
+      <ProtectedThumbnail
+        path="/api/v1/files/4/thumbnail"
+        alt="Mosaic"
+        priority="background"
+        placeholder={<span>Missing</span>}
+      />,
+    );
+    expect(await screen.findByAltText("Mosaic")).toHaveAttribute("fetchpriority", "low");
+  });
+
+  it("leases archive previews, which the server reads one at a time", async () => {
+    render(
+      <ProtectedThumbnail
+        path="/api/v1/files/5/archive-images/0"
+        alt="Archive"
+        placeholder={<span>Missing</span>}
+      />,
+    );
+    expect(await screen.findByAltText("Archive")).toHaveAttribute("src", "blob:decoded");
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it("waits for admission before downloading an uncached image", () => {
@@ -166,6 +223,64 @@ describe("ProtectedThumbnail", () => {
     }
   });
 
+  /** Decodes a fading image the browser reports as showing or not. */
+  async function reveal(shown: boolean) {
+    const decoded = Promise.withResolvers<void>();
+    // Admits the frame at once; an image reports whether it shows.
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(
+          private readonly report: (
+            entries: { target: Element; isIntersecting: boolean }[],
+          ) => void,
+        ) {}
+        observe(target: Element) {
+          const isIntersecting = target instanceof HTMLImageElement ? shown : true;
+          queueMicrotask(() => this.report([{ target, isIntersecting }]));
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    render(
+      <ProtectedThumbnail
+        fade
+        path={`/reveal/${shown}`}
+        alt="Part"
+        placeholder={<span>Missing</span>}
+        loadingPlaceholder={<span>Loading</span>}
+      />,
+    );
+    const image = await screen.findByAltText("Part");
+    Object.defineProperty(image, "decode", { value: () => decoded.promise });
+    const measure = vi.spyOn(image, "getBoundingClientRect");
+    expect(image).toHaveClass("opacity-0");
+    expect(screen.getByText("Loading")).toBeInTheDocument();
+    fireEvent.load(image);
+    await act(async () => decoded.resolve());
+    await waitFor(() =>
+      expect(image.parentElement?.getAttribute("data-library-thumbnail")).toBe("ready"),
+    );
+    expect(image).not.toHaveClass("opacity-0");
+    // Where the image is comes from the intersection pass, never a forced layout.
+    expect(measure).not.toHaveBeenCalled();
+    return image;
+  }
+  it("fades in new bytes decoded on screen, then leaves no cover behind", async () => {
+    const image = await reveal(true);
+    expect(image).toHaveClass("thumbnail-reveal");
+    expect(screen.getByText("Loading")).toBeInTheDocument();
+    fireEvent.transitionEnd(image, { propertyName: "opacity" });
+    expect(image).not.toHaveClass("thumbnail-reveal");
+    expect(screen.queryByText("Loading")).not.toBeInTheDocument();
+  });
+  it("shows new bytes decoded ahead of the reader without a fade", async () => {
+    const image = await reveal(false);
+    // A card the reader has not reached keeps no cover and runs no fade.
+    expect(image).not.toHaveClass("thumbnail-reveal");
+    expect(screen.queryByText("Loading")).not.toBeInTheDocument();
+  });
   it("reports an image ready only after decode", async () => {
     const decoded = Promise.withResolvers<void>();
     render(<ProtectedThumbnail path="/thumbnail" alt="Part" placeholder={<span>Missing</span>} />);
@@ -179,10 +294,25 @@ describe("ProtectedThumbnail", () => {
       expect(image.parentElement?.getAttribute("data-library-thumbnail")).toBe("ready"),
     );
   });
-  it("reports failed protected downloads explicitly", async () => {
-    vi.mocked(fetch).mockResolvedValue(new Response("unavailable", { status: 503 }));
+  it("reports a refused protected thumbnail explicitly", async () => {
     render(
       <ProtectedThumbnail path="/failed/download" alt="Part" placeholder={<span>Missing</span>} />,
+    );
+    fireEvent.error(await screen.findByAltText("Part"));
+    expect(screen.getByText("Missing").parentElement).toHaveAttribute(
+      "data-library-thumbnail",
+      "failed",
+    );
+    expect(screen.queryByAltText("Part")).toBeNull();
+  });
+  it("reports a refused archive preview explicitly", async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response("busy", { status: 429 }));
+    render(
+      <ProtectedThumbnail
+        path="/api/v1/files/6/archive-images/0"
+        alt="Part"
+        placeholder={<span>Missing</span>}
+      />,
     );
     await waitFor(() =>
       expect(
@@ -227,11 +357,11 @@ describe("ProtectedThumbnail", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("leases Multipart covers through viewport admission", async () => {
+  it("loads Multipart covers once viewport admission allows", async () => {
     render(<Cover src="/multipart/cover" alt="Multipart cover" />);
     const image = await screen.findByAltText("Multipart cover");
-    expect(image.getAttribute("src")).toBe("blob:decoded");
-    expect(fetch).toHaveBeenCalledOnce();
+    expect(image.getAttribute("src")).toBe("/multipart/cover");
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("leases Search previews through viewport admission", async () => {
@@ -261,11 +391,6 @@ describe("ProtectedThumbnail", () => {
   });
 
   it("ignores a previous URL decode after image reassignment", async () => {
-    let next = 0;
-    vi.stubGlobal("URL", {
-      createObjectURL: () => `blob:switched-${++next}`,
-      revokeObjectURL: vi.fn<(url: string) => void>(),
-    });
     const old = Promise.withResolvers<void>();
     const page = render(
       <ProtectedThumbnail path="/decode/A" alt="Part" placeholder={<span>Missing</span>} />,
@@ -276,9 +401,7 @@ describe("ProtectedThumbnail", () => {
     page.rerender(
       <ProtectedThumbnail path="/decode/B" alt="Part" placeholder={<span>Missing</span>} />,
     );
-    await waitFor(() =>
-      expect(screen.getByAltText("Part").getAttribute("src")).toBe("blob:switched-2"),
-    );
+    await waitFor(() => expect(screen.getByAltText("Part").getAttribute("src")).toBe("/decode/B"));
     const current = screen.getByAltText("Part");
     await act(async () => old.resolve());
     expect(current.parentElement?.getAttribute("data-library-thumbnail")).toBe("pending");

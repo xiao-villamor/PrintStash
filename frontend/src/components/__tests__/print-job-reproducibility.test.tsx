@@ -155,6 +155,39 @@ describe("PrintJobReproducibility", () => {
     ).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["es", "Abrir detalle del modelo"],
+    ["de", "Modelldetails öffnen"],
+    ["zh-CN", "打开模型详情"],
+  ])("localizes the default model detail link in %s", async (locale, label) => {
+    localStorage.setItem("printstash.locale", locale);
+    render(
+      <TestRouter>
+        <PrintJobReproducibility
+          job={makeJob({ artifact_evidence: "gcode_archived" })}
+          previewHref="/models/7"
+        />
+      </TestRouter>,
+    );
+
+    expect(await screen.findByRole("link", { name: label })).toHaveAttribute("href", "/models/7");
+  });
+
+  it("uses the supplied model detail link label verbatim", async () => {
+    localStorage.setItem("printstash.locale", "de");
+    render(
+      <TestRouter>
+        <PrintJobReproducibility
+          job={makeJob({ artifact_evidence: "gcode_archived" })}
+          previewHref="/models/7"
+          previewLabel="My model detail link"
+        />
+      </TestRouter>,
+    );
+
+    expect(await screen.findByRole("link", { name: "My model detail link" })).toBeVisible();
+  });
+
   it("uses an authoritative reported path and blocks URLs from failed captures", async () => {
     const user = userEvent.setup();
     const exactArchivedJob = makeJob({

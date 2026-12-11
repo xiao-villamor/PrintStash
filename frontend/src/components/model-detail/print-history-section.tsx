@@ -1,12 +1,13 @@
 "use client";
 
 import { ReadFailure } from "@/components/read-failure";
-import { knownUiText } from "@/lib/locale";
-
-import { uiText } from "@/lib/locale";
+import { ErrorState } from "@/components/ui/error-state";
+import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
+import { getErrorMessage } from "@/lib/errors";
+import { isMessageKey, knownUiText, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useId, useState } from "react";
+import { lazy, Suspense, useId, useState } from "react";
 import { CheckCircle2, CircleAlert, XCircle } from "lucide-react";
 
 import { createManualPrintJob, getModelPrintJobs, importPrintJobsFromPrinter } from "@/lib/api";
@@ -20,6 +21,7 @@ import {
 } from "@/components/print-failure-category";
 import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
 import { PrintJobCost } from "@/components/print-job-cost";
+import { PrintJobSpools } from "@/components/print-job-spools";
 import { printJobArtifactLabel } from "@/lib/print-job-reproducibility";
 
 import { formatPlateEstimate } from "./format-plate-estimate";
@@ -31,6 +33,12 @@ import { FormField } from "@/components/ui/form-field";
 import { Input, inputClasses } from "@/components/ui/input";
 import { OptionPicker } from "@/components/ui/option-picker";
 import { Localized } from "@/components/ui/localized";
+
+const QueueAgain = lazy(() =>
+  import("@/components/fleet-add-job").then((module) => ({
+    default: module.FleetQueueAgainAction,
+  })),
+);
 
 type PrintHistoryMode = "manual" | "auto";
 type RecordOutcome = "completed" | "failed" | "cancelled";
@@ -61,6 +69,14 @@ const OUTCOME_DOT = {
   failed: "bg-destructive",
   cancelled: "bg-warning",
 } satisfies Record<RecordOutcome, string>;
+
+function printJobErrorText(job: ModelPrintJobRead, error: string): string {
+  if (job.source === "manual") return error;
+  const key = `printHistory.error.${error}`;
+  if (isMessageKey(key)) return uiText(key);
+  // Printer history can carry a recorded diagnostic sentence or a stable code.
+  return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(error) ? getErrorMessage(error) : error;
+}
 
 export function PrintHistorySection({
   jobs,
@@ -101,9 +117,7 @@ export function PrintHistorySection({
   // Manual form state
   const printersQuery = usePrinters();
   const printers = printersQuery.data ?? [];
-  const importPrinters = printers.filter(
-    (printer) => printer.provider === "moonraker" && printer.moonraker_url,
-  );
+  const importPrinters = printers.filter((printer) => printer.capabilities.can_import_history);
   // `null` is "nothing selected"; the empty-string the <select> needs for that is
   // produced at the JSX boundary, so the ids stay numbers everywhere else.
   const [selectedPrinterId, setSelectedPrinterId] = useState<number | null>(null);
@@ -125,11 +139,14 @@ export function PrintHistorySection({
 
   // Spoolman inventory — only surfaced when the integration is enabled.
   const spoolmanEnabled = useSpoolmanStatus().data?.enabled ?? false;
-  const spools = useSpools({ enabled: spoolmanEnabled }).data ?? [];
+  const spoolsQuery = useSpools({ enabled: spoolmanEnabled });
+  const spools = spoolsQuery.data ?? [];
 
   // Auto mode state
   const [importing, setImporting] = useState(false);
-  const [importResults, setImportResults] = useState<{ filename: string; imported: boolean }[]>([]);
+  const [importResults, setImportResults] = useState<
+    { filename: string; startTime: number | null; imported: boolean }[]
+  >([]);
   const [importDone, setImportDone] = useState(false);
 
   function openAdd() {
@@ -215,7 +232,13 @@ export function PrintHistorySection({
     setImportDone(false);
     try {
       const results = await importPrintJobsFromPrinter(modelId, selectedPrinterId);
-      setImportResults(results.map((r) => ({ filename: r.filename, imported: r.imported })));
+      setImportResults(
+        results.map((r) => ({
+          filename: r.filename,
+          startTime: r.start_time ?? null,
+          imported: r.imported,
+        })),
+      );
       setImportDone(true);
       const imported = results.filter((r) => r.imported).length;
       if (imported > 0) {
@@ -480,6 +503,15 @@ export function PrintHistorySection({
                     {uiText("G-code estimate")}
                   </p>
                 )}
+                {spoolmanEnabled && spoolsQuery.isError && (
+                  <ErrorState
+                    title={uiText("Couldn't load Spoolman spools.")}
+                    message={spoolmanErrorMessage(spoolsQuery.error)}
+                    retryLabel={uiText("Retry")}
+                    onRetry={() => void spoolsQuery.refetch()}
+                    retrying={spoolsQuery.isFetching}
+                  />
+                )}
                 {spoolmanEnabled && spools.length > 0 && (
                   <OptionPicker<number | "none">
                     label={`${uiText("Spool")} ${uiText("(optional)")}`}
@@ -541,7 +573,7 @@ export function PrintHistorySection({
               <div className="space-y-2">
                 <p className="text-xs text-on-surface-variant">
                   {uiText(
-                    "Fetch recent print history from a Moonraker printer and import jobs matching this model's G-code files.",
+                    "Read the print history a printer keeps and import the runs of this model's G-code files.",
                   )}
                 </p>
                 {printersQuery.isPending ? (
@@ -556,7 +588,7 @@ export function PrintHistorySection({
                 ) : importPrinters.length === 0 ? (
                   <div className="space-y-3 border-t border-border pt-3">
                     <p className="text-sm">
-                      {uiText("No Moonraker printer is available to import history.")}
+                      {uiText("No printer that keeps a print history is available.")}
                     </p>
                     <Button variant="outline" size="sm" onClick={openAdd}>
                       {uiText("Add record manually")}
@@ -582,7 +614,10 @@ export function PrintHistorySection({
                 {importDone && importResults.length > 0 && (
                   <div className="space-y-1">
                     {importResults.map((r) => (
-                      <div key={r.filename} className="flex items-center gap-2 text-xs">
+                      <div
+                        key={`${r.filename}:${r.startTime ?? ""}`}
+                        className="flex items-center gap-2 text-xs"
+                      >
                         {r.imported ? (
                           <CheckCircle2 className="h-3.5 w-3.5 text-success shrink-0" />
                         ) : (
@@ -632,6 +667,7 @@ export function PrintHistorySection({
             ) : (
               visibleJobs.map((job) => {
                 const revision = gcodeFiles.find((file) => file.id === job.file_id);
+                const printer = printers.find((candidate) => candidate.id === job.printer_id);
                 const present = PRINT_JOB_PRESENTATION[job.state];
                 const outcomeDot =
                   job.state === "completed" || job.state === "failed" || job.state === "cancelled"
@@ -657,15 +693,22 @@ export function PrintHistorySection({
                           {" · "}
                           {job.printer_name}
                         </span>
-                        {revision && onOpenRevision && (
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            onClick={() => onOpenRevision(revision.id)}
-                          >
-                            {uiText("modelDetail.viewRevision")}
-                          </Button>
-                        )}
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          {printer && (
+                            <Suspense fallback={null}>
+                              <QueueAgain job={{ ...job, model_id: modelId }} printer={printer} />
+                            </Suspense>
+                          )}
+                          {revision && onOpenRevision && (
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              onClick={() => onOpenRevision(revision.id)}
+                            >
+                              {uiText("modelDetail.viewRevision")}
+                            </Button>
+                          )}
+                        </span>
                       </div>
                       <p className="text-sm text-muted-foreground tabular-nums">
                         {timeAgo(job.finished_at ?? job.started_at ?? job.created_at)}
@@ -691,11 +734,7 @@ export function PrintHistorySection({
                         presentation="history"
                       />
                       {job.production_cost && <PrintJobCost cost={job.production_cost} />}
-                      {job.spool_name && (
-                        <p className="text-sm text-muted-foreground">
-                          {uiText("spool · {value1}", { value1: String(job.spool_name ?? "") })}
-                        </p>
-                      )}
+                      <PrintJobSpools planned={job.planned_spools} reported={job.reported_spools} />
                       {job.failure_category && (
                         <PrintFailureCategoryControl
                           jobId={job.id}
@@ -703,7 +742,11 @@ export function PrintHistorySection({
                           onSaved={onCategorySaved}
                         />
                       )}
-                      {job.error && <p className="break-words text-sm text-error">{job.error}</p>}
+                      {job.error && (
+                        <p className="break-words text-sm text-error">
+                          {printJobErrorText(job, job.error)}
+                        </p>
+                      )}
                     </div>
                   </article>
                 );

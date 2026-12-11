@@ -80,6 +80,32 @@ describe("useFilePlates", () => {
     expect(await screen.findByText("ready: Main parts, Wall mount")).toBeVisible();
   });
 
+  it("reads again when its subscription is acknowledged", async () => {
+    // Plates derived before the subscription took effect were announced to nobody.
+    const view = renderApp(<Probe fileId={7} />, {
+      routes: { "GET /api/v1/files/7/plates": json({ state: "pending", plates: [] }) },
+    });
+    await screen.findByText("pending:");
+    await waitFor(() => expect(socket.onmessage).not.toBeNull());
+    view.route({ "GET /api/v1/files/7/plates": json(READY) });
+
+    socket.onmessage?.({ data: JSON.stringify({ type: "subscribed", channel: "model:3" }) });
+
+    expect(await screen.findByText("ready: Main parts, Wall mount")).toBeVisible();
+  });
+
+  it("keeps a derived layout when its subscription is acknowledged", async () => {
+    const view = renderApp(<Probe fileId={7} />, {
+      routes: { "GET /api/v1/files/7/plates": json(READY) },
+    });
+    await screen.findByText("ready: Main parts, Wall mount");
+    await waitFor(() => expect(socket.onmessage).not.toBeNull());
+
+    socket.onmessage?.({ data: JSON.stringify({ type: "subscribed", channel: "model:3" }) });
+
+    expect(view.requests().filter(({ url }) => url.endsWith("/plates"))).toHaveLength(1);
+  });
+
   it("ignores a notice about another derivative", async () => {
     const view = renderApp(<Probe fileId={7} />, {
       routes: { "GET /api/v1/files/7/plates": json({ state: "pending", plates: [] }) },

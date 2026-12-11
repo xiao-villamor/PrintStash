@@ -365,6 +365,8 @@ export function TopBar() {
             const next = event.relatedTarget;
             if (!tasksOpen || !(next instanceof Element)) return;
             if (event.currentTarget.contains(next) || next.closest("[data-task-panel]")) return;
+            // A confirmation opened from a task takes focus without leaving the list.
+            if (next.closest('[aria-modal="true"]')) return;
             setTasksOpen(false);
           }}
         >

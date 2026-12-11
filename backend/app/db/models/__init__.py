@@ -17,6 +17,8 @@ from app.db import (
 from app.db import library_browse_v2 as _library_browse_v2  # noqa: F401, E402
 from app.db import library_browse_v3 as _library_browse_v3  # noqa: F401, E402
 from app.db import library_browse_v4 as _library_browse_v4  # noqa: F401, E402
+from app.db import library_browse_v5 as _library_browse_v5  # noqa: F401, E402
+from app.db import library_browse_v6 as _library_browse_v6  # noqa: F401, E402
 from app.db import library_contracts_v1 as _library_contracts_v1  # noqa: F401, E402
 from app.db import (
     notification_edit_contracts_v1 as _notification_edit_contracts_v1,  # noqa: F401, E402
@@ -87,6 +89,8 @@ from .backups import (
 from .base import (
     SQLModel as SQLModel,
 )
+from .cameras import PrinterCamera as PrinterCamera
+from .cameras import PrinterCameraPermission as PrinterCameraPermission
 from .capacity import CapacityAdmissionEvent as CapacityAdmissionEvent
 from .capacity import CapacityLock as CapacityLock
 from .capacity import CapacityReservation as CapacityReservation
@@ -165,6 +169,7 @@ from .library import (
 from .library import (
     FilePlate as FilePlate,
 )
+from .library import FilePlateMaterialRequirement as FilePlateMaterialRequirement
 from .library import (
     FileTagLink as FileTagLink,
 )
@@ -249,10 +254,19 @@ from .printing import (
     PrintBatch as PrintBatch,
 )
 from .printing import (
+    PrintDispatchResolution as PrintDispatchResolution,
+)
+from .printing import (
     Printer as Printer,
 )
 from .printing import (
+    PrinterDispatchLease as PrinterDispatchLease,
+)
+from .printing import (
     PrinterFile as PrinterFile,
+)
+from .printing import (
+    PrinterHistorySync as PrinterHistorySync,
 )
 from .printing import (
     PrinterMaintenanceLog as PrinterMaintenanceLog,
@@ -274,6 +288,12 @@ from .printing import (
 )
 from .printing import (
     PrintJob as PrintJob,
+)
+from .printing import (
+    PrintJobFeedAssignment as PrintJobFeedAssignment,
+)
+from .printing import (
+    PrintJobSpool as PrintJobSpool,
 )
 from .provenance import (
     ArtifactProvenanceLink as ArtifactProvenanceLink,
@@ -386,6 +406,7 @@ from .types import (
 from .types import (
     DerivativeState as DerivativeState,
 )
+from .types import DispatchResolution as DispatchResolution
 from .types import (
     DocumentKind as DocumentKind,
 )
@@ -404,6 +425,7 @@ from .types import (
 from .types import (
     FailureCategory as FailureCategory,
 )
+from .types import FeedHoldReason as FeedHoldReason
 from .types import (
     FileRevisionStatus as FileRevisionStatus,
 )
@@ -463,6 +485,9 @@ from .types import (
     NotificationEventType as NotificationEventType,
 )
 from .types import (
+    NotificationFailure as NotificationFailure,
+)
+from .types import (
     NotificationTarget as NotificationTarget,
 )
 from .types import (
@@ -479,6 +504,9 @@ from .types import (
 )
 from .types import (
     PrintJobState as PrintJobState,
+)
+from .types import (
+    PrintSpoolRole as PrintSpoolRole,
 )
 from .types import (
     RoutingStrategy as RoutingStrategy,

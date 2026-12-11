@@ -15,6 +15,7 @@ from app.modules.printing import print_results
 from app.modules.printing.spoolman import (
     SpoolmanClient,
     SpoolmanError,
+    SpoolmanFailure,
     active_spool_sync,
     get_spoolman_client,
     use_spool_weight_sync,
@@ -57,8 +58,17 @@ class TestSpoolmanClient:
         resp = _mock_resp(500, text="boom")
         with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:
             mock_get_client.return_value.request = AsyncMock(return_value=resp)
-            with pytest.raises(SpoolmanError, match="spoolman 500"):
+            with pytest.raises(SpoolmanError, match="spoolman 500") as exc:
                 asyncio.run(client.health_check())
+            assert (exc.value.code, exc.value.http_status) == (
+                SpoolmanFailure.HTTP,
+                500,
+            )
+            assert exc.value.public_detail() == {
+                "code": "spoolman_unavailable",
+                "reason": "http",
+                "http_status": 500,
+            }
 
     def test_api_key_sets_auth_headers(self):
         client = SpoolmanClient("http://spoolman.local:7912", api_key="secret")
@@ -95,15 +105,23 @@ class TestSpoolmanClient:
             mock_get_client.return_value.request = AsyncMock(return_value=resp)
             assert asyncio.run(client.active_spool()) is None
 
-    def test_transport_error_becomes_spoolman_error(self):
+    @pytest.mark.parametrize(
+        ("failure", "code"),
+        [
+            (httpx.ConnectError("connection refused"), SpoolmanFailure.UNREACHABLE),
+            (httpx.ConnectTimeout("connect timed out"), SpoolmanFailure.TIMEOUT),
+            (httpx.ReadTimeout("read timed out"), SpoolmanFailure.TIMEOUT),
+            (httpx.RemoteProtocolError("peer closed"), SpoolmanFailure.TRANSPORT),
+        ],
+        ids=["refused", "connect-timeout", "read-timeout", "protocol"],
+    )
+    def test_transport_error_is_classified_by_its_type(self, failure, code):
         client = SpoolmanClient("http://spoolman.local:7912")
         with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:
-            mock_get_client.return_value.request = AsyncMock(
-                side_effect=httpx.ConnectError("connection refused")
-            )
+            mock_get_client.return_value.request = AsyncMock(side_effect=failure)
             with pytest.raises(SpoolmanError, match="transport error") as exc:
                 asyncio.run(client.health_check())
-            assert exc.value.code == "transport"
+            assert (exc.value.code, exc.value.http_status) == (code, None)
 
     def test_transport_error_falls_back_to_exception_class_name(self):
         # httpx connect errors sometimes stringify to "" — the client should
@@ -297,15 +315,16 @@ class TestUseSpoolWeightSync:
     def test_raises_on_non_2xx(self):
         with patch("app.modules.printing.spoolman.httpx.put") as mock_put:
             mock_put.return_value = _mock_resp(404, text="no spool")
-            with pytest.raises(SpoolmanError, match="spoolman 404"):
+            with pytest.raises(SpoolmanError, match="spoolman 404") as exc:
                 use_spool_weight_sync("http://spoolman.local", None, 9, 5.0)
+            assert exc.value.http_status == 404
 
     def test_raises_on_transport_error(self):
         with patch("app.modules.printing.spoolman.httpx.put") as mock_put:
             mock_put.side_effect = httpx.ConnectError("refused")
             with pytest.raises(SpoolmanError, match="transport error") as exc:
                 use_spool_weight_sync("http://spoolman.local", None, 9, 5.0)
-            assert exc.value.code == "transport"
+            assert exc.value.code is SpoolmanFailure.UNREACHABLE
 
     def test_sets_auth_headers_when_api_key_given(self):
         with patch("app.modules.printing.spoolman.httpx.put") as mock_put:

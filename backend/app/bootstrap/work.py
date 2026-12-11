@@ -136,6 +136,12 @@ def validate_topology() -> None:
             "Embedded DuckDB analytics requires one unified PrintStash process. "
             "This process will run with analytics disabled."
         )
+    elif config is AnalyticsUnavailableReason.UNSUPPORTED_CPU:
+        logger.warning(
+            "Analytics paused because this CPU lacks x86-64-v3 (AVX2, BMI2, FMA) "
+            "and no baseline DuckDB build is installed. The PrintStash amd64 "
+            "image selects its baseline build automatically."
+        )
 
     role = settings.process_role
     split = listen_lanes() == [] or role is ProcessRole.WORKER

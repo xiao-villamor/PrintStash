@@ -41,16 +41,7 @@ function outcomes(jobs: ModelPrintJobRead[], file: FileRead) {
   return [...groups.values()];
 }
 
-export function ModelCardRevision({
-  model,
-  detail,
-  admitted,
-  status,
-  statusLabel,
-  dimensions,
-  collectionLabel,
-  children,
-}: {
+type ModelCardRevisionProps = {
   model: ModelListItem;
   detail?: ModelRead;
   admitted: boolean;
@@ -62,25 +53,72 @@ export function ModelCardRevision({
   /** Shown when the view spans folders; otherwise the card shows its file count. */
   collectionLabel?: string | null;
   children: ReactNode;
-}) {
+};
+
+export function ModelCardRevision(props: ModelCardRevisionProps) {
+  const revisions = cardRevisions(props.detail);
+  const file = revisions.find((revision) => revision.is_recommended) ?? revisions[0];
+  // The list row says whether any G-code exists, so the card takes its final
+  // footer at once instead of swapping it when the detail arrives; a Model
+  // without G-code never reads its detail at all. Most cards in a grid have
+  // no G-code and mount as the grid scrolls, so they skip the revision's
+  // print history and actions entirely.
+  const showsRevision = props.detail ? Boolean(file) : props.model.gcode_file_count > 0;
+  if (!showsRevision) {
+    return (
+      <CardContextFooter
+        model={props.model}
+        dimensions={props.dimensions}
+        collectionLabel={props.collectionLabel}
+      />
+    );
+  }
+  return <CardRevisionFooter {...props} revisions={revisions} file={file} />;
+}
+
+function CardContextFooter({
+  model,
+  dimensions,
+  collectionLabel,
+}: Pick<ModelCardRevisionProps, "model" | "dimensions" | "collectionLabel">) {
+  useUiLocale();
+  return (
+    <div className="library-card-summary-container">
+      <div className="library-card-revision-summary">
+        <span className="sr-only">{uiText("No G-code yet")}</span>
+        <p className="library-card-context" title={collectionLabel ?? undefined}>
+          {collectionLabel
+            ? collectionLabel.slice(collectionLabel.lastIndexOf("/") + 1)
+            : uiText("counts.files", { count: model.file_count })}
+        </p>
+        {/* Every card ends on the same quiet line, so footers align across a row. */}
+        <p className="library-card-meta">
+          <span>{dimensions ?? ""}</span>
+          <time dateTime={model.updated_at}>{formatCalendarDate(model.updated_at)}</time>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function CardRevisionFooter({
+  model,
+  detail,
+  admitted,
+  status,
+  statusLabel,
+  revisions,
+  file,
+  children,
+}: ModelCardRevisionProps & { revisions: FileRead[]; file: FileRead | undefined }) {
   useUiLocale();
   const { user } = useAuth();
-  const revisions = cardRevisions(detail);
-  const file = revisions.find((revision) => revision.is_recommended) ?? revisions[0];
   const administrator = !!user?.is_superuser;
-  // The list row says whether any G-code exists, so the card takes its final
-  // height at once instead of resizing (and moving its row) when the detail
-  // arrives; a Model without G-code never reads its detail at all.
-  const expectsRevision = model.gcode_file_count > 0;
   const history = useModelPrintJobs(model.id, admitted && !!file && administrator);
   const [sendOpen, setSendOpen] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const canPrint =
     administrator && (detail?.effective_role === "edit" || detail?.effective_role === "admin");
-  const printerFiles = useQuery({
-    ...modelPrinterFilesOptions(model.id),
-    enabled: sendOpen && canPrint,
-  });
   const results = file && history.data ? outcomes(history.data, file) : null;
   const outcomeLabels = results?.map(({ state, printer, count }) => ({
     state,
@@ -120,84 +158,89 @@ export function ModelCardRevision({
     }
   }
 
-  // Every card ends on the same quiet line, so footers align across a row.
-  const meta = (
-    <p className="library-card-meta">
-      <span>{dimensions ?? ""}</span>
-      <time dateTime={model.updated_at}>{formatCalendarDate(model.updated_at)}</time>
-    </p>
-  );
-
   return (
     <div className="library-card-summary-container">
       <div className="library-card-revision-summary">
-        {(detail ? !file : !expectsRevision) ? (
-          <>
-            <span className="sr-only">{uiText("No G-code yet")}</span>
-            <p className="library-card-context" title={collectionLabel ?? undefined}>
-              {collectionLabel
-                ? collectionLabel.slice(collectionLabel.lastIndexOf("/") + 1)
-                : uiText("counts.files", { count: model.file_count })}
-            </p>
-          </>
-        ) : (
-          <>
-            <div className="library-card-revision-line" title={resultText}>
-              {status && <RevisionStatusBadge status={status} label={statusLabel} />}
-              <strong title={file?.revision_label ?? model.recommended_revision_label ?? undefined}>
-                {revision}
-              </strong>
-              <div className="library-card-revision-actions">
-                {file?.is_recommended && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={!canPrint}
-                    onClick={() => setSendOpen(true)}
-                    aria-label={`${uiText("Print")} ${revision}`}
-                    title={canPrint ? uiText("Print") : uiText("Access restricted")}
-                    className="library-card-send"
-                  >
-                    <Printer3D aria-hidden />
-                  </Button>
-                )}
-                {file && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={downloading}
-                    onClick={() => void download()}
-                    aria-label={`${uiText("Download")} ${revision}`}
-                    title={uiText("Download")}
-                  >
-                    <Download aria-hidden />
-                  </Button>
-                )}
-              </div>
-            </div>
-            <div className="library-card-data-row">
-              {children}
-              <time dateTime={model.updated_at}>{formatCalendarDate(model.updated_at)}</time>
-            </div>
-          </>
-        )}
-        {(detail ? !file : !expectsRevision) && meta}
+        <div className="library-card-revision-line" title={resultText}>
+          {status && <RevisionStatusBadge status={status} label={statusLabel} />}
+          <strong title={file?.revision_label ?? model.recommended_revision_label ?? undefined}>
+            {revision}
+          </strong>
+          <div className="library-card-revision-actions">
+            {file?.is_recommended && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={!canPrint}
+                onClick={() => setSendOpen(true)}
+                aria-label={`${uiText("Print")} ${revision}`}
+                title={canPrint ? uiText("Print") : uiText("Access restricted")}
+                className="library-card-send"
+              >
+                <Printer3D aria-hidden />
+              </Button>
+            )}
+            {file && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={downloading}
+                onClick={() => void download()}
+                aria-label={`${uiText("Download")} ${revision}`}
+                title={uiText("Download")}
+              >
+                <Download aria-hidden />
+              </Button>
+            )}
+          </div>
+        </div>
+        <div className="library-card-data-row">
+          {children}
+          <time dateTime={model.updated_at}>{formatCalendarDate(model.updated_at)}</time>
+        </div>
       </div>
       {sendOpen && canPrint && file && (
-        <div className="hidden">
-          <Suspense fallback={null}>
-            <SendToButtons
-              modelName={model.name}
-              gcodeFiles={revisions}
-              printerFiles={printerFiles.data ?? []}
-              open
-              onOpenChange={setSendOpen}
-              preselectFileId={file.id}
-              compact
-            />
-          </Suspense>
-        </div>
+        <CardSendTo model={model} revisions={revisions} file={file} onOpenChange={setSendOpen} />
       )}
+    </div>
+  );
+}
+
+/** Mounted only while sending, so a card reads its printer files on demand. */
+function CardSendTo({
+  model,
+  revisions,
+  file,
+  onOpenChange,
+}: {
+  model: ModelListItem;
+  revisions: FileRead[];
+  file: FileRead;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const printerFiles = useQuery(modelPrinterFilesOptions(model.id));
+  return (
+    <div className="hidden">
+      <Suspense fallback={null}>
+        <SendToButtons
+          modelName={model.name}
+          gcodeFiles={revisions}
+          printerFiles={printerFiles.data ?? []}
+          printerFilesUnavailable={
+            printerFiles.isError
+              ? {
+                  error: printerFiles.error,
+                  retry: () => void printerFiles.refetch(),
+                  retrying: printerFiles.isFetching,
+                }
+              : undefined
+          }
+          open
+          onOpenChange={onOpenChange}
+          preselectFileId={file.id}
+          compact
+        />
+      </Suspense>
     </div>
   );
 }

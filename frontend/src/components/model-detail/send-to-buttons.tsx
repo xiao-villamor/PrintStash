@@ -1,7 +1,11 @@
 "use client";
 
+import { useProjectFeeds } from "@/components/project-feed-picker";
 import { useQueueAdvice } from "@/lib/queries/insights";
 import { ReadFailure } from "@/components/read-failure";
+import { ErrorState } from "@/components/ui/error-state";
+import { parseApiError, userMessage } from "@/lib/errors";
+import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { refreshFleet } from "@/features/printers/queries";
@@ -87,6 +91,7 @@ export function SendToButtons({
   modelName,
   gcodeFiles,
   printerFiles,
+  printerFilesUnavailable,
   open,
   onOpenChange,
   preselectFileId,
@@ -112,6 +117,8 @@ export function SendToButtons({
     | "metadata"
   >[];
   printerFiles: ModelPrinterFileRead[];
+  /** Set when the copies already on printers could not be read. */
+  printerFilesUnavailable?: { error: unknown; retry: () => void; retrying: boolean };
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   preselectPlate?: number | null;
@@ -205,7 +212,8 @@ export function SendToButtons({
   }, [user]);
   // Spoolman inventory — only surfaced when the integration is enabled.
   const spoolmanEnabled = useSpoolmanStatus().data?.enabled ?? false;
-  const spools = useSpools({ enabled: spoolmanEnabled }).data ?? [];
+  const spoolsQuery = useSpools({ enabled: spoolmanEnabled });
+  const spools = spoolsQuery.data ?? [];
   const [selectedSpoolId, setSelectedSpoolId] = useState<number | "">("");
   const printersQuery = usePrinters({ refetchOnWindowFocus: showSend ? "always" : true });
   // Stable ref so the default-select effect / memos below don't rerun each render.
@@ -215,8 +223,7 @@ export function SendToButtons({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Send failures live in local `error`; surface a printers load failure too.
-  const displayError =
-    error ?? (printersQuery.error instanceof Error ? printersQuery.error.message : null);
+  const displayError = error ?? (printersQuery.error ? userMessage(printersQuery.error) : null);
 
   // Default-select a capable printer once printers load (not gated on the panel
   // being open) so the collapsed "x/y online" indicator reflects a selection.
@@ -307,13 +314,29 @@ export function SendToButtons({
   const missingGroup =
     preparingModel && routingStrategy !== "manual" && !groups.includes(targetGroup);
 
+  const feedTargets =
+    !showSend || !sliced || plateIndex == null
+      ? []
+      : deliveryMode === "queue"
+        ? routingStrategy === "manual" && queuePrinter?.provider === "bambu_lan"
+          ? [queuePrinter]
+          : []
+        : startPrint
+          ? selectedPrinters.filter((printer) => printer.provider === "bambu_lan")
+          : [];
+  const feeds = useProjectFeeds(
+    `${selectedFile}/${plateIndex}`,
+    feedTargets,
+    plateIndex == null ? [] : (platesQuery.data?.filaments_by_plate?.[plateIndex] ?? []),
+  );
+
   function reportDelivery(message: string) {
     if (onDelivered) onDelivered(selectedFile, message);
     else toast.success(message);
   }
 
   async function send(allowMismatch = false) {
-    if (sending) return;
+    if (sending || feeds.invalid) return;
     const session = getSessionVersion();
     if (!selectedFile || !plateReady || (deliveryMode === "queue" && !validQuantity)) return;
     const targetPrinterIds =
@@ -324,7 +347,10 @@ export function SendToButtons({
           : [];
     if (!allowMismatch && targetPrinterIds.length > 0) {
       try {
-        const report = await commands.checkFleetCompatibility(selectedFile, targetPrinterIds);
+        const report =
+          plateIndex == null
+            ? await commands.checkFleetCompatibility(selectedFile, targetPrinterIds)
+            : await commands.checkFleetCompatibility(selectedFile, targetPrinterIds, plateIndex);
         requireSessionVersion(session);
         setCompatibility(report);
         if (
@@ -336,7 +362,7 @@ export function SendToButtons({
         }
       } catch (e: any) {
         if (session !== getSessionVersion()) return;
-        setError(e.message || uiText("Compatibility check failed"));
+        setError(userMessage(e));
         return;
       }
     }
@@ -361,6 +387,10 @@ export function SendToButtons({
               uiText("Spool {value1}", { value1: String(spool.id) })
             : null,
           spool_filament_id: spool?.filament_id ?? null,
+          feed_assignment:
+            queuePrinter && feeds.assignments[queuePrinter.id]?.length
+              ? feeds.assignments[queuePrinter.id]
+              : undefined,
           priority,
           target_group: targetGroup.trim() || null,
           compatibility_policy: allowMismatch ? ("allow_mismatch" as const) : ("safe" as const),
@@ -386,7 +416,7 @@ export function SendToButtons({
         );
       } catch (e: any) {
         if (session !== getSessionVersion()) return;
-        setError(e.message || uiText("Queue failed"));
+        setError(userMessage(e));
       } finally {
         if (session === getSessionVersion()) setSending(false);
       }
@@ -423,6 +453,9 @@ export function SendToButtons({
             file_id: selectedFile,
             plate_index: sliced ? plateIndex : undefined,
             start_print: startPrint,
+            feed_assignment: feeds.assignments[printer.id]?.length
+              ? feeds.assignments[printer.id]
+              : undefined,
             spool_id: selectedSpoolId === "" ? null : selectedSpoolId,
             spool_name: spool
               ? spool.filament_name ||
@@ -462,19 +495,16 @@ export function SendToButtons({
 
       if (failures.length > 0) {
         const reasons = failures
-          .map(
-            ({ printer, result }) =>
-              `${printer.name}: ${result.reason?.message ?? "unknown error"}`,
-          )
+          .map(({ printer, result }) => `${printer.name}: ${userMessage(result.reason)}`)
           .join("; ");
-        const message = uiText("{value1}/{value2} printers succeeded — {value3}", {
+        const outcome = uiMessage("{value1}/{value2} printers succeeded — {value3}", {
           value1: String(successes.length),
           value2: String(selectedPrinters.length),
           value3: String(reasons),
         });
-        setError(message);
+        setError(uiText(outcome.key, outcome.values));
         updateTask(taskId, {
-          detail: message,
+          detail: outcome,
           status: successes.length > 0 ? "completed" : "failed",
           progress: 100,
         });
@@ -502,10 +532,10 @@ export function SendToButtons({
       }
     } catch (e: any) {
       if (session !== getSessionVersion()) return;
-      const message = e.message || "Send failed";
-      setError(message);
+      setError(userMessage(e));
       updateTask(taskId, {
-        detail: message,
+        // A failed task's detail is a code; the task list words it.
+        detail: parseApiError(e).code,
         status: "failed",
         progress: 100,
       });
@@ -573,25 +603,29 @@ export function SendToButtons({
   // Say what is missing beside the disabled primary action instead of leaving it silent.
   const blockedReason = !selectedFile
     ? uiText("Choose revision")
-    : sliced && !plateReady
-      ? platesQuery.isPending
-        ? uiText("Loading sliced plates…")
-        : platesQuery.isError
-          ? uiText("Couldn’t load sliced plates")
-          : uiText("modelDetail.chooseSlicedPlate")
-      : queuing
-        ? missingGroup
-          ? uiText("Choose a target group to continue.")
-          : routingStrategy === "manual" && !queuePrinter
-            ? uiText("modelDetail.chooseQueuePrinter")
-            : !validQuantity
-              ? uiText("Enter a whole number of copies, at least 1.")
-              : null
-        : selectedPrinters.length === 0
-          ? uiText("modelDetail.choosePrinter")
-          : preparingModel && onlineCount !== selectedPrinters.length
-            ? uiText("Choose online printers to send now.")
-            : null;
+    : feeds.loading
+      ? uiText("Loading AMS feeds…")
+      : feeds.invalid
+        ? uiText("Assign a feed for each filament.")
+        : sliced && !plateReady
+          ? platesQuery.isPending
+            ? uiText("Loading sliced plates…")
+            : platesQuery.isError
+              ? uiText("Couldn’t load sliced plates")
+              : uiText("modelDetail.chooseSlicedPlate")
+          : queuing
+            ? missingGroup
+              ? uiText("Choose a target group to continue.")
+              : routingStrategy === "manual" && !queuePrinter
+                ? uiText("modelDetail.chooseQueuePrinter")
+                : !validQuantity
+                  ? uiText("Enter a whole number of copies, at least 1.")
+                  : null
+            : selectedPrinters.length === 0
+              ? uiText("modelDetail.choosePrinter")
+              : preparingModel && onlineCount !== selectedPrinters.length
+                ? uiText("Choose online printers to send now.")
+                : null;
   const queueDestination =
     routingStrategy === "manual"
       ? (queuePrinter?.name ?? uiText("Choose printer"))
@@ -941,6 +975,15 @@ export function SendToButtons({
                         }))}
                       />
                     </QueueRevisionPanel>
+                    {printerFilesUnavailable && (
+                      <ErrorState
+                        title={uiText("Couldn't check which files are already on the printers.")}
+                        message={userMessage(printerFilesUnavailable.error)}
+                        retryLabel={uiText("Retry")}
+                        onRetry={printerFilesUnavailable.retry}
+                        retrying={printerFilesUnavailable.retrying}
+                      />
+                    )}
                     {preparingModel && !sliced && (
                       <SinglePlate label={uiText("Single plate")} facts={plateFacts} />
                     )}
@@ -1012,6 +1055,15 @@ export function SendToButtons({
                           />
                         )}
                       </div>
+                    )}
+                    {spoolmanEnabled && spoolsQuery.isError && (
+                      <ErrorState
+                        title={uiText("Couldn't load Spoolman spools.")}
+                        message={spoolmanErrorMessage(spoolsQuery.error)}
+                        retryLabel={uiText("Retry")}
+                        onRetry={() => void spoolsQuery.refetch()}
+                        retrying={spoolsQuery.isFetching}
+                      />
                     )}
                     {spoolmanEnabled && spools.length > 0 && (
                       <ChoiceField<number | "">
@@ -1170,6 +1222,7 @@ export function SendToButtons({
                           printerId={queuePrinter.id}
                         />
                       )}
+                      {feeds.fields}
                       <QueuePriorityField
                         value={priority}
                         onChange={setPriority}
@@ -1327,6 +1380,7 @@ export function SendToButtons({
                     </PrintConfirmationField>
                   )}
 
+                  {deliveryMode === "send" && feeds.fields}
                   {selectedUploads.length > 0 && (
                     <div className="border-t border-border pt-3 text-xs text-muted-foreground">
                       {uiText("Already uploaded to {value1}.", {

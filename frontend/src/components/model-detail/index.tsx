@@ -804,7 +804,7 @@ function ModelDetailPresentation({
         f.file_type === "step"),
   );
   const editableSource = sourceFiles.find(
-    (file) => file.file_type === "3mf" && !file.is_external && file.project_source_id === undefined,
+    (file) => file.file_type === "3mf" && file.project_source_id === undefined,
   );
   const latestProject = editableProjectTarget(editableSource, sourceFiles, true);
   const meshFile =
@@ -2015,6 +2015,15 @@ function ModelDetailPresentation({
                 modelName={model.name}
                 gcodeFiles={gcodeFiles}
                 printerFiles={printerFiles}
+                printerFilesUnavailable={
+                  printerFileQuery.isError
+                    ? {
+                        error: printerFileQuery.error,
+                        retry: () => void printerFileQuery.refetch(),
+                        retrying: printerFileQuery.isFetching,
+                      }
+                    : undefined
+                }
                 open={sendOpen}
                 onOpenChange={setSendOpen}
                 preselectFileId={inspectedGcode?.id}

@@ -26,6 +26,7 @@ from app.db.models import (
     Model,
     Printer,
     PrinterFile,
+    PrinterProvider,
     PrintJobState,
 )
 from tests.factories import (
@@ -351,8 +352,7 @@ class TestImportPrintJobsFromPrinter:
         monkeypatch,
         sql_statements,
     ):
-        from unittest.mock import AsyncMock
-
+        import httpx
         from sqlmodel import col, select
 
         from app.db.models import AuditLog, FileRevisionStatus, PrintJob
@@ -385,13 +385,30 @@ class TestImportPrintJobsFromPrinter:
                 {
                     "filename": file.original_filename.lower(),
                     "status": "cancelled" if i % 4 == 3 else "completed",
+                    "start_time": 1_700_000_000.0 + i * 1000,
+                    "end_time": 1_700_000_500.0 + i * 1000,
                 }
                 for i, file in enumerate(files)
             ]
-            history += [history[0], {"filename": "unmatched.gcode"}]
+            history += [
+                history[0],
+                {
+                    "filename": "unmatched.gcode",
+                    "status": "completed",
+                    "start_time": 1_600_000_000.0,
+                },
+            ]
+
+            jobs = {"result": {"jobs": history}}
+
+            class MoonrakerHistory:
+                async def request(self, _method, url, *, _jobs=jobs, **_kwargs):
+                    if url.endswith("/server/history/totals"):
+                        return httpx.Response(200, json={"result": {}})
+                    return httpx.Response(200, json=_jobs)
+
             monkeypatch.setattr(
-                "app.modules.printing.job_import.MoonrakerClient.get_print_history",
-                AsyncMock(return_value=history),
+                "app.modules.printing.moonraker.get_http_client", MoonrakerHistory
             )
             url = f"/api/v1/models/{model.id}/print-jobs/import-printer/{printer.id}"
             per_size = []
@@ -399,9 +416,11 @@ class TestImportPrintJobsFromPrinter:
                 with sql_statements.recording():
                     response = client.post(url, headers=auth_headers)
                 assert response.status_code == 200, response.text
-                assert [r["imported"] for r in response.json()] == [first] * size + [
-                    False
-                ]
+                # Oldest first: the repeated first run follows it, and a run
+                # of a file outside the Model is not reported.
+                assert [r["imported"] for r in response.json()] == [first, False] + [
+                    first
+                ] * (size - 1)
                 per_size.append(sql_statements.count)
             db_session.expire_all()
             jobs = db_session.exec(
@@ -448,6 +467,21 @@ class TestImportPrintJobsFromPrinter:
         assert response.status_code == 400, response.text
         assert response.json()["detail"]["code"] == "printer_no_url"
 
+    def test_refuses_a_printer_that_keeps_no_history(
+        self, client: TestClient, db_session: Session, auth_headers, model: Model
+    ) -> None:
+        printer = build_printer(
+            db_session, name="Prusa", provider=PrinterProvider.PRUSALINK
+        )
+
+        response = client.post(
+            f"/api/v1/models/{model.id}/print-jobs/import-printer/{printer.id}",
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"]["code"] == "printer_history_unsupported"
+
     def test_refuses_a_printer_that_does_not_exist(
         self, client: TestClient, auth_headers, model: Model
     ) -> None:
@@ -467,14 +501,13 @@ class TestImportPrintJobsFromPrinter:
         printer: Printer,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        from app.modules.printing.moonraker import MoonrakerError
+        import httpx
 
-        async def unreachable(*_args: object, **_kwargs: object):
-            raise MoonrakerError("unreachable")
+        class Refused:
+            async def request(self, method: str, url: str, **_kwargs: object):
+                raise httpx.ConnectError("refused", request=httpx.Request(method, url))
 
-        monkeypatch.setattr(
-            "app.api.v1.models.job_import.import_print_jobs_from_printer", unreachable
-        )
+        monkeypatch.setattr("app.modules.printing.moonraker.get_http_client", Refused)
 
         response = client.post(
             f"/api/v1/models/{model.id}/print-jobs/import-printer/{printer.id}",

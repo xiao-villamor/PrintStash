@@ -3,6 +3,11 @@
 import { FleetAnalytics } from "@/components/fleet-analytics";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/query-client";
+import {
+  useCameraCatalog,
+  useFleetCameraPrinters,
+  CameraViewer,
+} from "@/features/printers/cameras";
 import { usePrinterSettingsCommand } from "@/features/printers/settings-edit";
 import { PrinterSettingsReview } from "@/features/printers/settings-review";
 
@@ -60,6 +65,7 @@ import { formatNumber } from "@/lib/format";
 import { PrinterProgress } from "@/components/printer-telemetry";
 import {
   ArrowUpRight,
+  Camera,
   Check,
   Fan,
   Layers,
@@ -134,6 +140,8 @@ export function PrintersPage() {
   const queryClient = useQueryClient();
   useUiLocale();
   const { user } = useAuth();
+  const cameraPrinters = useFleetCameraPrinters(Boolean(user));
+  const [cameraTarget, setCameraTarget] = useState<PrinterRead | null>(null);
   const locale = useOptionalI18n()?.locale ?? "en";
   // Shared printers cache: catalog commands invalidate
   // queryKeys.printers, so this list refetches itself after add/delete.
@@ -231,6 +239,9 @@ export function PrintersPage() {
         artworkPreference={artworkPreference}
         grouped={grouped}
         onSettings={setSettingsTarget}
+        onCamera={
+          cameraPrinters.data?.includes(printer.id) ? () => setCameraTarget(printer) : undefined
+        }
         onRemove={setDeleteTarget}
         onEditModel={setModelTarget}
       />
@@ -542,6 +553,13 @@ export function PrintersPage() {
               </Suspense>
             )}
           </Modal>
+          {cameraTarget && (
+            <FleetCameraDialog
+              key={cameraTarget.id}
+              printer={cameraTarget}
+              onClose={() => setCameraTarget(null)}
+            />
+          )}
           {modelTarget && (
             <PrinterModelEditor
               key={modelTarget.id}
@@ -561,6 +579,21 @@ export function PrintersPage() {
         </div>
       </>
     </Localized>
+  );
+}
+
+function FleetCameraDialog({ printer, onClose }: { printer: PrinterRead; onClose: () => void }) {
+  const cameras = useCameraCatalog(printer.id);
+  return (
+    <Modal open onClose={onClose} title={printer.name} className="sm:max-w-3xl">
+      {cameras.isError ? (
+        <ErrorState message={userMessage(cameras.error)} onRetry={() => void cameras.refetch()} />
+      ) : cameras.data ? (
+        <CameraViewer printer={printer.id} cameras={cameras.data.cameras} />
+      ) : (
+        <Skeleton className="aspect-video w-full" />
+      )}
+    </Modal>
   );
 }
 
@@ -650,6 +683,7 @@ function FleetPrinterCard({
   artworkPreference,
   grouped,
   onSettings,
+  onCamera,
   onRemove,
   onEditModel,
 }: {
@@ -658,6 +692,7 @@ function FleetPrinterCard({
   artworkPreference: PrinterArtworkPreference;
   grouped: boolean;
   onSettings: (printer: PrinterRead) => void;
+  onCamera?: () => void;
   onRemove: (printer: PrinterRead) => void;
   onEditModel: (printer: PrinterRead) => void;
 }) {
@@ -741,7 +776,19 @@ function FleetPrinterCard({
                     {!grouped && printer.group ? ` · ${printer.group}` : ""}
                   </p>
                 </div>
-                <div className="shrink-0">
+                <div className="flex shrink-0 items-center gap-2">
+                  {onCamera && (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      className="relative z-20"
+                      aria-label={uiText("View camera for {value1}", { value1: printer.name })}
+                      onClick={onCamera}
+                    >
+                      <Camera className="size-4" aria-hidden />
+                      {uiText("Camera")}
+                    </Button>
+                  )}
                   <PrinterStatusBadge status={status} />
                 </div>
               </div>

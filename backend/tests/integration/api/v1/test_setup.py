@@ -28,8 +28,11 @@ from printstash_core.mesh.preview_profile import PreviewLook
 from sqlmodel import Session, select
 
 from app.core.config import _overlay, settings
+from app.core.telemetry_sampling import TelemetryInterval
 from app.db.models import SystemConfig, User
 from app.modules.administration import runtime_config
+from app.modules.analytics.configuration import configured_analytics
+from app.modules.analytics.telemetry_sampling import SamplingSource, current_sampling
 from tests.factories import build_user
 
 USERNAME = "admin"
@@ -212,6 +215,82 @@ class TestSetupPreviewAppearance:
         assert db_session.exec(select(User)).first() is None
 
 
+
+class TestSetupTelemetrySampling:
+    def test_reports_the_effective_sampling_before_anyone_chooses(
+        self, client: TestClient
+    ) -> None:
+        status = client.get("/api/v1/setup/status").json()
+
+        assert status["telemetry_sampling"] == {
+            "enabled": False,
+            "interval": "30s",
+            "available": configured_analytics() is not None,
+        }
+
+    def test_reports_a_choice_already_stored(
+        self, client: TestClient, make_system_config
+    ) -> None:
+        make_system_config(
+            analytics_telemetry_enabled=True,
+            analytics_telemetry_interval=TelemetryInterval.SECONDS_5,
+        )
+
+        sampling = client.get("/api/v1/setup/status").json()["telemetry_sampling"]
+
+        assert (sampling["enabled"], sampling["interval"]) == (True, "5s")
+
+    @pytest.mark.parametrize(
+        ("enabled", "interval"),
+        [(True, "5s"), (True, "15s"), (False, "60s")],
+    )
+    def test_persists_the_selected_sampling(
+        self,
+        client: TestClient,
+        db_session: Session,
+        enabled: bool,
+        interval: str,
+    ) -> None:
+        response = _complete(
+            client, telemetry_sampling={"enabled": enabled, "interval": interval}
+        )
+
+        assert response.status_code == 201, response.text
+        db_session.expire_all()
+        config = db_session.get(SystemConfig, 1)
+        assert config is not None
+        assert config.analytics_telemetry_enabled is enabled
+        assert config.analytics_telemetry_interval == TelemetryInterval(interval)
+        assert current_sampling(db_session).source is SamplingSource.SETTINGS
+
+    def test_omitting_sampling_keeps_the_deployment_default(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        response = _complete(client)
+
+        assert response.status_code == 201, response.text
+        db_session.expire_all()
+        config = db_session.get(SystemConfig, 1)
+        assert config is not None
+        assert config.analytics_telemetry_enabled is None
+        assert config.analytics_telemetry_interval is None
+        assert current_sampling(db_session).source is SamplingSource.DEFAULT
+
+    @pytest.mark.parametrize(
+        "sampling",
+        [
+            {"enabled": True, "interval": "10s"},
+            {"enabled": "yes", "interval": "30s"},
+            {"enabled": True},
+            {"enabled": True, "interval": "30s", "retention": "7d"},
+        ],
+    )
+    def test_rejects_invalid_sampling_before_creating_the_owner(
+        self, client: TestClient, db_session: Session, sampling: dict[str, object]
+    ) -> None:
+        assert _complete(client, telemetry_sampling=sampling).status_code == 422
+        assert db_session.exec(select(User)).first() is None
+
 @pytest.fixture
 def provisioned_owner(
     auth_headers: dict[str, str], make_system_config
@@ -280,6 +359,21 @@ class TestSetupStatus:
         body = client.get("/api/v1/setup/status").json()
 
         assert body["current_data_dir"] == str(_overlay["data_dir"])
+
+    def test_an_unreadable_stored_provider_only_loses_the_prefill(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        config = runtime_config.get_or_create(db_session)
+        config.storage_provider = "s3"
+        config.storage_provider_config_json = '{"provider": "s3",'
+        db_session.add(config)
+        db_session.commit()
+
+        response = client.get("/api/v1/setup/status")
+
+        assert response.status_code == 200, response.text
+        assert response.json()["current_storage_provider"] == "s3"
+        assert "current_storage_provider_config" not in response.json()
 
     def test_closes_setup_for_existing_users(
         self, client: TestClient, db_session: Session

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -8,6 +8,9 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { useI18n } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import type { EndpointProposal, InferenceEndpoint } from "@/types/search";
+
+/** One custom header being drafted; `id` keeps each row's inputs with that row. */
+type HeaderDraft = { id: number; name: string; value: string };
 
 export function InferenceEndpointForm({
   initial,
@@ -28,7 +31,8 @@ export function InferenceEndpointForm({
   const [timeout, setTimeout] = useState(initial?.timeout_seconds ?? 15);
   const [apiKey, setApiKey] = useState<string | undefined>(undefined);
   const [replaceHeaders, setReplaceHeaders] = useState(false);
-  const [headers, setHeaders] = useState<{ name: string; value: string }[]>([]);
+  const [headers, setHeaders] = useState<HeaderDraft[]>([]);
+  const nextHeaderId = useRef(0);
   const [images, setImages] = useState(initial?.supports_images ?? false);
   const [responses, setResponses] = useState(initial?.prefer_responses ?? false);
   const { endpoint: save } = useSearchCommands();
@@ -225,7 +229,7 @@ export function InferenceEndpointForm({
             {replaceHeaders && (
               <div className="mt-2 space-y-2">
                 {headers.map((header, index) => (
-                  <div key={index} className="flex flex-wrap gap-2">
+                  <div key={header.id} className="flex flex-wrap gap-2">
                     <Input
                       aria-label={t("aiSearch.headerName", { number: index + 1 })}
                       className="min-w-0 flex-1"
@@ -234,8 +238,8 @@ export function InferenceEndpointForm({
                       value={header.name}
                       onChange={(event) =>
                         setHeaders(
-                          headers.map((item, i) =>
-                            i === index ? { ...item, name: event.target.value } : item,
+                          headers.map((item) =>
+                            item.id === header.id ? { ...item, name: event.target.value } : item,
                           ),
                         )
                       }
@@ -249,8 +253,8 @@ export function InferenceEndpointForm({
                       value={header.value}
                       onChange={(event) =>
                         setHeaders(
-                          headers.map((item, i) =>
-                            i === index ? { ...item, value: event.target.value } : item,
+                          headers.map((item) =>
+                            item.id === header.id ? { ...item, value: event.target.value } : item,
                           ),
                         )
                       }
@@ -258,7 +262,7 @@ export function InferenceEndpointForm({
                     <Button
                       type="button"
                       variant="ghost"
-                      onClick={() => setHeaders(headers.filter((_, i) => i !== index))}
+                      onClick={() => setHeaders(headers.filter((item) => item.id !== header.id))}
                     >
                       {t("aiSearch.remove")}
                     </Button>
@@ -269,7 +273,9 @@ export function InferenceEndpointForm({
                   variant="outline"
                   size="sm"
                   disabled={headers.length >= 16}
-                  onClick={() => setHeaders([...headers, { name: "", value: "" }])}
+                  onClick={() =>
+                    setHeaders([...headers, { id: nextHeaderId.current++, name: "", value: "" }])
+                  }
                 >
                   {t("aiSearch.addHeader")}
                 </Button>

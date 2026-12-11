@@ -6,19 +6,19 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.db.models import CompatibilityPolicy, JobPriority, RoutingStrategy
+from app.schemas.feed_assignments import FeedSelection
+from app.schemas.print_spools import SpoolPlanRequest
 from app.schemas.printers import PrintJobRead
 
 
-class QueueJobCreate(BaseModel):
+class QueueJobCreate(SpoolPlanRequest):
     model_config = ConfigDict(extra="forbid")
 
+    feed_assignment: list[FeedSelection] = Field(default_factory=list, max_length=256)
     file_id: int = Field(gt=0)
     plate_index: int | None = Field(default=None, ge=0)
     strategy: RoutingStrategy = RoutingStrategy.MANUAL
     printer_id: Optional[int] = Field(default=None, gt=0)
-    spool_id: Optional[int] = None
-    spool_name: Optional[str] = Field(default=None, max_length=256)
-    spool_filament_id: Optional[int] = None
     priority: JobPriority = JobPriority.NORMAL
     target_group: Optional[str] = Field(default=None, max_length=128)
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE
@@ -33,6 +33,7 @@ class QueueJobCreate(BaseModel):
 class QueueJobUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    feed_assignment: list[FeedSelection] | None = Field(default=None, max_length=256)
     strategy: Optional[RoutingStrategy] = None
     printer_id: Optional[int] = Field(default=None, gt=0)
     queue_position: Optional[int] = Field(default=None, ge=1)
@@ -46,6 +47,10 @@ class ActiveJobResolution(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     resolution: Literal["cancelled", "failed"]
+
+
+class DispatchOutcomeResolution(BaseModel):
+    resolution: Literal["printed", "did_not_print"]
 
 
 class BatchRouting(BaseModel):
@@ -70,6 +75,7 @@ class BatchRouting(BaseModel):
 
 
 class BatchCreate(BatchRouting):
+    feed_assignment: list[FeedSelection] = Field(default_factory=list, max_length=256)
     file_id: int = Field(gt=0)
     plate_index: int | None = Field(default=None, ge=0)
     quantity: int = Field(gt=0)

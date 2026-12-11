@@ -3,7 +3,14 @@
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ErrorState } from "@/components/ui/error-state";
+import { Skeleton } from "@/components/ui/skeleton";
 
+import {
+  useCameraCatalog,
+  cameraAccessDenied,
+  CameraSettings,
+  CameraViewer,
+} from "@/features/printers/cameras";
 import { usePrinterSettingsCommand } from "@/features/printers/settings-edit";
 import { PrinterSettingsReview } from "@/features/printers/settings-review";
 
@@ -47,8 +54,9 @@ import {
   usePrinterFileMutation,
 } from "@/features/printers/queries";
 import { getSessionVersion } from "@/lib/session-transport";
-import { ApiError, userMessage } from "@/lib/errors";
+import { ApiError, parseApiError, userMessage } from "@/lib/errors";
 import { isLoggedIn, onAuthChange } from "@/lib/auth-store";
+import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import { PrintInsights } from "@/components/print-insights";
 import { useRequireAuth } from "@/lib/use-require-auth";
@@ -63,6 +71,10 @@ import { useFieldError, useFormValidation } from "@/lib/form-validation";
 import { Input, inputClasses } from "@/components/ui/input";
 import { TabBar } from "@/components/ui/tabs";
 import { PageHeader } from "@/components/ui/page-header";
+import { Modal } from "@/components/ui/modal";
+import { useProjectFeeds } from "@/components/project-feed-picker";
+import { gcodePlatesOptions } from "@/lib/queries/file-plates";
+import type { FeedSelection } from "@/types/printers";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { PrinterServiceWorkspace } from "@/components/printer-service-workspace";
 import { PrinterDiagnosticsPanel } from "@/components/printer-diagnostics";
@@ -98,7 +110,7 @@ import {
 } from "@/features/printers/controls";
 import { useMachineSetup } from "@/features/printers/materials";
 import { usePrinterHeaterHistory } from "@/features/printers/inspection";
-import { PrinterBedSurface } from "@/components/printer-bed-surface";
+import { PrinterBedSurface, type CommandResult } from "@/components/printer-bed-surface";
 import {
   activePrintState,
   emptyHeaterHistory,
@@ -124,11 +136,48 @@ const PRINTER_TABS = [
   "maintenance",
   "config",
   "diagnostics",
+  "cameras",
   "settings",
 ] as const;
 type PrinterTab = (typeof PRINTER_TABS)[number];
 
-function allowedPrinterTab(tab: string | null, printer: PrinterRead | null): PrinterTab {
+type CommandSuccess = MessageDescriptor | { target: number };
+
+type CommandOutcome =
+  | { kind: "success"; message: CommandSuccess }
+  | Extract<CommandResult, { kind: "error" }>;
+
+function displayCommandReceipts(
+  outcomes: Partial<Record<keyof CommandReceipts, CommandOutcome>>,
+): CommandReceipts {
+  const receipts: CommandReceipts = {};
+  for (const key of Object.keys(outcomes)) {
+    // SAFETY: the keys are printer command panels or the emergency stop.
+    const panel = key as keyof CommandReceipts;
+    const outcome = outcomes[panel];
+    if (!outcome) continue;
+    if (outcome.kind === "error") {
+      receipts[panel] = { kind: "error", message: userMessage(outcome.error) };
+      continue;
+    }
+    const { message } = outcome;
+    receipts[panel] = {
+      kind: "success",
+      message:
+        "target" in message
+          ? uiText("Target command sent for {value1} °C", { value1: formatNumber(message.target) })
+          : uiText(message.key, message.values),
+    };
+  }
+  return receipts;
+}
+
+function allowedPrinterTab(
+  tab: string | null,
+  printer: PrinterRead | null,
+  canViewCameras: boolean,
+  canManageCameras: boolean,
+): PrinterTab {
   const requested = PRINTER_TABS.find((candidate) => candidate === tab);
   switch (requested) {
     case "materials":
@@ -137,8 +186,11 @@ function allowedPrinterTab(tab: string | null, printer: PrinterRead | null): Pri
       return printer?.provider === "moonraker" && printer.access.can_admin ? requested : "status";
     case "diagnostics":
     case "maintenance":
-    case "settings":
       return printer?.access.can_admin ? requested : "status";
+    case "settings":
+      return printer?.access.can_admin || canManageCameras ? requested : "status";
+    case "cameras":
+      return canViewCameras ? requested : "status";
     default:
       return requested ?? "status";
   }
@@ -232,14 +284,29 @@ function PrinterDetailView({
   const [addJobOpen, setAddJobOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [machineBusy, setMachineBusy] = useState<PrinterCommandPanel | null>(null);
-  const [receipts, setReceipts] = useState<CommandReceipts>({});
+  const [outcomes, setOutcomes] = useState<Partial<Record<keyof CommandReceipts, CommandOutcome>>>(
+    {},
+  );
+  const receipts = displayCommandReceipts(outcomes);
   const commandPending = useRef<symbol | null>(null);
   const emergencyStopPending = useRef<symbol | null>(null);
   const [emergencyStopBusy, setEmergencyStopBusy] = useState(false);
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
-  const activeTab = allowedPrinterTab(searchParams.get("tab"), printer);
+  const cameraQuery = useCameraCatalog(printerId, auth.isAuthenticated);
+  const cameraCatalog = cameraAccessDenied(cameraQuery.error) ? undefined : cameraQuery.data;
+  const canManageCameras = cameraCatalog?.role === "manage";
+  const canViewCameras = Boolean(cameraCatalog?.cameras.some((camera) => camera.enabled));
+  const [cameraSettingsOpen, setCameraSettingsOpen] = useState(
+    () => searchParams.get("settings") === "cameras",
+  );
+  const activeTab = allowedPrinterTab(
+    searchParams.get("tab"),
+    printer,
+    canViewCameras,
+    canManageCameras,
+  );
   const [settingsVisited, setSettingsVisited] = useState(
     () => searchParams.get("tab") === "settings",
   );
@@ -267,6 +334,15 @@ function PrinterDetailView({
     router.push(tabUrl(tab), { resetScroll: false });
   }
 
+  const [startTarget, setStartTarget] = useState<PrinterFileRead | null>(null);
+  const targetPlates = useQuery(gcodePlatesOptions(startTarget?.file_id ?? null));
+  const remoteFeeds = useProjectFeeds(
+    String(startTarget?.id ?? ""),
+    startTarget && printer ? [printer] : [],
+    startTarget?.plate_index == null
+      ? []
+      : (targetPlates.data?.filaments_by_plate?.[startTarget.plate_index] ?? []),
+  );
   const [startingFileId, setStartingFileId] = useState<number | null>(null);
   const [deletingFileId, setDeletingFileId] = useState<number | null>(null);
   const [syncingFiles, setSyncingFiles] = useState(false);
@@ -414,8 +490,8 @@ function PrinterDetailView({
   async function machineAction<T>(
     key: PrinterCommandPanel,
     fn: () => Promise<T>,
-    success: MessageDescriptor,
-    report?: (kind: "success" | "error", message: string) => void,
+    success: CommandSuccess,
+    report?: (result: CommandResult) => void,
   ) {
     if (!auth.isAuthenticated) {
       auth.showAuthRequiredToast();
@@ -426,18 +502,18 @@ function PrinterDetailView({
     commandPending.current = operation;
     const version = lifetime.current;
     setMachineBusy(key);
-    setReceipts((previous) => ({ ...previous, [key]: undefined }));
+    setOutcomes((previous) => ({ ...previous, [key]: undefined }));
     try {
       await fn();
       if (version !== lifetime.current) return;
-      const message = uiText(success.key, success.values);
-      if (report) report("success", message);
-      else setReceipts((previous) => ({ ...previous, [key]: { kind: "success", message } }));
+      if (report) report({ kind: "success" });
+      else
+        setOutcomes((previous) => ({ ...previous, [key]: { kind: "success", message: success } }));
     } catch (e) {
       if (version !== lifetime.current) return;
-      const message = userMessage(e);
-      if (report) report("error", message);
-      else setReceipts((previous) => ({ ...previous, [key]: { kind: "error", message } }));
+      const result: CommandResult = { kind: "error", error: parseApiError(e) };
+      if (report) report(result);
+      else setOutcomes((previous) => ({ ...previous, [key]: result }));
     } finally {
       if (commandPending.current === operation) {
         commandPending.current = null;
@@ -494,17 +570,19 @@ function PrinterDetailView({
     emergencyStopPending.current = operation;
     const version = lifetime.current;
     setEmergencyStopBusy(true);
-    setReceipts((previous) => ({ ...previous, emergency: undefined }));
+    setOutcomes((previous) => ({ ...previous, emergency: undefined }));
     try {
       await emergencyStopPrinter(printerId);
       if (version === lifetime.current) {
-        const message = uiText("Emergency stop command sent");
-        setReceipts((previous) => ({ ...previous, emergency: { kind: "success", message } }));
+        const message = uiMessage("Emergency stop command sent");
+        setOutcomes((previous) => ({ ...previous, emergency: { kind: "success", message } }));
       }
     } catch (error) {
       if (version === lifetime.current) {
-        const message = userMessage(error);
-        setReceipts((previous) => ({ ...previous, emergency: { kind: "error", message } }));
+        setOutcomes((previous) => ({
+          ...previous,
+          emergency: { kind: "error", error: parseApiError(error) },
+        }));
       }
     } finally {
       if (emergencyStopPending.current === operation) {
@@ -538,7 +616,7 @@ function PrinterDetailView({
     }
   }
 
-  async function startRemoteFile(file: PrinterFileRead) {
+  async function startRemoteFile(file: PrinterFileRead, feedAssignment?: FeedSelection[]) {
     if (!auth.isAuthenticated) {
       auth.showAuthRequiredToast();
       return;
@@ -554,11 +632,13 @@ function PrinterDetailView({
         payload: {
           remote_filename: file.remote_filename,
           file_id: file.file_id,
+          feed_assignment: feedAssignment?.length ? feedAssignment : undefined,
         },
       });
       if (version !== lifetime.current || !job) return;
       toast.success(uiText("Print started (job #{value1})", { value1: String(job.id) }));
       setActiveTab("status");
+      setStartTarget(null);
     } catch (e) {
       if (version === lifetime.current) toast.error(e);
     } finally {
@@ -616,6 +696,29 @@ function PrinterDetailView({
   const lastJob = jobs.find((job) => job.printer_id === printerId && job.finished_at !== null);
 
   if (!printer) {
+    if (cameraCatalog?.role && accessDenied) {
+      return (
+        <div className="space-y-4">
+          <h1 className="text-xl font-semibold">{cameraCatalog.printer_name}</h1>
+          {canManageCameras && (
+            <TabBar
+              variant="framed"
+              tabs={[
+                { key: "viewer", label: uiText("Cameras") },
+                { key: "settings", label: uiText("Camera settings") },
+              ]}
+              active={cameraSettingsOpen ? "settings" : "viewer"}
+              onChange={(tab) => setCameraSettingsOpen(tab === "settings")}
+            />
+          )}
+          {canManageCameras && cameraSettingsOpen ? (
+            <CameraSettings printer={printerId} catalog={cameraCatalog} />
+          ) : (
+            <CameraViewer printer={printerId} cameras={cameraCatalog.cameras} />
+          )}
+        </div>
+      );
+    }
     if (resources.error)
       return (
         <PageFailure
@@ -859,6 +962,56 @@ function PrinterDetailView({
             />
           </Suspense>
         )}
+        <Modal
+          open={startTarget !== null}
+          onClose={() => setStartTarget(null)}
+          title={uiText("Start printer file")}
+          description={startTarget?.remote_filename}
+          dismissible={startingFileId === null}
+          footer={
+            startTarget && (
+              <>
+                <Button
+                  variant="outline"
+                  disabled={startingFileId !== null}
+                  onClick={() => setStartTarget(null)}
+                >
+                  {uiText("Cancel")}
+                </Button>
+                <Button
+                  disabled={remoteFeeds.invalid || targetPlates.isPending || targetPlates.isError}
+                  loading={startingFileId === startTarget.id}
+                  onClick={() =>
+                    void startRemoteFile(startTarget, remoteFeeds.assignments[printerId])
+                  }
+                >
+                  {uiText("Start")}
+                </Button>
+              </>
+            )
+          }
+        >
+          {targetPlates.isPending ? (
+            <div className="grid gap-2" role="status" aria-label={uiText("Loading sliced plates…")}>
+              <Skeleton className="h-5 w-40" />
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+            </div>
+          ) : targetPlates.isError ? (
+            <ErrorState
+              title={uiText("Couldn’t load sliced plates")}
+              message={uiText("Feed choices need the file’s plate details.")}
+              onRetry={() => void targetPlates.refetch()}
+              retrying={targetPlates.isFetching}
+            />
+          ) : (
+            (remoteFeeds.fields ?? (
+              <p className="text-sm text-muted-foreground">
+                {uiText("The printer uses the filament it has loaded.")}
+              </p>
+            ))
+          )}
+        </Modal>
         <ConfirmModal
           open={confirmCancelPrint}
           onClose={() => setConfirmCancelPrint(false)}
@@ -916,6 +1069,7 @@ function PrinterDetailView({
                   </span>
                 }
                 actions={
+                  activeTab === "cameras" ||
                   activeTab === "materials" ||
                   activeTab === "maintenance" ||
                   activeTab === "diagnostics" ||
@@ -1015,6 +1169,7 @@ function PrinterDetailView({
                       },
                     ]
                   : []),
+                ...(canViewCameras ? [{ key: "cameras" as const, label: uiText("Cameras") }] : []),
                 ...(printer.access.can_admin
                   ? [
                       {
@@ -1023,13 +1178,10 @@ function PrinterDetailView({
                           return uiText("Diagnostics");
                         },
                       },
-                      {
-                        key: "settings" as const,
-                        get label() {
-                          return uiText("Settings");
-                        },
-                      },
                     ]
+                  : []),
+                ...(printer.access.can_admin || canManageCameras
+                  ? [{ key: "settings" as const, label: uiText("Settings") }]
                   : []),
               ]}
               active={activeTab === "maintenance" ? "materials" : activeTab}
@@ -1081,14 +1233,15 @@ function PrinterDetailView({
                                   machineAction(
                                     panel,
                                     () => setPrinterTemperature(printerId, heater, target),
-                                    uiMessage("Target command sent for {value1} °C", {
-                                      value1: formatNumber(target),
-                                    }),
-                                    (kind, message) => {
-                                      if (kind === "success") clear();
-                                      setReceipts((previous) => ({
+                                    { target },
+                                    (result) => {
+                                      if (result.kind === "success") clear();
+                                      setOutcomes((previous) => ({
                                         ...previous,
-                                        [panel]: { kind, message },
+                                        [panel]:
+                                          result.kind === "success"
+                                            ? { kind: "success", message: { target } }
+                                            : result,
                                       }));
                                     },
                                   )
@@ -1153,7 +1306,17 @@ function PrinterDetailView({
               deletingId={deletingFileId}
               syncing={syncingFiles}
               onSync={syncFiles}
-              onStart={startRemoteFile}
+              onStart={(file) => {
+                if (
+                  bambu &&
+                  file.plate_index != null &&
+                  file.remote_filename.toLowerCase().endsWith(".3mf")
+                ) {
+                  setStartTarget(file);
+                } else {
+                  void startRemoteFile(file);
+                }
+              }}
               onDelete={deleteRemoteFile}
               onOpenJobs={() => setActiveTab("jobs")}
               notes={
@@ -1174,6 +1337,12 @@ function PrinterDetailView({
             />
           )}
 
+          {activeTab === "cameras" && cameraCatalog && (
+            <div className="max-w-4xl">
+              <CameraViewer printer={printerId} cameras={cameraCatalog.cameras} />
+            </div>
+          )}
+
           {(settingsVisited || activeTab === "settings") && printer.access.can_admin && (
             <div hidden={activeTab !== "settings"}>
               <PrinterSettings
@@ -1182,6 +1351,15 @@ function PrinterDetailView({
                 key={printer.id}
                 onDiagnostics={() => setActiveTab("diagnostics")}
                 onMaintenance={() => setActiveTab("maintenance")}
+              />
+            </div>
+          )}
+          {activeTab === "settings" && cameraCatalog && canManageCameras && (
+            <div id="camera-settings" className="max-w-4xl">
+              <CameraSettings
+                printer={printerId}
+                provider={printer.provider}
+                catalog={cameraCatalog}
               />
             </div>
           )}
@@ -1236,7 +1414,7 @@ async function copyProviderJson(data: ProviderJsonObject | PrinterDiagnostics) {
   try {
     const text = JSON.stringify(data, null, 2);
     if (text === undefined) throw new Error("provider_json_missing");
-    await navigator.clipboard.writeText(text);
+    await copyText(text);
     toast.success(uiText("migration.copied"));
   } catch {
     toast.error(uiText("Could not copy JSON."));
@@ -1434,8 +1612,7 @@ export function PrinterSettings({
       onSaved?.();
     } catch (err) {
       if (!current()) return;
-      const message = err instanceof Error ? err.message : "Could not save printer settings";
-      setError(message);
+      setError(userMessage(err));
       toast.error(err);
     }
   }

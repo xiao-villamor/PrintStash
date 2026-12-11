@@ -13,6 +13,7 @@ from sqlmodel import Session, col, func, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
+    SENTINEL_MODEL_HASH,
     File,
     Model,
     OrcaPrintReceipt,
@@ -213,6 +214,9 @@ def apply_history(session: Session, printer_id: int, history: list[dict]) -> int
     ).first()
     if printer is None or printer.provider != PrinterProvider.MOONRAKER:
         return 0
+    unattributed_model_id = session.exec(
+        select(col(Model.id)).where(Model.hash == SENTINEL_MODEL_HASH)
+    ).one_or_none()
     receipts = {
         receipt.key: (receipt, file)
         for receipt, file in session.exec(
@@ -245,10 +249,18 @@ def apply_history(session: Session, printer_id: int, history: list[dict]) -> int
                 PrintJob.started_at == started,
             )
         ).first()
-        if job is not None and (
-            not live_job_matches(job, file.id) or job.deleted_at is not None
-        ):
-            continue
+        if job is not None:
+            # Generic history sync can record the same run before the upload
+            # receipt is reconciled. Promote its unattributed row in place.
+            unattributed = (
+                unattributed_model_id is not None
+                and job.model_id == unattributed_model_id
+                and job.source == "printer_history"
+            )
+            if job.deleted_at is not None or not (
+                unattributed or live_job_matches(job, file.id)
+            ):
+                continue
         if job is None:
             candidates = session.exec(
                 select(PrintJob).where(
@@ -281,6 +293,7 @@ def apply_history(session: Session, printer_id: int, history: list[dict]) -> int
         job.model_id = file.model_id
         job.plate_index = receipt.plate_index
         job.provider_job_id = run.job_id
+        job.provider_started_at = started
         job.started_at = started
         job.artifact_evidence = "vault"
         if state != PrintJobState.PRINTING or job.state != PrintJobState.PAUSED:

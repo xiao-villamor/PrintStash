@@ -95,21 +95,32 @@ def launch_job_cost(
     )
 
 
-def printer_hourly_cost(session: Session, printer: Printer) -> Decimal | None:
+def _printer_expenses(session: Session, printer: Printer) -> PrinterExpenses | None:
     if printer.cost_profile_id is None:
         return None
     profile = session.get(PrinterProfile, printer.cost_profile_id)
     if profile is None or profile.expenses is None:
         return None
-    return sum(_machine_rates(PrinterExpenses.model_validate(profile.expenses)))
+    return PrinterExpenses.model_validate(profile.expenses)
+
+
+def printer_hourly_cost(session: Session, printer: Printer) -> Decimal | None:
+    expenses = _printer_expenses(session, printer)
+    return (
+        sum(_machine_rates(expenses), start=Decimal(0))
+        if expenses is not None
+        else None
+    )
 
 
 def job_cost_snapshot(
     session: Session, printer: Printer, job: PrintJob, file: File | None
 ) -> tuple[dict | None, dict | None]:
-    hourly = printer_hourly_cost(session, printer)
-    if hourly is None:
+    expenses = _printer_expenses(session, printer)
+    if expenses is None:
         return None, None
+    machine_rates = _machine_rates(expenses)
+    hourly = sum(machine_rates)
     metadata: Metadata | GcodePlateMetadata | None
     if job.plate_index is not None and file is not None:
         metadata = next(
@@ -141,6 +152,8 @@ def job_cost_snapshot(
         material_per_kg=rate,
         slicer_seconds=metadata.estimated_time_s if metadata is not None else None,
         slicer_grams=weight,
+        electricity_per_hour=float(machine_rates[2]),
+        electricity_per_kwh=float(expenses.electricity_per_kwh),
     )
     return (
         rates.model_dump(),
@@ -148,14 +161,37 @@ def job_cost_snapshot(
     )
 
 
+def _machine_cost(
+    rates: JobCostRates, seconds: int, energy_kwh: float | None
+) -> Decimal:
+    """Machine time at the frozen hourly rate.
+
+    With measured energy and a snapshot that separates electricity, the
+    estimated electricity share (power rating times hours) is replaced by
+    the measured kWh at the frozen price.
+    """
+    hours = Decimal(seconds) / 3600
+    hourly = Decimal(str(rates.machine_per_hour))
+    if (
+        energy_kwh is None
+        or rates.electricity_per_hour is None
+        or rates.electricity_per_kwh is None
+    ):
+        return hours * hourly
+    return hours * (hourly - Decimal(str(rates.electricity_per_hour))) + Decimal(
+        str(energy_kwh)
+    ) * Decimal(str(rates.electricity_per_kwh))
+
+
 def _job_receipt(
-    rates: JobCostRates, seconds: int | None, grams: float | None, *, estimated: bool
+    rates: JobCostRates,
+    seconds: int | None,
+    grams: float | None,
+    *,
+    estimated: bool,
+    energy_kwh: float | None = None,
 ) -> dict | None:
-    machine = (
-        Decimal(seconds) / 3600 * Decimal(str(rates.machine_per_hour))
-        if seconds is not None
-        else None
-    )
+    machine = _machine_cost(rates, seconds, energy_kwh) if seconds is not None else None
     material = (
         Decimal(str(grams)) * Decimal(str(rates.material_per_kg)) / 1000
         if grams is not None and rates.material_per_kg is not None
@@ -170,6 +206,16 @@ def _job_receipt(
         total=_rounded((machine or Decimal(0)) + (material or Decimal(0))),
         estimated=estimated,
     ).model_dump()
+
+
+def restore_launch_cost(job: PrintJob) -> None:
+    """Rebuild the provisional receipt from the original frozen rates."""
+    if job.production_rates is None:
+        return
+    rates = JobCostRates.model_validate(job.production_rates)
+    job.production_cost = _job_receipt(
+        rates, rates.slicer_seconds, rates.slicer_grams, estimated=True
+    )
 
 
 def finish_job_cost(job: PrintJob) -> None:
@@ -195,6 +241,7 @@ def finish_job_cost(job: PrintJob) -> None:
         rates,
         seconds,
         grams,
+        energy_kwh=job.energy_kwh,
         estimated=(estimated_time and seconds is not None)
         or (
             estimated_material

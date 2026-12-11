@@ -27,7 +27,7 @@ MESH_VERSIONS = {
     "scipy": "1.18.1",
     "trimesh": "5.2.2",
     "pillow": "13.0.0",
-    "lxml": "6.1.3",
+    "lxml": "6.2.1",
 }
 
 
@@ -156,9 +156,11 @@ class TestPythonRuntime:
 
         assert python_images
         assert set(python_images) == {f"python:{CURRENT_PYTHON}-slim-trixie"}
-        assert (REPO_ROOT / "backend/unified/Dockerfile").read_text().splitlines()[
-            1
-        ] == ("FROM api-image")
+        # The all-in-one image runs on the API image's Python, never its own.
+        unified = (REPO_ROOT / "backend/unified/Dockerfile").read_text()
+        assert re.findall(r"^FROM (\S+)", unified, flags=re.MULTILINE)[-1] == (
+            "api-image"
+        )
 
     @pytest.mark.parametrize("package_name", MESH_VERSIONS, ids=MESH_VERSIONS)
     def test_pins_current_mesh_dependencies(self, package_name: str) -> None:

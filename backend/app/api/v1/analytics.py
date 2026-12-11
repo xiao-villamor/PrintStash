@@ -9,7 +9,7 @@ from sqlmodel import Session
 
 from app.core.security import require_superuser, require_user
 from app.core.time import ensure_utc
-from app.db.models import InsightKind, PrinterRole, User
+from app.db.models import InsightKind, JobKind, PrinterRole, User
 from app.db.session import get_session
 from app.modules.administration.runtime_config import get_config
 from app.modules.analytics.catalog_findings import (
@@ -69,11 +69,19 @@ from app.modules.analytics.series import (
 )
 from app.modules.analytics.series_scope import resolve_series_scope
 from app.modules.analytics.series_window import SeriesStep, SeriesWindowError
+from app.modules.analytics.telemetry_sampling import (
+    TelemetrySampling,
+    UpdateTelemetrySampling,
+    current_sampling,
+    read_sampling,
+    update_sampling,
+)
 from app.modules.analytics.telemetry_series import (
     TemperatureSeries,
     read_temperature_series,
 )
 from app.modules.identity.printer_rbac import require_printer_role
+from app.modules.work import nudge
 from app.schemas.fleet import MaintenanceWindowRead
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
@@ -109,7 +117,9 @@ def printer_temperature_series(
     require_printer_role(session, current_user, printer_id, PrinterRole.VIEW)
     if ensure_utc(start_at) >= ensure_utc(end_at):
         raise HTTPException(status_code=422, detail="invalid_telemetry_range")
-    return read_temperature_series(printer_id, start_at, end_at)
+    return read_temperature_series(
+        printer_id, start_at, end_at, interval=current_sampling(session).interval
+    )
 
 
 @router.get(
@@ -143,6 +153,7 @@ def printer_series(
             since,
             since_step,
             scope.job,
+            interval=current_sampling(session).interval,
         )
     except SeriesWindowError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
@@ -343,6 +354,29 @@ def update_insight_subscription(
 ) -> Response:
     set_insight_subscription(session, actor, channel_id, kind, body.enabled)
     return Response(status_code=204)
+
+
+@router.get(
+    "/telemetry/sampling",
+    dependencies=[Depends(require_superuser)],
+    summary="Read whether and how often printer telemetry is sampled",
+)
+def telemetry_sampling(session: Session = Depends(get_session)) -> TelemetrySampling:
+    return read_sampling(get_config(session))
+
+
+@router.put(
+    "/telemetry/sampling",
+    dependencies=[Depends(require_superuser)],
+    summary="Turn printer telemetry on or off and choose its interval",
+)
+def set_telemetry_sampling(
+    body: UpdateTelemetrySampling, session: Session = Depends(get_session)
+) -> TelemetrySampling:
+    result = update_sampling(session, get_config(session), body)
+    session.commit()
+    nudge(JobKind.ANALYTICS_TELEMETRY)
+    return result
 
 
 @router.get(

@@ -7,8 +7,10 @@ import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { FormField } from "@/components/ui/form-field";
 import { Input, inputClasses } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ErrorState } from "@/components/ui/error-state";
 import { productionCostOptions, useProductionCostCommands } from "@/features/library/model-detail";
 import { parseApiError, userMessage } from "@/lib/errors";
+import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import { formatDuration, formatGrams, formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
@@ -528,11 +530,18 @@ function EstimateForm({
   );
   const currency = row.estimate?.currency ?? row.currency;
   const sameCurrency = currency === row.currency;
-  const filamentProfiles = useQuery(filamentProfilesOptions()).data ?? [];
-  const printerProfiles = useQuery(printerProfilesOptions()).data ?? [];
+  const filamentProfilesQuery = useQuery(filamentProfilesOptions());
+  const filamentProfiles = filamentProfilesQuery.data ?? [];
+  const printerProfilesQuery = useQuery(printerProfilesOptions());
+  const printerProfiles = printerProfilesQuery.data ?? [];
   const printers = usePrinters({ enabled: admin && sameCurrency });
   const spoolman = useSpoolmanStatus({ enabled: admin });
-  const spools = useSpools({ enabled: admin && spoolman.data?.enabled === true }).data ?? [];
+  const spoolsQuery = useSpools({ enabled: admin && spoolman.data?.enabled === true });
+  const spools = spoolsQuery.data ?? [];
+  // A source that failed to load is not an empty one: say so and offer Retry.
+  const failedSources = [filamentProfilesQuery, printerProfilesQuery, printers, spoolsQuery].filter(
+    (query) => query.isError,
+  );
   const measured = jobs.find(
     (job) => job.file_id === file.id && job.state === "completed" && job.actual_duration_s != null,
   );
@@ -681,6 +690,22 @@ function EstimateForm({
           <SoftCard className="divide-y-0">
             <div hidden={editingInputs}>
               <div className="grid grid-cols-2 items-start gap-3 p-4">
+                {failedSources.length > 0 && (
+                  <ErrorState
+                    className="col-span-2"
+                    title={uiText("Couldn't load some cost sources.")}
+                    message={
+                      spoolsQuery.isError && failedSources.length === 1
+                        ? spoolmanErrorMessage(spoolsQuery.error)
+                        : userMessage(failedSources[0].error)
+                    }
+                    retryLabel={uiText("Retry")}
+                    onRetry={() => {
+                      for (const query of failedSources) void query.refetch();
+                    }}
+                    retrying={failedSources.some((query) => query.isFetching)}
+                  />
+                )}
                 <FormField
                   className="col-span-2"
                   label={uiText("Printer or cost profile")}

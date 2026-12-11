@@ -106,6 +106,7 @@ test.describe("Collection header preview", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -264,6 +265,7 @@ test.describe("Collection header preview", () => {
         json: {
           browse_revision: "r-returning-tab",
           authorization_revision: originalPage.authorization_revision,
+          geometry_revision: "g1",
         },
       });
     });

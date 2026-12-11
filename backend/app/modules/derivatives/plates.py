@@ -47,6 +47,10 @@ def layout(session: Session, file: File) -> FilePlatesRead:
                 ),
             )
             for row in rows
+            if row.min_x is not None
+            and row.min_y is not None
+            and row.max_x is not None
+            and row.max_y is not None
         ],
     )
 

@@ -32,7 +32,13 @@ from app.db.models import (
 )
 from app.modules.identity import printer_rbac, rbac
 from app.modules.media.sliced_gcode import selected_plate
-from app.modules.printing import materials, production_costing
+from app.modules.printing import (
+    dispatch_leases,
+    feed_assignments,
+    materials,
+    print_spools,
+    production_costing,
+)
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
@@ -48,6 +54,7 @@ from app.modules.printing.printer_provider import (
     ProviderError,
 )
 from app.modules.storage.storage_backend.contracts import StorageBackend
+from app.schemas.feed_assignments import FeedAssignmentRead
 from app.schemas.printers import (
     PrintJobRead,
     SendToPrinter,
@@ -68,7 +75,7 @@ async def require_ready_before_send(provider: PrinterProviderClient) -> None:
             .get("print_stats", {})
             .get("state", "")
         ).lower()
-        if state not in {"standby", "ready", "idle", "complete", "cancelled"}:
+        if state not in {"standby", "ready", "idle", "complete", "cancelled", "error"}:
             raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
 
 
@@ -98,8 +105,13 @@ async def send_to_printer(
     if not provider.capabilities.accepts_format(artifact_format):
         raise OperationError("artifact_format_not_supported", kind=ErrorKind.CONFLICT)
     _require_file_role(session, current_user, f, CollectionRole.EDIT)
+    plan = payload.requested_plan()
     plate_index = await asyncio.to_thread(selected_plate, f, payload.plate_index)
-    await require_ready_before_send(provider)
+    print_spools.check_plan(session, payload.file_id, plan, plate_index)
+    if payload.start_print or payload.feed_assignment:
+        feed_assignments.validate(
+            session, p, payload.file_id, plate_index, payload.feed_assignment
+        )
     if payload.start_print:
         try:
             compatibility = materials.compatibility_for_printer(
@@ -141,13 +153,7 @@ async def send_to_printer(
         model_id=f.model_id,
         remote_filename=remote_name,
         state=PrintJobState.UPLOADING,
-        provider_job_id=project_subtask_id()
-        if native_project and payload.start_print
-        else None,
         plate_index=plate_index,
-        spool_id=payload.spool_id,
-        spool_name=payload.spool_name,
-        spool_filament_id=payload.spool_filament_id,
         compatibility_policy=payload.compatibility_policy,
         material_override_by=(
             current_user.id
@@ -160,10 +166,29 @@ async def send_to_printer(
             else None
         ),
     )
+    session.add(job)
+    session.flush()
+    assert job.id is not None
+    job_id = job.id
+    if not dispatch_leases.acquire(session, printer_id, job_id):
+        session.rollback()
+        raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
+    if native_project and payload.start_print:
+        job.provider_job_id = project_subtask_id(session, printer_id)
+    print_spools.stage_plan(session, job, plan)
     if payload.start_print:
         production_costing.launch_job_cost(session, p, job, f)
-    session.add(job)
+    if payload.feed_assignment:
+        assert current_user.id is not None
+        feed_assignments.replace(session, job, payload.feed_assignment, current_user.id)
     session.commit()
+    try:
+        await require_ready_before_send(provider)
+    except OperationError:
+        dispatch_leases.release(session, job_id)
+        session.delete(job)
+        session.commit()
+        raise
     session.refresh(job)
 
     try:
@@ -173,42 +198,39 @@ async def send_to_printer(
             f,
             remote_name,
             start_print=payload.start_print,
+            mark_outcome_unknown=payload.start_print,
             subtask_id=job.provider_job_id,
+            job_id=job_id,
             plate_index=plate_index,
+            feeds=feed_assignments.project_feeds(session, job)
+            if native_project and payload.start_print
+            else None,
         )
-    except ProviderError as exc:
-        job.state = PrintJobState.FAILED
-        job.error = _provider_action_code(exc)
-        job.finished_at = utcnow()
-        job.production_cost = None
-        session.add(job)
-        session.commit()
-        raise OperationError(
-            _provider_action_code(exc), kind=ErrorKind.UPSTREAM
-        ) from exc
-    except PrinterJobError as exc:
-        job.state = PrintJobState.FAILED
-        job.error = exc.code
-        job.finished_at = utcnow()
-        job.production_cost = None
-        session.add(job)
+    except (ProviderError, PrinterJobError) as exc:
+        code = (
+            _provider_action_code(exc) if isinstance(exc, ProviderError) else exc.code
+        )
+        dispatch_leases.fail(session, job_id, code)
         session.commit()
         error_kind = {
             "invalid_binary_gcode": ErrorKind.INVALID,
             "print_artifact_extension_mismatch": ErrorKind.INVALID,
             "artifact_format_not_supported": ErrorKind.CONFLICT,
+            "printer_not_ready": ErrorKind.CONFLICT,
             "file_blob_missing": ErrorKind.GONE,
-        }.get(exc.code, ErrorKind.UPSTREAM)
-        raise OperationError(exc.code, kind=error_kind) from exc
-    except OperationError:
+        }.get(
+            code, ErrorKind.CONFLICT if code.startswith("feed_") else ErrorKind.UPSTREAM
+        )
+        raise OperationError(code, kind=error_kind) from exc
+    except OperationError as exc:
+        # A domain refusal keeps its own code and status; it still ends this
+        # attempt and frees the printer.
+        dispatch_leases.fail(session, job_id, exc.code)
+        session.commit()
         raise
     except Exception as exc:
         logger.error("send_to_printer failed printer=%s file=%s", printer_id, f.id)
-        job.state = PrintJobState.FAILED
-        job.error = "provider_error"
-        job.finished_at = utcnow()
-        job.production_cost = None
-        session.add(job)
+        dispatch_leases.fail(session, job_id, "provider_error")
         session.commit()
         raise OperationError("provider_error", kind=ErrorKind.UPSTREAM) from exc
     # Upload-only is not a queued print. It only records transfer history; user
@@ -226,9 +248,16 @@ async def send_to_printer(
             updated_at=now,
         )
     )
+    dispatch_leases.release(session, job_id)
     session.commit()
     session.refresh(job)
     out = PrintJobRead(
+        feed_assignment=[
+            FeedAssignmentRead.model_validate(row.model_dump())
+            for row in feed_assignments.selections_for_jobs(
+                session, {job_id} if payload.feed_assignment else set()
+            ).get(job_id, [])
+        ],
         **job.model_dump(
             exclude={"artifact_capture_error_code", "artifact_capture_error_message"}
         ),

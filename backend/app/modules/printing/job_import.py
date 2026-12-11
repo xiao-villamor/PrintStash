@@ -1,204 +1,747 @@
-"""Import completed print history from a printer's own record (Moonraker).
+"""Import finished print runs from a printer's own history.
 
 Kept separate from ``print_results`` (which owns post-completion side effects
-for jobs already tracked in the vault) — this module owns turning a printer's
-history feed into new ``PrintJob`` rows.
+for jobs already tracked in the vault). This module owns turning the runs a
+printer reports (:class:`printstash_core.printers.ProviderRun`, from any
+provider with ``Capability.PRINT_HISTORY``) into one ``PrintJob`` per run: a
+new row, or an attempt PrintStash already recorded, completed with what the
+printer measured.
+
+Two scopes share one rule set. A Model import (the per-Model endpoint) takes
+only runs of that Model's G-code files. A printer import (the history sync
+Job) takes every run: a run whose file is one Library G-code file is
+attributed to it, and any other run is an unattributed attempt, like a print
+live tracking saw start outside PrintStash.
 """
 
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
-from typing import Any, List
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
+from printstash_core.printers import (
+    Capability,
+    PrintHistoryClient,
+    ProviderCapabilities,
+    ProviderRun,
+    RunOutcome,
+)
+from sqlalchemy import func, or_
 from sqlmodel import Session, col, select
 
+from app.core.logging import get_logger
+from app.core.time import utcnow
 from app.db.models import (
+    SENTINEL_MODEL_HASH,
     File,
     FileType,
     Metadata,
+    Model,
+    Printer,
     PrintJob,
     PrintJobState,
 )
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
+from app.modules.administration import runtime_config
 from app.modules.administration.audit import insert_audited_rows
 from app.modules.administration.runtime_config import auto_mark_known_good_enabled
+from app.modules.analytics.jobs import nudge_projection
+from app.modules.printing import (
+    failure_categories,
+    print_results,
+    print_spools,
+    production_costing,
+)
 from app.modules.printing import filament as filament_svc
-from app.modules.printing import print_results
 from app.modules.printing.costing import cost_profiles
-from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
+from app.modules.printing.print_spools import ReportedSpool, SpoolSnapshot
+from app.modules.printing.spoolman import SpoolmanClient, SpoolmanError
+from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.schemas.models import ImportedPrintJobRead
 
-_STATE_MAP = {
-    "completed": PrintJobState.COMPLETED,
-    "cancelled": PrintJobState.CANCELLED,
-    "error": PrintJobState.FAILED,
+logger = get_logger(__name__)
+
+_STATES = {
+    RunOutcome.COMPLETED: PrintJobState.COMPLETED,
+    RunOutcome.CANCELLED: PrintJobState.CANCELLED,
+    RunOutcome.FAILED: PrintJobState.FAILED,
 }
+_TERMINAL_STATES = frozenset(
+    {PrintJobState.COMPLETED, PrintJobState.CANCELLED, PrintJobState.FAILED}
+)
+# Attempts PrintStash saw start but not end: the printer's history says how.
+_OPEN_STATES = frozenset(
+    {PrintJobState.STARTED, PrintJobState.PRINTING, PrintJobState.PAUSED}
+)
+# Live tracking closes an attempt whose print vanished from the printer's
+# status as failed with this error; the printer's history knows better.
+_DISAPPEARED = "provider_job_disappeared"
+
+# A printer runs one job at a time. A run PrintStash measured live (dispatch
+# or live tracking, on its own clock) is the recorded attempt whose time span
+# contains the run's midpoint. The tolerance absorbs printer/server clock
+# skew and observation delay; it stays well below a print's length so a
+# reprint started right after a run is not taken for it.
+CLOCK_TOLERANCE = timedelta(seconds=15)
+# Two records of the printer's own start time for one run must agree.
+_SAME_INSTANT = timedelta(seconds=1)
+# A provider's run ID matches a recorded attempt only when the start the
+# attempt recorded, if any, agrees: Moonraker reuses IDs after deletions.
+_ID_START_TOLERANCE = timedelta(seconds=2)
 
 
-def _ts(t: float | None) -> datetime | None:
-    return datetime.fromtimestamp(t, tz=timezone.utc) if t else None
+# The inventory provider whose IDs Spoolman can label.
+_SPOOLMAN_PROVIDER = "spoolman"
+
+
+def _spoolman_connection() -> tuple[str, str | None] | None:
+    with get_session_factory().session() as session:
+        if not runtime_config.spoolman_enabled(session):
+            return None
+        config = runtime_config.spoolman_config(session)
+    base_url = config.get("base_url")
+    return (str(base_url), config.get("api_key")) if base_url else None
+
+
+async def spoolman_labels(runs: Iterable[ProviderRun]) -> dict[int, SpoolSnapshot]:
+    """Inventory labels for the Spoolman spools ``runs`` report, when it can say.
+
+    Labels only make history readable. Spoolman being off or unreachable
+    leaves the IDs unlabelled; it never blocks the import.
+    """
+    spool_ids = {
+        spool_id
+        for run in runs
+        for entry in run.spools
+        if entry.provider == _SPOOLMAN_PROVIDER
+        for spool_id in entry.spool_ids
+    }
+    if not spool_ids:
+        return {}
+    connection = await asyncio.to_thread(_spoolman_connection)
+    if connection is None:
+        return {}
+    try:
+        inventory = await SpoolmanClient(*connection).list_spools(include_archived=True)
+    except SpoolmanError as exc:
+        logger.warning("Spoolman labels unavailable for imported runs: %s", exc)
+        return {}
+    snapshots: dict[int, SpoolSnapshot] = {}
+    for raw in inventory:
+        spool_id = raw.get("id")
+        if type(spool_id) is not int or spool_id not in spool_ids:
+            continue
+        filament = raw.get("filament")
+        filament = filament if isinstance(filament, dict) else {}
+        name = filament.get("name") or raw.get("name")
+        filament_id = filament.get("id")
+        snapshots[spool_id] = SpoolSnapshot(
+            spool_id,
+            name if isinstance(name, str) else None,
+            filament_id if type(filament_id) is int and filament_id > 0 else None,
+        )
+    return snapshots
+
+
+def _reported_spools(
+    run: ProviderRun, spoolman: Mapping[int, SpoolSnapshot]
+) -> tuple[ReportedSpool, ...]:
+    """A run's report, labelled from Spoolman for Spoolman's own IDs only.
+
+    Another provider's IDs live in its own inventory; matching them against
+    Spoolman's would name an unrelated spool.
+    """
+    return tuple(
+        ReportedSpool(
+            entry.provider,
+            spoolman.get(spool_id, SpoolSnapshot(spool_id, None, None))
+            if entry.provider == _SPOOLMAN_PROVIDER
+            else SpoolSnapshot(spool_id, None, None),
+        )
+        for entry in run.spools
+        for spool_id in entry.spool_ids
+    )
+
+
+def _naive(moment: datetime) -> datetime:
+    return moment.astimezone(UTC).replace(tzinfo=None)
+
+
+@dataclass(frozen=True)
+class _Run:
+    """One finished run in this import, with the attempt it would become."""
+
+    index: int
+    run: ProviderRun
+    name: str
+    # The Library revision it is attributed to; None for an unattributed run.
+    file_id: int | None
+    model_id: int | None
+    state: PrintJobState
+    started_at: datetime
+    finished_at: datetime | None
+
+    @property
+    def midpoint(self) -> datetime:
+        end = self.finished_at or self.started_at
+        return self.started_at + (end - self.started_at) / 2
+
+
+@dataclass(frozen=True)
+class RunImport:
+    """What one reported run did to the printer's attempts.
+
+    ``imported`` is a run that became an attempt on its Library revision: a
+    new row, or an unattributed live capture of it now attached to the
+    revision. ``updated`` is a recorded attempt that gained facts from the
+    run (its outcome, duration, filament, energy, or run identity).
+    """
+
+    run: ProviderRun
+    file_id: int | None
+    imported: bool
+    updated: bool = False
+
+    def as_read(self) -> ImportedPrintJobRead:
+        run = self.run
+        return ImportedPrintJobRead(
+            filename=run.filename,
+            status=run.status,
+            print_duration=run.print_duration_s,
+            start_time=run.started_at.timestamp(),
+            end_time=run.finished_at.timestamp() if run.finished_at else None,
+            matched_file_id=self.file_id,
+            imported=self.imported,
+        )
+
+
+def _ids_disagree(run: ProviderRun, job: PrintJob) -> bool:
+    return (
+        run.run_id is not None
+        and job.provider_job_id is not None
+        and job.provider_job_id != run.run_id
+    )
+
+
+def _id_match(run: _Run, job: PrintJob) -> bool:
+    """Whether ``job`` recorded this run under the provider's run ID."""
+    if run.run.run_id is None or job.provider_job_id != run.run.run_id:
+        return False
+    return (
+        job.provider_started_at is None
+        or abs(job.provider_started_at - run.started_at) <= _ID_START_TOLERANCE
+    )
+
+
+def _measured_match(run: _Run, job: PrintJob) -> float | None:
+    """Distance between a run and an attempt PrintStash timed, if they match."""
+    if _ids_disagree(run.run, job):
+        return None
+    if job.provider_started_at is not None:
+        distance = abs(job.provider_started_at - run.started_at)
+        return distance.total_seconds() if distance <= _SAME_INSTANT else None
+    if job.source == "printer_history":
+        if job.started_at is None:
+            return None
+        distance = abs(job.started_at - run.started_at)
+        return distance.total_seconds() if distance <= _SAME_INSTANT else None
+    start = job.started_at or job.finished_at
+    if start is None:
+        return None
+    end = job.finished_at
+    if end is None and job.state in _TERMINAL_STATES:
+        end = start
+    # An attempt still open has no end yet: the printer finished it unseen.
+    if start - CLOCK_TOLERANCE <= run.midpoint and (
+        end is None or run.midpoint <= end + CLOCK_TOLERANCE
+    ):
+        return abs((start - run.started_at).total_seconds())
+    return None
+
+
+def _pair_recorded_attempts(
+    runs: list[_Run], recorded: list[PrintJob]
+) -> dict[int, PrintJob]:
+    """Pair each run with at most one recorded attempt of the same file.
+
+    Pairing is one-to-one so a single attempt never stands for several runs.
+    An attempt that recorded the run's provider ID pairs first; measured
+    attempts on any Model then pair by time, nearest start first. A manual
+    log carries a user's account rather than a measurement: it stands for
+    one remaining run of its own Model, the one nearest its time, or the
+    oldest when it has none.
+    """
+    by_name: dict[str, list[PrintJob]] = {}
+    for job in recorded:
+        by_name.setdefault(job.remote_filename.lower(), []).append(job)
+
+    candidates: list[tuple[float, int, PrintJob]] = []
+    for run in runs:
+        for job in by_name.get(run.name, ()):
+            if job.source == "manual":
+                continue
+            if _id_match(run, job):
+                candidates.append((-1.0, run.index, job))
+            elif (distance := _measured_match(run, job)) is not None:
+                candidates.append((distance, run.index, job))
+    pairs: dict[int, PrintJob] = {}
+    claimed: set[int | None] = set()
+    for _distance, index, job in sorted(candidates, key=lambda c: c[:2]):
+        if index not in pairs and job.id not in claimed:
+            pairs[index] = job
+            claimed.add(job.id)
+
+    accounts = sorted(
+        (
+            job
+            for job in recorded
+            if job.id not in claimed
+            and (job.source == "manual" or not (job.started_at or job.finished_at))
+        ),
+        key=lambda job: job.id or 0,
+    )
+    for job in accounts:
+        when = job.started_at or job.finished_at
+        remaining = [
+            run
+            for run in runs
+            if run.index not in pairs
+            and run.model_id == job.model_id
+            and run.name == job.remote_filename.lower()
+        ]
+        if not remaining:
+            continue
+        run = min(
+            remaining,
+            key=lambda run: (
+                abs(run.started_at - when)
+                if when is not None
+                else run.started_at - datetime.min
+            ),
+        )
+        pairs[run.index] = job
+    return pairs
+
+
+def _model_files(session: Session, model_id: int) -> dict[str, tuple[int, int]]:
+    """This Model's G-code revisions by lower-case filename (newest wins)."""
+    rows = session.exec(
+        select(col(File.id), col(File.original_filename))
+        .where(File.model_id == model_id)
+        .where(live(File))
+        .where(File.file_type == FileType.GCODE)
+        .order_by(col(File.version).asc())
+    ).all()
+    return {
+        name.lower(): (file_id, model_id)
+        for file_id, name in rows
+        if file_id is not None
+    }
+
+
+def _library_files(
+    session: Session, names: Iterable[str], sentinel_model_id: int | None
+) -> dict[str, tuple[int, int]]:
+    """The one Library G-code revision each filename names, where unique.
+
+    A filename that more than one Model uses names no revision: the run stays
+    unattributed rather than being credited to a guess.
+    """
+    wanted = sorted(set(names))
+    found: dict[str, dict[int, tuple[int, int]]] = {}
+    for offset in range(0, len(wanted), 500):
+        query = (
+            select(col(File.id), col(File.model_id), col(File.original_filename))
+            .where(
+                func.lower(File.original_filename).in_(wanted[offset : offset + 500])
+            )
+            .where(live(File))
+            .where(File.file_type == FileType.GCODE)
+            .order_by(col(File.version).asc())
+        )
+        if sentinel_model_id is not None:
+            query = query.where(col(File.model_id) != sentinel_model_id)
+        for file_id, model_id, name in session.exec(query).all():
+            if file_id is not None:
+                found.setdefault(name.lower(), {})[model_id] = (file_id, model_id)
+    return {
+        name: next(iter(models.values()))
+        for name, models in found.items()
+        if len(models) == 1
+    }
+
+
+def _grams(session: Session, job: PrintJob, used_mm: float) -> float | None:
+    if used_mm == 0:
+        return 0.0
+    material = print_results.material_type_for_file(session, job.file_id)
+    return filament_svc.mm_to_grams(used_mm, material)
+
+
+def _complete_recorded(
+    session: Session, job: PrintJob, run: _Run, printer: Printer
+) -> bool:
+    """Fill what a recorded attempt lacks from the run the printer kept.
+
+    Facts PrintStash already measured are kept. An attempt left open, or
+    closed only because its print vanished from live status, takes the
+    printer's outcome: the history knows how the run ended.
+    """
+    if job.source == "manual":
+        return False
+    reported = run.run
+    changed = False
+    if reported.run_id is not None and job.provider_job_id is None:
+        job.provider_job_id = reported.run_id
+        changed = True
+    if job.provider_started_at is None:
+        job.provider_started_at = run.started_at
+        changed = True
+    if job.actual_duration_s is None and reported.print_duration_s is not None:
+        job.actual_duration_s = int(reported.print_duration_s)
+        changed = True
+    if job.filament_used_mm is None and reported.filament_used_mm is not None:
+        job.filament_used_mm = reported.filament_used_mm
+        job.filament_used_g = _grams(session, job, reported.filament_used_mm)
+        changed = True
+    if job.energy_kwh is None and reported.energy_kwh is not None:
+        job.energy_kwh = reported.energy_kwh
+        changed = True
+    unresolved = (job.state in _OPEN_STATES and job.finished_at is None) or (
+        job.state is PrintJobState.FAILED and job.error == _DISAPPEARED
+    )
+    if unresolved:
+        assert job.id is not None
+        if run.state is PrintJobState.FAILED:
+            failure_categories.set_failure_category(
+                session,
+                job.id,
+                failure_categories.from_history_status(
+                    printer.provider, reported.status
+                ),
+            )
+        else:
+            failure_categories.clear_failure_category(session, job.id)
+        job.state = run.state
+        job.error = None
+        if job.finished_at is None:
+            job.finished_at = run.finished_at or run.started_at
+        if job.state is PrintJobState.COMPLETED:
+            job.progress = 1.0
+            job.filament_g_effective, job.cost = print_results.resolve_completion_cost(
+                session, job
+            )
+        changed = True
+    if changed and job.production_rates is not None:
+        production_costing.finish_job_cost(job)
+    return changed
+
+
+def import_runs(
+    session: Session,
+    *,
+    printer_id: int,
+    runs: Sequence[ProviderRun],
+    spoolman: Mapping[int, SpoolSnapshot],
+    model_id: int | None = None,
+) -> list[RunImport]:
+    """Record the runs a printer reported, each exactly once.
+
+    ``model_id`` limits the import to that Model's G-code files; without it
+    every run is recorded, attributed by filename where one Library revision
+    matches. Filenames compare case-insensitively because printers can report
+    different casing than was uploaded. ``spoolman`` labels the Spoolman
+    spools the runs report (see :func:`spoolman_labels`).
+    """
+    printer = session.get(Printer, printer_id)
+    if printer is None:
+        raise LookupError(f"printer {printer_id} not found")
+    # The sentinel Model is created on first use in its own commit, so it is
+    # resolved before this import takes the writer.
+    sentinel = (
+        ensure_unattributed_artifact(session) if model_id is None and runs else None
+    )
+    # Serialize imports for this printer before reading its recorded
+    # attempts: the writer lock on SQLite, the printer row on PostgreSQL.
+    begin_write(session, immediate=True)
+    session.exec(
+        select(col(Printer.id)).where(Printer.id == printer_id).with_for_update()
+    ).one()
+    sentinel_model_id = (
+        sentinel[1]
+        if sentinel is not None
+        else session.exec(
+            select(col(Model.id)).where(Model.hash == SENTINEL_MODEL_HASH)
+        ).one_or_none()
+    )
+    names = {run.filename.lower() for run in runs}
+    files = (
+        _model_files(session, model_id)
+        if model_id is not None
+        else _library_files(session, names, sentinel_model_id)
+    )
+
+    selected: list[_Run] = []
+    seen_starts: set[datetime] = set()
+    results: dict[int, RunImport] = {}
+    for index, reported in enumerate(runs):
+        name = reported.filename.lower()
+        match = files.get(name)
+        if match is None and model_id is not None:
+            continue
+        started_at = _naive(reported.started_at)
+        # One printer cannot start two runs at once: a second entry with the
+        # same start repeats a run already in this report.
+        if started_at in seen_starts:
+            results[index] = RunImport(
+                reported, match[0] if match else None, imported=False
+            )
+            continue
+        seen_starts.add(started_at)
+        selected.append(
+            _Run(
+                index=index,
+                run=reported,
+                name=name,
+                file_id=match[0] if match else None,
+                model_id=match[1] if match else None,
+                state=_STATES[reported.outcome],
+                started_at=started_at,
+                finished_at=_naive(reported.finished_at)
+                if reported.finished_at
+                else None,
+            )
+        )
+
+    # Filenames compare in Python: SQLite's lower() folds ASCII only. An
+    # attempt that finished before the oldest reported run cannot be one.
+    oldest = min((run.started_at for run in selected), default=None)
+    recorded = (
+        [
+            job
+            for job in session.exec(
+                select(PrintJob)
+                .where(PrintJob.printer_id == printer_id)
+                .where(
+                    or_(
+                        col(PrintJob.finished_at).is_(None),
+                        col(PrintJob.finished_at) >= oldest - CLOCK_TOLERANCE,
+                    )
+                )
+                .where(live(PrintJob))
+            )
+            if job.remote_filename.lower() in names
+        ]
+        if oldest is not None
+        else []
+    )
+    pairs = _pair_recorded_attempts(selected, recorded)
+
+    attributed_ids = {run.file_id for run in selected if run.file_id is not None}
+    metadata = (
+        {
+            row.file_id: row
+            for row in session.exec(
+                select(Metadata).where(col(Metadata.file_id).in_(attributed_ids))
+            )
+        }
+        if attributed_ids
+        else {}
+    )
+
+    newly_completed_file_ids: set[int] = set()
+    new_jobs: list[tuple[PrintJob, str]] = []
+    # Printer reports for attempts that already exist, and for new attempts
+    # by their start (their IDs are known once inserted).
+    recorded_reports: dict[int, tuple[ReportedSpool, ...]] = {}
+    new_reports: dict[datetime, tuple[ReportedSpool, ...]] = {}
+    profiles = None
+    for run in selected:
+        reported = run.run
+        recorded_job = pairs.get(run.index)
+        report = _reported_spools(reported, spoolman)
+        if recorded_job is not None and report:
+            # The same physical run: its report belongs to the attempt that
+            # recorded it, whichever Model that attempt is on.
+            assert recorded_job.id is not None
+            recorded_reports[recorded_job.id] = report
+        elif report:
+            new_reports[run.started_at] = report
+        if recorded_job is not None:
+            updated = _complete_recorded(session, recorded_job, run, printer)
+            attach = (
+                recorded_job.model_id == sentinel_model_id
+                and run.file_id is not None
+                and run.model_id is not None
+            )
+            if attach:
+                # Live tracking recorded this run without knowing its
+                # revision. Attach that attempt instead of counting the run
+                # twice.
+                assert run.file_id is not None and run.model_id is not None
+                recorded_job.file_id = run.file_id
+                recorded_job.model_id = run.model_id
+                if recorded_job.state is PrintJobState.COMPLETED:
+                    newly_completed_file_ids.add(run.file_id)
+            if attach or updated:
+                recorded_job.updated_at = utcnow()
+                session.add(recorded_job)
+            results[run.index] = RunImport(
+                reported, run.file_id, imported=attach, updated=updated
+            )
+            continue
+
+        if run.file_id is None:
+            assert sentinel is not None
+            file_id, job_model_id = sentinel
+        else:
+            assert run.model_id is not None
+            file_id, job_model_id = run.file_id, run.model_id
+        md = metadata.get(run.file_id) if run.file_id is not None else None
+        used_mm = reported.filament_used_mm
+        job = PrintJob(
+            printer_id=printer_id,
+            file_id=file_id,
+            model_id=job_model_id,
+            remote_filename=reported.filename,
+            state=run.state,
+            source="printer_history",
+            provider_job_id=reported.run_id,
+            provider_started_at=run.started_at,
+            started_at=run.started_at,
+            finished_at=run.finished_at,
+            progress=1.0 if run.state is PrintJobState.COMPLETED else 0.0,
+            actual_duration_s=int(reported.print_duration_s)
+            if reported.print_duration_s is not None
+            else None,
+            filament_used_mm=used_mm,
+            filament_used_g=(
+                filament_svc.mm_to_grams(used_mm, md.material_type if md else None)
+                if used_mm
+                else (0.0 if used_mm == 0 else None)
+            ),
+            energy_kwh=reported.energy_kwh,
+            artifact_evidence="vault" if run.file_id is not None else "metadata_only",
+        )
+        if job.state is PrintJobState.COMPLETED:
+            if profiles is None:
+                profiles = cost_profiles(session)
+            job.filament_g_effective, job.cost = print_results.completion_cost(
+                job, md, profiles
+            )
+            if run.file_id is not None:
+                newly_completed_file_ids.add(run.file_id)
+        new_jobs.append((job, reported.status))
+        results[run.index] = RunImport(reported, run.file_id, imported=True)
+
+    # Runs in one report have distinct starts (repeats are dropped above).
+    identities = insert_audited_rows(
+        session, [job for job, _status in new_jobs], PrintJob.started_at
+    )
+    for job, status in new_jobs:
+        if job.state is PrintJobState.FAILED:
+            failure_categories.set_failure_category(
+                session,
+                identities[job.started_at],
+                failure_categories.from_history_status(printer.provider, status),
+            )
+    print_spools.stage_reports(
+        session,
+        {
+            **recorded_reports,
+            **{identities[start]: report for start, report in new_reports.items()},
+        },
+    )
+    session.commit()
+
+    if newly_completed_file_ids and auto_mark_known_good_enabled(session):
+        begin_write(session, immediate=True)
+        promoted = session.exec(
+            select(File)
+            .where(col(File.id).in_(newly_completed_file_ids))
+            .with_for_update()
+        ).all()
+        for file in promoted:
+            print_results.promote_if_eligible(file)
+        session.commit()
+
+    if any(result.imported or result.updated for result in results.values()):
+        nudge_projection()
+    return [results[index] for index in sorted(results)]
+
+
+HISTORY_PAGE_SIZE = 100
+# A Model import reads the printer's whole history (a superuser asks for it,
+# rarely): up to this many runs, oldest first.
+MODEL_IMPORT_MAX_PAGES = 50
+
+
+class HistoryUnsupported(Exception):
+    """The printer's provider keeps no history PrintStash can read."""
+
+
+async def read_history(
+    client: PrintHistoryClient, *, since: datetime | None, max_pages: int
+) -> list[ProviderRun]:
+    """Every finished run after ``since``, oldest first, up to the page cap."""
+    runs: list[ProviderRun] = []
+    for _page in range(max_pages):
+        page = await client.print_history(since=since, limit=HISTORY_PAGE_SIZE)
+        runs.extend(page.runs)
+        if page.complete or not page.runs:
+            break
+        since = page.runs[-1].started_at
+    return runs
 
 
 async def import_print_jobs_from_printer(
     *,
     model_id: int,
     printer_id: int,
-    moonraker_url: str,
-    moonraker_api_key: str | None,
-) -> List[ImportedPrintJobRead]:
-    """Fetch a printer's print history and import entries matching this model's G-code files.
+    client: object,
+    capabilities: ProviderCapabilities,
+) -> list[ImportedPrintJobRead]:
+    """Import the runs of this Model's G-code files from a printer's history.
 
-    Dedup compares filenames case-insensitively on both sides — printers
-    (notably Moonraker after a firmware update) can report a filename with
-    different casing across polls than what was originally uploaded, and a
-    case-sensitive comparison would re-import the entire history.
+    Each reported run becomes one attempt, so reprints of one file are kept
+    apart. A run is identified by its time on the printer and, where the
+    provider has one, its run ID; neither alone, because providers reuse IDs.
     """
-    client = MoonrakerClient(moonraker_url, moonraker_api_key)
-    try:
-        history = await client.get_print_history(limit=100)
-    except MoonrakerError as exc:
-        raise MoonrakerError(str(exc)) from exc
-
+    if not capabilities.supports(Capability.PRINT_HISTORY) or not isinstance(
+        client, PrintHistoryClient
+    ):
+        raise HistoryUnsupported()
+    runs = await read_history(client, since=None, max_pages=MODEL_IMPORT_MAX_PAGES)
+    spoolman = await spoolman_labels(runs)
     return await asyncio.to_thread(
-        _import_history,
-        history,
+        _import_for_model,
+        runs,
         model_id=model_id,
         printer_id=printer_id,
+        spoolman=spoolman,
     )
 
 
-def _import_history(
-    history: list[dict[str, Any]], *, model_id: int, printer_id: int
-) -> List[ImportedPrintJobRead]:
-    """Persist fetched history in a worker-owned synchronous session."""
-    with get_session_factory().scoped_session() as session:
-        return _import_history_with_session(
-            session, history, model_id=model_id, printer_id=printer_id
-        )
-
-
-def _import_history_with_session(
-    session: Session,
-    history: list[dict[str, Any]],
+def _import_for_model(
+    runs: list[ProviderRun],
     *,
     model_id: int,
     printer_id: int,
-) -> List[ImportedPrintJobRead]:
-    gcode_files = session.exec(
-        select(col(File.id), col(File.original_filename))
-        .where(File.model_id == model_id)
-        .where(live(File))
-        .where(File.file_type == FileType.GCODE)
-        .order_by(File.version.asc())  # type: ignore[attr-defined]
-    ).all()
-    filenames = {name.lower(): file_id for file_id, name in gcode_files}
-
-    existing_remote = {
-        row.lower()
-        for row in session.exec(
-            select(PrintJob.remote_filename)
-            .where(PrintJob.printer_id == printer_id)
-            .where(PrintJob.model_id == model_id)
-            .where(live(PrintJob))
-        ).all()
-    }
-
-    results: List[ImportedPrintJobRead] = []
-    newly_completed_file_ids: set[int] = set()
-    new_jobs = []
-    profiles = None
-    requested = {entry.get("filename", "").lower() for entry in history}
-    matched_ids = {
-        filenames[name]
-        for name in requested.difference(existing_remote)
-        if name in filenames
-    }
-    metadata = (
-        {
-            row.file_id: row
-            for row in session.exec(
-                select(Metadata).where(col(Metadata.file_id).in_(matched_ids))
-            )
-        }
-        if matched_ids
-        else {}
-    )
-    for entry in history:
-        fname = entry.get("filename", "")
-        file_id = filenames.get(fname.lower())
-        already_imported = fname.lower() in existing_remote
-
-        if file_id is not None and not already_imported:
-            raw_status = entry.get("status", "completed")
-            state = _STATE_MAP.get(raw_status, PrintJobState.COMPLETED)
-            start_ts = entry.get("start_time")
-            end_ts = entry.get("end_time")
-            duration = entry.get("print_duration")
-            used_mm = entry.get("filament_used")
-            md = metadata.get(file_id)
-            material = md.material_type if md else None
-            job = PrintJob(
+    spoolman: dict[int, SpoolSnapshot],
+) -> list[ImportedPrintJobRead]:
+    """Persist fetched history in a worker-owned synchronous session."""
+    with get_session_factory().scoped_session() as session:
+        return [
+            result.as_read()
+            for result in import_runs(
+                session,
                 printer_id=printer_id,
-                file_id=file_id,
+                runs=runs,
+                spoolman=spoolman,
                 model_id=model_id,
-                remote_filename=fname,
-                state=state,
-                source="printer_history",
-                started_at=_ts(start_ts),
-                finished_at=_ts(end_ts),
-                actual_duration_s=int(duration) if duration else None,
-                filament_used_mm=float(used_mm) if used_mm else None,
-                filament_used_g=filament_svc.mm_to_grams(used_mm, material)
-                if used_mm
-                else None,
             )
-            if state == PrintJobState.COMPLETED:
-                if profiles is None:
-                    profiles = cost_profiles(session)
-                job.filament_g_effective, job.cost = print_results.completion_cost(
-                    job, md, profiles
-                )
-                newly_completed_file_ids.add(file_id)
-
-            new_jobs.append(job)
-            existing_remote.add(fname.lower())
-
-            results.append(
-                ImportedPrintJobRead(
-                    filename=fname,
-                    status=raw_status,
-                    print_duration=entry.get("print_duration"),
-                    start_time=start_ts,
-                    end_time=end_ts,
-                    matched_file_id=file_id,
-                    imported=True,
-                )
-            )
-        elif file_id is not None and already_imported:
-            results.append(
-                ImportedPrintJobRead(
-                    filename=fname,
-                    status=entry.get("status", ""),
-                    matched_file_id=file_id,
-                    imported=False,
-                )
-            )
-
-    insert_audited_rows(session, new_jobs, PrintJob.remote_filename)
-    session.commit()
-
-    if newly_completed_file_ids and auto_mark_known_good_enabled(session):
-        begin_write(session, immediate=True)
-        files = session.exec(
-            select(File)
-            .where(col(File.id).in_(newly_completed_file_ids))
-            .with_for_update()
-        ).all()
-        for file in files:
-            print_results.promote_if_eligible(file)
-        session.commit()
-
-    return results
+        ]

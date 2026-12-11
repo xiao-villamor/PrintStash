@@ -57,6 +57,18 @@ describe("toast.error", () => {
       expect(await screen.findByText("Enter a temperature between 0 and 500.")).toBeInTheDocument();
     });
 
+    it("shows a Chinese validation message without spaces as written", async () => {
+      raise("名称和文件夹路径为必填项。");
+
+      expect(await screen.findByText("名称和文件夹路径为必填项。")).toBeInTheDocument();
+    });
+
+    it("shows a single lowercase word as authored", async () => {
+      raise("incomplete");
+
+      expect(await screen.findByText("incomplete")).toBeInTheDocument();
+    });
+
     it("does not replace it with the generic network copy", async () => {
       raise("Name and folder path are required.");
 
@@ -69,6 +81,12 @@ describe("toast.error", () => {
     it("translates a bare detail code into a sentence", async () => {
       // Background jobs report a bare code with no HTTP envelope around it.
       raise("model_not_found");
+
+      expect(await screen.findByText("This model no longer exists.")).toBeInTheDocument();
+    });
+
+    it("translates an HTTP error envelope passed as a string", async () => {
+      raise('HTTP 404: {"detail":"model_not_found"}');
 
       expect(await screen.findByText("This model no longer exists.")).toBeInTheDocument();
     });
@@ -86,6 +104,19 @@ describe("toast.error", () => {
       expect(
         await screen.findByText("The library folder is unavailable. Check its path and mount."),
       ).toBeInTheDocument();
+    });
+
+    it("shows the reference of an unexpected server failure", async () => {
+      // "It failed" cannot be reported; the reference finds the cause in the server log.
+      raise(new ApiError(500, "internal_server_error", "", "3f9a1c2b4d5e"));
+
+      expect(await screen.findByText(/Reference: 3f9a1c2b4d5e/)).toBeInTheDocument();
+    });
+
+    it("names a code it has no sentence for", async () => {
+      raise("future_error_code");
+
+      expect(await screen.findByText(/Error: future_error_code/)).toBeInTheDocument();
     });
   });
 
@@ -235,7 +266,7 @@ describe("a notice with an id", () => {
   it("shows a server fault as a server problem", async () => {
     raise(new ApiError(503, "503", "down"));
     expect(
-      await screen.findByText("The server had a problem. Try again in a moment."),
+      await screen.findByText("The server had a problem. Try again in a moment. Error: HTTP 503"),
     ).toBeVisible();
   });
 });

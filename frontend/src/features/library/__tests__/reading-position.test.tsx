@@ -15,7 +15,7 @@ import {
   type LibraryLayout,
 } from "../navigation-state";
 import { getSessionVersion } from "@/lib/session-transport";
-import { useLibraryReadingPosition } from "../reading-position";
+import { libraryReadingSelector, useLibraryReadingPosition } from "../reading-position";
 import { useCollectionChildren } from "@/lib/queries";
 import { queryKeys } from "@/lib/query-client";
 import { aCollectionNode } from "@/test-support/factories";
@@ -35,6 +35,26 @@ function Library({ layout }: { layout: LibraryLayout }) {
         <Link href="/detail">Open Model</Link>
       </div>
     </main>
+  );
+}
+function PagedLibrary() {
+  const entry = useLibraryEntry("/?type=all", true);
+  const main = useRef<HTMLElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [pages, setPages] = useState(1);
+  useLibraryReadingPosition(entry, "grid", main, list, true, {
+    ready: true,
+    models: { count: pages, more: true, pending: false, failed: false, next: () => {} },
+    folders: { count: 1, more: false, pending: false, failed: false, next: () => {} },
+  });
+  return (
+    <>
+      {/* Outside main: a click inside it is an anchor capture of its own. */}
+      <button onClick={() => setPages((count) => count + 1)}>Load more</button>
+      <main ref={main} aria-label="Library">
+        <div ref={list} role="region" aria-label="Rows" />
+      </main>
+    </>
   );
 }
 function Detail() {
@@ -84,6 +104,20 @@ describe("Library reading position", () => {
       expect(screen.getByRole("region", { name: "Rows" }).scrollTop).toBe(510);
     },
   );
+
+  it("does not scan for an anchor when a page is appended", () => {
+    renderApp(<PagedLibrary />);
+    const main = screen.getByRole("main");
+    main.scrollTop = 240;
+    fireEvent.scroll(main);
+    const scan = vi.spyOn(main, "querySelectorAll");
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+
+    expect(scan).not.toHaveBeenCalledWith(libraryReadingSelector());
+    scan.mockRestore();
+  });
 
   it("rejects late scroll writes from a retired private view", () => {
     renderApp(<Browser />);
@@ -258,6 +292,22 @@ describe("Explicit Library refresh", () => {
     expect(screen.getByLabelText("Reading status")).toHaveTextContent("ready");
     expect(main.scrollTop).toBe(80);
     expect(screen.getByLabelText("Loaded pages")).toHaveTextContent("1");
+  });
+
+  it("keeps the place a reader scrolled to while the pages were replaced", async () => {
+    const response = Promise.withResolvers<void>();
+    renderApp(<RefreshLibrary replace={() => response.promise} />);
+    const main = screen.getByRole("main");
+    main.scrollTop = 240;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    // The displayed pages stay mounted during the re-read; the reader moves on.
+    fireEvent.wheel(main, { deltaY: 400 });
+    main.scrollTop = 640;
+    await act(async () => response.resolve());
+
+    expect(screen.getByLabelText("Reading status")).toHaveTextContent("ready");
+    expect(main.scrollTop).toBe(640);
   });
 
   it("resets reading position when refresh replacement rejects", async () => {

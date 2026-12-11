@@ -1029,6 +1029,35 @@ class TestExpirePending:
         assert db_session.get(ModelSourceCover, cover.id) is not None
         assert db_session.get(StagingLease, lease.id) is not None
 
+    def test_logs_the_recovery_it_defers(
+        self, db_session: Session, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # A deferred recovery retries on every sweep. Without a log line an operator
+        # sees a lease that never expires and nothing to say why.
+        cover, lease = _expired_cover_lease(db_session)
+        lease.receipt_json = json.dumps(
+            {
+                "key": cover.storage_key,
+                "size": lease.size_bytes,
+                "token": "staged",
+                "backend": "fake",
+                "namespace": "test",
+            }
+        )
+        db_session.add(lease)
+        db_session.commit()
+        backend = _backend()
+        backend.creation_matches.side_effect = RuntimeError("object store unreachable")
+
+        with caplog.at_level("WARNING", logger="app.modules.library.source_covers"):
+            source_covers.expire_pending(db_session, backend, lease=lease)
+
+        [record] = [
+            r for r in caplog.records if r.name == "app.modules.library.source_covers"
+        ]
+        assert f"cover_id={cover.id}" in record.getMessage()
+        assert record.exc_info is not None
+
 
 class TestPruneExpired:
     """The staging sweep meeting a cover intent it did not create.
@@ -1113,6 +1142,43 @@ class TestPruneExpired:
         assert db_session.get(ModelSourceCover, cover.id) is not None
         assert db_session.get(StagingLease, lease.id) is not None
         backend.rollback_create.assert_not_called()
+
+    def test_logs_a_storage_probe_that_does_not_answer(
+        self, db_session: Session, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        source = _source(db_session)
+        db_session.commit()
+        cover = ModelSourceCover(
+            provenance_source_id=source.id,
+            storage_key="opaque/covers/unanswered.webp",
+            size_bytes=4,
+        )
+        db_session.add(cover)
+        db_session.flush()
+        lease = staging_leases.create_cover_lease(
+            db_session,
+            model_source_cover_id=cover.id or 0,
+            owner_user_id=None,
+            destination_key=cover.storage_key,
+            size_bytes=4,
+            sha256="c" * 64,
+        )
+        lease.expires_at = lease.created_at
+        db_session.commit()
+        backend = _backend()
+        backend.adopt_existing.side_effect = NotImplementedError
+        backend.object_info.side_effect = RuntimeError("storage unavailable")
+
+        with caplog.at_level("WARNING", logger="app.modules.library.source_covers"):
+            staging_cleanup.prune_expired(
+                db_session, now=lease.expires_at, backend=backend
+            )
+
+        [record] = [
+            r for r in caplog.records if r.name == "app.modules.library.source_covers"
+        ]
+        assert f"cover_id={cover.id}" in record.getMessage()
+        assert record.exc_info is not None
 
     def test_expired_replacement_intent_keeps_existing_cover_when_old_bytes_remain(
         self,
@@ -1265,6 +1331,56 @@ class TestCandidatePublication:
             is StorageObjectState.PENDING
         )
         assert db_session.exec(select(StorageDeleteIntent)).all() == []
+
+
+class TestCoversOnStorageWithoutFileIdentity:
+    """FUSE, NFS and SMB volumes prove ownership only by the stored bytes."""
+
+    def _adopt(self, session, backend, source, color):
+        candidate = source_covers.prepare_candidate(
+            session,
+            backend,
+            provenance_source_id=source.id,
+            actor_id=None,
+            data=_png(color),
+            content_type="image/png",
+        )
+        source_covers.attach_candidate(session, candidate)
+        source_covers.adopt_candidate(session, candidate)
+        session.commit()
+        return candidate
+
+    def test_a_new_capture_replaces_the_previous_source_cover(
+        self, db_session, storage_without_file_identity
+    ):
+        backend = get_backend()
+        source = _source(db_session)
+        db_session.commit()
+        first = self._adopt(db_session, backend, source, "red")
+
+        second = self._adopt(db_session, backend, source, "navy")
+
+        assert (
+            source_covers.get(db_session, source.id).storage_key
+            == second.publication.receipt.key
+        )
+        intents = db_session.exec(select(StorageDeleteIntent)).all()
+        assert [intent.key for intent in intents] == [first.publication.receipt.key]
+
+    def test_removing_a_source_cover_retires_its_bytes(
+        self, db_session, storage_without_file_identity
+    ):
+        backend = get_backend()
+        source = _source(db_session)
+        db_session.commit()
+        cover = self._adopt(db_session, backend, source, "red")
+
+        assert source_covers.delete(db_session, backend, source.id)
+        db_session.commit()
+
+        assert source_covers.get(db_session, source.id) is None
+        intents = db_session.exec(select(StorageDeleteIntent)).all()
+        assert [intent.key for intent in intents] == [cover.publication.receipt.key]
 
 
 class TestCommittedCoverCleanup:
@@ -1525,3 +1641,79 @@ class TestGalleryPublishing:
             source_covers.get(db_session, source.id, position=i).storage_key
             for i in range(3)
         ] == keys
+
+
+class TestStaleGalleryImages:
+    """A new capture with fewer images drops the earlier capture's tail."""
+
+    def _gallery(self, session, backend, source, colors):
+        for position, color in enumerate(colors):
+            candidate = source_covers.prepare_candidate(
+                session,
+                backend,
+                provenance_source_id=source.id,
+                actor_id=None,
+                data=_png(color),
+                content_type="image/png",
+                position=position,
+            )
+            source_covers.attach_candidate(session, candidate)
+            source_covers.adopt_candidate(session, candidate)
+            session.commit()
+
+    def test_a_capture_without_images_keeps_the_earlier_gallery(
+        self, db_session: Session
+    ) -> None:
+        backend = get_backend()
+        source = _source(db_session)
+        db_session.commit()
+        self._gallery(db_session, backend, source, ["red", "navy"])
+
+        assert inbox._prepare_stale_gallery(db_session, []) == []
+
+    def test_only_positions_past_the_new_capture_are_prepared(
+        self, db_session: Session
+    ) -> None:
+        backend = get_backend()
+        source = _source(db_session)
+        db_session.commit()
+        self._gallery(db_session, backend, source, ["red", "navy", "white"])
+
+        stale = source_covers.prepare_stale_images(
+            db_session, backend, provenance_source_id=source.id, image_count=2
+        )
+
+        assert [image.position for image in stale] == [2]
+        assert db_session.exec(select(StorageDeleteIntent)).all() == []
+
+    def test_a_gallery_image_replaced_after_preparation_is_not_removed(
+        self, db_session: Session
+    ) -> None:
+        backend = get_backend()
+        source = _source(db_session)
+        db_session.commit()
+        self._gallery(db_session, backend, source, ["red", "navy"])
+        (stale,) = source_covers.prepare_stale_images(
+            db_session, backend, provenance_source_id=source.id, image_count=1
+        )
+        db_session.rollback()
+        replacement = source_covers.prepare_candidate(
+            db_session,
+            backend,
+            provenance_source_id=source.id,
+            actor_id=None,
+            data=_png("white"),
+            content_type="image/png",
+            position=1,
+        )
+        source_covers.attach_candidate(db_session, replacement)
+        source_covers.adopt_candidate(db_session, replacement)
+        db_session.commit()
+
+        with pytest.raises(source_covers.SourceCoverChangedError):
+            source_covers.detach_stale_image(db_session, stale)
+        db_session.rollback()
+
+        current = source_covers.get(db_session, source.id, position=1)
+        assert current is not None
+        assert current.storage_key == replacement.publication.receipt.key

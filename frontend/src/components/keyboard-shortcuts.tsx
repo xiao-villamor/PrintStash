@@ -19,7 +19,7 @@ import {
   requestCollectionRename,
 } from "@/lib/keyboard-commands";
 
-type Shortcut = { labelKey: MessageKey; keys: string[] };
+type Shortcut = { labelKey: MessageKey; keys: string[]; alternativeKeys?: string[] };
 export function KeyboardShortcuts() {
   useUiLocale();
   const pathname = usePathname();
@@ -212,8 +212,11 @@ export function KeyboardShortcuts() {
         { labelKey: "Collections panel", keys: [mod, shift, "E"] },
         { labelKey: "Show or hide the sidebar", keys: [mod, "B"] },
         { labelKey: "Show or hide details", keys: [mod, alt, "B"] },
-        { labelKey: "Move in the collection tree", keys: ["↑", "↓", "←", "→"] },
-        { labelKey: "Move in the collection tree without arrow keys", keys: ["W", "A", "S", "D"] },
+        {
+          labelKey: "Move in the collection tree",
+          keys: ["↑", "↓", "←", "→"],
+          alternativeKeys: ["W", "A", "S", "D"],
+        },
         { labelKey: "Focus Library results", keys: ["G"] },
         { labelKey: "Move between Library results", keys: ["↑", "↓", "←", "→"] },
       ],
@@ -276,20 +279,24 @@ export function KeyboardShortcuts() {
             </h3>
             {noteKey && <p className="mb-1.5 text-xs text-muted-foreground">{uiText(noteKey)}</p>}
             <dl>
-              {rows.map(({ labelKey, keys }) => (
+              {rows.map(({ labelKey, keys, alternativeKeys }) => (
                 <div
                   key={labelKey}
                   className="flex min-h-8 items-center gap-3 border-b border-border py-1.25"
                 >
                   <dt className="min-w-0 flex-1 text-field leading-[1.4]">{uiText(labelKey)}</dt>
-                  <dd className="m-0 flex shrink-0 gap-1">
-                    {keys.map((key, index) => (
-                      <kbd
-                        key={`${index}:${key}`}
-                        className="h-6 min-w-6 rounded-md border border-border border-b-2 bg-muted px-1.5 text-center font-mono text-xs leading-[21px] text-foreground"
-                      >
-                        {key}
-                      </kbd>
+                  <dd className="m-0 flex shrink-0 flex-col items-end gap-1">
+                    {(alternativeKeys ? [keys, alternativeKeys] : [keys]).map((keySet) => (
+                      <span key={keySet.join(" ")} className="flex gap-1">
+                        {keySet.map((key, index) => (
+                          <kbd
+                            key={`${index}:${key}`}
+                            className="h-6 min-w-6 rounded-md border border-border border-b-2 bg-muted px-1.5 text-center font-mono text-xs leading-[21px] text-foreground"
+                          >
+                            {key}
+                          </kbd>
+                        ))}
+                      </span>
                     ))}
                   </dd>
                 </div>

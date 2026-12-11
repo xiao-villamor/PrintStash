@@ -611,6 +611,42 @@ describe("groupUploadJobs", () => {
     );
   });
 
+  it.each([
+    { locale: "de" as const, folders: "thingi10k/part · 7 Ordner" },
+    { locale: "zh-CN" as const, folders: "thingi10k/part · 7 个文件夹" },
+  ])("translates the listed folder count in $locale", async ({ locale, folders }) => {
+    const { setLocale } = await import("@/lib/locale");
+    setLocale(locale);
+
+    expect(tc.listingLocation("thingi10k/part · 7 folders")).toBe(folders);
+  });
+
+  it("keeps a location that carries no folder count", async () => {
+    const { setLocale } = await import("@/lib/locale");
+    setLocale("de");
+
+    expect(tc.listingLocation("7 folders/part.stl")).toBe("7 folders/part.stl");
+  });
+
+  it("omits the location separator when the remote listing has no current location", async () => {
+    tc.trackImportJob("remote-scan", "Remote scan");
+    listJobs.mockResolvedValue([
+      aJob({
+        job_id: "remote-scan",
+        kind: "sources.scan",
+        state: "running",
+        stage: "discovering",
+        processed: 0,
+        current_item: null,
+      }),
+    ]);
+    await tc.syncImportJobs();
+
+    expect(tc.taskDetail(tc.listTasks()[0])).toBe(
+      "Listing the remote source · 0 files found · continues in background",
+    );
+  });
+
   it("keeps unknown grouped progress pending", async () => {
     const taskId = tc.createTask({ title: "Upload Benchy", expectedJobCount: 2 });
     tc.linkTaskToJob(taskId, "mesh-job");
@@ -1103,6 +1139,28 @@ describe("syncImportJobs", () => {
     );
   });
 
+  it("keeps a backup destination named like a catalog entry", async () => {
+    const { setLocale, translate } = await import("@/lib/locale");
+    listJobs.mockResolvedValue([
+      aJob({
+        job_id: "scheduled-backup",
+        kind: "backups.automatic",
+        state: "running",
+        stage: "publishing",
+        current_item: "Backups",
+      }),
+    ]);
+    await tc.syncImportJobs();
+
+    setLocale("zh-CN");
+
+    expect(tc.taskDetail(tc.listTasks()[0])).toBe(
+      translate("zh-CN", "Publishing backup to {destination} · continues in background", {
+        destination: "Backups",
+      }),
+    );
+  });
+
   it("shows a scheduled backup that finished before the browser discovered it", async () => {
     listJobs.mockResolvedValue([
       aJob({
@@ -1429,10 +1487,48 @@ describe("createImportJobSynchronizer", () => {
     socket.deliver({ type: "job", job_id: "burst-job", state: "running" });
     await vi.advanceTimersByTimeAsync(100);
     socket.deliver({ type: "job", job_id: "burst-job", state: "completed" });
+    await vi.advanceTimersByTimeAsync(100);
+    socket.deliver({ type: "job", job_id: "burst-job", state: "completed" });
     await vi.advanceTimersByTimeAsync(150);
 
     expect(listJobs).toHaveBeenCalledTimes(2);
     expect(tc.listTasks()).toMatchObject([{ jobId: "burst-job", status: "completed" }]);
+    stop();
+  });
+
+  it("refreshes a running Job's progress at most every two seconds", async () => {
+    listJobs.mockResolvedValue([aJob({ job_id: "scan-job", state: "running", progress: 10 })]);
+    const stop = tc.startImportJobSync();
+    onTestFinished(stop);
+    await handshake();
+    expect(listJobs).toHaveBeenCalledTimes(1);
+    listJobs.mockResolvedValue([aJob({ job_id: "scan-job", state: "running", progress: 40 })]);
+
+    // A scan reports progress several times a second.
+    for (let elapsed = 0; elapsed < 4000; elapsed += 100) {
+      socket.deliver({ type: "job", job_id: "scan-job", state: "running" });
+      await vi.advanceTimersByTimeAsync(100);
+    }
+
+    expect(listJobs).toHaveBeenCalledTimes(3);
+    expect(tc.listTasks()).toMatchObject([{ jobId: "scan-job", progress: 40 }]);
+    stop();
+  });
+
+  it("refreshes a running Job's change of state within the batch window", async () => {
+    listJobs.mockResolvedValue([aJob({ job_id: "scan-job", state: "running" })]);
+    const stop = tc.startImportJobSync();
+    onTestFinished(stop);
+    await handshake();
+    socket.deliver({ type: "job", job_id: "scan-job", state: "running" });
+    await vi.advanceTimersByTimeAsync(100);
+    listJobs.mockResolvedValue([aJob({ job_id: "scan-job", state: "completed" })]);
+
+    socket.deliver({ type: "job", job_id: "scan-job", state: "completed" });
+    await vi.advanceTimersByTimeAsync(250);
+
+    expect(listJobs).toHaveBeenCalledTimes(2);
+    expect(tc.listTasks()).toMatchObject([{ jobId: "scan-job", status: "completed" }]);
     stop();
   });
 
@@ -1828,6 +1924,24 @@ describe("task localization", () => {
     vi.resetModules();
     const reloaded = await loadTaskCenter();
     expect(reloaded.taskTitle(reloaded.listTasks()[0])).toBe("Cargar Files {value2}");
+  });
+
+  it("relocalizes the queued stage of a linked upload without a progress report", async () => {
+    const { setLocale, translate } = await import("@/lib/locale");
+    const id = tc.createTask({ title: "Test upload" });
+    tc.linkTaskToJob(id, "queued-upload");
+    listJobs.mockResolvedValue([aJob({ job_id: "queued-upload", state: "queued", stage: null })]);
+    await tc.syncImportJobs();
+
+    setLocale("zh-CN");
+
+    expect(tc.taskDetail(tc.listTasks()[0])).toBe(
+      translate("zh-CN", "{stage}{count}{item} · continues in background", {
+        stage: translate("zh-CN", "pending"),
+        count: "",
+        item: "",
+      }),
+    );
   });
 
   it("translates legacy controlled task titles", async () => {

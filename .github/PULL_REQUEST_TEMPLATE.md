@@ -1,6 +1,16 @@
 <!-- First line: `Closes #X` if this PR fully resolves the issue (it closes on
 merge; one keyword per issue), or `Refs #X` if it only partially addresses it,
-with a note on what remains. -->
+with a note on what remains.
+
+Read the pull request policy in CONTRIBUTING.md first. A maintainer closes a
+pull request that does not link an accepted issue, without review. -->
+
+## Contribution policy (external contributors)
+
+- [ ] The linked issue was accepted by a maintainer before I opened this PR
+- [ ] This is my only open PR, or a maintainer asked for more
+- [ ] I have read every line of this change and can answer review questions
+- [ ] AI tools used, if any, are named here:
 
 ## Summary
 

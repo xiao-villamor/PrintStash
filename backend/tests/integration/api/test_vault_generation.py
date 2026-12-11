@@ -9,6 +9,7 @@ import pytest
 
 from app.api.vault_generation import VaultGenerationMiddleware
 from app.modules.storage.storage_backend import generations
+from app.modules.storage.storage_backend.runtime import StorageBackendNotBound
 from app.runtime import maintenance
 from app.runtime.maintenance import end_restore_maintenance, hold_restore_maintenance
 
@@ -128,6 +129,43 @@ class TestVaultGenerationMiddleware:
         finally:
             release.set()
             await asyncio.gather(request, return_exceptions=True)
+
+    @pytest.mark.asyncio
+    async def test_serves_the_request_unpinned_before_storage_is_bound(
+        self, monkeypatch
+    ):
+        application = AsyncMock()
+        monkeypatch.setattr(
+            generations,
+            "pin",
+            Mock(side_effect=StorageBackendNotBound("storage_backend_not_bound")),
+        )
+        scope = {"type": "http", "path": "/api/v1/files/1/download", "method": "GET"}
+        receive, send = AsyncMock(), AsyncMock()
+
+        await VaultGenerationMiddleware(application)(scope, receive, send)
+
+        application.assert_awaited_once_with(scope, receive, send)
+
+    @pytest.mark.asyncio
+    async def test_a_failure_quoting_the_unbound_code_is_not_swallowed(
+        self, monkeypatch
+    ):
+        application = AsyncMock()
+        monkeypatch.setattr(
+            generations,
+            "pin",
+            Mock(
+                side_effect=RuntimeError("generation lost: storage_backend_not_bound")
+            ),
+        )
+        with pytest.raises(RuntimeError, match="generation lost"):
+            await VaultGenerationMiddleware(application)(
+                {"type": "http", "path": "/api/v1/files/1/download", "method": "GET"},
+                AsyncMock(),
+                AsyncMock(),
+            )
+        application.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_unexpected_admission_failure_is_not_swallowed(self, monkeypatch):

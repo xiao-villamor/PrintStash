@@ -26,9 +26,13 @@ import type { DownloadOutcome } from "@/lib/on-demand-download";
 import {
   CONVERSION_TARGET,
   downloadConvertedProject,
+  prepareConversionReview,
+  type ConversionReview,
   SLICER_NAMES,
   type ProjectSlicer,
 } from "@/lib/project-conversion";
+import { getSessionVersion } from "@/lib/session-transport";
+import { ConversionReviewDialog } from "@/components/conversion-review-dialog";
 import { useProjectProfile } from "@/lib/queries/project-profile";
 import { formatBytes } from "@/lib/format";
 import { useTags } from "@/lib/queries";
@@ -71,13 +75,17 @@ export function FilesTab({
   fileFacts?: (file: FileRead) => ReactNode;
   sourcePlateCount?: { fileId: number; count: number } | null;
 }) {
-  useUiLocale();
+  const locale = useUiLocale();
   const { data: availableTags = [] } = useTags();
   const [menuFileId, setMenuFileId] = useState<number | null>(null);
   // Downloads being prepared, by `<kind>:<file id>`.
   const [preparing, setPreparing] = useState<ReadonlySet<string>>(new Set());
 
-  function prepareDownload(key: string, message: string, run: () => Promise<DownloadOutcome>) {
+  function prepareDownload(
+    key: string,
+    message: string,
+    run: () => Promise<DownloadOutcome | void>,
+  ) {
     setMenuFileId(null);
     setPreparing((current) => new Set(current).add(key));
     toast.progress(message, key);
@@ -92,7 +100,7 @@ export function FilesTab({
     void run().then(
       (outcome) => {
         settle();
-        if (!outcome.saved) toast.error(outcome.message);
+        if (outcome && !outcome.saved) toast.error(outcome.message);
       },
       (cause) => {
         settle();
@@ -109,16 +117,45 @@ export function FilesTab({
     );
   }
 
+  const [review, setReview] = useState<{
+    file: FileRead;
+    conversion: ConversionReview;
+    session: ReturnType<typeof getSessionVersion>;
+  } | null>(null);
+
   function downloadConverted(file: FileRead, target: ProjectSlicer) {
+    const session = getSessionVersion();
     prepareDownload(
       `project-conversion:${file.id}`,
       uiText("Converting {value1} for {value2}…", {
         value1: file.original_filename,
         value2: SLICER_NAMES[target],
       }),
-      () => downloadConvertedProject(file.id, file.original_filename, target),
+      async () => {
+        const outcome = await prepareConversionReview(file.id);
+        if (!outcome.ready) return { saved: false, message: outcome.message };
+        if (getSessionVersion() === session)
+          setReview((current) => current ?? { file, conversion: outcome.value, session });
+      },
     );
   }
+
+  async function confirmConversion() {
+    if (!review) return;
+    setReview(null);
+    if (getSessionVersion() !== review.session) return;
+    try {
+      const outcome = await downloadConvertedProject(
+        review.file.id,
+        review.file.original_filename,
+        review.conversion,
+      );
+      if (!outcome.saved) toast.error(outcome.message);
+    } catch (cause) {
+      toast.error(cause);
+    }
+  }
+
   const [tagsDialog, setTagsDialog] = useState<{ fileId: number | null; opened: number }>({
     fileId: null,
     opened: 0,
@@ -167,6 +204,15 @@ export function FilesTab({
   return (
     <Localized>
       <section>
+        {review && (
+          <ConversionReviewDialog
+            key={`${review.file.id}:${review.conversion.digest}`}
+            review={review.conversion}
+            actionLabel={uiText("Download converted project")}
+            onClose={() => setReview(null)}
+            onConfirm={() => void confirmConversion()}
+          />
+        )}
         <ConfirmModal
           open={deleteTarget !== null}
           onClose={() => setDeleteTarget(null)}
@@ -232,7 +278,7 @@ export function FilesTab({
                           {f.file_type.toUpperCase()} ·{" "}
                           {uiText("v{value1}", { value1: String(f.version) })} ·{" "}
                           {formatBytes(f.size_bytes)} ·{" "}
-                          {new Date(f.uploaded_at).toLocaleDateString()}
+                          {new Date(f.uploaded_at).toLocaleDateString(locale)}
                         </p>
                       </div>
                       <DropdownMenu

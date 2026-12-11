@@ -4,8 +4,8 @@ storage:
   dataRoot: data
 category: files
 name: PrintStash
-version: "0.16.0"
-tagline: A self-hosted library for 3D models and the G-code that prints them
+version: "0.17.1"
+tagline: A self-hosted 3D printing workspace, from model library to printer
 description: >-
   Sign in with the username and password Umbrel shows for this app, then choose
   where PrintStash stores your files. Both steps happen in the browser; nothing
@@ -27,22 +27,27 @@ description: >-
   - Send prints and follow jobs on Klipper/Moonraker, with beta support for
   OctoPrint, PrusaLink, Bambu Lab (LAN) and Elegoo printers.
 releaseNotes: >-
-  Version 0.16.0 adds a larger Model attachment reader with PDF fit controls,
-  supported video playback and a Markdown editor with live preview. Model
-  descriptions stay readable as the 3D preview resizes.
+  Version 0.17.1 adds German and Simplified Chinese to the interface, and in
+  every language shows validation errors, accepts a decimal comma and formats
+  dates in the language you chose.
 
 
-  Select a plate from a sliced multi-plate revision, inspect the fleet queue
-  and save per-piece production estimates.
+  Browser imports are more reliable: cancel a running import, keep the whole
+  gallery, and import a publication again after a failed attempt. The browser
+  extension is updated separately.
+
+
+  Fixes a restart loop on x86-64 CPUs older than Haswell, and re-imports on
+  FUSE, NFS and SMB storage.
 
 
   Verify a backup before upgrading. Stop every API and worker process and
-  restart them together on the same image. Keep the pre-upgrade backup for
-  rollback.
+  restart them together on this version. This release has no database
+  migration.
 
 
-  See https://github.com/xiao-villamor/PrintStash/blob/main/CHANGELOG.md#0160
-  and https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0160-notes
+  See https://github.com/xiao-villamor/PrintStash/blob/main/CHANGELOG.md#0171
+  and https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0171-notes
   for the full notes and upgrade instructions.
 developer: PrintStash contributors
 website: https://www.printstash.org

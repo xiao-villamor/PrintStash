@@ -5,6 +5,8 @@ import {
   type BrowserSourceMetadata,
 } from "./capture-adapter.ts";
 import { MarketplaceDownloadError, readMarketplaceFile } from "./marketplace-download.ts";
+import { isAbort } from "./capture-failure.ts";
+import type { ProviderAdapter, ProviderPage, VisiblePage } from "./provider-adapter.ts";
 
 export const MYMINIFACTORY_DOWNLOAD_ORIGINS = [
   "https://www.myminifactory.com/*",
@@ -153,6 +155,30 @@ export function myMiniFactoryCaptureFromPage(
     })),
   };
 }
+/** The native download URL for a selected file, or why it cannot be downloaded. */
+export function myMiniFactoryDownloadUrl(
+  candidate: BrowserCaptureMessage["candidates"][number],
+  result: MyMiniFactoryPageResult,
+): string {
+  if (
+    !result.ok ||
+    !result.files.some((f) => f.id === candidate.id && f.filename === candidate.filename)
+  )
+    throw new MarketplaceDownloadError(
+      "MyMiniFactory file selection changed. Reopen the publication and select its files again.",
+    );
+  if (!result.loggedIn)
+    throw new MarketplaceDownloadError(
+      "Sign in on MyMiniFactory before downloading, then retry.",
+      "sign_in",
+    );
+  const id = result.publicationId.match(/(?:^|-)(\d{1,20})$/)?.[1];
+  if (!id) throw new MarketplaceDownloadError("MyMiniFactory publication identity changed.");
+  const url = new URL(`/download/${id}`, "https://www.myminifactory.com");
+  url.searchParams.set("downloadfile", candidate.filename);
+  return url.href;
+}
+
 export async function downloadMyMiniFactoryCandidate(options: {
   candidate: BrowserCaptureMessage["candidates"][number];
   result: MyMiniFactoryPageResult;
@@ -162,26 +188,23 @@ export async function downloadMyMiniFactoryCandidate(options: {
   fetchImpl?: typeof fetch;
 }) {
   const { candidate, result, signal } = options;
-  if (
-    !result.ok ||
-    !result.files.some((f) => f.id === candidate.id && f.filename === candidate.filename)
-  )
-    throw new MarketplaceDownloadError(
-      "MyMiniFactory file selection changed. Reopen the publication and select its files again.",
-    );
-  if (!result.loggedIn)
-    throw new MarketplaceDownloadError("Sign in on MyMiniFactory before downloading, then retry.");
-  const id = result.publicationId.match(/(?:^|-)(\d{1,20})$/)?.[1];
-  if (!id) throw new MarketplaceDownloadError("MyMiniFactory publication identity changed.");
+  const url = myMiniFactoryDownloadUrl(candidate, result);
   await options.ensureOriginPermissions(MYMINIFACTORY_DOWNLOAD_ORIGINS);
   signal?.throwIfAborted();
-  const url = new URL(`/download/${id}`, "https://www.myminifactory.com");
-  url.searchParams.set("downloadfile", candidate.filename);
-  const response = await (options.fetchImpl ?? fetch)(url.href, {
-    credentials: "include",
-    cache: "no-store",
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await (options.fetchImpl ?? fetch)(url, {
+      credentials: "include",
+      cache: "no-store",
+      signal,
+    });
+  } catch (error) {
+    if (isAbort(error)) throw error;
+    throw new MarketplaceDownloadError(
+      "MyMiniFactory could not be reached. Import again, or download the file and attach it.",
+      "retry",
+    );
+  }
   let safe = false;
   try {
     const final = new URL(response.url);
@@ -204,4 +227,45 @@ export async function downloadMyMiniFactoryCandidate(options: {
     );
   }
   return readMarketplaceFile(response, candidate, "MyMiniFactory", signal, options.progress);
+}
+
+/** MyMiniFactory reads its native file forms in the page and downloads with the site session. */
+export function myMiniFactoryProvider(
+  fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+): ProviderAdapter<MyMiniFactoryPageResult> {
+  return {
+    label: "MyMiniFactory",
+    async discover(page: ProviderPage, visible: VisiblePage) {
+      const capture = buildBrowserCaptureMessage({
+        provider: "MyMiniFactory",
+        pageUrl: page.url,
+        pageTitle: visible.pageTitle,
+        jsonLd: visible.jsonLd,
+      });
+      const publicationId = capture.source.source_item_id;
+      if (!publicationId) return capture;
+      const result = await page.inPage(readMyMiniFactoryInMainWorld, [{ publicationId }]);
+      return result ? myMiniFactoryCaptureFromPage(page.url, result) : capture;
+    },
+    async resolve(page, draft, selected) {
+      const publicationId = draft.source.source_item_id;
+      if (!publicationId)
+        throw new MarketplaceDownloadError("Reopen the MyMiniFactory publication to continue.");
+      const result = await page.inPage(readMyMiniFactoryInMainWorld, [{ publicationId }]);
+      if (!result)
+        throw new MarketplaceDownloadError("MyMiniFactory file selection could not be checked.");
+      for (const candidate of selected) myMiniFactoryDownloadUrl(candidate, result);
+      await page.requireOrigins(MYMINIFACTORY_DOWNLOAD_ORIGINS);
+      return new Map(selected.map((candidate) => [candidate.id, result]));
+    },
+    download: (page, candidate, result, transfer) =>
+      downloadMyMiniFactoryCandidate({
+        candidate,
+        result,
+        ensureOriginPermissions: (origins) => page.requireOrigins(origins),
+        signal: transfer.signal,
+        progress: transfer.progress,
+        fetchImpl,
+      }),
+  };
 }

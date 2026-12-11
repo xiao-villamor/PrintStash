@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
+from app.core.telemetry_sampling import TelemetryInterval
 from app.modules.analytics.duckdb_projection import connect
 from app.modules.analytics.telemetry import append_duckdb, from_snapshot
 
@@ -11,8 +12,8 @@ class TestDuckDBTelemetry:
         path = tmp_path / "analytics.duckdb"
         sample = from_snapshot(1, datetime(2026, 1, 1, tzinfo=UTC), None, None)
 
-        append_duckdb(path, [sample], 90)
-        append_duckdb(path, [sample], 90)
+        append_duckdb(path, [sample], 90, interval=TelemetryInterval.SECONDS_5)
+        append_duckdb(path, [sample], 90, interval=TelemetryInterval.SECONDS_5)
 
         with connect(path) as analytics:
             assert analytics.sql(
@@ -22,10 +23,18 @@ class TestDuckDBTelemetry:
     def test_prunes_samples_past_retention(self, tmp_path):
         path = tmp_path / "analytics.duckdb"
         earlier = datetime(2026, 1, 1, tzinfo=UTC)
-        append_duckdb(path, [from_snapshot(1, earlier, None, None)], 2)
+        append_duckdb(
+            path,
+            [from_snapshot(1, earlier, None, None)],
+            2,
+            interval=TelemetryInterval.SECONDS_5,
+        )
 
         append_duckdb(
-            path, [from_snapshot(2, earlier + timedelta(days=3), None, None)], 2
+            path,
+            [from_snapshot(2, earlier + timedelta(days=3), None, None)],
+            2,
+            interval=TelemetryInterval.SECONDS_5,
         )
 
         with connect(path) as analytics:
@@ -65,9 +74,16 @@ class TestTemperatureSeries:
             ),
             from_snapshot(1, start + timedelta(seconds=15), None, None),
         ]
-        append_duckdb(tmp_path / "analytics.duckdb", snapshots, 90)
+        append_duckdb(
+            tmp_path / "analytics.duckdb",
+            snapshots,
+            90,
+            interval=TelemetryInterval.SECONDS_5,
+        )
 
-        series = read_temperature_series(1, start, start + timedelta(hours=2))
+        series = read_temperature_series(
+            1, start, start + timedelta(hours=2), interval=TelemetryInterval.SECONDS_5
+        )
 
         assert isinstance(series, TemperatureSeries)
         assert len(series.points) == 720
@@ -109,10 +125,12 @@ class TestTemperatureSeries:
             replace(record, sampled_at=end, nozzle_c=300),
         ]
         for reading in readings:
-            append_duckdb(path, [reading], 90)
-            append_duckdb(path, [reading], 90)
+            append_duckdb(path, [reading], 90, interval=TelemetryInterval.SECONDS_5)
+            append_duckdb(path, [reading], 90, interval=TelemetryInterval.SECONDS_5)
 
-        series = read_temperature_series(1, start, end)
+        series = read_temperature_series(
+            1, start, end, interval=TelemetryInterval.SECONDS_5
+        )
 
         assert isinstance(series, TemperatureSeries)
         assert len(series.points) <= 720
@@ -128,9 +146,20 @@ class TestDuckDBLedgerPartitions:
         path = tmp_path / "analytics.duckdb"
         for month in (1, 2, 3):
             sampled_at = datetime(2026, month, 20, tzinfo=UTC)
-            append_duckdb(path, [from_snapshot(month, sampled_at, None, None)], None)
+            append_duckdb(
+                path,
+                [from_snapshot(month, sampled_at, None, None)],
+                None,
+                interval=TelemetryInterval.SECONDS_5,
+            )
 
-        append_duckdb(path, [], 35, at=datetime(2026, 3, 21, tzinfo=UTC))
+        append_duckdb(
+            path,
+            [],
+            35,
+            at=datetime(2026, 3, 21, tzinfo=UTC),
+            interval=TelemetryInterval.SECONDS_5,
+        )
 
         with connect(path) as stored:
             assert stored.execute(
@@ -162,7 +191,7 @@ class TestDuckDBLedgerPartitions:
                 "INSERT INTO printer_telemetry (printer_id, sampled_at, state) VALUES (11, '2026-02-02', 'printing')"
             )
 
-        append_duckdb(path, [], None)
+        append_duckdb(path, [], None, interval=TelemetryInterval.SECONDS_5)
 
         with connect(path) as stored:
             assert stored.execute(
@@ -199,10 +228,16 @@ class TestDuckDBLedgerPartitions:
                 replace(record, sampled_at=at + timedelta(minutes=1), nozzle_c=220),
             ],
             90,
+            interval=TelemetryInterval.SECONDS_5,
         )
 
         start = at + timedelta(seconds=5)
-        series = read_temperature_series(1, start, at + timedelta(days=1, seconds=15))
+        series = read_temperature_series(
+            1,
+            start,
+            at + timedelta(days=1, seconds=15),
+            interval=TelemetryInterval.SECONDS_5,
+        )
 
         assert isinstance(series, TemperatureSeries)
         assert len(series.points) <= 720
@@ -225,7 +260,7 @@ class TestDuckDBLedgerPartitions:
                 "CREATE VIEW printer_telemetry AS SELECT * FROM printer_telemetry_202601"
             )
 
-        append_duckdb(path, [], None)
+        append_duckdb(path, [], None, interval=TelemetryInterval.SECONDS_5)
 
         with connect(path) as stored:
             assert stored.execute(

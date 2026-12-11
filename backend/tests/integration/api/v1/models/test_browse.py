@@ -139,26 +139,32 @@ class TestBrowseModels:
             lower.name,
         ]
 
-    def test_requires_refresh_after_committed_write(
-        self, client, auth_headers, make_model
-    ):
-        model = make_model("First")
-        make_model("Second")
-        first = client.get(BROWSE, params={"limit": 1}, headers=auth_headers)
+    def test_continues_after_a_committed_write(self, client, auth_headers, make_model):
+        renamed = make_model("B")
+        shown = make_model("C")
+        rest = make_model("D")
+        params = {"limit": 2, "sort": "name-asc"}
+        first = client.get(BROWSE, params=params, headers=auth_headers)
         assert first.status_code == 200, first.text
+        assert [row["model"]["id"] for row in first.json()["items"]] == [
+            renamed.id,
+            shown.id,
+        ]
         response = client.patch(
-            f"/api/v1/models/{model.id}", json={"name": "Changed"}, headers=auth_headers
+            f"/api/v1/models/{renamed.id}", json={"name": "E"}, headers=auth_headers
         )
         assert response.status_code == 200, response.text
 
         response = client.get(
             BROWSE,
-            params={"limit": 1, "cursor": first.json()["next_cursor"]},
+            params={**params, "cursor": first.json()["next_cursor"]},
             headers=auth_headers,
         )
 
-        assert response.status_code == 409, response.text
-        assert response.json()["detail"] == "browse_refresh_required"
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert page["browse_revision"] != first.json()["browse_revision"]
+        assert [row["model"]["id"] for row in page["items"]] == [rest.id, renamed.id]
 
     @pytest.mark.parametrize(
         "changed",
@@ -453,6 +459,28 @@ class TestBrowseModels:
             == []
         )
 
+    @pytest.mark.parametrize("query", ["Workshop Quartz", "workshop-quartz", "QUARTZ"])
+    def test_searches_direct_multipart_tags(
+        self,
+        client,
+        auth_headers,
+        make_multipart_model,
+        make_tag,
+        tag_multipart_model,
+        query,
+    ):
+        group = make_multipart_model("Assembly")
+        other = make_multipart_model("Unrelated assembly")
+        tag_multipart_model(group, make_tag("Workshop Quartz"))
+        tag_multipart_model(other, make_tag("Unrelated"))
+
+        response = client.get(BROWSE, params={"q": query}, headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert [row["multipart"]["id"] for row in response.json()["items"]] == [
+            group.id
+        ]
+
     def test_filters_group_favorites(self, client, auth_headers, make_multipart_model):
         group = make_multipart_model()
         make_multipart_model()
@@ -594,10 +622,14 @@ class TestBrowseRevision:
         response = client.get(BROWSE + "/revision", headers=auth_headers)
 
         assert response.status_code == 200, response.text
+        epoch = page.json()["browse_revision"].split(":")[0]
         assert response.json() == {
             "browse_revision": page.json()["browse_revision"],
             "authorization_revision": page.json()["authorization_revision"],
+            # Nothing measured yet; an unfiltered page does not bind it.
+            "geometry_revision": f"{epoch}:0",
         }
+        assert page.json()["geometry_revision"] is None
 
     def test_requires_authentication(self, client):
         response = client.get(BROWSE + "/revision")
@@ -610,7 +642,11 @@ class TestBrowseRevision:
         response = client.get(BROWSE + "/revision", headers=headers_for(user))
 
         assert response.status_code == 200, response.text
-        assert set(response.json()) == {"browse_revision", "authorization_revision"}
+        assert set(response.json()) == {
+            "browse_revision",
+            "authorization_revision",
+            "geometry_revision",
+        }
 
 
 class TestBrowseAccessRevision:
@@ -820,8 +856,14 @@ class TestBrowseThumbnails:
                 "model_id": second.id,
                 "thumbnail_url": "/api/v1/files/123/thumbnail",
                 "previews": {**NO_PREVIEWS, "cover_image_kind": "render"},
+                "bounding_box": None,
             },
-            {"model_id": first.id, "thumbnail_url": None, "previews": NO_PREVIEWS},
+            {
+                "model_id": first.id,
+                "thumbnail_url": None,
+                "previews": NO_PREVIEWS,
+                "bounding_box": None,
+            },
         ]
         authority = client.get(BROWSE + "/revision", headers=auth_headers).json()
         assert (
@@ -865,7 +907,12 @@ class TestBrowseThumbnails:
         )
         assert response.status_code == 200, response.text
         assert response.json()["items"] == [
-            {"model_id": allowed.id, "thumbnail_url": None, "previews": NO_PREVIEWS}
+            {
+                "model_id": allowed.id,
+                "thumbnail_url": None,
+                "previews": NO_PREVIEWS,
+                "bounding_box": None,
+            }
         ]
 
     def test_superuser_omits_models_in_trashed_folders(
@@ -906,6 +953,7 @@ class TestBrowseThumbnails:
                     "model_id": model.id,
                     "thumbnail_url": f"/api/v1/files/{file.id}/thumbnail?v={version}",
                     "previews": {**NO_PREVIEWS, "cover_image_kind": "render"},
+                    "bounding_box": None,
                 }
             ],
             "authorization_revision": original["authorization_revision"],

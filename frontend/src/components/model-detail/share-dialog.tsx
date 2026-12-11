@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, Copy, Loader2 } from "lucide-react";
 
 import { createModelShare, listModelShares, revokeShare } from "@/lib/api/share";
+import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import { FileRead, ShareLinkRead } from "@/types";
 import { Modal } from "@/components/ui/modal";
@@ -23,6 +24,14 @@ function shareUrl(path: string): string {
   // Server-side rendering has no origin to prefix; the relative path is still usable.
   if (!("window" in globalThis)) return path;
   return `${window.location.origin}${path}`;
+}
+
+/** Whether the share link reached the clipboard; the dialog reports either outcome. */
+function copyReached(text: string): Promise<boolean> {
+  return copyText(text).then(
+    () => true,
+    () => false,
+  );
 }
 
 export function ShareDialog({
@@ -95,8 +104,12 @@ export function ShareDialog({
       });
       const full = shareUrl(created.url);
       setLastToken(full);
-      await navigator.clipboard?.writeText(full).catch(() => {});
-      toast.success(uiText("Share link created and copied."));
+      if (await copyReached(full)) toast.success(uiText("Share link created and copied."));
+      else
+        toast.warning(
+          uiText("Share link created."),
+          uiText("Copy failed. Select the text and copy it manually."),
+        );
       setLinks(await listModelShares(modelId));
     } catch (e) {
       toast.error(e);
@@ -116,7 +129,10 @@ export function ShareDialog({
 
   async function copyLast() {
     if (!lastToken) return;
-    await navigator.clipboard?.writeText(lastToken).catch(() => {});
+    if (!(await copyReached(lastToken))) {
+      toast.error(uiText("Copy failed. Select the text and copy it manually."));
+      return;
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   }

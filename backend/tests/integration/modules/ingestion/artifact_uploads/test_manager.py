@@ -3,6 +3,8 @@
 A failure here means concurrent workers could overwrite newer upload state.
 """
 
+import json
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -12,20 +14,24 @@ from sqlmodel import Session
 
 from app.core.config import _overlay
 from app.core.time import utcnow
-from app.db.models import ArtifactUploadSession, ArtifactUploadState
+from app.db.models import ArtifactUploadSession, ArtifactUploadState, JobKind, JobState
 from app.modules.ingestion.artifact_uploads import (
     ArtifactUploadError,
     NativeMultipartError,
     SqlArtifactUploadManager,
     UploadRequest,
 )
+from app.modules.ingestion.artifact_uploads import manager as manager_module
 from app.modules.ingestion.artifact_uploads.api_chunks import CHUNK_SIZE
 from app.modules.ingestion.artifact_uploads.contracts import ChunkReceipt
+from app.modules.ingestion.staging_leases import create_job_lease
 from app.modules.storage.storage_backend.contracts import (
     NativeMultipartCapability,
     NativeMultipartHandle,
     NativeMultipartPart,
 )
+from app.modules.storage.storage_backend.runtime import StorageBackendNotBound
+from tests.factories import build_job
 
 
 class _NativeBackend:
@@ -74,6 +80,52 @@ def _upload_request() -> UploadRequest:
 
 
 class TestSqlArtifactUploadManager:
+    def test_resumes_the_highest_id_among_tied_matching_sessions(
+        self, db_session: Session, make_user, make_artifact_upload, tmp_path
+    ) -> None:
+        owner = make_user("tied-resume-owner")
+        request = replace(_upload_request(), options={"_idempotency_key": "resume"})
+        tied = utcnow()
+        for upload_id in ("upload-tie-f", "upload-tie-0"):
+            make_artifact_upload(
+                owner,
+                id=upload_id,
+                declared_size=request.size_bytes,
+                request_json=json.dumps(
+                    request.options, sort_keys=True, separators=(",", ":")
+                ),
+                created_at=tied,
+            )
+        manager = SqlArtifactUploadManager(db_session, staging_root=tmp_path)
+
+        resumed = manager.create(request, owner)
+
+        assert resumed.id == "upload-tie-f"
+
+    def test_offers_only_api_uploads_before_storage_is_bound(
+        self, db_session: Session, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def unbound():
+            raise StorageBackendNotBound("storage_backend_not_bound")
+
+        monkeypatch.setattr(manager_module, "get_backend", unbound)
+
+        manager = SqlArtifactUploadManager(db_session, staging_root=tmp_path)
+
+        assert manager.native_adapter is None
+        assert manager.api_adapter.root == tmp_path
+
+    def test_propagates_a_storage_failure_other_than_an_unbound_backend(
+        self, db_session: Session, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def broken():
+            raise RuntimeError("storage adapter failed to open")
+
+        monkeypatch.setattr(manager_module, "get_backend", broken)
+
+        with pytest.raises(RuntimeError, match="storage adapter failed to open"):
+            SqlArtifactUploadManager(db_session, staging_root=tmp_path)
+
     def test_rejects_inactive_sessions_at_every_transfer_boundary(
         self, db_session: Session, make_user, make_artifact_upload, tmp_path
     ) -> None:
@@ -224,6 +276,44 @@ class TestSqlArtifactUploadManager:
             SqlArtifactUploadManager(db_session, staging_root=tmp_path).create(
                 request, make_user("capacity-owner")
             )
+
+    @pytest.mark.parametrize(
+        ("state", "admitted"), [(JobState.FAILED, True), (JobState.QUEUED, False)]
+    )
+    def test_only_an_import_in_flight_holds_an_upload_slot(
+        self,
+        db_session: Session,
+        make_user,
+        tmp_path,
+        monkeypatch,
+        state: JobState,
+        admitted: bool,
+    ) -> None:
+        monkeypatch.setitem(_overlay, "staging_max_active_per_user", 1)
+        monkeypatch.setitem(_overlay, "staging_max_pending", 1)
+        monkeypatch.setitem(_overlay, "staging_min_free_gb", 0)
+        owner = make_user("slot-owner")
+        staged = tmp_path / "earlier.stl"
+        staged.write_bytes(b"staged")
+        job = build_job(
+            db_session, kind=JobKind.INGESTION_UPLOAD, owner=owner, state=state
+        )
+        create_job_lease(
+            db_session,
+            job_id=job.id,
+            owner_user_id=owner.id,
+            path=staged,
+            size_bytes=6,
+            sha256="a" * 64,
+        )
+        db_session.commit()
+        manager = SqlArtifactUploadManager(db_session, staging_root=tmp_path)
+
+        if admitted:
+            assert manager.create(_upload_request(), owner).id
+        else:
+            with pytest.raises(ArtifactUploadError, match="staging_capacity_exceeded"):
+                manager.create(_upload_request(), owner)
 
     def test_rejects_concurrent_finalize_claim(
         self, db_session: Session, make_user, make_artifact_upload, tmp_path

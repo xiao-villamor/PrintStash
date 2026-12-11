@@ -9,6 +9,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
 from app.core.config import ProcessRole, settings
+from app.modules.analytics.duckdb_build import duckdb_runs_here
 
 
 class AnalyticsUnavailableReason(StrEnum):
@@ -18,6 +19,7 @@ class AnalyticsUnavailableReason(StrEnum):
     ENGINE_UNAVAILABLE = "engine_unavailable"
     LEGACY_CONFIGURATION = "legacy_configuration"
     UNSUPPORTED_TOPOLOGY = "unsupported_topology"
+    UNSUPPORTED_CPU = "unsupported_cpu"
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,9 @@ def analytics_configuration() -> DuckDBConfig | AnalyticsUnavailableReason:
         raise RuntimeError("The analytics file must be inside VAULT_DATA_ROOT")
     if any(find_spec(module) is None for module in ("duckdb", "ibis", "packaging")):
         return AnalyticsUnavailableReason.DEPENDENCY_UNAVAILABLE
+    # Importing a build this CPU cannot execute kills the process (issue #769).
+    if not duckdb_runs_here():
+        return AnalyticsUnavailableReason.UNSUPPORTED_CPU
     return DuckDBConfig(path)
 
 

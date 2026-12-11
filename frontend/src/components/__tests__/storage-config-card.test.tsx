@@ -20,6 +20,7 @@
  * when nothing has moved.
  */
 
+import { setLocale, translate } from "@/lib/locale";
 import "@testing-library/jest-dom/vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -213,6 +214,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setLocale("en");
   vi.unstubAllGlobals();
 });
 
@@ -424,6 +426,26 @@ describe("StorageConfigCard", () => {
       expect(requestsWithMethod("PUT")).toHaveLength(0);
     });
 
+    it("relocalizes the required storage field error after submission", async () => {
+      const user = userEvent.setup();
+      renderCard();
+      await screen.findByDisplayValue("/data/files");
+      await user.click(screen.getByRole("button", { name: "S3-compatible object storage" }));
+      await user.click(screen.getByRole("button", { name: /Amazon S3/ }));
+      await user.click(screen.getByRole("button", { name: /Save configuration/ }));
+      expect(await screen.findByText("Bucket is required.")).toBeVisible();
+
+      act(() => setLocale("de"));
+
+      expect(
+        screen.getByText(
+          translate("de", "{field} is required.", {
+            field: translate("de", "Bucket"),
+          }),
+        ),
+      ).toBeVisible();
+    });
+
     it("sends the paths the operator typed", async () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderCard();
@@ -526,7 +548,7 @@ describe("StorageConfigCard", () => {
       expect(await screen.findByText("Saved")).toBeInTheDocument();
     });
 
-    it("surfaces a configuration the server refused", async () => {
+    it("relocalizes a refused storage configuration", async () => {
       // A rejected storage change that reads as saved is how somebody restarts
       // into a vault pointed at a directory that does not exist.
       const user = userEvent.setup();
@@ -537,7 +559,30 @@ describe("StorageConfigCard", () => {
 
       await user.click(screen.getByRole("button", { name: /Save configuration/ }));
 
-      expect(await screen.findByText(/422/)).toBeInTheDocument();
+      const copy = "Cannot write to the data directory. Check filesystem permissions.";
+      expect(await screen.findByText(copy)).toBeVisible();
+
+      act(() => setLocale("zh-CN"));
+
+      expect(screen.getByText(translate("zh-CN", copy))).toBeVisible();
+    });
+
+    it("explains a save the damaged stored provider refused", async () => {
+      const user = userEvent.setup();
+      renderCard({
+        routes: {
+          "PUT /api/v1/config": json({ detail: "stored_provider_configuration_invalid" }, 422),
+        },
+      });
+      await screen.findByDisplayValue("/data/files");
+
+      await user.click(screen.getByRole("button", { name: /Save configuration/ }));
+
+      expect(
+        await screen.findByText(
+          "The saved storage settings are damaged, so PrintStash can't tell what this change would replace. The server log names the problem.",
+        ),
+      ).toBeVisible();
     });
   });
 
@@ -600,6 +645,16 @@ describe("StorageConfigCard", () => {
 });
 
 describe("Configured Vault migration entry", () => {
+  it("names the saved locations in the selected language", async () => {
+    renderCard({ migrationManaged: true });
+    await screen.findByText("Thumbnail directory");
+
+    act(() => setLocale("de"));
+
+    expect(screen.getByText(translate("de", "Thumbnail directory"))).toBeVisible();
+    expect(screen.queryByText("Thumbnail directory")).not.toBeInTheDocument();
+  });
+
   it("keeps the active provider tier visible when location changes require migration", async () => {
     renderCard({ migrationManaged: true, config: anS3Config() });
     const safety = (await screen.findByText("Storage safety", { selector: "dt" }))
@@ -673,6 +728,22 @@ describe("Configured Vault migration entry", () => {
     await screen.findByText("Sign in to modify configuration.");
     expect(screen.queryByText("Local disk")).not.toBeInTheDocument();
     expect(screen.queryByText("Storage safety", { selector: "dt" })).not.toBeInTheDocument();
+  });
+  it("explains an unreadable stored provider instead of showing it as empty", async () => {
+    renderCard({
+      migrationManaged: true,
+      config: anS3Config({ storage_provider_config: {}, storage_provider_unreadable: true }),
+    });
+    const alert = (await screen.findByText("Saved storage settings can't be read")).closest(
+      "[role='alert']",
+    );
+    expect(alert).toBeVisible();
+    expect(alert).toHaveTextContent("won't guess their values or secrets");
+  });
+  it("shows no damaged-settings alert for a readable provider", async () => {
+    renderCard({ migrationManaged: true, config: anS3Config() });
+    expect(await screen.findByLabelText(/Access key/)).toBeVisible();
+    expect(screen.queryByText("Saved storage settings can't be read")).toBeNull();
   });
   it("keeps current credentials editable without exposing location fields", async () => {
     renderCard({ migrationManaged: true, config: anS3Config() });
@@ -1062,7 +1133,9 @@ describe("Storage configuration ownership", () => {
     await userEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Enroll root" }),
     );
-    await screen.findByText("This request could not be completed. Try again.");
+    await screen.findByText(
+      "This request could not be completed. Try again. Error: storage_root_enrollment_failed",
+    );
     await userEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Enroll root" }),
     );

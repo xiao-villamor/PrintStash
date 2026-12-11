@@ -22,3 +22,31 @@ choosing an execution lane.
   shared constraints and relevant work card in the specified `reports/` file.
   If a private plan is absent, use public sources and identify any missing input.
 - **Release:** [create-printstash-release](../create-printstash-release/SKILL.md).
+
+## Verify a proposed product gap
+
+For roadmap research or competitor comparisons, start with the [delivered capability
+inventory](references/product-capabilities.md). Describe the operator's task
+and the exact step the proposal would add. Check the latest published tag and
+upstream main separately when their commits differ. Issue counts, open PRs and
+omissions from an overview are leads. Trace each shortlisted task from its
+user-facing entry point to the owning operation and a test of the outcome.
+
+- For assistant control, follow the registered [workspace
+  tools](../../../backend/app/bootstrap/mcp.py) and [printer
+  tools](../../../backend/app/bootstrap/mcp_printers.py) to their routes. Check
+  tool composition, grants and provider limits against the [MCP protocol
+  tests](../../../backend/tests/e2e/test_remote_mcp.py).
+- For manufacturing, distinguish defining a [multipart
+  model](../../../docs/multipart-builds.md) from running a [physical
+  build](../../../backend/app/api/v1/multipart_builds.py). For Statistics,
+  inspect the tool's returned fields and the [analytics
+  routes](../../../backend/app/api/v1/analytics.py) for the requested decision.
+- For a performance proposal, identify the operator's workload, cold or cached
+  state, time to first useful result and time to completion. Record a bounded
+  observation as partial when the run stops early.
+
+Report what the operator can already accomplish, through which interface, and
+the smallest remaining step. Cite the checked revision and evidence. Mark an
+unverified capability as unknown. Keep measurements and exploratory rankings
+in the private work record.

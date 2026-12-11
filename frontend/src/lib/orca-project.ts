@@ -7,7 +7,7 @@ export function editableProjectTarget(
   files: FileRead[],
   preferLatest = false,
 ): OrcaProjectTarget | undefined {
-  if (!file || file.file_type !== "3mf" || file.is_external) return undefined;
+  if (!file || file.file_type !== "3mf") return undefined;
   const sourceId = file.project_source_id ?? file.id;
   if (file.project_source_id !== undefined && !files.some((candidate) => candidate.id === sourceId))
     return undefined;

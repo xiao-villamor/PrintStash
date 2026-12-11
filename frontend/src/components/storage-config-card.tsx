@@ -2,7 +2,7 @@
 
 import { SETTINGS_BUTTON, SETTINGS_BUTTON_PRIMARY } from "@/components/settings-controls";
 import { SettingsCard } from "@/components/settings-card";
-import { knownUiText, uiText } from "@/lib/locale";
+import { knownUiText, uiText, type MessageKey } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { providerFormError } from "@/lib/storage-provider-form";
@@ -19,7 +19,7 @@ import { captureEditingBase } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
 import { getSessionVersion } from "@/lib/session-transport";
 import { onAuthChange } from "@/lib/auth-store";
-import { parseApiError } from "@/lib/errors";
+import { parseApiError, userMessage, type ApiError } from "@/lib/errors";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -29,6 +29,7 @@ import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { ImportCopyWarning } from "@/components/import-copy-warning";
 import type {
   StorageHealthRead,
+  StorageProvider,
   StorageRootRole,
   VaultConfigRead,
   VaultConfigUpdate,
@@ -45,6 +46,24 @@ import {
 } from "@/components/storage-provider-picker";
 
 type SaveState = "idle" | "saving" | "saved" | "error";
+type StorageFormFailure =
+  | { kind: "message"; key: MessageKey }
+  | { kind: "validation"; provider: StorageProvider; values: ProviderValues; stored: string[] }
+  | { kind: "request"; error: ApiError };
+
+function storageFormMessage(failure: StorageFormFailure | null): string | null {
+  switch (failure?.kind) {
+    case "message":
+      return uiText(failure.key);
+    case "validation":
+      return providerFormError(failure.provider, failure.values, "vault", failure.stored);
+    case "request":
+      return userMessage(failure.error);
+    default:
+      return null;
+  }
+}
+
 interface StorageDraft {
   providerId: string;
   values: ProviderValues;
@@ -100,7 +119,8 @@ export function StorageConfigCard({
     });
   }
   const [saveState, setSaveState] = useState<SaveState>("idle");
-  const [errorMsg, setErrorMsg] = useState("");
+  const [failure, setFailure] = useState<StorageFormFailure | null>(null);
+  const errorMsg = storageFormMessage(failure);
   const [enrollment, setEnrollment] = useState<ReviewedStorageRoot | null>(null);
   if (denied && enrollment) setEnrollment(null);
   const enrollRole = enrollment?.role ?? null;
@@ -116,7 +136,7 @@ export function StorageConfigCard({
       setReview({ phase: "idle" });
       setEnrollment(null);
       setSaveState("idle");
-      setErrorMsg("");
+      setFailure(null);
     });
     return () => {
       mounted.current = false;
@@ -132,7 +152,7 @@ export function StorageConfigCard({
       values: { ...previous?.values, [name]: value },
     }));
     setSaveState("idle");
-    setErrorMsg("");
+    setFailure(null);
   }
   async function save(reviewed?: VaultConfigRead) {
     if (
@@ -144,7 +164,7 @@ export function StorageConfigCard({
     )
       return;
     setSaveState("saving");
-    setErrorMsg("");
+    setFailure(null);
     const submitted = draft;
     // A reviewed retry keeps explicit edits while adopting untouched current fields.
     const writeValues: ProviderValues =
@@ -155,7 +175,7 @@ export function StorageConfigCard({
       const selected = providers.find((provider) => provider.id === providerId);
       if (!selected || !selected.available || !selected.selectable) {
         setSaveState("error");
-        setErrorMsg(t("settings.storageReadFailed"));
+        setFailure({ kind: "message", key: "settings.storageReadFailed" });
         return;
       }
       const stored = Array.isArray(writeValues.secret_fields_set)
@@ -164,10 +184,9 @@ export function StorageConfigCard({
       const values = Object.fromEntries(
         Object.entries(writeValues).filter(([, value]) => value !== ""),
       );
-      const invalid = providerFormError(selected, values, "vault", stored);
-      if (invalid) {
+      if (providerFormError(selected, values, "vault", stored)) {
         setSaveState("error");
-        setErrorMsg(invalid);
+        setFailure({ kind: "validation", provider: selected, values, stored });
         return;
       }
       const body: VaultConfigUpdate = {
@@ -210,13 +229,18 @@ export function StorageConfigCard({
     } catch (error) {
       if (current()) {
         setSaveState("error");
-        const status = parseApiError(error).status;
+        const failure = parseApiError(error);
+        const { status } = failure;
         if (status === 412 || status === 428 || status === 0 || status >= 500)
           setReview({
             phase: "required",
             problem: status === 412 || status === 428 ? "conflict" : "unconfirmed",
           });
-        setErrorMsg(parseApiError(error).message);
+        setFailure(
+          failure.code === "stored_provider_configuration_invalid"
+            ? { kind: "message", key: "settings.storageProviderUnreadableSave" }
+            : { kind: "request", error: failure },
+        );
       }
     }
   }
@@ -232,7 +256,7 @@ export function StorageConfigCard({
       return;
     const problem = review.problem;
     setReview({ phase: "loading", problem });
-    setErrorMsg("");
+    setFailure(null);
     try {
       const result = await configuration.refetch({ throwOnError: true });
       if (!result.data) throw new Error("Configuration review has no data");
@@ -240,7 +264,7 @@ export function StorageConfigCard({
     } catch (error) {
       if (current()) {
         setReview({ phase: "required", problem });
-        setErrorMsg(parseApiError(error).message);
+        setFailure({ kind: "request", error: parseApiError(error) });
       }
     }
   }
@@ -309,7 +333,7 @@ export function StorageConfigCard({
       if (current()) {
         if (parseApiError(error).code === "storage_review_changed") {
           setSaveState("error");
-          setErrorMsg(t("settings.storageReviewChanged"));
+          setFailure({ kind: "message", key: "settings.storageReviewChanged" });
           setEnrollment(null);
         } else toast.error(error);
       }
@@ -391,7 +415,7 @@ export function StorageConfigCard({
                       onClick={() => {
                         setDraft(null);
                         setReview({ phase: "idle" });
-                        setErrorMsg("");
+                        setFailure(null);
                         setSaveState("idle");
                       }}
                     >
@@ -426,7 +450,7 @@ export function StorageConfigCard({
                   onClick={() => {
                     setDraft(null);
                     setSaveState("idle");
-                    setErrorMsg("");
+                    setFailure(null);
                   }}
                 >
                   {t("settings.storageDiscardDraft")}
@@ -434,6 +458,22 @@ export function StorageConfigCard({
               </div>
             )}
 
+          {cfg?.storage_provider_unreadable && (
+            <div
+              role="alert"
+              className="flex items-start gap-3 rounded-lg border border-border bg-card p-3"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+              <div>
+                <p className="text-sm font-semibold text-foreground">
+                  {t("settings.storageProviderUnreadableTitle")}
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  {t("settings.storageProviderUnreadableDescription")}
+                </p>
+              </div>
+            </div>
+          )}
           {storageHealth && !storageHealth.ok && (
             <div
               role="alert"
@@ -548,7 +588,7 @@ export function StorageConfigCard({
                     )}
                     {locationFields.map((field) => (
                       <div key={field.name} className="settings-storage-location">
-                        <dt>{field.label}</dt>
+                        <dt>{knownUiText(field.label)}</dt>
                         <dd>{field.value}</dd>
                       </div>
                     ))}
@@ -592,7 +632,7 @@ export function StorageConfigCard({
                       base: previous?.base ?? captureEditingBase(cfg),
                     }));
                   setSaveState("idle");
-                  setErrorMsg("");
+                  setFailure(null);
                 }}
                 onValueChange={editField}
               />

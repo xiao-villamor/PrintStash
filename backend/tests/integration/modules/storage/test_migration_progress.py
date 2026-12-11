@@ -80,7 +80,9 @@ class TestProject:
         assert result[field] == instant
         assert result[field].utcoffset().total_seconds() == 0
 
-    def test_preserves_an_absent_cleanup_deadline(self, db_session, make_vault_migration):
+    def test_preserves_an_absent_cleanup_deadline(
+        self, db_session, make_vault_migration
+    ):
         run = make_vault_migration(cleanup_after=None)
 
         result = project(db_session, run)
@@ -120,6 +122,15 @@ class TestHealth:
             "retryable": False,
             "last_activity_at": None,
         }
+
+    def test_reports_the_highest_id_among_runs_created_together(
+        self, db_session, make_vault_migration
+    ):
+        created = datetime(2026, 1, 1, 12, 0, 0)
+        make_vault_migration(id="a" * 32, state="active", created_at=created)
+        make_vault_migration(id="b" * 32, state="failed", created_at=created)
+
+        assert health(db_session)["state"] == "failed"
 
     def test_maintenance_overrides_active_state(self, db_session, make_vault_migration):
         make_vault_migration(state="active")

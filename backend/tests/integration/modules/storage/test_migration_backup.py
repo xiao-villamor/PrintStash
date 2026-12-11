@@ -8,7 +8,10 @@ from app.core.time import utcnow
 from app.modules.backups.backup.creation import create_backup
 from app.modules.storage import migration_backup
 from app.modules.storage.storage_backend.local import LocalStorageBackend
-from app.modules.storage.storage_backend.runtime import bind_backend
+from app.modules.storage.storage_backend.runtime import (
+    StorageBackendNotBound,
+    bind_backend,
+)
 
 
 class TestVerifyMigrationBackup:
@@ -57,7 +60,7 @@ class TestVerifyMigrationBackup:
         backup = create_backup()
 
         def unavailable():
-            raise RuntimeError("storage_backend_not_bound")
+            raise StorageBackendNotBound("storage_backend_not_bound")
 
         monkeypatch.setattr(migration_backup, "get_bound_backend", unavailable)
 

@@ -20,6 +20,7 @@ from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
+from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     SENTINEL_FILE_HASH,
@@ -49,6 +50,8 @@ from app.modules.storage.storage_backend.contracts import StorageCollisionError
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import provider_ref_for_backend
 from app.modules.storage.storage_utils import ownership_snapshot
+
+logger = get_logger(__name__)
 
 
 class InventoryBucket(BaseModel):
@@ -201,7 +204,7 @@ def _latest_audit_observation(session: Session) -> AuditObservation | None:
     run = session.exec(
         select(VaultAuditRun)
         .where(VaultAuditRun.state == VaultAuditRunState.COMPLETED)
-        .order_by(col(VaultAuditRun.finished_at).desc())
+        .order_by(col(VaultAuditRun.finished_at).desc(), col(VaultAuditRun.id).desc())
         .limit(1)
     ).first()
     if run is None or run.id is None or run.finished_at is None:
@@ -233,25 +236,47 @@ def capacity_activity(session: Session) -> CapacityActivity:
     active = []
     for row in session.exec(
         select(CapacityReservation)
-        .order_by(col(CapacityReservation.created_at).desc())
+        .order_by(
+            col(CapacityReservation.created_at).desc(),
+            col(CapacityReservation.operation_id).desc(),
+        )
         .limit(100)
     ):
+        evidence = {
+            "operation_kind": _safe_operation_kind(row.operation_id),
+            "created_at": ensure_utc(row.created_at).isoformat(),
+            "expires_at": ensure_utc(row.expires_at).isoformat(),
+        }
         try:
             resources = [
                 CapacityResource(**item) for item in json.loads(row.resources_json)
             ]
             identity = json.loads(row.owner_identity_json or "{}")
-        except TypeError, ValueError:
-            resources = []
-            identity = {}
+            durable = identity.get("lifetime") == "workflow"
+        except TypeError, ValueError, AttributeError:
+            # Admission decodes strictly and fails closed; this operator view
+            # names the damaged row instead of reporting it as zero bytes.
+            logger.error(
+                "capacity reservation %s has unreadable evidence",
+                _safe_operation_kind(row.operation_id),
+            )
+            active.append(
+                {
+                    **evidence,
+                    "unreadable": True,
+                    "required_bytes": None,
+                    "roles": [],
+                    "durable": None,
+                }
+            )
+            continue
         active.append(
             {
-                "operation_kind": _safe_operation_kind(row.operation_id),
+                **evidence,
+                "unreadable": False,
                 "required_bytes": sum(item.required_bytes for item in resources),
                 "roles": sorted({item.role for item in resources})[:8],
-                "durable": identity.get("lifetime") == "workflow",
-                "created_at": ensure_utc(row.created_at).isoformat(),
-                "expires_at": ensure_utc(row.expires_at).isoformat(),
+                "durable": durable,
             }
         )
     denials = [
@@ -267,7 +292,10 @@ def capacity_activity(session: Session) -> CapacityActivity:
         for row in session.exec(
             select(CapacityAdmissionEvent)
             .where(CapacityAdmissionEvent.decision == "deny")
-            .order_by(col(CapacityAdmissionEvent.occurred_at).desc())
+            .order_by(
+                col(CapacityAdmissionEvent.occurred_at).desc(),
+                col(CapacityAdmissionEvent.id).desc(),
+            )
             .limit(25)
         )
     ]
@@ -584,7 +612,10 @@ def inventory(
     latest = session.exec(
         select(StorageInventorySample)
         .where(col(StorageInventorySample.target_ref) == target_ref)
-        .order_by(col(StorageInventorySample.sampled_at).desc())
+        .order_by(
+            col(StorageInventorySample.sampled_at).desc(),
+            col(StorageInventorySample.id).desc(),
+        )
         .limit(1)
     ).first()
     provider_capacity = _stored_provider_capacity(latest)
@@ -757,22 +788,24 @@ def history(session: Session, target_ref: str) -> list[dict]:
     rows = session.exec(
         select(StorageInventorySample)
         .where(col(StorageInventorySample.target_ref) == target_ref)
-        .order_by(col(StorageInventorySample.sampled_at).desc())
+        .order_by(
+            col(StorageInventorySample.sampled_at).desc(),
+            col(StorageInventorySample.id).desc(),
+        )
         .limit(24 * 14 + 366)
     )
     result = []
     for row in rows:
-        categories = {
-            "live_originals": row.owned_bytes,
-            "trash": 0,
-            "derived_cache": 0,
-            "backups": 0,
-        }
+        # Categories come only from the sample's evidence; a damaged sample
+        # keeps its owned total and reports no breakdown rather than a guess.
+        categories: dict[str, int] | None
         try:
             evidence = StorageInventory.model_validate_json(row.evidence_json)
+        except ValueError:
+            logger.error("storage inventory sample %s has unreadable evidence", row.id)
+            categories = None
+        else:
             categories = _history_categories(evidence)
-        except TypeError, ValueError:
-            pass
         result.append(
             {
                 "sampled_at": ensure_utc(row.sampled_at).isoformat(),

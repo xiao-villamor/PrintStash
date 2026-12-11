@@ -1,0 +1,174 @@
+"""Request-owned camera capacity and short-lived snapshot coalescing."""
+
+import asyncio
+from collections import OrderedDict
+from collections.abc import AsyncIterator, Iterator
+from contextlib import aclosing, contextmanager
+from dataclasses import dataclass
+from time import monotonic
+from uuid import UUID
+
+import httpx
+
+from app.db.models.cameras import CameraKind
+from app.modules.printing.camera_media import sources
+from app.modules.printing.camera_media.frames import Frame
+from app.modules.printing.camera_media.gateway import GatewayStreams
+from app.modules.printing.camera_media.network import (
+    DIRECT_CAMERA_TIMEOUT,
+    GATEWAY_CAMERA_TIMEOUT,
+    CameraUnavailable,
+)
+
+LIVE_SECONDS = 30
+CACHE_SECONDS = 5
+CACHE_FRAMES = 16
+CAPTURE_LIMIT = 12
+LIVE_LIMIT = 8
+EXPECTED_FAILURES = (
+    httpx.HTTPError,
+    TimeoutError,
+    OSError,
+    ValueError,
+    UnicodeError,
+    asyncio.IncompleteReadError,
+    NotImplementedError,
+    KeyError,
+)
+
+
+@dataclass(frozen=True)
+class CaptureTarget:
+    printer_id: int
+    camera_id: UUID
+    version: UUID
+    printer_version: int
+    source: sources.CameraSource
+    networks: str
+    gateway_url: str
+
+    @property
+    def name(self) -> str:
+        # Capture configuration revisions cannot race over the same gateway stream.
+        return f"ps-{self.camera_id.hex}-{self.version.hex}-{self.printer_version}"
+
+    @property
+    def capture_timeout(self) -> float:
+        if self.source.kind == CameraKind.GATEWAY:
+            # Producers can wait for an encoder startup or the next keyframe.
+            return GATEWAY_CAMERA_TIMEOUT
+        return DIRECT_CAMERA_TIMEOUT
+
+    @property
+    def cache_key(self) -> tuple[UUID, UUID, int]:
+        return self.camera_id, self.version, self.printer_version
+
+
+class CameraCapture:
+    def __init__(self) -> None:
+        self._gateway = GatewayStreams()
+        self._active: dict[UUID, int] = {}
+        self._live: set[UUID] = set()
+        self._count = 0
+        self._frames: OrderedDict[tuple[UUID, UUID, int], tuple[float, Frame]] = (
+            OrderedDict()
+        )
+        self._pending: dict[tuple[UUID, UUID, int], asyncio.Future[Frame | str]] = {}
+
+    @contextmanager
+    def _slot(self, camera_id: UUID, *, live: bool = False) -> Iterator[None]:
+        running = self._active.get(camera_id, 0)
+        if (
+            self._count >= CAPTURE_LIMIT
+            or running >= (2 if live or camera_id in self._live else 1)
+            or (live and (camera_id in self._live or len(self._live) >= LIVE_LIMIT))
+        ):
+            raise CameraUnavailable("camera_busy")
+        self._count += 1
+        self._active[camera_id] = running + 1
+        if live:
+            self._live.add(camera_id)
+        try:
+            yield
+        finally:
+            self._count -= 1
+            if live:
+                self._live.remove(camera_id)
+            if self._active[camera_id] == 1:
+                del self._active[camera_id]
+            else:
+                self._active[camera_id] -= 1
+
+    async def frame(self, target: CaptureTarget, *, fresh: bool = False) -> Frame:
+        key = target.cache_key
+        if fresh:
+            return await self._capture(target, target.name)
+        cached = self._frames.get(key)
+        if cached is not None and monotonic() - cached[0] < CACHE_SECONDS:
+            return cached[1]
+        pending = self._pending.get(key)
+        if pending is not None:
+            result = await asyncio.shield(pending)
+            if isinstance(result, str):
+                raise CameraUnavailable(result)
+            return result
+
+        result = asyncio.get_running_loop().create_future()
+        self._pending[key] = result
+        try:
+            frame = await self._capture(target, target.name)
+            self._frames[key] = (monotonic(), frame)
+            self._frames.move_to_end(key)
+            while len(self._frames) > CACHE_FRAMES:
+                self._frames.popitem(last=False)
+            result.set_result(frame)
+            return frame
+        except CameraUnavailable as exc:
+            result.set_result(str(exc))
+            raise
+        finally:
+            if not result.done():
+                result.set_result("camera_unavailable")
+            del self._pending[key]
+
+    async def _capture(self, target: CaptureTarget, name: str) -> Frame:
+        try:
+            with self._slot(target.camera_id):
+                async with asyncio.timeout(target.capture_timeout):
+                    return await sources.snapshot(
+                        target.source,
+                        networks=target.networks,
+                        gateway_url=target.gateway_url,
+                        name=name,
+                        registry=self._gateway,
+                    )
+        except EXPECTED_FAILURES:
+            raise CameraUnavailable("camera_unavailable") from None
+
+    async def stream(self, target: CaptureTarget) -> AsyncIterator[bytes]:
+        if not target.source.can_live:
+            return
+        try:
+            with self._slot(target.camera_id, live=True):
+                async with aclosing(
+                    sources.live_frames(
+                        target.source,
+                        networks=target.networks,
+                        gateway_url=target.gateway_url,
+                        name=target.name,
+                        registry=self._gateway,
+                    )
+                ) as frames:
+                    end = monotonic() + LIVE_SECONDS
+                    while (remaining := end - monotonic()) > 0:
+                        async with asyncio.timeout(
+                            min(target.capture_timeout, remaining)
+                        ):
+                            frame = await anext(frames, None)
+                        if frame is None:
+                            return
+                        yield frame.multipart()
+        except (CameraUnavailable, *EXPECTED_FAILURES):
+            # The response has started. EOF tells the browser to retain its last
+            # image and reauthorize on its next request.
+            return

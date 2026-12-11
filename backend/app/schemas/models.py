@@ -20,6 +20,11 @@ from app.schemas.editing import EditingBase
 from app.schemas.mesh_measurements import VolumeMeasurementRead
 from app.schemas.orca import OrcaNativeContext
 from app.schemas.previews import ModelPreviewRead
+from app.schemas.print_spools import (
+    PlannedSpoolRead,
+    ReportedSpoolRead,
+    SpoolPlanRequest,
+)
 from app.schemas.printers import (
     PrintJobIdentityRead,
     PrintJobReportedMetadataRead,
@@ -259,6 +264,11 @@ class ModelPrintJobRead(BaseModel):
     production_cost: JobProductionCost | None = None
     spool_id: Optional[int] = None
     spool_name: Optional[str] = None
+    # The operator's plan and the printer's report for this attempt.
+    planned_spools: list[PlannedSpoolRead]
+    reported_spools: list[ReportedSpoolRead]
+    plate_index: int | None
+    batch_id: int | None
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
     created_at: datetime
@@ -684,7 +694,7 @@ class ModelUpdate(BaseModel):
         return stripped
 
 
-class ManualPrintJobCreate(BaseModel):
+class ManualPrintJobCreate(SpoolPlanRequest):
     model_config = ConfigDict(extra="forbid")
 
     # Either reference a registered printer (`printer_id`) or pass a free-text
@@ -693,9 +703,6 @@ class ManualPrintJobCreate(BaseModel):
     printer_name: Optional[str] = Field(default=None, max_length=128)
     file_id: int
     state: PrintJobState = PrintJobState.COMPLETED
-    spool_id: Optional[int] = None
-    spool_name: Optional[str] = Field(default=None, max_length=256)
-    spool_filament_id: Optional[int] = None
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
     error: Optional[str] = Field(default=None, max_length=1024)

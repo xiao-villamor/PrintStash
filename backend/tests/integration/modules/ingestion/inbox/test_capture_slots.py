@@ -657,6 +657,48 @@ class TestUploadCaptureSlot:
         )
 
 
+class TestCaptureSlotStagingCleanup:
+    """Spool cleanup is best effort: a failure is logged, never raised over the outcome."""
+
+    @staticmethod
+    def _fail_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+        def fail(*_args: object, **_kwargs: object) -> bool:
+            raise OSError("staging volume unavailable")
+
+        monkeypatch.setattr(staging_leases, "remove_capture_slot_staging", fail)
+
+    def test_logs_a_failed_cleanup_without_masking_the_upload_error(
+        self, db_session: Session, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        owner = build_user(db_session, "cleanup-log-owner", superuser=True)
+        _, (slot,) = inbox.create_capture_upload_slots(
+            db_session, owner, _slot_payload()
+        )
+        self._fail_cleanup(monkeypatch)
+
+        with (
+            caplog.at_level("WARNING", logger="app.modules.ingestion.inbox"),
+            pytest.raises(ValueError, match="capture_upload_sha256_mismatch"),
+        ):
+            # Same size, different bytes: the upload itself fails.
+            _upload(db_session, slot, b"slot-ownez")
+
+        assert f"capture slot staging cleanup failed slot_id={slot.id}" in caplog.text
+
+    def test_route_cleanup_logs_a_failure_instead_of_raising(
+        self, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        self._fail_cleanup(monkeypatch)
+
+        with caplog.at_level("WARNING", logger="app.api.v1.inbox"):
+            inbox_api._cleanup_capture_slot_staging("slot-cleanup-log")
+
+        assert (
+            "capture slot staging cleanup failed slot_id=slot-cleanup-log"
+            in caplog.text
+        )
+
+
 class TestCleanupCaptureSlots:
     def test_capture_slot_cleanup_later_failure_preserves_all_slot_ownership(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch

@@ -7,17 +7,40 @@ import { useAuthenticatedAssetUrl } from "@/lib/use-authenticated-asset-url";
 type AdmissionGroup = {
   callbacks: Map<Element, () => void>;
   observer: IntersectionObserver;
+  retire: () => void;
 };
-const groups = new Map<string, AdmissionGroup>();
+// One observer per scroll root and margin.
+const groups = new Map<Element | null, Map<string, AdmissionGroup>>();
+
+/**
+ * The surface a card scrolls in. Library content scrolls inside `<main>`, not
+ * the document: against the viewport, a card below the fold is clipped by
+ * `<main>` and never counts as near, so the margin would admit nothing early.
+ */
+function scrollRoot(node: Element): Element | null {
+  return node.closest("main");
+}
 
 function admitNearViewport(node: Element, admit: () => void, rootMargin: string): () => void {
   if (globalThis.IntersectionObserver === undefined) {
     admit();
     return () => {};
   }
-  let group = groups.get(rootMargin);
+  const root = scrollRoot(node);
+  let byMargin = groups.get(root);
+  if (!byMargin) {
+    byMargin = new Map();
+    groups.set(root, byMargin);
+  }
+  const margins = byMargin;
+  let group = margins.get(rootMargin);
   if (!group) {
     const callbacks = new Map<Element, () => void>();
+    const retire = () => {
+      observer.disconnect();
+      if (margins.get(rootMargin) === created) margins.delete(rootMargin);
+      if (margins.size === 0 && groups.get(root) === margins) groups.delete(root);
+    };
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -27,42 +50,41 @@ function admitNearViewport(node: Element, admit: () => void, rootMargin: string)
           observer.unobserve(entry.target);
           accept?.();
         }
-        if (callbacks.size === 0) {
-          observer.disconnect();
-          groups.delete(rootMargin);
-        }
+        if (callbacks.size === 0) retire();
       },
-      { rootMargin },
+      { root, rootMargin },
     );
-    group = { callbacks, observer };
-    groups.set(rootMargin, group);
+    const created: AdmissionGroup = { callbacks, observer, retire };
+    group = created;
+    margins.set(rootMargin, created);
   }
-  const { callbacks, observer } = group;
+  const { callbacks, observer, retire } = group;
   callbacks.set(node, admit);
   observer.observe(node);
   return () => {
     callbacks.delete(node);
     observer.unobserve(node);
-    if (callbacks.size === 0) {
-      observer.disconnect();
-      if (groups.get(rootMargin) === group) groups.delete(rootMargin);
-    }
+    if (callbacks.size === 0) retire();
   };
 }
 
-/** Once admitted, a mounted image keeps its lease even when scrolled out of view. */
-export function useViewportAdmission() {
+/** Once admitted, a mounted image keeps its lease even when scrolled out of view.
+ * `watch: false` observes nothing, so a consumer with nothing to load never
+ * renders again for its admission. */
+export function useViewportAdmission(watch = true) {
   const { complete } = useLibraryStartup();
-  const margin = complete ? "200px" : "0px";
+  // After startup, admit a screen ahead so a scrolled-to card's image has
+  // already arrived; during startup the first viewport keeps every slot.
+  const margin = complete ? "100% 0px" : "0px";
   const [admitted, setAdmitted] = useState(false);
   // Attach during commit: storing the node in state required another render
   // before intersection observation could even begin.
   const ref = useCallback(
     (node: HTMLElement | null) => {
-      if (!node || admitted) return;
+      if (!node || admitted || !watch) return;
       return admitNearViewport(node, () => setAdmitted(true), margin);
     },
-    [admitted, margin],
+    [admitted, margin, watch],
   );
   return { ref, admitted };
 }

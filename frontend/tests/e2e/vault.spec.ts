@@ -55,6 +55,7 @@ test.describe("vault route", () => {
           next_cursor: next ? null : "second",
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       });
     });
@@ -92,6 +93,7 @@ test.describe("vault route", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -134,7 +136,11 @@ test.describe("vault route", () => {
     await page.route("**/api/v1/models/browse/revision", (route) => {
       observedChange = changed;
       return route.fulfill({
-        json: { browse_revision: changed ? "r2" : "r1", authorization_revision: "a1" },
+        json: {
+          browse_revision: changed ? "r2" : "r1",
+          authorization_revision: "a1",
+          geometry_revision: "g1",
+        },
       });
     });
     await page.route("**/api/v1/models/browse?**", (route) => {
@@ -154,6 +160,7 @@ test.describe("vault route", () => {
           next_cursor: null,
           browse_revision: changed ? "r2" : "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       });
     });
@@ -181,7 +188,11 @@ test.describe("vault route", () => {
     await page.route("**/api/v1/models/browse/revision", (route) => {
       observedChange = changed;
       return route.fulfill({
-        json: { browse_revision: changed ? "r2" : "r1", authorization_revision: "a1" },
+        json: {
+          browse_revision: changed ? "r2" : "r1",
+          authorization_revision: "a1",
+          geometry_revision: "g1",
+        },
       });
     });
     await page.route("**/api/v1/models/browse?**", (route) =>
@@ -195,6 +206,7 @@ test.describe("vault route", () => {
           next_cursor: null,
           browse_revision: changed ? "r2" : "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -233,6 +245,7 @@ test.describe("vault route", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -291,6 +304,7 @@ test.describe("vault route", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -331,6 +345,7 @@ test.describe("vault route", () => {
           next_cursor: cursor ? null : "second",
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       });
     });
@@ -364,6 +379,7 @@ test.describe("vault route", () => {
           next_cursor: continued ? null : "next",
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       });
     });
@@ -397,6 +413,7 @@ test.describe("vault route", () => {
           next_cursor: continued ? null : "next",
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       });
     });

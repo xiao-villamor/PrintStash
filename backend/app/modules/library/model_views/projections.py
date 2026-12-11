@@ -304,6 +304,30 @@ def _list_related_queries():
     )
 
 
+def mesh_facts(
+    session: Session, model_ids: list[int]
+) -> tuple[dict[int, int], dict[int, ModelBoundingBoxRead]]:
+    """Each Model's newest mesh File and the extent its card shows.
+
+    The extent is the newest mesh measured on all three axes. The library
+    arrival read uses the same rule to fill a card measured after its page.
+    """
+    mesh_query = _list_related_queries()[2]
+    mesh_file_ids: dict[int, int] = {}
+    bounding_boxes: dict[int, ModelBoundingBoxRead] = {}
+    for model_id, file_id, x_mm, y_mm, z_mm in session.exec(
+        mesh_query, params={"model_ids": model_ids}
+    ).all():
+        mesh_file_ids.setdefault(int(model_id), int(file_id))
+        # Newest mesh first: the first one measured on all three axes wins.
+        if x_mm is not None and y_mm is not None and z_mm is not None:
+            bounding_boxes.setdefault(
+                int(model_id),
+                ModelBoundingBoxRead(x_mm=x_mm, y_mm=y_mm, z_mm=z_mm),
+            )
+    return mesh_file_ids, bounding_boxes
+
+
 def _hydrate_list_rows(
     session: Session, user: User, rows: list[Model]
 ) -> list[ModelListItem]:
@@ -314,7 +338,7 @@ def _hydrate_list_rows(
     (
         stars_query,
         counts_query,
-        mesh_query,
+        _mesh_query,
         recommended_query,
         presence_query,
         summaries_query,
@@ -334,18 +358,7 @@ def _hydrate_list_rows(
         file_counts[int(model_id)] = int(count)
         gcode_counts[int(model_id)] = int(gcode or 0)
 
-    mesh_file_ids: dict[int, int] = {}
-    bounding_boxes: dict[int, ModelBoundingBoxRead] = {}
-    for model_id, file_id, x_mm, y_mm, z_mm in session.exec(
-        mesh_query, params=parameters
-    ).all():
-        mesh_file_ids.setdefault(int(model_id), int(file_id))
-        # Newest mesh first: the first one measured on all three axes wins.
-        if x_mm is not None and y_mm is not None and z_mm is not None:
-            bounding_boxes.setdefault(
-                int(model_id),
-                ModelBoundingBoxRead(x_mm=x_mm, y_mm=y_mm, z_mm=z_mm),
-            )
+    mesh_file_ids, bounding_boxes = mesh_facts(session, model_ids)
 
     recommended: dict[int, tuple[FileRevisionStatus | None, str | None]] = {}
     for model_id, rev_status, rev_label in session.exec(

@@ -57,6 +57,17 @@ PRUSALINK_CAPABILITIES = ProviderCapabilities(
 HttpClientFactory = Callable[..., httpx.AsyncClient]
 
 
+def _run_id(value: object) -> str | None:
+    """PrusaLink's numeric job ID as text; anything else is no ID."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value >= 0:
+        return str(value)
+    if isinstance(value, str) and value.strip().isdigit():
+        return value.strip()
+    return None
+
+
 class _ReplayableFileStream(httpx.AsyncByteStream):
     """Bounded file stream that Digest authentication can replay safely."""
 
@@ -291,6 +302,9 @@ class PrusaLinkClient:
                 "message": job_data.get("message") or status.get("message") or "",
                 "print_duration": job_data.get("time_printing")
                 or job_data.get("time_elapsed"),
+                # Both PrusaLink implementations keep a per-run job ID in the
+                # printer's EEPROM: it survives reboots and changes per run.
+                "run_id": _run_id(job_data.get("id")),
             },
             "virtual_sdcard": {"progress": max(0.0, min(1.0, progress))},
             "heater_bed": {"temperature": bed_actual, "target": bed_target},

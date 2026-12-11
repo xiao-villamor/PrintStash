@@ -3,7 +3,8 @@ import { Button } from "@/components/ui/button";
 import { formatBytes } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { previewLookLabel, previewViewLabel } from "@/lib/preview-appearance";
-import type { PreviewAppearance, PreviewMode } from "@/types/config";
+import { telemetryIntervalCopy } from "@/lib/telemetry-interval-copy";
+import type { PreviewAppearance, PreviewMode, SetupTelemetrySampling } from "@/types/config";
 
 function ReviewSection({
   title,
@@ -40,6 +41,7 @@ export function SetupReview({
   freeBytes,
   appearance,
   previewMode,
+  telemetry,
   busy,
   onEdit,
 }: {
@@ -51,8 +53,9 @@ export function SetupReview({
   freeBytes?: number | null;
   appearance: PreviewAppearance;
   previewMode: PreviewMode;
+  telemetry: SetupTelemetrySampling;
   busy: boolean;
-  onEdit: (step: 1 | 2 | 3) => void;
+  onEdit: (step: 1 | 2 | 3 | 4) => void;
 }) {
   const { t } = useI18n();
   return (
@@ -124,6 +127,25 @@ export function SetupReview({
             <dt className="text-muted-foreground">{t("setup.previewViews")}</dt>
             <dd className="font-medium">{t(previewViewLabel[previewMode])}</dd>
           </div>
+        </dl>
+      </ReviewSection>
+      <ReviewSection
+        title={t("setup.stepTelemetry")}
+        editLabel={t("setup.editTelemetry")}
+        disabled={busy}
+        onEdit={() => onEdit(4)}
+      >
+        <dl className="grid gap-3 sm:grid-cols-3">
+          <div className="space-y-0.5 sm:col-span-2">
+            <dt className="text-muted-foreground">{t("telemetrySampling.record")}</dt>
+            <dd className="font-medium">{t(telemetry.enabled ? "On" : "Off")}</dd>
+          </div>
+          {telemetry.enabled && (
+            <div className="space-y-0.5">
+              <dt className="text-muted-foreground">{t("telemetrySampling.every")}</dt>
+              <dd className="font-medium">{t(telemetryIntervalCopy[telemetry.interval].label)}</dd>
+            </div>
+          )}
         </dl>
       </ReviewSection>
     </div>

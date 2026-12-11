@@ -4,7 +4,6 @@ from datetime import datetime
 
 from sqlmodel import Session, col, select
 
-from app.core.config import settings
 from app.core.time import ensure_utc
 from app.db.models import (
     AnalyticsTelemetryStart,
@@ -19,7 +18,9 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.analytics.configuration import configured_analytics
+from app.modules.analytics.duckdb_telemetry import sample_seconds
 from app.modules.analytics.jobs import nudge_projection
+from app.modules.analytics.telemetry_sampling import current_sampling
 from app.modules.analytics.thermal import summarize
 from app.modules.work.contracts import JobContext, JobDefinition, Step, WorkItem
 
@@ -29,9 +30,9 @@ _TERMINAL = (PrintJobState.COMPLETED, PrintJobState.FAILED, PrintJobState.CANCEL
 class ThermalSummarySource:
     def pending(self, session: Session, *, now: datetime, limit: int) -> list[WorkItem]:
         if (
-            not settings.analytics_telemetry_enabled
-            or configured_analytics() is None
+            configured_analytics() is None
             or limit <= 0
+            or not current_sampling(session).enabled
         ):
             return []
         started = session.get(AnalyticsTelemetryStart, 1)
@@ -65,10 +66,13 @@ class ThermalSummarySource:
 
 def _summarize(ctx: JobContext) -> None:
     config = configured_analytics()
-    if config is None or not settings.analytics_telemetry_enabled:
+    if config is None:
         return
     job_id = int(ctx.subject_key)
     with get_session_factory().scoped_session() as session:
+        sampling = current_sampling(session)
+        if not sampling.enabled:
+            return
         job = session.get(PrintJob, job_id)
         if job is None or job.started_at is None or job.finished_at is None:
             return
@@ -85,8 +89,9 @@ def _summarize(ctx: JobContext) -> None:
 
         with connect(config.path) as analytics:
             cursor = analytics.execute(
-                """
-                SELECT sampled_at, nozzle_c, bed_c, chamber_c FROM printer_telemetry
+                f"""
+                SELECT sampled_at, nozzle_c, bed_c, chamber_c, {sample_seconds(analytics)}
+                FROM printer_telemetry
                 WHERE printer_id = ? AND print_job_id = ? AND sampled_at BETWEEN ? AND ?
                   AND state != 'offline'
                 ORDER BY sampled_at
@@ -103,7 +108,15 @@ def _summarize(ctx: JobContext) -> None:
                 for batch in iter(lambda: cursor.fetchmany(1024), [])
                 for row in batch
             )
-            summary = summarize(job_id, start, end, nozzle, bed, readings)
+            summary = summarize(
+                job_id,
+                start,
+                end,
+                nozzle,
+                bed,
+                readings,
+                interval_seconds=sampling.interval.seconds,
+            )
         session.add(summary)
         session.commit()
     nudge_projection()
@@ -112,7 +125,7 @@ def _summarize(ctx: JobContext) -> None:
 def definition() -> JobDefinition:
     return JobDefinition(
         name=JobKind.ANALYTICS_TELEMETRY_SUMMARY,
-        lane=LaneName.MAINTENANCE,
+        lane=LaneName.PERIODIC,
         steps=(Step("analytics.telemetry.summarize_print", _summarize),),
         source=ThermalSummarySource(),
         label="Print telemetry summary",

@@ -6,6 +6,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.config import _overlay
+from app.core.telemetry_sampling import TelemetryInterval
 from app.db.models import JobKind
 from app.modules.analytics.telemetry import TelemetryPrinterState as State
 from app.modules.analytics.telemetry import TelemetrySample, append_duckdb
@@ -61,6 +62,7 @@ class TestFleetAnalyticsHistory:
                 )
             ],
             None,
+            interval=TelemetryInterval.SECONDS_5,
         )
         response = await api.get(
             "/api/v1/analytics/fleet/history", headers=superuser_headers

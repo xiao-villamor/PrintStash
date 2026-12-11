@@ -40,7 +40,8 @@ class Sensor:
         )
 
 
-ThermalReading = tuple[datetime, float | None, float | None, float | None]
+# A reading and the seconds its sample covered (the interval it was taken at).
+ThermalReading = tuple[datetime, float | None, float | None, float | None, int]
 
 
 def summarize(
@@ -50,25 +51,41 @@ def summarize(
     nozzle_target: float | None,
     bed_target: float | None,
     readings: Iterable[ThermalReading],
+    *,
+    interval_seconds: int,
 ) -> PrintTelemetrySummary:
+    """Summarize a print's readings; ``interval_seconds`` applies when it has none.
+
+    Samples fall on multiples of their interval. A print sampled at one interval
+    misses ``expected - samples`` of them. When the interval changed during the
+    print, the readings count by the time they cover at the longest interval seen.
+    """
     started = ensure_utc(started_at)
     finished = ensure_utc(finished_at)
     nozzle = Sensor(nozzle_target)
     bed = Sensor(bed_target)
     chamber = Sensor(None)
     samples = 0
-    for at, nozzle_c, bed_c, chamber_c in readings:
+    covered = 0
+    longest = 0
+    for at, nozzle_c, bed_c, chamber_c, seconds in readings:
         nozzle.observe(at, nozzle_c, started)
         bed.observe(at, bed_c, started)
         chamber.observe(at, chamber_c, started)
         samples += 1
+        covered += seconds
+        longest = max(longest, seconds)
+    interval = longest or interval_seconds
     expected = max(
-        0, floor(finished.timestamp() / 5) - ceil(started.timestamp() / 5) + 1
+        0,
+        floor(finished.timestamp() / interval)
+        - ceil(started.timestamp() / interval)
+        + 1,
     )
     return PrintTelemetrySummary(
         print_job_id=job_id,
         samples=samples,
-        missed_samples=max(0, expected - samples),
+        missed_samples=max(0, expected - covered // interval),
         nozzle_peak_c=nozzle.peak,
         nozzle_mean_c=nozzle.mean(),
         bed_peak_c=bed.peak,

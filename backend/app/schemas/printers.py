@@ -17,6 +17,8 @@ from app.db.models import (
     RoutingStrategy,
 )
 from app.schemas.editing import EditingBase
+from app.schemas.feed_assignments import FeedAssignmentRead, FeedSelection
+from app.schemas.print_spools import SpoolPlanRequest
 from app.schemas.production_costing import JobProductionCost
 
 
@@ -45,6 +47,7 @@ class PrinterCapabilities(BaseModel):
     can_send_gcode: bool = False
     can_measure_consumption: bool = False
     can_report_material_state: bool = False
+    can_import_history: bool = False
     support_level: str = "stable"
     support_notes: list[str] = Field(default_factory=list)
     unsupported_actions: list[str] = Field(default_factory=list)
@@ -275,19 +278,20 @@ class MoonrakerConfigRead(BaseModel):
     klipper_config: dict[str, Any] = Field(default_factory=dict)
 
 
-class SendToPrinter(BaseModel):
+class SendToPrinter(SpoolPlanRequest):
+    feed_assignment: list[FeedSelection] = Field(default_factory=list, max_length=256)
+    """Upload (and optionally start) an Artifact.
+
+    Spool labels are caller-supplied (the UI already has the spool list) and
+    cached for readable history without a backend Spoolman round-trip.
+    """
+
     model_config = ConfigDict(extra="forbid")
 
     file_id: int = Field(gt=0)
     plate_index: int | None = Field(default=None, ge=0)
     start_print: bool = False
     remote_filename: Optional[str] = Field(default=None, max_length=512)
-    # Optional Spoolman spool this print consumes. ``spool_name`` is the
-    # caller-supplied label (the UI already has the spool list) cached for
-    # readable history without a backend Spoolman round-trip.
-    spool_id: Optional[int] = None
-    spool_name: Optional[str] = Field(default=None, max_length=256)
-    spool_filament_id: Optional[int] = None
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE
 
     @field_validator("remote_filename")
@@ -297,6 +301,7 @@ class SendToPrinter(BaseModel):
 
 
 class StartPrinterFile(BaseModel):
+    feed_assignment: list[FeedSelection] = Field(default_factory=list, max_length=256)
     model_config = ConfigDict(extra="forbid")
 
     remote_filename: str = Field(min_length=1, max_length=512)
@@ -438,6 +443,8 @@ class PrintJobRead(BaseModel):
     routing_strategy: RoutingStrategy = RoutingStrategy.MANUAL
     queue_position: int = 0
     provider_job_id: Optional[str] = None
+    hold_reason: str | None = None
+    feed_assignment: list[FeedAssignmentRead] = Field(default_factory=list)
     blocked_reason: Optional[str] = None
     dispatch_claimed_at: Optional[datetime] = None
     dispatch_attempts: int = 0

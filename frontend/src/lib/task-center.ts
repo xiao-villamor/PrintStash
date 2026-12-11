@@ -55,6 +55,17 @@ export function taskStatusOf(state: JobState): TaskStatus {
   }
 }
 
+/**
+ * A remote listing reports `<folder> · <n> folders` as one server string. The
+ * count is ours to translate; the folder is the user's and stays as written.
+ */
+export function listingLocation(currentItem: string): string {
+  const match = /^(.*) · (\d+) folders$/.exec(currentItem);
+  if (!match) return currentItem;
+  const [, folder, count] = match;
+  return `${folder} · ${uiText("counts.listedFolders", { count: Number(count) })}`;
+}
+
 function titleForJob(job: JobStatus): MessageDescriptor | string {
   if (job.kind === "ingestion.archive_inspect") return uiMessage("Prepare archive");
   if (job.kind.startsWith("ingestion.") && job.kind !== "ingestion.scratch_cleanup") {
@@ -161,6 +172,10 @@ export class JobStatusUnavailableError extends Error {
   }
 }
 const JOB_NOTICE_BATCH_MS = 250;
+// A running Job reports progress several times a second (a library scan does
+// for hours). Its row's counts refresh at this pace; a new Job or a change of
+// state still refreshes within the batch window.
+const JOB_PROGRESS_SNAPSHOT_MS = 2_000;
 const CONNECTED_JOB_POLL_MS = 10_000;
 const DISCONNECTED_JOB_POLL_MS = 1_000;
 
@@ -170,6 +185,7 @@ let syncRetryAt: number | null = null;
 let syncSubscribers = 0;
 let syncFailures = 0;
 let syncInFlight = false;
+let lastSnapshotAt: number | null = null;
 let syncWakePending: number | null = null;
 let taskStoreEpoch = 0;
 let syncFlight: { epoch: number; promise: Promise<boolean> } | null = null;
@@ -345,7 +361,11 @@ export function taskDetail(task: TaskItem): string | undefined {
   if (task.detailMessage) return uiText(task.detailMessage.key, task.detailMessage.values);
   if (task.archiveReviewDone) return uiText("Files selected for import");
   if (task.status === "failed" && task.error) return getErrorMessage(task.error);
-  if ((task.jobId || task.jobIds?.length) && task.stage && task.status !== "failed") {
+  if (
+    (task.jobId || task.jobIds?.length) &&
+    (task.stage || task.jobState) &&
+    task.status !== "failed"
+  ) {
     return detailForJob({
       job_id: task.jobId,
       kind: task.jobKind,
@@ -428,7 +448,7 @@ export function attachTaskToImportJob(taskId: string, jobId: string): void {
     archiveSpeedBytesPerSecond: undefined,
     archiveEtaSeconds: undefined,
     status: "pending",
-    detail: uiText("Queued · continues in background"),
+    detail: uiMessage("Queued · continues in background"),
   });
   const terminal = terminalJobs.get(jobId);
   if (terminal) applyJob(terminal, null, { epoch: taskStoreEpoch, version: getSessionVersion() });
@@ -513,7 +533,7 @@ function detailForJob(job: Pick<JobStatus, "state"> & Partial<JobStatus>): strin
       case "publishing":
         return job.current_item
           ? uiText("Publishing backup to {destination} · continues in background", {
-              destination: knownUiText(job.current_item),
+              destination: job.current_item,
             })
           : uiText("Publishing backup · continues in background");
       case "finalizing":
@@ -523,13 +543,16 @@ function detailForJob(job: Pick<JobStatus, "state"> & Partial<JobStatus>): strin
     }
   }
   if (job.kind === "sources.scan" && job.stage === "discovering") {
-    return uiText(
-      "Listing the remote source · {found} files found · {where} · continues in background",
-      {
-        found: job.processed ?? 0,
-        where: job.current_item ?? "",
-      },
-    );
+    const found = job.processed ?? 0;
+    const where = job.current_item ? listingLocation(job.current_item) : null;
+    return where
+      ? uiText(
+          "Listing the remote source · {found} files found · {where} · continues in background",
+          { found, where },
+        )
+      : uiText("Listing the remote source · {found} files found · continues in background", {
+          found,
+        });
   }
   const stage = knownUiText(job.stage ?? (job.state === "queued" ? "pending" : job.state));
   const count = job.total == null ? "" : ` ${job.processed ?? 0}/${job.total}`;
@@ -720,7 +743,8 @@ function applyGroupedJobs(task: TaskItem, jobs: JobStatus[], scope: TaskScope): 
       ? "running"
       : "pending",
     progress: completedProgress / expected,
-    detail: current ? detailForJob(current) : task.detail,
+    detail: current ? detailForJob(current) : (task.detailMessage ?? task.detail),
+    jobState: current?.state,
     stage: current?.stage,
     currentItem: current?.current_item,
     processed: current?.processed,
@@ -733,7 +757,7 @@ export function trackImportJob(jobId: string, title: TaskText): string {
   if (existing) return existing.id;
   const taskId = createTask({
     title,
-    detail: "Queued · continues in background",
+    detail: uiMessage("Queued · continues in background"),
     status: "pending",
     progress: 0,
     jobId,
@@ -1029,6 +1053,7 @@ async function pollImportJobs(): Promise<void> {
     return;
   }
   syncInFlight = true;
+  lastSnapshotAt = Date.now();
   const scope = { epoch: taskStoreEpoch, version: getSessionVersion() };
   try {
     const serverHasActiveJobs = await syncImportJobs();
@@ -1068,6 +1093,19 @@ function wakeImportJobSync(delay = 0): void {
   scheduleImportJobSync(delay);
 }
 
+/** How soon a visible Job notice needs a snapshot. */
+function jobNoticeDelay(notice: { job_id: string; state: JobState }): number {
+  const progressOnly =
+    notice.state === "running" &&
+    tasks.some(
+      (task) =>
+        task.status === "running" &&
+        (task.jobId === notice.job_id || task.jobIds?.includes(notice.job_id)),
+    );
+  if (!progressOnly || lastSnapshotAt === null) return JOB_NOTICE_BATCH_MS;
+  return Math.max(JOB_NOTICE_BATCH_MS, lastSnapshotAt + JOB_PROGRESS_SNAPSHOT_MS - Date.now());
+}
+
 function onVisibilityChange(): void {
   if (document.visibilityState === "hidden") clearSyncTimer();
   else scheduleImportJobSync(0);
@@ -1082,7 +1120,8 @@ let stopEvents: (() => void) | null = null;
 
 /**
  * Keep the Task Center in step with the server while anyone shows it. The
- * events socket batches Job notices into a snapshot within 250 ms. Active
+ * events socket batches Job notices into a snapshot within 250 ms, and the
+ * progress of a Job already shown running into one every 2 s. Active
  * work has a 10s recovery poll for missed notices, or 1s without a connection.
  * Reconnects and locally tracked work request an immediate snapshot.
  */
@@ -1099,7 +1138,7 @@ export function startImportJobSync(): () => void {
         syncRetryAt = null;
         wakeImportJobSync();
       } else if (notice.type === "job" && notice.task_visible !== false) {
-        wakeImportJobSync(JOB_NOTICE_BATCH_MS);
+        wakeImportJobSync(jobNoticeDelay(notice));
       }
     });
     // The server's first resync owns the first snapshot. If no socket notice

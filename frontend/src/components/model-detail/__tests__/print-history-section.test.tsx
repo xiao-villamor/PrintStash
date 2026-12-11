@@ -21,11 +21,11 @@
 import "@testing-library/jest-dom/vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PrintHistorySection } from "@/components/model-detail/print-history-section";
 import { queryKeys } from "@/lib/query-client";
-import { aPrinter } from "@/test-support/factories";
+import { aPrinter, printerCapabilities } from "@/test-support/factories";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import type { FileRead, ModelPrintJobRead } from "@/types";
 
@@ -73,6 +73,10 @@ function aPrintJob(over: Partial<ModelPrintJobRead> = {}): ModelPrintJobRead {
     filament_cost: 1.2,
     spool_id: null,
     spool_name: null,
+    planned_spools: [],
+    reported_spools: [],
+    plate_index: null,
+    batch_id: null,
     started_at: FROZEN_NOW,
     finished_at: FROZEN_NOW,
     created_at: FROZEN_NOW,
@@ -84,9 +88,24 @@ function renderHistory(
   options: RenderAppOptions & {
     jobs?: ModelPrintJobRead[];
     initialEntry?: { fileId: number; state: "completed" | "failed" };
+    /** Spoolman is on and the form reads its spools through `routes`. */
+    readSpools?: boolean;
   } = {},
 ) {
-  const { jobs = [aPrintJob()], initialEntry, seed = [], routes = {}, ...rest } = options;
+  const {
+    jobs = [aPrintJob()],
+    initialEntry,
+    seed = [],
+    routes = {},
+    readSpools = false,
+    ...rest
+  } = options;
+  const spoolman: [readonly unknown[], unknown][] = readSpools
+    ? [[queryKeys.spoolmanStatus, { enabled: true, url: "http://spoolman.test", reachable: true }]]
+    : [
+        [queryKeys.spoolmanStatus, { enabled: false, url: null, reachable: false }],
+        [queryKeys.spools, []],
+      ];
   const onJobCreated = vi.fn<(job: ModelPrintJobRead) => void>();
   const result = renderApp(
     <PrintHistorySection
@@ -98,12 +117,7 @@ function renderHistory(
       onCategorySaved={() => {}}
     />,
     {
-      seed: [
-        [queryKeys.printers, [aPrinter({ id: 4, name: "Voron" })]],
-        [queryKeys.spoolmanStatus, { enabled: false, url: null, reachable: false }],
-        [queryKeys.spools, []],
-        ...seed,
-      ],
+      seed: [[queryKeys.printers, [aPrinter({ id: 4, name: "Voron" })]], ...spoolman, ...seed],
       routes: {
         "GET /api/v1/printers": json([aPrinter({ id: 4, name: "Voron" })]),
         "GET /api/v1/spoolman/status": json({ enabled: false, url: null, reachable: false }),
@@ -135,6 +149,34 @@ afterEach(() => {
 });
 
 describe("PrintHistorySection", () => {
+  it.each([
+    ["operator_marked_failed", "Eine Bedienperson hat diesen Druck als fehlgeschlagen markiert."],
+    ["provider_job_disappeared", "Der Drucker meldet diesen Druckauftrag nicht mehr."],
+    ["printer_not_ready", "Der Drucker ist nicht bereit. Prüfe seinen aktuellen Status."],
+  ])("localizes the recorded failure code %s", (error, label) => {
+    renderHistory({ locale: "de", jobs: [aPrintJob({ state: "failed", error })] });
+
+    expect(screen.getByText(label)).toBeVisible();
+  });
+
+  it.each([
+    { source: "manual" as const, error: "operator_marked_failed" },
+    { source: "printer" as const, error: "Open" },
+  ])("preserves recorded failure text $error from $source", ({ source, error }) => {
+    renderHistory({ locale: "de", jobs: [aPrintJob({ state: "failed", source, error })] });
+
+    expect(screen.getByText(error)).toBeVisible();
+  });
+
+  it("keeps an unknown printer code in the localized failure message", () => {
+    renderHistory({
+      locale: "de",
+      jobs: [aPrintJob({ state: "failed", error: "new_printer_detail" })],
+    });
+
+    expect(screen.getByText(/Fehler: new_printer_detail$/)).toBeVisible();
+  });
+
   it("labels a partial stopped-run cost in its original currency", async () => {
     renderHistory({
       jobs: [
@@ -170,6 +212,104 @@ describe("PrintHistorySection", () => {
       expect(await screen.findByText("No print history yet.")).toBeVisible();
       expect(screen.getByText(/Record a result after each print/)).toBeVisible();
       expect(screen.getByRole("heading", { name: /Print history · 0/ })).toBeVisible();
+    });
+  });
+
+  describe("spools of each print", () => {
+    it("shows the spool planned for each tool", async () => {
+      renderHistory({
+        jobs: [
+          aPrintJob({
+            planned_spools: [
+              { tool_index: 0, spool_id: 12, spool_name: "PLA Red", spool_filament_id: 4 },
+              { tool_index: 1, spool_id: 15, spool_name: null, spool_filament_id: null },
+            ],
+          }),
+        ],
+      });
+
+      const planned = (await screen.findByText("Planned spools:")).closest("div");
+      expect(planned).toHaveTextContent("Tool 0: PLA Red (#12) · Tool 1: #15");
+    });
+
+    it("shows what the printer reported apart from the plan", async () => {
+      renderHistory({
+        jobs: [
+          aPrintJob({
+            planned_spools: [
+              { tool_index: null, spool_id: 12, spool_name: "PLA Red", spool_filament_id: 4 },
+            ],
+            reported_spools: [
+              { provider: "spoolman", spool_id: 12, spool_name: "PLA Red", spool_filament_id: 4 },
+              { provider: "spoolman", spool_id: 15, spool_name: null, spool_filament_id: null },
+              { provider: "acme-feeder", spool_id: 3, spool_name: null, spool_filament_id: null },
+            ],
+          }),
+        ],
+      });
+
+      expect((await screen.findByText("Reported by Spoolman:")).closest("div")).toHaveTextContent(
+        "PLA Red (#12) · #15",
+      );
+      expect(screen.getByText("Reported by acme-feeder:").closest("div")).toHaveTextContent("#3");
+      expect(screen.getByText("Planned spools:").closest("div")).toHaveTextContent("PLA Red (#12)");
+    });
+
+    it("shows no spool line for a print that recorded none", async () => {
+      renderHistory();
+
+      await screen.findByText("Success");
+      expect(screen.queryByText("Planned spools:")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("repeating a print", () => {
+    const repeatable = aPrintJob({
+      source: "printer_history",
+      artifact_evidence: "vault",
+      printer_id: 4,
+    });
+
+    // Queue again is a lazy chunk; load it once so a slow import is not a
+    // missing button.
+    beforeAll(async () => {
+      await import("@/components/fleet-add-job");
+    });
+
+    it("offers Queue again on a print of a saved revision", async () => {
+      renderHistory({ jobs: [repeatable] });
+
+      expect(await screen.findByRole("button", { name: "Queue again" })).toBeInTheDocument();
+    });
+
+    // A repeatable control row proves the lazily loaded action has rendered.
+    it("omits Queue again where the user cannot print", async () => {
+      const viewOnly = aPrinter({
+        id: 5,
+        name: "Prusa",
+        access: { ...aPrinter().access, can_print: false },
+      });
+      const printers = [aPrinter({ id: 4, name: "Voron" }), viewOnly];
+      renderHistory({
+        jobs: [repeatable, aPrintJob({ ...repeatable, id: 31, printer_id: 5 })],
+        seed: [[queryKeys.printers, printers]],
+        routes: { "GET /api/v1/printers": json(printers) },
+      });
+
+      await screen.findByRole("button", { name: "Queue again" });
+      expect(screen.getAllByRole("button", { name: "Queue again" })).toHaveLength(1);
+    });
+
+    it("omits Queue again on a captured outside print", async () => {
+      renderHistory({
+        jobs: [
+          repeatable,
+          aPrintJob({ id: 31, source: "external", artifact_evidence: "metadata_only" }),
+        ],
+      });
+
+      await screen.findByRole("button", { name: "Queue again" });
+      expect(screen.getAllByRole("button", { name: "Queue again" })).toHaveLength(1);
     });
   });
 
@@ -209,6 +349,31 @@ describe("PrintHistorySection", () => {
           true,
         ),
       );
+    });
+
+    it("shows a spool list Spoolman could not answer as an error with Retry", async () => {
+      const user = userEvent.setup();
+      const { route } = renderHistory({
+        readSpools: true,
+        routes: {
+          "GET /api/v1/spoolman/spools": json(
+            { detail: { code: "spoolman_unavailable", reason: "unreachable", http_status: null } },
+            503,
+          ),
+        },
+      });
+      await openForm(user);
+
+      expect(await screen.findByText("Couldn't load Spoolman spools.")).toBeInTheDocument();
+      expect(
+        screen.getByText("Couldn't connect to Spoolman. Check the address and that it's running."),
+      ).toBeInTheDocument();
+
+      route({ "GET /api/v1/spoolman/spools": json([{ id: 3, name: "Galaxy black" }]) });
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+
+      await waitFor(() => expect(screen.queryByText("Couldn't load Spoolman spools.")).toBeNull());
+      expect(screen.getAllByText(/Spool \(optional\)/).length).toBeGreaterThan(0);
     });
 
     it("validates the next required result field before saving", async () => {
@@ -343,6 +508,37 @@ describe("PrintHistorySection", () => {
           requestsWithMethod("POST").some((call) => call.url.includes("import-printer/4")),
         ).toBe(true),
       );
+    });
+
+    it("offers only the printers that keep a history", async () => {
+      // History import is a provider capability, not a Moonraker feature: a
+      // Centauri Carbon keeps one, a PrusaLink printer does not.
+      const user = userEvent.setup();
+      const printers = [
+        aPrinter({ id: 4, name: "Voron" }),
+        aPrinter({
+          id: 5,
+          name: "Carbon",
+          provider: "elegoo_centauri",
+        }),
+        aPrinter({
+          id: 6,
+          name: "Mini",
+          provider: "prusalink",
+          capabilities: printerCapabilities({ can_import_history: false }),
+        }),
+      ];
+      renderHistory({
+        seed: [[queryKeys.printers, printers]],
+        routes: { "GET /api/v1/printers": json(printers) },
+      });
+      await user.click(screen.getByRole("button", { name: "Import from printer" }));
+
+      await user.click(await screen.findByRole("button", { name: /^Printer$/ }));
+
+      expect(screen.getByRole("option", { name: "Voron" })).toBeVisible();
+      expect(screen.getByRole("option", { name: "Carbon" })).toBeVisible();
+      expect(screen.queryByRole("option", { name: "Mini" })).toBeNull();
     });
 
     it("offers manual entry when no printer can supply history", async () => {

@@ -16,7 +16,8 @@ import {
   type SourceGalleryImage,
 } from "./source-gallery.ts";
 import { galleryPicker } from "./gallery-picker.ts";
-import { captureTransferFetch, progressLabel, type ByteProgress } from "./transfer-progress.ts";
+import { captureTransferFetch, progressLabel, type TransferUpdate } from "./transfer-progress.ts";
+import { revealContent } from "./content-reveal.ts";
 import { collectionCombobox } from "./collection-combobox.ts";
 import {
   captureDestinations,
@@ -24,39 +25,7 @@ import {
   captureTags,
   selectedCaptureCover,
 } from "./capture-preferences.ts";
-import {
-  requestCultsInMainWorld,
-  cultsCaptureFromPage,
-  downloadCultsCandidate,
-  type CultsPageResult,
-} from "./cults-capture.ts";
-import {
-  readMyMiniFactoryInMainWorld,
-  myMiniFactoryCaptureFromPage,
-  downloadMyMiniFactoryCandidate,
-  type MyMiniFactoryPageResult,
-} from "./myminifactory-capture.ts";
-import {
-  requestMakerOnlineInMainWorld,
-  makerOnlineCaptureFromPage,
-  downloadMakerOnlineCandidate,
-  type MakerOnlinePageResult,
-} from "./makeronline-capture.ts";
 import { profileSummary } from "./print-profile.ts";
-import {
-  requestCrealityCloudInMainWorld,
-  crealityCloudCaptureFromPage,
-  downloadCrealityCloudCandidate,
-  type CrealityCloudPageResult,
-} from "./crealitycloud-capture.ts";
-import { MarketplaceDownloadError } from "./marketplace-download.ts";
-import {
-  ThangsCaptureError,
-  requestThangsInMainWorld,
-  thangsCaptureFromPage,
-  downloadThangsCandidate,
-  type ThangsPageResult,
-} from "./thangs-capture.ts";
 import {
   MARKETPLACE_ORIGINS,
   sourcePublication,
@@ -74,13 +43,11 @@ import {
   type LauncherStorage,
 } from "./launcher-preferences.ts";
 import { POPUP_TABS, popupTabs, type PopupTab } from "./popup-tabs.ts";
-import { captureSequentialFiles } from "./sequential-capture.ts";
 import { captureReviewUrl } from "./capture-result.ts";
 import { previousCaptures, captureHistoryLabel } from "./source-history.ts";
 import {
   CaptureOperationOwner,
   CaptureRetiredError,
-  runCaptureRequest,
   type CaptureOperation,
 } from "./capture-operation.ts";
 import {
@@ -102,62 +69,24 @@ import {
   verifyVaultReachability,
   verifyVaultConnection,
 } from "./core.ts";
+import type { BrowserCaptureMessage } from "./capture-adapter.ts";
+import { CaptureFailure, isAbort } from "./capture-failure.ts";
 import {
-  buildBrowserCaptureMessage,
-  JSON_LD_MAX_SCRIPT_BYTES,
-  JSON_LD_MAX_SCRIPTS,
-  JSON_LD_MAX_TOTAL_BYTES,
-  stableCaptureFileId,
-  type BrowserCaptureMessage,
-} from "./capture-adapter.ts";
+  transferManualFile,
+  transferSelection,
+  type CaptureTransport,
+} from "./capture-controller.ts";
+import { captureDirectFile } from "./capture-transport.ts";
 import {
-  PRINTABLES_GRAPHQL_ENDPOINT,
-  PRINTABLES_LINK_MUTATION,
-  PRINTABLES_MAX_RESPONSE_BYTES,
-  PRINTABLES_METADATA_ADAPTER_VERSION,
-  PRINTABLES_METADATA_FIXTURE_VERSION,
-  PRINTABLES_METADATA_QUERY,
-  PRINTABLES_METADATA_PERMISSION_ORIGIN,
-  printablesFailureMessage,
-  readBoundedPrintablesResponse,
-  requestPrintablesLinksInExtensionContext,
-  requestPrintablesMetadataInExtensionContext,
-  validatePrintablesMetadataDto,
-  type PrintablesFailureCode,
-  type PrintablesSelectedFile,
-} from "./printables-capture.ts";
-import {
-  captureRichFiles,
-  captureDirectFile,
-  type BrowserCaptureFile,
-  type CaptureStageRunner,
-  type CaptureUploadStage,
-} from "./capture-transport.ts";
-import {
-  MAKERWORLD_MAX_RESPONSE_BYTES,
-  MAKERWORLD_METADATA_FIXTURE_VERSION,
-  MakerWorldSignInError,
-  makerWorldCaptureFromMetadata,
-  makerWorldFailureMessage,
-  downloadMakerWorldCandidate,
-  requestMakerWorldLinksInMainWorld,
-  requestMakerWorldMetadataInMainWorld,
-  validateMakerWorldMetadataDto,
-  validateMakerWorldResolvedLinks,
-  type MakerWorldFailureCode,
-  type MakerWorldMetadataPageResult,
-  type MakerWorldPackageFile,
-} from "./makerworld-capture.ts";
-import {
-  THINGIVERSE_MAX_METADATA_RESPONSE_BYTES,
-  downloadThingiverseCandidate,
-  requestThingiverseFilesInMainWorld,
-  thingiverseFailureMessage,
-  thingiverseCaptureFromPage,
-  validateThingiverseFiles,
-  type ThingiverseFailureCode,
-  type ThingiverseFilesPageResult,
-} from "./thingiverse-capture.ts";
+  PAGE_REQUEST_DEADLINE_MS,
+  createProviderPage,
+  manualFileDraft,
+  readVisiblePage,
+  type ProviderAdapter,
+  type ProviderPage,
+} from "./provider-adapter.ts";
+import { providerAdapter } from "./providers.ts";
+import { UploadTooLargeError } from "./slot-upload.ts";
 import {
   createBrowserProviderAdapter,
   type BrowserExtensionApi,
@@ -174,6 +103,14 @@ import {
   type PendingConnection,
 } from "./connection-draft.ts";
 import { buildStatusPresentation, type StatusKind } from "./status-presentation.ts";
+import {
+  detachedCaptureUrl,
+  detachedTabId,
+  holdDetachedCapture,
+  popupClosesForFileDialogs,
+  takeDetachedCapture,
+  type DetachedCapture,
+} from "./detached-capture.ts";
 
 declare const chrome: unknown;
 function requiredElement<T extends Element>(selector: string, constructor: { new (): T }): T {
@@ -193,6 +130,22 @@ const sessionStore = (
 ).session;
 const importPreferences = capturePreferences(browser.storage);
 const panelMode = new URL(location.href).searchParams.get("panel") === "1";
+/** A window the toolbar popup opened so a file dialog cannot close the capture. */
+const windowTabId = panelMode ? null : detachedTabId(location.href);
+/** Set once the platform answers; until then file inputs open in place. */
+let detachFilePickers = false;
+if (!panelMode && windowTabId === null) {
+  const firefox = import.meta.env?.FIREFOX === true;
+  const runtime = extensionApi.runtime as unknown as {
+    getPlatformInfo?: () => Promise<{ os: string }>;
+  };
+  // An API that throws synchronously must not stop the popup from loading.
+  void (async () => runtime.getPlatformInfo?.())()
+    .then((info) => {
+      if (info) detachFilePickers = popupClosesForFileDialogs(info.os, firefox);
+    })
+    .catch(() => {});
+}
 document.documentElement.toggleAttribute("data-panel", panelMode);
 if (panelMode) {
   // A marketplace can upgrade all HTTP requests from its embedded documents.
@@ -216,11 +169,6 @@ type Config = {
 };
 type Profile = { username: string; is_superuser: boolean };
 type ConnectionState = "checking" | "connected" | "error" | "disconnected";
-type VisibleCaptureResult = {
-  pageTitle: string;
-  challengeDetected?: boolean;
-  jsonLd: string[];
-};
 
 const vaultInput = requiredElement("#vault", HTMLInputElement);
 const pairingMethod = requiredElement("#pairing-method", HTMLInputElement);
@@ -245,6 +193,10 @@ const statusTitleText = requiredElement("#status-title-text", HTMLElement);
 const statusMessage = requiredElement("#status-message", HTMLElement);
 const statusDetails = requiredElement("#status-details", HTMLElement);
 const statusCode = requiredElement("#status-code", HTMLElement);
+const captureActionBar = requiredElement("#capture-action-bar", HTMLElement);
+const transferPanel = requiredElement("#transfer-progress", HTMLElement);
+const transferBar = requiredElement("#transfer-bar", HTMLElement);
+const transferBytes = requiredElement("#transfer-bytes", HTMLElement);
 const preferenceFields = requiredElement("#capture-preferences", HTMLFieldSetElement);
 const coverPicker = requiredElement("#cover-picker", HTMLElement);
 const coverInput = requiredElement("#capture-cover", HTMLInputElement);
@@ -261,6 +213,7 @@ const collection = collectionCombobox(
   () => suggestionOperations.retire(),
 );
 const captureButton = requiredElement("#capture", HTMLButtonElement);
+const cancelImportButton = requiredElement("#cancel-import", HTMLButtonElement);
 const reviewBeforeImporting = requiredElement("#review-before-importing", HTMLInputElement);
 const importAgainButton = requiredElement("#import-again", HTMLButtonElement);
 const inboxButton = requiredElement("#open-inbox", HTMLButtonElement);
@@ -313,6 +266,11 @@ const apiSettingsButton = requiredElement("#open-api-settings", HTMLButtonElemen
 runtimeMarker.textContent = `Version ${browser.runtime.getManifest().version}`;
 
 const captureView = requiredElement("#view-capture", HTMLElement);
+const tabPanels: Record<PopupTab, HTMLElement> = {
+  capture: captureView,
+  history: requiredElement("#view-history", HTMLElement),
+  settings: requiredElement("#view-settings", HTMLElement),
+};
 const tabs = panelMode
   ? null
   : popupTabs(
@@ -321,14 +279,11 @@ const tabs = panelMode
         history: requiredElement("#tab-history", HTMLButtonElement),
         settings: requiredElement("#tab-settings", HTMLButtonElement),
       },
-      {
-        capture: captureView,
-        history: requiredElement("#view-history", HTMLElement),
-        settings: requiredElement("#view-settings", HTMLElement),
-      },
+      tabPanels,
       (tab, persist) => {
         activeTab = tab;
         if (persist) {
+          revealContent(tabPanels[tab]);
           tabTouched = true;
           void browser.storage.set({ popupTab: tab }).catch(() => {});
         }
@@ -377,134 +332,46 @@ let checkingImportContext = false;
 let importContext: AbortController | null = null;
 let importBusy = false;
 const captureOperations = new CaptureOperationOwner();
-let pendingPrintablesCapture: BrowserCaptureMessage | null = null;
-let pendingMakerWorldCapture: BrowserCaptureMessage | null = null;
-let pendingThingiverseCapture: BrowserCaptureMessage | null = null;
-let pendingMarketplaceCapture: BrowserCaptureMessage | null = null;
-let pendingThingiverseLinks = new Map<string, string>();
+/** The confirmed publication and the adapter that discovered it. */
+let pendingSelection: { draft: BrowserCaptureMessage; adapter: ProviderAdapter } | null = null;
 let gallerySelection: ReturnType<typeof galleryPicker> | null = null;
 type ManualCapture =
   | { kind: "publication"; draft: BrowserCaptureMessage }
   | { kind: "direct"; url: string };
 let pendingManualCapture: ManualCapture | null = null;
+/** The popup's capture, restored once the window's connection is checked. */
+let restoredCapture: DetachedCapture<ManualCapture> | null = null;
+
+function isManualCapture(value: unknown): value is ManualCapture {
+  if (typeof value !== "object" || value === null || !("kind" in value)) return false;
+  if (value.kind === "direct") return "url" in value && typeof value.url === "string";
+  return (
+    value.kind === "publication" &&
+    "draft" in value &&
+    typeof value.draft === "object" &&
+    value.draft !== null
+  );
+}
 
 declare global {
   var __PRINTSTASH_CAPTURE_TIMEOUT_MS__: number | undefined;
 }
 
-type DiagnosticCode =
-  | "capture_permission_contains_timeout"
-  | "capture_permission_request_timeout"
-  | "capture_permission_denied"
-  | "capture_visible_capture_failed"
-  | "capture_visible_capture_timeout"
-  | "printables_metadata_http"
-  | "printables_metadata_timeout"
-  | "makerworld_metadata_http"
-  | "makerworld_metadata_timeout"
-  | "capture_candidate_render_failed"
-  | "printables_links_http"
-  | "printables_links_timeout"
-  | "makerworld_links_failed"
-  | "makerworld_links_timeout"
-  | "thingiverse_links_failed"
-  | "capture_download_failed"
-  | "capture_download_timeout"
-  | "capture_vault_slot_create_failed"
-  | "capture_vault_slot_create_timeout"
-  | "capture_vault_slot_upload_failed"
-  | "capture_vault_slot_upload_timeout"
-  | "capture_vault_finalize_failed"
-  | "capture_vault_finalize_timeout"
-  | "capture_failed";
+const PERMISSION_CHECK_DEADLINE_MS = 10_000;
 
-type DiagnosticProvider = "Printables" | "MakerWorld" | "Thingiverse";
-type DiagnosticFallbackCode =
-  | PrintablesFailureCode
-  | MakerWorldFailureCode
-  | ThingiverseFailureCode;
-
-class CaptureDiagnosticError extends Error {
-  constructor(
-    readonly diagnosticCode: DiagnosticCode,
-    readonly safeMessage: string,
-    readonly provider?: DiagnosticProvider,
-    readonly fallbackCode?: DiagnosticFallbackCode,
-    readonly fallbackJsonLd?: string[],
-  ) {
-    super(safeMessage);
-    this.name = "CaptureDiagnosticError";
-  }
-}
-
-const DEFAULT_CAPTURE_TIMEOUT_MS = 10_000;
-
-function captureTimeoutMs(defaultMs = DEFAULT_CAPTURE_TIMEOUT_MS) {
+function captureTimeoutMs(defaultMs: number) {
   const configured = globalThis.__PRINTSTASH_CAPTURE_TIMEOUT_MS__;
   return typeof configured === "number" && Number.isFinite(configured) && configured > 0
     ? configured
     : defaultMs;
 }
 
-async function runCaptureStage<T>(
-  operation: (signal: AbortSignal) => Promise<T>,
-  timeoutCode: DiagnosticCode,
-  failureCode: DiagnosticCode,
-  safeMessage: string,
-  provider?: DiagnosticProvider,
-  fallbackCode?: DiagnosticFallbackCode,
-  captureSignal?: AbortSignal,
-  timeoutMs = captureTimeoutMs(),
-): Promise<T> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const operationResult = runCaptureRequest([controller.signal, captureSignal], operation);
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        reject(new CaptureDiagnosticError(timeoutCode, safeMessage, provider, fallbackCode));
-      }, timeoutMs);
-      operationResult.then(resolve, reject);
-    });
-  } catch (error) {
-    if (
-      error instanceof CaptureDiagnosticError ||
-      error instanceof CaptureRetiredError ||
-      error instanceof CaptureAuthenticationError ||
-      (error instanceof CaptureResponseError && error.diagnosticCode !== undefined)
-    )
-      throw error;
-    const message = messageFrom(error);
-    throw new CaptureDiagnosticError(
-      failureCode,
-      message.startsWith("user_file_required:") ? message : safeMessage,
-      provider,
-      fallbackCode,
-    );
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
-function runCaptureSyncStage<T>(
-  operation: () => T,
-  diagnosticCode: DiagnosticCode,
-  safeMessage: string,
-): T {
-  try {
-    return operation();
-  } catch {
-    throw new CaptureDiagnosticError(diagnosticCode, safeMessage);
-  }
-}
-
 function diagnosticStatus(error: unknown, fallbackMessage = "Capture could not be completed.") {
-  if (error instanceof CaptureDiagnosticError) {
+  if (error instanceof CaptureFailure) {
     return {
-      message: error.safeMessage,
+      message: error.message,
       diagnosticCode: error.diagnosticCode,
-      providerCode: error.fallbackCode,
+      providerCode: error.providerCode,
     };
   }
   return { message: fallbackMessage, diagnosticCode: "capture_failed" as const };
@@ -513,50 +380,11 @@ function diagnosticStatus(error: unknown, fallbackMessage = "Capture could not b
 function safeCaptureMessage(error: unknown) {
   if (
     error instanceof CaptureResponseError ||
-    error instanceof ThangsCaptureError ||
-    error instanceof MarketplaceDownloadError
+    error instanceof CaptureFailure ||
+    error instanceof UploadTooLargeError
   )
     return error.message;
-  const message = messageFrom(error);
-  if (message.startsWith("user_file_required:")) return message;
-  if (message.startsWith("Choose a downloaded") || message.startsWith("Select at least one")) {
-    return message;
-  }
-  if (
-    message.includes("while creating upload slots") ||
-    message.includes("while uploading") ||
-    message.includes("while finalizing the capture") ||
-    message.includes("capture upload")
-  ) {
-    return "PrintStash could not finish the selected file upload. Try again from Pending Imports.";
-  }
   return "Capture could not be completed.";
-}
-
-function vaultStage(capture: CaptureOperation<Config>): CaptureStageRunner {
-  return (stage: CaptureUploadStage, operation) => {
-    const timeoutCode: DiagnosticCode =
-      stage === "slot_create"
-        ? "capture_vault_slot_create_timeout"
-        : stage === "slot_upload"
-          ? "capture_vault_slot_upload_timeout"
-          : "capture_vault_finalize_timeout";
-    const failureCode: DiagnosticCode =
-      stage === "slot_create"
-        ? "capture_vault_slot_create_failed"
-        : stage === "slot_upload"
-          ? "capture_vault_slot_upload_failed"
-          : "capture_vault_finalize_failed";
-    return runCaptureStage(
-      operation,
-      timeoutCode,
-      failureCode,
-      "PrintStash could not finish the selected file upload. Try again from Pending Imports.",
-      undefined,
-      undefined,
-      capture.signal,
-    );
-  };
 }
 
 function messageFrom(error: unknown) {
@@ -593,6 +421,29 @@ function showStatus(
   statusCode.textContent = presentation.technicalCode ?? "";
   if (kind) statusLabel.dataset.kind = kind;
   else delete statusLabel.dataset.kind;
+}
+
+/**
+ * The bar and byte count sit outside the live status, so a screen reader hears
+ * each step once rather than every byte update.
+ */
+function showTransfer(update: TransferUpdate | null) {
+  transferPanel.hidden = update === null;
+  if (update === null) {
+    transferBar.style.removeProperty("--transfer-fraction");
+    transferBar.setAttribute("aria-valuenow", "0");
+    transferBytes.textContent = "";
+    return;
+  }
+  transferBar.style.setProperty("--transfer-fraction", String(update.fraction));
+  transferBar.setAttribute("aria-valuenow", String(Math.round(update.fraction * 100)));
+  const { phase, loaded, total } = update;
+  transferBytes.textContent =
+    loaded === 0 && total === null
+      ? ""
+      : `${phase === "download" ? "Downloading" : "Sending"} ${progressLabel(loaded, total)}${
+          phase === "upload" && total !== null && loaded === total ? " · awaiting confirmation" : ""
+        }`;
 }
 
 function showDiagnosticStatus(error: unknown, fallbackMessage?: string) {
@@ -634,6 +485,7 @@ function retireCapture() {
   renderCover();
   importBusy = false;
   setButtonBusy(captureButton, false);
+  showTransfer(null);
   clearCandidateSelection();
   clearManualFileSelection();
 }
@@ -661,11 +513,7 @@ function clearCandidateSelection() {
   fileCount.textContent = "Files";
   setFilePickerVisible(false);
   selectionMessage.hidden = true;
-  pendingMarketplaceCapture = null;
-  pendingPrintablesCapture = null;
-  pendingMakerWorldCapture = null;
-  pendingThingiverseCapture = null;
-  pendingThingiverseLinks.clear();
+  pendingSelection = null;
   candidatePanel.hidden = true;
   candidateList.replaceChildren();
   captureButton.textContent = "Send to PrintStash";
@@ -691,6 +539,7 @@ function showCaptureOutcome(
   showStatus(message, kind);
   if (kind === "success") statusTitleText.textContent = message;
   renderImportAvailability();
+  revealContent(captureActionBar);
   inboxButton.focus();
 }
 
@@ -699,6 +548,8 @@ async function confirmCapture(
   capture: CaptureOperation<Config>,
   onReady: ImportIntent | undefined,
 ) {
+  // The bytes have arrived; a full bar would read as finished while PrintStash imports.
+  showTransfer(null);
   if (onReady === "import") {
     const itemId = Number(new URL(url).pathname.split("/").at(-1));
     showStatus("Importing into PrintStash…");
@@ -784,14 +635,74 @@ async function primeImportContext(config: Config, authorization: string) {
       showCaptureOutcome("Already in PrintStash", url, "Open");
       importAgainButton.hidden = false;
     }
-  } catch {
-    // The server still checks for an existing Pending Import at creation.
+  } catch (error) {
+    if (error instanceof CaptureAuthenticationError && !controller.signal.aborted) {
+      // A reset or reinstalled server: ask to pair now, before a review that
+      // could only fail on Import.
+      recoverCaptureConnection();
+    }
+    // Otherwise the server still checks for an existing Pending Import at creation.
   } finally {
     if (importContext === controller) {
       checkingImportContext = false;
+      restoreDetachedCapture();
       renderImportAvailability();
     }
   }
+}
+
+/** Continue where the toolbar popup stopped: same options, same attach step. */
+function restoreDetachedCapture() {
+  const restored = restoredCapture;
+  restoredCapture = null;
+  if (!restored) return;
+  if (restored.collection) collection.choose(restored.collection);
+  tagsInput.value = restored.tags;
+  importAgain = restored.importAgain;
+  if (restored.manual) {
+    clearInboxAction();
+    offerManualFile(restored.manual);
+    showStatus("Choose the downloaded file to attach.");
+  }
+}
+
+/** Open the capture in its own window before a file dialog would close the toolbar popup. */
+async function detachForFileDialog(): Promise<void> {
+  const tabId = activePage?.id;
+  const pageUrl = activePage?.url;
+  if (tabId === undefined || !pageUrl) return;
+  await holdDetachedCapture(sessionStore, {
+    tabId,
+    pageUrl,
+    manual: pendingManualCapture,
+    importAgain,
+    collection: collection.destination ?? null,
+    tags: tagsInput.value,
+    savedAt: Date.now(),
+  });
+  const windows = (
+    chrome as unknown as {
+      windows: { create(details: object): Promise<unknown> };
+    }
+  ).windows;
+  await windows.create({
+    url: detachedCaptureUrl(location.href, tabId),
+    type: "popup",
+    width: 440,
+    height: 760,
+    focused: true,
+  });
+  window.close();
+}
+
+for (const input of [manualFileInput, coverInput]) {
+  input.addEventListener("click", (event) => {
+    if (!detachFilePickers || panelMode || windowTabId !== null || !activePage?.id) return;
+    event.preventDefault();
+    void detachForFileDialog().catch((error) =>
+      showStatus(messageFrom(error), "error", "capture_file_window_failed"),
+    );
+  });
 }
 
 importAgainButton.addEventListener("click", () => {
@@ -816,18 +727,28 @@ function offerManualFile(capture: ManualCapture) {
   clearCandidateSelection();
   pendingManualCapture = capture;
   manualFilePanel.hidden = false;
-  captureButton.textContent = "Upload selected file";
+  captureButton.textContent = manualActionLabel();
 }
 
-function selectedManualFile(sourceItemId: string | null): BrowserCaptureFile {
+/**
+ * Without a chosen file, a publication's import button tries the automatic
+ * import again: the user may have signed in or passed the provider's check.
+ */
+function manualActionLabel() {
+  return pendingManualCapture?.kind === "publication" && !manualFileInput.files?.length
+    ? "Import again"
+    : "Upload selected file";
+}
+
+function selectedManualFile(): File {
   const file = manualFileInput.files?.item(0);
-  if (!file) throw new Error("Choose a downloaded model file before uploading.");
-  return {
-    id: stableCaptureFileId(sourceItemId, file.name),
-    file,
-    filename: file.name,
-    mediaType: file.type || "application/octet-stream",
-  };
+  if (!file)
+    throw new CaptureFailure(
+      "capture_manual_file_missing",
+      "Choose a downloaded model file before uploading.",
+      "attach_file",
+    );
+  return file;
 }
 
 function setFilePickerVisible(visible: boolean) {
@@ -838,30 +759,12 @@ function setFilePickerVisible(visible: boolean) {
 
 function renderCandidateSelection(
   capture: BrowserCaptureMessage,
+  adapter: ProviderAdapter,
   defaults: CaptureSelection,
   images: SourceGalleryImage[] | null,
   showPicker: boolean,
 ) {
-  pendingMarketplaceCapture = null;
-  if (capture.source.provider === "makerworld") {
-    pendingMakerWorldCapture = capture;
-    pendingPrintablesCapture = null;
-    pendingThingiverseCapture = null;
-  } else if (capture.source.provider === "thingiverse") {
-    pendingThingiverseCapture = capture;
-    pendingMakerWorldCapture = null;
-    pendingPrintablesCapture = null;
-  } else if (capture.source.provider === "printables") {
-    pendingPrintablesCapture = capture;
-    pendingMakerWorldCapture = null;
-    pendingThingiverseCapture = null;
-  }
-  if (!["makerworld", "printables", "thingiverse"].includes(capture.source.provider)) {
-    pendingMarketplaceCapture = capture;
-    pendingMakerWorldCapture = null;
-    pendingPrintablesCapture = null;
-    pendingThingiverseCapture = null;
-  }
+  pendingSelection = { draft: capture, adapter };
   candidateLegend.textContent =
     capture.source.provider === "makerworld"
       ? "Select MakerWorld packages"
@@ -906,15 +809,11 @@ function renderCandidateSelection(
   }
   captureButton.textContent = "Confirm and upload selected files";
   renderImportAvailability();
+  revealContent(importPanel);
 }
 
 function pendingDraft() {
-  return (
-    pendingPrintablesCapture ??
-    pendingMakerWorldCapture ??
-    pendingThingiverseCapture ??
-    pendingMarketplaceCapture
-  );
+  return pendingSelection?.draft ?? null;
 }
 
 function selectedCandidates(capture: BrowserCaptureMessage) {
@@ -1071,7 +970,7 @@ function renderImportAvailability() {
         : "Import options";
     }
     captureButton.textContent = pendingManualCapture
-      ? "Upload selected file"
+      ? manualActionLabel()
       : resumingImport
         ? "Resume import"
         : !draft && isRichProvider(activeSource)
@@ -1082,6 +981,7 @@ function renderImportAvailability() {
               ? `Import ${count} files`
               : "Import";
   }
+  cancelImportButton.hidden = !importBusy;
   importHint.hidden = !importBusy && (!pendingManualCapture || needsDirectFile);
   if (importBusy) {
     importHint.textContent = panelMode
@@ -1376,6 +1276,7 @@ async function establishConnection(
     const captureAuthorization = accessToken ?? normalized.deviceCredential;
     if (importIntentSupported && captureAuthorization)
       void primeImportContext(normalized, captureAuthorization);
+    else restoreDetachedCapture();
     return true;
   } catch (error) {
     let previousOrigin = null;
@@ -1414,255 +1315,65 @@ async function establishConnection(
   }
 }
 
-async function ensureOriginPermission(origin: string) {
-  if (await browser.permissions.contains({ origins: [origin] })) return;
+/**
+ * Whether the browser already granted `origins`. The check normally answers at
+ * once; a browser that never answers must not hold the import open.
+ */
+async function permissionsContain(origins: string[]): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const granted = await browser.permissions.request({ origins: [origin] });
-    if (granted) return;
-  } catch {
-    throw new MarketplaceDownloadError(
-      "The browser could not request access to the download host. Click import again to grant access.",
-    );
+    return await Promise.race([
+      browser.permissions.contains({ origins }),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new CaptureFailure(
+                "capture_permission_contains_timeout",
+                "The browser did not confirm file access in time. Click import again, or choose a downloaded file.",
+                "attach_file",
+                { providerCode: "timeout" },
+              ),
+            ),
+          captureTimeoutMs(PERMISSION_CHECK_DEADLINE_MS),
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
-  throw new MarketplaceDownloadError(
-    "Permission to download the selected source file was not granted. Click import again to grant access.",
-  );
 }
 
+/**
+ * Ask for every origin the import needs. The native prompt is not bounded: the
+ * user may take as long as they need to read it.
+ */
 async function ensureOriginPermissions(origins: string[]) {
-  if (await browser.permissions.contains({ origins })) return;
+  if (await permissionsContain(origins)) return;
   const missing = (
     await Promise.all(
-      origins.map(async (origin) =>
-        (await browser.permissions.contains({ origins: [origin] })) ? null : origin,
-      ),
+      origins.map(async (origin) => ((await permissionsContain([origin])) ? null : origin)),
     )
   ).filter((origin) => origin !== null);
   if (!missing.length) return;
+  let granted = false;
   try {
-    if (await browser.permissions.request({ origins: missing })) return;
-  } catch {
-    throw new MarketplaceDownloadError(
-      "The browser could not request file access. Click import again to grant access.",
+    granted = await browser.permissions.request({ origins: missing });
+  } catch (error) {
+    throw new CaptureFailure(
+      "capture_permission_request_failed",
+      "The browser could not request file access. Click import again to grant access, or choose a downloaded file.",
+      "attach_file",
+      { providerCode: "cors_failure", cause: error },
     );
   }
-  throw new MarketplaceDownloadError(
-    "Permission to download the selected source files was not granted. Click import again to grant access.",
-  );
-}
-
-async function ensurePrintablesFilePermissions(
-  links: readonly string[],
-  captureSignal: AbortSignal,
-) {
-  const origins = [...new Set(links.map((link) => `${new URL(link).origin}/*`))];
-  const alreadyGranted = await runCaptureStage(
-    () => browser.permissions.contains({ origins }),
-    "capture_permission_contains_timeout",
-    "capture_permission_contains_timeout",
-    "Permission check for Printables files timed out. Attach downloaded files in Pending Imports.",
-    "Printables",
-    "cors_failure",
-    captureSignal,
-  );
-  if (alreadyGranted) return;
-  const granted = await runCaptureStage(
-    () => browser.permissions.request({ origins }),
-    "capture_permission_request_timeout",
-    "capture_permission_request_timeout",
-    "Permission request for Printables files timed out. Attach downloaded files in Pending Imports.",
-    "Printables",
-    "cors_failure",
-    captureSignal,
-    captureTimeoutMs(120_000),
-  );
-  if (!granted) {
-    throw new CaptureDiagnosticError(
+  if (!granted)
+    throw new CaptureFailure(
       "capture_permission_denied",
-      "user_file_required: Permission to download the selected Printables files was not granted. Attach downloaded files in Pending Imports.",
-      "Printables",
-      "cors_failure",
+      "Permission to download the selected source files was not granted. Click import again to grant access, or choose a downloaded file.",
+      "attach_file",
+      { providerCode: "cors_failure" },
     );
-  }
-}
-
-async function ensureMetadataPermission(
-  origin: string,
-  provider: "Printables" | "MakerWorld",
-  captureSignal: AbortSignal,
-) {
-  const origins = [origin];
-  const alreadyGranted = await runCaptureStage(
-    () => browser.permissions.contains({ origins }),
-    "capture_permission_contains_timeout",
-    "capture_permission_contains_timeout",
-    `Permission check for ${provider} metadata timed out. Choose a downloaded ${provider} file to attach it in Pending Imports.`,
-    provider,
-    "cors_failure",
-    captureSignal,
-  );
-  if (alreadyGranted) return;
-  const granted = await runCaptureStage(
-    () => browser.permissions.request({ origins }),
-    "capture_permission_request_timeout",
-    "capture_permission_request_timeout",
-    `Permission request for ${provider} metadata timed out. Choose a downloaded ${provider} file to attach it in Pending Imports.`,
-    provider,
-    "cors_failure",
-    captureSignal,
-    captureTimeoutMs(120_000),
-  );
-  if (!granted) {
-    throw new CaptureDiagnosticError(
-      "capture_permission_denied",
-      `user_file_required: Permission to read public ${provider} metadata was not granted. Choose a downloaded ${provider} file to attach it in Pending Imports.`,
-      provider,
-      "cors_failure",
-    );
-  }
-}
-
-async function downloadPrintablesCandidate(
-  candidate: BrowserCaptureMessage["candidates"][number],
-  link: string,
-  signal?: AbortSignal,
-  progress?: ByteProgress,
-): Promise<BrowserCaptureFile> {
-  if (signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError");
-  const response = await fetch(link, {
-    credentials: "omit",
-    cache: "no-store",
-    signal,
-  });
-  if (!response.ok) {
-    throw new Error(
-      "user_file_required: Printables could not provide the selected file. Attach it manually in Pending Imports.",
-    );
-  }
-  if (response.url) {
-    const redirected = new URL(response.url);
-    const redirectedHost = redirected.hostname.toLowerCase();
-    if (
-      redirected.protocol !== "https:" ||
-      (redirectedHost !== "printables.com" && !redirectedHost.endsWith(".printables.com"))
-    ) {
-      throw new Error(
-        "user_file_required: Printables redirected the selected file to an unsafe host. Attach it manually in Pending Imports.",
-      );
-    }
-  }
-  const file = await readBoundedPrintablesResponse(response, candidate.sizeBytes, signal, progress);
-  return {
-    id: candidate.id,
-    file,
-    filename: candidate.filename,
-    mediaType: printablesMediaType(candidate.filename, candidate.fileType),
-  };
-}
-
-function printablesMediaType(
-  filename: string,
-  fileType: BrowserCaptureMessage["candidates"][number]["fileType"],
-): string {
-  if (fileType === "gcode") return "text/plain";
-  if (fileType === "stl") return "model/stl";
-  if (fileType === "sla") return "application/octet-stream";
-  if (/\.3mf$/i.test(filename)) return "model/3mf";
-  if (/\.stl$/i.test(filename)) return "model/stl";
-  if (/\.(?:gcode|gco|g|bgcode)$/i.test(filename)) return "text/plain";
-  return "application/octet-stream";
-}
-
-async function resolvePrintablesLinks(
-  capture: BrowserCaptureMessage,
-  selected: readonly PrintablesSelectedFile[],
-  captureSignal: AbortSignal,
-): Promise<Array<{ id: string; url: string }>> {
-  if (!activePage?.id || !capture.source.source_item_id) {
-    throw new Error(
-      "user_file_required: The Printables tab is unavailable. Attach a downloaded file in Pending Imports.",
-    );
-  }
-  const sourceItemId = capture.source.source_item_id;
-  return runCaptureStage(
-    async (signal) => {
-      const result = await requestPrintablesLinksInExtensionContext({
-        endpoint: PRINTABLES_GRAPHQL_ENDPOINT,
-        query: PRINTABLES_LINK_MUTATION,
-        sourceItemId,
-        selected,
-        maxResponseBytes: PRINTABLES_MAX_RESPONSE_BYTES,
-        signal,
-      });
-      if (!result?.ok || !result.links) {
-        throw new CaptureDiagnosticError(
-          "printables_links_http",
-          printablesFailureMessage(result?.code),
-          "Printables",
-          result?.code,
-        );
-      }
-      return result.links;
-    },
-    "printables_links_timeout",
-    "printables_links_http",
-    "Printables could not resolve the selected files. Choose a downloaded Printables file to attach it in Pending Imports.",
-    "Printables",
-    "request_failed",
-    captureSignal,
-  );
-}
-
-async function resolveMakerWorldLinks(
-  capture: BrowserCaptureMessage,
-  selected: readonly BrowserCaptureMessage["candidates"][number][],
-  captureSignal: AbortSignal,
-): Promise<Array<{ id: string; url: string }>> {
-  if (!activePage?.id || !capture.source.source_item_id || !activePage.url) {
-    throw new Error(makerWorldFailureMessage("contract_changed"));
-  }
-  const origin = new URL(activePage.url).origin;
-  const tabId = activePage.id;
-  return runCaptureStage(
-    async () => {
-      const results = await browser.scripting.executeScript({
-        target: { tabId },
-        world: "MAIN",
-        func: requestMakerWorldLinksInMainWorld,
-        args: [
-          {
-            endpoint: `${origin}/api/v1/design-service/instance`,
-            selectedIds: selected.map((candidate) => candidate.id),
-            maxResponseBytes: MAKERWORLD_MAX_RESPONSE_BYTES,
-          },
-        ],
-      });
-      const result = results[0]?.result as
-        | { ok: boolean; links?: Array<{ id: string; url: string }>; code?: MakerWorldFailureCode }
-        | undefined;
-      if (!result?.ok || !result.links) {
-        throw new CaptureDiagnosticError(
-          "makerworld_links_failed",
-          makerWorldFailureMessage(result?.code),
-          "MakerWorld",
-          result?.code,
-        );
-      }
-      const selectedFiles: MakerWorldPackageFile[] = selected.map((candidate) => ({
-        id: candidate.id,
-        filename: candidate.filename,
-        fileType: "other",
-        ...(candidate.sizeBytes === undefined ? {} : { sizeBytes: candidate.sizeBytes }),
-      }));
-      return validateMakerWorldResolvedLinks(selectedFiles, result.links);
-    },
-    "makerworld_links_timeout",
-    "makerworld_links_failed",
-    "MakerWorld could not resolve the selected package. Download it normally, then attach it in Pending Imports.",
-    "MakerWorld",
-    "request_failed",
-    captureSignal,
-  );
 }
 
 function isRichProvider(source: Source): source is Exclude<Source, "Direct file" | null> {
@@ -1677,365 +1388,44 @@ function isRichProvider(source: Source): source is Exclude<Source, "Direct file"
     source === "MakerOnline"
   );
 }
-async function readVisibleCapture(
-  captureSignal: AbortSignal,
-): Promise<BrowserCaptureMessage | null> {
-  if (!activePage?.id || !activePage.url || !isRichProvider(activeSource)) return null;
-  const tabId = activePage.id;
-  const pageUrl = activePage.url;
-  const pageTitle = activePage.title;
-  const provider = activeSource;
-  try {
-    const results = await runCaptureStage(
-      () =>
-        browser.scripting.executeScript({
-          target: { tabId },
-          world: "MAIN",
-          func: (limits: { maxScripts: number; maxScriptBytes: number; maxTotalBytes: number }) => {
-            const pageTitle = document.title;
-            const challengeDetected =
-              /captcha|verify you are human|access denied/i.test(document.title) ||
-              Boolean(document.querySelector('iframe[src*="challenge"], [class*="captcha"]'));
-            const scripts = [...document.querySelectorAll('script[type="application/ld+json"]')];
-            const safeResult = () => ({ pageTitle, challengeDetected, jsonLd: [] });
-            if (scripts.length > limits.maxScripts) return safeResult();
+function providerPage(signal: AbortSignal): ProviderPage | null {
+  if (!activePage?.id || !activePage.url) return null;
+  return createProviderPage({
+    browser,
+    tabId: activePage.id,
+    url: activePage.url,
+    title: activePage.title ?? "",
+    signal,
+    defaultDeadlineMs: captureTimeoutMs(PAGE_REQUEST_DEADLINE_MS),
+    notify: (message) => showStatus(message),
+  });
+}
 
-            const encoder = new TextEncoder();
-            const jsonLd: string[] = [];
-            let totalBytes = 0;
-            for (const script of scripts) {
-              const text = script.textContent || "";
-              const scriptBytes = encoder.encode(text).byteLength;
-              if (
-                scriptBytes > limits.maxScriptBytes ||
-                totalBytes + scriptBytes > limits.maxTotalBytes
-              ) {
-                return safeResult();
-              }
-              totalBytes += scriptBytes;
-              jsonLd.push(text);
-            }
-            return { pageTitle, challengeDetected, jsonLd };
-          },
-          args: [
-            {
-              maxScripts: JSON_LD_MAX_SCRIPTS,
-              maxScriptBytes: JSON_LD_MAX_SCRIPT_BYTES,
-              maxTotalBytes: JSON_LD_MAX_TOTAL_BYTES,
-            },
-          ],
-        }),
-      "capture_visible_capture_timeout",
-      "capture_visible_capture_failed",
-      "The active page could not be read. Choose a downloaded file to attach it in Pending Imports.",
-      undefined,
-      undefined,
-      captureSignal,
-    );
-    const visible = results[0]?.result as VisibleCaptureResult | undefined;
-    if (!visible || !Array.isArray(visible.jsonLd)) return fallbackVisibleCapture();
-    const capture = buildBrowserCaptureMessage({
-      provider,
-      pageUrl,
-      pageTitle: visible.pageTitle || activePage.title,
-      jsonLd: visible.jsonLd,
-    });
-    if (provider === "MakerWorld") {
-      if (visible.challengeDetected) return fallbackVisibleCapture("challenge", visible.jsonLd);
-      const sourceItemId = capture.source.source_item_id;
-      if (!sourceItemId) return fallbackVisibleCapture("contract_changed", visible.jsonLd);
-      const pageOrigin = new URL(pageUrl).origin;
-      return runCaptureStage(
-        async () => {
-          const metadataResults = await browser.scripting.executeScript({
-            target: { tabId },
-            world: "MAIN",
-            func: requestMakerWorldMetadataInMainWorld,
-            args: [
-              {
-                endpoint: `${pageOrigin}/api/v1/design-service/design/${encodeURIComponent(sourceItemId)}`,
-                sourceItemId,
-                fixtureVersion: MAKERWORLD_METADATA_FIXTURE_VERSION,
-                maxResponseBytes: MAKERWORLD_MAX_RESPONSE_BYTES,
-              },
-            ],
-          });
-          const metadataResult = metadataResults[0]?.result as
-            | MakerWorldMetadataPageResult
-            | undefined;
-          if (!metadataResult?.ok || !metadataResult.metadata) {
-            throw new CaptureDiagnosticError(
-              "makerworld_metadata_http",
-              makerWorldFailureMessage(metadataResult?.code),
-              "MakerWorld",
-              metadataResult?.code,
-              visible.jsonLd,
-            );
-          }
-          try {
-            const metadata = validateMakerWorldMetadataDto(metadataResult.metadata, sourceItemId);
-            return makerWorldCaptureFromMetadata(metadata, pageUrl, visible.pageTitle || pageTitle);
-          } catch {
-            throw new CaptureDiagnosticError(
-              "makerworld_metadata_http",
-              makerWorldFailureMessage("contract_changed"),
-              "MakerWorld",
-              "contract_changed",
-              visible.jsonLd,
-            );
-          }
-        },
-        "makerworld_metadata_timeout",
-        "makerworld_metadata_http",
-        "MakerWorld metadata could not be read. Download the package normally, then attach it in Pending Imports.",
-        "MakerWorld",
-        "request_failed",
-        captureSignal,
-      );
-    }
-    if (provider === "Thingiverse") {
-      if (visible.challengeDetected) {
-        return thingiverseCaptureFromPage({
-          pageUrl,
-          pageTitle: visible.pageTitle || pageTitle,
-          jsonLd: visible.jsonLd,
-          files: [],
-        });
-      }
-      const sourceItemId = capture.source.source_item_id;
-      if (!sourceItemId) return capture;
-      const fileResults = await runCaptureRequest([captureSignal], () =>
-        browser.scripting.executeScript({
-          target: { tabId },
-          world: "MAIN",
-          func: requestThingiverseFilesInMainWorld,
-          args: [
-            {
-              sourceItemId,
-              endpoint: `${new URL(pageUrl).origin}/api/v2/things/${encodeURIComponent(sourceItemId)}/complete`,
-              maxResponseBytes: THINGIVERSE_MAX_METADATA_RESPONSE_BYTES,
-            },
-          ],
-        }),
-      );
-      const fileResult = fileResults[0]?.result as ThingiverseFilesPageResult | undefined;
-      if (!fileResult?.ok) {
-        const failureCode = fileResult?.reason || fileResult?.code || "request_failed";
-        throw new CaptureDiagnosticError(
-          "thingiverse_links_failed",
-          thingiverseFailureMessage(failureCode),
-          "Thingiverse",
-          failureCode,
-          visible.jsonLd,
-        );
-      }
-      let files: ReturnType<typeof validateThingiverseFiles>;
-      try {
-        files = validateThingiverseFiles(fileResult);
-      } catch {
-        throw new CaptureDiagnosticError(
-          "thingiverse_links_failed",
-          thingiverseFailureMessage("contract_changed"),
-          "Thingiverse",
-          "contract_changed",
-          visible.jsonLd,
-        );
-      }
-      pendingThingiverseLinks = new Map(
-        files.map((file) => [`thingiverse:${sourceItemId}:file:${file.id}`, file.url]),
-      );
-      const thingiverseCapture = thingiverseCaptureFromPage({
-        pageUrl,
-        pageTitle: visible.pageTitle || pageTitle,
-        jsonLd: visible.jsonLd,
-        files,
-      });
-      return thingiverseCapture;
-    }
-    if (provider === "Cults") {
-      const publicationId = capture.source.source_item_id;
-      if (!publicationId) return capture;
-      const results = await browser.scripting.executeScript({
-        target: { tabId },
-        world: "MAIN",
-        func: requestCultsInMainWorld,
-        args: [{ publicationId, operation: "metadata" }],
-      });
-      const result = results[0]?.result as CultsPageResult | undefined;
-      return result ? cultsCaptureFromPage(pageUrl, result) : capture;
-    }
-    if (provider === "MyMiniFactory") {
-      const publicationId = capture.source.source_item_id;
-      if (!publicationId) return capture;
-      const results = await browser.scripting.executeScript({
-        target: { tabId },
-        world: "MAIN",
-        func: readMyMiniFactoryInMainWorld,
-        args: [{ publicationId }],
-      });
-      const result = results[0]?.result as MyMiniFactoryPageResult | undefined;
-      return result ? myMiniFactoryCaptureFromPage(pageUrl, result) : capture;
-    }
-    if (provider === "MakerOnline") {
-      const publicationId = capture.source.source_item_id;
-      if (!publicationId) return capture;
-      const results = await browser.scripting.executeScript({
-        target: { tabId },
-        world: "MAIN",
-        func: requestMakerOnlineInMainWorld,
-        args: [{ publicationId, operation: "metadata" }],
-      });
-      const result = results[0]?.result as MakerOnlinePageResult | undefined;
-      return result ? makerOnlineCaptureFromPage(pageUrl, result) : capture;
-    }
-    if (provider === "Creality Cloud") {
-      const publicationId = capture.source.source_item_id;
-      if (!publicationId) return capture;
-      const results = await browser.scripting.executeScript({
-        target: { tabId },
-        world: "MAIN",
-        func: requestCrealityCloudInMainWorld,
-        args: [{ publicationId, operation: "metadata" }],
-      });
-      const result = results[0]?.result as CrealityCloudPageResult | undefined;
-      return result ? crealityCloudCaptureFromPage(pageUrl, result) : capture;
-    }
-    if (provider === "Thangs") {
-      const modelId = capture.source.source_item_id;
-      if (!modelId) return capture;
-      const results = await browser.scripting.executeScript({
-        target: { tabId },
-        world: "MAIN",
-        func: requestThangsInMainWorld,
-        args: [{ modelId, operation: "metadata" }],
-      });
-      const result = results[0]?.result as ThangsPageResult | undefined;
-      return result ? thangsCaptureFromPage(pageUrl, result) : capture;
-    }
-    if (provider !== "Printables") return capture;
-    if (visible.challengeDetected) {
-      return {
-        ...capture,
-        state: "manual_file_required",
-        message: printablesFailureMessage("challenge"),
-        manual_file: {
-          mapping: "user_selected_file",
-          source_item_id: capture.source.source_item_id,
-        },
-      };
-    }
-    const sourceItemId = capture.source.source_item_id;
-    if (!sourceItemId) return fallbackVisibleCapture("contract_changed");
-    const metadata = await runCaptureStage(
-      async (signal) => {
-        const metadataResult = await requestPrintablesMetadataInExtensionContext({
-          endpoint: PRINTABLES_GRAPHQL_ENDPOINT,
-          query: PRINTABLES_METADATA_QUERY,
-          sourceItemId,
-          fixtureVersion: PRINTABLES_METADATA_FIXTURE_VERSION,
-          maxResponseBytes: PRINTABLES_MAX_RESPONSE_BYTES,
-          signal,
-        });
-        if (!metadataResult?.ok || !metadataResult.metadata) {
-          throw new CaptureDiagnosticError(
-            "printables_metadata_http",
-            printablesFailureMessage(metadataResult?.code),
-            "Printables",
-            metadataResult?.code,
-            visible.jsonLd,
-          );
-        }
-        try {
-          return validatePrintablesMetadataDto(metadataResult.metadata, sourceItemId);
-        } catch {
-          throw new CaptureDiagnosticError(
-            "printables_metadata_http",
-            printablesFailureMessage("contract_changed"),
-            "Printables",
-            "contract_changed",
-            visible.jsonLd,
-          );
-        }
-      },
-      "printables_metadata_timeout",
-      "printables_metadata_http",
-      "Printables metadata could not be read. Choose a downloaded Printables file to attach it in Pending Imports.",
-      "Printables",
-      "request_failed",
-      captureSignal,
-    );
-    const enriched = buildBrowserCaptureMessage({
-      provider,
-      pageUrl,
-      pageTitle: visible.pageTitle || activePage.title,
-      jsonLd: visible.jsonLd,
-      sourceMetadata: metadata.source,
-    });
-    const candidates = metadata.files.map((file) => ({
-      id: file.id,
-      filename: file.filename,
-      fileType: file.fileType,
-      ...(file.sizeBytes === undefined ? {} : { sizeBytes: file.sizeBytes }),
-    }));
-    return {
-      ...enriched,
-      source: {
-        ...enriched.source,
-        adapter_version: PRINTABLES_METADATA_ADAPTER_VERSION,
-      },
-      state: candidates.length > 0 ? "ready" : "manual_file_required",
-      candidates,
-      ...(candidates.length > 0
-        ? {}
-        : {
-            message: printablesFailureMessage("contract_changed"),
-            manual_file: { mapping: "user_selected_file", source_item_id: sourceItemId },
-          }),
-    };
+/** Read the publication through its adapter; an unexpected failure offers a manual file. */
+async function discoverPublication(
+  adapter: ProviderAdapter,
+  signal: AbortSignal,
+): Promise<BrowserCaptureMessage | null> {
+  const page = providerPage(signal);
+  if (!page) return null;
+  try {
+    return await adapter.discover(page, await readVisiblePage(page));
   } catch (error) {
-    if (error instanceof CaptureDiagnosticError || error instanceof CaptureRetiredError)
+    if (error instanceof CaptureFailure || error instanceof CaptureRetiredError || isAbort(error))
       throw error;
-    return fallbackVisibleCapture("request_failed");
+    return manualDraftFor();
   }
 }
 
-function fallbackVisibleCapture(
-  code?: PrintablesFailureCode | MakerWorldFailureCode | ThingiverseFailureCode,
-  jsonLd: string[] = [],
-) {
-  if (
-    !activePage?.url ||
-    (activeSource !== "Printables" &&
-      activeSource !== "MakerWorld" &&
-      activeSource !== "Thingiverse")
-  )
-    return null;
-  if (activeSource === "Thingiverse") {
-    return thingiverseCaptureFromPage({
-      pageUrl: activePage.url,
-      pageTitle: activePage.title,
-      jsonLd,
-      files: [],
-    });
-  }
-  const capture = buildBrowserCaptureMessage({
-    provider: activeSource,
-    pageUrl: activePage.url,
-    pageTitle: activePage.title,
-    jsonLd,
-  });
-  return {
-    ...capture,
-    state: "manual_file_required" as const,
-    message:
-      activeSource === "MakerWorld"
-        ? makerWorldFailureMessage(code as MakerWorldFailureCode | undefined)
-        : printablesFailureMessage(code as PrintablesFailureCode | undefined),
-    manual_file: {
-      mapping: "user_selected_file" as const,
-      source_item_id: capture.source.source_item_id,
-    },
-  };
+/** A draft for the active publication that asks for a downloaded file. */
+function manualDraftFor(failure?: CaptureFailure): BrowserCaptureMessage | null {
+  if (!activePage?.url || !isRichProvider(activeSource)) return null;
+  return manualFileDraft(
+    activeSource,
+    { url: activePage.url, title: activePage.title ?? "" },
+    failure?.message ?? "Choose a downloaded model file to attach it to this metadata draft.",
+    failure?.jsonLd ?? [],
+  );
 }
 
 async function takePreparedSetup(page: Page) {
@@ -2069,6 +1459,7 @@ pairingMethod.addEventListener("change", renderCredentialFields);
 apiKeyMethod.addEventListener("change", renderCredentialFields);
 manualFileInput.addEventListener("change", () => {
   renderFileName(manualFileInput, manualFileName);
+  if (pendingManualCapture && !importBusy) captureButton.textContent = manualActionLabel();
   renderImportAvailability();
 });
 coverInput.addEventListener("change", renderCover);
@@ -2321,7 +1712,10 @@ captureButton.addEventListener("click", () => void runCapture());
 changeFiles.addEventListener("click", () => {
   const open = candidatePanel.hidden === true;
   setFilePickerVisible(open);
-  if (open) candidatePanel.querySelector("input")?.focus();
+  if (open) {
+    revealContent(candidatePanel);
+    candidatePanel.querySelector("input")?.focus();
+  }
 });
 
 async function runCapture() {
@@ -2341,22 +1735,16 @@ async function runCapture() {
     return;
   }
   collection.close();
+  if (pendingManualCapture?.kind === "publication" && !manualFileInput.files?.length)
+    clearManualFileSelection();
   const capture = captureOperations.begin(config, authorization);
-  const runStage = vaultStage(capture);
   let focusReview = false;
   importBusy = true;
-  const discovering = isRichProvider(activeSource) && !pendingDraft() && !pendingManualCapture;
+  const discovering = isRichProvider(activeSource) && !pendingSelection && !pendingManualCapture;
   setButtonBusy(captureButton, true, discovering ? "Finding files and images…" : "Sending…");
   renderImportAvailability();
   showStatus();
   try {
-    const transferProgress = (loaded: number, total: number | null) => {
-      capture.assertCurrent();
-      showStatus(
-        `Transferring to PrintStash: ${progressLabel(loaded, total)}${total !== null && loaded === total ? " · awaiting confirmation" : ""}`,
-      );
-    };
-    const transferFetch = captureTransferFetch(transferProgress);
     const onReady: ImportIntent | undefined = importIntentSupported
       ? reviewBeforeImporting.checked
         ? "review"
@@ -2369,6 +1757,22 @@ async function runCapture() {
       tags: captureTags(tagsInput.value),
       cover: selectedCaptureCover(coverInput.files?.[0]),
     };
+    const transport: CaptureTransport = {
+      ...preferences,
+      legacyServer: !importIntentSupported,
+      vault: capture.config.vault,
+      authorization: capture.authorization,
+      storage: browser.storage,
+      signal: capture.signal,
+      transferProgress: (update) => {
+        capture.assertCurrent();
+        showTransfer(update);
+      },
+      progress: (message) => {
+        capture.assertCurrent();
+        showStatus(message);
+      },
+    };
     // Ask for every host this marketplace can use while the import click can
     // still open Chrome's prompt. A prompt shown after a lookup can retire the
     // toolbar popup or arrive after the click's activation has expired.
@@ -2376,52 +1780,40 @@ async function runCapture() {
     if (provider && !pendingManualCapture)
       await ensureOriginPermissions(marketplaceAccessOrigins(provider));
     capture.assertCurrent();
-    if (activeSource === "Printables" && !pendingPrintablesCapture && !pendingManualCapture) {
-      try {
-        await ensureMetadataPermission(
-          PRINTABLES_METADATA_PERMISSION_ORIGIN,
-          "Printables",
-          capture.signal,
-        );
-      } catch (error) {
-        capture.assertCurrent();
-        const fallback = fallbackVisibleCapture("cors_failure");
-        if (fallback) {
-          renderManualFileSelection(fallback);
-          showDiagnosticStatus(error);
-        } else {
-          showDiagnosticStatus(error);
-        }
-        return;
-      }
-    }
-    capture.assertCurrent();
     if (pendingManualCapture) {
       const manual = pendingManualCapture;
       const title = pageLabel.textContent;
-      const receipt = await capture.run((signal) =>
+      const file = selectedManualFile();
+      const receipt =
         manual.kind === "direct"
-          ? captureDirectFile({
-              vault: capture.config.vault,
-              authorization,
-              sourceUrl: manual.url,
-              title,
-              file: selectedManualFile(null),
-              fetchImpl: transferFetch,
-              signal,
-            })
-          : captureRichFiles({
-              ...preferences,
-              fetchImpl: transferFetch,
-              vault: capture.config.vault,
-              authorization,
-              sourceUrl: manual.draft.source.canonical_url,
-              title,
-              captureSource: manual.draft.source,
-              files: [selectedManualFile(manual.draft.source.source_item_id)],
-              runStage,
-            }),
-      );
+          ? await capture.run((signal) =>
+              captureDirectFile({
+                vault: capture.config.vault,
+                authorization,
+                sourceUrl: manual.url,
+                title,
+                file: {
+                  id: "direct",
+                  file,
+                  filename: file.name,
+                  mediaType: file.type || "application/octet-stream",
+                },
+                // One file: its bytes are the whole transfer.
+                fetchImpl: captureTransferFetch((loaded, total) => {
+                  capture.assertCurrent();
+                  showTransfer({
+                    fraction: total ? Math.min(1, loaded / total) : 0,
+                    phase: "upload",
+                    loaded,
+                    total,
+                  });
+                }),
+                signal,
+              }),
+            )
+          : await capture.run(() =>
+              transferManualFile({ draft: manual.draft, file, transport: { ...transport, title } }),
+            );
       clearManualFileSelection();
       await rememberCaptureDefaults(capture.config, preferences.tags);
       await confirmCapture(
@@ -2431,237 +1823,51 @@ async function runCapture() {
       );
       return;
     }
-    async function uploadSelection(draft: BrowserCaptureMessage) {
-      const selectedImages = gallerySelection?.selectedImages() ?? [];
-      const imageOrigins = [
-        ...new Set(selectedImages.map((image) => `${new URL(image.url).origin}/*`)),
-      ];
-      capture.assertCurrent();
-      const selected = selectedCandidates(draft);
+    const selection = pendingSelection;
+    if (selection) {
+      const selected = selectedCandidates(selection.draft);
       if (selected.length === 0) {
         showStatus("Select at least one file to upload.", "error");
         return;
       }
-      // Chrome can close a toolbar popup when it opens a native access prompt.
-      // Obtain access before creating a capture session with durable slots.
-      const printablesLinks =
-        draft.source.provider === "printables" && onReady === "import"
-          ? await resolvePrintablesLinks(draft, selected, capture.signal)
-          : null;
-      if (printablesLinks) {
-        await ensurePrintablesFilePermissions(
-          printablesLinks.map((link) => link.url),
-          capture.signal,
+      const selectedImages = gallerySelection?.selectedImages() ?? [];
+      const imageOrigins = [
+        ...new Set(selectedImages.map((image) => `${new URL(image.url).origin}/*`)),
+      ];
+      if (imageOrigins.length) await ensureOriginPermissions(imageOrigins);
+      const page = providerPage(capture.signal);
+      if (!page)
+        throw new CaptureFailure(
+          "capture_tab_unavailable",
+          "The source tab is no longer available. Reopen the publication and import again.",
+          "retry",
         );
-      }
-      const makerWorldLinks =
-        draft.source.provider === "makerworld" && onReady
-          ? await resolveMakerWorldLinks(draft, selected, capture.signal)
-          : null;
-      if (makerWorldLinks) {
-        await ensureOriginPermissions([
-          ...new Set([
-            ...imageOrigins,
-            ...makerWorldLinks.map((link) => `${new URL(link.url).origin}/*`),
-          ]),
-        ]);
-      } else if (imageOrigins.length) {
-        await ensureOriginPermissions(imageOrigins);
-      }
-      const receipt = await capture.run((signal) =>
-        captureSequentialFiles({
-          legacyServer: !importIntentSupported,
-          uploadProgress: transferProgress,
-          ...preferences,
-          fetchImpl: transferFetch,
-          vault: capture.config.vault,
-          authorization: capture.authorization,
-          source: draft.source,
-          title: draft.source.fields.title?.value.slice(0, 255) || activePage?.title,
-          candidates: selected,
-          gallery: selectedImages.map((image) => ({
-            id: image.id,
-            filename: image.filename,
-            download: (signal) => downloadSourceImage(image, signal),
-          })),
-          storage: browser.storage,
-          signal,
-          progress: (message) => {
-            capture.assertCurrent();
-            showStatus(message);
-          },
-          download: async (candidate, signal) => {
-            const progress: ByteProgress = (loaded, total) => {
-              capture.assertCurrent();
-              showStatus(`Downloading ${candidate.filename}: ${progressLabel(loaded, total)}`);
-            };
-            if (draft.source.provider === "printables") {
-              const links =
-                printablesLinks ??
-                (await resolvePrintablesLinks(draft, [candidate], capture.signal));
-              const link = links.find((link) => link.id === candidate.id)?.url;
-              if (!link) throw new Error("Printables link mapping changed.");
-              if (!printablesLinks) await ensurePrintablesFilePermissions([link], capture.signal);
-              return downloadPrintablesCandidate(candidate, link, signal, progress);
-            }
-            if (draft.source.provider === "makerworld") {
-              const links =
-                makerWorldLinks ??
-                (await resolveMakerWorldLinks(draft, [candidate], capture.signal));
-              const link = links.find((link) => link.id === candidate.id)?.url;
-              if (!link) throw new Error("MakerWorld link mapping changed.");
-              return downloadMakerWorldCandidate({
-                candidate: { ...candidate, fileType: "other" },
-                link,
-                totalBefore: 0,
-                ensureOriginPermission,
-                signal,
-                progress,
-              });
-            }
-            if (draft.source.provider === "cults") {
-              if (!activePage?.id || !draft.source.source_item_id)
-                throw new MarketplaceDownloadError("Reopen the Cults publication to continue.");
-              const results = await browser.scripting.executeScript({
-                target: { tabId: activePage.id },
-                world: "MAIN",
-                func: requestCultsInMainWorld,
-                args: [{ publicationId: draft.source.source_item_id, operation: "download" }],
-              });
-              const result = results[0]?.result as CultsPageResult | undefined;
-              if (!result)
-                throw new MarketplaceDownloadError("Cults download could not be checked.");
-              return downloadCultsCandidate({ candidate, result, signal, progress });
-            }
-            if (draft.source.provider === "myminifactory") {
-              if (!activePage?.id || !draft.source.source_item_id)
-                throw new MarketplaceDownloadError(
-                  "Reopen the MyMiniFactory publication to continue.",
-                );
-              const results = await browser.scripting.executeScript({
-                target: { tabId: activePage.id },
-                world: "MAIN",
-                func: readMyMiniFactoryInMainWorld,
-                args: [{ publicationId: draft.source.source_item_id }],
-              });
-              const result = results[0]?.result as MyMiniFactoryPageResult | undefined;
-              if (!result)
-                throw new MarketplaceDownloadError(
-                  "MyMiniFactory file selection could not be checked.",
-                );
-              return downloadMyMiniFactoryCandidate({
-                candidate,
-                result,
-                ensureOriginPermissions,
-                signal,
-                progress,
-              });
-            }
-            if (draft.source.provider === "makeronline") {
-              if (!activePage?.id || !draft.source.source_item_id)
-                throw new MarketplaceDownloadError(
-                  "Reopen the MakerOnline model page to continue.",
-                );
-              showStatus(
-                "Requesting the MakerOnline download. If verification appears, hide this panel and complete it on the source page; the transfer will continue.",
-              );
-              const results = await browser.scripting.executeScript({
-                target: { tabId: activePage.id },
-                world: "MAIN",
-                func: requestMakerOnlineInMainWorld,
-                args: [
-                  {
-                    publicationId: draft.source.source_item_id,
-                    operation: "download",
-                    profileId: candidate.id,
-                  },
-                ],
-              });
-              const result = results[0]?.result as MakerOnlinePageResult | undefined;
-              if (!result)
-                throw new MarketplaceDownloadError(
-                  "MakerOnline did not return a download response.",
-                );
-              return downloadMakerOnlineCandidate({
-                candidate,
-                result,
-                ensureOriginPermission,
-                signal,
-                progress,
-              });
-            }
-            if (draft.source.provider === "crealitycloud") {
-              if (!activePage?.id || !draft.source.source_item_id)
-                throw new MarketplaceDownloadError(
-                  "Reopen the Creality Cloud model page to continue.",
-                );
-              const results = await browser.scripting.executeScript({
-                target: { tabId: activePage.id },
-                world: "MAIN",
-                func: requestCrealityCloudInMainWorld,
-                args: [
-                  {
-                    publicationId: draft.source.source_item_id,
-                    operation: "download",
-                    profileId: candidate.id,
-                  },
-                ],
-              });
-              const result = results[0]?.result as CrealityCloudPageResult | undefined;
-              if (!result)
-                throw new MarketplaceDownloadError(
-                  "Creality Cloud did not return a download response.",
-                );
-              return downloadCrealityCloudCandidate({
-                candidate,
-                result,
-                ensureOriginPermission,
-                signal,
-                progress,
-              });
-            }
-            if (draft.source.provider === "thangs") {
-              if (!activePage?.id || !draft.source.source_item_id)
-                throw new Error("Reopen the Thangs model page to continue.");
-              const results = await browser.scripting.executeScript({
-                target: { tabId: activePage.id },
-                world: "MAIN",
-                func: requestThangsInMainWorld,
-                args: [{ modelId: draft.source.source_item_id, operation: "download" }],
-              });
-              const result = results[0]?.result as ThangsPageResult | undefined;
-              if (!result) throw new Error("Thangs did not return a download response.");
-              return downloadThangsCandidate({
-                candidate,
-                result,
-                ensureOriginPermission,
-                signal,
-                progress,
-              });
-            }
-            const link = pendingThingiverseLinks.get(candidate.id);
-            if (!link) throw new Error("Thingiverse file mapping changed.");
-            return downloadThingiverseCandidate({
-              candidate,
-              link,
-              ensureOriginPermissions,
-              signal,
-              progress,
-            });
+      const receipt = await capture.run(() =>
+        transferSelection({
+          adapter: selection.adapter,
+          page,
+          draft: selection.draft,
+          selected,
+          transport: {
+            ...transport,
+            title: selection.draft.source.fields.title?.value.slice(0, 255) || activePage?.title,
+            gallery: selectedImages.map((image) => ({
+              id: image.id,
+              filename: image.filename,
+              download: (signal) => downloadSourceImage(image, signal),
+            })),
           },
         }),
       );
       clearCandidateSelection();
       await rememberCaptureDefaults(capture.config, preferences.tags);
       await confirmCapture(captureReviewUrl(capture.config.vault, receipt), capture, onReady);
-    }
-    const draft = pendingDraft();
-    if (draft) {
-      await uploadSelection(draft);
       return;
     }
-    const visibleCapture =
-      (await capture.run((signal) => readVisibleCapture(signal))) ?? fallbackVisibleCapture();
+    const adapter = isRichProvider(activeSource) ? providerAdapter(activeSource) : null;
+    const visibleCapture = adapter
+      ? await capture.run((signal) => discoverPublication(adapter, signal))
+      : null;
     capture.assertCurrent();
     const captureRoute = browserCaptureRoute(visibleCapture);
     if (captureRoute === "manual_file") {
@@ -2674,7 +1880,8 @@ async function runCapture() {
       return;
     }
     if (captureRoute === "candidate_confirmation") {
-      if (!visibleCapture) throw new Error("The active tab has no normalized capture source.");
+      if (!visibleCapture || !adapter)
+        throw new Error("The active tab has no normalized capture source.");
       let images: SourceGalleryImage[] | null = [];
       if (importIntentSupported && activePage?.id) {
         const tabId = activePage.id;
@@ -2705,11 +1912,16 @@ async function runCapture() {
       }
       if (!activePage?.url) throw new Error("The active tab has no capture URL.");
       const defaults = defaultCaptureSelection(visibleCapture, activePage.url);
-      runCaptureSyncStage(
-        () => renderCandidateSelection(visibleCapture, defaults, images, !onReady),
-        "capture_candidate_render_failed",
-        "The provider files could not be shown. Choose a downloaded file to attach it in Pending Imports.",
-      );
+      try {
+        renderCandidateSelection(visibleCapture, adapter, defaults, images, !onReady);
+      } catch (error) {
+        throw new CaptureFailure(
+          "capture_candidate_render_failed",
+          "The provider files could not be shown. Choose a downloaded file to attach it in Pending Imports.",
+          "attach_file",
+          { cause: error },
+        );
+      }
       focusReview = true;
       return;
     }
@@ -2733,8 +1945,25 @@ async function runCapture() {
     await confirmCapture(result.inboxUrl, capture, onReady);
   } catch (error) {
     if (!captureOperations.isCurrent(capture) || error instanceof CaptureRetiredError) return;
-    if (error instanceof CaptureAuthenticationError) {
+    if (
+      error instanceof CaptureAuthenticationError ||
+      error instanceof VaultAccessError ||
+      (error instanceof CaptureFailure && error.recovery === "reconnect")
+    ) {
       recoverCaptureConnection();
+      return;
+    }
+    if (error instanceof CaptureFailure) {
+      // Automatic download is unavailable: keep the publication's provenance
+      // and let the user attach the file they download themselves.
+      if (error.recovery === "attach_file" || error.recovery === "sign_in") {
+        const draft =
+          pendingSelection?.draft ??
+          (pendingManualCapture?.kind === "publication" ? pendingManualCapture.draft : null) ??
+          manualDraftFor(error);
+        if (draft) renderManualFileSelection(draft);
+      }
+      showDiagnosticStatus(error);
       return;
     }
     if (error instanceof CaptureResponseError) {
@@ -2743,7 +1972,7 @@ async function runCapture() {
         if (inboxButton.dataset.url) return;
       }
       if (error.diagnosticCode === "url_target_not_public" && !pendingManualCapture) {
-        const fallback = fallbackVisibleCapture();
+        const fallback = manualDraftFor();
         if (fallback) {
           renderManualFileSelection(fallback);
         } else if (activeSource === "Direct file" && activePage?.url) {
@@ -2763,67 +1992,16 @@ async function runCapture() {
       }
       return;
     }
-    if (error instanceof MakerWorldSignInError) {
-      showStatus(error.message, "error");
-      return;
-    }
-    if (error instanceof CaptureDiagnosticError) {
-      if (error.provider === "MakerWorld" && error.fallbackCode === "auth_required") {
-        showStatus(makerWorldFailureMessage("auth_required"), "error");
-        return;
-      }
-      const fallback =
-        pendingPrintablesCapture ||
-        pendingMakerWorldCapture ||
-        pendingThingiverseCapture ||
-        (error.provider ? fallbackVisibleCapture(error.fallbackCode, error.fallbackJsonLd) : null);
-      if (fallback) renderManualFileSelection(fallback);
-      showDiagnosticStatus(error);
-      return;
-    }
-    const message = messageFrom(error);
-    if (
-      (pendingPrintablesCapture || pendingMakerWorldCapture || pendingThingiverseCapture) &&
-      (message.startsWith("user_file_required") ||
-        message.startsWith("Printables") ||
-        message.startsWith("MakerWorld") ||
-        message.startsWith("Thingiverse"))
-    ) {
-      const capture =
-        pendingPrintablesCapture || pendingMakerWorldCapture || pendingThingiverseCapture;
-      if (!capture) throw new Error("Missing pending capture.");
-      renderManualFileSelection(capture);
-      showStatus(
-        message.startsWith("user_file_required")
-          ? safeCaptureMessage(error)
-          : capture.source.provider === "makerworld"
-            ? makerWorldFailureMessage("contract_changed")
-            : capture.source.provider === "thingiverse"
-              ? "Choose a downloaded Thingiverse file to attach it in Pending Imports."
-              : printablesFailureMessage("contract_changed"),
-        "error",
-      );
-      return;
-    }
-    const connectionLost = [
-      "Couldn't reach PrintStash",
-      "connection expired",
-      "username or API key is incorrect",
-      "browser connection is no longer valid",
-    ].some((marker) => message.includes(marker));
-    if (connectionLost) {
-      recoverCaptureConnection();
-    } else {
-      showStatus(safeCaptureMessage(error), "error", "capture_failed");
-    }
+    showStatus(safeCaptureMessage(error), "error", "capture_failed");
   } finally {
     if (captureOperations.finish(capture)) {
       importBusy = false;
       setButtonBusy(captureButton, false);
-      if (pendingPrintablesCapture || pendingMakerWorldCapture || pendingThingiverseCapture) {
+      showTransfer(null);
+      if (pendingSelection) {
         captureButton.textContent = "Confirm and upload selected files";
       } else if (pendingManualCapture) {
-        captureButton.textContent = "Upload selected file";
+        captureButton.textContent = manualActionLabel();
       }
       renderImportAvailability();
       if (focusReview) {
@@ -2835,6 +2013,21 @@ async function runCapture() {
     }
   }
 }
+
+/**
+ * Stop the running capture. Its transfer aborts; a Pending Import that received
+ * no bytes is released, and one with confirmed files stays for recovery.
+ */
+cancelImportButton.addEventListener("click", () => {
+  if (!importBusy) return;
+  captureOperations.retire();
+  importBusy = false;
+  setButtonBusy(captureButton, false);
+  showTransfer(null);
+  renderImportAvailability();
+  showStatus("Import cancelled.");
+  captureButton.focus();
+});
 
 inboxButton.addEventListener("click", () => {
   if (inboxButton.dataset.url) browser.tabs.create({ url: inboxButton.dataset.url });
@@ -3031,6 +2224,11 @@ function measurePanelHeight(page: Page | null) {
 }
 
 async function captureTabs(): Promise<Page[]> {
+  if (windowTabId !== null) {
+    const tab = await browser.tabs.get(windowTabId).catch(() => null);
+    if (!tab?.url || tab.id !== windowTabId) return [];
+    return [{ id: tab.id, url: tab.url, title: tab.title }];
+  }
   if (!panelMode) return browser.tabs.query({ active: true, currentWindow: true });
   const tab = await browser.runtime.sendMessage({ type: "printstash-panel-context" });
   if (
@@ -3069,6 +2267,13 @@ async function initialize() {
     .reviewBeforeImporting()
     .catch(() => false);
   activePage = openTabs[0] || null;
+  if (windowTabId !== null && activePage?.url) {
+    restoredCapture = await takeDetachedCapture(
+      sessionStore,
+      { tabId: windowTabId, url: activePage.url },
+      isManualCapture,
+    ).catch(() => null);
+  }
   renderActivePage();
   measurePanelHeight(activePage);
   if (activePage) void resolvePageTitle(activePage);

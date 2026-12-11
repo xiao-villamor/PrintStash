@@ -40,6 +40,7 @@ async function libraryCard(page: Page) {
         next_cursor: null,
         browse_revision: "r1",
         authorization_revision: "a1",
+        geometry_revision: null,
       },
     }),
   );
@@ -118,7 +119,11 @@ test.describe("Library inline inspector", () => {
       let refreshReads = 0;
       await page.route("**/api/v1/models/browse/revision", (route) =>
         route.fulfill({
-          json: { browse_revision: changed ? "r2" : "r1", authorization_revision: "a1" },
+          json: {
+            browse_revision: changed ? "r2" : "r1",
+            authorization_revision: "a1",
+            geometry_revision: "g1",
+          },
         }),
       );
       await page.route("**/api/v1/models/browse?**", async (route) => {
@@ -133,6 +138,7 @@ test.describe("Library inline inspector", () => {
             next_cursor: null,
             browse_revision: changed ? "r2" : "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
           },
         });
       });
@@ -177,7 +183,8 @@ test.describe("Library inline inspector", () => {
   }
 
   test("animates visible cards only on Details transitions", async ({ page }) => {
-    const models = Array.from({ length: 92 }, (_, index) =>
+    // The most cards a view renders natively, so offscreen cards stay mounted.
+    const models = Array.from({ length: 60 }, (_, index) =>
       aModelListItem({ id: index + 1, name: `Part ${index + 1}` }),
     );
     await page.route("**/api/v1/models/browse?**", (route) =>
@@ -188,6 +195,7 @@ test.describe("Library inline inspector", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -218,7 +226,7 @@ test.describe("Library inline inspector", () => {
       };
     });
     await page.goto("/?type=all&sort=date-desc");
-    await expect(page.getByRole("heading", { name: "Part 92", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Part 60", exact: true })).toBeVisible();
     const details = page.getByRole("button", { name: "Show or hide details", exact: true });
     const sidebar = page.getByRole("button", { name: "Toggle sidebar", exact: true });
     const drawer = page.locator("#model-drawer");

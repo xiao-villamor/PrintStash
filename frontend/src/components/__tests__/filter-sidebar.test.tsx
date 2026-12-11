@@ -241,6 +241,40 @@ describe("FilterSidebar", () => {
     expect(leaf).toHaveAttribute("title", "Dragon figure · Conjunto multiparte");
   });
 
+  it("describes collection dragging in the selected language", async () => {
+    renderSidebar({ multipartModels: [multipartSet()] });
+    const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
+
+    act(() => setLocale("de"));
+
+    expect(source).toHaveAccessibleDescription(
+      "Zieh dieses Element in eine Sammlung, um es zu verschieben.",
+    );
+  });
+
+  it("names the draggable role in the selected language", async () => {
+    renderSidebar({ multipartModels: [multipartSet()] });
+    const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
+
+    act(() => setLocale("zh-CN"));
+
+    expect(source).toHaveAttribute("aria-roledescription", "可拖动");
+  });
+
+  it("announces a sidebar drag in the selected language", async () => {
+    renderSidebar({ multipartModels: [multipartSet()] });
+    const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
+    act(() => setLocale("zh-CN"));
+
+    fireEvent.mouseDown(source, { button: 0, buttons: 1, clientX: 10, clientY: 10 });
+    fireEvent.mouseMove(document, { buttons: 1, clientX: 20, clientY: 10 });
+    try {
+      expect(screen.getByText("已开始拖动项目。")).toHaveAttribute("aria-live", "assertive");
+    } finally {
+      fireEvent.mouseUp(document, { button: 0, clientX: 20, clientY: 10 });
+    }
+  });
+
   it("keeps the gesture version when an outliner read changes during dragging", async () => {
     sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["parts"]));
     const models = [aOutlinerModel({ id: 1, name: "Original model", edit_version: 7 })];
@@ -404,6 +438,19 @@ describe("FilterSidebar", () => {
   });
 
   describe("the folder tree", () => {
+    it("ignores a folder that scrolls under a still pointer", async () => {
+      const onCollectionIntent = vi.fn<(path: string | null) => void>();
+      renderSidebar({ onCollectionIntent });
+      const folder = await screen.findByRole("treeitem", { name: "Parts" });
+
+      // A scroll stopping under the cursor enters the row without moving it.
+      fireEvent.pointerEnter(folder);
+      expect(onCollectionIntent).not.toHaveBeenCalled();
+
+      fireEvent.pointerMove(folder);
+      expect(onCollectionIntent).toHaveBeenLastCalledWith("parts");
+    });
+
     it.each([
       { label: "folders only", models: [] },
       {

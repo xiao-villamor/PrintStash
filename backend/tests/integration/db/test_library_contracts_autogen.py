@@ -11,6 +11,8 @@ from app.db import (
     library_browse_v2,
     library_browse_v3,
     library_browse_v4,
+    library_browse_v5,
+    library_browse_v6,
 )
 from app.db.library_contracts_autogen import compare_library_contracts
 
@@ -27,6 +29,8 @@ class TestCompareLibraryContracts:
                     ("library_browse_v2", True),
                     ("library_browse_v3", True),
                     ("library_browse_v4", True),
+                    ("library_browse_v5", True),
+                    ("library_browse_v6", True),
                 ],
             ),
             (
@@ -36,6 +40,8 @@ class TestCompareLibraryContracts:
                     ("library_browse_v2", True),
                     ("library_browse_v3", True),
                     ("library_browse_v4", True),
+                    ("library_browse_v5", True),
+                    ("library_browse_v6", True),
                 ],
             ),
             (
@@ -44,14 +50,47 @@ class TestCompareLibraryContracts:
                     ("library_browse_v2", True),
                     ("library_browse_v3", True),
                     ("library_browse_v4", True),
+                    ("library_browse_v5", True),
+                    ("library_browse_v6", True),
                 ],
             ),
             (
                 ("v1", "v2", "browse"),
-                [("library_browse_v3", True), ("library_browse_v4", True)],
+                [
+                    ("library_browse_v3", True),
+                    ("library_browse_v4", True),
+                    ("library_browse_v5", True),
+                    ("library_browse_v6", True),
+                ],
             ),
-            (("v1", "v2", "browse", "browse-v3"), [("library_browse_v4", True)]),
-            (("v1", "v2", "browse", "browse-v3", "browse-v4"), []),
+            (
+                ("v1", "v2", "browse", "browse-v3"),
+                [
+                    ("library_browse_v4", True),
+                    ("library_browse_v5", True),
+                    ("library_browse_v6", True),
+                ],
+            ),
+            (
+                ("v1", "v2", "browse", "browse-v3", "browse-v4"),
+                [("library_browse_v5", True), ("library_browse_v6", True)],
+            ),
+            (
+                ("v1", "v2", "browse", "browse-v3", "browse-v4", "browse-v5"),
+                [("library_browse_v6", True)],
+            ),
+            (
+                (
+                    "v1",
+                    "v2",
+                    "browse",
+                    "browse-v3",
+                    "browse-v4",
+                    "browse-v5",
+                    "browse-v6",
+                ),
+                [],
+            ),
         ],
         ids=[
             "absent",
@@ -59,6 +98,8 @@ class TestCompareLibraryContracts:
             "authorization-only",
             "browse-v2",
             "browse-v3",
+            "browse-v4",
+            "browse-v5",
             "installed",
         ],
     )
@@ -83,6 +124,8 @@ class TestCompareLibraryContracts:
                     "browse": library_browse_v2.MARKER,
                     "browse-v3": library_browse_v3.MARKER,
                     "browse-v4": library_browse_v4.MARKER,
+                    "browse-v5": library_browse_v5.MARKER,
+                    "browse-v6": library_browse_v6.MARKER,
                 }
                 for version, marker in markers.items():
                     if version not in installed:

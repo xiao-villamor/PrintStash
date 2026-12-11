@@ -349,7 +349,9 @@ def execution_health() -> dict:
     try:
         with get_session_factory().scoped_session() as session:
             latest = session.exec(
-                select(BackupRun).order_by(col(BackupRun.created_at).desc()).limit(1)
+                select(BackupRun)
+                .order_by(col(BackupRun.created_at).desc(), col(BackupRun.id).desc())
+                .limit(1)
             ).first()
             verified = session.exec(
                 select(func.max(BackupDestinationResult.verified_at)).where(

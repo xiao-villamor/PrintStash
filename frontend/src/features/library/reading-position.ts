@@ -335,15 +335,24 @@ export function useLibraryReadingPosition(
   async function refresh(replace: () => Promise<void>) {
     // A cursor can expire while reconstructing a paged view. Retry from the
     // original bookmark, not the shortened list that is currently mounted.
-    const saved =
-      recovery.entry === entry && recovery.layout === layout && recovery.status === "restoring"
-        ? recovery.saved
-        : capturePosition(true);
+    const bookmarked =
+      recovery.entry === entry && recovery.layout === layout && recovery.status === "restoring";
+    const saved = bookmarked ? recovery.saved : capturePosition(true);
     if (!saved || !entry || !current) return;
     const token = ++operation.current;
     renderAttempts.current = { entry, count: 0 };
     requested.current = { models: null, folders: null };
     setRecovery({ entry, layout, current, status: "refreshing", saved });
+    // The displayed pages stay mounted while they are replaced, so the reader
+    // may keep scrolling. Only their own input counts: an offset that moved
+    // because content shrank must still restore the place the refresh began.
+    const main = mainRef.current;
+    let readerMoved = false;
+    const moved = () => {
+      readerMoved = true;
+    };
+    const inputs = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
+    for (const type of inputs) main?.addEventListener(type, moved, { passive: true });
     let failed = false;
     try {
       await replace();
@@ -351,11 +360,22 @@ export function useLibraryReadingPosition(
       failed = true;
       throw error;
     } finally {
-      if (operation.current === token && entry.session === getSessionVersion())
-        setRecovery({ entry, layout, current, status: "restoring", saved, failed });
+      for (const type of inputs) main?.removeEventListener(type, moved);
+      if (operation.current === token && entry.session === getSessionVersion()) {
+        const latest =
+          readerMoved && !bookmarked && !failed ? (capturePosition(true) ?? saved) : saved;
+        setRecovery({ entry, layout, current, status: "restoring", saved: latest, failed });
+      }
     }
   }
 
+  // The listeners read the latest capture (it records the loaded page counts)
+  // without re-subscribing on every appended page: each re-subscription's
+  // cleanup scanned every mounted card for an anchor, which belongs to leaving.
+  const latestCapture = useRef(capturePosition);
+  useLayoutEffect(() => {
+    latestCapture.current = capturePosition;
+  });
   useLayoutEffect(() => {
     const main = mainRef.current;
     if (
@@ -369,6 +389,8 @@ export function useLibraryReadingPosition(
     )
       return;
     const list = listRef.current;
+    const capturePosition: typeof latestCapture.current = (...args) =>
+      latestCapture.current(...args);
     const capture = (event: Event) => {
       const captureAnchor = event.type !== "scroll";
       if (captureAnchor) preparedDeparture.current = null;
@@ -402,17 +424,7 @@ export function useLibraryReadingPosition(
       // A missing selected anchor must still reset on return, not adopt another row.
       capturePosition(!anchor || target !== null, target, { main, list });
     };
-  }, [
-    current,
-    entry,
-    layout,
-    recovery,
-    capturePosition,
-    mainRef,
-    listRef,
-    pagination.models.count,
-    pagination.folders.count,
-  ]);
+  }, [current, entry, layout, recovery, mainRef, listRef]);
   const rememberAnchor = useCallback(
     (key: string) => {
       if (

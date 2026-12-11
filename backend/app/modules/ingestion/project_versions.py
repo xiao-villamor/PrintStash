@@ -23,9 +23,10 @@ def require_source(
         raise OperationError("project_source_not_found", kind=ErrorKind.NOT_FOUND)
     artifact, model = row
     rbac.require_model_collection_role(session, actor, model.collection_id, minimum)
+    # External libraries supply read-only source bytes; saved versions are
+    # always published into the Vault by the project ingestion path.
     if (
         artifact.file_type != FileType.THREE_MF
-        or artifact.is_external
         or session.get(ProjectVersion, source_id) is not None
     ):
         raise OperationError("project_source_not_found", kind=ErrorKind.NOT_FOUND)

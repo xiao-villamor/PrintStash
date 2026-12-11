@@ -55,6 +55,11 @@ _MAX_SUBSCRIPTION_REQUESTS = 256
     "",
     response_model=list[JobStatus],
     summary="List active and recent Jobs",
+    description=(
+        "A review manifest (archive entries, page files, collection members) "
+        "is listed without its items; read the whole result from "
+        "`GET /api/v1/jobs/{job_id}`."
+    ),
 )
 def list_jobs(
     response: Response,

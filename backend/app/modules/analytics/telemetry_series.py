@@ -4,11 +4,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from math import ceil
 
+from app.core.telemetry_sampling import TelemetryInterval
 from app.core.time import ensure_utc
 from app.modules.analytics.configuration import (
     AnalyticsUnavailableReason,
     analytics_configuration,
 )
+from app.modules.analytics.duckdb_telemetry import sample_seconds
 from app.modules.analytics.layout import SAMPLE_SECONDS
 from app.modules.analytics.reads import MonthlyAnalyticsUnavailable
 from app.modules.analytics.rollups import (
@@ -59,13 +61,16 @@ class SeriesWindow:
     resolution: Resolution | None
 
     @classmethod
-    def for_range(cls, start: datetime, end: datetime) -> "SeriesWindow":
+    def for_range(
+        cls, start: datetime, end: datetime, *, interval: TelemetryInterval
+    ) -> "SeriesWindow":
+        """Plan bands; raw bands are never narrower than the sampling interval."""
         minimum = ceil((end - start).total_seconds() / _MAX_POINTS)
         resolution = next(
             (level for level in PUBLIC_RESOLUTIONS if minimum >= level), None
         )
         anchor = resolution.floor(start) if resolution else start
-        quantum = int(resolution) if resolution else SAMPLE_SECONDS
+        quantum = int(resolution) if resolution else interval.seconds
         step = ceil((end - anchor).total_seconds() / (_MAX_POINTS * quantum)) * quantum
         return cls(start, end, anchor, max(step, quantum), resolution)
 
@@ -92,20 +97,24 @@ class SeriesWindow:
 
 
 def read_temperature_series(
-    printer_id: int, start_at: datetime, end_at: datetime
+    printer_id: int,
+    start_at: datetime,
+    end_at: datetime,
+    *,
+    interval: TelemetryInterval,
 ) -> TemperatureSeries | MonthlyAnalyticsUnavailable:
     config = analytics_configuration()
     if isinstance(config, AnalyticsUnavailableReason):
         return MonthlyAnalyticsUnavailable(reason=config)
     start, end = ensure_utc(start_at), ensure_utc(end_at)
-    window = SeriesWindow.for_range(start, end)
+    window = SeriesWindow.for_range(start, end, interval=interval)
     rows = []
     from app.modules.analytics.duckdb_projection import connect
 
     if not config.path.is_file():
         return MonthlyAnalyticsUnavailable(reason=AnalyticsUnavailableReason.REBUILDING)
     with connect(config.path) as engine:
-        if engine.sql(
+        if engine.execute(
             "SELECT 1 FROM information_schema.tables WHERE table_name = 'printer_telemetry'"
         ).fetchone():
             rows = _duck_series(
@@ -138,7 +147,8 @@ def _duck_series(engine, printer_id: int, window: SeriesWindow):
     for start, end in ((window.start, complete_start), (complete_end, window.end)):
         if start < end:
             queries.append(
-                f"SELECT sampled_at AS reading_at, 1 AS samples, {_RAW_BANDS} "
+                f"SELECT sampled_at AS reading_at, "
+                f"{sample_seconds(engine)} // {SAMPLE_SECONDS} AS samples, {_RAW_BANDS} "
                 "FROM printer_telemetry WHERE printer_id = ? AND sampled_at >= ? AND sampled_at < ? AND state != 'offline'"
             )
             bindings.extend(

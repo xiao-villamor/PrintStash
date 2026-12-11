@@ -6,6 +6,15 @@ import { ImportReadiness } from "../import-readiness";
 import { renderApp, memberSession } from "@/test-support/render";
 
 describe("ImportReadiness", () => {
+  it("shows the status timestamp in the app locale", () => {
+    const checkedAt = Date.parse("2026-01-19T13:49:50Z");
+    renderApp(<ImportReadiness devices={[]} connections={[]} checkedAt={checkedAt} />, {
+      locale: "de",
+    });
+    expect(document.querySelector("time")?.textContent).toBe(
+      new Date(checkedAt).toLocaleString("de"),
+    );
+  });
   it("keeps marketplace access unknown despite configured providers", () => {
     const { requestsWithMethod } = renderApp(
       <ImportReadiness

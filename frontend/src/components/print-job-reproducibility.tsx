@@ -89,7 +89,7 @@ function Detail({ label, value }: { label: string; value: string | number | null
 export function PrintJobReproducibility({
   job,
   previewHref,
-  previewLabel = "Open model detail",
+  previewLabel,
   downloadFile = downloadAuthenticatedFile,
   toolpathViewer = LazyGcodeViewer,
   presentation = "card",
@@ -111,6 +111,7 @@ export function PrintJobReproducibility({
   const previewToolpathLabel = i18n?.t("repro.previewToolpath") ?? "Preview toolpath";
   const toolpathPreviewTitle = i18n?.t("repro.toolpathPreview") ?? "Toolpath preview";
   const loadingToolpathLabel = i18n?.t("viewer.loadingToolpath") ?? "Loading toolpath…";
+  const modelDetailLabel = previewLabel ?? uiText("Open model detail");
   const artifactName = printJobArtifactLabel(job);
   const canDownload = Boolean(
     resolved.level === "exact" &&
@@ -232,10 +233,10 @@ export function PrintJobReproducibility({
             <Link
               href={previewHref!}
               className={cn(buttonVariants({ variant: "outline", size: "xs" }))}
-              aria-label={previewLabel}
+              aria-label={modelDetailLabel}
             >
               <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-              {previewLabel}
+              {modelDetailLabel}
             </Link>
           )}
           {resolved.toolpathPreviewUrl && (

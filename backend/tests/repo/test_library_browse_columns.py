@@ -23,6 +23,12 @@ POST_V2_IGNORED_FIELDS = {
     }
 }
 
+# Columns added after the released v6 contract that no library listing reads.
+# v6's UPDATE triggers compare an explicit column list, so these never advance
+# the browse revision. A feed hold is read only by the fleet queue, which has
+# its own refresh.
+POST_V6_TELEMETRY_FIELDS = {"print_jobs": {"hold_reason"}}
+
 
 class TestBrowseColumns:
     @pytest.mark.parametrize("table", sorted(library_browse_v2.WATCHED_FIELDS))
@@ -38,4 +44,43 @@ class TestBrowseColumns:
             f"{table}: classify new columns in library_browse_v2 (a new contract version "
             "if v2 is released) — unclassified "
             f"{sorted(columns - watched - ignored)}, gone {sorted((watched | ignored) - columns)}"
+        )
+
+
+class TestMetadataColumns:
+    def test_every_column_is_watched_or_a_measurement(self) -> None:
+        from app.db import library_browse_v5
+
+        columns = {
+            column.name for column in SQLModel.metadata.tables["metadata"].columns
+        }
+        watched = set(library_browse_v5.WATCHED_FIELDS)
+        geometry = set(library_browse_v5.GEOMETRY_FIELDS)
+
+        assert not watched & geometry
+        assert columns == watched | geometry, (
+            "metadata: classify new columns in library_browse_v5 (a new contract "
+            "version if v5 is released) — unclassified "
+            f"{sorted(columns - watched - geometry)}, gone {sorted((watched | geometry) - columns)}"
+        )
+
+
+class TestPrintingAndIdentityColumns:
+    @pytest.mark.parametrize(
+        "table", ["printers", "printer_files", "print_jobs", "users"]
+    )
+    def test_every_column_is_watched_or_telemetry(self, table: str) -> None:
+        from app.db import library_browse_v6
+
+        columns = {column.name for column in SQLModel.metadata.tables[table].columns}
+        watched = set(library_browse_v6.WATCHED_FIELDS[table])
+        telemetry = set(
+            library_browse_v6.TELEMETRY_FIELDS[table]
+        ) | POST_V6_TELEMETRY_FIELDS.get(table, set())
+
+        assert not watched & telemetry
+        assert columns == watched | telemetry, (
+            f"{table}: classify new columns in library_browse_v6 (a new contract "
+            "version if v6 is released) — unclassified "
+            f"{sorted(columns - watched - telemetry)}, gone {sorted((watched | telemetry) - columns)}"
         )

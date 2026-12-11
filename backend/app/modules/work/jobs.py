@@ -208,6 +208,12 @@ class Settlement:
     cleaned: bool
 
 
+# Every Job listing and retention window agrees on one total order, so the
+# rows a page shows, the rows its summaries cover, and the rows retention keeps
+# are the same set even when several Jobs share an update timestamp.
+_NEWEST_FIRST = (col(Job.updated_at).desc(), col(Job.id).desc())
+
+
 class JobStore:
     """Every read and write of Job rows goes through this one owner."""
 
@@ -741,6 +747,9 @@ class JobStore:
     ) -> list[JobStatus]:
         """Active Jobs, the most recent terminal ones, and any tracked by id.
 
+        Each is listed with a review manifest's items left out; the whole
+        result is ``get``'s.
+
         A user sees only Jobs they own. An administrator sees user-owned Jobs
         and scheduled backups in Tasks; other system Jobs (no owner) require
         ``include_system`` so high-volume maintenance does not bury Tasks.
@@ -764,13 +773,13 @@ class JobStore:
             active = session.exec(
                 select(Job)
                 .where(*scope, col(Job.state).in_(ACTIVE_JOB_STATES))
-                .order_by(col(Job.updated_at).desc())
+                .order_by(*_NEWEST_FIRST)
                 .limit(1000)
             ).all()
             terminal = session.exec(
                 select(Job)
                 .where(*scope, col(Job.state).in_(TERMINAL_STATES))
-                .order_by(col(Job.updated_at).desc())
+                .order_by(*_NEWEST_FIRST)
                 .limit(terminal_limit)
             ).all()
             tracked = (
@@ -781,10 +790,15 @@ class JobStore:
                 else []
             )
             rows = {row.id: row for row in [*active, *terminal, *tracked]}
-            ordered = sorted(rows.values(), key=lambda r: r.updated_at, reverse=True)
+            ordered = sorted(
+                rows.values(), key=lambda r: (r.updated_at, r.id), reverse=True
+            )
+            from app.modules.ingestion.job_results import listed_result
             from app.modules.ingestion.staging_views import attach_summaries
 
             statuses = [status_of(row) for row in ordered]
+            for status in statuses:
+                status.result = listed_result(status.result)
             selected = select(Job.id).where(
                 *scope,
                 or_(
@@ -792,7 +806,7 @@ class JobStore:
                     col(Job.id).in_(
                         select(Job.id)
                         .where(*scope, col(Job.state).in_(TERMINAL_STATES))
-                        .order_by(col(Job.updated_at).desc())
+                        .order_by(*_NEWEST_FIRST)
                         .limit(terminal_limit)
                     ),
                     col(Job.id).in_(tracked_job_ids),
@@ -813,7 +827,7 @@ class JobStore:
                 .where(
                     Job.state == JobState.FAILED, col(Job.kind).not_in(excluded_kinds)
                 )
-                .order_by(col(Job.updated_at).desc())
+                .order_by(*_NEWEST_FIRST)
                 .limit(limit)
             )
             rows = session.exec(query).all()
@@ -945,7 +959,7 @@ class JobStore:
                 keep = (
                     select(Job.id)
                     .where(col(Job.owner_user_id) == owner)
-                    .order_by(col(Job.updated_at).desc())
+                    .order_by(*_NEWEST_FIRST)
                     .limit(settings.jobs_retention_per_user)
                 )
                 removed += affected(

@@ -50,6 +50,24 @@ def slots_by_key(status: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 class TestNormalizeStatus:
+    @pytest.mark.parametrize("started", ["1700000000", 1_700_000_000])
+    def test_reports_the_printer_start_of_the_run(self, started: object) -> None:
+        # Plain G-code started on the LAN has task_id 0, so the printer's own
+        # start time is what tells two runs of one file apart.
+        status = make_client()._normalize_status(
+            {"print": {"gcode_state": "RUNNING", "gcode_start_time": started}}
+        )
+
+        assert status["print_stats"]["run_started_at"] == 1_700_000_000
+
+    @pytest.mark.parametrize("started", ["0", 0, "", "soon", 1.5, None])
+    def test_a_missing_start_is_not_reported(self, started: object) -> None:
+        status = make_client()._normalize_status(
+            {"print": {"gcode_state": "RUNNING", "gcode_start_time": started}}
+        )
+
+        assert "run_started_at" not in status["print_stats"]
+
     def test_normalizes_optional_machine_telemetry_independently(self):
         client = make_client()
         report = client._normalize_status(
@@ -224,7 +242,7 @@ class TestNormalizeStatus:
         [
             ("IDLE", "standby"),
             ("PREPARE", "printing"),
-            ("SLICING", "standby"),
+            ("SLICING", "printing"),
             ("RUNNING", "printing"),
             ("PAUSE", "paused"),
             ("FINISH", "complete"),
@@ -430,14 +448,12 @@ class TestNormalizeAmsSlots:
 
         assert slots == []
 
-    def test_numbers_a_unit_that_reports_no_id(self) -> None:
+    def test_refuses_to_guess_an_unaddressed_unit(self) -> None:
         slots = make_client()._normalize_ams_slots(
             {"ams": {"ams": [{"tray": [{"tray_type": "PLA"}]}]}}
         )
 
-        # The slot key is the identity the UI and the ledger join on, so it has
-        # to exist even for a unit that reports none.
-        assert slots[0]["slot_key"] == "ams:0:0"
+        assert slots == []
 
     def test_drops_a_colour_too_short_to_be_a_hex_triplet(self) -> None:
         slots = make_client()._normalize_ams_slots(
@@ -454,7 +470,7 @@ class TestNormalizeAmsSlots:
         # Bambu sends RGBA; the UI's colour tokens are RGB.
         assert slots[0]["color_hex"] == "#FF0000"
 
-    def test_reports_an_empty_external_spool(self) -> None:
+    def test_treats_an_unpopulated_external_report_as_unknown(self) -> None:
         slots = make_client()._normalize_ams_slots({"vt_tray": {}})
 
         assert slots == [
@@ -462,7 +478,7 @@ class TestNormalizeAmsSlots:
                 "slot_key": "external",
                 "label": "External spool",
                 "tool_key": "tool0",
-                "state": "empty",
+                "state": "unknown",
                 "material_type": None,
                 "color_hex": None,
             }

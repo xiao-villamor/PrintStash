@@ -40,8 +40,11 @@ database engines where the plan can differ.
 - Encode page cursors through the existing owner. Cursor predicates and
   cursor encoding must use the same keys, null handling, and directions as
   the actual order. Preserve scope, filter, and revision binding. The
-  existing Library browse cursor describes a position in a revision, so a
-  changed revision follows the established recovery path.
+  Library browse cursor is a keyset position (sort value, kind, ID) so a
+  continuation stays valid while the catalog changes; it binds the
+  authorization revision, and the catalog revision only for a
+  corpus-relative order such as search relevance. A conflict follows the
+  established recovery path.
 - Keep unordered membership and keyed lookups in set or mapping form
   internally. Convert to a sequence at a boundary that defines its order.
 - Test with values tied on every product key and seed in a different order

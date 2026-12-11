@@ -28,7 +28,7 @@ from app.db.models import (
 from app.db.session import get_session_factory
 from app.modules.printing import printer_hub as printer_hub_module
 from app.modules.printing.printer_hub import PrinterHub
-from app.modules.printing.spoolman import SpoolmanError
+from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
 from app.runtime.realtime import InProcessBus
 from tests.factories import (
     a_gcode_artifact,
@@ -1416,7 +1416,9 @@ class TestPrinterHubSyncActiveJob:
             async def get_spool(spool_id: int) -> dict[str, object]:
                 if spool_id == 7:
                     return resolved
-                raise SpoolmanError("missing")
+                raise SpoolmanError(
+                    "missing", code=SpoolmanFailure.HTTP, http_status=404
+                )
 
             with (
                 patch.object(
@@ -1594,6 +1596,58 @@ class TestPrinterHubSyncActiveJob:
                     printer.id, 2, "/cache/external.gcode", client
                 )
             )
+
+    def test_recent_ambiguous_project_rebinds_to_reported_subtask(self, db_session):
+        from sqlmodel import select
+
+        from app.core.time import utcnow
+        from app.db.models import (
+            DispatchResolution,
+            PrintDispatchResolution,
+            PrintJobState,
+        )
+        from app.modules.printing.printer_hub import PrinterHub
+        from app.schemas.production_costing import JobCostRates
+
+        printer = build_printer(db_session, provider=PrinterProvider.BAMBU_LAN)
+        artifact = a_gcode_artifact(db_session)
+        rates = JobCostRates(
+            currency="USD",
+            machine_per_hour=12,
+            material_per_kg=None,
+            slicer_seconds=3600,
+            slicer_grams=None,
+        )
+        job = build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            provider_job_id="425809",
+            plate_index=2,
+            state=PrintJobState.FAILED,
+            error="dispatch_outcome_unknown",
+            finished_at=utcnow(),
+            production_rates=rates.model_dump(),
+        )
+        PrinterHub()._sync_active_job_db(
+            printer.id,
+            "printing",
+            job.remote_filename,
+            0.1,
+            {"external_subtask_id": "425809"},
+        )
+        db_session.refresh(job)
+        assert job.state == PrintJobState.PRINTING
+        assert job.finished_at is None
+        assert job.error is None
+        assert job.production_cost["total"] == 12
+        assert job.production_cost["estimated"] is True
+        decision = db_session.exec(
+            select(PrintDispatchResolution).where(
+                PrintDispatchResolution.job_id == job.id
+            )
+        ).one()
+        assert decision.resolution == DispatchResolution.REBOUND
 
 
 class TestGetHubDependency:

@@ -1,4 +1,12 @@
-import { Fragment, useEffect, useRef, type MouseEvent, type ReactNode, type Ref } from "react";
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { Box, ChevronLeft, ChevronRight, FileText, Images, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
@@ -149,6 +157,7 @@ export function ModelPreviewFrame({
       data-model-preview={name}
       data-image-kind={state.imageKind}
       onPointerEnter={state.enter}
+      onPointerMove={state.enter}
       onPointerLeave={state.leave}
     >
       <PreviewImage
@@ -205,8 +214,8 @@ function PreviewArrows({ state, size }: { state: PreviewCard; size: "card" | "ga
               )}
               aria-label={uiText(index === 0 ? "modelPreview.previous" : "modelPreview.next")}
               title={previewLabel(state, view.id)}
-              onPointerEnter={() => {
-                state.enter();
+              onPointerEnter={(event) => {
+                state.enter(event);
                 preview.prioritize(view);
               }}
               onPointerLeave={state.leave}
@@ -249,6 +258,10 @@ export function ModelPreviewControls({
   const viewLabel = previewLabel(state, shown);
   const viewIndex = navigationViews.findIndex((view) => view.id === shown);
   const showPosition = navigationViews.length >= 2 && viewIndex >= 0;
+  // A grid mounts a card per Model as it scrolls, and few galleries are ever
+  // opened: the dialog mounts on first open, then stays so it can close.
+  const [galleryUsed, setGalleryUsed] = useState(false);
+  if (state.open && !galleryUsed) setGalleryUsed(true);
   return (
     <>
       <div
@@ -324,19 +337,21 @@ export function ModelPreviewControls({
           </Button>
         )}
       </div>
-      <Modal
-        open={state.open}
-        title={uiText("modelPreview.gallery")}
-        description={
-          navigationViews.length >= 2
-            ? `${name} · ${uiText("modelPreview.views", { count: navigationViews.length })}`
-            : name
-        }
-        onClose={() => state.setOpen(false)}
-        className="max-w-6xl"
-      >
-        <ModelPreviewGallery name={name} cover={state.cover} previews={state.previews} />
-      </Modal>
+      {galleryUsed && (
+        <Modal
+          open={state.open}
+          title={uiText("modelPreview.gallery")}
+          description={
+            navigationViews.length >= 2
+              ? `${name} · ${uiText("modelPreview.views", { count: navigationViews.length })}`
+              : name
+          }
+          onClose={() => state.setOpen(false)}
+          className="max-w-6xl"
+        >
+          <ModelPreviewGallery name={name} cover={state.cover} previews={state.previews} />
+        </Modal>
+      )}
     </>
   );
 }
