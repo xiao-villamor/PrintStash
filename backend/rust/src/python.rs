@@ -443,8 +443,10 @@ fn cover_depth_shade(
                 std::slice::from_raw_parts_mut(img as *mut [u8; 3], pixels_total),
             )
         };
-        let (pixels, unit) = cover_normals::ordered_normals(&winners, &weights, normals);
-        for (pixel, n) in pixels.into_iter().zip(unit) {
+        // Depth has already resolved ties and reduced each pixel to one
+        // winner. Only the NumPy callback needs hits sorted by pixel.
+        for (&[pixel, face], &weight) in winners.iter().zip(&weights) {
+            let n = cover_normals::interpolate(weight, &normals[face as usize]);
             image[pixel as usize] = shader.pixel(n);
         }
         Ok(winners.len())

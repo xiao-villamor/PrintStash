@@ -493,6 +493,46 @@ class TestNativeKernels:
         assert not hasattr(module, "verify_zip_selection")
         assert not hasattr(module, "visit_zip_fixture")
 
+    def test_shades_only_final_depth_winners(self) -> None:
+        module = native_render.kernels()
+        assert module is not None
+        params = native_render._shader_key(*native_render._default_shader())
+        triangles = np.array(
+            [[[0, 0, z], [4, 0, z], [0, 4, z]] for z in (2, 1, 1)], np.float32
+        )
+        # Visit the bottom row first. Pixel 3 improves once, then ties.
+        spans = np.array(
+            [[0, 1, 0, 2], [0, 0, 1, 1], [1, 1, 1, 1], [2, 1, 1, 1]], np.uint32
+        )
+        depth = np.full(4, np.inf)
+        slots = np.full(4, -1, np.int32)
+        image = np.zeros((4, 3), np.uint8)
+        normals = np.repeat(np.eye(3)[:, None], 3, axis=1)
+
+        hits = module.cover_depth_shade(
+            triangles,
+            np.full(3, 16, np.float32),
+            spans,
+            2,
+            depth,
+            slots,
+            normals,
+            4,
+            image,
+            params,
+        )
+
+        colors = np.frombuffer(
+            module.preview_shade(np.eye(3), params), np.uint8
+        ).reshape(3, 3)
+        assert hits == 3
+        assert not np.array_equal(colors[1], colors[2])
+        np.testing.assert_array_equal(
+            image, [[0, 0, 0], colors[0], colors[0], colors[1]]
+        )
+        np.testing.assert_array_equal(depth, [np.inf, 2.0, 2.0, 1.0])
+        np.testing.assert_array_equal(slots, [-1] * 4)
+
     def test_refuses_span_bounds_larger_than_the_output(self) -> None:
         module = native_render.kernels()
         assert module is not None

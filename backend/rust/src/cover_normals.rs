@@ -1,4 +1,4 @@
-//! Final per-call cover hits, ordered by pixel, with unit shading normals.
+//! Final per-call cover hits with unit shading normals.
 //!
 //! Replaces the NumPy tail of the STL cover callback after `stl_cover_depth`:
 //! `argsort` of the (unique) target pixels, barycentric interpolation of the
@@ -6,6 +6,15 @@
 //! arithmetic in NumPy's operation order, so results are bit-identical:
 //! `(w0*n0 + w1*n1) + w2*n2`, `sqrt((x*x + y*y) + z*z)` and division by the
 //! length (by 1.0 when the length is zero).
+
+/// The ordered NumPy output and direct studio shader share the exact
+/// interpolation and normalization order, including zero-length normals.
+pub fn interpolate([w0, w1, w2]: [f64; 3], [n0, n1, n2]: &[[f64; 3]; 3]) -> [f64; 3] {
+    let v = [0, 1, 2].map(|axis| (w0 * n0[axis] + w1 * n1[axis]) + w2 * n2[axis]);
+    let length = ((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]).sqrt();
+    let divisor = if length == 0.0 { 1.0 } else { length };
+    v.map(|value| value / divisor)
+}
 
 /// Sort the unique hits of one depth call and interpolate their normals.
 ///
@@ -24,13 +33,8 @@ pub fn ordered_normals(
     let mut shaded = Vec::with_capacity(order.len());
     for slot in order {
         let [pixel, face] = winners[slot as usize];
-        let [w0, w1, w2] = weights[slot as usize];
-        let [n0, n1, n2] = normals[face as usize];
-        let v = [0, 1, 2].map(|axis| (w0 * n0[axis] + w1 * n1[axis]) + w2 * n2[axis]);
-        let length = ((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]).sqrt();
-        let divisor = if length == 0.0 { 1.0 } else { length };
         pixels.push(pixel);
-        shaded.push(v.map(|value| value / divisor));
+        shaded.push(interpolate(weights[slot as usize], &normals[face as usize]));
     }
     (pixels, shaded)
 }
@@ -100,6 +104,17 @@ impl Shader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preserves_interpolation_in_both_pixel_orders() {
+        let corners = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let weights = [[0.25, 0.25, 0.5], [0.5, 0.25, 0.25]];
+        let (pixels, ordered) = ordered_normals(&[[2, 0], [1, 0]], &weights, &[corners]);
+        let direct = weights.map(|w| interpolate(w, &corners));
+        assert_eq!(pixels, [1, 2]);
+        assert_eq!(ordered, [direct[1], direct[0]]);
+        assert_eq!(direct[0][2], 2.0 / 6.0_f64.sqrt());
+    }
 
     #[test]
     fn orders_by_pixel_and_keeps_zero_normals() {
