@@ -216,6 +216,78 @@ class TestPersistArtifact:
         )
 
 
+class TestVerifyDurableArtifact:
+    def test_confirms_the_published_artifact_in_one_read(
+        self, db_session, storage, model, tmp_path
+    ) -> None:
+        artifact = _persist(db_session, model, _staged(tmp_path))
+        model_id, file_id = model.id, artifact.id
+
+        with StatementLog().recording() as log:
+            ingestion.verify_durable_artifact(
+                get_session_factory(), model_id=model_id, file_id=file_id
+            )
+
+        assert (log.count, log.max_bound_parameters) == (1, 2)
+        assert Path(artifact.path).read_bytes() == b"solid bracket\nendsolid\n"
+
+    def test_confirms_an_external_artifact_without_a_vault_copy(
+        self, make_file, model, tmp_path
+    ) -> None:
+        source = tmp_path / "unmounted.stl"
+        artifact = make_file(model, external=True, path=str(source), metadata={})
+
+        ingestion.verify_durable_artifact(
+            get_session_factory(), model_id=model.id, file_id=artifact.id
+        )
+
+        assert not source.exists()
+
+    def test_refuses_a_file_belonging_to_another_model(
+        self, make_model, make_file, model
+    ) -> None:
+        artifact = make_file(make_model(), external=True, metadata={})
+
+        with pytest.raises(
+            ingestion.ArtifactDurabilityError, match="artifact_rows_not_durable"
+        ):
+            ingestion.verify_durable_artifact(
+                get_session_factory(), model_id=model.id, file_id=artifact.id
+            )
+
+    def test_refuses_a_file_without_its_own_metadata(self, make_file, model) -> None:
+        make_file(model, metadata={})
+        artifact = make_file(model, external=True)
+
+        with pytest.raises(
+            ingestion.ArtifactDurabilityError, match="artifact_rows_not_durable"
+        ):
+            ingestion.verify_durable_artifact(
+                get_session_factory(), model_id=model.id, file_id=artifact.id
+            )
+
+    def test_refuses_a_missing_artifact(self, model) -> None:
+        with pytest.raises(
+            ingestion.ArtifactDurabilityError, match="artifact_rows_not_durable"
+        ):
+            ingestion.verify_durable_artifact(
+                get_session_factory(), model_id=model.id, file_id=999
+            )
+
+    def test_refuses_a_missing_vault_blob(
+        self, db_session, storage, model, tmp_path
+    ) -> None:
+        artifact = _persist(db_session, model, _staged(tmp_path))
+        Path(artifact.path).unlink()
+
+        with pytest.raises(
+            ingestion.ArtifactDurabilityError, match="artifact_blob_not_durable"
+        ):
+            ingestion.verify_durable_artifact(
+                get_session_factory(), model_id=model.id, file_id=artifact.id
+            )
+
+
 class TestIndexedInPlace:
     """A file indexed where it lies publishes nothing.
 

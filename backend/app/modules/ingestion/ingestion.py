@@ -183,20 +183,17 @@ def verify_durable_artifact(
 ) -> None:
     """Verify rows and the blob from a new transaction before publishing terminal."""
     with session_factory.scoped_session() as verification_session:
-        model = verification_session.get(Model, model_id)
-        artifact = verification_session.get(File, file_id)
-        metadata = verification_session.exec(
-            select(Metadata).where(Metadata.file_id == file_id)
-        ).first()
-        if (
-            model is None
-            or artifact is None
-            or artifact.model_id != model_id
-            or metadata is None
-        ):
+        # Check the committed relationship in one snapshot. This proves
+        # persistence even if the Model has since moved to the trash.
+        publication = verification_session.exec(
+            select(File.path, File.is_external)
+            .join(Model, col(Model.id) == col(File.model_id))
+            .join(Metadata, col(Metadata.file_id) == col(File.id))
+            .where(File.id == file_id, Model.id == model_id)
+        ).one_or_none()
+        if publication is None:
             raise ArtifactDurabilityError("artifact_rows_not_durable")
-        primary_key = artifact.path
-        external = artifact.is_external
+        primary_key, external = publication
 
     if external:
         # A linked NAS Artifact is owned by its library, not the vault backend,
