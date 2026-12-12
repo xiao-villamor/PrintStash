@@ -43,6 +43,12 @@ it uses the NumPy index. Both must visit equal-distance leaves in the same
 order and charge the initial search against the triangle budget. A different
 nearest point can change every subsequent alignment iteration.
 
+The cloud index uses the same hierarchy for the 512 stored point samples.
+Its distance reduction follows SciPy. The adapter checks compatibility on
+the running system and sends batches with tied nearest points back to
+SciPy so that the next alignment step uses the same point. A query holds
+at most 49 sets of 128 probes and uses one thread.
+
 The kernels validate the buffers they are given. A buffer that does not
 describe its frame or faces raises `ValueError`, and any panic becomes a
 `RuntimeError`, so a failure reaches the Job as an ordinary exception. The

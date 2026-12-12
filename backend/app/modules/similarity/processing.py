@@ -21,7 +21,7 @@ from app.db.models import (
     User,
 )
 from app.db.session import SessionFactory
-from app.modules.media import mesh_isolation, verification_isolation
+from app.modules.media import mesh_isolation, native_proximity, verification_isolation
 from app.modules.media.fingerprints import FingerprintResult, FingerprintResultState
 from app.modules.media.mesh_contracts import ThumbnailRequest
 from app.modules.media.mesh_facts import FingerprintFailureCode
@@ -475,6 +475,7 @@ class SimilarityProcessor:
             and cloud.rejects(
                 cloud.SurfaceCloud.decode(first.cloud_blob),
                 cloud.SurfaceCloud.decode(second.cloud_blob),
+                index_factory=native_proximity.cloud_index_factory(),
             )
         ):
             return Outcome.REJECTED_BY_CLOUD

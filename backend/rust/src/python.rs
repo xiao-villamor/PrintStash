@@ -742,6 +742,8 @@ fn convert_project(
     }
 }
 
+mod cloud;
+
 mod proximity {
     use std::time::{Duration, Instant};
 
@@ -1008,6 +1010,7 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(face_frame, module)?)?;
     module.add_function(wrap_pyfunction!(weld_ids, module)?)?;
     module.add_function(wrap_pyfunction!(facet_topology, module)?)?;
+    module.add_class::<cloud::CloudIndex>()?;
     module.add_class::<proximity::SurfaceIndex>()?;
     module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_normals, module)?)?;

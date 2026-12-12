@@ -32,10 +32,20 @@ from .geometry import Surface, sample_surface
 from .point_neighbors import PointNeighbors
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Literal, Protocol
+
     import numpy as np
     from numpy.typing import NDArray
 
     FloatArray = NDArray[np.float64]
+
+    class Index(Protocol):
+        def query(
+            self, samples: FloatArray, *, workers: Literal[1]
+        ) -> tuple[FloatArray, NDArray[np.int64]]: ...
+
+    IndexFactory = Callable[[FloatArray], Index]
 
 CLOUD_RECIPE = "surface-cloud-v1"
 CLOUD_POINTS = 512
@@ -128,7 +138,12 @@ def _kabsch(source: FloatArray, target: FloatArray) -> tuple[FloatArray, FloatAr
     return rotation, target_center - source_center @ rotation
 
 
-def alignment_score(left: SurfaceCloud, right: SurfaceCloud) -> float:
+def alignment_score(
+    left: SurfaceCloud,
+    right: SurfaceCloud,
+    *,
+    index_factory: IndexFactory | None = None,
+) -> float:
     """Best aligned symmetric distance, in units of the clouds' own spacing."""
     return _align(
         left,
@@ -137,10 +152,16 @@ def alignment_score(left: SurfaceCloud, right: SurfaceCloud) -> float:
         starts=_STARTS_PER_PARITY,
         steps=_ICP_STEPS,
         symmetric=True,
+        index_factory=index_factory,
     )
 
 
-def rank_score(left: SurfaceCloud, right: SurfaceCloud) -> float:
+def rank_score(
+    left: SurfaceCloud,
+    right: SurfaceCloud,
+    *,
+    index_factory: IndexFactory | None = None,
+) -> float:
     """A quarter-cost approximation of ``alignment_score`` that only orders.
 
     Half the right cloud, one refined start per parity and fewer steps. It can
@@ -154,6 +175,7 @@ def rank_score(left: SurfaceCloud, right: SurfaceCloud) -> float:
         starts=1,
         steps=_RANK_ICP_STEPS,
         symmetric=False,
+        index_factory=index_factory,
     )
 
 
@@ -165,14 +187,16 @@ def _align(
     starts: int,
     steps: int,
     symmetric: bool,
+    index_factory: IndexFactory | None,
 ) -> float:
     import numpy as np
     from scipy.spatial import KDTree  # pyright: ignore[reportMissingTypeStubs]
 
-    # A score needs distances only, never tie-exact indices, so the plain index
-    # suffices; one native thread keeps the caller's admission accounting.
-    left_index = KDTree(left.points)
-    right_index = KDTree(right.points) if symmetric else None
+    # ICP consumes neighbor indices as well as distances. An accelerated
+    # index must preserve SciPy's choice of neighbor on ties.
+    build = KDTree if index_factory is None else index_factory
+    left_index = build(left.points)
+    right_index = build(right.points) if symmetric else None
     # Keep the original axes last for exports that only moved the origin.
     # Query the 49 × 128 probes as one block. The stable order breaks exact
     # distance ties by the original hypothesis index, including across parities.
@@ -211,6 +235,11 @@ def _align(
     return best / ((left.spacing + right.spacing) / 2)
 
 
-def rejects(left: SurfaceCloud, right: SurfaceCloud) -> bool:
+def rejects(
+    left: SurfaceCloud,
+    right: SurfaceCloud,
+    *,
+    index_factory: IndexFactory | None = None,
+) -> bool:
     """Whether the pair is too far apart for any Evidence Class."""
-    return alignment_score(left, right) > REJECT_SCORE
+    return alignment_score(left, right, index_factory=index_factory) > REJECT_SCORE

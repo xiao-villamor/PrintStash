@@ -6,6 +6,8 @@
 
 use std::time::Instant;
 
+pub mod cloud;
+
 pub type Point = [f64; 3];
 pub type Triangle = [Point; 3];
 const LEAF: usize = 32;

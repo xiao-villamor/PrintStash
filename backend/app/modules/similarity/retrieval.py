@@ -233,6 +233,8 @@ def _cloud_order(
     """
     from printstash_core.mesh.similarity import cloud
 
+    from app.modules.media import native_proximity
+
     source = cloud.SurfaceCloud.decode(source_blob)
     decoded = {}
     for target in ranked[: limit * CLOUD_POOL_FACTOR]:
@@ -243,12 +245,19 @@ def _cloud_order(
     # exact scores (then IDs) already determine the complete survivor order.
     slots = int(limit * CLOUD_CONFIRM_FACTOR)
     targets = list(decoded)
+    index_factory = native_proximity.cloud_index_factory() if targets else None
     if len(targets) > slots:
-        targets.sort(key=lambda target: cloud.rank_score(source, decoded[target]))
+        targets.sort(
+            key=lambda target: cloud.rank_score(
+                source, decoded[target], index_factory=index_factory
+            )
+        )
     confirmed = []
     rejected = set()
     for target in targets[:slots]:
-        score = cloud.alignment_score(source, decoded[target])
+        score = cloud.alignment_score(
+            source, decoded[target], index_factory=index_factory
+        )
         if score > cloud.REJECT_SCORE:
             rejected.add(target)
         else:

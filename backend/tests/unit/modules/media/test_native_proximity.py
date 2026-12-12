@@ -1,10 +1,10 @@
-"""Surface verification must give the same evidence with either index."""
+"""Cloud ranking and surface verification must agree with the portable indexes."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
-from printstash_core.mesh.similarity import GeometryError
+from printstash_core.mesh.similarity import GeometryError, cloud
 from printstash_core.mesh.similarity.geometry import prepare_surface
 from printstash_core.mesh.similarity.proximity import SurfaceProximity
 from printstash_core.mesh.similarity.verification import verify_meshes
@@ -23,6 +23,37 @@ from tests.fixtures.native_extension import (
 
 
 class TestIndexFactory:
+    @pytest.mark.usefixtures("without_native_extension")
+    def test_keeps_cloud_alignment_portable_without_the_module(self):
+        assert native_proximity.cloud_index_factory() is None
+
+    @pytest.mark.usefixtures("with_native_extension")
+    def test_keeps_cloud_alignment_portable_with_an_old_module(self, monkeypatch):
+        module = native_render.kernels()
+        assert module is not None
+        monkeypatch.delattr(module, "CloudIndex")
+
+        assert native_proximity.cloud_index_factory() is None
+
+    @pytest.mark.usefixtures("with_native_extension")
+    def test_declines_a_different_cloud_distance_reduction(self, monkeypatch):
+        module = native_render.kernels()
+        assert module is not None
+        original = module.CloudIndex
+
+        class Incompatible:
+            def __init__(self, target):
+                self.index = original(target)
+
+            def query(self, samples):
+                distances, ids = self.index.query(samples)
+                wrong = np.nextafter(np.frombuffer(distances), np.inf)
+                return wrong.tobytes(), ids
+
+        monkeypatch.setattr(module, "CloudIndex", Incompatible)
+
+        assert native_proximity.cloud_index_factory() is None
+
     @pytest.mark.usefixtures("without_native_extension")
     def test_keeps_the_portable_index_without_an_extension(self):
         assert native_proximity.index_factory() is None
@@ -183,3 +214,93 @@ class TestNativeIndex:
 
         with pytest.raises(GeometryError, match="numeric_range"):
             factory(np.full((1, 3, 3), np.nan), None)
+
+
+@pytest.mark.usefixtures("with_native_extension")
+class TestCloudIndex:
+    def test_preserves_cloud_scores(self):
+        mesh = tetrahedron().subdivide().subdivide()
+        other = mesh.copy()
+        other.vertices[0] += [0.05, 0.02, -0.01]
+        left, right = (
+            cloud.surface_cloud(prepare_surface(m.vertices, m.faces))
+            for m in (mesh, other)
+        )
+        factory = native_proximity.cloud_index_factory()
+        assert factory is not None
+
+        for score in (cloud.rank_score, cloud.alignment_score, cloud.rejects):
+            assert score(left, right, index_factory=factory) == score(left, right)
+
+    def test_matches_every_orthogonal_probe(self):
+        from scipy.spatial import KDTree
+
+        rng = np.random.default_rng(42)
+        target = rng.normal(size=(512, 3))
+        samples = rng.normal(size=(49, 256, 3))[:, ::2]
+        expected = KDTree(target).query(samples, workers=1)
+        factory = native_proximity.cloud_index_factory()
+        assert factory is not None
+        index = factory(target)
+        target.fill(0)
+
+        distances, indices = index.query(samples, workers=1)
+
+        np.testing.assert_array_equal(distances, expected[0])
+        np.testing.assert_array_equal(indices, expected[1])
+
+    def test_defers_a_tied_neighbor_to_scipy(self):
+        from scipy.spatial import KDTree
+
+        target = np.zeros((512, 3))
+        target[:, 0] = np.arange(512) - 255.5
+        samples = np.zeros((2, 3))
+        samples[0, 0] = 4.5
+        module = native_render.kernels()
+        assert module is not None
+        assert module.CloudIndex(target).query(samples) is None
+        expected = KDTree(target).query(samples, workers=1)
+        factory = native_proximity.cloud_index_factory()
+        assert factory is not None
+        index = factory(target)
+        target.fill(0)
+
+        distances, indices = index.query(samples, workers=1)
+
+        np.testing.assert_array_equal(distances, expected[0])
+        np.testing.assert_array_equal(indices, expected[1])
+
+    @pytest.mark.parametrize(
+        "target",
+        [
+            np.ones((511, 3)),
+            np.ones((513, 3)),
+            np.ones((512, 2)),
+            np.ones((512, 6))[:, ::2],
+            np.full((512, 3), np.inf),
+        ],
+    )
+    def test_refuses_invalid_cloud_targets(self, target):
+        module = native_render.kernels()
+        assert module is not None
+
+        with pytest.raises(ValueError, match="invalid_cloud_target"):
+            module.CloudIndex(target)
+
+    @pytest.mark.parametrize(
+        "samples",
+        [
+            np.empty((0, 3)),
+            np.ones((49 * 128 + 1, 3)),
+            np.ones((1, 2)),
+            np.ones((6, 3))[::2],
+            np.full((1, 3), np.nan),
+        ],
+    )
+    def test_refuses_invalid_cloud_queries(self, samples):
+        module = native_render.kernels()
+        assert module is not None
+        index = module.CloudIndex(np.zeros((512, 3)))
+
+        with pytest.raises(ValueError, match="invalid_cloud_samples"):
+            index.query(samples)

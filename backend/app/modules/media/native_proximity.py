@@ -1,8 +1,9 @@
-"""Optional PyO3 index for closest-surface queries in the verification worker."""
+"""Optional PyO3 indexes for cloud alignment and closest-surface queries."""
 
 from __future__ import annotations
 
 import time
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from printstash_core.mesh.similarity import GeometryError
@@ -10,6 +11,11 @@ from printstash_core.mesh.similarity import GeometryError
 from app.modules.media import native_render
 
 if TYPE_CHECKING:
+    from typing import Literal
+
+    import numpy as np
+    from numpy.typing import NDArray
+    from printstash_core.mesh.similarity import cloud
     from printstash_core.mesh.similarity.proximity import Array, IndexFactory
 
 
@@ -64,3 +70,50 @@ def index_factory() -> IndexFactory | None:
             )
 
     return NativeIndex
+
+
+def cloud_index_factory() -> cloud.IndexFactory | None:
+    module = native_render.kernels()
+    build = getattr(module, "CloudIndex", None)
+    return _compatible_cloud_index(build) if callable(build) else None
+
+
+@lru_cache(maxsize=1)
+def _compatible_cloud_index(build: type) -> cloud.IndexFactory | None:
+    """Check the running SciPy distance reduction once per extension."""
+    import numpy as np
+    from printstash_core.mesh.similarity.cloud import CLOUD_POINTS
+    from scipy.spatial import KDTree
+
+    class NativeCloudIndex:
+        def __init__(self, target: Array):
+            # A deferred tie must see the same snapshot as the native tree.
+            self.points = np.array(target, dtype=np.float64, order="C", copy=True)
+            self.index = build(self.points)
+            self.portable = None
+
+        def query(
+            self, samples: Array, *, workers: Literal[1]
+        ) -> tuple[Array, NDArray[np.int64]]:
+            shape = samples.shape[:-1]
+            result = self.index.query(np.ascontiguousarray(samples).reshape(-1, 3))
+            if result is None:
+                # Equidistant targets can send ICP down different paths.
+                if self.portable is None:
+                    self.portable = KDTree(self.points)
+                distances, indices = self.portable.query(samples, workers=workers)
+                return np.asarray(distances), np.asarray(indices, dtype=np.int64)
+            distances, indices = result
+            return (
+                np.frombuffer(distances, dtype=np.float64).reshape(shape),
+                np.frombuffer(indices, dtype=np.int64).reshape(shape),
+            )
+
+    rng = np.random.default_rng(42)
+    points = rng.standard_normal((CLOUD_POINTS, 3))
+    samples = rng.standard_normal((256, 3))
+    expected = KDTree(points).query(samples, workers=1)
+    result = NativeCloudIndex(points).query(samples, workers=1)
+    if not all(np.array_equal(a, b) for a, b in zip(expected, result, strict=True)):
+        return None
+    return NativeCloudIndex
