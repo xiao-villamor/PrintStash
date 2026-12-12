@@ -118,20 +118,3 @@ class TestWithWorkers:
         self, split: dict[str, Any]
     ) -> None:
         assert split["worker"]["depends_on"]["api"]["condition"] == "service_healthy"
-
-
-class TestStatelessPool:
-    def test_replicas_run_without_a_vault_mount(self):
-        services = _render("replicas", PRINTSTASH_ROUTE_REPLICAS="true")["services"]
-        replica = services["replica"]
-        assert replica["environment"]["VAULT_API_SURFACE"] == "stateless"
-        assert replica["environment"]["VAULT_API_RUNS_JOBS"] == "false"
-        assert replica["deploy"]["replicas"] == 2
-        assert not replica.get("volumes")
-        assert not replica.get("ports")
-        assert services["frontend"]["environment"]["NGINX_STATELESS_API"] == "true"
-
-    def test_default_routes_stay_on_the_owner(self):
-        services = _render()["services"]
-        assert "replica" not in services
-        assert services["frontend"]["environment"]["NGINX_STATELESS_API"] == "false"

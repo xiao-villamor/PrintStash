@@ -155,7 +155,7 @@ class PostgresNotifyBus(InProcessBus):
             self._listener.cancel()
             try:
                 await self._listener
-            except (asyncio.CancelledError, Exception):
+            except asyncio.CancelledError, Exception:
                 pass
             self._listener = None
         await super().stop()
@@ -203,7 +203,7 @@ class PostgresNotifyBus(InProcessBus):
                         try:
                             envelope = json.loads(notice.payload)
                             await self._deliver(envelope["c"], envelope["p"])
-                        except (ValueError, KeyError, TypeError):
+                        except ValueError, KeyError, TypeError:
                             logger.warning("malformed realtime notice ignored")
             except asyncio.CancelledError:
                 raise
@@ -227,7 +227,7 @@ class PostgresNotifyBus(InProcessBus):
 def build_event_bus(*, listen: bool = True):
     """The bus this process publishes (and, for the API, delivers) through.
 
-    The PostgreSQL API role can publish to workers and replicas even when
+    The PostgreSQL API role can publish to workers and peers even when
     it executes Jobs itself. Unified installations deliver in memory.
     """
     from sqlalchemy.engine import make_url

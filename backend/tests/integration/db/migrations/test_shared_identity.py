@@ -28,7 +28,7 @@ class TestSharedIdentity:
         try:
             with Session(engine) as session:
                 user_id = build_user(session, "existing", auth_version=7).id
-            command.upgrade(config, "7b53130f518b")
+            command.upgrade(config, "cc29cf6481bd")
             with Session(engine) as session:
                 user = session.get(User, user_id)
                 assert user is not None

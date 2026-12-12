@@ -361,7 +361,7 @@ These defaults apply when the setting is omitted.
 | --- | --- | --- |
 | `VAULT_SETUP_MODE` | `disabled` in the API; `trusted_network` in Compose | How an unconfigured installation gets its first administrator. `trusted_network`: browser registration from the local network. `environment`: created at startup from `VAULT_SETUP_ADMIN_*`; the browser cannot register. `disabled`: no first-run path; use it for an internet-facing installation once set up. Contradicting combinations (credentials without `environment`, or `environment` without valid credentials) keep setup closed and the setup page names the variables to fix. |
 | `VAULT_SETUP_ALLOWED_HOSTS` | Empty | Extra comma-separated hostnames allowed for initial registration. Localhost, private addresses, `.local`, `.localhost`, and `.home.arpa` are already allowed. Tailscale names (`*.ts.net`) and `100.x` addresses must be listed here. |
-| `VAULT_ANALYTICS_URL` | `duckdb:///analytics/prints.duckdb` in the image and basic Compose, empty in advanced Compose and from-source installs | Enable the local projection with a DuckDB file inside `VAULT_DATA_ROOT`. Use one process with `VAULT_PROCESS_ROLE=all` and `VAULT_API_RUNS_JOBS=true`. From-source installs also need `uv sync --extra analytics`. Leave the URL empty for split workers or multiple API replicas. Inspect projection status in `/api/v1/health/details`. DuckDB publishes its x86-64 builds for x86-64-v3 CPUs (Haswell or newer); the amd64 image also carries a build for older CPUs and selects it at startup. A from-source install on an older CPU pauses analytics with the reason `unsupported_cpu`. Statistics uses the current DuckDB projection and reads the transactional vault while the projection is disabled, pending, or unavailable. |
+| `VAULT_ANALYTICS_URL` | `duckdb:///analytics/prints.duckdb` in the image and basic Compose, empty in advanced Compose and from-source installs | Enable the local projection with a DuckDB file inside `VAULT_DATA_ROOT`. Use one process with `VAULT_PROCESS_ROLE=all` and `VAULT_API_RUNS_JOBS=true`. From-source installs also need `uv sync --extra analytics`. Leave the URL empty for shared deployments. Inspect projection status in `/api/v1/health/details`. DuckDB publishes its x86-64 builds for x86-64-v3 CPUs (Haswell or newer); the amd64 image also carries a build for older CPUs and selects it at startup. A from-source install on an older CPU pauses analytics with the reason `unsupported_cpu`. Statistics uses the current DuckDB projection and reads the transactional vault while the projection is disabled, pending, or unavailable. |
 | `VAULT_ANALYTICS_TELEMETRY_ENABLED` | `true` in basic Compose, `false` elsewhere | Record printer telemetry into the DuckDB projection. An administrator can override it in first-run setup (**Record printer telemetry**) or under **Settings → Maintenance → Printer telemetry sampling**. |
 | `VAULT_ANALYTICS_TELEMETRY_INTERVAL` | `30s` | How often each printer with live status is sampled: `5s`, `15s`, `30s` or `60s`. Each sample is one background Job and one row per printer, so a longer interval stores less and does less idle work. Charts never offer a step shorter than the interval. Overridden by the Settings choice. |
 | `VAULT_ANALYTICS_TELEMETRY_RETENTION` | `90d` | Default retention for printer telemetry. Use `forever` or a duration between `1d` and `3650d`. An administrator can override or restore the default under **Settings → Maintenance → Printer telemetry retention**. Shortening deletes expired readings in the background. |
@@ -469,10 +469,9 @@ to 2% of a core.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `VAULT_PROCESS_ROLE` | `all` | `all` runs HTTP and every background Job; `api` serves HTTP with optional workers and replicas. |
-| `VAULT_API_SURFACE` | `full` | One full owner per vault. The advanced [replica pool](#stateless-api-replicas) sets `stateless` on its database-only HTTP processes. |
+| `VAULT_PROCESS_ROLE` | `all` | `all` runs HTTP and every background Job; `api` serves the complete HTTP application with optional [workers](#background-work-and-workers). |
 | `VAULT_API_RUNS_JOBS` | `true` | With `api`, whether the API also runs Jobs; `false` leaves them to the workers. |
-| `VAULT_SHARED_STORAGE` | `false` | Declares that every process mounts the same volumes; required with workers. |
+| `VAULT_SHARED_STORAGE` | `false` | Confirms that all processes use the same volumes and file locks. Required for [shared deployments](#stateless-backend). |
 | `VAULT_MAX_RENDER_JOBS` | one per usable CPU, no more than fit the native memory pool (640 MiB each), 1–8 | Native mesh job slots across processes sharing a local data root. Usable CPUs include the container's CPU limit (`--cpus`, `cpus:`), with positive fractional quotas rounded up to whole CPUs; the pool is `VAULT_MESH_MEMORY_BUDGET_FRACTION` of the detected memory limit. Full-pool memory claims run alone; other claims may overlap within the same budget. It is also the default number of similarity pairs verified at once (one slot shortlisting), unless `VAULT_JOBS_SIMILARITY_CONCURRENCY` is set. An explicit value also limits local AI inference in each process, which otherwise runs one per two CPUs (1–4). Set `1` to render strictly one at a time. Settings → Background work → Worker settings → *Models processed at once* overrides it from the UI, up to what the pool fits, and applies at once; separate worker processes apply it when they restart. |
 | `VAULT_JOBS_INGEST_CONCURRENCY` | `2` | Uploads and imports committed at once. |
 | `VAULT_JOBS_PERIODIC_CONCURRENCY` | `1` | Short scheduled upkeep at once: printer telemetry samples and summaries, and background-work housekeeping. They have their own lane, `periodic`, so a long library scan, backup or audit on the `maintenance` lane does not hold them back. |
@@ -636,7 +635,6 @@ same `/data` volume, so the worker that commits an upload reads what the API
 staged, and local AI Search models (`/data/ai-models`) are there for workers
 embedding while indexing and for a download wherever its Job runs. A worker
 refuses to start on SQLite or without `VAULT_SHARED_STORAGE=true`, saying why.
-Keep exactly one full API container per vault.
 
 A worker waits until the API has finished first-run setup before it binds the
 vault, so workers can be started together with a fresh API.
@@ -646,74 +644,36 @@ The engine keeps its own state beside the vault database (SQLite) or in the
 after a restore. Tuning settings are listed in
 [configuration defaults](../backend/app/core/config.py).
 
-## Stateless API replicas
+## Stateless backend
 
-Use the optional `replicas` profile to distribute concurrent sign-ins, Library
-browsing and Model edits within **one vault**. Start with one full API and
-PostgreSQL. The default installation still uses one process and local storage.
-A vault is the administrative and backup boundary. Keep independent customers
-in separately provisioned vaults.
+Every HTTP process serves the same routes. A client can sign in, send upload
+chunks and finish an upload across process restarts without session affinity.
+The database holds revocations, one-use socket tickets, rate limits, setup
+and upload records, Jobs and printer observations. During restore, recovery
+login keeps a separate attempt window in staging so the vault stays read-only.
+Use the ETag returned by a read in `If-Match` on edits that support it. On
+HTTP 412, fetch the current version before retrying.
 
-| Destination | Operations |
-| --- | --- |
-| Stateless pool | Login, refresh, logout, current account, events tickets and WebSocket, Job list and detail, collection navigation and lookup, tags, Model list, browse, facets, outliner, detail, provenance reads, metadata edits and stars |
-| Full API | All other requests including setup, OIDC, administration, storage, uploads, downloads, printers, watches, Job commands, backup, restore and MCP |
+The default SQLite installation keeps its exclusive process lock. Preserve
+the database and data root when replacing the process. For overlapping HTTP
+processes, use PostgreSQL, `VAULT_PROCESS_ROLE=api` and
+`VAULT_SHARED_STORAGE=true`. Keep background work enabled unless workers run
+it. Leave `VAULT_ANALYTICS_URL` empty. Run the same build with matching
+settings, signing and encryption keys. Mount the same persistent data root,
+staging, backup and Library paths everywhere, including when S3 holds the
+managed files. The filesystem must support cross-host POSIX file locking
+(`flock`) and atomic rename. The storage flag declares that guarantee.
 
-Each replica uses the existing handlers and permissions. A replica has no
-vault mount, printer connections or Job executor. It will refuse startup
-until the owner has migrated and configured the database. Keep one full API
-because it owns startup recovery and may retire a previous owner's work.
-Workers still share staging with that owner.
+Open camera streams, WebSockets and printer connections last for the life of
+the connection. Reconnect and refresh after a disconnect. Supervisors reclaim
+released subscriptions on reconciliation. Fleet ignores observations older
+than two minutes or from an earlier printer configuration.
 
-### Enable the pool
-
-1. Configure the PostgreSQL URL in the advanced file as described above.
-   Set `VAULT_PROCESS_ROLE=api` on the owner so its events reach every process.
-   Leave `VAULT_API_RUNS_JOBS=true` unless you have separate workers. Leave
-   embedded DuckDB disabled. Use the same image version throughout.
-2. Provide the vault's existing `VAULT_SECRETS_KEY` to all processes. If the
-   installation generated a key file, use its existing contents securely.
-   Replacing that key would make saved credentials unreadable. Keep
-   `VAULT_JWT_SECRET` identical or let every process read the owner's persisted
-   signing key. Complete first-run setup on the full API.
-3. Start the pool with routing disabled. The advanced file sets
-   `VAULT_API_SURFACE=stateless`, `VAULT_PROCESS_ROLE=api` and
-   `VAULT_API_RUNS_JOBS=false` on replicas only.
-
-```bash
-docker compose -f docker-compose.advanced.yml --profile postgres --profile replicas up -d --wait
-```
-
-4. Once healthy, set `PRINTSTASH_ROUTE_REPLICAS=true` in `.env` and repeat
-   the command. `PRINTSTASH_API_REPLICAS` defaults to 2. Include
-   `--profile workers` in both commands when using workers. The bundled
-   advanced proxy resolves the replica service through Docker DNS. No sticky
-   sessions are needed. Keep the proxy's trusted client IP settings consistent
-   across services to avoid grouping all clients into a single rate window.
-
-Use the ETag returned by `GET /api/v1/models/{id}` as `If-Match` on Model
-PATCH requests. Replicas return 428 for a missing version and 412 for a stale
-one. Refetch and reconcile the user's draft before resubmitting. The full
-API retains the optional legacy contract. Upgrade older clients before
-enabling routing.
-
-### Operations
-
-PostgreSQL coordinates the per-IP login and refresh windows, one-use socket
-tickets, and restore admission. A replica holds an additional asynchronous
-database connection per active HTTP request or WebSocket handshake. Account
-for both connection pools, each event listener, the owner and workers when
-sizing PostgreSQL. Monitor latency and connection waits before increasing the
-replica count. An open socket belongs to the accepting process. After a
-disconnect, obtain a fresh ticket and refetch state on resync.
-
-Set `PRINTSTASH_ROUTE_REPLICAS=false` and recreate the frontend before draining
-replicas. Stop replicas before upgrades or restoring a vault. A restore fence
-blocks new traffic and waits for admitted requests. A changed database epoch
-keeps old replicas unavailable. Restart replicas after restore, key rotation
-or configuration changes, verify their internal `GET /api/v1/health` returns
-200, then re-enable routing. The proxy does not replay a failed write on the
-owner. Check the persisted result before retrying.
+Schedule upgrades, restores and storage cutovers in a maintenance window.
+Drain traffic and stop other processes before replacing the database or
+changing the schema. A busy vault can return HTTP 503 with `Retry-After`.
+All accounts still belong to one vault. Use separate databases, keys and
+storage roots for independent customer vaults.
 
 ## Other Compose files
 

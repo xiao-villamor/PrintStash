@@ -50,10 +50,10 @@ def consume(ticket: str, scope: str) -> int | None:
             delete(WebSocketTicket)
             .where(col(WebSocketTicket.digest) == _digest(ticket))
             .returning(
-                WebSocketTicket.user_id,
-                WebSocketTicket.auth_version,
-                WebSocketTicket.scope,
-                WebSocketTicket.expires_at,
+                col(WebSocketTicket.user_id),
+                col(WebSocketTicket.auth_version),
+                col(WebSocketTicket.scope),
+                col(WebSocketTicket.expires_at),
             )
         ).one_or_none()
         session.commit()

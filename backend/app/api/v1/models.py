@@ -214,16 +214,11 @@ def _reject_retired_group_queries(request: Request) -> None:
         raise HTTPException(status_code=422, detail="model_filters_invalid")
 
 
-def _model_router() -> APIRouter:
-    return APIRouter(
-        prefix="/models",
-        tags=["models"],
-        dependencies=[Depends(_reject_retired_group_queries)],
-    )
-
-
-router = _model_router()
-catalog_router = _model_router()
+router = APIRouter(
+    prefix="/models",
+    tags=["models"],
+    dependencies=[Depends(_reject_retired_group_queries)],
+)
 
 
 def _model_filters(**values) -> ModelFilters:
@@ -301,7 +296,7 @@ def _detail_or_404(session: Session, model_id: int, user: User) -> ModelRead:
     return view
 
 
-@catalog_router.get(
+@router.get(
     "",
     response_model=List[ModelListItem],
     summary="List models",
@@ -389,7 +384,7 @@ def list_models(
     )
 
 
-@catalog_router.get(
+@router.get(
     "/browse/revision",
     response_model=BrowseRevisionRead,
     summary="Check library catalog and authorization revisions",
@@ -401,7 +396,7 @@ def browse_revision(
     return models_browse.revision(session)
 
 
-@catalog_router.get(
+@router.get(
     "/browse/thumbnails",
     response_model=BrowseThumbnailsRead,
     summary="Read bounded authorized thumbnail arrivals without rebuilding cards",
@@ -414,7 +409,7 @@ def browse_thumbnails(
     return models_browse.thumbnail_items(session, current_user, query.model_id)
 
 
-@catalog_router.get(
+@router.get(
     "/browse/collection-preview",
     response_model=CollectionPreviewRead,
     summary="Read four authorized collection cover references without card metadata",
@@ -427,7 +422,7 @@ def collection_preview(
     return models_browse.collection_preview(session, current_user, query.collection)
 
 
-@catalog_router.get(
+@router.get(
     "/browse", response_model=BrowsePage, summary="Revision-checked mixed library cards"
 )
 def browse_models(
@@ -438,7 +433,7 @@ def browse_models(
     return models_browse.page_items(session, current_user, query)
 
 
-@catalog_router.get(
+@router.get(
     "/page",
     response_model=ModelPageRead,
     summary="List a globally sorted cursor page of Models",
@@ -518,7 +513,7 @@ def page_models(
         raise
 
 
-@catalog_router.get(
+@router.get(
     "/outliner",
     response_model=list[OutlinerModelRead],
     summary="List lightweight Model leaves for the desktop outliner",
@@ -581,7 +576,7 @@ def outliner_models(
     )
 
 
-@catalog_router.get("/facets", response_model=ModelFacetsRead)
+@router.get("/facets", response_model=ModelFacetsRead)
 def model_facets(
     collection: Optional[str] = Query(None),
     direct: bool = Query(False),
@@ -644,7 +639,7 @@ def model_facets(
     )
 
 
-@catalog_router.put(
+@router.put(
     "/{model_id}/star",
     response_model=ModelStarRead,
     dependencies=[Depends(require_auth)],
@@ -659,7 +654,7 @@ def star_model(
     )
 
 
-@catalog_router.delete(
+@router.delete(
     "/{model_id}/star",
     response_model=ModelStarRead,
     dependencies=[Depends(require_auth)],
@@ -974,7 +969,7 @@ def purge_expired_trash(
     )
 
 
-@catalog_router.get(
+@router.get(
     "/{model_id}",
     response_model=ModelRead,
     summary="Get model detail with files and metadata",
@@ -993,7 +988,7 @@ def get_model(
     return result
 
 
-@catalog_router.get(
+@router.get(
     "/{model_id}/provenance",
     response_model=ModelProvenanceRead,
     summary="Get model capture provenance",
@@ -1831,7 +1826,7 @@ def batch_delete_models(
     )
 
 
-@catalog_router.patch(
+@router.patch(
     "/{model_id}",
     response_model=ModelRead,
     dependencies=[Depends(require_auth)],

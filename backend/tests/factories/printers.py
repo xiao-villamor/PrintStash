@@ -356,3 +356,21 @@ def build_notification_delivery(
             **overrides,
         ),
     )
+
+
+def record_observation(
+    session: Session, printer: Printer, snapshot: dict, *, active=None, received=None
+) -> None:
+    from app.core.time import utcnow
+    from app.modules.printing.observations import record
+
+    assert printer.id is not None
+    record(
+        session,
+        printer.id,
+        snapshot,
+        active,
+        received=received or utcnow(),
+        version=printer.edit_version,
+        epoch=printer.edit_epoch,
+    )

@@ -30,7 +30,6 @@ COPY security-headers.conf /etc/nginx/security-headers.conf
 # Set to the per-file number, nginx rejects a file *at* the documented limit with
 # an HTML 413 the SPA cannot read, before the API can say `upload_too_large`.
 ENV NGINX_CLIENT_MAX_BODY_SIZE=528m
-ENV NGINX_STATELESS_API=false
 
 EXPOSE 3000
 

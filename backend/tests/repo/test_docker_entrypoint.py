@@ -667,19 +667,6 @@ class TestDockerEntrypointRole:
         assert result.returncode == 0, result.stderr
         assert _steps(log) == ["migration", "server"]
 
-    def test_a_stateless_api_never_migrates(self, tmp_path: Path) -> None:
-        script, log, fake_bin, server = _entrypoint_harness(tmp_path)
-        result = _run_entrypoint(
-            script,
-            fake_bin,
-            server,
-            tmp_path=tmp_path,
-            role="api",
-            overrides={"VAULT_API_SURFACE": "stateless"},
-        )
-        assert result.returncode == 0, result.stderr
-        assert _steps(log) == ["server"]
-
     def test_a_worker_never_migrates(self, tmp_path: Path) -> None:
         script, log, fake_bin, server = _entrypoint_harness(tmp_path)
 

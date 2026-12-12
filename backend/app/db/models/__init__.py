@@ -300,6 +300,9 @@ from .printing import (
     PrinterMaterialSlot as PrinterMaterialSlot,
 )
 from .printing import (
+    PrinterObservation as PrinterObservation,
+)
+from .printing import (
     PrinterProfile as PrinterProfile,
 )
 from .printing import (

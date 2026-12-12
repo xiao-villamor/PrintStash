@@ -21,7 +21,6 @@ Dockerfile and invisible until somebody scans the host.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
@@ -35,27 +34,6 @@ def _root() -> Path:
 
 
 class TestFrontendNginxConf:
-    @pytest.mark.parametrize(
-        ("request_line", "uses_pool"),
-        [
-            ("true:GET:/api/v1/models/browse", True),
-            ("true:PATCH:/api/v1/models/7", True),
-            ("true:GET:/api/v1/events/ws", True),
-            ("true:DELETE:/api/v1/models/7", False),
-            ("true:POST:/api/v1/jobs/7/retry", False),
-            ("true:GET:/api/v1/printers/7/ws", False),
-            ("false:GET:/api/v1/models/7", False),
-        ],
-    )
-    def test_replica_routing_respects_method(self, request_line, uses_pool):
-        conf = (_root() / "frontend" / "nginx.conf").read_text()
-        rules = conf.split(
-            'map "${NGINX_STATELESS_API}:$request_method:$uri" $ps_backend {', 1
-        )[1].split("}", 1)[0]
-        patterns = re.findall(r"~(\S+) replica:8000;", rules)
-        assert "default ps_owner;" in rules
-        assert any(re.match(pattern, request_line) for pattern in patterns) == uses_pool
-
     def test_frontend_nginx_uses_runtime_upload_limit_template(self) -> None:
         conf = (_root() / "frontend" / "nginx.conf").read_text()
 

@@ -17,7 +17,13 @@ from printstash_core.mesh.preview_profile import ThumbnailSupersample
 from sqlalchemy import func
 from sqlmodel import Session, col, select
 
-from app.core.config import DEFAULT_JWT_SECRET, _overlay, ensure_dirs, settings
+from app.core.config import (
+    DEFAULT_JWT_SECRET,
+    _overlay,
+    _overlay_lock,
+    ensure_dirs,
+    settings,
+)
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import File, LibraryRevision, SystemConfig, User
@@ -274,17 +280,22 @@ def apply_overlay(session: Session) -> None:
         for key in ("secrets_key", "secrets_key_file")
         if key in _overlay
     }
-    _overlay.clear()
-    _merge_config_overlay(config)
-    from app.modules.administration.artifact_cache_config import apply_cache_overlay
-    from app.modules.administration.mesh_workers_config import (
-        apply_mesh_workers_overlay,
-    )
-
-    apply_cache_overlay(config)
-    apply_mesh_workers_overlay(config)
-    apply_environment_storage_provider(session)
-    _overlay.update(secret_overrides)
+    with _overlay_lock:
+        previous = _overlay.copy()
+        try:
+            _overlay.clear()
+            _overlay.update(secret_overrides)
+            if config.jwt_secret and settings.frozen.jwt_secret.strip() in (
+                "",
+                DEFAULT_JWT_SECRET,
+            ):
+                _overlay["jwt_secret"] = config.jwt_secret
+            _apply_runtime_fields(config)
+            apply_environment_storage_provider(session)
+        except BaseException:
+            _overlay.clear()
+            _overlay.update(previous)
+            raise
 
 
 def apply_environment_storage_provider(session: Session) -> None:
@@ -429,6 +440,11 @@ def _typed_environment_provider_config() -> dict[str, object]:
 
 def activate_config(config: SystemConfig) -> None:
     """Merge a newly committed config into live runtime state."""
+    _apply_runtime_fields(config)
+    ensure_dirs()
+
+
+def _apply_runtime_fields(config: SystemConfig) -> None:
     _merge_config_overlay(config)
     from app.modules.administration.artifact_cache_config import apply_cache_overlay
     from app.modules.administration.mesh_workers_config import (
@@ -437,7 +453,6 @@ def activate_config(config: SystemConfig) -> None:
 
     apply_cache_overlay(config)
     apply_mesh_workers_overlay(config)
-    ensure_dirs()
 
 
 def publish_config_edit(config: SystemConfig, fields: frozenset[str]) -> None:

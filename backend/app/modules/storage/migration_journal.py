@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from functools import lru_cache
 from pathlib import Path
 from threading import RLock
 
@@ -63,22 +64,28 @@ def events() -> list[dict[str, object]]:
     return result
 
 
-def inspect_before_writes() -> bool:
-    """Any incomplete/invalid intent requires recovery before new writes."""
-    from app.runtime.maintenance import hold_restore_maintenance
+def retains_source() -> bool:
+    """The fsynced baseline protects the source until a terminal receipt.
 
+    Use the same evidence across processes and restarts. Completed journals
+    can be large, so only parse them again after the file changes.
+    """
+    path = journal_path()
     try:
-        evidence = events()
-        latest = {}
-        for event in evidence:
-            if event["phase"] != "first_write":
-                latest[event["run_id"]] = event["phase"]
-        unresolved = any(
-            phase not in {"complete", "discarded", "aborted"}
-            for phase in latest.values()
-        )
-    except (OSError, ValueError, UnicodeError):
-        unresolved = True
-    if unresolved:
-        hold_restore_maintenance()
-    return unresolved
+        info = path.stat()
+        return _unresolved(path, info.st_ino, info.st_size, info.st_mtime_ns)
+    except FileNotFoundError:
+        return False
+    except OSError, ValueError, UnicodeError:
+        return True
+
+
+@lru_cache(maxsize=1)
+def _unresolved(path: Path, inode: int, size: int, modified: int) -> bool:
+    latest = {}
+    for event in events():
+        if event["phase"] != "first_write":
+            latest[event["run_id"]] = event["phase"]
+    return any(
+        phase not in {"complete", "discarded", "aborted"} for phase in latest.values()
+    )

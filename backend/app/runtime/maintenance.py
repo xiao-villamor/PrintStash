@@ -22,17 +22,16 @@ The fences are:
   checking for the other, so of two racing processes at least one sees the
   other and backs off.
 
-Storage-configuration activation and database-connection fencing stay
-process-local: they only ever run inside the API process that serves the
-configuration and restore routes, and they are covered by the restore fence
-for every other process.
+Each process drains its own database connections. Shared HTTP deployments
+also hold a volume lease through response streaming so that a storage
+activation or database replacement cannot overlap another process's reads.
 """
 
 from __future__ import annotations
 
 import threading
 import time
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
 from typing import TYPE_CHECKING, Callable, Iterator, ParamSpec, TypeVar
@@ -58,7 +57,7 @@ _restore_gate = threading.Event()
 _mutation_condition = threading.Condition()
 _active_mutations = 0
 _active_foreground_mutations = 0
-_mutation_observer: Callable[[], None] | None = None
+_mutation_observer: Callable[[bool], None] | None = None
 
 backup_operation_lock = threading.RLock()
 _backup_depth = threading.local()
@@ -94,8 +93,8 @@ def _backend_name(url: str) -> str:
 _BACKENDS: dict[str, str] = {}
 
 
-def observe_mutations(observer: Callable[[], None] | None) -> None:
-    """Composition hook for a durable activation owner's first-write marker."""
+def observe_mutations(observer: Callable[[bool], None] | None) -> None:
+    """Pass whether HTTP admission has already refreshed this vault."""
     global _mutation_observer
     _mutation_observer = observer
 
@@ -144,7 +143,7 @@ def begin_mutating_operation(*, foreground: bool = False) -> bool:
         return False
     try:
         if _mutation_observer is not None:
-            _mutation_observer()
+            _mutation_observer(foreground)
     except Exception:
         end_mutating_operation(foreground=foreground)
         raise
@@ -168,53 +167,6 @@ def foreground_mutations_pending() -> bool:
         return _active_foreground_mutations > 0
 
 
-# Stateless replicas have no executor heartbeat. A transaction-scoped lock
-# covers even commands that commit several sessions. Take it BEFORE reading
-# the restore fence. The owner checks for readers AFTER committing its fence.
-_REPLICA_DRAIN_KEY = 72816409532
-
-
-@asynccontextmanager
-async def replica_admission(epoch: str):
-    from sqlalchemy import func
-    from sqlmodel import col, select
-
-    from app.db.models import LibraryRevision, WorkFence
-    from app.db.session import get_async_session_factory
-    from app.modules.work import fences
-
-    async with get_async_session_factory().async_session() as session:
-        await session.execute(
-            select(func.pg_advisory_xact_lock_shared(_REPLICA_DRAIN_KEY))
-        )
-        blocked = (
-            select(WorkFence.name)
-            .where(
-                col(WorkFence.name) == fences.RESTORE,
-                col(WorkFence.expires_at)
-                > func.timezone("UTC", func.clock_timestamp()),
-            )
-            .exists()
-        )
-        current = await session.scalar(
-            select(LibraryRevision.epoch).where(col(LibraryRevision.id) == 1, ~blocked)
-        )
-        yield current == epoch
-
-
-def _replicas_drained() -> bool:
-    from sqlalchemy import func, select
-
-    from app.db.session import get_session_factory
-
-    with get_session_factory().scoped_session() as session:
-        if session.get_bind().dialect.name == "sqlite":
-            return True
-        return bool(
-            session.scalar(select(func.pg_try_advisory_xact_lock(_REPLICA_DRAIN_KEY)))
-        )
-
-
 def _others_drained(acquired_at) -> bool:
     """Every other live executor heartbeated after the fence with nothing active."""
     from app.modules.work import executors
@@ -229,7 +181,7 @@ def _others_drained(acquired_at) -> bool:
             return False
         if row.active_mutations:
             return False
-    return _replicas_drained()
+    return True
 
 
 def begin_restore_maintenance() -> None:
@@ -277,6 +229,16 @@ def end_restore_maintenance() -> None:
         fences.release(fences.RESTORE, holder=_holder())
     except Exception:  # noqa: BLE001 - an unreleased fence expires on its own
         logger.warning("restore fence release failed; it will expire")
+
+
+def inspect_migration_recovery() -> bool:
+    """Hold startup writes when the vault journal requires recovery."""
+    from app.modules.storage.migration_journal import retains_source
+
+    if not retains_source():
+        return False
+    hold_restore_maintenance()
+    return True
 
 
 def hold_restore_maintenance() -> None:
@@ -390,11 +352,12 @@ def _fence_stack() -> list[str | None]:
 def begin_destructive_operation(*, _backend: object | None = None) -> bool:
     """Admit a delete, move or replacement when no capture is pinned anywhere."""
     global _active_destructive
+    from app.modules.storage.migration_journal import retains_source
     from app.modules.work import fences
 
     isolated = _backend is not None and _retained_destination.get() is _backend
     with _retention_condition:
-        if _storage_retentions and not isolated:
+        if not isolated and (_storage_retentions or retains_source()):
             return False
         _active_destructive += 1
     if isolated or not _shared_database():
@@ -405,7 +368,10 @@ def begin_destructive_operation(*, _backend: object | None = None) -> bool:
     name = fences.acquire_shared(
         fences.DESTRUCTIVE_PREFIX, holder=_holder(), reason="storage_mutation"
     )
-    if fences.any_held(fences.RETENTION_PREFIX, except_holder=_holder()):
+    if (
+        fences.any_held(fences.RETENTION_PREFIX, except_holder=_holder())
+        or retains_source()
+    ):
         fences.release(name, holder=_holder())
         with _retention_condition:
             _active_destructive -= 1
@@ -544,6 +510,7 @@ __all__ = [
     "guarded_storage_configuration",
     "guarded_storage_destruction",
     "hold_restore_maintenance",
+    "inspect_migration_recovery",
     "observe_mutations",
     "release_database_connections",
     "require_database_connection_admission",

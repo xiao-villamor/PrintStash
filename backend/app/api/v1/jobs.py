@@ -41,7 +41,6 @@ from app.modules.work.jobs import jobs
 from app.schemas.jobs import JobStatus
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
-read_router = APIRouter(prefix="/jobs", tags=["jobs"])
 events_router = APIRouter(prefix="/events", tags=["jobs"])
 
 _MAX_TRACKED = 50
@@ -52,7 +51,7 @@ _MAX_SUBSCRIPTIONS = 64
 _MAX_SUBSCRIPTION_REQUESTS = 256
 
 
-@read_router.get(
+@router.get(
     "",
     response_model=list[JobStatus],
     summary="List active and recent Jobs",
@@ -93,7 +92,7 @@ def _visible(job_id: str, user: User) -> JobStatus:
     return status
 
 
-@read_router.get("/{job_id}", response_model=JobStatus, summary="Get one Job")
+@router.get("/{job_id}", response_model=JobStatus, summary="Get one Job")
 @allow_scoped_api_key(ApiKeyOperation.UPLOAD)
 def get_job(
     job_id: str,

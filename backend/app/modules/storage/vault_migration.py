@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import timedelta
 from pathlib import Path
@@ -15,6 +15,7 @@ from sqlmodel import Session, select
 
 from app.core.config import settings
 from app.core.time import ensure_utc, utcnow
+from app.core.topology import shared_runtime, try_lease
 from app.db.models import (
     ArtifactDerivative,
     ArtifactUploadSession,
@@ -77,7 +78,6 @@ from app.runtime.maintenance import (
 from app.schemas.vault_migration import MigrationPolicy
 
 _lock = RLock()
-_retentions: dict[str, AbstractContextManager] = {}
 
 
 @contextmanager
@@ -138,17 +138,18 @@ def _source_config(session: Session) -> str:
     return _json(parse_provider_config(payload).model_dump(mode="json"))
 
 
-def _retain(run_id: str) -> None:
-    if run_id not in _retentions:
-        guard = retain_storage_objects()
-        guard.__enter__()
-        _retentions[run_id] = guard
-
-
-def _release(run_id: str) -> None:
-    guard = _retentions.pop(run_id, None)
-    if guard:
-        guard.__exit__(None, None, None)
+@contextmanager
+def _migration_operation():
+    """Only one control operation or copy batch advances a vault at once."""
+    with _lock:
+        if not shared_runtime():
+            yield
+            return
+        lease = try_lease("migration")
+        if lease is None:
+            raise ValueError("migration_operation_in_progress")
+        with lease:
+            yield
 
 
 def _objects(session: Session, run_id: str) -> list[VaultMigrationObject]:
@@ -198,7 +199,7 @@ class VaultMigrations:
         actor_id: int | None = None,
         policy: dict | None = None,
     ) -> dict[str, object]:
-        with _lock:
+        with _migration_operation():
             if restore_in_progress():
                 raise ValueError("migration_recovery_required")
             with self.factory.scoped_session() as session:
@@ -466,7 +467,13 @@ class VaultMigrations:
         return self.capacity.reserve(operation_id, resources, durable=True)
 
     def start(self, run_id: str, plan_digest: str) -> dict[str, object]:
-        with _lock, self.factory.scoped_session() as session:
+        # Bridge the first census through the durable baseline. Subsequent
+        # operations read retention from the journal, even after a crash.
+        with (
+            _migration_operation(),
+            retain_storage_objects(),
+            self.factory.scoped_session() as session,
+        ):
             run = self._run(session, run_id)
             if (
                 run.state != "planned"
@@ -479,7 +486,6 @@ class VaultMigrations:
                 or generations.current_epoch() != run.source_epoch
             ):
                 raise ValueError("migration_source_generation_changed")
-            _retain(run.id)
             source = get_bound_backend()
             candidate = build_configured_backend(
                 parse_provider_config(json.loads(run.destination_config))
@@ -508,7 +514,7 @@ class VaultMigrations:
         return self.get(run_id)
 
     def resume(self, run_id: str, *, failed_only: bool = False) -> dict[str, object]:
-        with _lock, self.factory.scoped_session() as session:
+        with _migration_operation(), self.factory.scoped_session() as session:
             run = self._run(session, run_id)
             if restore_in_progress():
                 raise ValueError("migration_recovery_required")
@@ -527,7 +533,6 @@ class VaultMigrations:
                 obj.state = "copied" if obj.destination_receipt else "pending"
                 obj.error_code = None
                 session.add(obj)
-            _retain(run_id)
             transition(session, run, "copying")
             session.commit()
         return self.get(run_id)
@@ -549,7 +554,7 @@ class VaultMigrations:
     def advance(self, run_id: str, *, batch_size: int = 16) -> dict[str, object]:
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
-        with _lock:
+        with _migration_operation():
             try:
                 with self.factory.scoped_session() as session:
                     run = self._run(session, run_id)
@@ -571,7 +576,6 @@ class VaultMigrations:
                     ):
                         candidate.ensure_setup()
                     policy = MigrationPolicy.model_validate_json(run.policy_json)
-                    _retain(run_id)
                     pending = [
                         obj.id
                         for obj in _objects(session, run_id)
@@ -759,7 +763,7 @@ class VaultMigrations:
             session.commit()
 
     def cutover(self, run_id: str) -> dict[str, object]:
-        with _lock:
+        with _migration_operation():
             with self.factory.scoped_session() as session:
                 run = self._run(session, run_id)
                 if run.state not in {"copying", "ready", "paused"}:
@@ -925,7 +929,6 @@ class VaultMigrations:
                 migration_journal.append(
                     {"phase": "complete", "run_id": run_id, "nonce": nonce}
                 )
-                _release(run_id)
                 self.capacity.release("vault-migration:" + run_id)
                 end_restore_maintenance()
             except Exception as exc:
@@ -1002,7 +1005,7 @@ class VaultMigrations:
         Missing or conflicting evidence remains in maintenance. A destination
         epoch is never rolled back automatically, including before first write.
         """
-        with _lock, _drained_recovery(), generations.activation():
+        with _migration_operation(), _drained_recovery(), generations.activation():
             activated = False
             evidence = [
                 event
@@ -1100,7 +1103,6 @@ class VaultMigrations:
                                 obj.destination_receipt = _json(event["receipt"])
                                 obj.state = "copied"
                                 session.add(obj)
-                    _retain(run_id)
                     if run.state != "paused":
                         transition(session, run, "recovery_required")
                         transition(session, run, "paused", retryable=True)
@@ -1133,7 +1135,6 @@ class VaultMigrations:
                     migration_journal.append(
                         {"phase": "complete", "run_id": run_id, "nonce": nonce}
                     )
-                    _release(run_id)
                     self.capacity.release("vault-migration:" + run_id)
                 except Exception:
                     hold_restore_maintenance()
@@ -1144,7 +1145,7 @@ class VaultMigrations:
         return self.get(run_id)
 
     def full_audit(self, run_id: str) -> dict[str, object]:
-        with _lock:
+        with _migration_operation():
             with self.factory.scoped_session() as session:
                 run = self._run(session, run_id)
                 if (
@@ -1165,7 +1166,7 @@ class VaultMigrations:
     def retain(
         self, run_id: str, *, remove_credentials: bool = False
     ) -> dict[str, object]:
-        with _lock, self.factory.scoped_session() as session:
+        with _migration_operation(), self.factory.scoped_session() as session:
             run = self._run(session, run_id)
             if run.state != "active":
                 raise ValueError("migration_destination_not_active")
@@ -1188,7 +1189,7 @@ class VaultMigrations:
         backup_id: str | None = None,
         backup_source_ref: str | None = None,
     ) -> dict[str, object]:
-        with _lock:
+        with _migration_operation():
             if confirmation != run_id:
                 raise ValueError("migration_cleanup_confirmation_required")
             with self.factory.scoped_session() as session:
@@ -1313,7 +1314,6 @@ class VaultMigrations:
                 )
                 session.commit()
                 if not source and not findings:
-                    _release(run_id)
                     migration_journal.append(
                         {
                             "phase": "discarded",

@@ -78,7 +78,7 @@ class TestUnknownDispatchLane:
                         ), plan
                         assert [
                             row.job.id
-                            for row in read_overview(session, operator, {}).attention
+                            for row in read_overview(session, operator).attention
                         ] == [unknown[0].id]
                     previous = size
         finally:

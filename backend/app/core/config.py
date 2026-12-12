@@ -6,9 +6,9 @@ runtime overrides (DB-backed) on top. See ADR-0002.
 
 from __future__ import annotations
 
-import asyncio
 from enum import StrEnum
 from pathlib import Path
+from threading import RLock
 from typing import Any, Literal
 
 from printstash_core.mesh.preview_profile import ThumbnailSupersample
@@ -28,11 +28,11 @@ from app.core.telemetry_sampling import DEFAULT_TELEMETRY_INTERVAL, TelemetryInt
 
 # ---------------------------------------------------------------------------
 # Shared overlay dict — written by runtime_config, read by ConfigResolver.
-# Protected by _overlay_lock for writes; reads are GIL-safe dict lookups.
+# Readers must never see an empty overlay while a persisted revision loads.
 # ---------------------------------------------------------------------------
 
 _overlay: dict[str, Any] = {}
-_overlay_lock = asyncio.Lock()
+_overlay_lock = RLock()
 
 # The secret shipped in .env.example and the compose defaults. Public knowledge,
 # therefore never usable: ``runtime_config.ensure_jwt_secret`` replaces it with a
@@ -231,7 +231,6 @@ class Settings(BaseSettings):
     # that has new work, so the interval only bounds how long a lost nudge waits.
     process_role: ProcessRole = ProcessRole.ALL
     api_runs_jobs: bool = True
-    api_surface: Literal["full", "stateless"] = "full"
     analytics_url: SecretStr = SecretStr("")
     analytics_telemetry_enabled: bool = False
     analytics_telemetry_interval: TelemetryInterval = DEFAULT_TELEMETRY_INTERVAL
@@ -629,7 +628,8 @@ class ConfigResolver:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
             raise AttributeError(name)
-        overlay_val = _overlay.get(name)
+        with _overlay_lock:
+            overlay_val = _overlay.get(name)
         if overlay_val is not None:
             return overlay_val
         return getattr(self._frozen, name)
@@ -644,12 +644,12 @@ class ConfigResolver:
 
     @property
     def incoming_dir(self) -> Path:
-        staging = _overlay.get("staging_dir", self._frozen.staging_dir)
+        staging = self.staging_dir
         return staging / "_incoming"
 
     @property
     def max_upload_bytes(self) -> int:
-        max_mb = _overlay.get("max_upload_mb", self._frozen.max_upload_mb)
+        max_mb = self.max_upload_mb
         return max_mb * 1024 * 1024
 
     @property

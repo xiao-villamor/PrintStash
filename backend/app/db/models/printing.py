@@ -910,3 +910,21 @@ class MultipartBuildConfirmation(SQLModel, table=True):
     requested_version: int
     valid_units: int
     created_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class PrinterObservation(SQLModel, table=True):
+    """Last live frame for readers outside the provider connection."""
+
+    __tablename__ = "printer_observations"
+    __audit_exclude__: ClassVar[bool] = True
+
+    printer_id: int = Field(
+        sa_column=Column(
+            Integer, ForeignKey("printers.id", ondelete="CASCADE"), primary_key=True
+        )
+    )
+    edit_epoch: str = Field(max_length=64)
+    edit_version: int = Field(sa_column=Column(BigInteger, nullable=False))
+    observed_at: NaiveDatetime
+    snapshot: dict = Field(sa_column=Column(JSON, nullable=False))
+    active_print: Optional[dict] = Field(default=None, sa_column=Column(JSON))

@@ -15,14 +15,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlmodel import Session
 
+from app.api.admission import RequestLimit
 from app.api.session_cookie import clear_session_cookie, set_session_cookie
 from app.core.config import settings
-from app.core.ratelimit import rate_limit
 from app.core.security import require_user
 from app.db.models import User
 from app.db.session import get_session, get_session_factory
 from app.modules.identity import oidc
-from app.modules.identity.admission import shared_window
 from app.modules.identity.auth import (
     authenticate_account_api_key,
     authenticate_user,
@@ -54,12 +53,11 @@ from app.schemas.auth import (
 CLEAR_BROWSER_CACHE = '"cache"'
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-session_router = APIRouter(prefix="/auth", tags=["auth"])
 
 # Separate limiters: a login flood must not lock out clients that only need
 # to refresh an existing session.
-_login_rate_limit = rate_limit(10, 60.0, shared=shared_window("login"))
-_refresh_rate_limit = rate_limit(10, 60.0, shared=shared_window("refresh"))
+_login_rate_limit = RequestLimit("login", 10)
+_refresh_rate_limit = RequestLimit("refresh", 10)
 
 _OIDC_COOKIE_PATH = "/api/v1/auth/oidc"
 _OIDC_STATE_COOKIE = "printstash_oidc_state"
@@ -185,7 +183,7 @@ async def oidc_callback(
     return response
 
 
-@session_router.post(
+@router.post(
     "/login", response_model=TokenResponse, dependencies=[Depends(_login_rate_limit)]
 )
 def login(
@@ -265,7 +263,7 @@ def login(
     )
 
 
-@session_router.post(
+@router.post(
     "/refresh",
     response_model=TokenResponse,
     dependencies=[Depends(_refresh_rate_limit)],
@@ -305,7 +303,7 @@ def refresh(
     )
 
 
-@session_router.post("/logout")
+@router.post("/logout")
 def logout(
     response: Response,
     body: LogoutRequest | None = None,
@@ -320,7 +318,7 @@ def logout(
     return {"ok": True}
 
 
-@session_router.get("/me", response_model=UserRead)
+@router.get("/me", response_model=UserRead)
 def get_me(current_user=Depends(require_user)) -> UserRead:
     """Return the currently logged-in user's profile."""
     return UserRead.model_validate(current_user)
