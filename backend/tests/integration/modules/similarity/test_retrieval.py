@@ -8,6 +8,7 @@ from sqlmodel import select
 
 from app.db.models import CollectionRole, File, GeometryFingerprint
 from app.modules.similarity import retrieval
+from tests._statements import StatementLog
 from tests.factories import build_geometry_fingerprint, surface_cloud_blob
 
 
@@ -418,6 +419,45 @@ def cloud_source(db_session, source, shapes):
 
 
 class TestCloudOrdering:
+    @pytest.mark.parametrize(
+        ("count", "has_cloud"),
+        [(3, True), (8, True), (8, False)],
+        ids=["fits", "overflows", "legacy"],
+    )
+    def test_limits_cloud_reads_to_the_ranked_pool(
+        self,
+        db_session,
+        make_user,
+        cloud_source,
+        cloud_target,
+        shapes,
+        count,
+        has_cloud,
+    ):
+        # The best D2 distances arrive last. A database-order cap would load
+        # the wrong clouds even if it read the correct number of them.
+        for i in reversed(range(1, count)):
+            cloud_target(shapes["slab"], i * 0.001)
+        match = cloud_target(shapes["copy"], 0.0)
+        actor = make_user(superuser=True)
+        if not has_cloud:
+            cloud_source.cloud_blob = None
+            db_session.commit()
+        db_session.refresh(cloud_source)
+
+        with StatementLog().recording() as log:
+            result = retrieval.find_candidates(db_session, cloud_source, actor, limit=1)
+
+        sizes = [
+            query.bound_parameters
+            for query in log.statements
+            if "cloud_blob" in query.sql
+        ]
+        assert sizes == ([min(count, 5)] if has_cloud else [])
+        assert result.cloud_cleared == (
+            frozenset({match.id}) if has_cloud else frozenset()
+        )
+
     def test_shortlists_a_cloud_match_ranked_past_the_budget(
         self, db_session, make_user, cloud_source, cloud_target, shapes
     ):
