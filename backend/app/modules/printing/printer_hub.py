@@ -1437,8 +1437,12 @@ class PrinterHub:
         tools: list[object] | None = None,
     ) -> None:
         with self._session_factory.session() as session:
-            printer = session.get(Printer, printer_id)
-            if printer is None or not printer.provider_material_sync_enabled:
+            printer = spool_consumption.lock_printer(session, printer_id)
+            if (
+                printer is None
+                or printer.deleted_at is not None
+                or not printer.provider_material_sync_enabled
+            ):
                 return
             source = (
                 MaterialSource.BAMBU_AMS
@@ -1455,13 +1459,15 @@ class PrinterHub:
                 ).all()
             }
             now = utcnow()
+            facts_changed = False
             seen: set[str] = set()
             for item in slots:
                 slot_key = str(item.get("slot_key") or "").strip()
                 if not slot_key:
                     continue
                 seen.add(slot_key)
-                row = existing.get(slot_key) or PrinterMaterialSlot(
+                previous = existing.get(slot_key)
+                row = previous or PrinterMaterialSlot(
                     printer_id=printer_id,
                     slot_key=slot_key,
                     label=str(item.get("label") or slot_key),
@@ -1509,11 +1515,18 @@ class PrinterHub:
                     if isinstance(item.get("spool_filament_id"), int)
                     else None
                 )
+                if (
+                    previous is None
+                    or row.observed_at is None
+                    or session.is_modified(row, include_collections=False)
+                ):
+                    facts_changed = True
                 row.observed_at = now
                 row.updated_at = now
                 session.add(row)
             for slot_key, row in existing.items():
                 if slot_key not in seen:
+                    facts_changed = True
                     session.delete(row)
             if tools is not None:
                 existing_tools = {
@@ -1533,7 +1546,8 @@ class PrinterHub:
                     if not tool_key:
                         continue
                     seen_tools.add(tool_key)
-                    tool = existing_tools.get(tool_key) or PrinterTool(
+                    previous_tool = existing_tools.get(tool_key)
+                    tool = previous_tool or PrinterTool(
                         printer_id=printer_id,
                         tool_key=tool_key,
                         label=str(item.get("label") or tool_key),
@@ -1548,12 +1562,22 @@ class PrinterHub:
                         and raw_nozzle > 0
                         else None
                     )
+                    if (
+                        previous_tool is None
+                        or tool.observed_at is None
+                        or session.is_modified(tool, include_collections=False)
+                    ):
+                        facts_changed = True
                     tool.observed_at = now
                     tool.updated_at = now
                     session.add(tool)
                 for tool_key, tool in existing_tools.items():
                     if tool_key not in seen_tools:
+                        facts_changed = True
                         session.delete(tool)
+            # Observation freshness alone should not invalidate a manual edit.
+            if facts_changed:
+                printer.updated_at = now
             session.commit()
 
     async def _mark_status(
@@ -1588,14 +1612,16 @@ class PrinterHub:
         self, printer_id: int, status: PrinterStatus, error: str | None
     ) -> None:
         with self._session_factory.session() as session:
-            p = session.get(Printer, printer_id)
-            if p is None:
+            p = spool_consumption.lock_printer(session, printer_id)
+            if p is None or p.deleted_at is not None:
                 return
             prev_status = p.status
+            now = utcnow()
+            if prev_status != status or p.last_error != error:
+                p.updated_at = now
             p.status = status
-            p.last_seen_at = utcnow()
+            p.last_seen_at = now
             p.last_error = error
-            p.updated_at = utcnow()
             session.add(p)
             # Edge-trigger the offline event: only when transitioning *into*
             # OFFLINE from a previously-live status. Skipping UNKNOWN avoids

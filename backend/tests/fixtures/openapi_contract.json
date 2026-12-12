@@ -13786,6 +13786,25 @@
             ],
             "title": "Expected Updated At"
           },
+          "mode": {
+            "default": "replace",
+            "enum": [
+              "replace",
+              "merge"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "removed_slot_keys": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Removed Slot Keys",
+            "type": "array"
+          },
           "slots": {
             "items": {
               "$ref": "#/components/schemas/MaterialSlotWrite"
@@ -14211,6 +14230,16 @@
             ],
             "title": "Spool Name"
           },
+          "spool_selection_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolSelectionTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "state": {
             "$ref": "#/components/schemas/MaterialSlotState",
             "default": "unknown"
@@ -14219,6 +14248,7 @@
             "anyOf": [
               {
                 "maxLength": 64,
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -29056,7 +29086,8 @@
           "timeout",
           "unreachable",
           "transport",
-          "http"
+          "http",
+          "malformed_inventory"
         ],
         "title": "SpoolmanFailure",
         "type": "string"
@@ -62760,6 +62791,42 @@
               "default": false,
               "title": "Include Archived",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
             }
           }
         ],

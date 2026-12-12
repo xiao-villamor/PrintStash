@@ -22,9 +22,16 @@ case- and whitespace-insensitive, because " pla " out of a slicer comment and
 from __future__ import annotations
 
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, select
 
-from app.db.models import File, MaterialSource, Printer, PrinterStatus, User
+from app.db.models import (
+    File,
+    MaterialSource,
+    Printer,
+    PrinterStatus,
+    PrinterTool,
+    User,
+)
 from app.modules.printing import materials
 from app.schemas.materials import (
     ManualMaterialStateUpdate,
@@ -81,6 +88,23 @@ def declare_feeds(
 
 
 class TestCompatibilityForPrinter:
+    def test_compatibility_leaves_an_unconfigured_printer_unknown(
+        self, db_session: Session, printer: Printer, pla_artifact: File
+    ) -> None:
+        printer_id = int(printer.id)
+        result = materials.compatibility_for_printer(
+            db_session, int(pla_artifact.id), printer_id
+        )
+
+        assert result.verdict == "unknown"
+        assert result.reasons == ("printer_material_unknown",)
+        assert (
+            db_session.exec(
+                select(PrinterTool).where(PrinterTool.printer_id == printer_id)
+            ).all()
+            == []
+        )
+
     def test_reports_a_fully_matching_printer_as_compatible(
         self,
         db_session: Session,

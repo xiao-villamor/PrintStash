@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import {
   chooseSpool,
   currentSpool,
-  loadedSpoolIds,
   planRows,
   planToSubmit,
   prefillPlan,
@@ -12,27 +11,7 @@ import {
   type SpoolPlanRow,
 } from "@/features/printers/spool-plan";
 import { aSpool } from "@/test-support/factories";
-import type { MaterialSlotRead, PrintJobSpoolsRead, SpoolRead } from "@/types";
-
-function aSlot(override: Partial<MaterialSlotRead> = {}): MaterialSlotRead {
-  return {
-    slot_key: "tool0",
-    label: "Tool 0",
-    tool_key: "tool0",
-    state: "loaded",
-    source: "moonraker_spoolman",
-    confidence: "externally_tracked",
-    material_type: "PLA",
-    material_brand: null,
-    color_hex: null,
-    spool_id: 12,
-    spool_name: "PLA Red",
-    spool_filament_id: 4,
-    observed_at: null,
-    stale: false,
-    ...override,
-  };
-}
+import type { PrintJobSpoolsRead, SpoolRead } from "@/types";
 
 const selectionTarget = `spoolman-target-e${"a".repeat(32)}-v2`;
 const red = aSpool({ selection_target: selectionTarget });
@@ -91,29 +70,12 @@ describe("planRows", () => {
   });
 });
 
-describe("loadedSpoolIds", () => {
-  it("reads the spools a printer reports loaded", () => {
-    const ids = loadedSpoolIds([aSlot(), aSlot({ slot_key: "tool1", spool_id: 15 })]);
-
-    expect(ids && [...ids]).toEqual([12, 15]);
-  });
-
-  it.each([
-    ["empty", aSlot({ state: "empty" })],
-    ["stale", aSlot({ stale: true })],
-    ["untracked", aSlot({ spool_id: null })],
-  ] as const)("says nothing is known when the only slot is %s", (_label, slot) => {
-    expect(loadedSpoolIds([slot])).toBeNull();
-  });
-});
-
 describe("prefillPlan", () => {
   it("offers each tool its previous spool", () => {
     const entries = prefillPlan(
       twoTools,
       previous({ planned: [planned(0, red), planned(1, blue)] }),
       [red, blue],
-      null,
     );
 
     expect([...entries.values()]).toEqual([
@@ -123,13 +85,13 @@ describe("prefillPlan", () => {
   });
 
   it("offers a whole-print plan to a whole-print row", () => {
-    const entries = prefillPlan(whole, previous({ planned: [planned(null, red)] }), [red], null);
+    const entries = prefillPlan(whole, previous({ planned: [planned(null, red)] }), [red]);
 
     expect(entries.get("print")).toEqual({ spoolId: 12, notice: null });
   });
 
   it("leaves a spool that left the inventory unset", () => {
-    const entries = prefillPlan(whole, previous({ planned: [planned(null, red)] }), [blue], null);
+    const entries = prefillPlan(whole, previous({ planned: [planned(null, red)] }), [blue]);
 
     expect(entries.get("print")).toEqual({
       spoolId: null,
@@ -141,33 +103,14 @@ describe("prefillPlan", () => {
     // Same ID, different filament: another catalogue or a recycled spool.
     const stranger = aSpool({ id: 12, filament_id: 9, filament_name: "PETG Black" });
 
-    const entries = prefillPlan(
-      whole,
-      previous({ planned: [planned(null, red)] }),
-      [stranger],
-      null,
-    );
+    const entries = prefillPlan(whole, previous({ planned: [planned(null, red)] }), [stranger]);
 
     expect(entries.get("print")?.spoolId).toBeNull();
     expect(entries.get("print")?.notice?.kind).toBe("unavailable");
   });
 
-  it("flags a spool the target printer does not have loaded", () => {
-    const entries = prefillPlan(
-      twoTools,
-      previous({ planned: [planned(0, red), planned(1, blue)] }),
-      [red, blue],
-      new Set([12]),
-    );
-
-    expect(entries.get("tool-1")).toEqual({
-      spoolId: 15,
-      notice: { kind: "not_loaded", spoolId: 15 },
-    });
-  });
-
   it("starts empty for an attempt that recorded no spools", () => {
-    const entries = prefillPlan(twoTools, previous(), [red, blue], null);
+    const entries = prefillPlan(twoTools, previous(), [red, blue]);
 
     expect([...entries.values()]).toEqual([
       { spoolId: null, notice: null },
@@ -176,12 +119,7 @@ describe("prefillPlan", () => {
   });
 
   it("leaves a printer-reported spool as an unselected hint", () => {
-    const entries = prefillPlan(
-      whole,
-      previous({ reported: [reported("spoolman", red)] }),
-      [red],
-      null,
-    );
+    const entries = prefillPlan(whole, previous({ reported: [reported("spoolman", red)] }), [red]);
 
     expect(entries.get("print")).toEqual({
       spoolId: null,
@@ -194,7 +132,6 @@ describe("prefillPlan", () => {
       twoTools,
       previous({ reported: [reported("spoolman", red), reported("spoolman", blue)] }),
       [red, blue],
-      null,
     );
 
     expect([...entries.values()].map((entry) => entry.spoolId)).toEqual([null, null]);
@@ -205,19 +142,13 @@ describe("prefillPlan", () => {
       whole,
       previous({ reported: [reported("spoolman", red), reported("spoolman", blue)] }),
       [red, blue],
-      null,
     );
 
     expect(entries.get("print")).toEqual({ spoolId: null, notice: null });
   });
 
   it("does not match another provider's report against Spoolman", () => {
-    const entries = prefillPlan(
-      whole,
-      previous({ reported: [reported("filaman", red)] }),
-      [red],
-      null,
-    );
+    const entries = prefillPlan(whole, previous({ reported: [reported("filaman", red)] }), [red]);
 
     expect(entries.get("print")).toEqual({ spoolId: null, notice: null });
   });
@@ -227,7 +158,6 @@ describe("prefillPlan", () => {
       whole,
       previous({ planned: [planned(null, blue)], reported: [reported("spoolman", red)] }),
       [red, blue],
-      null,
     );
 
     expect(entries.get("print")).toEqual({ spoolId: 15, notice: null });
@@ -240,7 +170,6 @@ describe("prefillPlan", () => {
         whole,
         previous({ planned: [planned(null, red)], selection_target: target }),
         [red],
-        null,
       );
       expect(entries.get("print")).toEqual({
         spoolId: null,
@@ -251,6 +180,11 @@ describe("prefillPlan", () => {
 });
 
 describe("planToSubmit", () => {
+  it("keeps Unicode snapshot names within the write contract", () => {
+    const label = "🧵".repeat(256);
+    const spool = aSpool({ id: 701, filament_name: `${label}X` });
+    expect(chooseSpool(spool)).toMatchObject({ spool_id: 701, spool_name: label });
+  });
   it("submits each chosen spool with its inventory label", () => {
     expect(
       planToSubmit(twoTools, { "tool-0": chooseSpool(red), "tool-1": chooseSpool(blue) }),

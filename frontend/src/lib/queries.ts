@@ -51,6 +51,9 @@ import {
   type StatsPeriod,
 } from "@/lib/api";
 import { queryKeys } from "@/lib/query-client";
+import { parseApiError } from "@/lib/errors";
+import { requireSessionVersion } from "@/lib/session-transport";
+import type { EditingBase } from "@/types/editing";
 import type {
   CollectionLookupRead,
   CollectionPage,
@@ -428,9 +431,61 @@ export function useVaultConfig(options?: { enabled?: boolean; retry?: false }) {
 
 export function useSpoolmanStatus(options?: { enabled?: boolean }) {
   const api = useQueryApi();
-  return useQuery({
+  const result = useQuery({
     ...spoolmanStatusOptions(api.getSpoolmanStatus),
     enabled: options?.enabled ?? true,
+  });
+  // Refused settings cannot authorize the dependent inventory read.
+  return stockRefusal(result.error) ? { ...result, data: undefined } : result;
+}
+
+const prepareStock = { queryKey: queryKeys.spools, exact: true } as const;
+
+function clearPrepareStock(client: QueryClient) {
+  const cache = client.getQueryCache();
+  const stock = cache.find(prepareStock);
+  if (!stock) return;
+  // Drop an unobserved entry outright. Reset an observed entry in place so
+  // its observers lose old data without fetching while disabled.
+  if (stock.getObserversCount() === 0) cache.remove(stock);
+  else stock.reset();
+}
+
+function stockRefusal(error: unknown): 401 | 403 | 412 | null {
+  const { status } = parseApiError(error);
+  return status === 401 || status === 403 || status === 412 ? status : null;
+}
+
+export function useMaterialsSpoolmanStatus(session: number) {
+  const api = useQueryApi();
+  const client = useQueryClient();
+  return useQuery({
+    ...spoolmanStatusOptions(async ({ signal } = {}) => {
+      requireSessionVersion(session);
+      const previous = client.getQueryState<Awaited<ReturnType<typeof api.getSpoolmanStatus>>>(
+        queryKeys.spoolmanStatus,
+      )?.data;
+      try {
+        const current = await api.getSpoolmanStatus({ signal });
+        signal?.throwIfAborted();
+        requireSessionVersion(session);
+        if (
+          !current.enabled ||
+          !current.base_url ||
+          (previous &&
+            (current.edit_epoch !== previous.edit_epoch ||
+              current.edit_version !== previous.edit_version))
+        )
+          clearPrepareStock(client);
+        return current;
+      } catch (error) {
+        signal?.throwIfAborted();
+        requireSessionVersion(session);
+        if (stockRefusal(error)) clearPrepareStock(client);
+        throw error;
+      }
+    }),
+    refetchOnMount: "always",
   });
 }
 
@@ -441,6 +496,58 @@ export function useSpools(options?: { enabled?: boolean }) {
     queryKey: queryKeys.spools,
     queryFn: ({ signal }) => api.listSpools(false, { signal }),
     enabled: options?.enabled ?? true,
+  });
+}
+
+type ConfirmedSpools =
+  | { kind: "available"; rows: SpoolRead[]; readAt: number }
+  | { kind: "refused"; status: 401 | 403 | 412 };
+
+export function useConfirmedSpools(session: number, base: EditingBase | null) {
+  const api = useQueryApi();
+  const client = useQueryClient();
+  return useQuery<ConfirmedSpools>({
+    queryKey: [...queryKeys.spools, "confirmed", session, base?.edit_epoch, base?.edit_version],
+    queryFn: base
+      ? async ({ signal }) => {
+          requireSessionVersion(session);
+          const picker = client.getQueryCache().find(prepareStock);
+          const pickerRequest = picker?.promise;
+          const pickerWasPending = picker?.state.fetchStatus !== "idle";
+          const pickerVersion = picker?.state.dataUpdateCount;
+          try {
+            const rows = await api.listSpools(false, { base, signal });
+            signal.throwIfAborted();
+            requireSessionVersion(session);
+            const currentPicker = client.getQueryCache().find(prepareStock);
+            // A read already in flight can finish after confirmation starts
+            // and still carry older stock. Leave a newer request alone.
+            if (
+              currentPicker &&
+              currentPicker === picker &&
+              currentPicker.promise === pickerRequest &&
+              (pickerWasPending || currentPicker.state.dataUpdateCount === pickerVersion)
+            ) {
+              clearPrepareStock(client);
+              void client.refetchQueries({ ...prepareStock, type: "active" });
+            }
+            return { kind: "available", rows, readAt: Date.now() };
+          } catch (error) {
+            signal.throwIfAborted();
+            requireSessionVersion(session);
+            const status = stockRefusal(error);
+            // Refusal replaces the previous snapshot. Operational failures can
+            // keep it for this same session and confirmed settings revision.
+            if (status) {
+              clearPrepareStock(client);
+              return { kind: "refused", status };
+            }
+            throw error;
+          }
+        }
+      : skipToken,
+    gcTime: 0,
+    retry: false,
   });
 }
 

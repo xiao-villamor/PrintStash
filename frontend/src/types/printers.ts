@@ -538,6 +538,8 @@ export interface PrinterMaterialStateRead {
 }
 
 export interface ManualMaterialStateUpdate {
+  mode?: "merge" | "replace";
+  removed_slot_keys?: string[];
   expected_updated_at?: string;
   tools: Array<{ tool_key: string; label: string; nozzle_diameter_mm?: number | null }>;
   slots: Array<{
@@ -551,6 +553,7 @@ export interface ManualMaterialStateUpdate {
     spool_id?: number | null;
     spool_name?: string | null;
     spool_filament_id?: number | null;
+    spool_selection_target?: string;
   }>;
 }
 

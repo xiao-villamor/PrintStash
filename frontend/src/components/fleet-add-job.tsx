@@ -5,6 +5,7 @@ import { RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { PrintSpoolPlanField } from "@/components/print-spool-plan";
+import { PrinterRecordedSlots } from "@/components/printer-recorded-slots";
 import { QueueHistoryAdvice } from "@/components/queue-advice";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
@@ -31,12 +32,10 @@ import { providerLabel } from "@/lib/printer-providers";
 import { knownUiText } from "@/lib/locale";
 import { Modal } from "@/components/ui/modal";
 import { modelPrintJobsOptions } from "@/features/library/model-detail";
-import { printerMaterialsKey } from "@/features/printers/materials";
 import { refreshFleet } from "@/features/printers/queries";
 import {
   chooseSpool,
   currentSpool,
-  loadedSpoolIds,
   planRows,
   planToSubmit,
   prefillPlan,
@@ -47,7 +46,6 @@ import {
   type SpoolPlanNotice,
 } from "@/features/printers/spool-plan";
 import { checkFleetCompatibility, enqueueFleetJob, getPrintJobSpools } from "@/lib/api/fleet";
-import { getPrinterMaterialState } from "@/lib/api/printers";
 import { onAuthChange } from "@/lib/auth-store";
 import { useAuth } from "@/lib/auth-context";
 import { parseApiError, userMessage } from "@/lib/errors";
@@ -523,6 +521,11 @@ function AddJobForm({
             />
           )}
           {spoolPlan.field && <PrintSpoolPlanField {...spoolPlan.field} />}
+          {target &&
+            (feeds.fields !== null ||
+              (spoolPlan.field && spoolPlan.field.inventory.length > 0)) && (
+              <PrinterRecordedSlots key={target.id} printerId={target.id} />
+            )}
           {spoolPlan.mixed && (
             <p role="status" className="text-sm text-muted-foreground">
               {uiText("spoolman.selection.mixed")}
@@ -627,13 +630,6 @@ function useSpoolPlan({
     queryFn: target ? () => checkFleetCompatibility(target.fileId, [target.printerId]) : skipToken,
     retry: false,
   });
-  const materials = useQuery({
-    queryKey: target ? printerMaterialsKey(target.printerId) : ["printers", "material-state"],
-    queryFn: target
-      ? ({ signal }) => getPrinterMaterialState(target.printerId, { signal })
-      : skipToken,
-    retry: false,
-  });
   const previous = useQuery({
     queryKey: ["fleet", "queue", sourceJobId, "spools"],
     queryFn:
@@ -652,16 +648,12 @@ function useSpoolPlan({
     choices: Record<string, SpoolChoice>;
   }>();
   const rows = useMemo(() => (tools.data ? planRows(tools.data.requirements) : null), [tools.data]);
-  const loaded = useMemo(
-    () => (materials.data ? loadedSpoolIds(materials.data.slots) : null),
-    [materials.data],
-  );
   const prefill = useMemo(
     () =>
       rows && inventory.data && previous.data
-        ? prefillPlan(rows, previous.data, inventory.data, loaded)
+        ? prefillPlan(rows, previous.data, inventory.data)
         : new Map<string, SpoolPlanEntry>(),
-    [rows, inventory.data, previous.data, loaded],
+    [rows, inventory.data, previous.data],
   );
   const sameRepeat = initial?.fileId === fileId && initial?.sourceJobId === sourceJobId;
   if (
@@ -737,8 +729,6 @@ function useSpoolPlan({
     const stale = choice && changed(choice);
     selectedIds[key] = choice && !stale ? choice.spool_id : null;
     if (stale) notices[key] = { kind: "selection_changed", spoolName: choice.spool_name };
-    else if (choice && loaded !== null && !loaded.has(choice.spool_id))
-      notices[key] = { kind: "not_loaded", spoolId: choice.spool_id };
     else notices[key] = key in selections ? null : (prefill.get(key)?.notice ?? null);
   }
   return {

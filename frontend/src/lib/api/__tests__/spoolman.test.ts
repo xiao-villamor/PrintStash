@@ -118,6 +118,15 @@ describe("listSpools", () => {
     await listSpools(true);
     expect(lastCall().url).toBe("/api/v1/spoolman/spools?include_archived=true");
   });
+
+  it("conditions a catalog read on the confirmed Spoolman settings", async () => {
+    fetchMock.mockResolvedValue(jsonResponse([]));
+
+    await listSpools(false, { base: status });
+
+    const headers = new Headers(lastCall().init.headers);
+    expect(headers.get("If-Match")).toBe(`"spoolman-settings-e${status.edit_epoch}-v2"`);
+  });
 });
 
 describe("syncSpoolmanFilaments", () => {

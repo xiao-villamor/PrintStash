@@ -2,9 +2,8 @@
 
 The connection config carries an optional secret (API key); reads mask it and
 updates preserve a stored secret when re-sent blank, mirroring the S3/MakerWorld
-secret handling in :mod:`app.api.v1.config`. Every read endpoint is gated on the
-master switch and degrades gracefully — a disabled or unreachable Spoolman never
-errors the request hard.
+secret handling in :mod:`app.api.v1.config`. Inventory reads use the saved
+connection and report provider failures without exposing provider response text.
 """
 
 from __future__ import annotations
@@ -111,7 +110,7 @@ def _spool_from_spoolman(
     filament = raw.get("filament") or {}
     vendor = filament.get("vendor") or {}
     return SpoolRead(
-        id=int(raw.get("id")),
+        id=raw["id"],
         filament_id=filament.get("id"),
         name=filament.get("name") or raw.get("name"),
         filament_name=filament.get("name"),
@@ -121,7 +120,7 @@ def _spool_from_spoolman(
         cost_per_kg=filament_sync.cost_per_kg_from_spool(raw, filament),
         remaining_weight=raw.get("remaining_weight"),
         used_weight=raw.get("used_weight"),
-        archived=bool(raw.get("archived", False)),
+        archived=raw.get("archived", False),
         selection_target=selection_target,
         location=raw.get("location"),
     )
@@ -280,6 +279,13 @@ async def test_connection(
 # --------------------------------------------------------------------------- #
 # inventory (read-only proxy)
 # --------------------------------------------------------------------------- #
+def _require_inventory_base(expected: EditingBase | None, current: EditingBase) -> None:
+    if expected is not None and current != expected:
+        raise HTTPException(
+            status_code=status.HTTP_412_PRECONDITION_FAILED, detail="edit_conflict"
+        )
+
+
 @router.get(
     "/spools",
     dependencies=[Depends(require_superuser)],
@@ -289,10 +295,13 @@ async def list_spools(
     include_archived: bool = False,
     actor: User = Depends(require_superuser),
     session: Session = Depends(get_session),
+    precondition: EditPrecondition = Depends(edit_precondition),
 ) -> List[SpoolRead]:
     assert actor.id is not None
     actor_id, auth_version = actor.id, actor.auth_version
+    expected = spoolman_editing.expected_base(precondition)
     edit, config = spoolman_editing.read(session)
+    _require_inventory_base(expected, edit)
     if config is None or not config.spoolman_enabled:
         return []
     target = spoolman_editing.inventory_target(edit, config)
@@ -306,16 +315,22 @@ async def list_spools(
             )
         client = SpoolmanClient(config.spoolman_base_url, config.spoolman_api_key)
         session.rollback()
-        spools = await client.list_spools(include_archived=include_archived)
+        result: list[dict[str, Any]] | SpoolmanError = await client.list_spools(
+            include_archived=include_archived
+        )
     except SpoolmanError as exc:
-        # An outage is not an empty inventory: say so, so pickers can offer Retry.
-        logger.warning("Spoolman spool list unavailable (%s)", exc.code)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=exc.public_detail(),
-        ) from exc
+        result = exc
+    # A provider failure can belong to a superseded administrator or connection.
     spool_consumption_admin.require_current_admin(session, actor_id, auth_version)
     current, _ = spoolman_editing.read(session)
     if current.edit_epoch != edit.edit_epoch:
         raise HTTPException(status_code=412, detail="spool_selection_target_changed")
-    return [_spool_from_spoolman(s, target) for s in spools if s.get("id") is not None]
+    _require_inventory_base(expected, current)
+    if isinstance(result, SpoolmanError):
+        # An outage is not an empty inventory: say so, so pickers can offer Retry.
+        logger.warning("Spoolman spool list unavailable (%s)", result.code)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=result.public_detail(),
+        ) from result
+    return [_spool_from_spoolman(spool, target) for spool in result]

@@ -51,24 +51,13 @@ function renderCard(
   options: RenderAppOptions & {
     status?: SpoolmanStatus;
     canEdit?: boolean;
-    /** Off to make the card read the inventory instead of starting with one. */
-    seedSpools?: boolean;
   } = {},
 ) {
-  const {
-    status = aStatus(),
-    canEdit = true,
-    seed = [],
-    routes = {},
-    seedSpools = true,
-    ...rest
-  } = options;
-  const spoolSeed: [readonly unknown[], unknown][] = seedSpools ? [[queryKeys.spools, []]] : [];
+  const { status = aStatus(), canEdit = true, seed = [], routes = {}, ...rest } = options;
   return renderApp(<SpoolmanConnectCard canEdit={canEdit} />, {
-    seed: [[queryKeys.spoolmanStatus, status], ...spoolSeed, ...seed],
+    seed: [[queryKeys.spoolmanStatus, status], ...seed],
     routes: {
       "GET /api/v1/spoolman": json(status),
-      "GET /api/v1/spoolman/spools": json([]),
       "PUT /api/v1/spoolman": json({ ...status, edit_version: status.edit_version + 1 }),
       "POST /api/v1/spoolman/test": json({ connected: true, version: "0.18.0", error: null }),
       ...routes,
@@ -304,22 +293,13 @@ describe("SpoolmanConnectCard", () => {
     });
   });
   describe("saving the connection", () => {
-    it("revalidates spools after changing the connection", async () => {
-      renderCard({
-        seed: [[queryKeys.spools, []]],
-        routes: {
-          "GET /api/v1/spoolman/spools": json([
-            {
-              id: 7,
-              filament_name: "Replacement PETG",
-              vendor_name: "Test",
-              remaining_weight: 800,
-            },
-          ]),
-        },
-      });
+    it("invalidates previous spool reads after changing the connection", async () => {
+      const { client } = renderCard({ seed: [[queryKeys.spools, []]] });
+      expect(client.getQueryState(queryKeys.spools)?.isInvalidated).toBe(false);
+
       await userEvent.click(screen.getByRole("button", { name: /Save/ }));
-      expect(await screen.findByText(/Replacement PETG/)).toBeVisible();
+
+      await waitFor(() => expect(client.getQueryState(queryKeys.spools)?.isInvalidated).toBe(true));
     });
 
     it("sends the URL the operator typed", async () => {
@@ -598,107 +578,22 @@ describe("SpoolmanConnectCard", () => {
     });
   });
 
-  describe("the inventory", () => {
-    it.each([401, 403])("hides cached inventory on HTTP %i", async (status) => {
-      const app = renderCard({
-        seed: [
-          [queryKeys.spools, [{ id: 7, filament_name: "Private PLA", remaining_weight: 837 }]],
-        ],
-        routes: { "GET /api/v1/spoolman/spools": json({ detail: "access_denied" }, status) },
-      });
-      expect(await screen.findByText("Private PLA")).toBeVisible();
-      expect(screen.getByText("837g left")).toBeVisible();
+  describe("inventory discovery", () => {
+    it("links to Materials from the connection settings", async () => {
+      const { requests } = renderCard();
 
-      await act(async () => app.client.refetchQueries({ queryKey: queryKeys.spools, exact: true }));
-
-      await waitFor(() => {
-        expect(screen.queryByText("Private PLA")).toBeNull();
-        expect(screen.queryByText("837g left")).toBeNull();
-      });
-    });
-
-    it("gives keyboard access to an overflowing inventory preview", async () => {
-      const spools = Array.from({ length: 7 }, (_, index) => ({
-        id: index + 1,
-        filament_name: `PLA ${index + 1}`,
-        remaining_weight: 500,
-      }));
-      renderCard({ seed: [[queryKeys.spools, spools]] });
-
-      const inventory = await screen.findByRole("list", { name: "Inventory" });
-      expect(inventory).toHaveAttribute("tabindex", "0");
-      expect(within(inventory).getAllByRole("listitem")).toHaveLength(7);
-    });
-
-    it("lists the spools Spoolman is tracking", async () => {
-      renderCard({
-        seed: [
-          [
-            queryKeys.spools,
-            [{ id: 7, filament_name: "PETG black", vendor_name: "Prusa", remaining_weight: 800 }],
-          ],
-        ],
-        routes: {
-          "GET /api/v1/spoolman/spools": json([
-            { id: 7, filament_name: "PETG black", vendor_name: "Prusa", remaining_weight: 800 },
-          ]),
-        },
-      });
-
-      expect(await screen.findByText(/PETG black/)).toBeInTheDocument();
-    });
-
-    it("shows how much is left on each", async () => {
-      // The number is the reason to look: a spool with 40 g left will not
-      // finish the print somebody is about to send.
-      renderCard({
-        seed: [[queryKeys.spools, [{ id: 7, filament_name: "PETG black", remaining_weight: 800 }]]],
-        routes: {
-          "GET /api/v1/spoolman/spools": json([
-            { id: 7, filament_name: "PETG black", remaining_weight: 800 },
-          ]),
-        },
-      });
-
-      expect(await screen.findByText(/800g left/)).toBeInTheDocument();
-    });
-
-    it("shows an inventory Spoolman could not answer as an error, not as no spools", async () => {
-      const user = userEvent.setup();
-      const outage = json(
-        { detail: { code: "spoolman_unavailable", reason: "timeout", http_status: null } },
-        503,
+      expect(await screen.findByRole("link", { name: "Open Materials" })).toHaveAttribute(
+        "href",
+        "/materials",
       );
-      const { route, requestsWithMethod } = renderCard({
-        seedSpools: false,
-        routes: { "GET /api/v1/spoolman/spools": outage },
-      });
-
-      expect(await screen.findByText("Couldn't load the Spoolman inventory.")).toBeInTheDocument();
-      expect(screen.getByText("Spoolman didn't answer in time.")).toBeInTheDocument();
-
-      route({
-        "GET /api/v1/spoolman/spools": json([
-          { id: 7, filament_name: "PETG black", remaining_weight: 800 },
-        ]),
-      });
-      await user.click(screen.getByRole("button", { name: "Retry" }));
-
-      expect(await screen.findByText(/PETG black/)).toBeInTheDocument();
-      expect(screen.queryByText("Couldn't load the Spoolman inventory.")).toBeNull();
-      expect(
-        requestsWithMethod("GET").filter(({ url }) => url.includes("/spoolman/spools")),
-      ).toHaveLength(2);
+      expect(requests().some(({ url }) => url.endsWith("/spoolman/spools"))).toBe(false);
     });
 
-    it("lists nothing while the integration is off", async () => {
-      renderCard({
-        status: aStatus({ enabled: false }),
-        seed: [[queryKeys.spools, [{ id: 7, filament_name: "PETG black", remaining_weight: 800 }]]],
-      });
+    it("does not offer inventory from read-only connection settings", async () => {
+      renderCard({ canEdit: false });
 
-      await screen.findByRole("switch", { name: /Enable Spoolman/ });
-      expect(screen.queryByText(/PETG black/)).toBeNull();
+      await screen.findByText("Only an administrator can configure Spoolman.");
+      expect(screen.queryByRole("link", { name: "Open Materials" })).toBeNull();
     });
   });
 });

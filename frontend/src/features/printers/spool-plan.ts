@@ -9,7 +9,6 @@
 import { uiText } from "@/lib/locale";
 import type {
   CompatibilityRead,
-  MaterialSlotRead,
   PlannedSpoolRead,
   PlannedSpoolWrite,
   PrintJobSpoolsRead,
@@ -29,8 +28,6 @@ export interface SpoolPlanRow {
 export type SpoolPlanNotice =
   /** The previous spool is not in the current inventory, or is another spool now. */
   | { kind: "unavailable"; spoolId: number; spoolName: string | null }
-  /** The target printer reports its loaded spools and this one is not among them. */
-  | { kind: "not_loaded"; spoolId: number }
   /** No previous plan: offered from the spool the printer reported for the run. */
   | { kind: "from_report" | "previous"; spoolId: number; spoolName: string | null }
   | { kind: "selection_changed"; spoolName: string };
@@ -60,7 +57,7 @@ export type SpoolChoice = Omit<PlannedSpoolWrite, "tool_index" | "spool_name"> &
 export function chooseSpool(spool: SpoolRead): SpoolChoice {
   const choice: SpoolChoice = {
     spool_id: spool.id,
-    spool_name: spoolLabel(spool),
+    spool_name: Array.from(spoolLabel(spool)).slice(0, 256).join(""),
     spool_filament_id: spool.filament_id,
   };
   if (spool.selection_target) choice.spool_selection_target = spool.selection_target;
@@ -109,14 +106,6 @@ export function planRows(requirements: CompatibilityRead["requirements"]): Spool
     }));
 }
 
-/** Spools a printer currently reports as loaded, or `null` when it reports none. */
-export function loadedSpoolIds(slots: readonly MaterialSlotRead[]): ReadonlySet<number> | null {
-  const loaded = slots.flatMap((slot) =>
-    slot.state === "loaded" && !slot.stale && slot.spool_id !== null ? [slot.spool_id] : [],
-  );
-  return loaded.length > 0 ? new Set(loaded) : null;
-}
-
 function sameSpool(
   inventory: readonly SpoolRead[],
   previous: Pick<PlannedSpoolRead, "spool_id" | "spool_filament_id">,
@@ -135,7 +124,6 @@ function sameSpool(
 
 function offered(
   inventory: readonly SpoolRead[],
-  loaded: ReadonlySet<number> | null,
   previous: Pick<PlannedSpoolRead, "spool_id" | "spool_name" | "spool_filament_id">,
   fromReport: boolean,
   target: string | null | undefined,
@@ -155,8 +143,6 @@ function offered(
         spoolName: previous.spool_name,
       },
     };
-  if (loaded !== null && !loaded.has(spool.id))
-    return { spoolId: spool.id, notice: { kind: "not_loaded", spoolId: spool.id } };
   return {
     spoolId: spool.id,
     notice: null,
@@ -175,7 +161,6 @@ export function prefillPlan(
   rows: readonly SpoolPlanRow[],
   previous: PrintJobSpoolsRead,
   inventory: readonly SpoolRead[],
-  loaded: ReadonlySet<number> | null,
 ): ReadonlyMap<string, SpoolPlanEntry> {
   const entries = new Map<string, SpoolPlanEntry>();
   for (const row of rows) {
@@ -183,7 +168,7 @@ export function prefillPlan(
     entries.set(
       rowKey(row),
       planned
-        ? offered(inventory, loaded, planned, false, previous.selection_target)
+        ? offered(inventory, planned, false, previous.selection_target)
         : { spoolId: null, notice: null },
     );
   }
@@ -195,7 +180,7 @@ export function prefillPlan(
   const [only] = rows;
   if (previous.planned.length === 0 && rows.length === 1 && only && reported.size === 1) {
     const [report] = reported.values();
-    if (report) entries.set(rowKey(only), offered(inventory, loaded, report, true, undefined));
+    if (report) entries.set(rowKey(only), offered(inventory, report, true, undefined));
   }
   return entries;
 }

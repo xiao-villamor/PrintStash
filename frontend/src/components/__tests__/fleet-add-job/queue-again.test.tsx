@@ -425,7 +425,7 @@ describe("Queue again with spools", () => {
     expect(body.spool_plan).toEqual([previousPlan.planned[0]]);
   });
 
-  it("says when a previous spool is not loaded on the printer", async () => {
+  it("keeps recorded slots independent of matching inventory IDs", async () => {
     setupWithInventory(
       completed,
       spoolRoutes({
@@ -443,9 +443,9 @@ describe("Queue again with spools", () => {
               material_brand: null,
               color_hex: null,
               spool_id: 12,
-              spool_name: "PLA Red",
+              spool_name: "Unrelated PETG",
               spool_filament_id: 4,
-              observed_at: FROZEN_NOW,
+              observed_at: "2026-01-01T04:30:00",
               stale: false,
             },
           ],
@@ -455,9 +455,14 @@ describe("Queue again with spools", () => {
 
     const spools = await openRepeat();
 
-    expect(
-      await within(spools).findByText("Spool #15 is not loaded on this printer."),
-    ).toBeVisible();
+    await userEvent.click(await screen.findByText("Recorded printer slots"));
+    expect(screen.getByText(/^Tracked spool · #12 · Unrelated PETG/)).toBeVisible();
+    const observedAt = "2026-01-01T04:30:00.000Z";
+    expect(screen.getByText(new Date(observedAt).toLocaleString("en"))).toHaveAttribute(
+      "datetime",
+      observedAt,
+    );
+    expect(within(spools).queryByText(/not loaded on this printer/)).toBeNull();
   });
 
   it("creates no attempt until the operator submits", async () => {

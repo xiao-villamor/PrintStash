@@ -33,6 +33,7 @@ import type {
   MetadataRead,
   PrintBatchRead,
   PrintJobRead,
+  PrinterMaterialStateRead,
   SpoolmanStatus,
   SpoolRead,
 } from "@/types";
@@ -478,7 +479,8 @@ describe("SendToQueue", () => {
       expect(await screen.findByText("Couldn't load Spoolman spools.")).toBeInTheDocument();
       expect(screen.getByText("Spoolman answered HTTP 401.")).toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-      expect(await screen.findByRole("radio", { name: /Galaxy black/ })).toBeInTheDocument();
+      await userEvent.click(await screen.findByRole("button", { name: "Spool" }));
+      expect(await screen.findByRole("option", { name: /Galaxy black/ })).toBeInTheDocument();
       expect(screen.queryByText("Couldn't load Spoolman spools.")).toBeNull();
     } finally {
       vi.unstubAllGlobals();
@@ -504,6 +506,11 @@ describe("SendToQueue", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
+  async function pickSpool(name: RegExp) {
+    await userEvent.click(screen.getByRole("button", { name: "Spool" }));
+    await userEvent.click(await screen.findByRole("option", { name }));
+  }
+
   it("warns when the selected spool doesn't have enough filament left, but doesn't block sending", async () => {
     renderPanel({
       metadata: weighing(250),
@@ -526,7 +533,7 @@ describe("SendToQueue", () => {
     });
 
     await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
-    await userEvent.click(screen.getByRole("radio", { name: /Almost empty/ }));
+    await pickSpool(/Almost empty/);
 
     expect(await screen.findByText(/needs ~250g.*10g left/)).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Send to printer" }).at(-1)).not.toBeDisabled();
@@ -554,15 +561,25 @@ describe("SendToQueue", () => {
     });
 
     await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
-    await userEvent.click(screen.getByRole("radio", { name: /Untracked/ }));
+    await pickSpool(/Untracked/);
 
     expect(await screen.findByText(/no tracked remaining weight/)).toBeInTheDocument();
   });
 
-  it("sends the explicitly selected Spoolman target", async () => {
+  it("sends the exact spool found by ID among identical labels", async () => {
     const target = `spoolman-target-e${"a".repeat(32)}-v2`;
-    renderPanel({ open: true, spools: [{ ...aSpool(), selection_target: target }] });
-    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+    const spool = aSpool({ id: 12, location: "Shelf A", selection_target: target });
+    renderPanel({
+      open: true,
+      spools: [{ ...spool, id: 112, location: "Shelf B" }, spool],
+    });
+    const picker = screen.getByRole("button", { name: "Spool" });
+    await userEvent.click(picker);
+    await userEvent.type(screen.getByRole("combobox", { name: "Search" }), "#12");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    await userEvent.keyboard("{Enter}");
+    expect(picker).toHaveFocus();
+    expect(await screen.findByText("Spoolman location: Shelf A")).toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
 
@@ -575,17 +592,26 @@ describe("SendToQueue", () => {
   });
 
   it("blocks a selected spool when its inventory target changes", async () => {
-    const choice = { ...aSpool(), selection_target: `spoolman-target-e${"a".repeat(32)}-v2` };
+    const choice = aSpool({
+      location: "Original shelf",
+      selection_target: `spoolman-target-e${"a".repeat(32)}-v2`,
+    });
     const { client } = renderPanel({ open: true, spools: [choice] });
-    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+    await pickSpool(/PLA Red/);
 
     act(() =>
       client.setQueryData(queryKeys.spools, [
-        { ...choice, selection_target: `spoolman-target-e${"b".repeat(32)}-v3` },
+        {
+          ...choice,
+          location: "Replacement shelf",
+          selection_target: `spoolman-target-e${"b".repeat(32)}-v3`,
+        },
       ]),
     );
 
     expect(await screen.findByText(/The selection for PLA Red is no longer current/)).toBeVisible();
+    expect(screen.queryByText("Spoolman location: Original shelf")).toBeNull();
+    expect(screen.queryByText("Spoolman location: Replacement shelf")).toBeNull();
     expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
     expect(sendToPrinter).not.toHaveBeenCalled();
   });
@@ -598,7 +624,7 @@ describe("SendToQueue", () => {
       spools: [aSpool({ selection_target: target })],
     });
     await userEvent.click(screen.getByRole("radio", { name: "Choose printer" }));
-    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+    await pickSpool(/PLA Red/);
     if (copies === 2) await userEvent.click(screen.getByRole("button", { name: "More copies" }));
 
     await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
@@ -616,13 +642,15 @@ describe("SendToQueue", () => {
     renderPanel({
       open: true,
       initialDeliveryMode: "queue",
+      metadata: weighing(950),
       printers: [{ ...printer, group: "Workshop" }],
       spools: [aSpool({ selection_target: target })],
     });
-    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+    await pickSpool(/PLA Red/);
     await userEvent.click(screen.getByRole("radio", { name: "Least busy" }));
     await userEvent.selectOptions(screen.getByLabelText("Target group"), "Workshop");
     await userEvent.click(screen.getByRole("button", { name: "More copies" }));
+    expect(screen.queryByText(/needs ~950g/)).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
 
@@ -653,14 +681,14 @@ describe("SendToQueue", () => {
     await userEvent.click(await screen.findByRole("option", { name: /^Spare printer/ }));
     await userEvent.click(await screen.findByRole("option", { name: /^Third printer/ }));
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
-    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+    await pickSpool(/PLA Red/);
     await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
     expect(await screen.findByText(/The selection for PLA Red is no longer current/)).toBeVisible();
 
     act(() => client.setQueryData(queryKeys.spools, [aSpool({ selection_target: latest })]));
     expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
     expect(sendToPrinter).toHaveBeenCalledTimes(3);
-    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+    await pickSpool(/PLA Red/);
     sendToPrinter.mockResolvedValue(queuedJob);
     await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
 
@@ -676,7 +704,7 @@ describe("SendToQueue", () => {
   it("lets the operator clear a stale spool when inventory goes away", async () => {
     const target = `spoolman-target-e${"a".repeat(32)}-v2`;
     const { client } = renderPanel({ open: true, spools: [aSpool({ selection_target: target })] });
-    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+    await pickSpool(/PLA Red/);
     act(() => client.setQueryData(queryKeys.spools, []));
 
     await userEvent.click(await screen.findByRole("button", { name: "Clear spool selection" }));
@@ -689,8 +717,13 @@ describe("SendToQueue", () => {
 
   it("hides the inventory selection label after access is denied", async () => {
     const target = `spoolman-target-e${"a".repeat(32)}-v2`;
-    const { client } = renderPanel({ open: true, spools: [aSpool({ selection_target: target })] });
-    await userEvent.click(screen.getByRole("radio", { name: /PLA Red/ }));
+    const { client } = renderPanel({
+      open: true,
+      spools: [aSpool({ location: "Private shelf", selection_target: target })],
+    });
+    await pickSpool(/PLA Red/);
+    await userEvent.click(screen.getByRole("button", { name: "Spool" }));
+    expect(await screen.findByRole("option", { name: /Private shelf/ })).toBeVisible();
     vi.stubGlobal("fetch", () =>
       Promise.resolve(new Response('{"detail":"forbidden"}', { status: 403 })),
     );
@@ -699,6 +732,8 @@ describe("SendToQueue", () => {
 
       expect(await screen.findByRole("button", { name: "Clear spool selection" })).toBeVisible();
       expect(screen.queryByText(/PLA Red/)).toBeNull();
+      expect(screen.queryByText(/Private shelf/)).toBeNull();
+      expect(screen.queryByRole("combobox", { name: "Search" })).toBeNull();
       expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
     } finally {
       vi.unstubAllGlobals();
@@ -841,6 +876,80 @@ describe("SendToQueue", () => {
 });
 
 describe("SendToButtons sliced archives", () => {
+  it("keeps recorded AMS slots visible beside feed choices", async () => {
+    const { client } = renderPanel({
+      open: true,
+      initialDeliveryMode: "queue",
+      onDelivered: vi.fn<(fileId: number, message: string) => void>(),
+      preselectPlate: 2,
+      filename: "project.gcode.3mf",
+      plates: [2],
+      printers: [aPrinter({ id: 7, name: "Farm printer", provider: "bambu_lan" })],
+    });
+    act(() => {
+      client.setQueryData(["gcode-plates", 42], {
+        plates: [2],
+        filaments_by_plate: {
+          2: [{ tool_index: 0, material_type: "PLA", color_hex: "#FF0000", used_g: 40 }],
+        },
+      });
+      client.setQueryData(["printers", 7, "material-state"], {
+        printer_id: 7,
+        updated_at: "2026-01-01T04:30:00Z",
+        provider_sync_enabled: true,
+        slots: [
+          {
+            label: "Mismatched AMS slot",
+            slot_key: "ams:0:1",
+            source: "bambu_ams",
+            confidence: "provider_reported",
+            observed_at: "2026-01-01T04:30:00Z",
+            state: "loaded",
+            material_type: "ABS",
+            material_brand: null,
+            color_hex: "#0000FF",
+            spool_id: null,
+            spool_name: null,
+            spool_filament_id: null,
+            tool_key: null,
+            stale: false,
+          },
+        ],
+        tools: [],
+      } satisfies PrinterMaterialStateRead);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Printer" }));
+    await userEvent.click(await screen.findByRole("option", { name: /Farm printer/ }));
+    expect(await screen.findByText("Filament feeds")).toBeVisible();
+    const recorded = await screen.findByRole("button", { name: "Recorded printer slots" });
+    recorded.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(recorded).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Mismatched AMS slot")).toBeVisible();
+    expect(screen.getByText(/Provider state · Loaded · ABS/)).toBeVisible();
+  });
+
+  it("compares a spool with the selected plate estimate", async () => {
+    const { client } = renderPanel({
+      open: true,
+      preselectPlate: 2,
+      filename: "project.gcode.3mf",
+      metadata: weighing(950),
+      plates: [2],
+      spools: [aSpool({ remaining_weight: 150 })],
+    });
+    act(() =>
+      client.setQueryData(["gcode-plates", 42], {
+        plates: [2],
+        plate_metadata: [{ number: 2, metadata: { filament_weight_g: 250 } }],
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Spool" }));
+    await userEvent.click(await screen.findByRole("option", { name: /PLA Red/ }));
+    expect(await screen.findByText(/needs ~250g/)).toBeVisible();
+    expect(screen.queryByText(/needs ~950g/)).toBeNull();
+  });
+
   it("shows each named plate with its own estimates", async () => {
     const { client } = renderPanel({ open: true, filename: "project.gcode.3mf", plates: [2, 10] });
     act(() => {

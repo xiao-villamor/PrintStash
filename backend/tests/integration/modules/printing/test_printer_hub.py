@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -254,6 +255,71 @@ class TestPrinterHubChaosReconnect:
 
 
 class TestPrinterHubMarkStatus:
+    def test_advances_last_seen_without_revising_an_unchanged_status(
+        self, printer: Printer, hub, db_session: Session, monkeypatch
+    ) -> None:
+        version = printer.updated_at
+        received = version + timedelta(seconds=30)
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: received)
+
+        hub._mark_status_db(printer.id, printer.status, printer.last_error)
+
+        db_session.refresh(printer)
+        assert printer.last_seen_at == received
+        assert printer.updated_at == version
+
+    @pytest.mark.parametrize(
+        ("initial_status", "initial_error", "status", "error"),
+        [
+            pytest.param(
+                PrinterStatus.READY, None, PrinterStatus.ERROR, "fault", id="status"
+            ),
+            pytest.param(
+                PrinterStatus.ERROR, "first", PrinterStatus.ERROR, "second", id="error"
+            ),
+            pytest.param(
+                PrinterStatus.READY,
+                "first",
+                PrinterStatus.READY,
+                None,
+                id="clear-error",
+            ),
+        ],
+    )
+    def test_advances_printer_version_when_status_or_error_changes(
+        self,
+        hub,
+        db_session: Session,
+        monkeypatch,
+        initial_status,
+        initial_error,
+        status,
+        error,
+    ) -> None:
+        printer = build_printer(
+            db_session, status=initial_status, last_error=initial_error
+        )
+        received = printer.updated_at + timedelta(seconds=30)
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: received)
+
+        hub._mark_status_db(printer.id, status, error)
+
+        db_session.refresh(printer)
+        assert (printer.status, printer.last_error) == (status, error)
+        assert printer.last_seen_at == received
+        assert printer.updated_at == received
+
+    def test_ignores_status_for_a_retired_printer(
+        self, hub, db_session: Session
+    ) -> None:
+        printer = build_printer(db_session, trashed=True)
+        original = (printer.updated_at, printer.last_seen_at, printer.status)
+
+        hub._mark_status_db(printer.id, PrinterStatus.ERROR, "retired")
+
+        db_session.refresh(printer)
+        assert (printer.updated_at, printer.last_seen_at, printer.status) == original
+
     def test_mark_status_updates_db(self, hub, db_session):
         p = build_printer(db_session, name="Test", moonraker_url="http://10.0.0.1:7125")
         pid = p.id
@@ -1392,6 +1458,103 @@ class TestPrinterHubSyncActiveJob:
         db_session.commit()
         hub._sync_material_state_db(printer.id, [{"slot_key": "ignored"}])
         hub._sync_material_state_db(999_999, [{"slot_key": "ignored"}])
+
+    def test_refreshes_an_equivalent_provider_observation_without_revising_the_printer(
+        self, printer: Printer, hub: PrinterHub, db_session: Session, monkeypatch
+    ) -> None:
+        first = printer.updated_at + timedelta(seconds=1)
+        next_report = first + timedelta(seconds=1)
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: first)
+        slot = {
+            "slot_key": "feed",
+            "state": "loaded",
+            "material_type": " PLA ",
+            "color_hex": "aabbccdd",
+            "remain_percent": 39.25,
+        }
+        tool = {"tool_key": "tool0", "nozzle_diameter_mm": 0.6}
+        hub._sync_material_state_db(printer.id, [slot], [tool])
+        db_session.refresh(printer)
+        version = printer.updated_at
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: next_report)
+
+        hub._sync_material_state_db(
+            printer.id,
+            [{**slot, "material_type": "PLA", "color_hex": "#AABBCC"}],
+            [tool],
+        )
+
+        db_session.refresh(printer)
+        assert printer.updated_at == version
+        [persisted_slot] = db_session.exec(select(PrinterMaterialSlot)).all()
+        [persisted_tool] = db_session.exec(select(PrinterTool)).all()
+        assert persisted_slot.observed_at == next_report
+        assert persisted_tool.observed_at == next_report
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            "slot-fact",
+            "tool-fact",
+            "slot-add",
+            "slot-remove",
+            "tool-remove",
+            "first-observation",
+        ],
+    )
+    def test_revises_the_printer_for_changed_provider_material_facts(
+        self,
+        printer: Printer,
+        hub: PrinterHub,
+        db_session: Session,
+        monkeypatch,
+        change,
+    ) -> None:
+        first = printer.updated_at + timedelta(seconds=1)
+        latest = first + timedelta(seconds=1)
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: first)
+        slot = {"slot_key": "feed", "state": "loaded", "material_type": "PLA"}
+        tool = {"tool_key": "tool0", "nozzle_diameter_mm": 0.4}
+        hub._sync_material_state_db(printer.id, [slot], [tool])
+        slots, tools = [slot], [tool]
+        if change == "slot-fact":
+            slots = [{**slot, "material_type": "ABS"}]
+        elif change == "tool-fact":
+            tools = [{**tool, "nozzle_diameter_mm": 0.6}]
+        elif change == "slot-add":
+            slots = [slot, {**slot, "slot_key": "added"}]
+        elif change == "slot-remove":
+            slots = []
+        elif change == "tool-remove":
+            tools = []
+        elif change == "first-observation":
+            [persisted_slot] = db_session.exec(select(PrinterMaterialSlot)).all()
+            persisted_slot.observed_at = None
+            db_session.commit()
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: latest)
+
+        hub._sync_material_state_db(printer.id, slots, tools)
+
+        db_session.refresh(printer)
+        assert printer.updated_at == latest
+
+    @pytest.mark.parametrize("retired", [False, True], ids=["disabled", "retired"])
+    def test_ignores_material_sync_when_printer_is_ineligible(
+        self, hub: PrinterHub, db_session: Session, retired
+    ) -> None:
+        printer = build_printer(
+            db_session, trashed=retired, provider_material_sync_enabled=retired
+        )
+        version = printer.updated_at
+
+        hub._sync_material_state_db(
+            printer.id, [{"slot_key": "unexpected"}], [{"tool_key": "unexpected"}]
+        )
+
+        db_session.refresh(printer)
+        assert printer.updated_at == version
+        assert db_session.exec(select(PrinterMaterialSlot)).all() == []
+        assert db_session.exec(select(PrinterTool)).all() == []
 
     def test_slot_enrichment_survives_an_unresolvable_spool(
         self,

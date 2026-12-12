@@ -1,17 +1,24 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from app.db.models import MaterialSlotState, MaterialSource
+from app.schemas.print_spools import SpoolSelectionTarget
+
+MAX_MANUAL_TOOLS = 16
+MAX_MANUAL_SLOTS = 64
+MaterialKey = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
+]
 
 
 class MaterialToolWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    tool_key: str = Field(min_length=1, max_length=64)
+    tool_key: MaterialKey
     label: str = Field(min_length=1, max_length=128)
     nozzle_diameter_mm: float | None = Field(default=None, gt=0, le=5)
 
@@ -19,9 +26,9 @@ class MaterialToolWrite(BaseModel):
 class MaterialSlotWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    slot_key: str = Field(min_length=1, max_length=64)
+    slot_key: MaterialKey
     label: str = Field(min_length=1, max_length=128)
-    tool_key: str | None = Field(default=None, max_length=64)
+    tool_key: MaterialKey | None = None
     state: MaterialSlotState = MaterialSlotState.UNKNOWN
     material_type: str | None = Field(default=None, max_length=64)
     material_brand: str | None = Field(default=None, max_length=128)
@@ -29,6 +36,7 @@ class MaterialSlotWrite(BaseModel):
     spool_id: int | None = Field(default=None, gt=0)
     spool_name: str | None = Field(default=None, max_length=256)
     spool_filament_id: int | None = Field(default=None, gt=0)
+    spool_selection_target: SpoolSelectionTarget | None = None
 
     @field_validator("color_hex")
     @classmethod
@@ -49,8 +57,16 @@ class ManualMaterialStateUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_updated_at: datetime | None = None
-    tools: list[MaterialToolWrite] = Field(default_factory=list, max_length=16)
-    slots: list[MaterialSlotWrite] = Field(default_factory=list, max_length=64)
+    mode: Literal["replace", "merge"] = "replace"
+    tools: list[MaterialToolWrite] = Field(
+        default_factory=list, max_length=MAX_MANUAL_TOOLS
+    )
+    slots: list[MaterialSlotWrite] = Field(
+        default_factory=list, max_length=MAX_MANUAL_SLOTS
+    )
+    removed_slot_keys: list[MaterialKey] = Field(
+        default_factory=list, max_length=MAX_MANUAL_SLOTS
+    )
 
 
 class MaterialToolRead(BaseModel):

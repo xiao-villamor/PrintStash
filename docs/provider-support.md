@@ -35,8 +35,73 @@ as an advisory only.
   lists show an error with Retry and saved spool assignments are kept.
 - PrusaLink, OctoPrint, and Elegoo feeds are manual in this release.
 
-Provider synchronization can be disabled per printer. Manual state is never
-deleted by a provider failure and remains valid until an operator changes it.
+Provider synchronization can be disabled per printer. A current printer
+report takes precedence over a manual entry with the same key. Saving another
+feed preserves that manual entry, its assigned tool and its observation time.
+The manual entry becomes visible again if the printer report goes stale.
+
+API clients that use `PUT /api/v1/printers/{printer_id}/material-state/manual`
+still replace the full manual state by default. For a partial edit send
+`mode: "merge"` and set `expected_updated_at` to the `updated_at` from the
+last read or successful save.
+Include only the tools and feeds to update. To remove a manual feed, include
+its key in `removed_slot_keys`. After a conflict, read the current feeds and
+review the changes before saving again.
+
+For a fresh pick, send the spool's `selection_target` as
+`spool_selection_target` on that feed along with its `spool_id`. PrintStash
+checks the administrator's access and the connection before saving. Keep
+the recorded name and number on an older feed until you check the physical
+label. A saved number alone cannot confirm which inventory supplied it.
+
+## Find a spool
+
+1. As a vault administrator, save your connection in **Settings → Spoolman**.
+   Leave consumption write-back off if you only want to read stock.
+2. Open **Materials** in the sidebar. Search by spool number (such as
+   `#12`), name, material, manufacturer, color or storage location. Combine
+   terms to narrow the list. Search covers active spools beyond the rows
+   currently shown. For a custom color, use its six-digit hex code.
+3. Check the spool number, storage location and remaining grams. Spoolman
+   supplies the location label. **Exhausted** means the reported balance
+   is zero or negative. **Unknown** means the weight is missing. Cost per
+   kg uses the spool's price and starting weight. When the starting weight
+   is missing, PrintStash uses the filament's nominal weight. When the spool
+   has no price, it uses the filament's pricing. The inventory API supplies
+   no currency code.
+4. In **Prepare print** or **Add to queue**, choose a spool by the same
+   number. Confirm its location below the selector. Check the actual feed
+   on the printer before starting. Choosing a spool leaves the printer's
+   recorded material state unchanged.
+
+**Last read** measures the age of the last successful list request. After five
+minutes the view marks that reading **Out of date**. It cannot tell you when
+someone last weighed a spool. Use **Refresh** after moving,
+weighing or archiving a spool in Spoolman. If a refresh fails, the page
+can keep the previous list for that connection with an **Out of date** warning.
+An unavailable inventory or an invalid response gives no evidence that a
+particular spool is gone. Check access and refresh after a connection change.
+
+API clients can pass the `ETag` from `GET /api/v1/spoolman` as `If-Match` on
+`GET /api/v1/spoolman/spools`. If the settings change before the inventory
+read finishes, the request returns HTTP 412. Read the current settings
+before requesting the new catalog.
+
+**Profiles** holds reusable material presets. Several physical spools can
+share a preset. **Materials & maintenance** on a printer records its feeds.
+An operator entry, a printer observation and an externally tracked number
+have different sources. An older feed can refer to a different inventory
+with the same number. Verify the physical label and explicitly select the
+current spool when updating that feed. Confirm the material type if it
+differs from the saved one. Changing the nozzle diameter or renaming a
+feed keeps the date of the last material observation.
+
+An unchanged printer report refreshes its observation time without
+interrupting an edit. If another operator saves first or the printer
+reports a change, review the current feeds before trying again.
+If the Spoolman connection changes while you edit, select the spool
+again from the new inventory or clear the pending selection. Saving a feed
+neither starts a print nor changes the remaining weight.
 
 ## Spoolman consumption
 
@@ -99,6 +164,14 @@ A previous choice can carry over if its inventory still matches. An older
 selection without that reference or a spool reported by a printer is a hint.
 Changing the Spoolman address or credentials invalidates earlier choices, even
 if you later change them back. Refresh the inventory and select again.
+
+Clients that show connection status alongside stock can send the `ETag`
+from `GET /api/v1/spoolman` as `If-Match` on
+`GET /api/v1/spoolman/spools`. This checks the saved settings while reading
+the list. On `412`, discard the list and read the connection again. A disabled
+connection still returns an empty list for compatibility. A `503` with reason
+`malformed_inventory` means the provider response could not be used as a
+complete inventory. The settings tag does not identify a spool.
 
 API clients that create a print or queue entry can read
 `GET /api/v1/spoolman/spools` as a vault administrator. Keep the opaque

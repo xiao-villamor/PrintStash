@@ -1,6 +1,8 @@
 "use client";
 
 import { useProjectFeeds } from "@/components/project-feed-picker";
+import { PrinterRecordedSlots } from "@/components/printer-recorded-slots";
+import { SpoolPicker } from "@/components/spool-picker";
 import { useQueueAdvice } from "@/lib/queries/insights";
 import { ReadFailure } from "@/components/read-failure";
 import { ErrorState } from "@/components/ui/error-state";
@@ -358,14 +360,29 @@ export function SendToButtons({
     feedTargets,
     plateIndex == null ? [] : (platesQuery.data?.filaments_by_plate?.[plateIndex] ?? []),
   );
+  const explicitPrinter =
+    deliveryMode === "queue"
+      ? routingStrategy === "manual"
+        ? queuePrinter
+        : undefined
+      : selectedPrinters.length === 1
+        ? selectedPrinters[0]
+        : undefined;
+  const recordedSlotPrinter =
+    preparingModel &&
+    showSend &&
+    ((canChooseSpools && usesSpoolChoice) ||
+      feedTargets.some(({ id }) => id === explicitPrinter?.id))
+      ? explicitPrinter
+      : undefined;
 
   function reportDelivery(message: string) {
     if (onDelivered) onDelivered(selectedFile, message);
     else toast.success(message);
   }
 
-  function selectSpool(id: number | "") {
-    if (id === "") setSpoolChoice(null);
+  function selectSpool(id: number | null) {
+    if (id === null) setSpoolChoice(null);
     else {
       const selected = spools.find((candidate) => candidate.id === id);
       if (selected) setSpoolChoice(chooseSpool(selected));
@@ -614,29 +631,37 @@ export function SendToButtons({
     .filter(Boolean)
     .join(" · ");
   // The selected spool belongs to one file or selected plate.
-  const requiredWeightG = selectedFileDetails?.metadata?.filament_weight_g ?? null;
+  const requiredWeightG = estimate?.filament_weight_g ?? null;
   const ready = compact ? printers.filter((printer) => printer.status === "ready").length : 0;
   const busy = compact
     ? printers.filter((printer) => printer.status === "printing" || printer.status === "paused")
         .length
     : 0;
   const unavailable = printers.length - ready - busy;
-  const spoolCoverageWarning = selectedSpool
-    ? requiredWeightG == null
-      ? uiText(
-          "This revision's filament weight is unknown — can't verify it fits the selected spool.",
-        )
-      : selectedSpool.remaining_weight == null
+  const spoolCoverageWarning =
+    usesSpoolChoice && selectedSpool
+      ? requiredWeightG == null
         ? uiText(
-            "The selected spool has no tracked remaining weight — can't verify it covers this print.",
+            sliced
+              ? "materials.plateWeightUnknown"
+              : "This revision's filament weight is unknown — can't verify it fits the selected spool.",
           )
-        : requiredWeightG > selectedSpool.remaining_weight
-          ? uiText("This revision needs ~{value1}; the selected spool has ~{value2} left.", {
-              value1: String(formatGrams(requiredWeightG)),
-              value2: String(formatGrams(selectedSpool.remaining_weight)),
-            })
-          : null
-    : null;
+        : selectedSpool.remaining_weight == null
+          ? uiText(
+              "The selected spool has no tracked remaining weight — can't verify it covers this print.",
+            )
+          : requiredWeightG > selectedSpool.remaining_weight
+            ? uiText(
+                sliced
+                  ? "materials.plateWeightMismatch"
+                  : "This revision needs ~{value1}; the selected spool has ~{value2} left.",
+                {
+                  value1: String(formatGrams(requiredWeightG)),
+                  value2: String(formatGrams(selectedSpool.remaining_weight)),
+                },
+              )
+            : null
+      : null;
 
   const queuing = deliveryMode === "queue";
   const blockedReasonId = useId();
@@ -1120,40 +1145,20 @@ export function SendToButtons({
                               })}
                         </p>
                         {!canChooseSpools && (
-                          <Button variant="outline" size="sm" onClick={() => selectSpool("")}>
+                          <Button variant="outline" size="sm" onClick={() => selectSpool(null)}>
                             {uiText("spoolman.selection.clear")}
                           </Button>
                         )}
                       </div>
                     )}
-                    {canChooseSpools && (
-                      <ChoiceField<number | "">
+                    {usesSpoolChoice && canChooseSpools && (
+                      <SpoolPicker
                         label={uiText("Spool")}
-                        inline
-                        value={spoolChanged ? null : (spoolChoice?.spool_id ?? "")}
+                        value={selectedSpool?.id ?? null}
+                        selectionChanged={spoolChanged}
                         onChange={selectSpool}
                         disabled={sending}
-                        options={[
-                          { value: "", label: uiText("No spool") },
-                          ...spools.map((spool) => ({
-                            value: spool.id,
-                            label:
-                              spool.filament_name ||
-                              spool.name ||
-                              uiText("Spool {value1}", { value1: String(spool.id) }),
-                            description: [
-                              spool.vendor_name,
-                              spool.location,
-                              spool.remaining_weight != null
-                                ? uiText(" ({value1} left)", {
-                                    value1: formatGrams(spool.remaining_weight),
-                                  })
-                                : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · "),
-                          })),
-                        ]}
+                        inventory={spools}
                       />
                     )}
                   </div>
@@ -1285,6 +1290,12 @@ export function SendToButtons({
                         />
                       )}
                       {feeds.fields}
+                      {recordedSlotPrinter && (
+                        <PrinterRecordedSlots
+                          key={recordedSlotPrinter.id}
+                          printerId={recordedSlotPrinter.id}
+                        />
+                      )}
                       <QueuePriorityField
                         value={priority}
                         onChange={setPriority}
@@ -1443,6 +1454,12 @@ export function SendToButtons({
                   )}
 
                   {deliveryMode === "send" && feeds.fields}
+                  {deliveryMode === "send" && recordedSlotPrinter && (
+                    <PrinterRecordedSlots
+                      key={recordedSlotPrinter.id}
+                      printerId={recordedSlotPrinter.id}
+                    />
+                  )}
                   {selectedUploads.length > 0 && (
                     <div className="border-t border-border pt-3 text-xs text-muted-foreground">
                       {uiText("Already uploaded to {value1}.", {
