@@ -740,6 +740,93 @@ fn convert_project(
     }
 }
 
+mod proximity {
+    use std::time::{Duration, Instant};
+
+    use pyo3::{
+        buffer::PyBuffer,
+        exceptions::{PyTimeoutError, PyValueError},
+        prelude::*,
+        types::PyBytes,
+    };
+
+    use super::{bytes_of, detached};
+    use crate::proximity::{Error, Index};
+
+    fn deadline(remaining: Option<u64>) -> PyResult<Option<Instant>> {
+        if remaining == Some(0) {
+            return Err(failure(Error::Deadline));
+        }
+        remaining
+            .map(|ns| {
+                Instant::now()
+                    .checked_add(Duration::from_nanos(ns))
+                    .ok_or_else(|| PyValueError::new_err("invalid_verification_budget"))
+            })
+            .transpose()
+    }
+
+    fn failure(error: Error) -> PyErr {
+        match error {
+            Error::Deadline => PyTimeoutError::new_err("verification_time_limit"),
+            Error::WorkLimit => PyValueError::new_err("proximity_work_limit"),
+            Error::InvalidGeometry => PyValueError::new_err("numeric_range"),
+        }
+    }
+
+    #[pyclass(frozen)]
+    pub(super) struct SurfaceIndex(Index);
+
+    #[pymethods]
+    impl SurfaceIndex {
+        #[new]
+        fn new(
+            py: Python<'_>,
+            triangles: PyBuffer<f64>,
+            remaining_ns: Option<u64>,
+        ) -> PyResult<Self> {
+            let end = deadline(remaining_ns)?;
+            if !triangles.is_c_contiguous() || !matches!(triangles.shape(), [1..=2_000_000, 3, 3]) {
+                return Err(PyValueError::new_err("invalid_proximity_triangles"));
+            }
+            // Own a snapshot before releasing the GIL. No Python buffer can
+            // mutate the hierarchy between successive ICP iterations.
+            let mut mesh = vec![[[0.0; 3]; 3]; triangles.shape()[0]];
+            triangles.copy_to_slice(py, mesh.as_flattened_mut().as_flattened_mut())?;
+            detached(py, move || Index::build(mesh, end))?
+                .map(Self)
+                .map_err(failure)
+        }
+
+        fn closest<'py>(
+            &self,
+            py: Python<'py>,
+            points: PyBuffer<f64>,
+            max_work: usize,
+            remaining_ns: Option<u64>,
+        ) -> PyResult<[Bound<'py, PyBytes>; 2]> {
+            let end = deadline(remaining_ns)?;
+            if !points.is_c_contiguous() || !matches!(points.shape(), [1..=5000, 3]) {
+                return Err(PyValueError::new_err("invalid_proximity_points"));
+            }
+            if !(1..=32_000_000).contains(&max_work) {
+                return Err(PyValueError::new_err("invalid_proximity_budget"));
+            }
+            let mut samples = vec![[0.0; 3]; points.shape()[0]];
+            points.copy_to_slice(py, samples.as_flattened_mut())?;
+            if !samples.iter().flatten().all(|v| v.is_finite()) {
+                return Err(PyValueError::new_err("invalid_proximity_points"));
+            }
+            let (distances, nearest) =
+                detached(py, || self.0.closest(&samples, max_work, end))?.map_err(failure)?;
+            Ok([
+                PyBytes::new(py, bytes_of(&distances)),
+                PyBytes::new(py, bytes_of(&nearest)),
+            ])
+        }
+    }
+}
+
 /// The bounded ASCII STL reader (`ascii::Reader`) over a descriptor it owns.
 #[pyclass(name = "AsciiStlReader")]
 struct AsciiStlReader {
@@ -819,6 +906,7 @@ fn printstash_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.py().get_type::<ProjectConversionError>(),
     )?;
     module.add_class::<AsciiStlReader>()?;
+    module.add_class::<proximity::SurfaceIndex>()?;
     module.add_function(wrap_pyfunction!(cover_block_spans, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_normals, module)?)?;
     module.add_function(wrap_pyfunction!(cover_depth_shade, module)?)?;

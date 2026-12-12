@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
+    from .proximity import IndexFactory
+
     FloatArray = NDArray[np.float64]
 
 EvidenceClass = Literal[
@@ -78,6 +80,7 @@ def verify_meshes(
     *,
     sample_points: int = 5000,
     partial: bool = False,
+    proximity_index: IndexFactory | None = None,
     deadline: float | None = None,
 ) -> Verification:
     """Compare right to left; scale_factor is right-size / left-size.
@@ -140,8 +143,12 @@ def verify_meshes(
             exact[reflected] = rotation
         if len(exact) == 2:
             break
-    proximity_a = SurfaceProximity(left, deadline=deadline)
-    proximity_b = SurfaceProximity(right, deadline=deadline)
+    proximity_a = SurfaceProximity(
+        left, deadline=deadline, index_factory=proximity_index
+    )
+    proximity_b = SurfaceProximity(
+        right, deadline=deadline, index_factory=proximity_index
+    )
     if exact:
         reflected = False if False in exact else True
         rotation = exact[reflected]

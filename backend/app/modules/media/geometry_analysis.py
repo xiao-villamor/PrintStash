@@ -14,7 +14,13 @@ from printstash_core.mesh.similarity.verification import Verification, verify_me
 from printstash_core.search.point_inputs import PointRecipe
 from printstash_core.search.visual_inputs import VisualRecipe
 
-from app.modules.media import mesh_loading, mesh_policy, mesh_render, stl_fallback
+from app.modules.media import (
+    mesh_loading,
+    mesh_policy,
+    mesh_render,
+    native_proximity,
+    stl_fallback,
+)
 from app.modules.media.mesh_facts import (
     CompleteGeometry,
     FingerprintFailureCode,
@@ -118,6 +124,7 @@ def verify_paths(
                 *_component(left, first_component),
                 *_component(right, second_component),
                 sample_points=sample_points,
+                proximity_index=native_proximity.index_factory(),
                 partial=not (
                     isinstance(left.geometry, CompleteGeometry)
                     and isinstance(right.geometry, CompleteGeometry)
@@ -236,7 +243,7 @@ def visual_views(
 ) -> VisualViews:
     """One source load and render permit for the thumbnail and canonical views."""
     prepared = None
-    visual: mesh_render.RenderInput | None = None
+    visual: mesh_render.FrozenRender | None = None
     try:
         with mesh_policy.render_admission():
             # Visual encoding needs triangles only. The parent owns temporary

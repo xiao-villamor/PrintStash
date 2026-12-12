@@ -1,5 +1,5 @@
-//! Native CPU kernels for PrintStash, loaded by `app.modules.media.native_render`
-//! and `native_stl` as the optional `printstash_native` module (`python`).
+//! Native CPU kernels for PrintStash, exposed to the media render, STL and
+//! proximity adapters by the optional `printstash_native` module (`python`).
 //!
 //! The default build holds only what the application calls. The `prototypes`
 //! feature adds the STL, topology and ZIP pilots and their C entry points,
@@ -9,6 +9,7 @@ pub mod ascii;
 pub mod cover_normals;
 pub mod cover_spans;
 pub mod floor_grid;
+pub mod proximity;
 
 #[cfg(feature = "prototypes")]
 pub mod cover_visibility;
