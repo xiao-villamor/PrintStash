@@ -9,6 +9,7 @@ from printstash_core.printers import ProviderRun
 from sqlalchemy import delete, func, update
 from sqlmodel import Session, col, select
 
+from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc
 from app.db.models import (
     Printer,
@@ -26,8 +27,10 @@ from app.db.models.production_attempts import (
     ProductionAttempt,
     ProductionAttemptSource,
 )
+from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN
 from app.db.transactions import begin_write
 from app.modules.administration.audit import insert_audited_rows
+from app.modules.printing import spool_receipts, spool_reservations
 from app.modules.printing.energy import sampling
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.expenses import late_material
@@ -66,6 +69,8 @@ def record(
     *,
     observed: bool = False,
     end_observed: bool | None = None,
+    terminal_usage: bool = False,
+    receipt_id: int | None = None,
 ) -> ProductionAttempt | None:
     """Capture the current execution after updating its job and legacy costs.
 
@@ -128,6 +133,12 @@ def record(
             sampling.request(session, job.printer_id)
     if state_changed or previous_material != attempt.gcode_material_evidence:
         settlement_jobs.request(session, attempt)
+    if terminal_usage and job.spool_selection_target is not None:
+        session.flush()
+        assert attempt.id is not None
+        spool_reservations.stage_terminal(
+            session, job, production_attempt_id=attempt.id, receipt_id=receipt_id
+        )
     return attempt
 
 
@@ -200,6 +211,8 @@ def stage_history(
     printer: Printer,
     recorded: dict[int, tuple[PrintJob, ProviderRun, bool]],
     new: Sequence[tuple[PrintJob, ProviderRun]],
+    *,
+    terminal_receipts: dict[int, int | None],
 ) -> None:
     """Capture one history page with batched reads and inserts."""
     current = {}
@@ -253,6 +266,16 @@ def stage_history(
         if row.id is not None and session.is_modified(row)
     }
     settlement_jobs.request_history(session, changed | set(identities.values()))
+    for job_id, receipt_id in terminal_receipts.items():
+        attempt = current.get(job_id)
+        attempt_id = attempt.id if attempt is not None else identities[job_id]
+        assert attempt_id is not None
+        spool_reservations.stage_terminal(
+            session,
+            recorded[job_id][0],
+            production_attempt_id=attempt_id,
+            receipt_id=receipt_id,
+        )
 
 
 def _set_window(attempt: ProductionAttempt) -> None:
@@ -321,10 +344,33 @@ def reconcile_history(
 
 def retire_for_retry(session: Session, job: PrintJob) -> None:
     """Preserve the old execution, then clear execution data from the queue row."""
+    bound = job.spool_selection_target is not None
+    if bound and job.error == DISPATCH_OUTCOME_UNKNOWN:
+        raise OperationError("stock_accounting_pending", kind=ErrorKind.CONFLICT)
     attempt = (
         record(session, job) if job.error != "operator_confirmed_not_printed" else None
     )
     assert job.id is not None
+    if bound:
+        spool_reservations.lock_stock(session)
+        if (
+            attempt is not None
+            and job.printer_id is not None
+            and attempt.state in TERMINAL
+            and (
+                attempt.observed_finished_at is not None
+                or attempt.provider_finished_at is not None
+            )
+        ):
+            session.flush()
+            assert attempt.id is not None
+            spool_reservations.stage_terminal(
+                session,
+                job,
+                production_attempt_id=attempt.id,
+                receipt_id=spool_receipts.current_finalized_id(session, job),
+            )
+        spool_receipts.retire_for_retry(session, job.id)
     if attempt is not None:
         attempt.is_current = False
         spools = spools_for_jobs(session, {job.id}).get(job.id)

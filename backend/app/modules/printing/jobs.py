@@ -31,6 +31,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.printing.dispatch_leases import stranded_attempts
+from app.modules.printing.spool_reservations import held_jobs
 from app.modules.work.async_steps import run_async
 from app.modules.work.contracts import JobContext, JobDefinition, Step, WorkItem
 from app.modules.work.sources import clear_idle, idle_window, mark_idle
@@ -76,6 +77,7 @@ class DispatchSource:
             return []
         queued = select(PrintJob.id).where(
             PrintJob.state == PrintJobState.QUEUED,
+            col(PrintJob.id).not_in(held_jobs()),
             col(PrintJob.dispatch_claimed_at).is_(None),
             col(PrintJob.hold_reason).is_(None),
             live(PrintJob),

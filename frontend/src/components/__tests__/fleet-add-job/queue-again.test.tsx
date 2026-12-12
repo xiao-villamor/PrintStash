@@ -1,9 +1,9 @@
 /** Repeating a completed print must keep its saved Revision, plate and destination through explicit operator confirmation. */
 import "@testing-library/jest-dom/vitest";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
-import { FleetQueueAgainAction } from "@/components/fleet-add-job";
+import { FleetAddJobDialog, FleetQueueAgainAction } from "@/components/fleet-add-job";
 import { clearLogin } from "@/lib/auth-store";
 import { queryKeys } from "@/lib/query-client";
 import { getSessionVersion } from "@/lib/session-transport";
@@ -347,6 +347,81 @@ describe("Queue again with spools", () => {
     expect(body.spool_plan).toEqual(previousPlan.planned);
     expect(body.spool_selection_target).toBe(selectionTarget);
     expect(body).not.toHaveProperty("spool_id");
+  });
+
+  it("previews the complete per-tool plan while a shortage remains queueable", async () => {
+    const app = renderApp(
+      <FleetAddJobDialog
+        open
+        onClose={() => {}}
+        printers={[printer]}
+        fixedPrinterId={printer.id}
+        repeatRevision={{
+          modelId: model.id,
+          fileId: revision.id,
+          plateIndex: null,
+          sourceJobId: completed.id,
+        }}
+      />,
+      {
+        auth: adminSession({ verified: true }),
+        seed: [[queryKeys.model(model.id), model]],
+        routes: spoolRoutes({
+          "GET /api/v1/models/13": json(model),
+          "POST /api/v1/fleet/queue": json(aPrintJob({ ...completed, id: 11, state: "queued" })),
+          "POST /api/v1/spoolman/reservations/preview": json({
+            state: "shortage",
+            reason: "insufficient_stock",
+            file_id: revision.id,
+            plate_index: null,
+            printer_id: printer.id,
+            quantity: 1,
+            first_short_copy: 1,
+            observation: { state: "fresh", observed_at: null, fresh_until: null },
+            rolls: [
+              {
+                stock: {
+                  spool_id: 12,
+                  name: "PLA Red",
+                  filament_id: 4,
+                  material: "PLA",
+                  color_hex: null,
+                  location: null,
+                  observed_g: "100",
+                  pending_g: "60",
+                  margin_g: "0",
+                  free_g: "40",
+                },
+                tool_indexes: [0],
+                demand_g: "60",
+                shortage_g: "20",
+                replacements: [],
+              },
+            ],
+          }),
+        }),
+      },
+    );
+    expect(await screen.findByText(/Workshop.*20 g short/)).toBeVisible();
+
+    const forecast = app
+      .requestsWithMethod("POST")
+      .find((r) => r.url.endsWith("/reservations/preview"));
+    expect(JSON.parse(forecast?.body ?? "{}")).toMatchObject({
+      mode: "queue",
+      file_id: revision.id,
+      printer_id: printer.id,
+      spool_plan: previousPlan.planned,
+      spool_selection_target: selectionTarget,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    await waitFor(() => {
+      const queued = app.requestsWithMethod("POST").find((r) => r.url.endsWith("/fleet/queue"));
+      expect(JSON.parse(queued?.body ?? "{}")).toMatchObject({
+        spool_plan: previousPlan.planned,
+        spool_selection_target: selectionTarget,
+      });
+    });
   });
 
   const stockReads = [

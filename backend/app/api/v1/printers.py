@@ -40,6 +40,8 @@ from app.core.logging import get_logger
 from app.core.security import (
     McpPrinterOperation,
     allow_mcp_printer_operation,
+    get_token_payload,
+    is_library_credential,
     require_auth,
     require_superuser,
     require_user,
@@ -936,7 +938,12 @@ async def send_to_printer(
     request: Request,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    authorization: dict | None = Depends(get_token_payload),
 ) -> PrintJobRead:
+    if payload.spool_selection_target is not None and is_library_credential(
+        authorization
+    ):
+        payload = payload.model_copy(update={"spool_selection_target": None})
     return await dispatch.send_to_printer(
         printer_id,
         payload,

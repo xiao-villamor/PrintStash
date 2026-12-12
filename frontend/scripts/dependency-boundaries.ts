@@ -63,6 +63,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/printers/budget.ts",
   "src/features/printers/energy/index.ts",
   "src/features/printers/attempts/index.tsx",
+  "src/features/printers/compatibility-confirmation.ts",
   "src/features/printers/inspection.ts",
   "src/features/printers/queries.ts",
   "src/features/printers/materials.ts",
@@ -71,6 +72,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/printers/settings-review.tsx",
   "src/features/printers/spool-plan.ts",
   "src/features/printers/spool-display.ts",
+  "src/features/printers/spool-reservations.ts",
   "src/features/printers/telemetry.ts",
   ...[
     "authority",

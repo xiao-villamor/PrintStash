@@ -21,6 +21,10 @@ MaterialKey = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
 ]
 
+CompatibilityConfirmation = Annotated[
+    str, StringConstraints(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+]
+
 
 class MaterialToolWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -140,6 +144,7 @@ class CompatibilityPrinterRead(BaseModel):
     reasons: list[str] = Field(default_factory=list)
     missing_materials: list[str] = Field(default_factory=list)
     color_advisories: list[str] = Field(default_factory=list)
+    compatibility_confirmation: CompatibilityConfirmation | None = None
 
 
 class CompatibilityRequest(BaseModel):

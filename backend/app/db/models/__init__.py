@@ -389,6 +389,12 @@ from .sources import (
     SourceArchive as SourceArchive,
 )
 from .spool_consumption import SpoolConsumptionReceipt as SpoolConsumptionReceipt
+from .spool_reservations import SpoolReservationAttempt as SpoolReservationAttempt
+from .spool_reservations import SpoolReservationFence as SpoolReservationFence
+from .spool_reservations import SpoolReservationPlan as SpoolReservationPlan
+from .spool_reservations import SpoolReservationSettings as SpoolReservationSettings
+from .spool_reservations import StockAttemptState as StockAttemptState
+from .spool_reservations import StockReason as StockReason
 from .storage import (
     OwnedStorageObject as OwnedStorageObject,
 )

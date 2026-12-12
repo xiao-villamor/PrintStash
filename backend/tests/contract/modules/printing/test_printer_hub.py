@@ -15,10 +15,16 @@ import pytest
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
 
-from app.db.models import FileType, PrintJob, PrintJobState
+from app.db.models import FileType, Printer, PrintJob, PrintJobState, User
 from app.db.session import get_session_factory
 from app.modules.administration import runtime_config
-from app.modules.printing import dispatch_leases, print_spools, spoolman_editing
+from app.modules.printing import (
+    dispatch_leases,
+    fleet,
+    print_spools,
+    spool_reservations,
+    spoolman_editing,
+)
 from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import (
@@ -33,6 +39,7 @@ from tests.factories import (
     build_printer,
     build_user,
 )
+from tests.factories.stock_reservations import build_plain_demand
 from tests.fakes.mock_printer import create_app
 from tests.fakes.server import start_server
 
@@ -47,6 +54,7 @@ def _use_threaded_db(threaded_hub_db: None) -> None:
 
 
 REMOTE = "demo.gcode"
+ESTIMATE_G = 6.8
 
 
 class TestMoonrakerEmulator:
@@ -134,6 +142,10 @@ def _seed(
     )
 
     printer = build_printer(db_session, name="Mock", moonraker_url=base_url)
+    requester = build_user(db_session, superuser=True) if selected_plan else None
+    if selected_plan:
+        # Keep the forecast distinct from the emulator's measured consumption.
+        build_plain_demand(db_session, f, ESTIMATE_G)
 
     job = build_print_job(
         db_session,
@@ -142,6 +154,7 @@ def _seed(
         remote_filename=REMOTE,
         state=PrintJobState.UPLOADING if selected_plan else PrintJobState.STARTED,
         spool_id=1,
+        requested_by=requester.id if requester else None,
     )
 
     # Enable Spoolman + write-back, pointed at the mock's mounted Spoolman.
@@ -149,26 +162,47 @@ def _seed(
     runtime_config.set_spoolman_write_enabled(db_session, True)
     runtime_config.set_spoolman_config(db_session, base_url=f"{base_url}/spoolman")
 
-    if selected_plan:
-        assert dispatch_leases.acquire(db_session, printer.id, job.id)
-        actor = build_user(db_session, superuser=True)
-        edit, config = spoolman_editing.read(db_session)
-        target = spoolman_editing.inventory_target(edit, config)
-        proof = print_spools.verify_selection_target(db_session, actor, target)
-        assert proof is not None
-        print_spools.stage_plan(
-            db_session,
-            job,
-            print_spools.plan_from_legacy(1, None, None),
-            selection_target=proof,
-        )
     db_session.commit()
 
     return printer.id, job.id
 
 
 async def _start_selected_print(client: httpx.AsyncClient, job_id: int) -> None:
-    requested_at = await asyncio.to_thread(dispatch_leases.begin_start, job_id)
+    with get_session_factory().scoped_session() as session:
+        job = session.get_one(PrintJob, job_id)
+        assert job.requested_by is not None and job.printer_id is not None
+        printer = session.get_one(Printer, job.printer_id)
+        actor = session.get_one(User, job.requested_by)
+        edit, config = spoolman_editing.read(session)
+        target = spoolman_editing.inventory_target(edit, config)
+        plan = print_spools.plan_from_legacy(1, None, 1)
+        admission = await fleet.observe_admission(
+            session,
+            actor,
+            file_id=job.file_id,
+            plate_index=None,
+            plate_resolved=True,
+            plan=plan,
+            selection_target=target,
+        )
+        assert admission is not None
+        proof = fleet.lock_admission(session, actor, admission, target, job.printer_id)
+        assert dispatch_leases.acquire(session, job.printer_id, job_id)
+        print_spools.stage_plan(session, job, plan, selection_target=proof)
+        fleet.stage_stock_admission(session, job, plan, proof, admission, direct=True)
+        session.commit()
+        session.refresh(job)
+        start = dispatch_leases.stock_start_for(
+            job,
+            printer,
+            admission.actor,
+            printer_version=printer.edit_version,
+            artifact_sha256=admission.file_hash,
+        )
+    observation = await spool_reservations.observe(start.actor, start.selection_target)
+    requested_at = await asyncio.to_thread(
+        dispatch_leases.begin_start, job_id, stock=start, observation=observation
+    )
     response = await client.post("/printer/print/start", params={"filename": REMOTE})
     response.raise_for_status()
     with get_session_factory().scoped_session() as session:
@@ -266,6 +300,7 @@ class TestStart:
                 assert job.state == PrintJobState.COMPLETED
                 assert job.filament_used_mm == 1000.0
                 assert job.filament_used_g and job.filament_used_g > 0
+                assert job.filament_used_g != pytest.approx(ESTIMATE_G)
                 assert state.spools[1]["remaining_weight"] == pytest.approx(
                     start_weight - job.filament_used_g
                 )
@@ -373,6 +408,7 @@ class TestCancel:
                 assert job.finished_at is not None
 
             # Spoolman write-back only fires on COMPLETED — a cancel must not decrement.
+            assert state.spoolman_use_count == 0
             assert state.spools[1]["remaining_weight"] == start_weight
         finally:
             running.stop()

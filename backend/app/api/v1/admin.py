@@ -32,7 +32,9 @@ from app.modules.identity.auth import (
 )
 from app.modules.library.trash import (
     PurgeConflictError,
+    StockPurgeConflictError,
     StorageRiskConfirmationRequired,
+    guard_print_history_removal,
     hard_delete_collection,
     hard_delete_document,
     hard_delete_file,
@@ -217,6 +219,12 @@ def admin_delete_resource(
     row = session.get(model, resource_id)
     if row is None:
         raise HTTPException(status_code=404, detail="resource_id_not_found")
+    if isinstance(row, PrintJob) or (hard and isinstance(row, Printer)):
+        try:
+            guard_print_history_removal(session, row)
+        except StockPurgeConflictError as exc:
+            session.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
     if hard:
         try:
             if isinstance(row, File):
@@ -237,6 +245,9 @@ def admin_delete_resource(
                 )
             else:
                 session.delete(row)
+        except StockPurgeConflictError as exc:
+            session.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except StorageRiskConfirmationRequired as exc:
             session.rollback()
             raise HTTPException(

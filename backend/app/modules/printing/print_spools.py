@@ -19,9 +19,10 @@ one spool. Reported spools never feed it.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
+from sqlalchemy import delete
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -184,6 +185,7 @@ def verify_selection_target(
 ) -> VerifiedSpoolTarget | None:
     if supplied is None or actor.id is None:
         return None
+    # Fence authority changes while allowing foreign keys to reference the actor.
     authority = session.execute(
         select(
             col(User.is_active),
@@ -192,7 +194,7 @@ def verify_selection_target(
             col(User.deleted_at),
         )
         .where(col(User.id) == actor.id)
-        .with_for_update()
+        .with_for_update(read=True)
     ).one_or_none()
     if (
         authority is None
@@ -248,6 +250,46 @@ def stage_plan(
         )
         for entry in plan
     )
+
+
+def replace_plan(
+    session: Session,
+    job: PrintJob,
+    plan: Sequence[PlannedSpool],
+    *,
+    selection_target: VerifiedSpoolTarget,
+) -> None:
+    """Replace only the operator plan, retaining independent printer reports."""
+    assert job.id is not None
+    session.flush()
+    session.exec(
+        delete(PrintJobSpool).where(
+            col(PrintJobSpool.print_job_id) == job.id,
+            col(PrintJobSpool.role) == Role.PLANNED,
+        )
+    )
+    stage_plan(session, job, plan, selection_target=selection_target)
+
+
+def bind_verified_identity(
+    session: Session,
+    job: PrintJob,
+    plan: Sequence[PlannedSpool],
+    snapshots: Mapping[int, SpoolSnapshot],
+) -> None:
+    """Replace submitted inventory labels and filament IDs with resolved facts."""
+    assert job.spool_selection_target is not None
+    bound = tuple(
+        PlannedSpool(entry.tool_index, snapshots[entry.spool.spool_id])
+        for entry in plan
+    )
+    if tuple(plan) != bound:
+        replace_plan(
+            session,
+            job,
+            bound,
+            selection_target=VerifiedSpoolTarget(job.spool_selection_target),
+        )
 
 
 def stage_reports(

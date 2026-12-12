@@ -114,6 +114,99 @@ If the Spoolman connection changes while you edit, select the spool
 again from the new inventory or clear the pending selection. Saving a feed
 neither starts a print nor changes the remaining weight.
 
+## Reserve filament for the queue
+
+As a vault administrator, select a spool from the connected inventory in
+**Prepare print** or **Add to queue**. For a sliced 3MF, choose the plate
+first. A preview checks the current draft. Saving a job adds its demand
+to the queue. Consumption write-back can stay off.
+
+Open **Printers → Queue → Review stock** to find the first shortage. For
+example, two plates each need 60 g from a spool with 100 g remaining.
+At the second plate, the four readings have different meanings.
+
+| Reading | Grams | What it covers |
+| --- | ---: | --- |
+| Observed | 100 | Last weight read from Spoolman |
+| Reserved | 60 | Earlier work on this roll, including work on other printers |
+| Margin | 0 | Material kept aside once per roll |
+| Free | 40 | Material available for the selected plate |
+
+The second plate is **20 g short**. It gets no partial allocation.
+Use **Edit margin** in the review to change the allowance for every spool
+in the installation. It starts at zero. With a 5 g margin, the second
+plate has 35 g free and needs another 25 g.
+
+PrintStash protects work already being dispatched. It considers waiting
+jobs by priority and queue position across the workshop. Canceling a job
+or changing its priority or routing can change the next forecast.
+**Send now** also respects earlier allocations. Each tool needs one roll
+that can cover its entire run. Tools on the same roll count together.
+When assigning Bambu feeds, pair each tray with one spool and each spool
+with one tray. Tools sharing a tray must also share its spool.
+If any roll falls short, the plate waits. Prints without a verified spool
+selection and transfers that only upload a file leave these allocations alone.
+
+### Correct a shortage or clear a stock hold
+
+1. Review the affected job, printer and plate. Use **Recheck stock** after
+   weighing a spool, correcting a balance or restoring a connection. The
+   reading expires after one minute. If a change to the margin, stock or
+   queue order leaves a job short, you can correct it before dispatch.
+2. To switch rolls, use **Reselect spools**. Check the suggested roll's
+   number and shelf location. A 60 g run needs a replacement with at least
+   60 g free, even if the shortage is only 20 g. If several rolls run short
+   or the inventory has no shelf locations, choose a compatible roll for
+   each tool yourself. If the file omits the material, keep the same material
+   as the previously verified roll for that tool. Check each assignment,
+   load the rolls on the indicated machine and verify the actual feeds.
+   A routed job can still be waiting for a printer.
+3. **Save replacement** puts the job on hold. **Release hold** asks for
+   confirmation and checks the plan again. Once released, the printer can
+   start through normal queue dispatch. Other holds still apply.
+
+If the selected tray is empty, load it or edit the feed assignment in
+the queue. Then use **Recheck stock**. A manual compatibility override
+only covers the printer, revision, plate and physical setup you reviewed.
+After a nozzle or material change, review the mismatch again. **Print
+anyway** still requires a valid feed and enough filament.
+
+PrintStash checks the current inventory at dispatch and again before
+issuing the start command. A changed material, missing estimate or
+unavailable inventory needs review. The person who queued the job must
+still have access. Jobs queued before this feature may need a fresh
+selection to verify their material.
+Another application or a person can still change a physical spool after
+the last check. Reservations coordinate this PrintStash installation only.
+
+### When the filament estimate is missing
+
+PrintStash reads estimates in the background after upload and rechecks
+stored files after an upgrade. Once processing finishes, use **Recheck
+stock**. A held job still needs an explicit release. If the estimate
+remains unavailable, check the selected file before preparing a new revision.
+
+- A sliced 3MF needs a weight for every required tool on the selected plate.
+- A plain G-code file needs a single per-filament weight in grams and
+  verifiable single-roll use throughout the file. A total alone, conflicting
+  estimates, tool changes or unrecognized commands such as custom start
+  macros can leave the estimate unverified. This check covers text files
+  up to 512 MiB with lines up to 64 KiB. Binary G-code lacks this proof.
+
+### Account for a finished print
+
+While a printer may have consumed filament, free weight can remain unknown.
+A drop in the external balance by itself cannot identify the print that used
+it. Resolve an uncertain printer start in the queue first. For an existing
+consumption receipt, follow the link to **Settings → Spoolman**. For a
+finished print without a receipt, check each affected roll in Spoolman
+and record what happened under **Review accounting**. This records the
+decision locally. It sends no deduction to Spoolman.
+
+After confirming the consumption, recheck stock. PrintStash uses the new
+balance without subtracting the estimate again. Review and release any
+waiting jobs individually.
+
 ## Spoolman consumption
 
 Spoolman owns the inventory balance. PrintStash can read the inventory while

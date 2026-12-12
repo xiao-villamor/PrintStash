@@ -160,16 +160,29 @@ test.describe("Spoolman consumption", () => {
       const spools: { id: number; selection_target?: string }[] = await inventory.json();
       const target = spools.find((row) => row.id === 1)?.selection_target;
       if (!target) throw new Error("Missing the authorized Spoolman selection target");
-      const queued = await page.request.post("/api/v1/fleet/queue", {
-        data: {
-          printer_id: printerId,
-          file_id: file.id,
-          spool_plan: [{ spool_id: 1, spool_filament_id: 1 }],
-          spool_selection_target: target,
-        },
+      const plan = {
+        printer_id: printerId,
+        file_id: file.id,
+        spool_plan: [{ spool_id: 1, spool_filament_id: 1 }],
+        spool_selection_target: target,
+      };
+      async function forecast() {
+        const response = await page.request.post(`${spoolman}/reservations/preview`, {
+          data: { ...plan, mode: "queue" },
+        });
+        expect(response.status(), await response.text()).toBe(200);
+        return response.json();
+      }
+      // Ingest and estimate publication are separate jobs. This exercise needs a
+      // dispatchable print so the emulator can lose its deduction acknowledgement.
+      await expect.poll(forecast, { timeout: 30_000 }).toMatchObject({
+        state: "fits",
+        rolls: [{ demand_g: "6.8", stock: { free_g: "1000" } }],
       });
+      const queued = await page.request.post("/api/v1/fleet/queue", { data: plan });
       expect(queued.status(), await queued.text()).toBe(201);
       const attempt: PrintJobRead = await queued.json();
+      expect(attempt.stock_held).toBeFalsy();
       const receiptList = `${receipts}?printer_id=${printerId}`;
       async function activeReceipt() {
         const response = await page.request.get(receiptList);
@@ -190,6 +203,10 @@ test.describe("Spoolman consumption", () => {
       await expect.poll(activeReceipt, { timeout: 40_000 }).toMatchObject({ can_reconcile: true });
       const pending = await activeReceipt();
       if (!pending) throw new Error("Missing consumption receipt");
+      expect(await forecast()).toMatchObject({
+        reason: "accounting_pending",
+        rolls: [{ stock: { free_g: null } }],
+      });
 
       await page.goto(settings);
       await collapseNavigationSidebar(page);
@@ -221,6 +238,19 @@ test.describe("Spoolman consumption", () => {
       ).json();
       expect(persisted).toMatchObject({ state: "reconciled", resolution: "already_accounted" });
       expect(await readSpool()).toMatchObject({ remaining_weight: 996.42, used_weight: 3.58 });
+      // Reconciliation is local even while disabled. Only an enabled connection
+      // can supply the fresh balance that clears the reservation.
+      await expect(toggle).not.toBeChecked();
+      const resumed = page.waitForResponse(
+        (response) => response.url().endsWith(spoolman) && response.request().method() === "PUT",
+      );
+      await toggle.click();
+      expect((await resumed).status()).toBe(200);
+      await expect(toggle).toBeChecked();
+      expect(await forecast()).toMatchObject({
+        state: "fits",
+        rolls: [{ stock: { observed_g: "996.42", pending_g: "0", free_g: "996.42" } }],
+      });
     } finally {
       try {
         if (original) {

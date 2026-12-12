@@ -15,6 +15,7 @@ from app.db.models import (
 )
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN as UNKNOWN_DISPATCH_CODE
 from app.schemas.feed_assignments import FeedSelection
+from app.schemas.materials import CompatibilityConfirmation
 from app.schemas.print_spools import SpoolPlanRequest, SpoolSelectionTarget
 from app.schemas.printers import PrintJobRead
 
@@ -30,6 +31,7 @@ class QueueJobCreate(SpoolPlanRequest):
     priority: JobPriority = JobPriority.NORMAL
     target_group: Optional[str] = Field(default=None, max_length=128)
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE
+    compatibility_confirmation: CompatibilityConfirmation | None = None
 
     @model_validator(mode="after")
     def manual_requires_printer(self) -> "QueueJobCreate":
@@ -49,6 +51,7 @@ class QueueJobUpdate(BaseModel):
     priority: Optional[JobPriority] = None
     target_group: Optional[str] = Field(default=None, max_length=128)
     compatibility_policy: Optional[CompatibilityPolicy] = None
+    compatibility_confirmation: CompatibilityConfirmation | None = None
 
 
 class ActiveJobResolution(BaseModel):
@@ -69,6 +72,7 @@ class BatchRouting(BaseModel):
     target_group: Optional[str] = Field(default=None, max_length=128)
     priority: JobPriority = JobPriority.NORMAL
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE
+    compatibility_confirmation: CompatibilityConfirmation | None = None
     spool_id: Optional[int] = None
     spool_name: Optional[str] = Field(default=None, max_length=256)
     spool_filament_id: Optional[int] = None

@@ -21,6 +21,7 @@ from printstash_core.printers import ProviderRun, RunOutcome
 from sqlalchemy import event
 from sqlmodel import Session, create_engine, select
 
+from app.core.errors import OperationError
 from app.core.time import utcnow
 from app.db.migrate import run_migrations
 from app.db.models import (
@@ -31,8 +32,16 @@ from app.db.models import (
     Printer,
     PrintJob,
     PrintJobState,
+    ProductionAttempt,
     SpoolConsumptionReceipt,
+    SpoolReservationAttempt,
+    SpoolReservationFence,
+    StockAttemptState,
     User,
+)
+from app.db.models.spool_consumption import (
+    SpoolConsumptionResolution,
+    SpoolConsumptionState,
 )
 from app.db.session import (
     SessionFactory,
@@ -50,11 +59,13 @@ from app.modules.printing import (
     print_spools,
     spool_consumption,
     spool_consumption_admin,
+    spool_reservations,
     spoolman_editing,
 )
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import MoonrakerProvider
 from app.schemas.production_costing import JobCostRates
+from tests._statements import StatementLog
 from tests.containers import fresh_postgres_database
 from tests.factories import (
     a_gcode_artifact,
@@ -131,6 +142,7 @@ class _SpoolmanWire:
         self.destinations: list[str | None] = []
         self.timeout_legacy_setting = False
         self.put_outcome = "confirmed"
+        self.before_put: Callable[[], None] | None = None
         self.native_spool_id: int | None = 1
         self.native_connected = True
         self.native_pending: tuple[int, ...] = ()
@@ -149,6 +161,8 @@ class _SpoolmanWire:
                     )
                 return httpx.Response(404, request=request)
             if request.method == "PUT" and path.endswith("/use"):
+                if self.before_put is not None:
+                    self.before_put()
                 spool_id = int(path.split("/")[-2])
                 used_g = float(json.loads(request.content)["use_weight"])
                 self.decrements.append((spool_id, used_g))
@@ -309,6 +323,18 @@ def _record_dispatch(
     return printer.id, job.id
 
 
+def _stage_start_intent(job_id: int) -> datetime:
+    """Supply the admitted command row for tests of incoming printer evidence."""
+    requested_at = utcnow().replace(tzinfo=None)
+    with get_session_factory().scoped_session() as session:
+        job = session.get_one(PrintJob, job_id)
+        assert job.state is PrintJobState.UPLOADING
+        assert job.start_requested_at is None
+        job.start_requested_at = requested_at
+        session.commit()
+    return requested_at
+
+
 def _finish(
     printer_id: int,
     job_id: int,
@@ -333,12 +359,18 @@ def _finish(
         return job.filament_used_g
 
 
-def _drive_usage(printer_id: int, frames: list[dict[str, Any]] | None = None) -> None:
+def _drive_usage(
+    printer_id: int,
+    frames: list[dict[str, Any]] | None = None,
+    *,
+    factory: SessionFactory | None = None,
+) -> None:
     async def run() -> None:
         hub = PrinterHub(
+            session_factory=factory,
             provider_builder=lambda printer: _Moonraker(
                 printer.moonraker_url, frames=frames
-            )
+            ),
         )
         await asyncio.wait_for(hub._run_printer(printer_id, asyncio.Event()), timeout=5)
 
@@ -346,6 +378,34 @@ def _drive_usage(printer_id: int, frames: list[dict[str, Any]] | None = None) ->
 
 
 class TestSpoolConsumption:
+    @pytest.mark.parametrize("terminal", ["complete", "idle"])
+    def test_terminal_stock_lock_precedes_browse_revision(
+        self, usage_db: None, db_session: Session, terminal: str
+    ) -> None:
+        printer_id, job_id = _record_dispatch(db_session, NATIVE, 1)
+        hub = PrinterHub()
+        hub._sync_active_job_db(
+            printer_id, "printing", REMOTE, 0.1, _frame("printing")["print_stats"]
+        )
+        with StatementLog().recording() as recorded:
+            hub._sync_active_job_db(
+                printer_id, terminal, REMOTE, 1.0, _frame(terminal)["print_stats"]
+            )
+        db_session.expire_all()
+        assert db_session.get_one(PrintJob, job_id).finished_at is not None
+        sql = [" ".join(s.sql.split()) for s in recorded.statements]
+        stock = next(
+            i
+            for i, s in enumerate(sql)
+            if s.startswith("SELECT system_config.id FROM system_config")
+        )
+        terminal_update = next(
+            i
+            for i, s in enumerate(sql)
+            if s.startswith("UPDATE print_jobs SET") and "state=" in s
+        )
+        assert stock < terminal_update
+
     @pytest.fixture(autouse=True)
     def live_clock(self, monkeypatch: pytest.MonkeyPatch) -> None:
         present = datetime.now(UTC) - timedelta(seconds=5)
@@ -774,6 +834,30 @@ class TestSpoolConsumption:
         stale = client.post(f"{url}/reconcile", headers=headers, json=body)
         assert stale.status_code == 412, stale.text
 
+    def test_reconciled_receipt_invalidates_prior_stock_reads(
+        self, usage_db, db_session, spoolman_wire, client, auth_headers
+    ) -> None:
+        printer_id, job_id = _record_dispatch(db_session, NATIVE, 1)
+        _finish(printer_id, job_id, spoolman_wire.native_debit)
+        factory = get_session_factory()
+        with factory.session() as session:
+            receipt = session.exec(select(SpoolConsumptionReceipt)).one()
+            key = (receipt.spool_selection_target, receipt.spool_id)
+            before = session.get_one(SpoolReservationFence, key).invalidated
+            receipt_id = receipt.id
+        url = f"/api/v1/spoolman/consumption-receipts/{receipt_id}"
+        detail = client.get(url, headers=auth_headers)
+        updated = client.post(
+            f"{url}/reconcile",
+            headers={**auth_headers, "If-Match": detail.headers["ETag"]},
+            json={"resolution": "already_accounted"},
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["state"] == "reconciled"
+        with factory.session() as session:
+            assert session.get_one(SpoolReservationFence, key).invalidated > before
+        assert spoolman_wire.decrements == []
+
     def test_receipt_cursor_retains_filter_scope(
         self,
         usage_db,
@@ -1015,7 +1099,21 @@ class TestSpoolConsumption:
     ) -> None:
         printer_id, job_id = _record_dispatch(db_session, NON_NATIVE, None)
 
-        _finish(printer_id, job_id)
+        with get_session_factory().session() as session:
+            engine = session.get_bind()
+        stock_queries = []
+
+        def capture(_conn, _cursor, statement, _params, _context, _executemany):
+            if "spool_reservation_" in statement.lower():
+                stock_queries.append(statement)
+
+        event.listen(engine, "before_cursor_execute", capture)
+        try:
+            _finish(printer_id, job_id)
+        finally:
+            event.remove(engine, "before_cursor_execute", capture)
+
+        assert stock_queries == []
 
         assert spoolman_wire.decrements == []
         assert (
@@ -1083,6 +1181,11 @@ class TestSpoolConsumption:
             assert receipt.print_job_ref is None
             assert receipt.print_job_id == job_id
             assert receipt.physical_key is not None
+            attempt = session.exec(select(SpoolReservationAttempt)).one()
+            production = session.exec(select(ProductionAttempt)).one()
+            assert attempt.job_id is None
+            assert attempt.production_attempt_id == production.id
+            assert attempt.receipt_id == receipt.id
 
         duplicate_printer, duplicate_job = _record_dispatch(db_session, NON_NATIVE, 1)
         _finish(duplicate_printer, duplicate_job)
@@ -1183,6 +1286,9 @@ class TestSpoolConsumption:
     ) -> None:
         printer_id, job_id = _record_dispatch(db_session, NON_NATIVE, None)
         job = db_session.get_one(PrintJob, job_id)
+        started = datetime.fromtimestamp(START_TIME, UTC).replace(tzinfo=None)
+        job.start_requested_at = started - timedelta(seconds=1)
+        job.start_confirmed_at = started
         actor = build_user(db_session, superuser=True)
         edit, config = spoolman_editing.read(db_session)
         target = spoolman_editing.inventory_target(edit, config)
@@ -1204,6 +1310,11 @@ class TestSpoolConsumption:
         assert job.spool_selection_target == target
         assert job.spool_id is None
         assert spoolman_wire.decrements == []
+        with get_session_factory().session() as session:
+            attempt = session.exec(select(SpoolReservationAttempt)).one()
+            assert attempt.job_id == job_id
+            assert set(attempt.demands_g) == {"1", "2"}
+            assert attempt.receipt_id is None
 
     def test_purge_removes_an_unfinished_observation(
         self,
@@ -1479,6 +1590,187 @@ class TestSpoolConsumption:
         assert held["grams"] == pytest.approx(2.98)
         assert spoolman_wire.decrements == []
 
+    @pytest.mark.parametrize("review_first", [False, True])
+    def test_terminal_accounting_serializes_exact_late_history(
+        self, concurrent_usage_db, spoolman_wire, review_first: bool
+    ) -> None:
+        factory = concurrent_usage_db
+        with factory.session() as session:
+            printer_id, job_id = _record_dispatch(session, NON_NATIVE, 1)
+            job = session.get_one(PrintJob, job_id)
+            assert job.spool_selection_target is not None
+            session.add(
+                SpoolReservationAttempt(
+                    job_id=None,
+                    printer_id=None,
+                    plate_index=None,
+                    selection_target=job.spool_selection_target,
+                    demands_g={"1": "1"},
+                    state=StockAttemptState.SETTLED,
+                )
+            )
+            user = build_user(session, superuser=True)
+            assert user.id is not None
+            actor = spool_reservations.StockActor(user.id, user.auth_version)
+            session.commit()
+        start = _frame("printing")
+        start["print_stats"].pop("filament_used")
+        _drive_usage(
+            printer_id, [start, {"print_stats": {"state": "complete"}}], factory=factory
+        )
+        with factory.session() as session:
+            [item] = spool_reservations.read_accounting(session, actor)
+            production = session.exec(select(ProductionAttempt)).one()
+            assert item.production_attempt_id == production.id
+            assert item.attempt_id != production.id
+            assert item.receipt_id is None
+
+        def review(version: int) -> None:
+            with factory.session() as session:
+                spool_reservations.stage_accounting_review(
+                    session,
+                    actor,
+                    item.attempt_id,
+                    expected_version=version,
+                    resolutions={1: SpoolConsumptionResolution.ALREADY_ACCOUNTED},
+                )
+                session.commit()
+
+        if review_first:
+            review(item.version)
+        started = datetime.fromtimestamp(START_TIME, UTC)
+        with factory.session() as session:
+            job_import.import_runs(
+                session,
+                printer_id=printer_id,
+                runs=[
+                    ProviderRun(
+                        filename=REMOTE,
+                        started_at=started,
+                        run_id="000001",
+                        outcome=RunOutcome.COMPLETED,
+                        status="completed",
+                        finished_at=started + timedelta(seconds=90),
+                        filament_used_mm=1000.0,
+                    )
+                ],
+            )
+        with factory.session() as session:
+            saved = session.get_one(PrintJob, job_id)
+            assert saved.filament_used_g == pytest.approx(2.98)
+            if review_first:
+                assert not spool_reservations.read_accounting(session, actor)
+                assert session.exec(select(SpoolConsumptionReceipt)).first() is None
+            else:
+                [pending] = spool_reservations.read_accounting(session, actor)
+                latest_version = pending.version
+                receipt = session.exec(select(SpoolConsumptionReceipt)).one()
+                assert pending.receipt_id == receipt.id
+                assert pending.production_attempt_id == production.id
+        if not review_first:
+            with pytest.raises(OperationError, match="edit_conflict"):
+                review(item.version)
+            with pytest.raises(OperationError, match="stock_accounting_not_reviewable"):
+                review(latest_version)
+        assert spoolman_wire.decrements == []
+
+    def test_usage_claim_fences_stock_before_sending(
+        self, usage_db, db_session, spoolman_wire
+    ) -> None:
+        printer_id, job_id = _record_dispatch(db_session, NON_NATIVE, 1)
+        factory = get_session_factory()
+
+        def during_send() -> None:
+            with factory.session() as session:
+                receipt = session.exec(select(SpoolConsumptionReceipt)).one()
+                assert receipt.dispatch_started_at is not None
+                fence = session.get_one(
+                    SpoolReservationFence,
+                    (receipt.spool_selection_target, receipt.spool_id),
+                )
+                # Terminal staging and the separately committed claim both fence.
+                assert fence.invalidated >= 2
+
+        spoolman_wire.before_put = during_send
+        grams = _finish(printer_id, job_id)
+        assert spoolman_wire.decrements == [(1, grams)]
+
+    def test_applied_receipt_invalidates_pre_result_observation(
+        self, usage_db, db_session, spoolman_wire
+    ) -> None:
+        printer_id, job_id = _record_dispatch(db_session, NON_NATIVE, 1)
+        factory = get_session_factory()
+        before_result = []
+
+        def during_send() -> None:
+            with factory.session() as session:
+                before_result.append(
+                    session.exec(select(SpoolReservationFence)).one().invalidated
+                )
+
+        spoolman_wire.before_put = during_send
+        _finish(printer_id, job_id)
+        with factory.session() as session:
+            receipt = session.exec(select(SpoolConsumptionReceipt)).one()
+            attempt = session.exec(select(SpoolReservationAttempt)).one()
+            assert receipt.state is SpoolConsumptionState.APPLIED
+            assert attempt.receipt_id == receipt.id
+            assert receipt.spool_selection_target is not None
+            fence = session.get_one(
+                SpoolReservationFence,
+                (receipt.spool_selection_target, receipt.spool_id),
+            )
+            [before] = before_result
+            assert fence.invalidated > before
+
+    def test_retry_history_keeps_the_retired_terminal_commitment(
+        self, usage_db, db_session, spoolman_wire
+    ) -> None:
+        printer_id, job_id = _record_dispatch(db_session, NON_NATIVE, 1)
+        owner = build_user(db_session, superuser=True)
+        assert owner.id is not None
+        owner_id = owner.id
+        job = db_session.get_one(PrintJob, job_id)
+        assert job.start_requested_at is not None
+        job.dispatch_claimed_at = job.start_requested_at
+        db_session.commit()
+
+        failed = _frame("complete", 1000.0)
+        failed["print_stats"]["state"] = "error"
+        _drive_usage(printer_id, [_frame("printing", 500.0), failed])
+        factory = get_session_factory()
+        with factory.session() as session:
+            original = session.exec(select(SpoolReservationAttempt)).one()
+            original_id = original.id
+            fleet.retry_queue_job(session, job_id, session.get_one(User, owner_id))
+
+        started = datetime.fromtimestamp(START_TIME, UTC)
+        with factory.session() as session:
+            [run] = job_import.import_runs(
+                session,
+                printer_id=printer_id,
+                runs=[
+                    ProviderRun(
+                        filename=REMOTE,
+                        started_at=started,
+                        run_id="000001",
+                        outcome=RunOutcome.FAILED,
+                        status="failed",
+                        finished_at=started + timedelta(seconds=90),
+                        print_duration_s=75,
+                    )
+                ],
+            )
+            assert run.updated
+            [attempt] = session.exec(select(SpoolReservationAttempt)).all()
+            [production] = session.exec(select(ProductionAttempt)).all()
+            assert attempt.id == original_id
+            assert attempt.production_attempt_id == production.id
+            assert not production.is_current
+            assert production.actual_duration_s == 75
+            assert session.get_one(PrintJob, job_id).state is PrintJobState.QUEUED
+        assert spoolman_wire.decrements == []
+
     @pytest.mark.parametrize("command", ["upload-only", "pre-ack-start", "no-ack"])
     def test_pending_upload_matches_live_status_only_after_start_is_admitted(
         self, usage_db, db_session, spoolman_wire, client, auth_headers, command: str
@@ -1493,7 +1785,7 @@ class TestSpoolConsumption:
         if command == "upload-only":
             _drive_usage(printer_id)
         else:
-            requested_at = dispatch_leases.begin_start(job_id)
+            requested_at = _stage_start_intent(job_id)
             active, complete = _frame("printing", 100), _frame("complete", 1000)
             provider_started = datetime.now(UTC).timestamp()
             for frame in (active, complete):
@@ -1544,9 +1836,11 @@ class TestSpoolConsumption:
         job.start_confirmed_at = None
         assert dispatch_leases.acquire(db_session, printer_id, job_id)
         db_session.commit()
-        old_request = dispatch_leases.begin_start(job_id)
+        old_request = _stage_start_intent(job_id)
         with get_session_factory().scoped_session() as session:
-            assert dispatch_leases.fail(session, job_id, "printer_not_ready")
+            assert dispatch_leases.fail(
+                session, job_id, "printer_not_ready", definitely_not_started=True
+            )
             session.commit()
         db_session.refresh(job)
         job.state = PrintJobState.UPLOADING
@@ -1555,7 +1849,7 @@ class TestSpoolConsumption:
         job.start_confirmed_at = None
         assert dispatch_leases.acquire(db_session, printer_id, job_id)
         db_session.commit()
-        current_request = dispatch_leases.begin_start(job_id)
+        current_request = _stage_start_intent(job_id)
         with get_session_factory().scoped_session() as session:
             assert not dispatch_leases.confirm_start(session, job_id, old_request)
             after_late_ack = session.get_one(PrintJob, job_id)
@@ -1722,7 +2016,7 @@ class TestSpoolConsumption:
         job.start_confirmed_at = None
         assert dispatch_leases.acquire(db_session, printer_id, job_id)
         db_session.commit()
-        dispatch_leases.begin_start(job_id)
+        _stage_start_intent(job_id)
 
         _drive_usage(
             printer_id, [{"print_stats": {"state": "printing", "filename": REMOTE}}]
@@ -1853,7 +2147,7 @@ class TestSpoolConsumption:
         job.start_confirmed_at = None
         assert dispatch_leases.acquire(db_session, printer_id, job_id)
         db_session.commit()
-        requested_at = dispatch_leases.begin_start(job_id)
+        requested_at = _stage_start_intent(job_id)
         terminal = _frame("complete", 1000)
         terminal["print_stats"]["run_started_at"] = datetime.now(UTC).timestamp()
 
@@ -1961,7 +2255,7 @@ class TestSpoolConsumption:
             provider_started = now - timedelta(seconds=5)
         db_session.commit()
         if not stale_acknowledgement:
-            dispatch_leases.begin_start(job_id)
+            _stage_start_intent(job_id)
 
         active, complete = _frame("printing", 100), _frame("complete", 1000)
         for frame in (active, complete):

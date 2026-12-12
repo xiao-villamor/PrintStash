@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from typing import cast
 
-from sqlalchemy import and_, case, false, func, or_, true
+from sqlalchemy import ColumnElement, and_, case, false, func, or_, true
 from sqlalchemy import select as sql_select
 from sqlalchemy.orm import QueryableAttribute, lazyload, load_only
 from sqlmodel import Session, col, select
@@ -87,8 +87,23 @@ def _printer_scope(user: User):
     )
 
 
-def _attention_jobs(user: User):
+def _attention_jobs(
+    user: User, *, focused_stock_hold: ColumnElement[bool] | None = None
+):
     printers = _printer_scope(user)
+    blocked = and_(
+        _BLOCKED_QUEUE,
+        # A manually assigned job may just be waiting for its current run.
+        ~and_(
+            col(PrintJob.hold_reason).is_(None),
+            col(PrintJob.blocked_reason).in_(
+                ("printer_unavailable", "default_printer_unavailable")
+            ),
+            func.coalesce(printers.c.status.in_(_RUNNING_STATES), false()),
+        ),
+    )
+    if focused_stock_hold is not None:
+        blocked = or_(blocked, focused_stock_hold)
     # Match the requirements of operator decision, queue edit and dispatch
     # resolution so a direct focus cannot enumerate non-actionable history.
     kind = case(
@@ -112,16 +127,7 @@ def _attention_jobs(user: User):
                         col(PrintJob.printer_id).is_(None),
                     ),
                 ),
-                _BLOCKED_QUEUE,
-                # The scheduler marks a manually assigned job unavailable
-                # while the printer finishes its current attempt.
-                ~and_(
-                    col(PrintJob.hold_reason).is_(None),
-                    col(PrintJob.blocked_reason).in_(
-                        ("printer_unavailable", "default_printer_unavailable")
-                    ),
-                    func.coalesce(printers.c.status.in_(_RUNNING_STATES), false()),
-                ),
+                blocked,
             ),
             FleetAttentionKind.BLOCKED.value,
         ),
@@ -184,8 +190,14 @@ def _authorized_job_models(
     }
 
 
-def focused_job(session: Session, user: User, job_id: int) -> PrintJob | None:
-    statement, _ = _attention_jobs(user)
+def focused_job(
+    session: Session,
+    user: User,
+    job_id: int,
+    *,
+    stock_hold: ColumnElement[bool] | None = None,
+) -> PrintJob | None:
+    statement, _ = _attention_jobs(user, focused_stock_hold=stock_hold)
     row = session.execute(statement.where(PrintJob.id == job_id)).one_or_none()
     if row is None:
         return None
