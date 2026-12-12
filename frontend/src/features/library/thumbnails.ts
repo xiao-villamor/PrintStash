@@ -1,16 +1,11 @@
-import {
-  isModelPreviews,
-  previewArtifact,
-  previewsInFlight,
-  type ModelPreviews,
-} from "@/types/previews";
+import { isModelPreviews, previewArtifact, type ModelPreviews } from "@/types/previews";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { getLibraryThumbnails } from "@/lib/api/library-browse";
 import { ApiError } from "@/lib/errors";
 import { onAuthChange, retirePrivateSessionScope } from "@/lib/auth-store";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
-import { MAX_FOLLOWED } from "@/lib/use-thumbnail-arrivals";
+import { waitingForThumbnails } from "@/lib/use-thumbnail-arrivals";
 import type { LibraryBrowsePage, LibraryThumbnailProjection } from "@/types/library-browse";
 import { libraryBrowseKeys } from "./browse";
 
@@ -52,13 +47,7 @@ export function useLibraryThumbnails(
   const client = useQueryClient();
   const [mountedSession] = useState(getSessionVersion);
   const session = useSyncExternalStore(onAuthChange, getSessionVersion, getSessionVersion);
-  const ids = [
-    ...new Set(
-      models
-        .filter((model) => model.thumbnail_url === null || previewsInFlight(model.previews))
-        .map((model) => model.id),
-    ),
-  ].slice(0, MAX_FOLLOWED);
+  const ids = [...waitingForThumbnails(models)];
   const authorization = presentation?.authorization_revision;
   const query = useQuery({
     queryKey: ["models", "thumbnail-projection", authorization, ids],

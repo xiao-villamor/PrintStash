@@ -1,9 +1,9 @@
 "use client";
 import { previewsInFlight, type ModelPreviews } from "@/types/previews";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef } from "react";
 
-import { followModel } from "@/lib/events";
+import { followModel, type EventNotice } from "@/lib/events";
 
 /**
  * Most Models one grid follows for a thumbnail still to come. The server caps
@@ -15,10 +15,30 @@ export const MAX_FOLLOWED = 24;
 /**
  * How long arrivals are gathered into one refresh. Following a page of
  * placeholders is acknowledged once per Model, and a bulk upload settles its
- * thumbnails together; each refresh refetches every list query, so a burst
- * must cost one.
+ * thumbnails together; one projection read should cover a whole burst.
  */
 export const ARRIVAL_COALESCE_MS = 250;
+
+type ThumbnailCard = { id: number; thumbnail_url: string | null; previews: ModelPreviews };
+
+/** The live channels and the authorized projection must cover the same Models. */
+export function waitingForThumbnails(models: readonly ThumbnailCard[]): Set<number> {
+  const waiting = new Set<number>();
+  for (const model of models) {
+    if (model.thumbnail_url === null || previewsInFlight(model.previews)) waiting.add(model.id);
+    if (waiting.size === MAX_FOLLOWED) break;
+  }
+  return waiting;
+}
+
+function isArrival(notice: EventNotice): boolean {
+  if (notice.type === "resync" || notice.type === "subscribed") return true;
+  return (
+    notice.type === "derivative" &&
+    (notice.kind === "thumbnail" || notice.kind === "previews") &&
+    ["ready", "skipped", "failed", "cancelled"].includes(notice.state)
+  );
+}
 
 /**
  * Refresh a list when a thumbnail it is waiting for lands.
@@ -32,51 +52,47 @@ export const ARRIVAL_COALESCE_MS = 250;
  * the user reloading.
  */
 export function useThumbnailArrivals(
-  models: ReadonlyArray<{ id: number; thumbnail_url: string | null; previews: ModelPreviews }>,
+  models: readonly ThumbnailCard[],
   onArrival: () => void,
 ): void {
-  // A stable key of the waited-for ids, so re-rendering the same page does not
-  // resubscribe every channel.
-  const waiting = useMemo(
-    () =>
-      models
-        .filter((model) => model.thumbnail_url === null || previewsInFlight(model.previews))
-        .slice(0, MAX_FOLLOWED)
-        .map((model) => model.id)
-        .join(","),
-    [models],
-  );
-
-  // The latest callback, so a new closure per render does not resubscribe.
-  const latest = useRef(onArrival);
-  useEffect(() => {
-    latest.current = onArrival;
-  });
+  const waiting = useMemo(() => waitingForThumbnails(models), [models]);
+  const subscriptions = useRef(new Map<number, () => void>());
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refresh = useEffectEvent(onArrival);
 
   useEffect(() => {
-    if (!waiting) return;
-    let pending: ReturnType<typeof setTimeout> | null = null;
-    const arrived = () => {
-      if (pending !== null) return;
-      pending = setTimeout(() => {
-        pending = null;
-        latest.current();
+    const stops = subscriptions.current;
+    return () => {
+      for (const stop of stops.values()) stop();
+      stops.clear();
+      if (pending.current !== null) clearTimeout(pending.current);
+      pending.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const stops = subscriptions.current;
+    // Give up slots before taking new ones. Rejoining a retained channel
+    // would cause another acknowledgement and an unnecessary projection read.
+    for (const [id, stop] of stops) {
+      if (waiting.has(id)) continue;
+      stop();
+      stops.delete(id);
+    }
+    if (stops.size === 0 && pending.current !== null) {
+      clearTimeout(pending.current);
+      pending.current = null;
+    }
+
+    const receive = (notice: EventNotice) => {
+      if (pending.current !== null || !isArrival(notice)) return;
+      pending.current = setTimeout(() => {
+        pending.current = null;
+        refresh();
       }, ARRIVAL_COALESCE_MS);
     };
-    const stops = waiting.split(",").map((id) =>
-      followModel(Number(id), (notice) => {
-        if (notice.type === "resync" || notice.type === "subscribed") return arrived();
-        if (
-          notice.type === "derivative" &&
-          (notice.kind === "thumbnail" || notice.kind === "previews")
-        ) {
-          if (["ready", "skipped", "failed", "cancelled"].includes(notice.state)) arrived();
-        }
-      }),
-    );
-    return () => {
-      if (pending !== null) clearTimeout(pending);
-      stops.forEach((stop) => stop());
-    };
+    for (const id of waiting) {
+      if (!stops.has(id)) stops.set(id, followModel(id, receive));
+    }
   }, [waiting]);
 }
