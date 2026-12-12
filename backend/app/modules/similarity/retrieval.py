@@ -191,9 +191,9 @@ def _cloud_order(
 ) -> tuple[list[int], frozenset[int], int]:
     """Reorder the descriptor shortlist by surface-cloud alignment.
 
-    The descriptor top ``CLOUD_POOL_FACTOR × limit`` are ordered by the cheap
-    ``rank_score``; the best ``CLOUD_CONFIRM_FACTOR × limit`` are measured
-    exactly and clearly different ones dropped. Survivors lead, then every
+    Use the cheap ``rank_score`` when the descriptor shortlist exceeds the
+    exact confirmation budget. Drop clearly different shapes only after
+    measuring their exact cloud scores. Survivors lead, then every
     other candidate in descriptor order, so a missing cloud only falls back.
     Exact-key hits never enter this ordering.
     """
@@ -205,12 +205,15 @@ def _cloud_order(
         blob = clouds[target]
         if blob is not None:
             decoded[target] = cloud.SurfaceCloud.decode(blob)
-    by_rank = sorted(
-        decoded, key=lambda target: cloud.rank_score(source, decoded[target])
-    )
+    # Rank only to allocate scarce confirmation slots. When every cloud fits,
+    # exact scores (then IDs) already determine the complete survivor order.
+    slots = int(limit * CLOUD_CONFIRM_FACTOR)
+    targets = list(decoded)
+    if len(targets) > slots:
+        targets.sort(key=lambda target: cloud.rank_score(source, decoded[target]))
     confirmed = []
     rejected = set()
-    for target in by_rank[: int(limit * CLOUD_CONFIRM_FACTOR)]:
+    for target in targets[:slots]:
         score = cloud.alignment_score(source, decoded[target])
         if score > cloud.REJECT_SCORE:
             rejected.add(target)

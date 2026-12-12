@@ -23,6 +23,7 @@ rejected.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cache
 from itertools import permutations, product
 from typing import TYPE_CHECKING
 
@@ -102,16 +103,20 @@ def surface_cloud(surface: Surface) -> SurfaceCloud:
     return SurfaceCloud(kept, surface.frame.astype("<f4").astype(np.float64), spacing)
 
 
-def _hypotheses(left: SurfaceCloud, right: SurfaceCloud) -> list[FloatArray]:
+@cache
+def _signed_axes() -> FloatArray:
+    """The same 48 axis choices, independent of user geometry."""
     import numpy as np
 
-    signed = [
-        np.eye(3)[:, list(order)] * np.array(signs)
-        for order in permutations(range(3))
-        for signs in product((-1.0, 1.0), repeat=3)
-    ]
-    # The original axes: exports that only moved the origin keep them.
-    return [*signed, right.frame.T @ left.frame]
+    axes = np.array(
+        [
+            np.eye(3)[:, list(order)] * np.array(signs)
+            for order in permutations(range(3))
+            for signs in product((-1.0, 1.0), repeat=3)
+        ]
+    )
+    axes.flags.writeable = False
+    return axes
 
 
 def _kabsch(source: FloatArray, target: FloatArray) -> tuple[FloatArray, FloatArray]:
@@ -168,21 +173,18 @@ def _align(
     # suffices; one native thread keeps the caller's admission accounting.
     left_index = KDTree(left.points)
     right_index = KDTree(right.points) if symmetric else None
-    hypotheses = _hypotheses(left, right)
+    # Keep the original axes last for exports that only moved the origin.
+    # Query the 49 × 128 probes as one block. The stable order breaks exact
+    # distance ties by the original hypothesis index, including across parities.
+    hypotheses = np.concatenate((_signed_axes(), (right.frame.T @ left.frame)[None]))
     probe = right.points[::_RANK_STRIDE]
     points = right.points[::stride]
-    ranked = sorted(
-        (float(left_index.query(probe @ hypothesis, workers=1)[0].mean()), order)
-        for order, hypothesis in enumerate(hypotheses)
-    )
+    distances = left_index.query(probe @ hypotheses, workers=1)[0]
+    ranked = np.argsort(distances.mean(axis=1), kind="stable")
+    parities = np.sign(np.linalg.det(hypotheses[ranked]))
     best = np.inf
     for parity in (1.0, -1.0):
-        chosen = [
-            hypotheses[order]
-            for _, order in ranked
-            if np.sign(np.linalg.det(hypotheses[order])) == parity
-        ][:starts]
-        for start in chosen:
+        for start in hypotheses[ranked[parities == parity][:starts]]:
             rotation, offset = start, np.zeros(3)
             previous = np.inf
             for _ in range(steps):
@@ -190,12 +192,14 @@ def _align(
                 distances, nearest = left_index.query(moved, workers=1)
                 error = float(distances.mean())
                 if error >= previous * (1 - _CONVERGED):
+                    forward = error
                     break
                 previous = error
                 step, shift = _kabsch(moved, left.points[nearest])
                 rotation, offset = rotation @ step, offset @ step + shift
-            moved = points @ rotation + offset
-            forward = left_index.query(moved, workers=1)[0].mean()
+            else:
+                moved = points @ rotation + offset
+                forward = float(left_index.query(moved, workers=1)[0].mean())
             if right_index is None:
                 best = min(best, float(forward))
                 continue

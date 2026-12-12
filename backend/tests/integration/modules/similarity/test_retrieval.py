@@ -398,6 +398,18 @@ class TestCloudOrdering:
 
         assert result.fingerprint_ids == (match.id,)
 
+    def test_breaks_equal_confirmed_scores_by_fingerprint_id(
+        self, db_session, make_user, cloud_source, cloud_target, shapes
+    ):
+        first = cloud_target(shapes["copy"], 0.004)
+        second = cloud_target(shapes["copy"], 0.0)
+
+        result = retrieval.find_candidates(
+            db_session, cloud_source, make_user(superuser=True), limit=2
+        )
+
+        assert result.fingerprint_ids == (first.id, second.id)
+
     def test_drops_a_clearly_different_candidate(
         self, db_session, make_user, cloud_source, cloud_target, shapes
     ):
