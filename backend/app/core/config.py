@@ -148,6 +148,9 @@ class Settings(BaseSettings):
 
     # An empty camera allowlist disables LAN camera access on hosted vaults.
     camera_allowed_networks: str = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+    energy_allowed_networks: str = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+    energy_denied_networks: str = ""
+    energy_ca_pem: str = ""
     camera_gateway_url: str = ""
 
     db_url: str = Field(default=None, validate_default=True)

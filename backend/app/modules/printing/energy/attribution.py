@@ -63,6 +63,9 @@ class Destination(StrEnum):
 class Issue(StrEnum):
     CONFLICT = "conflict"
     UNVERIFIED_TIME = "unverified_time"
+    QUERY_WINDOW = "query_window"
+    QUERY_WINDOW_BOUNDARY = "query_window_boundary"
+    QUERY_WINDOW_OVERLAP = "query_window_overlap"
     FUTURE_TIME = "future_time"
     INCOMPATIBLE_UNIT = "incompatible_unit"
     EPOCH_CHANGED = "epoch_changed"
@@ -142,6 +145,7 @@ class Reading:
     unit: str
     resolution: int = 1
     verified_time: bool = True
+    requested_at: datetime | None = None
 
     def __post_init__(self) -> None:
         _naive(self.observed_at)
@@ -151,6 +155,18 @@ class Reading:
         _nonnegative(self.resolution)
         if not self.resolution or not self.source_key:
             raise ValueError("reading requires positive resolution and source identity")
+        query = self.query_window
+        if query is not None and (
+            self.verified_time
+            or self.observed_at != query.start + (query.end - query.start) / 2
+        ):
+            raise ValueError("query readings require an unverified midpoint")
+
+    @property
+    def query_window(self) -> Interval | None:
+        if self.requested_at is None:
+            return None
+        return Interval(self.requested_at, self.received_at)
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +195,10 @@ class Segment:
     destination: Destination
     attempt_id: int | None
     can_split: bool
+
+    @property
+    def uses_query_time(self) -> bool:
+        return self.start_reading.requested_at is not None
 
     def weight(self, window: Interval) -> Fraction:
         """Relative temporal weight from a valid pair, before mWh quantization."""
@@ -319,18 +339,24 @@ def _validate_bindings(bindings: Sequence[Binding]) -> dict[int, Binding]:
     return by_id
 
 
-def _report_facts(reading: Reading) -> tuple[datetime, int, int, str]:
+def _report_facts(reading: Reading) -> tuple[datetime, int, int, str, Interval | None]:
     # The persisted value is normalized. Wh and kWh carry the same physical unit.
     unit = (
         reading.quantity.value
         if reading.unit in _UNITS[reading.quantity]
         else reading.unit
     )
-    return reading.observed_at, reading.value, reading.resolution, unit
+    return (
+        reading.observed_at,
+        reading.value,
+        reading.resolution,
+        unit,
+        reading.query_window,
+    )
 
 
 def _ordered_observations(
-    reports: Sequence[Reading],
+    reports: Sequence[Reading], *, allow_query_windows: bool
 ) -> Iterable[tuple[datetime, Reading | Issue]]:
     identities: dict[tuple[int, str], list[Reading]] = defaultdict(list)
     for report in reports:
@@ -367,7 +393,9 @@ def _ordered_observations(
                 row.verified_time,
             ),
         )
-        if not report.verified_time:
+        if not report.verified_time and (
+            not allow_query_windows or report.requested_at is None
+        ):
             yield at, Issue.UNVERIFIED_TIME
         elif at - report.received_at > timedelta(seconds=30):
             yield at, Issue.FUTURE_TIME
@@ -382,25 +410,51 @@ def _pairs(
     quantity: Quantity,
     reports: Sequence[Reading],
     diagnostics: list[Diagnostic],
+    *,
+    allow_query_windows: bool = False,
 ) -> Iterable[tuple[Reading, Reading]]:
     previous: Reading | None = None
     max_mw = binding.max_power_w * 1000
     max_gap = min(2 * max(binding.cadence_s, binding.publication_s), 180)
-    for at, report in _ordered_observations(reports):
+    for at, report in _ordered_observations(
+        reports, allow_query_windows=allow_query_windows
+    ):
         if isinstance(report, Issue):
             diagnostics.append(Diagnostic(binding.id, quantity, at, report))
             previous = None
             continue
+        query = report.query_window
+        if query is not None:
+            diagnostics.append(Diagnostic(binding.id, quantity, at, Issue.QUERY_WINDOW))
+            if query.start < binding.started_at or (
+                binding.ended_at is not None and query.end > binding.ended_at
+            ):
+                diagnostics.append(
+                    Diagnostic(binding.id, quantity, at, Issue.QUERY_WINDOW_BOUNDARY)
+                )
+                previous = None
+                continue
         if quantity is Quantity.POWER and report.value > max_mw + report.resolution:
             diagnostics.append(Diagnostic(binding.id, quantity, at, Issue.POWER_LIMIT))
             previous = None
             continue
         if previous is not None:
+            earlier = previous.query_window
             elapsed_us = _microseconds(at - previous.observed_at)
             delta = report.value - previous.value
             issue = None
+            if earlier is not None and query is not None:
+                # The upper duration bounds both counter plausibility and
+                # the maximum gap over which power may be interpolated.
+                elapsed_us = _microseconds(query.end - earlier.start)
             if previous.epoch != report.epoch:
                 issue = Issue.EPOCH_CHANGED
+            elif (earlier is None) != (query is None):
+                issue = Issue.UNVERIFIED_TIME
+            elif (
+                earlier is not None and query is not None and earlier.end > query.start
+            ):
+                issue = Issue.QUERY_WINDOW_OVERLAP
             elif quantity is Quantity.POWER and elapsed_us > max_gap * _US_PER_SECOND:
                 issue = Issue.POWER_GAP
             elif quantity is Quantity.ENERGY:
@@ -417,10 +471,39 @@ def _pairs(
 
 
 def _counter_segments(
-    binding: Binding, timeline: _Timeline, first: Reading, last: Reading
+    binding: Binding,
+    timeline: _Timeline,
+    first: Reading,
+    last: Reading,
+    diagnostics: list[Diagnostic],
 ) -> Iterable[Segment]:
     window = Interval(first.observed_at, last.observed_at)
     delta = last.value - first.value
+    if first.requested_at is not None:
+        # A query delta can belong to a destination only if the entire range
+        # of possible endpoint times belongs to that same destination.
+        spans = timeline.partition(Interval(first.requested_at, last.received_at))
+        target = spans[0].target if len(spans) == 1 else _UNASSIGNED
+        if target == _UNASSIGNED:
+            diagnostics.append(
+                Diagnostic(
+                    binding.id,
+                    Quantity.ENERGY,
+                    last.observed_at,
+                    Issue.QUERY_WINDOW_BOUNDARY,
+                )
+            )
+        yield Segment(
+            window,
+            first,
+            last,
+            delta,
+            Source.ESTIMATED_COUNTER,
+            target.destination,
+            target.attempt_id,
+            False,
+        )
+        return
     spans = timeline.partition(window)
     can_split = window.microseconds <= (
         min(2 * max(binding.cadence_s, binding.publication_s), 120) * _US_PER_SECOND
@@ -465,6 +548,29 @@ def _counter_segments(
             can_split,
         )
         allocated = cumulative
+
+
+def _power_spans(
+    timeline: _Timeline, first: Reading, last: Reading
+) -> list[_Span] | None:
+    start, end = first.query_window, last.query_window
+    if start is not None and end is not None:
+        possible = {
+            span.target for span in timeline.partition(Interval(start.start, end.end))
+        }
+        prints = {
+            target for target in possible if target.destination is Destination.PRINT
+        }
+        # Allow interpolation for one print bracketed by observations. A
+        # boundary inside either query window has no known side to interpolate.
+        if (
+            _UNASSIGNED in possible
+            or len(prints) > 1
+            or len(timeline.partition(start)) > 1
+            or len(timeline.partition(end)) > 1
+        ):
+            return None
+    return timeline.partition(Interval(first.observed_at, last.observed_at))
 
 
 def _power_mass(first: Reading, last: Reading, window: Interval) -> Fraction:
@@ -518,8 +624,13 @@ def attribute_energy(
     attempts: Iterable[AttemptWindow],
     *,
     idle_by_printer: Mapping[int, Sequence[Interval]] | None = None,
+    allow_query_windows: bool = False,
 ) -> Attribution:
-    """Compute one balance per binding and both measurement alternatives per attempt."""
+    """Compute the channel balances and each attempt's measurement alternatives.
+
+    Consumers must opt in to query timing. In particular, compaction needs
+    to preserve the evidence until it can carry the uncertainty into rollups.
+    """
     by_id = _validate_bindings(bindings)
     windows: dict[int, AttemptWindow] = {}
     printer_spans: dict[int, list[_Span]] = defaultdict(list)
@@ -571,9 +682,12 @@ def attribute_energy(
             Quantity.ENERGY,
             observations[binding_id, Quantity.ENERGY],
             diagnostics,
+            allow_query_windows=allow_query_windows,
         ):
             valid += last.value - first.value
-            for segment in _counter_segments(binding, timeline, first, last):
+            for segment in _counter_segments(
+                binding, timeline, first, last, diagnostics
+            ):
                 channel.append(segment)
                 totals[segment.destination] += segment.energy_mwh
                 if segment.attempt_id is not None:
@@ -594,10 +708,20 @@ def attribute_energy(
             Quantity.POWER,
             observations[binding_id, Quantity.POWER],
             diagnostics,
+            allow_query_windows=allow_query_windows,
         ):
-            for span in timeline.partition(
-                Interval(first.observed_at, last.observed_at)
-            ):
+            spans = _power_spans(timeline, first, last)
+            if spans is None:
+                diagnostics.append(
+                    Diagnostic(
+                        binding_id,
+                        Quantity.POWER,
+                        last.observed_at,
+                        Issue.QUERY_WINDOW_BOUNDARY,
+                    )
+                )
+                continue
+            for span in spans:
                 if span.target.attempt_id is not None:
                     powers[span.target.attempt_id].append(
                         Segment(
@@ -608,7 +732,7 @@ def attribute_energy(
                             Source.POWER,
                             Destination.PRINT,
                             span.target.attempt_id,
-                            True,
+                            first.requested_at is None,
                         )
                     )
 

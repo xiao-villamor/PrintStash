@@ -24,6 +24,7 @@ from app.db.models.expense_catalog import (
 )
 from app.db.scopes import live
 from app.db.transactions import begin_write, rollback_on_failure
+from app.modules.analytics.outbox import invalidate_costs
 from app.modules.printing.expenses.calculation import (
     CALCULATION_VERSION,
     compose_expenses,
@@ -667,6 +668,7 @@ def create_period(
             )
         ]
         session.add_all(lines)
+        invalidate_costs(session)
         return _read_period(period, lines)
 
     return _command(

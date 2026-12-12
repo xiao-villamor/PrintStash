@@ -427,3 +427,90 @@ class TestOverview:
         client.put(OVERVIEW, headers=headers, json={"panels": [CAUSES]})
 
         assert client.get(URL, headers=headers).json() == []
+
+
+COST_PANEL: dict[str, Any] = {
+    "id": "delivery",
+    "kind": "cost_report",
+    "metric": "delivery",
+    "scope": "global",
+    "days": 93,
+    "currency": "JPY",
+    "timezone": "Asia/Tokyo",
+    "width": 1,
+}
+
+
+class TestCostReportPanel:
+    def test_round_trips_config_in_a_mixed_dashboard(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers(is_superuser=True)
+        created = _create(client, headers, panels=[TREND, COST_PANEL])
+        assert created.status_code == 201, created.text
+        stored = {
+            **COST_PANEL,
+            "metric": "period_expenses",
+            "days": 1,
+            "currency": "EUR",
+        }
+        updated = client.patch(
+            f"{URL}/{created.json()['id']}",
+            headers=headers,
+            json={"panels": [TREND, stored]},
+        )
+        assert updated.status_code == 200, updated.text
+        [dashboard] = client.get(URL, headers=headers).json()
+        assert dashboard["panels"] == [
+            {**TREND, "printer_id": None, "collection_id": None, "material_type": None},
+            stored,
+        ]
+
+    def test_round_trips_config_in_the_overview(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers(is_superuser=True)
+        saved = client.put(OVERVIEW, headers=headers, json={"panels": [COST_PANEL]})
+
+        assert saved.status_code == 200, saved.text
+        assert client.get(OVERVIEW, headers=headers).json() == {
+            "customized": True,
+            "panels": [COST_PANEL],
+        }
+
+    @pytest.mark.parametrize(
+        "invalid",
+        [
+            {"metric": "physical_meter"},
+            {"scope": "collection"},
+            {"days": 0},
+            {"days": 94},
+            {"days": True},
+            {"days": 7.5},
+            {"currency": "eur"},
+            {"currency": "EUR/USD"},
+            {"timezone": "Europe/Unknown"},
+            {"timezone": "../UTC"},
+            {"collection_id": None},
+            {"printer_id": 1},
+            {"material_type": "PETG"},
+            {"amount": "5.00"},
+        ],
+    )
+    def test_refuses_unsupported_report_config(
+        self, client: TestClient, user_headers: UserHeaders, invalid: dict[str, Any]
+    ) -> None:
+        response = _create(
+            client, user_headers(is_superuser=True), panels=[{**COST_PANEL, **invalid}]
+        )
+
+        assert response.status_code == 422, response.text
+
+    @pytest.mark.parametrize(("size", "status"), [(24, 201), (25, 422)])
+    def test_obeys_the_dashboard_panel_limit(
+        self, client: TestClient, user_headers: UserHeaders, size: int, status: int
+    ) -> None:
+        panels = [{**COST_PANEL, "id": f"report-{index}"} for index in range(size)]
+        response = _create(client, user_headers(is_superuser=True), panels=panels)
+
+        assert response.status_code == status, response.text

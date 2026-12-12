@@ -20,6 +20,7 @@ import app.modules.backups.backup.downloads as _downloads_module
 import app.modules.backups.backup.recovery as _recovery_module
 import app.modules.backups.backup.restore_blobs as _restore_blobs_module
 import app.modules.backups.backup.restore_journal as _restore_journal_module
+import app.modules.backups.backup.restore_meters as _restore_meters_module
 import app.modules.backups.backup.restore_staging as _restore_staging_module
 import app.modules.backups.backup.snapshot as _snapshot_module
 from app.core.config import settings
@@ -374,6 +375,7 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
                         _restore_blobs_module._sync_restored_storage_identity(
                             database_path
                         )
+                        _restore_meters_module.pause_restored_meters(database_path)
                         # Commit an active marker into the staged DB, then
                         # fsync the sidecar swap intent before touching the live
                         # database. The marker is the cross-store PONR proof.

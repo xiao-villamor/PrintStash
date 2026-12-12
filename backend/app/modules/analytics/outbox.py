@@ -3,10 +3,11 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import tuple_, update
+from sqlalchemy import text, tuple_, update
 from sqlmodel import Session, col, select
 
-from app.db.models import AnalyticsChange, AnalyticsFactKind
+from app.db.models import AnalyticsChange, AnalyticsFactKind, JobKind
+from app.modules.work.submission import nudge_after_commit
 
 _BATCH_SIZE = 256
 
@@ -65,3 +66,21 @@ def acknowledge(
         .returning(col(AnalyticsChange.subject_id))
     )
     return len(acknowledged.fetchall())
+
+
+def invalidate_costs(session: Session) -> None:
+    """Coalesce financial changes under one revision in the source transaction.
+
+    The DuckDB cost tables form a single snapshot. Writers change the revision
+    even during a refresh, so acknowledging the earlier revision cannot lose a
+    concurrent receipt. No projection database is opened on this path.
+    """
+    session.execute(
+        text(
+            "INSERT INTO analytics_changes (fact_kind, subject_id, revision, applied_revision) "
+            "VALUES (:kind, 1, 1, 0) ON CONFLICT (fact_kind, subject_id) "
+            "DO UPDATE SET revision = analytics_changes.revision + 1"
+        ),
+        {"kind": AnalyticsFactKind.COST_LEDGER.value},
+    )
+    nudge_after_commit(session, JobKind.ANALYTICS_PROJECT)

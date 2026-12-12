@@ -63,8 +63,32 @@ def reading(
     return replace(base, **changes)
 
 
-def analyze(readings, attempts=(attempt(),), idle=(), bindings=(BINDING,)):
-    return attribute_energy(bindings, readings, attempts, idle_by_printer={1: idle})
+def analyze(
+    readings,
+    attempts=(attempt(),),
+    idle=(),
+    bindings=(BINDING,),
+    *,
+    allow_query_windows=False,
+):
+    return attribute_energy(
+        bindings,
+        readings,
+        attempts,
+        idle_by_printer={1: idle},
+        allow_query_windows=allow_query_windows,
+    )
+
+
+def query(start: int, end: int, value: int, quantity: Quantity) -> Reading:
+    return reading(
+        (start + end) // 2,
+        value,
+        quantity,
+        requested_at=window(start, end).start,
+        received_at=window(start, end).end,
+        verified_time=False,
+    )
 
 
 def moonraker(value: int, field: str = "job_kwh") -> ProviderTotal:
@@ -362,3 +386,53 @@ class TestSelectEnergy:
         ).attempts[1]
         assert attribution.counter.coverage == 1
         assert select_energy(attribution, nominal_mw=120_000).selected is None
+
+
+class TestAttribution:
+    @pytest.mark.parametrize("quantity", [Quantity.ENERGY, Quantity.POWER])
+    def test_query_windows_require_explicit_estimation(self, quantity: Quantity):
+        results = attribute_energy(
+            [BINDING],
+            [query(5, 7, 100, quantity), query(28, 30, 200, quantity)],
+            [attempt()],
+        )
+        assert results.balances[1].segments == ()
+        assert results.attempts[1].power.energy_mwh is None
+        assert {diagnostic.issue for diagnostic in results.diagnostics} == {
+            Issue.UNVERIFIED_TIME
+        }
+
+    def test_query_pair_cannot_cross_binding_boundary(
+        self,
+    ):
+        boundary = window(0, 30).end
+        old = replace(BINDING, ended_at=boundary)
+        new = replace(BINDING, id=2, started_at=boundary)
+        points = [
+            query(5, 7, 100, Quantity.ENERGY),
+            query(27, 31, 200, Quantity.ENERGY),
+            replace(query(31, 33, 300, Quantity.ENERGY), binding_id=2),
+        ]
+        result = analyze(points, bindings=(old, new), allow_query_windows=True)
+        assert result.attempts[1].counter.energy_mwh is None
+        assert [entry.issue.value for entry in result.diagnostics].count(
+            "query_window_boundary"
+        ) == 1
+
+    @pytest.mark.parametrize(
+        ("start", "end", "issue"),
+        [(2, 6, "query_window_overlap"), (60, 62, "power_gap")],
+    )
+    def test_power_pair_rejects_uncertain_or_excessive_gap(
+        self, start: int, end: int, issue: str
+    ):
+        results = analyze(
+            [
+                query(0, 4, 120_000, Quantity.POWER),
+                query(start, end, 120_000, Quantity.POWER),
+            ],
+            attempts=(attempt(4, 59),),
+            allow_query_windows=True,
+        )
+        assert results.attempts[1].power.energy_mwh is None
+        assert issue in {diagnostic.issue.value for diagnostic in results.diagnostics}

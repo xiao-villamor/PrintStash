@@ -122,7 +122,7 @@ async def validation_exception_handler(
 ) -> JSONResponse:
     errors = exc.errors()
     path = _request.url.path
-    if path.startswith("/api/v1/config/ai-search") or (
+    if path.startswith(("/api/v1/config/ai-search", "/api/v1/energy/")) or (
         path.startswith("/api/v1/printers/") and path.split("/")[5:6] == ["cameras"]
     ):
         # Pydantic includes the entire submitted object for a model validator.

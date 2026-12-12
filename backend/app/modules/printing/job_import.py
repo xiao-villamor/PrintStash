@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from printstash_core.printers import (
     Capability,
@@ -32,7 +32,7 @@ from sqlalchemy import func, or_
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     SENTINEL_MODEL_HASH,
     File,
@@ -43,6 +43,7 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
+from app.db.models.production_attempts import ProductionAttempt
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
@@ -51,9 +52,11 @@ from app.modules.administration.audit import insert_audited_rows
 from app.modules.administration.runtime_config import auto_mark_known_good_enabled
 from app.modules.analytics.jobs import nudge_projection
 from app.modules.printing import (
+    dispatch_leases,
     failure_categories,
     print_results,
     print_spools,
+    production_attempts,
     production_costing,
 )
 from app.modules.printing import filament as filament_svc
@@ -70,13 +73,6 @@ _STATES = {
     RunOutcome.CANCELLED: PrintJobState.CANCELLED,
     RunOutcome.FAILED: PrintJobState.FAILED,
 }
-_TERMINAL_STATES = frozenset(
-    {PrintJobState.COMPLETED, PrintJobState.CANCELLED, PrintJobState.FAILED}
-)
-# Attempts PrintStash saw start but not end: the printer's history says how.
-_OPEN_STATES = frozenset(
-    {PrintJobState.STARTED, PrintJobState.PRINTING, PrintJobState.PAUSED}
-)
 # Live tracking closes an attempt whose print vanished from the printer's
 # status as failed with this error; the printer's history knows better.
 _DISAPPEARED = "provider_job_disappeared"
@@ -168,7 +164,7 @@ def _reported_spools(
 
 
 def _naive(moment: datetime) -> datetime:
-    return moment.astimezone(UTC).replace(tzinfo=None)
+    return ensure_utc(moment).replace(tzinfo=None)
 
 
 @dataclass(frozen=True)
@@ -219,7 +215,7 @@ class RunImport:
         )
 
 
-def _ids_disagree(run: ProviderRun, job: PrintJob) -> bool:
+def _ids_disagree(run: ProviderRun, job: PrintJob | ProductionAttempt) -> bool:
     return (
         run.run_id is not None
         and job.provider_job_id is not None
@@ -227,7 +223,7 @@ def _ids_disagree(run: ProviderRun, job: PrintJob) -> bool:
     )
 
 
-def _id_match(run: _Run, job: PrintJob) -> bool:
+def _id_match(run: _Run, job: PrintJob | ProductionAttempt) -> bool:
     """Whether ``job`` recorded this run under the provider's run ID."""
     if run.run.run_id is None or job.provider_job_id != run.run.run_id:
         return False
@@ -237,7 +233,7 @@ def _id_match(run: _Run, job: PrintJob) -> bool:
     )
 
 
-def _measured_match(run: _Run, job: PrintJob) -> float | None:
+def _measured_match(run: _Run, job: PrintJob | ProductionAttempt) -> float | None:
     """Distance between a run and an attempt PrintStash timed, if they match."""
     if _ids_disagree(run.run, job):
         return None
@@ -249,11 +245,29 @@ def _measured_match(run: _Run, job: PrintJob) -> float | None:
             return None
         distance = abs(job.started_at - run.started_at)
         return distance.total_seconds() if distance <= _SAME_INSTANT else None
-    start = job.started_at or job.finished_at
-    if start is None:
+    if isinstance(job, PrintJob) and job.error == dispatch_leases.OUTCOME_UNKNOWN:
+        # A dispatch timestamp can correlate a run in history, but is never
+        # itself recorded as the physical start. The provider supplies that.
+        distance = abs(
+            _naive(job.dispatch_claimed_at or job.created_at) - run.started_at
+        )
+        return distance.total_seconds() if distance <= CLOCK_TOLERANCE else None
+    if (
+        isinstance(job, PrintJob)
+        and job.source == "vault"
+        and job.state in production_attempts.TERMINAL
+        and job.started_at is None
+        and job.error != "provider_job_disappeared"
+    ):
         return None
+    start = job.started_at
+    if start is None:
+        if job.finished_at is None or run.finished_at is None:
+            return None
+        distance = abs(job.finished_at - run.finished_at)
+        return distance.total_seconds() if distance <= CLOCK_TOLERANCE else None
     end = job.finished_at
-    if end is None and job.state in _TERMINAL_STATES:
+    if end is None and job.state in production_attempts.TERMINAL:
         end = start
     # An attempt still open has no end yet: the printer finished it unseen.
     if start - CLOCK_TOLERANCE <= run.midpoint and (
@@ -264,8 +278,8 @@ def _measured_match(run: _Run, job: PrintJob) -> float | None:
 
 
 def _pair_recorded_attempts(
-    runs: list[_Run], recorded: list[PrintJob]
-) -> dict[int, PrintJob]:
+    runs: list[_Run], recorded: list[PrintJob | ProductionAttempt]
+) -> dict[int, PrintJob | ProductionAttempt]:
     """Pair each run with at most one recorded attempt of the same file.
 
     Pairing is one-to-one so a single attempt never stands for several runs.
@@ -275,32 +289,46 @@ def _pair_recorded_attempts(
     one remaining run of its own Model, the one nearest its time, or the
     oldest when it has none.
     """
-    by_name: dict[str, list[PrintJob]] = {}
+    by_name: dict[str, list[PrintJob | ProductionAttempt]] = {}
+    by_provider_id: dict[str, list[PrintJob | ProductionAttempt]] = {}
     for job in recorded:
         by_name.setdefault(job.remote_filename.lower(), []).append(job)
+        if job.provider_job_id is not None and job.provider_started_at is not None:
+            by_provider_id.setdefault(job.provider_job_id, []).append(job)
 
-    candidates: list[tuple[float, int, PrintJob]] = []
+    candidates: list[tuple[float, int, PrintJob | ProductionAttempt]] = []
     for run in runs:
+        # A printer-clock start plus the run ID identifies the execution even
+        # if the provider reports a different path for the same file later.
+        run_id = run.run.run_id
+        if run_id is not None:
+            for job in by_provider_id.get(run_id, ()):
+                if _id_match(run, job):
+                    candidates.append((-2.0, run.index, job))
         for job in by_name.get(run.name, ()):
-            if job.source == "manual":
-                continue
-            if _id_match(run, job):
+            if job.provider_started_at is None and _id_match(run, job):
                 candidates.append((-1.0, run.index, job))
-            elif (distance := _measured_match(run, job)) is not None:
-                candidates.append((distance, run.index, job))
-    pairs: dict[int, PrintJob] = {}
-    claimed: set[int | None] = set()
+            elif job.source != "manual" or isinstance(job, ProductionAttempt):
+                if (distance := _measured_match(run, job)) is not None:
+                    candidates.append((distance, run.index, job))
+    pairs: dict[int, PrintJob | ProductionAttempt] = {}
+    claimed: set[tuple[type, int | None]] = set()
     for _distance, index, job in sorted(candidates, key=lambda c: c[:2]):
-        if index not in pairs and job.id not in claimed:
+        key = (type(job), job.id)
+        if index not in pairs and key not in claimed:
             pairs[index] = job
-            claimed.add(job.id)
+            claimed.add(key)
 
     accounts = sorted(
         (
             job
             for job in recorded
-            if job.id not in claimed
-            and (job.source == "manual" or not (job.started_at or job.finished_at))
+            if isinstance(job, PrintJob)
+            and (type(job), job.id) not in claimed
+            and (
+                job.source == "manual"
+                or not (job.started_at or job.finished_at or job.dispatch_claimed_at)
+            )
         ),
         key=lambda job: job.id or 0,
     )
@@ -411,8 +439,14 @@ def _complete_recorded(
     if job.energy_kwh is None and reported.energy_kwh is not None:
         job.energy_kwh = reported.energy_kwh
         changed = True
-    unresolved = (job.state in _OPEN_STATES and job.finished_at is None) or (
-        job.state is PrintJobState.FAILED and job.error == _DISAPPEARED
+    unknown_dispatch = job.error == dispatch_leases.OUTCOME_UNKNOWN
+    unresolved = (
+        (job.state in production_attempts.ACTIVE and job.finished_at is None)
+        or (job.state is PrintJobState.UPLOADING)
+        or (
+            job.state is PrintJobState.FAILED
+            and (unknown_dispatch or job.error == _DISAPPEARED)
+        )
     )
     if unresolved:
         assert job.id is not None
@@ -428,8 +462,11 @@ def _complete_recorded(
             failure_categories.clear_failure_category(session, job.id)
         job.state = run.state
         job.error = None
-        if job.finished_at is None:
+        if unknown_dispatch or job.finished_at is None:
             job.finished_at = run.finished_at or run.started_at
+        if run.state is PrintJobState.FAILED and job.dispatch_claimed_at is not None:
+            job.retryable = True
+        dispatch_leases.release(session, job.id)
         if job.state is PrintJobState.COMPLETED:
             job.progress = 1.0
             job.filament_g_effective, job.cost = print_results.resolve_completion_cost(
@@ -468,9 +505,7 @@ def import_runs(
     # Serialize imports for this printer before reading its recorded
     # attempts: the writer lock on SQLite, the printer row on PostgreSQL.
     begin_write(session, immediate=True)
-    session.exec(
-        select(col(Printer.id)).where(Printer.id == printer_id).with_for_update()
-    ).one()
+    production_attempts.lock_printer(session, printer_id)
     sentinel_model_id = (
         sentinel[1]
         if sentinel is not None
@@ -520,7 +555,8 @@ def import_runs(
     # Filenames compare in Python: SQLite's lower() folds ASCII only. An
     # attempt that finished before the oldest reported run cannot be one.
     oldest = min((run.started_at for run in selected), default=None)
-    recorded = (
+    provider_ids = {run.run.run_id for run in selected if run.run.run_id is not None}
+    recorded: list[PrintJob | ProductionAttempt] = (
         [
             job
             for job in session.exec(
@@ -532,13 +568,53 @@ def import_runs(
                         col(PrintJob.finished_at) >= oldest - CLOCK_TOLERANCE,
                     )
                 )
-                .where(live(PrintJob))
+                .where(
+                    live(PrintJob),
+                    PrintJob.state != PrintJobState.QUEUED,
+                    col(PrintJob.error).is_distinct_from(
+                        "operator_confirmed_not_printed"
+                    ),
+                )
+                .order_by(col(PrintJob.id))
+                .with_for_update()
             )
             if job.remote_filename.lower() in names
+            or job.provider_job_id in provider_ids
         ]
         if oldest is not None
         else []
     )
+    if oldest is not None:
+        # An archived execution can still gain evidence after its PrintJob has
+        # been dispatched again (possibly on a different printer). Confirmed
+        # manual history also retains its match across later imports.
+        archived = [
+            attempt
+            for attempt in session.exec(
+                select(ProductionAttempt)
+                .where(
+                    ProductionAttempt.printer_id == printer_id,
+                    or_(
+                        ~col(ProductionAttempt.is_current),
+                        (col(ProductionAttempt.source) == "manual")
+                        & col(ProductionAttempt.provider_started_at).is_not(None),
+                    ),
+                    or_(
+                        col(ProductionAttempt.finished_at).is_(None),
+                        col(ProductionAttempt.finished_at) >= oldest - CLOCK_TOLERANCE,
+                        col(ProductionAttempt.provider_started_at)
+                        >= oldest - _ID_START_TOLERANCE,
+                    ),
+                )
+                .order_by(col(ProductionAttempt.id))
+            )
+            if attempt.remote_filename.lower() in names
+            or attempt.provider_job_id in provider_ids
+        ]
+        confirmed_manual_ids = {row.job_id for row in archived if row.is_current}
+        recorded = [row for row in recorded if row.id not in confirmed_manual_ids]
+        # For a tied match, prefer the row with its own execution identity.
+        recorded = [*archived, *recorded]
     pairs = _pair_recorded_attempts(selected, recorded)
 
     attributed_ids = {run.file_id for run in selected if run.file_id is not None}
@@ -554,16 +630,28 @@ def import_runs(
     )
 
     newly_completed_file_ids: set[int] = set()
-    new_jobs: list[tuple[PrintJob, str]] = []
+    new_jobs: list[tuple[PrintJob, ProviderRun]] = []
     # Printer reports for attempts that already exist, and for new attempts
     # by their start (their IDs are known once inserted).
     recorded_reports: dict[int, tuple[ReportedSpool, ...]] = {}
+    recorded_runs: dict[int, tuple[PrintJob, ProviderRun, bool]] = {}
+    changed_attempts: set[int] = set()
     new_reports: dict[datetime, tuple[ReportedSpool, ...]] = {}
     profiles = None
     for run in selected:
         reported = run.run
         recorded_job = pairs.get(run.index)
         report = _reported_spools(reported, spoolman)
+        if isinstance(recorded_job, ProductionAttempt):
+            updated = production_attempts.reconcile_history(
+                recorded_job, reported, run.state, report
+            )
+            if updated and recorded_job.id is not None:
+                changed_attempts.add(recorded_job.id)
+            results[run.index] = RunImport(
+                reported, run.file_id, imported=False, updated=updated
+            )
+            continue
         if recorded_job is not None and report:
             # The same physical run: its report belongs to the attempt that
             # recorded it, whichever Model that attempt is on.
@@ -572,6 +660,12 @@ def import_runs(
         elif report:
             new_reports[run.started_at] = report
         if recorded_job is not None:
+            assert recorded_job.id is not None
+            end_observed = (
+                recorded_job.finished_at is not None
+                and recorded_job.error
+                not in (dispatch_leases.OUTCOME_UNKNOWN, _DISAPPEARED)
+            )
             updated = _complete_recorded(session, recorded_job, run, printer)
             attach = (
                 recorded_job.model_id == sentinel_model_id
@@ -587,6 +681,7 @@ def import_runs(
                 recorded_job.model_id = run.model_id
                 if recorded_job.state is PrintJobState.COMPLETED:
                     newly_completed_file_ids.add(run.file_id)
+            recorded_runs[recorded_job.id] = (recorded_job, reported, end_observed)
             if attach or updated:
                 recorded_job.updated_at = utcnow()
                 session.add(recorded_job)
@@ -635,20 +730,28 @@ def import_runs(
             )
             if run.file_id is not None:
                 newly_completed_file_ids.add(run.file_id)
-        new_jobs.append((job, reported.status))
+        new_jobs.append((job, reported))
         results[run.index] = RunImport(reported, run.file_id, imported=True)
 
     # Runs in one report have distinct starts (repeats are dropped above).
     identities = insert_audited_rows(
         session, [job for job, _status in new_jobs], PrintJob.started_at
     )
-    for job, status in new_jobs:
+    for job, reported in new_jobs:
+        job.id = identities[job.started_at]
         if job.state is PrintJobState.FAILED:
             failure_categories.set_failure_category(
                 session,
                 identities[job.started_at],
-                failure_categories.from_history_status(printer.provider, status),
+                failure_categories.from_history_status(
+                    printer.provider, reported.status
+                ),
             )
+    production_attempts.stage_history(session, printer, recorded_runs, new_jobs)
+    if changed_attempts:
+        from app.modules.printing.expenses import jobs as settlement_jobs
+
+        settlement_jobs.request_history(session, changed_attempts)
     print_spools.stage_reports(
         session,
         {

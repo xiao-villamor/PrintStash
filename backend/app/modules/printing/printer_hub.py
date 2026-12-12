@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict
 from urllib.parse import unquote, urlparse
 
 from printstash_core.printers import ArtifactCaptureClient
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -45,6 +45,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
+from app.db.transactions import begin_write
 from app.modules.administration import runtime_config
 from app.modules.administration.runtime_config import auto_mark_known_good_enabled
 from app.modules.analytics.jobs import nudge_projection
@@ -56,9 +57,12 @@ from app.modules.printing import (
     feed_assignments,
     history_sync,
     print_results,
+    production_attempts,
     production_costing,
 )
 from app.modules.printing import filament as filament_svc
+from app.modules.printing.energy import idle
+from app.modules.printing.energy.attribution import Interval
 from app.modules.printing.printer_provider import (
     PrinterProviderClient,
     ProviderError,
@@ -487,11 +491,6 @@ class PrinterHub:
                     reconnect_delay = min(reconnect_delay * 2, 30.0)
                     continue
 
-            async def on_status(
-                status: Dict[str, Any], provider_client: Any = client
-            ) -> None:
-                await self._handle_status(printer_id, status, client=provider_client)
-
             # Bootstrap with a one-shot status query so we can:
             # 1) seed current state quickly on startup/reconfigure
             # 2) mark clear offline/error if transport/auth is broken
@@ -512,8 +511,24 @@ class PrinterHub:
                 reconnect_delay = min(reconnect_delay * 2, 30.0)
                 continue
 
+            idle_session = idle.IdleSession(printer.provider)
+
+            async def on_status(
+                status: Dict[str, Any],
+                provider_client: PrinterProviderClient = client,
+                evidence: idle.IdleSession = idle_session,
+            ) -> None:
+                await self._handle_status(
+                    printer_id, status, client=provider_client, idle_session=evidence
+                )
+
             try:
-                await client.subscribe_status(on_status, stop_event=stop)
+                try:
+                    await client.subscribe_status(on_status, stop_event=stop)
+                finally:
+                    # A clean return also ends the subscription. Late provider
+                    # callbacks must not reopen that session's evidence.
+                    idle_session.close()
                 reconnect_delay = 1.0
             except Exception as exc:  # noqa: BLE001 — last-ditch
                 logger.exception(
@@ -549,8 +564,18 @@ class PrinterHub:
         await self._broadcast(printer_id, {"type": "offline", "printer_id": printer_id})
 
     async def _handle_status(
-        self, printer_id: int, status: Dict[str, Any], *, client: Any | None = None
+        self,
+        printer_id: int,
+        status: Dict[str, Any],
+        *,
+        client: Any | None = None,
+        idle_session: idle.IdleSession | None = None,
     ) -> None:
+        if idle_session is not None:
+            # Inspect the incoming frame before the merge or any await. The
+            # cached status and the heartbeat throttle can both hide cuts.
+            idle_session.observe(status, time.monotonic(), utcnow())
+
         # Merge into in-memory snapshot.
         snap = self.snapshots.setdefault(printer_id, {})
         changes = {
@@ -596,7 +621,9 @@ class PrinterHub:
                 finally:
                     end_mutating_operation()
 
-        await self._mark_status(printer_id, vault_status, error=None)
+        await self._mark_status(
+            printer_id, vault_status, error=None, idle_session=idle_session
+        )
         capture = await self._sync_active_job(
             printer_id, ms_state, filename, progress, sync_print_stats
         )
@@ -811,7 +838,12 @@ class PrinterHub:
             session.commit()
 
     async def _mark_status(
-        self, printer_id: int, status: PrinterStatus, *, error: str | None
+        self,
+        printer_id: int,
+        status: PrinterStatus,
+        *,
+        error: str | None,
+        idle_session: idle.IdleSession | None = None,
     ) -> None:
         # Moonraker pushes status updates several times a second; only hit the
         # DB when something changed or the heartbeat interval elapsed, and run
@@ -829,8 +861,15 @@ class PrinterHub:
             return
         self._last_status_write[printer_id] = (status, error, now)
         try:
+            interval = (
+                idle_session.take_interval(now)
+                if idle_session is not None and status == PrinterStatus.READY
+                else None
+            )
             try:
-                await asyncio.to_thread(self._mark_status_db, printer_id, status, error)
+                await asyncio.to_thread(
+                    self._mark_status_db, printer_id, status, error, interval
+                )
             except Exception:
                 logger.exception(
                     "printer hub: failed to mark status for %s", printer_id
@@ -839,7 +878,11 @@ class PrinterHub:
             end_mutating_operation()
 
     def _mark_status_db(
-        self, printer_id: int, status: PrinterStatus, error: str | None
+        self,
+        printer_id: int,
+        status: PrinterStatus,
+        error: str | None,
+        interval: Interval | None = None,
     ) -> None:
         with self._session_factory.session() as session:
             p = session.get(Printer, printer_id)
@@ -870,6 +913,12 @@ class PrinterHub:
                 from app.modules.work.submission import nudge_after_commit
 
                 nudge_after_commit(session, JobKind.PRINTING_DISPATCH)
+            if (
+                interval is not None
+                and prev_status == status == PrinterStatus.READY
+                and p.deleted_at is None
+            ):
+                idle.record(session, printer_id, interval)
             session.commit()
 
     async def _sync_active_job(
@@ -994,13 +1043,20 @@ class PrinterHub:
         print_stats: Dict[str, Any],
     ) -> tuple[int, str] | None:
         with self._session_factory.session() as session:
+            begin_write(session, immediate=True)
+            # History import takes this same lock before deciding whose run
+            # was reported. Both producers update the row and its attempt.
+            production_attempts.lock_printer(session, printer_id)
             if ms_state in _NO_ACTIVE_JOB_STATES:
                 interrupted = session.exec(
-                    select(PrintJob).where(
+                    select(PrintJob)
+                    .where(
                         PrintJob.printer_id == printer_id,
                         PrintJob.state.in_(_OBSERVED_ACTIVE_JOB_STATES),  # type: ignore[union-attr]
                         live(PrintJob),
                     )
+                    .order_by(col(PrintJob.id))
+                    .with_for_update()
                 ).all()
                 if interrupted:
                     now = utcnow()
@@ -1010,6 +1066,9 @@ class PrinterHub:
                         active_job.finished_at = now
                         active_job.updated_at = now
                         production_costing.finish_job_cost(active_job)
+                        production_attempts.record(
+                            session, active_job, observed=True, end_observed=False
+                        )
                         session.add(active_job)
                         notifications.enqueue_for_event(
                             session,
@@ -1051,13 +1110,14 @@ class PrinterHub:
             # Typed Bambu identities have their own matcher below; every other
             # report is reconciled by filename, and its run identity rules
             # out a candidate that is provably another run.
+            reported_run = _ReportedRun.from_print_stats(print_stats)
             run = (
-                _ReportedRun(None, None)
+                _ReportedRun(None, reported_run.started_at)
                 if incoming_identity
-                else _ReportedRun.from_print_stats(print_stats)
+                else reported_run
             )
             if job is None and cached is not None:
-                cached_job = session.get(PrintJob, cached[1])
+                cached_job = production_attempts.lock_job(session, cached[1])
                 # Keep identity continuity ahead of the printer's transient
                 # provider_job_id. Bambu commonly emits project-only and
                 # task-only reports for one run; the same filename is the
@@ -1066,6 +1126,8 @@ class PrinterHub:
                 if (
                     cached_job is not None
                     and cached_job.dedupe_absorbed_at is None
+                    and cached_job.printer_id == printer_id
+                    and cached_job.state is not PrintJobState.QUEUED
                     and cached_job.finished_at is None
                     and (
                         (
@@ -1094,7 +1156,11 @@ class PrinterHub:
             if job is None:
                 rows = session.exec(
                     select(PrintJob)
-                    .where(PrintJob.printer_id == printer_id, live(PrintJob))
+                    .where(
+                        PrintJob.printer_id == printer_id,
+                        PrintJob.state != PrintJobState.QUEUED,
+                        live(PrintJob),
+                    )
                     .order_by(PrintJob.created_at.desc())  # type: ignore[attr-defined]
                 ).all()
                 # Identity matching is set-based rather than provider_job_id
@@ -1194,7 +1260,13 @@ class PrinterHub:
                         (
                             candidate
                             for candidate in rows
-                            if candidate.remote_filename == filename
+                            if (
+                                candidate.remote_filename == filename
+                                or (
+                                    run.started_at is not None
+                                    and candidate.provider_started_at is not None
+                                )
+                            )
                             and candidate.dedupe_absorbed_at is None
                             and run.names(candidate)
                             and not run.contradicts(candidate)
@@ -1254,6 +1326,20 @@ class PrinterHub:
                     if latest is not None and not run.contradicts(latest):
                         job = latest
 
+            if (
+                run.started_at is not None
+                or job is None
+                or job.state not in production_attempts.ACTIVE
+            ) and production_attempts.replays_retired_run(
+                session,
+                printer_id,
+                filename,
+                provider_job_id or run.run_id,
+                run.started_at,
+                terminal=ms_state not in ("printing", "paused"),
+            ):
+                return None
+
             # A finished job is history, not the live print — its state never
             # moves again. When the printer starts a *new* run of the same
             # file (a fresh printing/paused tick), don't revive the finished
@@ -1262,8 +1348,21 @@ class PrinterHub:
             # already recorded, or a stale/delayed poll response racing
             # behind the one that already closed it out) is a no-op: nothing
             # should ever flip a job's state back off of a terminal one.
+            if job is not None:
+                assert job.id is not None
+                job = production_attempts.lock_job(session, job.id)
+                if (
+                    job is None
+                    or job.printer_id != printer_id
+                    or job.state is PrintJobState.QUEUED
+                ):
+                    return None
             if job is not None and job.finished_at is not None:
-                if ms_state not in ("printing", "paused"):
+                if ms_state not in ("printing", "paused") or (
+                    run.started_at is not None
+                    and job.provider_started_at is not None
+                    and not run.contradicts(job)
+                ):
                     return None
                 job = None
                 self._active_job_cache.pop(printer_id, None)
@@ -1420,7 +1519,10 @@ class PrinterHub:
             if abs(progress - job.progress) > 1e-3:
                 job.progress = progress
                 changed = True
-            if new_state == PrintJobState.PRINTING and job.started_at is None:
+            if (
+                new_state in (PrintJobState.PRINTING, PrintJobState.PAUSED)
+                and job.started_at is None
+            ):
                 job.started_at = utcnow()
                 changed = True
             just_finished = False
@@ -1436,6 +1538,11 @@ class PrinterHub:
                 job.finished_at = utcnow()
                 changed = True
                 just_finished = True
+                if (
+                    new_state is PrintJobState.FAILED
+                    and job.dispatch_claimed_at is not None
+                ):
+                    job.retryable = True
             if just_finished or job.production_rates is not None:
                 changed |= _capture_job_measurements(
                     session,
@@ -1470,6 +1577,9 @@ class PrinterHub:
                 if new_state == PrintJobState.FAILED:
                     job.error = _reported_text(print_stats.get("message"))
                 session.add(job)
+                production_attempts.record(
+                    session, job, observed=True, end_observed=just_finished
+                )
                 if just_finished and printer is not None:
                     # The printer's history now holds what it measured for
                     # this run (energy, an authoritative outcome).
@@ -1597,7 +1707,8 @@ class PrinterHub:
                 ),
                 session_factory=self._session_factory,
             )
-            job = session.get(PrintJob, job_id)
+            begin_write(session, immediate=True)
+            job = production_attempts.lock_job(session, job_id)
             if job is None:
                 return
             assert file_row.id is not None
@@ -1613,6 +1724,7 @@ class PrinterHub:
             job.artifact_capture_error_message = None
             job.updated_at = utcnow()
             session.add(job)
+            production_attempts.record(session, job)
             session.commit()
 
     def _mark_capture_failed(

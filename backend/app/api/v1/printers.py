@@ -75,6 +75,7 @@ from app.modules.printing import (
     materials,
     printer_address,
     printer_edits,
+    production_attempts,
     production_costing,
 )
 from app.modules.printing.printer_files import (
@@ -1186,7 +1187,13 @@ async def _printer_control(
         raise HTTPException(status_code=502, detail="provider_error") from exc
     if action == "cancel":
         now = utcnow()
-        stmt = select(PrintJob).where(*active)
+        begin_write(session, immediate=True)
+        stmt = (
+            select(PrintJob)
+            .where(*active)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         if expected_job_id is not None:
             stmt = stmt.where(col(PrintJob.id) == expected_job_id)
         active_jobs = session.exec(stmt).all()
@@ -1195,6 +1202,7 @@ async def _printer_control(
             job.finished_at = now
             job.updated_at = now
             production_costing.finish_job_cost(job)
+            production_attempts.record(session, job, observed=True, end_observed=True)
             session.add(job)
         if active_jobs:
             session.commit()
@@ -1607,6 +1615,7 @@ def list_jobs(
             **j.model_dump(
                 exclude={
                     "artifact_capture_error_code",
+                    *(() if current_user.is_superuser else ("production_cost",)),
                     "artifact_capture_error_message",
                 }
             ),

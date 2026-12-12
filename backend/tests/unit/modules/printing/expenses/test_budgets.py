@@ -1,4 +1,4 @@
-"""Artifact projections quote the run once through the W3 calculator."""
+"""Artifact projections quote the run once through the shared calculator."""
 
 import pytest
 
@@ -78,45 +78,50 @@ def _estimate(*, commission: str = "0.05") -> VersionedProductionEstimate:
     )
 
 
-def test_budget_prices_once() -> None:
-    costs = piece_costs(_estimate())
+class TestBudgets:
+    def test_budget_prices_once(
+        self,
+    ) -> None:
+        costs = piece_costs(_estimate())
 
-    expected = {
-        "repeatable": "4.000000",
-        "attempt_expenses": "1.175000",
-        "lot_expenses": "10.000000",
-        "piece_expenses": "1.000000",
-        "failure_provision": "1.000000",
-        "base_cost": "16.000000",
-        "cost_per_piece": "4.000000",
-        "price_before_tax": "20.000000",
-        "commission": "1.000000",
-        "margin": "3.000000",
-        "tax": "2.000000",
-        "final_price": "22.000000",
-        "line_amounts": ["10.000000", "1.175000", "1.000000"],
-    }
-    assert costs.budget.model_dump(mode="json") == expected
-    assert costs.reprints == 0.25
-    assert costs.production == 4.0
-    assert costs.final_price == 5.5
+        expected = {
+            "repeatable": "4.000000",
+            "attempt_expenses": "1.175000",
+            "lot_expenses": "10.000000",
+            "piece_expenses": "1.000000",
+            "failure_provision": "1.000000",
+            "base_cost": "16.000000",
+            "cost_per_piece": "4.000000",
+            "price_before_tax": "20.000000",
+            "commission": "1.000000",
+            "margin": "3.000000",
+            "tax": "2.000000",
+            "final_price": "22.000000",
+            "line_amounts": ["10.000000", "1.175000", "1.000000"],
+        }
+        assert costs.budget.model_dump(mode="json") == expected
+        assert costs.reprints == 0.25
+        assert costs.production == 4.0
+        assert costs.final_price == 5.5
 
+    def test_budget_rejects_full_margin_plus_commission(
+        self,
+    ) -> None:
+        with pytest.raises(OperationError, match="artifact_budget_pricing_invalid"):
+            piece_costs(_estimate(commission="0.85"))
 
-def test_budget_rejects_full_margin_plus_commission() -> None:
-    with pytest.raises(OperationError, match="artifact_budget_pricing_invalid"):
-        piece_costs(_estimate(commission="0.85"))
+    def test_legacy_job_rates_keep_unknown_power(
+        self,
+    ) -> None:
+        from app.schemas.production_costing import JobCostRates
 
+        old_rates = JobCostRates(
+            currency="EUR",
+            machine_per_hour=1.65,
+            material_per_kg=None,
+            slicer_seconds=1800,
+            slicer_grams=None,
+        )
 
-def test_legacy_job_rates_keep_unknown_power() -> None:
-    from app.schemas.production_costing import JobCostRates
-
-    old_rates = JobCostRates(
-        currency="EUR",
-        machine_per_hour=1.65,
-        material_per_kg=None,
-        slicer_seconds=1800,
-        slicer_grams=None,
-    )
-
-    assert old_rates.power_watts is None
-    assert old_rates.electricity_per_hour is None
+        assert old_rates.power_watts is None
+        assert old_rates.electricity_per_hour is None

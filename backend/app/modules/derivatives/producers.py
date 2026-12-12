@@ -1044,10 +1044,12 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
     duration_ms = int((time.monotonic() - started) * 1000)
 
     if DerivativeKind.METADATA in needed and DerivativeKind.METADATA not in outcome:
+        from app.modules.printing.expenses import jobs as settlement_jobs
+        from app.modules.printing.expenses import late_material
         from app.modules.printing.profile_detection import upsert_detected_profiles
 
         with get_session_factory().scoped_session() as session:
-            records.mark_ready(
+            published_file = records.mark_ready(
                 session,
                 attempts[DerivativeKind.METADATA],
                 now=utcnow(),
@@ -1096,6 +1098,16 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
                         session.add(
                             FilePlateMaterialRequirement(plate_id=plate.id, **entry)
                         )
+            if published_file.file_type is FileType.GCODE:
+                late_material.publish(
+                    session,
+                    published_file,
+                    meta,
+                    plate_metadata,
+                    slice_filaments,
+                    request=settlement_jobs.request,
+                    request_batch=settlement_jobs.request_history,
+                )
             session.commit()
             try:
                 if file_row.file_type is not FileType.RESIN:
