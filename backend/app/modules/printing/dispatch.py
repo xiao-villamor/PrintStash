@@ -267,6 +267,13 @@ async def send_to_printer(
             else None
         ),
     )
+    selection = (
+        print_spools.verify_selection_target(
+            session, current_user, payload.spool_selection_target
+        )
+        if plan
+        else None
+    )
     session.add(job)
     session.flush()
     assert job.id is not None
@@ -276,7 +283,7 @@ async def send_to_printer(
         raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
     if native_project and payload.start_print:
         job.provider_job_id = project_subtask_id(session, printer_id)
-    print_spools.stage_plan(session, job, plan)
+    print_spools.stage_plan(session, job, plan, selection_target=selection)
     if payload.start_print:
         production_costing.launch_job_cost(session, p, job, f)
     if payload.feed_assignment:
@@ -354,20 +361,16 @@ async def send_to_printer(
         raise OperationError("provider_error", kind=ErrorKind.UPSTREAM) from exc
     # Upload-only is not a queued print. It only records transfer history; user
     # can start the remote file later from printer inventory.
-    now = utcnow()
-    session.exec(
-        update(PrintJob)
-        .where(PrintJob.id == job.id, PrintJob.state == PrintJobState.UPLOADING)
-        .values(
-            state=PrintJobState.STARTED
-            if payload.start_print
-            else PrintJobState.COMPLETED,
-            started_at=now if payload.start_print else None,
-            finished_at=None if payload.start_print else now,
-            updated_at=now,
+    if receipt.start_requested_at is not None:
+        dispatch_leases.confirm_start(session, job_id, receipt.start_requested_at)
+    elif not payload.start_print:
+        now = utcnow()
+        session.exec(
+            update(PrintJob)
+            .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
+            .values(state=PrintJobState.COMPLETED, finished_at=now, updated_at=now)
         )
-    )
-    dispatch_leases.release(session, job_id)
+        dispatch_leases.release(session, job_id)
     commit_result(session, authorization, job_id, "published")
     session.refresh(job)
     out = PrintJobRead(

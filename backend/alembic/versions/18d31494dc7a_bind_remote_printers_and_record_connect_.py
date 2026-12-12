@@ -1,7 +1,7 @@
 """bind remote printers and record connect starts
 
 Revision ID: 18d31494dc7a
-Revises: 60c4b5427194
+Revises: e1580d2076ca
 Create Date: 2026-12-12 02:14:08.681165
 
 """
@@ -14,7 +14,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "18d31494dc7a"
-down_revision: Union[str, Sequence[str], None] = "60c4b5427194"
+down_revision: Union[str, Sequence[str], None] = "e1580d2076ca"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

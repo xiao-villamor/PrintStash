@@ -156,6 +156,7 @@ import { ProviderConnectionsPanel } from "@/components/provider-connections-pane
 import { NotificationsPanel } from "@/components/notifications-panel";
 import { RemoteLabsSettings } from "@/components/remote-labs-settings";
 import { SpoolmanConnectCard } from "@/components/spoolman-connect-card";
+import { SpoolmanConsumptionReview } from "@/components/spoolman-consumption-review";
 import { McpConnectionCard } from "@/components/mcp-connection-card";
 import { OidcSettingsCard } from "@/components/oidc-settings-card";
 import { AiSearchSettings } from "@/components/ai-search-settings";
@@ -5582,6 +5583,7 @@ export function SettingsPanel() {
 
             {activeSection === "spoolman" && (
               <div className="space-y-6">
+                <SpoolmanConsumptionReview />
                 <SpoolmanConnectCard
                   canEdit={!!user?.is_superuser}
                   actionHost={spoolmanActionHost}

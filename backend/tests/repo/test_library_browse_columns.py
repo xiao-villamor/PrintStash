@@ -25,13 +25,19 @@ POST_V2_IGNORED_FIELDS = {
 
 # Columns added after the released v6 contract that no library listing reads.
 # v6's UPDATE triggers compare an explicit column list, so these never advance
-# the browse revision. A feed hold is read only by the fleet queue, which has
-# its own refresh. Connect's printer binding and dispatch operation identify
-# a remote target and a start request. Listings still read the watched
+# the browse revision. Feed holds, spool selections and start timestamps
+# belong to fleet and printing. Connect's binding and operation identifiers
+# identify a remote target and a start request. Listings read the watched
 # printer name and job state, never these identifiers.
 POST_V6_TELEMETRY_FIELDS = {
-    "print_jobs": {"hold_reason", "connect_operation"},
     "printers": {"connect_binding"},
+    "print_jobs": {
+        "hold_reason",
+        "spool_selection_target",
+        "start_confirmed_at",
+        "start_requested_at",
+        "connect_operation",
+    },
 }
 
 

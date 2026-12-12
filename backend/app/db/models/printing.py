@@ -540,6 +540,9 @@ class PrintJob(SQLModel, table=True):
         default=None, sa_column=Column(EnumText(FeedHoldReason), nullable=True)
     )
     dispatch_claimed_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    # Durable command boundary survives lease release and worker reconnects.
+    start_requested_at: NaiveDatetime | None = None
+    start_confirmed_at: NaiveDatetime | None = None
     dispatch_attempts: int = Field(
         default=0, sa_column=Column(Integer, nullable=False, server_default="0")
     )
@@ -615,6 +618,9 @@ class PrintJob(SQLModel, table=True):
     # cached label keeps history readable if the spool is later renamed/archived
     # in Spoolman. On measured completion, this spool is decremented by
     # filament_used_g (when Spoolman write-back is enabled).
+    # Verified inventory generation captured with the plan. Historical and
+    # automatically inferred numeric IDs can remain useful without one.
+    spool_selection_target: str | None = Field(default=None, max_length=70)
     spool_id: Optional[int] = Field(default=None, index=True)
     spool_name: Optional[str] = Field(default=None, max_length=256)
     # The Spoolman filament (type) the selected spool belongs to. Lets a print

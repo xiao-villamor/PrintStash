@@ -15,7 +15,7 @@ from app.db.models import (
 )
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN as UNKNOWN_DISPATCH_CODE
 from app.schemas.feed_assignments import FeedSelection
-from app.schemas.print_spools import SpoolPlanRequest
+from app.schemas.print_spools import SpoolPlanRequest, SpoolSelectionTarget
 from app.schemas.printers import PrintJobRead
 
 
@@ -72,6 +72,7 @@ class BatchRouting(BaseModel):
     spool_id: Optional[int] = None
     spool_name: Optional[str] = Field(default=None, max_length=256)
     spool_filament_id: Optional[int] = None
+    spool_selection_target: SpoolSelectionTarget | None = None
 
     @model_validator(mode="after")
     def validate_target(self) -> "BatchRouting":

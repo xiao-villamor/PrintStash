@@ -12,6 +12,8 @@ from app.bootstrap.dependencies import get_hub
 from app.core.security import (
     McpPrinterOperation,
     allow_mcp_printer_operation,
+    get_token_payload,
+    is_library_credential,
     require_auth,
     require_user,
 )
@@ -254,6 +256,7 @@ async def create_queue_job(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
     request_id: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
+    authorization: dict | None = Depends(get_token_payload),
 ) -> PrintJobRead:
     if not current_user.is_superuser:
         if payload.strategy != RoutingStrategy.MANUAL or payload.printer_id is None:
@@ -272,6 +275,10 @@ async def create_queue_job(
             rbac.require_model_collection_role(
                 session, current_user, model.collection_id, CollectionRole.EDIT
             )
+    if payload.spool_selection_target is not None and is_library_credential(
+        authorization
+    ):
+        payload = payload.model_copy(update={"spool_selection_target": None})
     try:
         job = fleet.enqueue_job(session, payload, current_user, request_id=request_id)
     except fleet.FleetError as exc:
@@ -406,11 +413,17 @@ def get_job_spools(
     job_id: int,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    authorization: dict | None = Depends(get_token_payload),
 ) -> PrintJobSpoolsRead:
     """The previous selection a repeat of this attempt starts from."""
-    _require_queue_job_role(session, current_user, job_id, PrinterRole.VIEW)
+    job = _require_queue_job_role(session, current_user, job_id, PrinterRole.VIEW)
     spools = print_spools.spools_for_jobs(session, [job_id])
-    return PrintJobSpoolsRead.of(spools.get(job_id, print_spools.EMPTY))
+    return PrintJobSpoolsRead.of(
+        spools.get(job_id, print_spools.EMPTY),
+        selection_target=job.spool_selection_target
+        if current_user.is_superuser and not is_library_credential(authorization)
+        else None,
+    )
 
 
 @router.patch("/queue/{job_id}", response_model=PrintJobRead)

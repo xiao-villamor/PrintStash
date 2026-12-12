@@ -723,6 +723,70 @@ class TestPrintActions:
         assert seen[0].params["filename"] == "folder/cube.gcode"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            pytest.param(
+                httpx.Response(200, text="<html>Proxy reply</html>"), id="html"
+            ),
+            pytest.param(httpx.Response(204), id="empty"),
+            pytest.param(httpx.Response(200, text="ok"), id="plain-ok"),
+            pytest.param(httpx.Response(200, json="ok"), id="json-scalar"),
+            pytest.param(httpx.Response(200, json=["ok"]), id="json-list"),
+            pytest.param(httpx.Response(200, json={}), id="missing-result"),
+            pytest.param(httpx.Response(200, json={"result": True}), id="boolean"),
+            pytest.param(
+                httpx.Response(200, json={"result": {"status": "ok"}}),
+                id="object-result",
+            ),
+            pytest.param(httpx.Response(200, json={"result": "OK"}), id="wrong-result"),
+            pytest.param(
+                httpx.Response(200, json={"error": {"message": "printer failed"}}),
+                id="error",
+            ),
+            pytest.param(
+                httpx.Response(200, json={"result": "ok", "error": None}),
+                id="conflicting",
+            ),
+        ],
+    )
+    async def test_requires_an_unambiguous_json_start_receipt(
+        self, reply: httpx.Response
+    ) -> None:
+        client = _client(lambda _request: reply)
+        try:
+            with pytest.raises(MoonrakerError) as failure:
+                await client.start_print("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) == "dispatch_outcome_unknown"
+        assert str(failure.value) == "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
+    async def test_returns_the_documented_start_receipt(self) -> None:
+        receipt = {"result": "ok"}
+        client = _client(lambda _request: httpx.Response(200, json=receipt))
+        try:
+            assert await client.start_print("cube.gcode") == receipt
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_preserves_an_explicit_start_refusal(self) -> None:
+        client = _client(lambda _request: httpx.Response(409, text="already printing"))
+        try:
+            with pytest.raises(
+                MoonrakerError, match="moonraker 409: already printing"
+            ) as failure:
+                await client.start_print("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert failure.value.status_code == 409
+        assert getattr(failure.value, "code", None) != "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
     async def test_sends_a_gcode_script_verbatim(self) -> None:
         seen: list[httpx.URL] = []
 

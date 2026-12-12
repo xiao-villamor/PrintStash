@@ -34,7 +34,7 @@ import {
   printerAccess,
   printerCapabilities,
 } from "@/test-support/factories";
-import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
+import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
 import { queryClient } from "@/lib/query-client";
 import { writePrinterCardImagePreference } from "@/lib/printer-card-display";
 import { setEventSocketFactory, type EventSocket } from "@/lib/events";
@@ -594,6 +594,45 @@ describe("PrinterDetailPage", () => {
   });
 
   describe("printer workspace sections", () => {
+    it("gives the vault administrator an on-demand ownership check", async () => {
+      const path = "/api/v1/spoolman/printers/4/ownership";
+      const app = renderPrinter({
+        at: "/?tab=materials",
+        routes: {
+          [`GET ${path}`]: json({
+            printer_id: 4,
+            owner: "native",
+            reason: "native_active",
+            observed_at: new Date().toISOString(),
+            fresh_until: new Date(Date.now() + 30_000).toISOString(),
+            active_spool_id: 45,
+          }),
+        },
+      });
+      const check = await screen.findByRole("button", { name: "Check ownership" });
+      const ownershipReads = () =>
+        app.requestsWithMethod("GET").filter(({ url }) => url.endsWith(path));
+
+      expect(ownershipReads()).toHaveLength(0);
+      await userEvent.click(check);
+
+      await waitFor(() => expect(ownershipReads()).toHaveLength(1));
+    });
+
+    it("keeps ownership inspection out of shared printer-admin grants", async () => {
+      const app = renderPrinter({
+        at: "/?tab=materials",
+        auth: memberSession(),
+        printer: aPrinter({ id: 4, access: printerAccess({ role: "admin", can_admin: true }) }),
+      });
+
+      expect(await screen.findByRole("region", { name: "Materials & tools" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Check ownership" })).toBeNull();
+      expect(app.requestsWithMethod("GET").some(({ url }) => url.endsWith("/ownership"))).toBe(
+        false,
+      );
+    });
+
     it("opens the unified workspace from a maintenance bookmark", async () => {
       renderPrinter({
         at: "/?tab=maintenance",

@@ -46,10 +46,12 @@ async def _bind(api, name="moon"):
     return response.json()
 
 
-async def _upload(api, db, printer_id, *, project=False):
+async def _upload(api, db, printer_id, *, project=False, spool_id=None):
     revision = a_gcode_artifact(db, f"remote-copy-{printer_id}", dispatchable=True)
     data = build_sliced_project(plate_numbers=(1,)) if project else content.gcode()
     payload = {"file_id": revision.id}
+    if spool_id is not None:
+        payload["spool_id"] = spool_id
     if project:
         revision.original_filename = "demo.gcode.3mf"
         payload["plate_index"] = 1
@@ -124,13 +126,28 @@ class TestPairing:
 
 
 class TestDispatch:
+    async def test_remote_moonraker_cannot_authorize_spoolman_writeback(
+        self, api, e2e_db, farm
+    ):
+        from app.modules.administration import runtime_config
+
+        printer = await _bind(api)
+        runtime_config.set_spoolman_config(e2e_db, base_url="http://spoolman.invalid")
+        runtime_config.set_spoolman_write_enabled(e2e_db, True)
+        runtime_config.set_spoolman_enabled(e2e_db, True)
+        result = await api.get(f"/api/v1/spoolman/printers/{printer['id']}/ownership")
+        assert result.status_code == 200, result.text
+        assert result.json()["owner"] == "unknown"
+        assert result.json()["reason"] == "provider_unsupported"
+        assert {call["op"] for call in farm.calls} <= {"site", "status"}
+
     @pytest.mark.critical
     @pytest.mark.parametrize("device", ["moon", "bambu"])
     async def test_upload_only_then_explicit_start(self, api, e2e_db, farm, device):
         printer = await _bind(api, device)
         path = f"/api/v1/printers/{printer['id']}"
         start, data = await _upload(
-            api, e2e_db, printer["id"], project=device == "bambu"
+            api, e2e_db, printer["id"], project=device == "bambu", spool_id=77
         )
         assert farm.files == {start["remote_filename"]: data} and not farm.starts
         inventory = await api.get(path + "/files")
@@ -138,8 +155,22 @@ class TestDispatch:
         receipt = inventory.json()[0]
         assert receipt["matched_by"] == "upload_history"
         assert receipt["sha256"] == hashlib.sha256(data).hexdigest()
+        upload = e2e_db.exec(
+            select(PrintJob).where(
+                PrintJob.printer_id == printer["id"],
+                PrintJob.remote_filename == start["remote_filename"],
+            )
+        ).one()
+        assert upload.spool_id == 77
+        assert upload.start_requested_at is None and upload.start_confirmed_at is None
         result = await api.post(path + "/start", json=start)
         assert result.status_code == 200, result.text
+        run = e2e_db.get(PrintJob, result.json()["id"])
+        assert run.id != upload.id
+        assert run.spool_id is None and run.spool_selection_target is None
+        assert run.start_requested_at is not None
+        assert run.start_confirmed_at >= run.start_requested_at
+        assert e2e_db.get(PrinterDispatchLease, printer["id"]) is None
         repeated = await api.post(path + "/start", json=start)
         assert (
             repeated.status_code == 409
@@ -182,6 +213,7 @@ class TestDispatch:
         job = e2e_db.exec(
             select(PrintJob).where(PrintJob.error == "dispatch_outcome_unknown")
         ).one()
+        assert job.start_requested_at is not None and job.start_confirmed_at is None
         resolve = f"/api/v1/fleet/queue/{job.id}/resolve-dispatch"
         farm.fail_resolution = True
         rejected = await api.post(resolve, json={"resolution": "did_not_print"})

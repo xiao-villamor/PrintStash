@@ -34,11 +34,15 @@ import { modelPrintJobsOptions } from "@/features/library/model-detail";
 import { printerMaterialsKey } from "@/features/printers/materials";
 import { refreshFleet } from "@/features/printers/queries";
 import {
+  chooseSpool,
+  currentSpool,
   loadedSpoolIds,
   planRows,
   planToSubmit,
   prefillPlan,
   rowKey,
+  spoolPlanTarget,
+  type SpoolChoice,
   type SpoolPlanEntry,
   type SpoolPlanNotice,
 } from "@/features/printers/spool-plan";
@@ -46,11 +50,11 @@ import { checkFleetCompatibility, enqueueFleetJob, getPrintJobSpools } from "@/l
 import { getPrinterMaterialState } from "@/lib/api/printers";
 import { onAuthChange } from "@/lib/auth-store";
 import { useAuth } from "@/lib/auth-context";
-import { userMessage } from "@/lib/errors";
+import { parseApiError, userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { useSpoolmanStatus, useSpools } from "@/lib/queries";
-import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
+import { isSpoolSelectionTargetChanged, spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
@@ -261,6 +265,7 @@ function AddJobForm({
     repeatedPlate == null ? [] : (plates.data?.filaments_by_plate?.[repeatedPlate] ?? []),
   );
   const spoolPlan = useSpoolPlan({
+    canReadSpools: administrator,
     fileId: file?.id ?? null,
     printerId: effectiveStrategy === "manual" ? (target?.id ?? null) : null,
     sourceJobId: repeatRevision?.sourceJobId ?? null,
@@ -289,6 +294,7 @@ function AddJobForm({
     file !== undefined &&
     plateReady &&
     !feeds.invalid &&
+    !spoolPlan.blocked &&
     !pickerOpen &&
     (effectiveStrategy !== "manual" || !!target);
   async function submit(event: React.FormEvent) {
@@ -331,7 +337,7 @@ function AddJobForm({
             }),
           priority,
           compatibility_policy: policy,
-          ...(spoolPlan.submitted.length > 0 && { spool_plan: spoolPlan.submitted }),
+          ...spoolPlan.payload,
         },
       });
       requireSessionVersion(session);
@@ -340,7 +346,10 @@ function AddJobForm({
         onClose();
       }
     } catch (cause) {
-      if (session === getSessionVersion() && alive.current) setError(userMessage(cause));
+      if (session === getSessionVersion() && alive.current) {
+        if (isSpoolSelectionTargetChanged(cause)) spoolPlan.reject();
+        else setError(userMessage(cause));
+      }
     } finally {
       submitting.current = false;
       if (session === getSessionVersion() && alive.current) setBusy(false);
@@ -515,6 +524,21 @@ function AddJobForm({
             />
           )}
           {spoolPlan.field && <PrintSpoolPlanField {...spoolPlan.field} />}
+          {spoolPlan.mixed && (
+            <p role="status" className="text-sm text-muted-foreground">
+              {uiText("spoolman.selection.mixed")}
+            </p>
+          )}
+          {spoolPlan.blocked && !spoolPlan.field && (
+            <div className="space-y-2">
+              <p role="status" className="text-sm text-muted-foreground">
+                {uiText("spoolman.selection.unavailable")}
+              </p>
+              <Button variant="outline" size="sm" onClick={spoolPlan.clear}>
+                {uiText("spoolman.selection.clear")}
+              </Button>
+            </div>
+          )}
           <QueuePriorityField value={priority} onChange={setPriority} />
           <QueueCompatibilityField
             checked={policy === "allow_mismatch"}
@@ -582,15 +606,19 @@ function FleetQueueRisk({
  * that prefill as the inventory and printer slot reads arrive.
  */
 function useSpoolPlan({
+  canReadSpools,
   fileId,
   printerId,
   sourceJobId,
 }: {
+  canReadSpools: boolean;
   fileId: number | null;
   printerId: number | null;
   sourceJobId: number | null;
 }) {
-  const spoolman = useSpoolmanStatus().data?.enabled === true;
+  const status = useSpoolmanStatus({ enabled: canReadSpools });
+  const statusDenied = !canReadSpools || [401, 403].includes(parseApiError(status.error).status);
+  const spoolman = !statusDenied && status.data?.enabled === true;
   const target = spoolman && fileId !== null && printerId !== null ? { fileId, printerId } : null;
   const active = target !== null;
   const inventory = useSpools({ enabled: active });
@@ -615,8 +643,15 @@ function useSpoolPlan({
         : skipToken,
     retry: false,
   });
-  // Rows the operator changed; every other row follows the prefill.
-  const [edits, setEdits] = useState<Record<string, number | null>>({});
+  // Captured choices survive inventory revalidation. A repeat is seeded once
+  // from its persisted proof, while unverified history stays a display hint.
+  const [edits, setEdits] = useState<Record<string, SpoolChoice | null>>({});
+  const [rejectedTarget, setRejectedTarget] = useState<string>();
+  const [initial, setInitial] = useState<{
+    fileId: number;
+    sourceJobId: number;
+    choices: Record<string, SpoolChoice>;
+  }>();
   const rows = useMemo(() => (tools.data ? planRows(tools.data.requirements) : null), [tools.data]);
   const loaded = useMemo(
     () => (materials.data ? loadedSpoolIds(materials.data.slots) : null),
@@ -629,41 +664,96 @@ function useSpoolPlan({
         : new Map<string, SpoolPlanEntry>(),
     [rows, inventory.data, previous.data, loaded],
   );
-  // A failed inventory read is shown with Retry; the rest of the form still queues.
+  const sameRepeat = initial?.fileId === fileId && initial?.sourceJobId === sourceJobId;
+  if (
+    !sameRepeat &&
+    fileId !== null &&
+    sourceJobId !== null &&
+    rows &&
+    inventory.data &&
+    previous.data
+  ) {
+    const choices: Record<string, SpoolChoice> = {};
+    for (const [key, offered] of prefill) {
+      const current = inventory.data.find((spool) => spool.id === offered.spoolId);
+      if (current) choices[key] = chooseSpool(current);
+    }
+    setInitial({ fileId, sourceJobId, choices });
+  }
+  const savedChoices = sameRepeat ? initial?.choices : undefined;
+  const selections = { ...savedChoices, ...edits };
+  const reset = () => {
+    setEdits({});
+    setInitial(undefined);
+    setRejectedTarget(undefined);
+  };
+  const clear = () => {
+    setEdits(Object.fromEntries(Object.keys(selections).map((key) => [key, null])));
+    setRejectedTarget(undefined);
+  };
   const inventoryFailed = active && inventory.isError;
-  if (!active || !rows || !inventory.data || inventory.data.length === 0)
-    return { field: null, submitted: [], reset: () => setEdits({}), inventory, inventoryFailed };
-
-  const selection: Record<string, number | null> = {};
+  const choices = Object.values(selections).filter((choice) => choice !== null);
+  const proof = spoolPlanTarget(choices);
+  const data = inventory.data ?? [];
+  const accessDenied = statusDenied || [401, 403].includes(parseApiError(inventory.error).status);
+  const changed = (choice: SpoolChoice) =>
+    !spoolman ||
+    accessDenied ||
+    !currentSpool(choice, data) ||
+    (rejectedTarget !== undefined && choice.spool_selection_target === rejectedTarget);
+  const manual = fileId !== null && printerId !== null;
+  const blocked =
+    manual && ((choices.length > 0 && !rows) || choices.some(changed) || proof.kind === "mixed");
+  const reject = () => {
+    if (proof.kind === "bound") {
+      setRejectedTarget(proof.target);
+      void inventory.refetch();
+    }
+  };
+  const submitted = !active || !rows || blocked ? [] : planToSubmit(rows, selections);
+  const payload =
+    submitted.length > 0
+      ? {
+          spool_plan: submitted,
+          ...(proof.kind === "bound" && { spool_selection_target: proof.target }),
+        }
+      : {};
+  const base = {
+    payload,
+    reset,
+    clear,
+    reject,
+    inventory,
+    inventoryFailed,
+    blocked,
+    mixed: manual && proof.kind === "mixed",
+  };
+  if (!manual || !rows || accessDenied || ((!active || !data.length) && !choices.length))
+    return { ...base, field: null };
+  const selectedIds: Record<string, number | null> = {};
   const notices: Record<string, SpoolPlanNotice | null> = {};
   for (const row of rows) {
     const key = rowKey(row);
-    if (key in edits) {
-      const chosen = edits[key] ?? null;
-      selection[key] = chosen;
-      notices[key] =
-        chosen !== null && loaded !== null && !loaded.has(chosen)
-          ? { kind: "not_loaded", spoolId: chosen }
-          : null;
-    } else {
-      // A row without a prefill (no repeat, or nothing to offer) starts empty.
-      const offered = prefill.get(key);
-      selection[key] = offered ? offered.spoolId : null;
-      notices[key] = offered ? offered.notice : null;
-    }
+    const choice = selections[key];
+    const stale = choice && changed(choice);
+    selectedIds[key] = choice && !stale ? choice.spool_id : null;
+    if (stale) notices[key] = { kind: "selection_changed", spoolName: choice.spool_name };
+    else if (choice && loaded !== null && !loaded.has(choice.spool_id))
+      notices[key] = { kind: "not_loaded", spoolId: choice.spool_id };
+    else notices[key] = key in selections ? null : (prefill.get(key)?.notice ?? null);
   }
   return {
+    ...base,
     field: {
       rows,
-      inventory: inventory.data,
-      selection,
+      inventory: active && !accessDenied ? data : [],
+      selection: selectedIds,
       notices,
-      onChange: (key: string, spoolId: number | null) =>
-        setEdits((current) => ({ ...current, [key]: spoolId })),
+      onChange: (key: string, spoolId: number | null) => {
+        const spool = spoolId === null ? null : data.find((candidate) => candidate.id === spoolId);
+        if (spool !== undefined)
+          setEdits((current) => ({ ...current, [key]: spool ? chooseSpool(spool) : null }));
+      },
     },
-    submitted: planToSubmit(rows, selection, inventory.data),
-    reset: () => setEdits({}),
-    inventory,
-    inventoryFailed,
   };
 }
