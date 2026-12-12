@@ -5,7 +5,7 @@ import { StatsPanel } from "@/components/statistics/stats-panel";
 import { CHART_TICK, dayLabel } from "@/components/statistics/chart-format";
 import { inputClasses } from "@/components/ui/input";
 import type { CountCoverage, ReportDay } from "@/lib/api/cost-reports";
-import { formatCalendarDate, formatNumber } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
 import { coverageText, valueText } from "./presentation";
 import { reportText as t, type ReportMessage } from "./text";
 
@@ -221,7 +221,7 @@ export function Series({ days, currency }: { days: ReportDay[]; currency: string
                 {rows.map(({ day, exact, coverage }) => (
                   <tr key={day}>
                     <th scope="row" className="px-3 py-1.5 text-left font-medium">
-                      <time dateTime={day}>{formatCalendarDate(day)}</time>
+                      <time dateTime={day}>{dayLabel(day, "short")}</time>
                     </th>
                     <td className="px-3 py-1.5 text-right">{valueText(exact, unit)}</td>
                     {coverage && (

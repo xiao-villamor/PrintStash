@@ -1,6 +1,6 @@
 /** Administrative electricity settings and expenses persist through the real application. */
 import { expect, test } from "./helpers";
-import { collapseNavigationSidebar } from "./util";
+import { collapseNavigationSidebar, gcodeFor } from "./util";
 
 test.describe("Production expenses", () => {
   test("persists a packaging template scoped only to shipments", async ({ page }) => {
@@ -79,5 +79,71 @@ test.describe("Production expenses", () => {
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download CSV ZIP" }).click();
     expect((await download).suggestedFilename()).toBe("cost-report.zip");
+  });
+});
+
+test.describe("Attempt reconciliation", () => {
+  test.use({ timezoneId: "America/Los_Angeles" });
+
+  test("keeps the material review visible in the report after saving a partial receipt", async ({
+    page,
+  }) => {
+    const name = `Material review ${Date.now()}`;
+    const upload = await page.request.post("/api/v1/ingest/orca", {
+      multipart: {
+        file: {
+          name: `${name}.gcode`,
+          mimeType: "text/plain",
+          buffer: Buffer.from(gcodeFor(name)),
+        },
+        model_name: name,
+      },
+    });
+    expect(upload.status()).toBe(202);
+    const path = `/api/v1/jobs/${(await upload.json()).job_id}`;
+    await expect
+      .poll(async () => (await (await page.request.get(path)).json()).state)
+      .toBe("completed");
+    const { model_id: model, file_id: file } = await (await page.request.get(path)).json();
+    await expect
+      .poll(async () => {
+        const response = await page.request.get(`/api/v1/files/${file}/derivatives`);
+        return (await response.json()).find((item: { kind: string }) => item.kind === "metadata")
+          ?.state;
+      })
+      .toBe("ready");
+    const job = await page.request.post(`/api/v1/models/${model}/print-jobs`, {
+      data: {
+        file_id: file,
+        printer_name: name,
+        started_at: "2025-03-07T10:00:00Z",
+        finished_at: "2025-03-07T10:30:00Z",
+      },
+    });
+    expect(job.ok(), await job.text()).toBe(true);
+    const { id } = await job.json();
+    await page.goto(`/models/${model}?tab=history`);
+    await collapseNavigationSidebar(page);
+    await page.getByRole("button", { name: "Attempt history" }).click();
+    const dialog = page.getByRole("dialog", { name: "Attempt history" });
+    await dialog.getByRole("button", { name: /^Attempt 1 ·/ }).click();
+    await expect(dialog.locator("dt", { hasText: /^Started$/ }).locator("+ dd")).toContainText(
+      "2025",
+    );
+    const warning = /Review the quantity, rate, and currency/;
+    await expect(dialog.getByText(warning)).toBeVisible();
+    await dialog.getByRole("button", { name: "Reconcile attempt" }).click();
+    await dialog.getByLabel("Currency", { exact: true }).fill("EUR");
+    await dialog.getByLabel("Reason (required)", { exact: true }).fill("Historical run in EUR");
+    await dialog.getByRole("button", { name: "Save reconciliation" }).click();
+    await expect(dialog.getByText("Saved receipt revision 1.")).toBeVisible();
+    await page.goto("/statistics?tab=costs&view=reports");
+    await page.getByLabel("From", { exact: true }).fill("2025-03-01");
+    await page.getByLabel("Through (inclusive)").fill("2025-03-31");
+    await page.getByLabel("Currency code").fill("EUR");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await page.getByRole("button", { name: new RegExp(`^Attempt #.+ · Job #${id}\\b`) }).click();
+    await expect(page.getByText(warning)).toBeVisible();
+    await expect(page.getByRole("rowheader", { name: "Mar 7", exact: true })).toBeVisible();
   });
 });

@@ -107,6 +107,9 @@ describe("AttemptHistoryAction", () => {
     expect(dialog.getByText("Missing or unresolved").parentElement).toHaveTextContent(
       "Electricity · Energy review",
     );
+    expect(
+      dialog.queryByText(/review the material cost|calculated automatically/i),
+    ).not.toBeInTheDocument();
     expect(dialog.getAllByText("0 kWh")[0]).toBeVisible();
     expect(dialog.getByText("60%")).toBeVisible();
     fireEvent.click(dialog.getByText("Alternative readings and diagnostics"));
@@ -120,8 +123,40 @@ describe("AttemptHistoryAction", () => {
     ).toBe(`${attemptPath}/cost`);
   });
 
+  it.each([
+    [
+      "material_source_unavailable",
+      "The G-code revision is unavailable. Review the material cost.",
+    ],
+    ["material_source_changed", "The G-code revision or plate changed. Review the material cost."],
+    [
+      "material_review",
+      "The material cost cannot be calculated automatically. Review the quantity, rate, and currency.",
+    ],
+  ])("explains material review in the receipt for %s", async (code, message) => {
+    const app = setup({
+      routes: {
+        [`GET ${attemptPath}/cost`]: () =>
+          json({ ...receipt, missing: [...receipt.missing, code] }),
+      },
+    });
+    const dialog = await app.open();
+    await app.selectAttempt();
+
+    expect(await dialog.findByText(message)).toBeVisible();
+    expect(dialog.getByText("Missing or unresolved").parentElement).toHaveTextContent(
+      "Electricity · Energy review",
+    );
+    expect(dialog.queryByText(code, { exact: false })).not.toBeInTheDocument();
+  });
+
   it("exposes energy alone to members", async () => {
-    const app = setup({ auth: memberSession() });
+    const app = setup({
+      auth: memberSession(),
+      routes: {
+        [`GET ${attemptPath}/cost`]: () => json({ ...receipt, missing: ["material_review"] }),
+      },
+    });
     const dialog = await app.open();
     await app.selectAttempt();
     expect(await dialog.findByText("Energy evidence")).toBeVisible();

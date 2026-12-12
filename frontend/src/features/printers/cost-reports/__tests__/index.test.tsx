@@ -263,6 +263,14 @@ describe("CostReportsPanel", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps local report days on their original calendar dates across DST", async () => {
+    const app = renderCostReportsPanel();
+    await app.ready();
+    const table = within(screen.getByRole("table", { name: /^Known attempt energy/ }));
+    expect(table.getByRole("rowheader", { name: "Mar 8" })).toBeVisible();
+    expect(table.getByRole("rowheader", { name: "Mar 10" })).toBeVisible();
+  });
+
   it("preserves exact values for each report population", async () => {
     const app = renderCostReportsPanel();
     await app.ready();
@@ -405,8 +413,15 @@ describe("CostReportsPanel", () => {
   });
 
   it("withholds the report from members", () => {
-    const app = renderCostReportsPanel({ auth: memberSession() });
+    const app = renderCostReportsPanel({
+      auth: memberSession(),
+      routes: {
+        [`GET ${path}?`]: (url) =>
+          json({ ...payload(url), attempts: [{ ...attempt, missing: ["material_review"] }] }),
+      },
+    });
     expect(screen.getByRole("alert")).toHaveTextContent("Administrator access is required");
+    expect(screen.queryByText(/^Attempt #3 · Job #12/)).not.toBeInTheDocument();
     expect(app.requests()).toEqual([]);
   });
 
@@ -448,13 +463,116 @@ describe("CostReportsPanel", () => {
     expect(names).toEqual([]);
   });
 
+  it.each([
+    {
+      label: "a linked attempt",
+      fields: { missing: ["material_source_changed"] },
+      message: "The G-code revision or plate changed. Review the material cost.",
+    },
+    {
+      label: "a purged print job",
+      fields: { job_id: null, missing: ["material_source_unavailable"] },
+      message: "The G-code revision is unavailable. Review the material cost.",
+    },
+    {
+      label: "an attempt without a linked receipt",
+      fields: { receipt_id: null, receipt_version: null, missing: ["material_review"] },
+      message:
+        "The material cost cannot be calculated automatically. Review the quantity, rate, and currency.",
+    },
+  ])("explains material review for $label", async ({ fields, message }) => {
+    const app = renderCostReportsPanel({
+      routes: {
+        [`GET ${path}?`]: (url) => json({ ...payload(url), attempts: [{ ...attempt, ...fields }] }),
+      },
+    });
+    await app.ready();
+    await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
+
+    expect(screen.getByText(message)).toBeVisible();
+    expect(screen.queryByText("The receipt has missing cost inputs.")).not.toBeInTheDocument();
+    expect(screen.queryByText(fields.missing[0], { exact: false })).not.toBeInTheDocument();
+    expect(app.requests()).toHaveLength(1);
+  });
+
+  it("preserves material review when the linked receipt is unavailable", async () => {
+    const app = renderCostReportsPanel({
+      routes: {
+        [`GET ${path}?`]: (url) =>
+          json({
+            ...payload(url),
+            attempts: [{ ...attempt, job_id: null, missing: ["material_source_unavailable"] }],
+          }),
+        "GET /api/v1/cost-receipts/91/history?cursor=92": () =>
+          json({ items: [], next_cursor: null }),
+      },
+    });
+    await app.ready();
+    await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
+    await app.user.click(screen.getByText("Receipt #91 at cutoff · Revision 2"));
+
+    expect(
+      await screen.findByText("The referenced record or revision is unavailable."),
+    ).toBeVisible();
+    expect(
+      screen.getByText("The G-code revision is unavailable. Review the material cost."),
+    ).toBeVisible();
+  });
+
+  it("preserves existing report warnings beside material review", async () => {
+    const app = renderCostReportsPanel({
+      routes: {
+        [`GET ${path}?`]: (url) =>
+          json({
+            ...payload(url),
+            attempts: [
+              {
+                ...attempt,
+                missing: ["energy_review", "material_review"],
+                energy_requires_review: true,
+                energy_estimated: true,
+                estimated_cost: true,
+              },
+            ],
+          }),
+      },
+    });
+    await app.ready();
+    await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
+
+    expect(screen.getByText("The receipt has missing cost inputs.")).toBeVisible();
+    expect(screen.getByText("Energy evidence needs review.")).toBeVisible();
+    expect(screen.getByText("Estimated energy", { selector: "p" })).toBeVisible();
+    expect(screen.getByText("Includes estimated costs.", { selector: "p" })).toBeVisible();
+  });
+
+  it.each([
+    { label: "no missing inputs", missing: [] },
+    { label: "an existing missing input", missing: ["electricity"] },
+  ])("omits material review with $label", async ({ missing }) => {
+    const app = renderCostReportsPanel({
+      routes: {
+        [`GET ${path}?`]: (url) => json({ ...payload(url), attempts: [{ ...attempt, missing }] }),
+      },
+    });
+    await app.ready();
+    await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
+
+    expect(
+      screen.queryByText(/review the material cost|calculated automatically/i),
+    ).not.toBeInTheDocument();
+  });
+
   it("opens the referenced historical revision", async () => {
     const historyPath = "/api/v1/cost-receipts/91/history?cursor=92";
     const app = renderCostReportsPanel({
       routes: {
         [`GET ${historyPath}`]: () =>
           json({
-            items: [{ ...receipt, version: 3, receipt_id: 92, total: "99" }, receipt],
+            items: [
+              { ...receipt, version: 3, receipt_id: 92, total: "99" },
+              { ...receipt, missing: ["material_source_changed"] },
+            ],
             next_cursor: null,
           }),
       },
@@ -463,8 +581,45 @@ describe("CostReportsPanel", () => {
     await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
     await app.user.click(await screen.findByText("Receipt #91 at cutoff · Revision 2"));
     expect(await screen.findByText("9.000001 EUR")).toBeVisible();
+    expect(
+      screen.getByText("The G-code revision or plate changed. Review the material cost."),
+    ).toBeVisible();
     expect(screen.queryByText("99 EUR")).not.toBeInTheDocument();
     expect(app.requests().at(-1)?.url).toBe(historyPath);
+  });
+
+  it("shows material review from the current lot attempt receipt", async () => {
+    const app = renderCostReportsPanel({
+      routes: {
+        [`GET ${path}?`]: (url) => {
+          const report = payload(url);
+          const { attempt_id, job_id, historical_job_id, receipt_id, receipt_version } = attempt;
+          return json({
+            ...report,
+            lots: [
+              {
+                ...report.lots[0],
+                attempts: [{ attempt_id, job_id, historical_job_id, receipt_id, receipt_version }],
+              },
+            ],
+          });
+        },
+        "GET /api/v1/production-attempts/3/cost": () =>
+          json({ ...receipt, missing: ["material_review"] }),
+      },
+    });
+    await app.ready();
+    await app.user.selectOptions(screen.getByLabelText("Record type"), "lots");
+    await app.user.click(screen.getByText(/^Lot #20 · Revision 3/));
+    await app.user.click(screen.getByText("Frozen attempt references"));
+    await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
+    await app.user.click(screen.getByText("Current attempt receipt"));
+
+    expect(
+      await screen.findByText(
+        "The material cost cannot be calculated automatically. Review the quantity, rate, and currency.",
+      ),
+    ).toBeVisible();
   });
 
   it("opens the original shipment revision from an adjustment", async () => {

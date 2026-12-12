@@ -1106,7 +1106,6 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
                     plate_metadata,
                     slice_filaments,
                     request=settlement_jobs.request,
-                    request_batch=settlement_jobs.request_history,
                 )
             session.commit()
             try:

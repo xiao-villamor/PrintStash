@@ -26,7 +26,11 @@ from app.db.models.attempt_receipts import (
     AttemptSettlement,
     ReceiptState,
 )
-from app.db.models.production_attempts import ProductionAttempt
+from app.db.models.production_attempts import (
+    MaterialExtractionState,
+    ProductionAttempt,
+    ProductionAttemptSource,
+)
 from app.db.scopes import live
 from app.db.transactions import begin_write
 from app.modules.analytics.outbox import invalidate_costs
@@ -88,6 +92,14 @@ def _require_job(session: Session, actor: User, job_id: int) -> PrintJob:
     return job
 
 
+def _attempt_read(row: ProductionAttempt) -> AttemptRead:
+    result = AttemptRead.model_validate(row)
+    if row.source == ProductionAttemptSource.MANUAL and row.printer_id is None:
+        # A manual log can display its start without creating a metering window.
+        result.started_at = row.observed_started_at
+    return result
+
+
 def attempts(
     session: Session, actor: User, job_id: int, cursor: int, limit: int
 ) -> AttemptPage:
@@ -106,7 +118,7 @@ def attempts(
         .limit(limit + 1)
     ).all()
     return AttemptPage(
-        items=[AttemptRead.model_validate(row) for row in rows[:limit]],
+        items=[_attempt_read(row) for row in rows[:limit]],
         next_cursor=rows[limit - 1].id if len(rows) > limit else None,
     )
 
@@ -239,6 +251,20 @@ def _value(
         else None
     )
     missing = list(charge.missing)
+    # Keep private slicer evidence out of both the physical view and exports.
+    # A priced component (including an explicit zero) needs no further input.
+    if (
+        attempt.material_extraction_state == MaterialExtractionState.REVIEW
+        and charge.breakdown.get("material") is None
+        and manual.material is None
+    ):
+        reason = (attempt.gcode_material_evidence or {}).get("review_reason")
+        if reason == "revision_unavailable":
+            missing.append("material_source_unavailable")
+        elif reason in ("revision_changed", "revision_or_plate_changed"):
+            missing.append("material_source_changed")
+        else:
+            missing.append("material_review")
     if energy.requires_review:
         missing.append("energy_review")
     if attempt.state not in {

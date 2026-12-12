@@ -12,6 +12,7 @@ import {
   type CostReport,
 } from "@/lib/api/cost-reports";
 import { listShipmentHistory } from "@/lib/api/shipments";
+import { materialReviewNotice } from "../attempts/material-review";
 import { timestamp, valueText } from "./presentation";
 import { useReportRead } from "./access";
 import { Loading, ReportError } from "./status";
@@ -119,6 +120,10 @@ function DetailRead<T>({
   return children(query.data);
 }
 
+function MaterialReview({ message }: { message: string | undefined }) {
+  return message ? <p className="text-sm text-muted-foreground">{message}</p> : null;
+}
+
 function AttemptDetail({
   attempt,
   historical,
@@ -188,6 +193,7 @@ function AttemptDetail({
           {value.estimated && (
             <p className="text-sm text-muted-foreground">{t("estimatedReceipt")}</p>
           )}
+          <MaterialReview message={materialReviewNotice(value.missing)?.message} />
           {value.reason && <p className="text-sm wrap-anywhere">{value.reason}</p>}
         </>
       )}
@@ -197,6 +203,7 @@ function AttemptDetail({
 
 function AttemptAtCut({ value }: { value: AttemptReport }) {
   const currency = value.currency ?? undefined;
+  const materialReview = materialReviewNotice(value.missing);
   return (
     <>
       <Metrics
@@ -221,9 +228,10 @@ function AttemptAtCut({ value }: { value: AttemptReport }) {
       {value.estimated_cost && (
         <p className="text-sm text-muted-foreground">{t("estimatedReceipt")}</p>
       )}
-      {value.missing.length > 0 && (
+      {value.missing.some((code) => code !== materialReview?.code) && (
         <p className="text-sm text-muted-foreground">{t("missingInputs")}</p>
       )}
+      <MaterialReview message={materialReview?.message} />
     </>
   );
 }

@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from math import isfinite
 from typing import Any
 
@@ -19,9 +19,7 @@ from app.db.models import (
     FilePlateMaterialRequirement,
     FileType,
     Metadata,
-    PrintJobState,
 )
-from app.db.models.attempt_receipts import AttemptSettlement
 from app.db.models.production_attempts import (
     MATERIAL_PENDING,
     MaterialExtractionState,
@@ -34,11 +32,7 @@ from app.modules.media.sliced_gcode import is_container
 from app.modules.printing.expenses.money import CURRENCY_PATTERN
 
 _BATCH = 256
-_TERMINAL = frozenset(
-    {PrintJobState.COMPLETED, PrintJobState.CANCELLED, PrintJobState.FAILED}
-)
-RequestSettlement = Callable[[Session, ProductionAttempt], None]
-RequestSettlementBatch = Callable[[Session, set[int]], None]
+RequestSettlement = Callable[[Session, Sequence[ProductionAttempt]], None]
 
 
 def capture(session: Session, attempt: ProductionAttempt) -> None:
@@ -100,6 +94,48 @@ def require_review(attempt: ProductionAttempt, reason: str) -> None:
         **(attempt.gcode_material_evidence or {}),
         "review_reason": reason,
     }
+
+
+def revision_unavailable(
+    session: Session,
+    file_id: int,
+    revision_sha256: str,
+    *,
+    request: RequestSettlement,
+) -> None:
+    """Mark the lost revision's pending attempts under the caller's File lock."""
+    for page in _pending_pages(session, file_id, revision_sha256):
+        for attempt in page:
+            require_review(attempt, "revision_unavailable")
+        request(session, page)
+
+
+def _pending_pages(
+    session: Session, file_id: int, revision_sha256: str | None = None
+) -> Iterator[Sequence[ProductionAttempt]]:
+    """Walk pending attempts under the File lock, in settlement lock order."""
+    query = select(ProductionAttempt).where(
+        ProductionAttempt.file_id == file_id, MATERIAL_PENDING
+    )
+    if revision_sha256 is not None:
+        query = query.where(
+            ProductionAttempt.material_revision_sha256 == revision_sha256
+        )
+    cursor = 0
+    while True:
+        page = session.exec(
+            query.where(col(ProductionAttempt.id) > cursor)
+            .order_by(col(ProductionAttempt.id))
+            .limit(_BATCH)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).all()
+        if page:
+            yield page
+        if len(page) < _BATCH:
+            return
+        assert page[-1].id is not None
+        cursor = page[-1].id
 
 
 def _by_plate(
@@ -183,7 +219,6 @@ def publish(
     plate_filaments: Mapping[int, Sequence[Mapping[str, Any]]],
     *,
     request: RequestSettlement,
-    request_batch: RequestSettlementBatch,
 ) -> None:
     """Consume pending attempts under the successful derivative's File lock."""
     assert file.id is not None
@@ -196,20 +231,7 @@ def publish(
     }
     plain_tools = _tool_count(metadata)
     container = is_container(file)
-    cursor = 0
-    while True:
-        page = session.exec(
-            select(ProductionAttempt)
-            .where(
-                ProductionAttempt.file_id == file.id,
-                MATERIAL_PENDING,
-                col(ProductionAttempt.id) > cursor,
-            )
-            .order_by(col(ProductionAttempt.id))
-            .limit(_BATCH)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        ).all()
+    for page in _pending_pages(session, file.id):
         for attempt in page:
             if (
                 attempt.material_revision_sha256 != file.sha256
@@ -229,37 +251,4 @@ def publish(
                     )
             else:
                 _accept_plain(attempt, metadata, tools=plain_tools)
-        _request_settlement(session, page, request, request_batch)
-        if len(page) < _BATCH:
-            return
-        assert page[-1].id is not None
-        cursor = page[-1].id
-
-
-def _request_settlement(
-    session: Session,
-    attempts: Sequence[ProductionAttempt],
-    request: RequestSettlement,
-    request_batch: RequestSettlementBatch,
-) -> None:
-    terminal = [attempt for attempt in attempts if attempt.state in _TERMINAL]
-    if not terminal:
-        return
-    identities = {attempt.id for attempt in terminal if attempt.id is not None}
-    # Settlement uses the same Attempt -> AttemptSettlement lock order.
-    waiting = {
-        identity
-        for identity, due_at in session.exec(
-            select(col(AttemptSettlement.attempt_id), col(AttemptSettlement.due_at))
-            .where(col(AttemptSettlement.attempt_id).in_(identities))
-            .order_by(col(AttemptSettlement.attempt_id))
-            .with_for_update()
-        )
-        if due_at is not None
-    }
-    if len(terminal) == 1:
-        if not waiting:
-            request(session, terminal[0])
-    else:
-        # Use the settlement owner's bulk admission path for a fan-out.
-        request_batch(session, identities - waiting)
+        request(session, page)

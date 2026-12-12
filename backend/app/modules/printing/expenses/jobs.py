@@ -1,15 +1,18 @@
 """Reconcile metering after physical completion without delaying the printer."""
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta
+from typing import cast as type_cast
 
 from sqlalchemy import String, cast, func
+from sqlalchemy.orm import QueryableAttribute, load_only
 from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc, utcnow
-from app.db.models import ACTIVE_JOB_STATES, Job, JobKind, LaneName, PrintJobState
+from app.db.models import ACTIVE_JOB_STATES, Job, JobKind, LaneName
 from app.db.models.attempt_receipts import AttemptSettlement, ReceiptState
 from app.db.models.energy import EnergyBinding
-from app.db.models.production_attempts import ProductionAttempt
+from app.db.models.production_attempts import TERMINAL, ProductionAttempt
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
 from app.modules.printing.expenses import attempt_receipts
@@ -20,35 +23,68 @@ KIND = JobKind.PRINTING_SETTLE
 PREFIX = "attempt/"
 
 
-def request(session: Session, attempt: ProductionAttempt) -> None:
-    if attempt.state not in {
-        PrintJobState.FAILED,
-        PrintJobState.COMPLETED,
-        PrintJobState.CANCELLED,
-    }:
+def request(
+    session: Session, attempt: ProductionAttempt | Sequence[ProductionAttempt]
+) -> None:
+    """Schedule locked executions with the same grace period for a page or one run.
+
+    A single metadata publication can resolve many attempts. Lock settlement
+    rows in attempt order and keep the first deadline even on repeated evidence.
+    """
+    attempts = (attempt,) if isinstance(attempt, ProductionAttempt) else attempt
+    terminal = [row for row in attempts if row.state in TERMINAL]
+    if not terminal:
         return
-    if attempt.id is None:
-        session.flush()
-    assert attempt.id is not None
-    work = session.get(AttemptSettlement, attempt.id)
-    if work is None:
-        work = AttemptSettlement(attempt_id=attempt.id)
-        session.add(work)
-    if work.due_at is not None:
-        return
-    publication = (
-        session.exec(
-            select(EnergyBinding.publication_s).where(
-                EnergyBinding.printer_id == attempt.printer_id,
-                col(EnergyBinding.ended_at).is_(None),
+    session.flush()
+    printers: dict[int, int | None] = {}
+    for row in terminal:
+        assert row.id is not None
+        printers[row.id] = row.printer_id
+    existing = {
+        work.attempt_id: work
+        for work in session.exec(
+            select(AttemptSettlement)
+            .where(col(AttemptSettlement.attempt_id).in_(printers))
+            .options(
+                load_only(
+                    type_cast("QueryableAttribute[int]", AttemptSettlement.attempt_id),
+                    type_cast(
+                        "QueryableAttribute[datetime | None]", AttemptSettlement.due_at
+                    ),
+                )
             )
-        ).first()
-        if attempt.printer_id is not None
-        else None
+            .order_by(col(AttemptSettlement.attempt_id))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    }
+    for identity, work in existing.items():
+        if work.due_at is not None:
+            del printers[identity]
+    if not printers:
+        return
+    targets = {pid for pid in printers.values() if pid is not None}
+    periods = (
+        dict(
+            session.exec(
+                select(EnergyBinding.printer_id, EnergyBinding.publication_s).where(
+                    col(EnergyBinding.printer_id).in_(targets),
+                    col(EnergyBinding.ended_at).is_(None),
+                )
+            ).all()
+        )
+        if targets
+        else {}
     )
-    delay = min(600, max(120, 2 * (publication or 0)))
-    work.due_at = utcnow() + timedelta(seconds=delay)
-    work.error_code = None
+    now = utcnow()
+    for identity, printer_id in printers.items():
+        work = existing.get(identity)
+        if work is None:
+            work = AttemptSettlement(attempt_id=identity)
+            session.add(work)
+        delay = min(600, max(120, 2 * periods.get(printer_id, 0)))
+        work.due_at = now + timedelta(seconds=delay)
+        work.error_code = None
     nudge_after_commit(session, KIND)
 
 

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from printstash_core.printers import ProviderRun, RunOutcome, RunSpools
 from sqlmodel import Session, col, select
 
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     DispatchResolution,
     PrinterStatus,
@@ -338,6 +338,15 @@ class TestProductionAttempts:
         assert (attempt.started_at is not None) == has_start
         assert (attempt.finished_at is not None) == has_end
         assert attempt.energy_kwh is None
+        history = client.get(
+            f"/api/v1/print-jobs/{attempt.job_id}/attempts", headers=auth_headers
+        )
+        assert history.status_code == 200
+        [run] = history.json()["items"]
+        if start is None:
+            assert run["started_at"] is None
+        else:
+            assert ensure_utc(datetime.fromisoformat(run["started_at"])) == start
 
     @pytest.mark.parametrize("energy", [None, 0.0, 0.25])
     def test_legacy_cost_survives_retry(

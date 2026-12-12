@@ -69,6 +69,13 @@ are shown for comparison. When more evidence arrives after closure, review
 the proposed change before saving a correction. Previous revisions remain
 available.
 
+If G-code analysis finishes later, PrintStash can fill in missing material
+estimates from the same file revision and plate using the original rates.
+If the source disappeared or changed, check the material warning in the
+attempt or cost report. Confirm the quantity, price and currency before
+closing. A manual entry without a linked printer shows its recorded start
+time but cannot draw consumption from a smart plug.
+
 In **Statistics → Costs**, administrators can do the following.
 
 - **Expenses** stores reusable templates with a currency, applicable scopes

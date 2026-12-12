@@ -4,6 +4,7 @@ import type { AttemptEnergy, AttemptReceipt, EnergySource } from "@/lib/api/atte
 import { formatNumber } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
 import { expenseText as text } from "../expense-lines/text";
+import { materialReviewNotice } from "./material-review";
 import { receiptState } from "./presentation";
 
 const sources = {
@@ -160,6 +161,8 @@ function money(value: string | null | undefined, currency: string | null) {
 
 export function ReceiptDetails({ receipt }: { receipt: AttemptReceipt }) {
   const { breakdown, currency, energy } = receipt;
+  const materialReview = materialReviewNotice(receipt.missing);
+  const otherMissing = receipt.missing.filter((code) => code !== materialReview?.code);
   const amount = (value: string | null | undefined, override?: string | null) =>
     override == null ? money(value, currency) : `${money(value, currency)} · ${text("Manual")}`;
   const fields: [string, ReactNode][] = [
@@ -198,13 +201,14 @@ export function ReceiptDetails({ receipt }: { receipt: AttemptReceipt }) {
       {receipt.estimated && (
         <p className="text-sm text-muted-foreground">{text("Includes estimated costs")}</p>
       )}
-      {receipt.missing.length > 0 && (
+      {otherMissing.length > 0 && (
         <p className="text-sm">
           <span className="font-medium">{text("Missing or unresolved")}</span>
           {" · "}
-          {receipt.missing.map((code) => text(missingParts.get(code) ?? code)).join(" · ")}
+          {otherMissing.map((code) => text(missingParts.get(code) ?? code)).join(" · ")}
         </p>
       )}
+      {materialReview && <p className="text-sm">{materialReview.message}</p>}
       {receipt.lines.length > 0 && (
         <div className="grid gap-1">
           <h4 className="text-sm font-medium">{text("Extra expenses")}</h4>

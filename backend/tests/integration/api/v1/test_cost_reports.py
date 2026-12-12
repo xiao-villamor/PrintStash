@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, delete, select
 
 from app.db.models import User
+from app.db.models.attempt_receipts import AttemptSettlement
 from app.db.models.energy import (
     EnergyBinding,
     EnergyConnection,
@@ -20,9 +21,16 @@ from app.db.models.energy import (
     EnergyReading,
     Quantity,
 )
+from app.db.models.production_attempts import MaterialExtractionState, ProductionAttempt
 from app.db.models.shipments import ShipmentAction
 from app.db.models.types import PrintJobState
-from app.modules.printing.expenses import catalog, lots, shipments
+from app.modules.printing.expenses import (
+    attempt_receipts,
+    catalog,
+    jobs,
+    lots,
+    shipments,
+)
 from app.modules.printing.expenses.reporting import export as exporting
 from app.modules.printing.expenses.reporting import read as reading
 from app.schemas.cost_lots import LotClose, LotDraft, LotOutputConfirm
@@ -578,3 +586,32 @@ class TestCostReports:
         db_session.commit()
         with _archive(client, headers) as archive:
             assert _table(archive, "readings.csv")[0]["origin_unit"] == "' =1+1"
+
+    def test_unavailable_revision_survives_in_report(
+        self,
+        client: TestClient,
+        headers: dict[str, str],
+        db_session: Session,
+        make_attempt: MakeAttempt,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        identity = make_attempt()
+        row = db_session.get(ProductionAttempt, identity)
+        assert row is not None and row.job_id is None
+        row.material_extraction_state = MaterialExtractionState.REVIEW
+        row.gcode_material_evidence = {"review_reason": "revision_unavailable"}
+        db_session.add(AttemptSettlement(attempt_id=identity, due_at=START))
+        db_session.commit()
+        monkeypatch.setattr(
+            attempt_receipts, "utcnow", lambda: START.replace(tzinfo=None)
+        )
+        jobs.settle(db_session, identity)
+        db_session.commit()
+        response = client.get(BASE, params=PARAMS, headers=headers)
+        assert response.status_code == 200, response.text
+        (attempt,) = response.json()["attempts"]
+        assert "material_source_unavailable" in attempt["missing"]
+        with _archive(client, headers) as archive:
+            (entry,) = _table(archive, "attempts.csv")
+            assert "material_source_unavailable" in entry["missing"].split("|")
+            assert entry["complete_cost"] == ""

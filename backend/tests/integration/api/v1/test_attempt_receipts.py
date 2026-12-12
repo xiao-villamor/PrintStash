@@ -8,7 +8,11 @@ from sqlmodel import Session
 
 from app.core.time import utcnow
 from app.db.models import PrintJobState
-from app.db.models.production_attempts import ProductionAttempt, ProductionAttemptSource
+from app.db.models.production_attempts import (
+    MaterialExtractionState,
+    ProductionAttempt,
+    ProductionAttemptSource,
+)
 from app.modules.identity.auth import create_access_token
 from tests.factories.identity import build_user
 from tests.factories.library import build_file, build_model
@@ -376,3 +380,44 @@ class TestAttemptReceipts:
         url = f"{BASE}/{attempt.id}"
         assert client.get(url + "/cost", headers=auth_headers).json() == closed
         assert client.get(url + "/proposal", headers=auth_headers).json() is None
+
+    @pytest.mark.parametrize(
+        ("reason", "code"),
+        [
+            ("revision_unavailable", "material_source_unavailable"),
+            ("revision_changed", "material_source_changed"),
+            ("revision_or_plate_changed", "material_source_changed"),
+            ("plate_unresolved", "material_review"),
+            ("currency_unknown", "material_review"),
+        ],
+    )
+    def test_material_review_is_actionable(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        attempt: ProductionAttempt,
+        reason: str,
+        code: str,
+    ) -> None:
+        attempt.material_extraction_state = MaterialExtractionState.REVIEW
+        attempt.gcode_material_evidence = {"review_reason": reason}
+        db_session.commit()
+        path = f"{BASE}/{attempt.id}"
+        preview = client.get(path + "/cost", headers=auth_headers).json()
+        assert code in preview["missing"]
+        assert reason not in str(preview)
+        assert code not in client.get(path + "/energy", headers=auth_headers).text
+        response = client.post(
+            path + "/reconcile",
+            headers=auth_headers | {"Idempotency-Key": "resolve-material"},
+            json=DETAIL
+            | {
+                "manual": DETAIL["manual"] | {"material": "0"},
+                "version": preview["version"],
+                "preview_hash": preview["preview_hash"],
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["missing"] == []
+        assert response.json()["total"] == "2.050000"
