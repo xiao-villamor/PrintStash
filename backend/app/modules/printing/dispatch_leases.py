@@ -15,12 +15,12 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
+from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN as OUTCOME_UNKNOWN
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.printing.production_costing import restore_launch_cost
 
 DISPATCH_LEASE_MAX_AGE = timedelta(minutes=30)
-OUTCOME_UNKNOWN = "dispatch_outcome_unknown"
 
 
 def acquire(session: Session, printer_id: int, job_id: int) -> bool:

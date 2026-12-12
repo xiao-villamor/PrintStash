@@ -15,7 +15,7 @@ import math
 import tempfile
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict
@@ -170,6 +170,25 @@ _RUN_START_TOLERANCE = timedelta(seconds=2)
 
 
 @dataclass(frozen=True)
+class LivePrintObservation:
+    status: PrinterStatus
+    job_id: int | None
+    observed_at: datetime
+    progress: float | None
+    estimated_finish_at: datetime | None
+
+
+def _live_number(value: object, maximum: float) -> float | None:
+    if (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and 0 <= value <= maximum
+    ):
+        return float(value)
+    return None
+
+
+@dataclass(frozen=True)
 class _ReportedRun:
     """The run identity a provider-neutral report carries, when it has one.
 
@@ -267,6 +286,47 @@ _BAMBU_ID_FIELDS = (
 )
 
 
+# Track the identity on the same normalized fields that job reconciliation sees.
+# An ID supplied later invalidates the previous projection until reconfirmed.
+_LIVE_RUN_KEYS = ("filename", "run_id", "run_started_at", *_BAMBU_ID_FIELDS)
+
+
+def _live_run_key(stats: dict[str, Any]) -> tuple[object, ...]:
+    return tuple(stats.get(key) for key in _LIVE_RUN_KEYS)
+
+
+@dataclass
+class _LiveRun:
+    confirmed_frame: int = 0
+    elapsed_seconds: int | float | None = None
+    excluded_job_id: int | None = None
+
+    def observe_elapsed(self, value: object, job_id: int | None) -> _LiveRun:
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or value < 0
+            or (isinstance(value, float) and not math.isfinite(value))
+        ):
+            return self
+        if self.elapsed_seconds is not None and value < self.elapsed_seconds:
+            # OctoPrint has no run ID. A decreasing duration can be a new
+            # attempt of the same file, and filename-based reconciliation may
+            # still return the old row. Keep that row out of this observation.
+            return _LiveRun(
+                elapsed_seconds=value,
+                excluded_job_id=job_id if job_id is not None else self.excluded_job_id,
+            )
+        self.elapsed_seconds = value
+        return self
+
+
+@dataclass(frozen=True)
+class _ReconciledJob:
+    active_job_id: int | None
+    capture: tuple[int, str] | None
+
+
 def _bambu_identity(values: Dict[str, Any] | PrintJob) -> dict[str, str]:
     """Return non-empty Bambu identity fields without erasing their types."""
 
@@ -344,6 +404,10 @@ class PrinterHub:
         provider_builder: Callable[[Printer], PrinterProviderClient] | None = None,
     ) -> None:
         self.snapshots: Dict[int, Dict[str, Any]] = {}
+        self.live_print_observations: dict[int, LivePrintObservation] = {}
+        self._live_runs: dict[int, _LiveRun] = {}
+        self._status_connections: dict[int, object] = {}
+        self._status_frame = 0
         # Runtime composition always supplies both adapters.  The defaults
         # retain direct construction for extensions and focused tests; make
         # them required once those callers use the composition root too.
@@ -413,7 +477,9 @@ class PrinterHub:
         async with self._lock:
             stop = self.stop_events.pop(printer_id, None)
             task = self.tasks.pop(printer_id, None)
+            self._status_connections.pop(printer_id, None)
             self.snapshots.pop(printer_id, None)
+            self._clear_live_print(printer_id)
             self._last_status_write.pop(printer_id, None)
             self._job_sync_breakers.pop(printer_id, None)
             self._last_job_sync_write.pop(printer_id, None)
@@ -471,6 +537,7 @@ class PrinterHub:
                 if printer is None:
                     logger.info("printer worker[%s] gone; exiting", printer_id)
                     return
+                provider = printer.provider
                 try:
                     if self._provider_builder is None:
                         raise RuntimeError(
@@ -478,6 +545,8 @@ class PrinterHub:
                         )
                     client = self._provider_builder(printer)
                 except ProviderError as exc:
+                    self._clear_live_print(printer_id)
+                    self._last_job_sync_write.pop(printer_id, None)
                     await self._mark_status(
                         printer_id,
                         PrinterStatus.ERROR,
@@ -487,10 +556,22 @@ class PrinterHub:
                     reconnect_delay = min(reconnect_delay * 2, 30.0)
                     continue
 
+            connection = object()
+            self._status_connections[printer_id] = connection
+
             async def on_status(
-                status: Dict[str, Any], provider_client: Any = client
+                status: Dict[str, Any],
+                provider_client: Any = client,
+                source: object = connection,
+                source_provider: PrinterProvider = provider,
             ) -> None:
-                await self._handle_status(printer_id, status, client=provider_client)
+                await self._handle_status(
+                    printer_id,
+                    status,
+                    client=provider_client,
+                    connection=source,
+                    provider=source_provider,
+                )
 
             # Bootstrap with a one-shot status query so we can:
             # 1) seed current state quickly on startup/reconfigure
@@ -499,7 +580,7 @@ class PrinterHub:
                 initial = await client.query_status()
                 initial_status = initial.get("result", {}).get("status", {})
                 if isinstance(initial_status, dict) and initial_status:
-                    await self._handle_status(printer_id, initial_status, client=client)
+                    await on_status(initial_status)
                 await self._request_history_after_connect(printer_id)
             except Exception as exc:  # noqa: BLE001 - provider-specific failures
                 await self._provider_offline(printer_id, str(exc))
@@ -512,9 +593,19 @@ class PrinterHub:
                 reconnect_delay = min(reconnect_delay * 2, 30.0)
                 continue
 
+            keep_live_run = False
             try:
                 await client.subscribe_status(on_status, stop_event=stop)
                 reconnect_delay = 1.0
+                # PrusaLink and OctoPrint's fallback deliver one poll per
+                # subscription. OctoPrint also returns to renew push auth.
+                # Retire the callback, but carry the observation into the next
+                # successful bootstrap. An ended stream or stopped worker
+                # loses continuity.
+                keep_live_run = not stop.is_set() and provider in (
+                    PrinterProvider.PRUSALINK,
+                    PrinterProvider.OCTOPRINT,
+                )
             except Exception as exc:  # noqa: BLE001 — last-ditch
                 logger.exception(
                     "printer worker[%s] subscribe crash: %s", printer_id, exc
@@ -522,6 +613,12 @@ class PrinterHub:
                 await self._provider_offline(printer_id, str(exc))
                 await asyncio.sleep(reconnect_delay)
                 reconnect_delay = min(reconnect_delay * 2, 30.0)
+            finally:
+                if self._status_connections.get(printer_id) is connection:
+                    self._status_connections.pop(printer_id)
+                    if not keep_live_run:
+                        self._clear_live_print(printer_id)
+                        self._last_job_sync_write.pop(printer_id, None)
 
     async def _request_history_after_connect(self, printer_id: int) -> None:
         """Ask for a history read once per connection.
@@ -542,17 +639,35 @@ class PrinterHub:
             end_mutating_operation()
 
     async def _provider_offline(self, printer_id: int, error: str) -> None:
+        self._status_connections.pop(printer_id, None)
         self._history_requested.discard(printer_id)
         self.snapshots.pop(printer_id, None)
+        self._clear_live_print(printer_id)
         self._last_job_sync_write.pop(printer_id, None)
         await self._mark_status(printer_id, PrinterStatus.OFFLINE, error=error)
         await self._broadcast(printer_id, {"type": "offline", "printer_id": printer_id})
 
     async def _handle_status(
-        self, printer_id: int, status: Dict[str, Any], *, client: Any | None = None
+        self,
+        printer_id: int,
+        status: Dict[str, Any],
+        *,
+        client: Any | None = None,
+        connection: object | None = None,
+        provider: PrinterProvider | None = None,
     ) -> None:
-        # Merge into in-memory snapshot.
+        if (
+            connection is not None
+            and self._status_connections.get(printer_id) is not connection
+        ):
+            return
+        self._status_frame += 1
+        frame = self._status_frame
+        received_at = utcnow()
+        # Merge into in-memory snapshot. Capture the old identity before the
+        # merge so progress and ETA cannot carry over to another attempt.
         snap = self.snapshots.setdefault(printer_id, {})
+        previous_key = _live_run_key(snap.get("print_stats", {}))
         changes = {
             name: fields for name, fields in status.items() if isinstance(fields, dict)
         }
@@ -574,6 +689,31 @@ class PrinterHub:
         ms_state, vault_status = _derive_printer_status(snap)
         progress = float(snap.get("virtual_sdcard", {}).get("progress") or 0.0)
         filename = print_stats.get("filename") or None
+        active = (
+            vault_status in (PrinterStatus.PRINTING, PrinterStatus.PAUSED)
+            and snap.get("webhooks", {}).get("state") != "shutdown"
+        )
+        if not active or not filename or previous_key != _live_run_key(print_stats):
+            self._clear_live_print(printer_id)
+        previous = self.live_print_observations.get(printer_id)
+        reported_stats = changes.get("print_stats", {})
+        fresh_identity = any(reported_stats.get(key) for key in _LIVE_RUN_KEYS)
+        live_run = None
+        if active and filename and (previous is not None or fresh_identity):
+            live_run = self._live_runs.setdefault(printer_id, _LiveRun())
+            if provider is PrinterProvider.OCTOPRINT:
+                observed_run = live_run.observe_elapsed(
+                    reported_stats.get("print_duration"),
+                    previous.job_id if previous else None,
+                )
+                if observed_run is not live_run:
+                    live_run = self._live_runs[printer_id] = observed_run
+                    previous = None
+            # Sparse telemetry must merge in receipt order. Slow reconciliation
+            # can only add the job ID later, never replay the frame's values.
+            self._record_live_print(
+                printer_id, vault_status, previous, changes, received_at
+            )
 
         material_slots = status.get("material_slots")
         material_tools = status.get("material_tools")
@@ -597,9 +737,29 @@ class PrinterHub:
                     end_mutating_operation()
 
         await self._mark_status(printer_id, vault_status, error=None)
-        capture = await self._sync_active_job(
+        reconciled = await self._sync_active_job(
             printer_id, ms_state, filename, progress, sync_print_stats
         )
+        if (
+            reconciled is not None
+            and reconciled.active_job_id is not None
+            and live_run is not None
+            and self._live_runs.get(printer_id) is live_run
+            and reconciled.active_job_id != live_run.excluded_job_id
+            and (
+                connection is None
+                or self._status_connections.get(printer_id) is connection
+            )
+            and frame > live_run.confirmed_frame
+        ):
+            # The run generation fences attempts that reuse the same IDs.
+            # The connection token separately fences a retired subscription.
+            observation = self.live_print_observations[printer_id]
+            self.live_print_observations[printer_id] = replace(
+                observation, job_id=reconciled.active_job_id
+            )
+            live_run.confirmed_frame = frame
+        capture = reconciled.capture if reconciled is not None else None
         if (
             capture is not None
             and client is not None
@@ -626,6 +786,55 @@ class PrinterHub:
         await self._broadcast(
             printer_id,
             {"type": "update", "printer_id": printer_id, "data": changes},
+        )
+
+    def _clear_live_print(self, printer_id: int) -> None:
+        self.live_print_observations.pop(printer_id, None)
+        self._live_runs.pop(printer_id, None)
+
+    def _record_live_print(
+        self,
+        printer_id: int,
+        status: PrinterStatus,
+        previous: LivePrintObservation | None,
+        frame: dict[str, dict[str, Any]],
+        received_at: datetime,
+    ) -> None:
+        progress_fields = frame.get("virtual_sdcard", {})
+        print_fields = frame.get("print_stats", {})
+        progress = previous.progress if previous else None
+        eta = (
+            previous.estimated_finish_at
+            if previous and previous.status == status
+            else None
+        )
+        if "progress" in progress_fields:
+            progress = _live_number(progress_fields["progress"], 1)
+        if status is PrinterStatus.PRINTING and "remaining_minutes" in print_fields:
+            # The estimate belongs to this provider frame, not the next HTTP
+            # fetch or a future update to a heater in the same snapshot.
+            max_delta = datetime.max.replace(tzinfo=received_at.tzinfo) - received_at
+            minutes = _live_number(
+                print_fields["remaining_minutes"], max_delta // timedelta(minutes=1)
+            )
+            eta = (
+                received_at + timedelta(minutes=minutes)
+                if minutes is not None and minutes.is_integer()
+                else None
+            )
+        if (
+            previous is not None
+            and previous.status is status
+            and "progress" not in progress_fields
+            and "remaining_minutes" not in print_fields
+        ):
+            return
+        self.live_print_observations[printer_id] = LivePrintObservation(
+            status=status,
+            job_id=previous.job_id if previous else None,
+            observed_at=received_at,
+            progress=progress,
+            estimated_finish_at=eta,
         )
 
     def _spoolman_config(self) -> tuple[str, str | None] | None:
@@ -879,7 +1088,7 @@ class PrinterHub:
         filename: str | None,
         progress: float,
         print_stats: Dict[str, Any],
-    ) -> tuple[int, str] | None:
+    ) -> _ReconciledJob | None:
         """Reflect the normalized provider state onto the matching PrintJob row.
 
         If no matching PrintJob exists and the printer is actively printing
@@ -909,7 +1118,7 @@ class PrinterHub:
         if not begin_mutating_operation():
             return None
         try:
-            capture = await asyncio.to_thread(
+            reconciled = await asyncio.to_thread(
                 self._sync_active_job_db,
                 printer_id,
                 ms_state,
@@ -924,7 +1133,7 @@ class PrinterHub:
                 progress,
                 now,
             )
-            return capture
+            return reconciled
         except Exception:
             failures = (breaker[0] if breaker is not None else 0) + 1
             delay = 0.0
@@ -978,7 +1187,7 @@ class PrinterHub:
         filename: str | None,
         progress: float,
         print_stats: Dict[str, Any],
-    ) -> tuple[int, str] | None:
+    ) -> _ReconciledJob | None:
         lock = self._job_sync_db_locks.setdefault(printer_id, threading.Lock())
         with lock:
             return self._sync_active_job_db_locked(
@@ -992,7 +1201,7 @@ class PrinterHub:
         filename: str | None,
         progress: float,
         print_stats: Dict[str, Any],
-    ) -> tuple[int, str] | None:
+    ) -> _ReconciledJob | None:
         with self._session_factory.session() as session:
             if ms_state in _NO_ACTIVE_JOB_STATES:
                 interrupted = session.exec(
@@ -1506,7 +1715,12 @@ class PrinterHub:
             # after the job is committed so a Spoolman outage never blocks it.
             if just_finished and new_state == PrintJobState.COMPLETED:
                 print_results.record_spool_usage(session, job)
-            return capture
+            live_job_id = (
+                job.id
+                if new_state in (PrintJobState.PRINTING, PrintJobState.PAUSED)
+                else None
+            )
+            return _ReconciledJob(active_job_id=live_job_id, capture=capture)
 
     async def _capture_external_artifact(
         self, printer_id: int, job_id: int, remote_path: str, client: Any

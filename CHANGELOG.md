@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Optional Home view.** See prints and imports that need attention, follow running prints, and reopen a recent Model or collection. Choose Home or Library in Settings for this browser. Library remains the default.
 - **Printer cameras.** Add multiple cameras per printer with a primary view, fresh camera tests, separate camera grants, and a go2rtc gateway for network video protocols and live feeds. The all-in-one image includes the gateway, and the advanced Compose stack runs it as a separate service.
 - French (**Français**) and Japanese (**日本語**) interface languages. Choose a language from the workspace menu, the sign-in screen or Settings.
 - **Bambu AMS feed assignments.** Choose the physical feeds for a sliced plate in Prepare print, Send, or printer Files. Queued prints stop for review if their assigned feeds change. The plate's filament weights are labeled as slicer estimates.

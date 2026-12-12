@@ -22,51 +22,57 @@ function parseLastView(raw: string | null): LastView {
   return raw === "docs" ? "docs" : "models";
 }
 
-export function rememberLastCollection(path: string | null): void {
+function scopedKey(key: string, userId: number | undefined) {
+  return userId === undefined ? key : `${key}.${userId}`;
+}
+
+export function rememberLastCollection(path: string | null, userId?: number): void {
   const store = contextStore();
   if (store === null) return;
   try {
-    if (path) store.setItem(LAST_COLLECTION_STORAGE_KEY, path);
-    else store.removeItem(LAST_COLLECTION_STORAGE_KEY);
+    const key = scopedKey(LAST_COLLECTION_STORAGE_KEY, userId);
+    if (path) store.setItem(key, path);
+    else store.removeItem(key);
   } catch {
     // Best-effort context restoration when browser storage is unavailable.
   }
 }
 
-export function readLastCollection(): string | null {
+export function readLastCollection(userId?: number): string | null {
   const store = contextStore();
   if (store === null) return null;
   try {
-    return store.getItem(LAST_COLLECTION_STORAGE_KEY) || null;
+    return store.getItem(scopedKey(LAST_COLLECTION_STORAGE_KEY, userId)) || null;
   } catch {
     return null;
   }
 }
 
-export function rememberLastView(view: LastView): void {
+export function rememberLastView(view: LastView, userId?: number): void {
   const store = contextStore();
   if (store === null) return;
   try {
-    store.setItem(LAST_VIEW_STORAGE_KEY, view);
+    store.setItem(scopedKey(LAST_VIEW_STORAGE_KEY, userId), view);
   } catch {
     // Best-effort context restoration when browser storage is unavailable.
   }
 }
 
-export function readLastView(): LastView {
+export function readLastView(userId?: number): LastView {
   const store = contextStore();
   if (store === null) return "models";
   try {
-    return parseLastView(store.getItem(LAST_VIEW_STORAGE_KEY));
+    return parseLastView(store.getItem(scopedKey(LAST_VIEW_STORAGE_KEY, userId)));
   } catch {
     return "models";
   }
 }
 
-export function lastVaultHref(): string {
+export function lastVaultHref(userId?: number): string {
   const parts: string[] = [];
-  const path = readLastCollection();
+  const path = readLastCollection(userId);
   if (path) parts.push(`c=${encodeURIComponent(path)}`);
-  if (readLastView() !== "models") parts.push(`v=${readLastView()}`);
+  const view = readLastView(userId);
+  if (view !== "models") parts.push(`v=${view}`);
   return parts.length ? `/?${parts.join("&")}` : "/";
 }

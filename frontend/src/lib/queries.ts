@@ -288,6 +288,8 @@ export function printersOptions(api: Pick<QueryApi, "listPrinters"> = defaultQue
 
 export function usePrinters(options?: {
   enabled?: boolean;
+  staleTime?: number;
+  refetchOnMount?: boolean | "always";
   refetchInterval?: number;
   refetchOnWindowFocus?: boolean | "always";
 }) {
@@ -298,12 +300,17 @@ export function usePrinters(options?: {
   });
 }
 
-export function useFleetQueue(options?: { refetchInterval?: number; historyLimit?: number }) {
+export function useFleetQueue(options?: {
+  refetchInterval?: number;
+  historyLimit?: number;
+  enabled?: boolean;
+}) {
   const api = useQueryApi();
   const historyLimit = options?.historyLimit ?? 20;
   return useQuery<PrintJobRead[]>({
     queryKey: [...queryKeys.fleetQueue, historyLimit],
     queryFn: ({ signal }) => api.listFleetQueue(historyLimit, 0, { signal }),
+    enabled: options?.enabled ?? true,
     refetchInterval: options?.refetchInterval,
   });
 }

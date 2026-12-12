@@ -1,0 +1,403 @@
+/** Home is an optional browser preference that preserves explicit routes and account boundaries. */
+import type { APIRequestContext } from "@playwright/test";
+import { DESKTOP_CHROMIUM } from "../playwright-desktop";
+import { ADMIN, expect, test as realTest, type Page } from "./helpers";
+import { collapseNavigationSidebar, completedJob, modelCard, openModelPage, stlFor } from "./util";
+
+const emulator = `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? "7530"}`;
+const designSettings = "/settings?section=design";
+const memberPassword = "HomeBrowserPass123";
+
+type NamedRow = { id: number; name: string };
+type LibraryFixture = {
+  collection: NamedRow & { path: string };
+  model: NamedRow;
+};
+
+const test = realTest.extend<{
+  adminApi: APIRequestContext;
+  interactivePage: Page;
+  pausedPrinter: NamedRow;
+}>({
+  adminApi: async ({ page }, use) => {
+    await use(page.request);
+  },
+  interactivePage: async ({ page: _seededPage, browser, baseURL }, use) => {
+    // The seeded page finishes the real backend's setup before opening a fresh context.
+    const context = await browser.newContext({ ...DESKTOP_CHROMIUM, baseURL });
+    try {
+      await use(await context.newPage());
+    } finally {
+      await context.close();
+    }
+  },
+  pausedPrinter: async ({ adminApi }, use) => {
+    const created = await adminApi.post("/api/v1/printers", {
+      data: {
+        name: `Home printer ${Date.now()}`,
+        provider: "moonraker",
+        moonraker_url: emulator,
+      },
+    });
+    expect(created.status()).toBe(201);
+    const printer: NamedRow = await created.json();
+    try {
+      // Set up stable telemetry through the local test emulator only.
+      const started = await adminApi.post(`${emulator}/printer/print/start`, {
+        params: { filename: "demo.gcode" },
+      });
+      expect(started.ok()).toBe(true);
+      expect((await adminApi.post(`${emulator}/printer/print/pause`)).ok()).toBe(true);
+      await expect
+        .poll(async () => {
+          const response = await adminApi.get("/api/v1/fleet/overview");
+          expect(response.ok()).toBe(true);
+          const { attention }: { attention: { kind: string; printer: NamedRow | null }[] } =
+            await response.json();
+          return attention.find((row) => row.printer?.id === printer.id)?.kind;
+        })
+        .toBe("paused");
+      await use(printer);
+    } finally {
+      try {
+        expect((await adminApi.post(`${emulator}/printer/print/cancel`)).ok()).toBe(true);
+        const reset = await adminApi.post(`${emulator}/printer/gcode/script`, {
+          params: { script: "SDCARD_RESET_FILE" },
+        });
+        expect(reset.ok()).toBe(true);
+      } finally {
+        expect((await adminApi.delete(`/api/v1/printers/${printer.id}`)).status()).toBe(204);
+      }
+    }
+  },
+});
+
+async function signIn(page: Page, credentials = ADMIN) {
+  await expect(page.getByRole("heading", { name: "Welcome back", exact: true })).toBeVisible();
+  await page.getByLabel("Username", { exact: true }).fill(credentials.username);
+  await page.getByLabel("Password", { exact: true }).fill(credentials.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).not.toHaveURL((url) => url.pathname === "/login");
+}
+
+async function signOut(page: Page) {
+  await page.getByRole("button", { name: "My workspace", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Log out", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Welcome back", exact: true })).toBeVisible();
+}
+
+async function seedInteractiveSession(source: Page, destination: Page, baseURL: string) {
+  const identity = await source.request.get("/api/v1/auth/me");
+  expect(identity.ok()).toBe(true);
+  const { cookies } = await source.context().storageState();
+  await destination.context().setStorageState({
+    cookies,
+    origins: [
+      {
+        origin: new URL(baseURL).origin,
+        localStorage: [{ name: "printstash.user", value: await identity.text() }],
+      },
+    ],
+  });
+}
+
+async function discardBrowserSession(page: Page) {
+  // Keep the device preference but avoid revoking the suite's seeded admin token.
+  await page.context().clearCookies({ name: "printstash_session" });
+  await page.evaluate(() => localStorage.removeItem("printstash.user"));
+}
+
+function startupPicker(page: Page) {
+  return page.getByRole("combobox", { name: "On startup", exact: true });
+}
+
+async function optIntoHome(page: Page) {
+  await page.goto(designSettings);
+  await collapseNavigationSidebar(page);
+  await startupPicker(page).selectOption({ label: "Home" });
+  await expect(startupPicker(page)).toHaveValue("/home");
+}
+
+async function expectHome(page: Page) {
+  await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Toggle sidebar", exact: true })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await collapseNavigationSidebar(page);
+}
+
+async function withPrivateModel(
+  page: Page,
+  adminApi: APIRequestContext,
+  exercise: (fixture: LibraryFixture) => Promise<void>,
+) {
+  const stamp = Date.now();
+  const modelName = `Home model ${stamp}`;
+  const created = await adminApi.post("/api/v1/collections", {
+    data: { name: `Home collection ${stamp}` },
+  });
+  expect(created.status()).toBe(201);
+  const collection: LibraryFixture["collection"] = await created.json();
+  let modelId: number | undefined;
+  try {
+    const accepted = await page.request.post("/api/v1/ingest/model", {
+      multipart: {
+        file: {
+          name: `${modelName}.stl`,
+          mimeType: "model/stl",
+          buffer: Buffer.from(stlFor(modelName)),
+        },
+        model_name: modelName,
+        collection: collection.path,
+      },
+    });
+    await completedJob(page, accepted);
+    const { job_id }: { job_id: string } = await accepted.json();
+    const job = await page.request.get(`/api/v1/jobs/${job_id}`);
+    expect(job.ok()).toBe(true);
+    const { model_id }: { model_id: number | null } = await job.json();
+    if (model_id === null || !Number.isSafeInteger(model_id) || model_id <= 0)
+      throw new Error(`Ingestion job ${job_id} did not report a positive Model ID`);
+    modelId = model_id;
+    await exercise({ collection, model: { id: modelId, name: modelName } });
+  } finally {
+    expect(
+      (await adminApi.delete(`/api/v1/collections/${collection.id}?recursive=true`)).status(),
+    ).toBe(204);
+    if (modelId !== undefined)
+      expect((await adminApi.delete(`/api/v1/models/${modelId}/purge`)).ok()).toBe(true);
+  }
+}
+
+function scopedLibrary(collection: LibraryFixture["collection"]) {
+  const params = new URLSearchParams({
+    c: collection.path,
+    cid: String(collection.id),
+    type: "all",
+    sort: "name-asc",
+    scope: "here",
+  });
+  return `/?${params}`;
+}
+
+test("keeps Library as the default until Home is selected", async ({ interactivePage: page }) => {
+  await page.goto("/login");
+  await signIn(page);
+  await expect(page).toHaveURL((url) => url.pathname === "/");
+  await collapseNavigationSidebar(page);
+
+  await page.getByRole("link", { name: "Home", exact: true }).click();
+  await expectHome(page);
+  await optIntoHome(page);
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/home$/);
+  await expectHome(page);
+  await page.reload();
+  await expectHome(page);
+
+  const libraryShortcut = page
+    .getByRole("main")
+    .getByRole("link", { name: "Library", exact: true });
+  const [libraryTab] = await Promise.all([
+    page.context().waitForEvent("page"),
+    libraryShortcut.click({ button: "middle" }),
+  ]);
+  try {
+    const upload = libraryTab.getByRole("button", { name: "Upload", exact: true });
+    await expect(libraryTab).toHaveURL((url) => url.pathname === "/");
+    await collapseNavigationSidebar(libraryTab);
+    await expect(upload).toBeVisible();
+    await libraryTab.reload();
+    await expect(libraryTab).toHaveURL((url) => url.pathname === "/");
+    await expect(upload).toBeVisible();
+    await expect(page).toHaveURL(/\/home$/);
+  } finally {
+    await libraryTab.close();
+  }
+
+  await discardBrowserSession(page);
+  await page.goto("/login");
+  await signIn(page);
+  await expect(page).toHaveURL(/\/home$/);
+  await expectHome(page);
+  await page.goto(designSettings);
+  await expect(startupPicker(page)).toHaveValue("/home");
+});
+
+test("preserves explicit Library navigation with Home selected", async ({
+  page: seededPage,
+  interactivePage: page,
+  adminApi,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error("The real browser suite must provide a baseURL");
+  await seedInteractiveSession(seededPage, page, baseURL);
+  await optIntoHome(page);
+
+  await withPrivateModel(page, adminApi, async ({ collection, model }) => {
+    await discardBrowserSession(page);
+    await page.goto(scopedLibrary(collection));
+    await expect(page.getByRole("heading", { name: "Welcome back", exact: true })).toBeVisible();
+    await signIn(page);
+    await collapseNavigationSidebar(page);
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === "/" &&
+        url.searchParams.get("c") === collection.path &&
+        url.searchParams.get("sort") === "name-asc" &&
+        url.searchParams.get("scope") === "here",
+    );
+    await expect(modelCard(page, model.name)).toBeVisible();
+    const libraryUrl = page.url();
+    await openModelPage(page, model.name);
+    await expect(page.getByRole("heading", { name: model.name, exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "Back", exact: true }).click();
+    await expect(page).toHaveURL(libraryUrl);
+    await expect(modelCard(page, model.name)).toBeVisible();
+
+    await page.goto("/home");
+    await expectHome(page);
+    const main = page.getByRole("main");
+    const modelLink = main.getByRole("link", { name: model.name });
+    await modelLink.click();
+    await expect(page).toHaveURL((url) => url.pathname === `/models/${model.id}`);
+    await page.goBack();
+    await expectHome(page);
+    await main.getByRole("link", { name: collection.name }).click();
+    await expect(page).toHaveURL(
+      (url) => url.pathname === "/" && url.searchParams.get("c") === collection.path,
+    );
+    await expect(modelCard(page, model.name)).toBeVisible();
+
+    await page.goBack();
+    await expectHome(page);
+    await main.getByRole("link", { name: "Library", exact: true }).click();
+    await expect(page).toHaveURL((url) => url.pathname === "/");
+    await page.reload();
+    await expect(page).toHaveURL((url) => url.pathname === "/");
+    await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
+
+    await discardBrowserSession(page);
+    await page.goto(`/models/${model.id}`);
+    await signIn(page);
+    await expect(page).toHaveURL((url) => url.pathname === `/models/${model.id}`);
+    await expect(page.getByRole("heading", { name: model.name, exact: true })).toBeVisible();
+  });
+});
+
+test.describe("with a current session", () => {
+  test("opens a paused printer with the keyboard without sending commands", async ({
+    page,
+    pausedPrinter,
+  }) => {
+    const attemptedWrites: string[] = [];
+    await page.route("**/api/v1/**", async (route) => {
+      const request = route.request();
+      const method = request.method();
+      const path = new URL(request.url()).pathname;
+      // These POSTs issue short-lived credentials for read-only telemetry streams.
+      const readTicket =
+        method === "POST" &&
+        (path === "/api/v1/events/ticket" ||
+          path === `/api/v1/printers/${pausedPrinter.id}/ws-ticket`);
+      if (["GET", "HEAD", "OPTIONS"].includes(method) || readTicket) {
+        await route.fallback();
+        return;
+      }
+      attemptedWrites.push(`${method} ${path}`);
+      await route.abort();
+    });
+    await page.goto("/home");
+    await expectHome(page);
+    const attention = page.getByRole("region", { name: "Requires attention", exact: true });
+    const row = attention.getByRole("link", { name: new RegExp(pausedPrinter.name) });
+    await row.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(row).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL((url) => url.pathname === `/printers/${pausedPrinter.id}`);
+    await expect(
+      page.getByRole("heading", { name: pausedPrinter.name, exact: true }),
+    ).toBeVisible();
+    expect(attemptedWrites).toEqual([]);
+  });
+});
+
+test("isolates Home between accounts sharing a browser", async ({
+  interactivePage: page,
+  adminApi,
+  pausedPrinter,
+}) => {
+  const stamp = Date.now();
+  const username = `home-member-${stamp}`;
+  const switchingAdmin = { username: `home-admin-${stamp}`, password: memberPassword };
+  const created = await adminApi.post("/api/v1/admin/users", {
+    data: { username, password: memberPassword },
+  });
+  expect(created.status()).toBe(201);
+  const { id }: { id: number } = await created.json();
+  let switchingAdminId: number | undefined;
+  try {
+    const createdAdmin = await adminApi.post("/api/v1/admin/users", { data: switchingAdmin });
+    expect(createdAdmin.status()).toBe(201);
+    const { id: disposableId }: { id: number } = await createdAdmin.json();
+    switchingAdminId = disposableId;
+    const promoted = await adminApi.patch(`/api/v1/admin/users/${switchingAdminId}`, {
+      data: { is_superuser: true },
+    });
+    expect(promoted.ok()).toBe(true);
+    await page.goto("/login");
+    await signIn(page, switchingAdmin);
+    await optIntoHome(page);
+    await withPrivateModel(page, adminApi, async ({ collection, model }) => {
+      await page.goto(scopedLibrary(collection));
+      await collapseNavigationSidebar(page);
+      await expect(modelCard(page, model.name)).toBeVisible();
+      await page.goto("/home");
+      await expectHome(page);
+      const main = page.getByRole("main");
+      await expect(main.getByRole("link", { name: collection.name })).toBeVisible();
+      await expect(main.getByRole("link", { name: model.name })).toBeVisible();
+      await expect(
+        main
+          .getByRole("region", { name: "Requires attention", exact: true })
+          .getByRole("link", { name: new RegExp(pausedPrinter.name) }),
+      ).toBeVisible();
+
+      await signOut(page);
+      await signIn(page, { username, password: memberPassword });
+      await expect(page).toHaveURL((url) => url.pathname === "/");
+      await collapseNavigationSidebar(page);
+      await page.getByRole("link", { name: "Home", exact: true }).click();
+      await expectHome(page);
+      await expect(main.getByText("No recent models.", { exact: true })).toBeVisible();
+      await expect(main.getByText("No items need attention.", { exact: true })).toBeVisible();
+      for (const hidden of [collection.name, model.name, pausedPrinter.name]) {
+        await expect(page.getByText(hidden, { exact: false })).toHaveCount(0);
+      }
+      await expect(main.getByRole("link", { name: "Library", exact: true })).toBeVisible();
+      await page.goto(designSettings);
+      await collapseNavigationSidebar(page);
+      await expect(startupPicker(page)).toHaveValue("/");
+      const brand = page
+        .getByRole("navigation", { name: "Navigation", exact: true })
+        .getByRole("link", { name: "PrintStash", exact: true });
+      await expect(brand).toBeVisible();
+      await expect(brand).not.toHaveAttribute("href", new RegExp(collection.path));
+      await expect(page.locator(`a[href*="${collection.path}"]`)).toHaveCount(0);
+      await expect(page.getByText(collection.name, { exact: false })).toHaveCount(0);
+      await expect(page).not.toHaveTitle(new RegExp(collection.name));
+    });
+  } finally {
+    try {
+      if (switchingAdminId !== undefined)
+        expect(
+          (await adminApi.delete(`/api/v1/admin/users/${switchingAdminId}?remove=true`)).status(),
+        ).toBe(204);
+    } finally {
+      expect((await adminApi.delete(`/api/v1/admin/users/${id}?remove=true`)).status()).toBe(204);
+    }
+  }
+});

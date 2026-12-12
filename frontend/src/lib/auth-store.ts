@@ -106,7 +106,7 @@ export function retirePrivateSessionScope(): void {
   emit();
 }
 
-export function onAuthChange(cb: () => void): () => void {
+export function onAuthChange(cb: (source: "local" | "storage") => void): () => void {
   if (!isBrowser()) return () => {};
   const handler = (event: Event) => {
     if (
@@ -116,7 +116,7 @@ export function onAuthChange(cb: () => void): () => void {
       event.key !== LEGACY_USER_KEY
     )
       return;
-    cb();
+    cb(event instanceof StorageEvent ? "storage" : "local");
   };
   window.addEventListener(AUTH_EVENT, handler);
   window.addEventListener("storage", handler);

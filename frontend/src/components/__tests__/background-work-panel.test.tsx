@@ -392,7 +392,10 @@ describe("BackgroundWorkPanel", () => {
     ).toBeVisible();
     expect(screen.getByRole("heading", { name: "Checking a model's preview?" })).toBeVisible();
     expect(screen.getByText(/Open the model and look in Files/)).toBeVisible();
-    expect(screen.getByRole("link", { name: "Browse models" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Browse models" })).toHaveAttribute(
+      "href",
+      "/?type=all",
+    );
   });
 
   it("explains the preview path in Spanish", async () => {

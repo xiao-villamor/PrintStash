@@ -61,6 +61,7 @@ from app.schemas.inbox import (
     CaptureUploadSlotRead,
     CaptureUploadSlotsCreate,
     CaptureUploadSlotsRead,
+    InboxAttentionRead,
     InboxBatchRequest,
     InboxImportRequest,
     InboxItemCreate,
@@ -660,6 +661,14 @@ def capture_thumbnail(
                 "X-Content-Type-Options": "nosniff",
             },
         )
+
+
+@router.get("/attention", response_model=list[InboxAttentionRead])
+def list_attention(
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> list[InboxAttentionRead]:
+    return inbox.list_attention(session, current_user)
 
 
 @router.get("/{item_id}", response_model=InboxItemRead)

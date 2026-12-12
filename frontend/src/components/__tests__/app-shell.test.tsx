@@ -19,10 +19,11 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { StrictMode } from "react";
+import { StrictMode, useState } from "react";
 import { createTask, listTasks, resetTasksForNewSetup } from "@/lib/task-center";
 import { storeLogin } from "@/lib/auth-store";
 import { act, screen, waitFor } from "@testing-library/react";
+import { captureDocumentEntry, setStartupPage } from "@/features/workshop-home/entry";
 import { useLocation } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -76,6 +77,64 @@ afterEach(() => {
 });
 
 describe("AppShell", () => {
+  it("opens opted-in Home for the initial document entry", async () => {
+    setStartupPage(1, "/home");
+    function InitialEntry() {
+      const location = useLocation();
+      useState(() => captureDocumentEntry(location.href, location.state.__TSR_key));
+      return (
+        <AppShell>
+          <WhereAmI />
+        </AppShell>
+      );
+    }
+    renderApp(<InitialEntry />, { auth: adminSession({ verified: true }) });
+    expect(await screen.findByText("at /home")).toBeInTheDocument();
+  });
+
+  it("keeps an explicit Library visit for a Home-preferring user", async () => {
+    setStartupPage(1, "/home");
+    renderShell({ at: "/", auth: adminSession({ verified: true }) });
+    expect(await screen.findByText("at /")).toBeInTheDocument();
+  });
+
+  it("carries a local deep link through the authentication boundary", async () => {
+    function SignInReturn() {
+      const resume = useLocation({ select: ({ state }) => state.signInReturn });
+      return <output>{resume}</output>;
+    }
+    const resume = "/?tag=a&tag=b&c=parts";
+    renderApp(
+      <AppShell>
+        <SignInReturn />
+      </AppShell>,
+      {
+        at: resume,
+        auth: adminSession({ user: null }),
+      },
+    );
+    expect(await screen.findByText(resume)).toBeInTheDocument();
+  });
+
+  it("offers external session recovery without mounting private content", async () => {
+    const retry = vi.fn<() => void>();
+    renderShell({
+      at: "/settings",
+      auth: adminSession({
+        user: null,
+        verified: false,
+        externalSessionCheck: { phase: "unavailable", retry },
+      }),
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The account could not be verified.",
+    );
+    expect(screen.queryByText("at /settings")).not.toBeInTheDocument();
+    expect(screen.queryByText("at /login")).not.toBeInTheDocument();
+    screen.getByRole("button", { name: "Retry" }).click();
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
   it("preserves recovery across StrictMode shell mount", async () => {
     const user = adminSession().user;
     if (!user) throw new Error("missing_admin_fixture");

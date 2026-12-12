@@ -28,7 +28,7 @@ class TestExternalCapture:
         )
         hub = PrinterHub()
 
-        capture = hub._sync_active_job_db(
+        reconciled = hub._sync_active_job_db(
             int(printer.id),
             "printing",
             "benchy.gcode",
@@ -44,8 +44,8 @@ class TestExternalCapture:
                 "_capture_available": True,
             },
         )
-        assert capture is not None
-        job_id, remote_path = capture
+        assert reconciled is not None and reconciled.capture is not None
+        job_id, remote_path = reconciled.capture
         assert remote_path == "/cache/benchy.gcode"
 
         staged = tmp_path / "benchy.3mf"

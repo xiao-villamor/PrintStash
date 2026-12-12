@@ -282,6 +282,9 @@ AI Search settings: the Settings browser flow waits for loaded AI data, visits g
 creates a competing conditional edit, and verifies that the retained draft is
 persisted only after reviewing the current source version and explicitly retrying.
 
+`workshop-home.spec.ts` exercises the per-account startup choice, direct Library
+links, keyboard navigation to an emulated printer and visibility across sign-ins.
+
 `library-navigation.spec.ts` returns from real Model detail to a paginated Library,
 checking entry identity and scroll geometry in desktop grid and mobile list layouts,
 including browser Forward/Back. It seeds and cleans up a unique scale fixture. It also
