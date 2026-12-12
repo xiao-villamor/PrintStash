@@ -1,3 +1,4 @@
+import type { ExpenseCopy, ExpenseSelection } from "./expenses";
 import type { EditingBase } from "./editing";
 
 export interface PrinterExpenses {
@@ -39,6 +40,50 @@ export interface ProductionEstimate extends ProductionInputs {
   currency: string;
 }
 
+type ArtifactBudgetSnapshot = {
+  commission_rate: string;
+  currency_exponent: number;
+  calculation_version: 1;
+  lines: ExpenseCopy[];
+};
+
+export type VersionedProductionEstimate = ProductionEstimate & {
+  budget_version: 2;
+  budget: ArtifactBudgetSnapshot;
+};
+
+export interface ArtifactBudgetDraft {
+  budget_version: 2;
+  estimate: ProductionInputs;
+  budget: { commission_rate: string; lines: ExpenseSelection[] };
+}
+
+export type ArtifactBudgetWrite =
+  | (ArtifactBudgetDraft & { preview_hash: string })
+  | { budget_version: 2; estimate: null };
+
+export interface ArtifactBudgetQuote extends EditingBase {
+  estimate: VersionedProductionEstimate;
+  costs: PieceCosts & { budget: BudgetAmounts };
+  preview_hash: string;
+}
+
+export interface BudgetAmounts {
+  repeatable: string;
+  attempt_expenses: string;
+  lot_expenses: string;
+  piece_expenses: string;
+  failure_provision: string;
+  base_cost: string;
+  cost_per_piece: string;
+  price_before_tax: string;
+  commission: string;
+  margin: string;
+  tax: string;
+  final_price: string;
+  line_amounts: string[];
+}
+
 export interface PieceCosts {
   material: number;
   amortization: number;
@@ -51,12 +96,13 @@ export interface PieceCosts {
   profit: number;
   tax: number;
   final_price: number;
+  budget?: BudgetAmounts;
 }
 
 export interface ArtifactCostingRead extends EditingBase {
   currency: string;
   pricing_defaults: PricingRates;
-  estimate: ProductionEstimate | null;
+  estimate: ProductionEstimate | VersionedProductionEstimate | null;
   costs: PieceCosts | null;
   slicer_filament_cost?: number | null;
   multiple_filaments?: boolean;

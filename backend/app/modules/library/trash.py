@@ -63,6 +63,8 @@ from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
 from app.modules.library import collection_covers, part_options
 from app.modules.printing import spool_consumption
+from app.modules.printing.expenses import jobs as settlement_jobs
+from app.modules.printing.expenses import late_material
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
     StorageBackend,
@@ -107,6 +109,24 @@ def _require_managed_source(file_row: File) -> None:
         raise SourceFileLifecycleError("source_file_required")
     if file_row.is_external:
         raise SourceFileLifecycleError("linked_source_protected")
+
+
+def review_unavailable_revision(session: Session, file_row: File) -> None:
+    if file_row.file_type != FileType.GCODE:
+        return
+    assert file_row.id is not None
+    # The caller has reserved the SQLite writer. On PostgreSQL, take the
+    # exclusive File lock to fence capture's KEY SHARE before locking attempts.
+    revision_sha256 = session.exec(
+        select(File.sha256).where(File.id == file_row.id).with_for_update()
+    ).one_or_none()
+    if revision_sha256 is not None:
+        late_material.revision_unavailable(
+            session,
+            file_row.id,
+            revision_sha256,
+            request=settlement_jobs.request,
+        )
 
 
 def soft_delete_source_file(
@@ -768,6 +788,9 @@ def hard_delete_file(
     part_options.remove_file_from_groups(session, file_id)
     session.exec(delete(FileTagLink).where(col(FileTagLink.file_id) == file_id))
     session.exec(delete(PrintJob).where(col(PrintJob.file_id) == file_id))
+    # Job observation can hold the job row while taking the File's KEY SHARE.
+    # Remove those job links before taking the exclusive lock for reconciliation.
+    review_unavailable_revision(session, file_row)
     # The job FK clears receipt references in this write. Remove only
     # unclosed observations after deletion, including any that raced it.
     spool_consumption.discard_orphaned_starts(session)

@@ -18,6 +18,7 @@ from app.db.models import (
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN as OUTCOME_UNKNOWN
 from app.db.scopes import live
 from app.db.session import get_session_factory
+from app.modules.printing import production_attempts
 from app.modules.printing.production_costing import restore_launch_cost
 
 DISPATCH_LEASE_MAX_AGE = timedelta(minutes=30)
@@ -208,6 +209,16 @@ def has_start_intent(session: Session, job: PrintJob, now: datetime) -> bool:
 
 
 def release(session: Session, job_id: int) -> None:
+    # Queue dispatch acknowledges STARTED and releases the fence in the same
+    # transaction. Capture that handoff here for all dispatch entry points.
+    started = session.exec(
+        select(PrintJob)
+        .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.STARTED)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+    if started is not None:
+        production_attempts.record(session, started)
     session.execute(
         delete(PrinterDispatchLease).where(PrinterDispatchLease.job_id == job_id)
     )
@@ -255,7 +266,7 @@ def settle_unknown(
         "retryable": resolution is DispatchResolution.DID_NOT_PRINT,
     }
     if resolution is DispatchResolution.REBOUND:
-        values.update(state=PrintJobState.STARTED, started_at=now, finished_at=None)
+        values.update(state=PrintJobState.STARTED, finished_at=None)
     elif resolution is DispatchResolution.PRINTED:
         values.update(state=PrintJobState.COMPLETED, finished_at=now, progress=1.0)
     else:

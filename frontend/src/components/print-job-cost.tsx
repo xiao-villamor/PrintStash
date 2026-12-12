@@ -1,3 +1,4 @@
+import { useAuth } from "@/lib/auth-context";
 import { formatNumber } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
@@ -5,6 +6,8 @@ import type { JobProductionCost } from "@/types/production-costing";
 
 export function PrintJobCost({ cost }: { cost: JobProductionCost }) {
   useUiLocale();
+  const { user } = useAuth();
+  if (!user?.is_superuser) return null;
   const partial = cost.material === null || cost.machine === null;
   const label = partial
     ? cost.estimated

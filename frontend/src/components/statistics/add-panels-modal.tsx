@@ -6,6 +6,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import {
+  costDashboardText,
+  costMetricClock,
+  costPanelTemplates,
   panelTitle,
   PANEL_TEMPLATES,
   TOPIC_LABELS,
@@ -53,16 +56,27 @@ function TemplateCard({
         />
         <span className="text-sm font-semibold">{title(template)}</span>
       </span>
-      <span className="block px-3 pt-2.5" aria-hidden>
-        <DashboardPanelBody
-          panel={{ ...template.panel, id: template.key }}
-          windows={windows}
-          currency={currency}
-          preview
-        />
-      </span>
-      <span id={noteId} className="px-3 pt-1 pb-3 text-sm text-muted-foreground">
-        {uiText(template.note)}
+      {template.panel.kind !== "cost_report" && (
+        <span className="block px-3 pt-2.5" aria-hidden>
+          <DashboardPanelBody
+            panel={{ ...template.panel, id: template.key }}
+            windows={windows}
+            currency={currency}
+            preview
+          />
+        </span>
+      )}
+      <span id={noteId} className="px-3 pt-2 pb-3 text-sm text-muted-foreground">
+        {template.panel.kind === "cost_report" && (
+          <span className="block">
+            {costDashboardText("costDashboards.range", {
+              days: template.panel.days,
+              currency: template.panel.currency,
+              timezone: template.panel.timezone,
+            })}
+          </span>
+        )}
+        {"note" in template ? uiText(template.note) : costMetricClock(template.panel.metric)}
       </span>
     </label>
   );
@@ -96,8 +110,11 @@ export function AddPanelsModal({
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const query = search.trim().toLocaleLowerCase();
   const offered = useMemo(
-    () => PANEL_TEMPLATES.filter((template) => admin || !template.admin),
-    [admin],
+    () =>
+      admin
+        ? [...PANEL_TEMPLATES, ...costPanelTemplates(currency)]
+        : PANEL_TEMPLATES.filter((template) => !template.admin),
+    [admin, currency],
   );
   const shown = offered.filter((template) =>
     query ? title(template).toLocaleLowerCase().includes(query) : template.topic === topic,
@@ -114,7 +131,8 @@ export function AddPanelsModal({
       else next.add(key);
       return next;
     });
-  const tooMany = picked.size > room;
+  const selected = offered.filter((template) => picked.has(template.key));
+  const tooMany = selected.length > room;
   return (
     <Modal
       open={open}
@@ -135,17 +153,13 @@ export function AddPanelsModal({
             </Button>
             <Button
               type="button"
-              disabled={picked.size === 0 || tooMany}
+              disabled={selected.length === 0 || tooMany}
               onClick={() => {
-                onAdd(
-                  offered
-                    .filter((template) => picked.has(template.key))
-                    .map((template) => template.panel),
-                );
+                onAdd(selected.map((template) => template.panel));
                 close();
               }}
             >
-              {uiText("dashboards.addCount", { count: picked.size })}
+              {uiText("dashboards.addCount", { count: selected.length })}
             </Button>
           </div>
         </div>

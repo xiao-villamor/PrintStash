@@ -96,6 +96,7 @@ import { Localized } from "@/components/ui/localized";
 import { HeaterChart, PartCoolingFan } from "@/components/printer-telemetry";
 import { PrinterProgress } from "@/components/printer-progress";
 import { PrinterTelemetryHistory } from "@/components/printer-telemetry-history";
+import { PrinterEnergyPanel } from "@/features/printers/energy";
 import {
   CommandReceipt,
   HeaterTarget,
@@ -1340,7 +1341,10 @@ function PrinterDetailView({
           )}
 
           {activeTab === "telemetry" && (
-            <PrinterTelemetryHistory key={printerId} printerId={printerId} jobs={jobs} />
+            <div className="space-y-4">
+              <PrinterEnergyPanel printerId={printerId} canView={printer.access.can_view} />
+              <PrinterTelemetryHistory key={printerId} printerId={printerId} jobs={jobs} />
+            </div>
           )}
           {activeTab === "files" && (
             <PrinterFiles

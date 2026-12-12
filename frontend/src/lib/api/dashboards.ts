@@ -42,10 +42,13 @@ export interface ListOrder {
   direction: "asc" | "desc";
 }
 
-interface PanelBase {
+interface PanelLayout {
   id: string;
   /** Columns of the three-column grid. */
   width: PanelWidth;
+}
+
+interface PanelBase extends PanelLayout {
   collection_id: number | null;
   material_type: string | null;
 }
@@ -87,7 +90,7 @@ export interface CatalogPanel extends PanelBase, ListOrder {
   metric: CatalogMetric;
   printer_id: number | null;
 }
-export type DashboardPanel =
+export type AnalyticsPanel =
   | TrendPanel
   | FigurePanel
   | PrinterPanel
@@ -96,6 +99,26 @@ export type DashboardPanel =
   | SummaryPanel
   | FleetPanel
   | CatalogPanel;
+
+export const COST_REPORT_METRICS = [
+  "attempt_energy",
+  "manufacturing",
+  "loss",
+  "delivery",
+  "period_expenses",
+] as const;
+export type CostReportMetric = (typeof COST_REPORT_METRICS)[number];
+
+export interface CostReportPanel extends PanelLayout {
+  kind: "cost_report";
+  metric: CostReportMetric;
+  scope: "global";
+  days: number;
+  currency: string;
+  timezone: string;
+}
+
+export type DashboardPanel = AnalyticsPanel | CostReportPanel;
 
 export interface Dashboard {
   id: number;

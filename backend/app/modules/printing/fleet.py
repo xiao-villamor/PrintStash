@@ -54,12 +54,18 @@ from app.db.models.printing import (
     PENDING_RELEASE_PREDICATE,
 )
 from app.db.scopes import live
+from app.db.transactions import begin_write
 from app.modules.media.sliced_gcode import (
     is_sliced_filename,
     plate_filament_rows,
     selected_plate,
 )
-from app.modules.printing import dispatch_leases, feed_assignments, print_spools
+from app.modules.printing import (
+    dispatch_leases,
+    feed_assignments,
+    print_spools,
+    production_attempts,
+)
 from app.modules.printing.failure_categories import clear_failure_category
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
 from app.modules.printing.printer_files import build_traceable_remote_filename
@@ -1167,7 +1173,8 @@ def resolve_active_job(
     current_user: User,
 ) -> PrintJob:
     """Close stale PrintStash history without sending a printer command."""
-    job = session.get(PrintJob, job_id)
+    begin_write(session, immediate=True)
+    job = production_attempts.lock_job(session, job_id)
     if job is None or job.deleted_at is not None or job.dedupe_absorbed_at is not None:
         raise FleetError("queue_job_not_found")
     if job.state not in _RESOLVABLE_STATES:
@@ -1185,6 +1192,7 @@ def resolve_active_job(
     job.error = "operator_marked_failed" if resolution == "failed" else None
     job.finished_at = now
     finish_job_cost(job)
+    production_attempts.record(session, job, observed=True, end_observed=False)
     dispatch_leases.release(session, job_id)
     job.blocked_reason = None
     job.updated_by = current_user.id
@@ -1202,13 +1210,15 @@ def resolve_dispatch(
         raise FleetError("queue_job_not_resolvable")
     if resolution is DispatchResolution.PRINTED:
         finish_job_cost(job)
+        production_attempts.record(session, job, observed=True, end_observed=False)
     session.commit()
     session.refresh(job)
     return job
 
 
 def retry_queue_job(session: Session, job_id: int, current_user: User) -> PrintJob:
-    job = session.get(PrintJob, job_id)
+    begin_write(session, immediate=True)
+    job = production_attempts.lock_job(session, job_id)
     if job is None or job.deleted_at is not None:
         raise FleetError("queue_job_not_found")
     if (
@@ -1235,15 +1245,13 @@ def retry_queue_job(session: Session, job_id: int, current_user: User) -> PrintJ
         target_group=job.target_group,
         compatibility_policy=job.compatibility_policy,
     )
+    production_attempts.retire_for_retry(session, job)
     job.printer_id = printer.id if printer else None
     job.printer_name = printer.name if printer else None
     job.blocked_reason = blocked
     job.state = PrintJobState.QUEUED
     job.error = None
     job.retryable = False
-    job.finished_at = None
-    job.production_rates = None
-    job.production_cost = None
     job.dispatch_claimed_at = None
     job.start_requested_at = None
     job.start_confirmed_at = None

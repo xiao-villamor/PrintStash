@@ -1,0 +1,454 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
+import {
+  previewCostLot,
+  writeCostLot,
+  type CostLot,
+  type CostLotCommand,
+  type CostLotIntent,
+  type CostLotPreview,
+} from "@/lib/api/cost-lots";
+import { ApiError } from "@/lib/errors";
+import { DraftEditor, DraftFacts } from "./draft-editor";
+import { date, quantity, reason } from "./format";
+import { Facts, Loading, ReadFailure, RefreshButton } from "./presentation";
+import { accessDenied, lotKeys, useCostLot, type LotAccess } from "./queries";
+import { LotReview, OutputForm, type OutputInputs } from "./review";
+import { lotText, type LotMessage } from "./text";
+
+function commandKey() {
+  // getRandomValues also works on local HTTP installations.
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+type Confirmation = Extract<CostLotIntent, { kind: "archive" | "close" }> | { kind: "discard" };
+
+export function LotWorkspace({
+  id,
+  access,
+  onBack,
+  onCreated,
+}: {
+  id: number | null;
+  access: LotAccess;
+  onBack: () => void;
+  onCreated: (id: number) => void;
+}) {
+  const client = useQueryClient();
+  const detail = useCostLot(access, id);
+  const lot = detail.data ?? undefined;
+  const [editing, setEditing] = useState(id === null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [preview, setPreview] = useState<CostLotPreview | null>(null);
+  const [inputs, setInputs] = useState<OutputInputs | null>(null);
+  const [consent, setConsent] = useState(false);
+  const [feedback, setFeedback] = useState<LotMessage | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [uncertain, setUncertain] = useState<CostLotCommand | null>(null);
+  const [pending, setPending] = useState<"preview" | "write" | null>(null);
+  const request = useRef<AbortController | null>(null);
+
+  useEffect(() => () => request.current?.abort(), []);
+
+  const busy = pending !== null || uncertain !== null;
+  const latest = lot && !detail.error;
+  const review =
+    latest && lot.state === "draft" && preview?.version === lot.version ? preview : null;
+  const values = inputs ?? {
+    produced:
+      review?.produced_units?.toString() ?? lot?.confirmation?.produced_units.toString() ?? "",
+    accepted:
+      review?.accepted_units?.toString() ?? lot?.confirmation?.accepted_units.toString() ?? "",
+  };
+  const alteredOutput = Boolean(
+    review?.output_confirmed &&
+    inputs &&
+    (!/^\d+$/.test(inputs.produced) ||
+      !/^\d+$/.test(inputs.accepted) ||
+      Number(inputs.produced) !== review.produced_units ||
+      Number(inputs.accepted) !== review.accepted_units),
+  );
+
+  function clearReview() {
+    setPreview(null);
+    setConsent(false);
+  }
+
+  function begin(operation: "preview" | "write") {
+    if (request.current || !access.active()) return null;
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(operation);
+    setFailure(null);
+    setFeedback(null);
+    return controller;
+  }
+
+  function current(controller: AbortController) {
+    return !controller.signal.aborted && access.active();
+  }
+
+  function finish() {
+    request.current = null;
+    setPending(null);
+  }
+
+  async function loadPreview(base: CostLot) {
+    const controller = begin("preview");
+    if (!controller) return;
+    clearReview();
+    try {
+      const result = await previewCostLot(base.id, controller.signal);
+      if (!current(controller)) return;
+      if (result.version === base.version) setPreview(result);
+      else {
+        setFailure("cost_lot_preview_changed");
+        void detail.refetch();
+      }
+    } catch (error) {
+      if (!current(controller)) return;
+      if (error instanceof ApiError && accessDenied(error)) access.onDenied();
+      else {
+        setFailure(
+          error instanceof ApiError && error.status < 500 && error.status !== 422
+            ? error.code
+            : "preview_failed",
+        );
+        if (error instanceof ApiError && error.status === 409) void detail.refetch();
+      }
+    } finally {
+      if (current(controller)) finish();
+    }
+  }
+
+  function saved(value: CostLot, command: CostLotCommand) {
+    setUncertain(null);
+    clearReview();
+    setInputs(null);
+    setEditing(false);
+    void client.invalidateQueries({ queryKey: lotKeys.list(access.scope) });
+    void client.invalidateQueries({ queryKey: lotKeys.candidates(access.scope) });
+    if (command.kind === "create") {
+      onCreated(value.id);
+      return;
+    }
+    const key = lotKeys.detail(access.scope, value.id);
+    client.setQueryData<CostLot>(key, (previous) =>
+      previous && previous.version > value.version ? previous : value,
+    );
+    void client.invalidateQueries({ queryKey: key });
+    if (command.kind === "edit" || command.kind === "confirm-output") {
+      setFeedback(command.kind === "edit" ? "saved" : "outputSaved");
+    }
+  }
+
+  async function send(command: CostLotCommand) {
+    const controller = begin("write");
+    if (!controller) return;
+    let value: CostLot;
+    try {
+      value = await writeCostLot(command, controller.signal);
+    } catch (error) {
+      if (!current(controller)) return;
+      if (error instanceof ApiError && accessDenied(error)) {
+        access.onDenied();
+      } else if (!(error instanceof ApiError) || error.status >= 500 || error.status === 408) {
+        setUncertain(command);
+      } else {
+        setUncertain(null);
+        setFailure(error.code);
+        if (error.status === 409) {
+          clearReview();
+          if (id !== null) void detail.refetch();
+        }
+        if (
+          error.code === "cost_lot_attempt_assigned" ||
+          error.code === "cost_lot_attempt_not_found"
+        ) {
+          void client.invalidateQueries({ queryKey: lotKeys.candidates(access.scope) });
+        }
+      }
+      return;
+    } finally {
+      if (current(controller)) finish();
+    }
+    if (current(controller)) saved(value, command);
+  }
+
+  function submit(intent: CostLotIntent) {
+    if (!busy) void send({ ...intent, key: commandKey() });
+  }
+
+  function cancel(dirty: boolean) {
+    if (dirty) setConfirmation({ kind: "discard" });
+    else discard();
+  }
+
+  function discard() {
+    if (id === null) onBack();
+    else {
+      setEditing(false);
+      setFailure(null);
+    }
+  }
+
+  const modalAction = confirmation?.kind;
+  const closingLoss = modalAction === "close" && review?.loss === true;
+  const editorConflict = editing && failure === "cost_lot_version_conflict";
+  const canClose =
+    review?.total != null &&
+    review.output_confirmed &&
+    !alteredOutput &&
+    (!review.estimated || consent);
+
+  return (
+    <div className="grid gap-4">
+      {!editing && (
+        <Button
+          className="justify-self-start"
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={onBack}
+        >
+          <ArrowLeft className="size-4" aria-hidden />
+          {lotText("back")}
+        </Button>
+      )}
+      <div className="grid gap-1">
+        <h3 className="text-base font-semibold break-words">
+          {lot?.reference ?? lotText(id === null ? "newLot" : "title")}
+        </h3>
+        {lot && (
+          <p className="text-sm text-muted-foreground">
+            {lotText(lot.state)} · {lot.currency}
+          </p>
+        )}
+      </div>
+      {detail.isPending && id !== null && <Loading />}
+      {detail.error && (
+        <ReadFailure
+          message="lotFailed"
+          retry={() => void detail.refetch()}
+          busy={detail.isFetching}
+        />
+      )}
+      {pending === "write" && (
+        <p role="status" className="text-sm">
+          {lotText("sending")}
+        </p>
+      )}
+      {feedback && (
+        <p role="status" className="text-sm">
+          {lotText(feedback)}
+        </p>
+      )}
+      {failure && (
+        <p role="alert" className="text-sm text-destructive">
+          {editorConflict
+            ? lotText("staleDraft")
+            : reason(failure, failure === "preview_failed" ? "previewFailed" : "writeFailed")}
+        </p>
+      )}
+      {uncertain && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-border p-3">
+          <p role="alert" className="text-sm">
+            {lotText("unknownWrite")}
+          </p>
+          <RefreshButton disabled={pending !== null} onClick={() => void send(uncertain)}>
+            {lotText("retryWrite")}
+          </RefreshButton>
+        </div>
+      )}
+      {editing && (
+        <DraftEditor
+          access={access}
+          lot={lot}
+          busy={busy}
+          saveUnavailable={id !== null && (!latest || detail.isFetching)}
+          onSave={submit}
+          onCancel={cancel}
+          onReload={() => void detail.refetch()}
+          reloading={detail.isFetching}
+        />
+      )}
+      {!editing && latest && (
+        <>
+          {lot.receipt && <LotReview review={lot.receipt} />}
+          {lot.state === "archived" && (
+            <>
+              <DraftFacts lot={lot} />
+              {lot.confirmation && (
+                <>
+                  <p className="text-sm text-muted-foreground">
+                    {lotText("confirmedDate", { date: date(lot.confirmation.confirmed_at) })}
+                  </p>
+                  <Facts
+                    fields={[
+                      [lotText("produced"), quantity(lot.confirmation.produced_units)],
+                      [lotText("accepted"), quantity(lot.confirmation.accepted_units)],
+                      [lotText("rejected"), quantity(lot.confirmation.rejected_units)],
+                    ]}
+                  />
+                </>
+              )}
+            </>
+          )}
+          {lot.state === "draft" && (
+            <>
+              {!review && <DraftFacts lot={lot} />}
+              {preview && !review && !failure && (
+                <p role="status" className="text-sm">
+                  {lotText("stalePreview")}
+                </p>
+              )}
+              {lot.confirmation && (
+                <p className="text-sm text-muted-foreground">
+                  {lotText("confirmedDate", { date: date(lot.confirmation.confirmed_at) })}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant={review ? "outline" : "default"}
+                  loading={pending === "preview"}
+                  disabled={busy || detail.isFetching}
+                  onClick={() => void loadPreview(lot)}
+                >
+                  {lotText(review ? "refreshPreview" : "preview")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    clearReview();
+                    setInputs(null);
+                    setFailure(null);
+                    setFeedback(null);
+                    setEditing(true);
+                  }}
+                >
+                  {lotText("edit")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy || detail.isFetching}
+                  onClick={() =>
+                    setConfirmation({ kind: "archive", id: lot.id, body: { version: lot.version } })
+                  }
+                >
+                  {lotText("archive")}
+                </Button>
+              </div>
+              {review && (
+                <>
+                  <LotReview review={review} />
+                  <OutputForm
+                    review={review}
+                    values={values}
+                    onChange={setInputs}
+                    onConfirm={submit}
+                    disabled={busy || detail.isFetching}
+                  />
+                  {review.total === null ? (
+                    <p className="text-sm text-muted-foreground">{lotText("closeBlocked")}</p>
+                  ) : (
+                    <div className="grid justify-items-start gap-2">
+                      {alteredOutput && (
+                        <p className="text-sm text-muted-foreground">
+                          {lotText("outputUnconfirmed")}
+                        </p>
+                      )}
+                      {review.estimated && (
+                        <label className="flex items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            className="size-4 accent-primary focus-visible:ring-ring"
+                            checked={consent}
+                            disabled={busy || alteredOutput}
+                            onChange={(event) => setConsent(event.target.checked)}
+                          />
+                          {lotText("estimateConsent")}
+                        </label>
+                      )}
+                      <Button
+                        size="sm"
+                        disabled={!canClose || busy || detail.isFetching}
+                        onClick={() =>
+                          setConfirmation({
+                            kind: "close",
+                            id: lot.id,
+                            body: {
+                              version: review.version,
+                              preview_hash: review.preview_hash,
+                              accept_estimates: review.estimated && consent,
+                            },
+                          })
+                        }
+                      >
+                        {lotText(review.loss ? "closeLoss" : "close")}
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </>
+      )}
+      {confirmation && (
+        <ConfirmModal
+          open
+          title={lotText(
+            modalAction === "discard"
+              ? "discard"
+              : modalAction === "archive"
+                ? "archive"
+                : closingLoss
+                  ? "closeLoss"
+                  : "close",
+          )}
+          description={lotText(
+            modalAction === "discard"
+              ? "discardDescription"
+              : modalAction === "archive"
+                ? "archiveDescription"
+                : closingLoss
+                  ? "closeLossDescription"
+                  : "closeDescription",
+          )}
+          confirmLabel={lotText(
+            modalAction === "discard"
+              ? "discard"
+              : modalAction === "archive"
+                ? "archiveConfirm"
+                : closingLoss
+                  ? "closeLoss"
+                  : "close",
+          )}
+          variant={modalAction === "close" && !closingLoss ? "default" : "destructive"}
+          confirmDisabled={
+            confirmation.kind !== "discard" &&
+            (!latest ||
+              confirmation.body.version !== lot.version ||
+              (confirmation.kind === "close" &&
+                (!canClose || review?.preview_hash !== confirmation.body.preview_hash)))
+          }
+          onClose={() => setConfirmation(null)}
+          onConfirm={() => {
+            setConfirmation(null);
+            if (confirmation.kind === "discard") discard();
+            else submit(confirmation);
+          }}
+        />
+      )}
+    </div>
+  );
+}

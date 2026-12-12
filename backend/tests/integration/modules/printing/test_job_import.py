@@ -34,6 +34,7 @@ from app.db.models import (
     PrintSpoolRole,
     SpoolConsumptionReceipt,
 )
+from app.db.models.production_attempts import ProductionAttempt
 from app.db.models.spool_consumption import (
     SpoolConsumptionReason,
     SpoolConsumptionState,
@@ -997,6 +998,35 @@ class TestSelectedDispatchHistory:
         assert (replayed.imported, replayed.updated) == (False, False)
         assert _printer_attempts(db_session, printer) == [original]
 
+    def test_selected_dispatch_survives_history_path_change(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        original = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            source="vault",
+            spool_id=23,
+            spool_selection_target="original",
+            provider_job_id="17",
+            provider_started_at=_instant(FIRST_START),
+            started_at=_instant(FIRST_START),
+            finished_at=_instant(FIRST_END),
+        )
+        _sync(db_session, printer, [_provider_run(run_id="17", energy_kwh=0.125)])
+        renamed = _provider_run(
+            run_id="17", filename="archive/Benchy.gcode", energy_kwh=0.125
+        )
+
+        [result] = _sync(db_session, printer, [renamed])
+
+        assert (result.imported, result.updated) == (False, False)
+        assert _printer_attempts(db_session, printer) == [original]
+        attempt = db_session.exec(select(ProductionAttempt)).one()
+        assert attempt.job_id == original.id
+        assert attempt.provider_energy_kwh == 0.125
+        assert db_session.exec(select(SpoolConsumptionReceipt)).all() == []
+
     def test_import_keeps_a_reset_selected_run_id_separate(
         self, db_session, gcode, printer, make_print_job
     ):
@@ -1269,7 +1299,7 @@ class TestObservedRunMeasurement:
         db_session.add(receipt)
         db_session.commit()
         job_id, receipt_id = job.id, receipt.id
-        run = _provider_run(run_id="17", filament_used_mm=1000.0)
+        run = _provider_run(run_id="17", filament_used_mm=1000.0, energy_kwh=0.125)
 
         [result] = _sync(db_session, printer, [run])
 
@@ -1299,6 +1329,14 @@ class TestObservedRunMeasurement:
 
         assert (replayed.imported, replayed.updated) == (False, False)
         assert db_session.get_one(SpoolConsumptionReceipt, receipt_id).edit_version == 2
+        # Replaying the same report must leave a single physical run with
+        # the same mass and cost as the original spool observation.
+        attempt = db_session.exec(
+            select(ProductionAttempt).where(ProductionAttempt.job_id == job_id)
+        ).one()
+        assert attempt.provider_energy_kwh == 0.125
+        assert attempt.filament_used_g == receipt.grams == 9.57
+        assert attempt.production_cost["material"] == 0.2871
 
     def test_history_does_not_replace_a_final_zero(
         self, db_session, gcode, printer, make_print_job
