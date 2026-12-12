@@ -373,7 +373,11 @@ class DerivativeSource:
             tail = recent
             tail_i: dict[int, int] = {}
             interactive = old_i.copy()
-            if budget.interactive:
+            # Scan order fills from the ID window first. Leave the time
+            # cursor alone when this pass cannot take any of its candidates.
+            # Size rotation still needs both extremes across all windows.
+            scan_recent = size_ordered or len(interactive) < budget.interactive
+            if scan_recent:
                 if cursor.scan_recent_at is not None:
                     tail = and_(
                         recent,
@@ -388,8 +392,6 @@ class DerivativeSource:
                     by_time=True,
                 )
                 interactive.update(tail_i)
-                # With scan order a full allowance cannot use another ID.
-                # Size rotation still needs both extremes across the windows.
                 if size_ordered or len(interactive) < budget.interactive:
                     newest = (
                         select(File.id)
@@ -451,7 +453,7 @@ class DerivativeSource:
                 cursor.scan_position = (
                     min(unreturned_old) - 1 if unreturned_old else upper
                 )
-            if budget.interactive:
+            if scan_recent:
                 first_unreturned = next(
                     (key for key in tail_i if key not in chosen), None
                 )

@@ -595,6 +595,21 @@ class TestThumbnailWidth:
 
 
 class TestBoundedScan:
+    def test_full_id_window_preserves_the_recent_scan_position(
+        self, db_session, mesh, monkeypatch
+    ):
+        monkeypatch.setattr(source_module, "_cover_gpu_ready", lambda: False)
+        at = utcnow()
+        first = mesh(uploaded_at=at)
+        mesh(uploaded_at=at)
+
+        assert _subjects(db_session, limit=1) == [subject_key(first.id)]
+
+        with Session(db_session.get_bind()) as restarted:
+            cursor = restarted.get(ReconcileCursor, JobKind.DERIVATIVES_MESH)
+            assert cursor.scan_position == first.id
+            assert (cursor.scan_recent_at, cursor.scan_recent_file_id) == (None, None)
+
     def test_scan_parameter_count_is_independent_of_window_population(
         self, db_session, mesh
     ):
