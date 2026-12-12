@@ -2418,55 +2418,66 @@ describe("PrinterDetailPage", () => {
       expect(job.getByText("Ready")).toBeVisible();
     });
 
-    it("shows reported Klipper feeds beside the extrusion controls", async () => {
-      renderPrinter({
-        at: "/printers/4?tab=controls",
-        routes: {
-          "GET /api/v1/printers/4/material-state": json({
-            tools: [],
-            slots: [
-              {
-                slot_key: "manual:1",
-                label: "Manual feed 1",
-                source: "manual",
-                state: "loaded",
-                material_type: "PLA",
-                stale: false,
-              },
-              {
-                slot_key: "spoolman",
-                label: "Tracked feed",
-                source: "moonraker_spoolman",
-                state: "loaded",
-                spool_name: "Blue PETG",
-                stale: true,
-              },
-              {
-                slot_key: "manual:2",
-                label: "Manual feed 2",
-                source: "manual",
-                state: "empty",
-                material_type: "ABS",
-                stale: false,
-              },
-            ],
-          }),
-        },
-      });
-      await pushSnapshot(READY);
-      const filament = within(screen.getByRole("region", { name: "Filament" }));
-      expect(await filament.findByText("PLA")).toBeVisible();
-      expect(filament.getByText("Blue PETG")).toBeVisible();
-      expect(filament.getByText(/Tracked feed.*Stale/)).toBeVisible();
-      expect(filament.getByText("empty")).toBeVisible();
-      expect(filament.queryByText("ABS")).not.toBeInTheDocument();
-      expect(filament.getByRole("button", { name: "Feed 5 mm" })).toBeDisabled();
-      expect(filament.getByRole("link", { name: "Materials & maintenance" })).toHaveAttribute(
-        "href",
-        "/printers/4?tab=materials",
-      );
-      expect(screen.queryByRole("region", { name: "Material setup" })).not.toBeInTheDocument();
-    });
+    it.each([false, true])(
+      "shows the dated Moonraker reference beside the manual feed (stale: %s)",
+      async (stale) => {
+        renderPrinter({
+          at: "/printers/4?tab=controls",
+          routes: {
+            "GET /api/v1/printers/4/material-state": json({
+              tools: [],
+              slots: [
+                {
+                  slot_key: "tool0",
+                  label: "Manual feed 1",
+                  source: "manual",
+                  state: "loaded",
+                  material_type: "PLA",
+                  stale: false,
+                },
+                {
+                  slot_key: "tool0",
+                  label: "Tracked feed",
+                  source: "moonraker_spoolman",
+                  state: "unknown",
+                  external_spool_id: 7,
+                  observed_at: "2026-01-01T04:30:00",
+                  stale,
+                },
+                {
+                  slot_key: "manual:2",
+                  label: "Manual feed 2",
+                  source: "manual",
+                  state: "empty",
+                  material_type: "ABS",
+                  stale: false,
+                },
+              ],
+            }),
+          },
+        });
+        await pushSnapshot(READY);
+        const filament = within(screen.getByRole("region", { name: "Filament" }));
+        expect(await filament.findByText("PLA")).toBeVisible();
+        const report = filament.getByText("Moonraker reported Spoolman #7 (unverified)");
+        expect(report).toBeVisible();
+        const observedAt = "2026-01-01T04:30:00.000Z";
+        expect(filament.getByText(new Date(observedAt).toLocaleString("en"))).toHaveAttribute(
+          "datetime",
+          observedAt,
+        );
+        expect(filament.getByText(/Manual feed 1.*Loaded/)).toBeVisible();
+        expect(report.parentElement?.textContent?.includes("Stale")).toBe(stale);
+        expect(filament.getByText("empty")).toBeVisible();
+        expect(filament.queryByText("ABS")).not.toBeInTheDocument();
+        expect(filament.getByRole("button", { name: "Feed 5 mm" })).toBeDisabled();
+        expect(filament.getByRole("link", { name: "Materials & maintenance" })).toHaveAttribute(
+          "href",
+          "/printers/4?tab=materials",
+        );
+        expect(screen.queryByRole("region", { name: "Material setup" })).not.toBeInTheDocument();
+      },
+    );
 
     it("keeps the Klipper feed summary read-only for viewers without reported slots", async () => {
       renderPrinter({

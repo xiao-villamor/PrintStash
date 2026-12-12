@@ -54,6 +54,7 @@ const FAILURES: readonly SpoolmanFailure[] = [
   "timeout",
   "unreachable",
   "transport",
+  "malformed_inventory",
   "http",
 ];
 
@@ -72,6 +73,8 @@ export function spoolmanFailureMessage(
       return uiText("Couldn't connect to Spoolman. Check the address and that it's running.");
     case "transport":
       return uiText("The connection to Spoolman failed.");
+    case "malformed_inventory":
+      return uiText("materials.malformedInventory");
     case "http":
       return httpStatus === null
         ? uiText("Spoolman refused the request.")

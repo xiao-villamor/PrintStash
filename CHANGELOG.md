@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Materials.** Administrators can search the connected Spoolman inventory by spool number, material, color, manufacturer or location. Check remaining weight and the last successful read, then find the same spool in Prepare print. Recorded printer feeds appear separately. [Find a spool](docs/provider-support.md#find-a-spool)
 - **Printer electricity.** Link Home Assistant sensors to printers, review measured and estimated energy for each print attempt, and set local tariff schedules and optional alerts. Direct Shelly Gen2 and Tasmota MQTT connections are experimental.
 - **Production and delivery costs.** Save expense templates, track workshop expenses, and close production lots. Add packaging and postage once per shipment and see the share assigned to each piece. Administrators can review receipts, save dashboard panels and export the breakdown as CSV.
 - **Optional Home view.** See prints and imports that need attention, follow running prints, and reopen a recent Model or collection. Choose Home or Library in Settings for this browser. Library remains the default.
@@ -17,6 +18,8 @@
 
 ### Fixed
 
+- **Moonraker spool numbers.** A reported number can refer to a different Spoolman server. PrintStash now shows it as an unverified reference in printer details, Activity and Queue again. Material checks and automatic routing no longer infer a physical spool from that number.
+- **Printer feeds.** Changing one feed preserves other tool assignments and manual records hidden by a current printer report. An unchanged heartbeat no longer interrupts edits. PrintStash still warns you about concurrent edits and changes reported by the printer. Switching Spoolman servers preserves recorded spool details even when the new server reuses a number.
 - On Linux, PrintStash no longer rejects a mesh job at startup when the first memory reading belongs to the parent process.
 - **Spoolman consumption.** PrintStash now checks the individual Moonraker printer before deducting material. A missing setting or a timeout can no longer authorize a second deduction. Administrators can check tracking under **Materials & maintenance** and reconcile uncertain records in **Settings → Spoolman**. The old force override no longer applies. [Configuration and recovery](docs/provider-support.md#spoolman-consumption)
 - A Bambu start uses fresh printer status, refuses to start while slicing, and avoids replaying a start if the MQTT connection drops. The queue keeps an uncertain start visible for operator resolution.
@@ -26,9 +29,9 @@
 
 ### Performance
 
+- Large Library grids keep Model cards and thumbnails in place when the sidebar changes the column count. Scrolling and selecting more Models update fewer cards, and each card loads its menu on first use. Upload loads when you point to it, focus it or open it.
 - **Similar Models.** Scans reuse prepared geometry for fingerprints and views. The bundled CPU extension speeds up surface comparisons. Existing fingerprints and review decisions remain valid.
 - **Model imports.** The bundled CPU extension speeds up STL volume checks. Measuring closed meshes skips unused mass calculations. CPU thumbnail rendering skips corner normals for hidden faces and uses less temporary memory when shading the final image.
-- Large Library grids keep Model cards and thumbnails in place when the sidebar changes the column count. Scrolling and selecting more Models update fewer cards, and each card loads its menu on first use. Upload loads when you point to it, focus it or open it.
 - A collapsed sidebar loads the collection tree when you first open it. Settings loads library totals only on Overview.
 - Printer pages keep form fields and job history stable during temperature updates. Configuration and diagnostics load when you open their tabs.
 

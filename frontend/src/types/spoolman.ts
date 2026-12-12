@@ -7,6 +7,7 @@ export type SpoolmanFailure =
   | "timeout"
   | "unreachable"
   | "transport"
+  | "malformed_inventory"
   | "http";
 
 export interface SpoolmanStatus extends EditingBase {

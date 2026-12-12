@@ -362,13 +362,17 @@ class MoonrakerClient:
 
     @staticmethod
     def _spoolman_material_slots(spool_id: object) -> list[dict[str, Any]]:
-        if isinstance(spool_id, bool):
+        if isinstance(spool_id, bool) or (
+            isinstance(spool_id, float) and not spool_id.is_integer()
+        ):
             spool_id = None
         try:
             normalized = (
                 int(spool_id) if isinstance(spool_id, (str, int, float)) else None
             )
         except TypeError, ValueError:
+            normalized = None
+        if normalized is not None and normalized <= 0:
             normalized = None
         return [
             {

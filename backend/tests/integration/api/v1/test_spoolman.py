@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import select
@@ -403,8 +404,6 @@ class TestListSpools:
                         "vendor": {"name": "Acme"},
                     },
                 },
-                # Entry with no id must be filtered out.
-                {"id": None, "filament": {}},
             ]
 
         monkeypatch.setattr(mod.SpoolmanClient, "list_spools", fake_list_spools)
@@ -418,6 +417,99 @@ class TestListSpools:
         assert body[0]["vendor_name"] == "Acme"
         assert body[0]["location"] == "CANVAS-1"
         assert body[0]["cost_per_kg"] == 20.0
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param(b"token=private", id="non-json"),
+            pytest.param(b'{"token":"private"}', id="wrong-envelope"),
+            pytest.param(b'[{"id":7},{"name":"private"}]', id="partial-inventory"),
+            pytest.param(b'[{"id":7},{"id":2147483648}]', id="oversized-spool-id"),
+            pytest.param(
+                b'[{"id":7,"filament":{"id":2147483648}}]', id="oversized-filament-id"
+            ),
+        ],
+    )
+    def test_inventory_rejects_malformed_results(
+        self, client: TestClient, auth_headers, monkeypatch, body
+    ):
+        from app.modules.printing import spoolman
+
+        client.put(
+            "/api/v1/spoolman",
+            json={"base_url": "http://s:7912", "enabled": True},
+            headers=auth_headers,
+        )
+        transport = httpx.MockTransport(lambda _: httpx.Response(200, content=body))
+        monkeypatch.setattr(
+            spoolman, "get_http_client", lambda: httpx.AsyncClient(transport=transport)
+        )
+        response = client.get("/api/v1/spoolman/spools", headers=auth_headers)
+
+        assert response.status_code == 503, response.text
+        assert response.json() == {
+            "detail": {
+                "code": "spoolman_unavailable",
+                "reason": "malformed_inventory",
+                "http_status": None,
+            }
+        }
+
+    def test_inventory_recovers_after_a_malformed_read(
+        self, client: TestClient, auth_headers, monkeypatch
+    ):
+        from app.modules.printing import spoolman
+
+        client.put(
+            "/api/v1/spoolman",
+            json={"base_url": "http://s:7912", "enabled": True},
+            headers=auth_headers,
+        )
+        bodies = iter([{"inventory": []}, [{"id": 7, "remaining_weight": 0.125}]])
+        transport = httpx.MockTransport(
+            lambda _: httpx.Response(200, json=next(bodies))
+        )
+        egress = httpx.AsyncClient(transport=transport)
+        monkeypatch.setattr(spoolman, "get_http_client", lambda: egress)
+
+        failed = client.get("/api/v1/spoolman/spools", headers=auth_headers)
+        recovered = client.get("/api/v1/spoolman/spools", headers=auth_headers)
+
+        assert failed.status_code == 503, failed.text
+        assert recovered.status_code == 200, recovered.text
+        [row] = recovered.json()
+        assert (row["id"], row["remaining_weight"]) == (7, 0.125)
+
+    @pytest.mark.parametrize(
+        ("signed_in", "expected"),
+        [(False, 401), (True, 403)],
+        ids=["anonymous", "non-admin"],
+    )
+    def test_inventory_requires_an_administrator(
+        self,
+        client: TestClient,
+        auth_headers,
+        user_headers,
+        monkeypatch,
+        signed_in,
+        expected,
+    ):
+        from app.modules.printing.spoolman import SpoolmanClient
+
+        client.put(
+            "/api/v1/spoolman",
+            json={"base_url": "http://s:7912", "enabled": True},
+            headers=auth_headers,
+        )
+
+        async def unexpected_read(self, *, include_archived=False):
+            pytest.fail("Request without administrator access reached Spoolman")
+
+        monkeypatch.setattr(SpoolmanClient, "list_spools", unexpected_read)
+        response = client.get(
+            "/api/v1/spoolman/spools", headers=user_headers() if signed_in else {}
+        )
+        assert response.status_code == expected
 
     def test_inventory_rows_keep_the_target_used_for_the_read(
         self, client: TestClient, auth_headers, db_session, monkeypatch
@@ -449,7 +541,11 @@ class TestListSpools:
         assert spoolman_editing.inventory_target(edit, config) != first
 
     @pytest.mark.parametrize(
-        ("change", "expected"), [("permission", 403), ("epoch", 412)]
+        "provider_error", [False, True], ids=["rows", "upstream-error"]
+    )
+    @pytest.mark.parametrize(
+        ("change", "expected"),
+        [("permission", 403), ("auth-version", 403), ("epoch", 412)],
     )
     def test_spool_inventory_checks_authority_after_remote_read(
         self,
@@ -459,6 +555,7 @@ class TestListSpools:
         monkeypatch,
         change,
         expected,
+        provider_error,
     ):
         from uuid import uuid4
 
@@ -466,6 +563,7 @@ class TestListSpools:
         from app.db.models import LibraryRevision, User
         from app.db.session import get_session_factory
         from app.modules.administration import runtime_config
+        from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
 
         runtime_config.set_spoolman_config(
             db_session, base_url="http://fixture.invalid"
@@ -480,9 +578,15 @@ class TestListSpools:
             with get_session_factory().session() as session:
                 if change == "permission":
                     session.get_one(User, actor_id).is_superuser = False
+                elif change == "auth-version":
+                    session.get_one(User, actor_id).auth_version += 1
                 else:
                     session.get_one(LibraryRevision, 1).epoch = uuid4().hex
                 session.commit()
+            if provider_error:
+                raise SpoolmanError(
+                    "upstream refused", code=SpoolmanFailure.HTTP, http_status=401
+                )
             return [{"id": 7}]
 
         monkeypatch.setattr(mod.SpoolmanClient, "list_spools", revoke_during_read)
@@ -490,6 +594,131 @@ class TestListSpools:
 
         assert response.status_code == expected, response.text
         assert "selection_target" not in response.json()
+
+    @pytest.mark.parametrize("enabled", [True, False], ids=["active", "disabled"])
+    def test_inventory_rejects_stale_status_before_remote_read(
+        self, client: TestClient, auth_headers, monkeypatch, enabled
+    ):
+        from app.modules.printing.spoolman import SpoolmanClient
+
+        initial = client.put(
+            "/api/v1/spoolman",
+            json={"base_url": "http://s:7912", "enabled": True},
+            headers=auth_headers,
+        )
+        assert initial.status_code == 200, initial.text
+        changed = client.put(
+            "/api/v1/spoolman",
+            json={"base_url": "http://new:7912"} if enabled else {"enabled": False},
+            headers=auth_headers,
+        )
+        assert changed.status_code == 200, changed.text
+
+        async def unexpected_read(self, *, include_archived=False):
+            pytest.fail("A stale inventory request reached Spoolman")
+
+        monkeypatch.setattr(SpoolmanClient, "list_spools", unexpected_read)
+        response = client.get(
+            "/api/v1/spoolman/spools",
+            headers={**auth_headers, "If-Match": initial.headers["ETag"]},
+        )
+
+        assert (response.status_code, response.json()) == (
+            412,
+            {"detail": "edit_conflict"},
+        )
+
+    @pytest.mark.parametrize(
+        "provider_error", [False, True], ids=["rows", "upstream-error"]
+    )
+    @pytest.mark.parametrize("change", ["url", "key", "toggle"])
+    def test_inventory_refuses_changed_status_after_remote_read(
+        self, client: TestClient, auth_headers, monkeypatch, change, provider_error
+    ):
+        from app.db.session import get_session_factory
+        from app.modules.administration import runtime_config
+        from app.modules.printing.spoolman import (
+            SpoolmanClient,
+            SpoolmanError,
+            SpoolmanFailure,
+        )
+
+        saved = client.put(
+            "/api/v1/spoolman",
+            json={"base_url": "http://s:7912", "enabled": True},
+            headers=auth_headers,
+        )
+        assert saved.status_code == 200, saved.text
+
+        async def edit_during_read(self, *, include_archived=False):
+            with get_session_factory().session() as session:
+                if change == "url":
+                    runtime_config.set_spoolman_config(
+                        session, base_url="http://new:7912"
+                    )
+                elif change == "key":
+                    runtime_config.set_spoolman_config(session, api_key="replacement")
+                else:
+                    runtime_config.set_spoolman_enabled(session, False)
+            if provider_error:
+                raise SpoolmanError(
+                    "upstream refused", code=SpoolmanFailure.HTTP, http_status=401
+                )
+            return [{"id": 7}]
+
+        monkeypatch.setattr(SpoolmanClient, "list_spools", edit_during_read)
+        response = client.get(
+            "/api/v1/spoolman/spools",
+            headers={**auth_headers, "If-Match": saved.headers["ETag"]},
+        )
+
+        assert (response.status_code, response.json()) == (
+            412,
+            {"detail": "edit_conflict"},
+        )
+
+    @pytest.mark.parametrize("enabled", [True, False], ids=["active", "disabled"])
+    def test_inventory_accepts_current_status(
+        self, client: TestClient, auth_headers, monkeypatch, enabled
+    ):
+        from app.modules.printing.spoolman import SpoolmanClient
+
+        client.put(
+            "/api/v1/spoolman",
+            json={"base_url": "http://s:7912", "enabled": enabled},
+            headers=auth_headers,
+        ).raise_for_status()
+        current = client.get("/api/v1/spoolman", headers=auth_headers)
+
+        async def read_spools(self, *, include_archived=False):
+            assert enabled
+            return [{"id": 7}]
+
+        monkeypatch.setattr(SpoolmanClient, "list_spools", read_spools)
+        response = client.get(
+            "/api/v1/spoolman/spools",
+            headers={
+                **auth_headers,
+                "If-Match": current.headers["ETag"],
+                "X-PrintStash-Edit-Contract": "conditional-v1",
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        assert [row["id"] for row in response.json()] == ([7] if enabled else [])
+
+    def test_inventory_requires_a_tag_for_conditional_v1(
+        self, client: TestClient, auth_headers
+    ):
+        response = client.get(
+            "/api/v1/spoolman/spools",
+            headers={**auth_headers, "X-PrintStash-Edit-Contract": "conditional-v1"},
+        )
+
+        assert (response.status_code, response.json()) == (
+            428,
+            {"detail": "edit_precondition_required"},
+        )
 
     def test_reports_an_outage_instead_of_an_empty_inventory(
         self, client: TestClient, auth_headers, monkeypatch

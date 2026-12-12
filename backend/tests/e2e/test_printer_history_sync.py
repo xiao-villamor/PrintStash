@@ -12,12 +12,15 @@ spool Moonraker's Spoolman component reported for the run.
 from __future__ import annotations
 
 import time
+from contextlib import ExitStack
 from datetime import timedelta
 
 import pytest
+from sqlmodel import select
 
 from app.core.time import utcnow
 from app.db.models import PrinterStatus, PrintJob
+from app.modules.administration import runtime_config
 from app.modules.printing import history_sync
 from tests.factories import a_gcode_artifact, build_printer
 from tests.fakes.mock_printer import create_app
@@ -85,3 +88,52 @@ class TestPrinterHistorySync:
             (spool["provider"], spool["spool_id"])
             for spool in spools.json()["reported"]
         ] == [("spoolman", 12)]
+
+    @pytest.mark.asyncio
+    async def test_sync_exposes_reported_spool_as_numeric_evidence(
+        self, api, superuser_headers, e2e_db, work_engine
+    ) -> None:
+        printer_app, printer_state = create_app(print_seconds=0.3)
+        inventory_app, inventory_state = create_app()
+        inventory_state.spools[1]["filament"].update(
+            id=4, name="PLA Red", vendor={"id": 2, "name": "Other supplier"}
+        )
+        with ExitStack() as servers:
+            moonraker = start_server(printer_app)
+            servers.callback(moonraker.stop)
+            other_inventory = start_server(inventory_app)
+            servers.callback(other_inventory.stop)
+            runtime_config.set_spoolman_config(
+                e2e_db, base_url=f"{other_inventory.base_url}/spoolman"
+            )
+            runtime_config.set_spoolman_enabled(e2e_db, True)
+            printer = build_printer(
+                e2e_db,
+                name="Unwatched",
+                moonraker_url=moonraker.base_url,
+                status=PrinterStatus.READY,
+                created_at=utcnow() - timedelta(hours=1),
+            )
+            artifact = a_gcode_artifact(e2e_db, "unwatched")
+            printer_state.set_active_spool(1)
+            _run_to_completion(printer_state, artifact.original_filename)
+
+            history_sync.request_for(printer.id)
+            work_engine.drain()
+
+            job = e2e_db.exec(
+                select(PrintJob).where(PrintJob.printer_id == printer.id)
+            ).one()
+            spools = await api.get(
+                f"/api/v1/fleet/queue/{job.id}/spools", headers=superuser_headers
+            )
+
+        assert spools.status_code == 200, spools.text
+        assert spools.json()["reported"] == [
+            {
+                "provider": "spoolman",
+                "spool_id": 1,
+                "spool_name": None,
+                "spool_filament_id": None,
+            }
+        ]

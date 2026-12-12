@@ -1,0 +1,396 @@
+import { RefreshCw, Search } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { FilamentSpool } from "@/components/ui/filament-spool";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { Input } from "@/components/ui/input";
+import { PageContainer } from "@/components/ui/page-container";
+import { PageHeader } from "@/components/ui/page-header";
+import {
+  buildSpoolSearchIndex,
+  spoolDisplayColor,
+  spoolMatcher,
+  spoolWeight,
+} from "@/features/printers/spool-display";
+import { useAuth } from "@/lib/auth-context";
+import { parseApiError } from "@/lib/errors";
+import { formatCost, formatNumber, timeAgo } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
+import { Link } from "@/lib/link";
+import {
+  SPOOL_STOCK_MAX_AGE_MS,
+  useConfirmedSpools,
+  useMaterialsSpoolmanStatus,
+} from "@/lib/queries";
+import { useSpoolmanAdministrator } from "@/lib/queries/settings-spoolman";
+import { getSessionVersion } from "@/lib/session-transport";
+import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
+import type { SpoolRead } from "@/types";
+
+const PAGE_SIZE = 50;
+
+function SpoolRow({ spool }: { spool: SpoolRead }) {
+  const { t, locale } = useI18n();
+  const color = spoolDisplayColor(spool.color_hex, locale);
+  const name = spool.name?.trim();
+  const filament = spool.filament_name?.trim();
+  const cell = "px-3 py-2 align-top wrap-anywhere";
+  return (
+    <tr className="border-t border-border">
+      <th scope="row" className={`${cell} text-start font-normal`}>
+        <span className="block font-mono text-xs text-muted-foreground">#{spool.id}</span>
+        {name || filament || t("Spool")}
+        {name && filament && name !== filament && (
+          <span className="block text-xs text-muted-foreground">{filament}</span>
+        )}
+      </th>
+      <td className={cell}>{spool.material?.trim() || "—"}</td>
+      <td className={cell}>{spool.vendor_name?.trim() || "—"}</td>
+      <td className={cell}>
+        {color ? (
+          <span className="flex items-center gap-2">
+            <span
+              aria-hidden
+              className="size-3 shrink-0 rounded-full border border-border"
+              style={{ backgroundColor: color.hex }}
+            />
+            {color.label}
+          </span>
+        ) : (
+          t("Unknown")
+        )}
+      </td>
+      <td className={cell}>{spool.location?.trim() || t("Unknown")}</td>
+      <td className={`${cell} text-end tabular-nums`}>{spoolWeight(spool.remaining_weight)}</td>
+      <td className={`${cell} text-end tabular-nums`}>{formatCost(spool.cost_per_kg)}</td>
+    </tr>
+  );
+}
+
+type StockSnapshot = { rows: SpoolRead[]; readAt: number };
+
+function Catalog({
+  snapshot,
+  scope,
+  loading,
+  problem,
+  children,
+}: {
+  snapshot: StockSnapshot | null;
+  scope: string | null;
+  loading: boolean;
+  problem: string | null;
+  children: ReactNode;
+}) {
+  const { t, locale } = useI18n();
+  const titleId = useId();
+  const rows = snapshot?.rows;
+  const [search, setSearch] = useState("");
+  const [visible, setVisible] = useState(PAGE_SIZE);
+  const [previousScope, setPreviousScope] = useState(scope);
+  if (previousScope !== scope) {
+    setPreviousScope(scope);
+    setSearch("");
+    setVisible(PAGE_SIZE);
+  }
+  const sorted = useMemo(() => rows?.toSorted((a, b) => a.id - b.id) ?? [], [rows]);
+  const index = useMemo(() => buildSpoolSearchIndex(sorted, locale), [sorted, locale]);
+  const filtered = useMemo(() => {
+    if (!search.trim()) return sorted;
+    const matches = spoolMatcher(index, search, locale);
+    return sorted.filter(({ id }) => matches(id));
+  }, [index, locale, search, sorted]);
+
+  return (
+    <Card role="region" aria-labelledby={titleId} className="overflow-hidden">
+      <div className="flex items-center gap-3 border-b px-4 py-4 sm:px-5">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
+          <FilamentSpool aria-hidden className="size-4" />
+        </span>
+        <div className="min-h-9">
+          <h2 id={titleId} className="text-sm font-semibold">
+            {t("materials.inventory")}
+          </h2>
+          {snapshot && <Observation readAt={snapshot.readAt} failed={problem !== null} />}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/30 p-3">
+        <div className="relative w-full sm:max-w-sm">
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            type="search"
+            className="ps-9"
+            value={snapshot ? search : ""}
+            disabled={!snapshot}
+            aria-label={t("materials.search")}
+            placeholder={t("materials.search")}
+            onChange={(event) => {
+              setSearch(event.currentTarget.value);
+              setVisible(PAGE_SIZE);
+            }}
+          />
+        </div>
+        {snapshot && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("materials.shownCount", {
+              shown: formatNumber(Math.min(visible, filtered.length)),
+              count: formatNumber(filtered.length),
+            })}
+          </p>
+        )}
+      </div>
+      {children}
+      {snapshot && filtered.length === 0 && (
+        <EmptyState title={t(rows?.length ? "materials.noMatches" : "materials.empty")} />
+      )}
+      {(loading || (snapshot && filtered.length > 0)) && (
+        <div className="overflow-x-auto">
+          {loading && (
+            <p role="status" className="sr-only">
+              {t("Loading…")}
+            </p>
+          )}
+          <table aria-busy={loading} className="w-full min-w-xl table-fixed text-sm">
+            <caption className="sr-only">{t("materials.inventory")}</caption>
+            <thead className="bg-muted/40 font-mono text-xs uppercase text-muted-foreground">
+              <tr className="text-start">
+                <th scope="col" className="w-1/5 px-3 py-2 text-start font-medium">
+                  {t("Spool")}
+                </th>
+                <th scope="col" className="px-3 py-2 text-start font-medium">
+                  {t("Material")}
+                </th>
+                <th scope="col" className="px-3 py-2 text-start font-medium">
+                  {t("Manufacturer")}
+                </th>
+                <th scope="col" className="px-3 py-2 text-start font-medium">
+                  {t("Color")}
+                </th>
+                <th scope="col" className="w-1/5 px-3 py-2 text-start font-medium">
+                  {t("materials.storageLocation")}
+                </th>
+                <th scope="col" className="px-3 py-2 text-end font-medium">
+                  {t("materials.remaining")}
+                </th>
+                <th scope="col" className="px-3 py-2 text-end font-medium">
+                  {t("Cost per kg")}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading
+                ? ["first", "second", "third"].map((row) => (
+                    <tr key={row} aria-hidden className="border-t border-border">
+                      {[
+                        "spool",
+                        "material",
+                        "manufacturer",
+                        "color",
+                        "location",
+                        "remaining",
+                        "cost",
+                      ].map((column) => (
+                        <td key={column} className="h-13 px-3 py-2 align-top">
+                          <Skeleton
+                            className={
+                              column === "remaining" || column === "cost"
+                                ? "ms-auto h-4 w-1/2"
+                                : "h-4 w-3/4"
+                            }
+                          />
+                          {column === "spool" && <Skeleton className="mt-1 h-3 w-1/2" />}
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                : filtered
+                    .slice(0, visible)
+                    .map((spool) => <SpoolRow key={spool.id} spool={spool} />)}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {snapshot && filtered.length > PAGE_SIZE && (
+        <div className="border-t p-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-disabled={visible >= filtered.length}
+            className="aria-disabled:opacity-50"
+            onClick={() => {
+              if (visible < filtered.length) setVisible(visible + PAGE_SIZE);
+            }}
+          >
+            {t("Show more")}
+          </Button>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function Observation({ readAt, failed }: { readAt: number; failed: boolean }) {
+  const { t, locale } = useI18n();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const read = new Date(readAt);
+  const stamp = read.toISOString();
+  const age = timeAgo(stamp);
+  // An old empty response is just as stale as an old populated response.
+  const stale = failed || now - readAt >= SPOOL_STOCK_MAX_AGE_MS;
+  return (
+    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      <span>{t("materials.source")}</span>
+      <time
+        dateTime={stamp}
+        title={new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(
+          read,
+        )}
+      >
+        {t("materials.lastRead", { age })}
+      </time>
+      {stale && <span className="font-medium text-warning">{t("materials.stale")}</span>}
+    </p>
+  );
+}
+
+function InventoryPage({ session }: { session: number }) {
+  const { t } = useI18n();
+  const status = useMaterialsSpoolmanStatus(session);
+  const [confirmed, setConfirmed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshInFlight = useRef(false);
+  const attached = useRef(true);
+  useEffect(() => {
+    attached.current = true;
+    return () => {
+      attached.current = false;
+    };
+  }, []);
+  const settingsError = parseApiError(status.error).status;
+  const denied = settingsError === 401 || settingsError === 403;
+  const changed = settingsError === 412;
+  if (status.isSuccess && status.isFetchedAfterMount && !confirmed) setConfirmed(true);
+  if ((denied || changed) && confirmed) setConfirmed(false);
+  const configured = confirmed && !denied && !changed ? status.data : undefined;
+  const base = configured?.enabled && configured.base_url ? configured : null;
+  const inventory = useConfirmedSpools(session, base);
+  const result = inventory.data;
+  let snapshot: StockSnapshot | null = null;
+  let refused: 401 | 403 | 412 | null = null;
+  if (result) {
+    if (result.kind === "available") snapshot = result;
+    else refused = result.status;
+  }
+  const pending = refreshing || status.isFetching || inventory.isFetching;
+
+  async function refresh() {
+    if (pending || refreshInFlight.current) return;
+    refreshInFlight.current = true;
+    setRefreshing(true);
+    try {
+      const current = await status.refetch({ cancelRefetch: false });
+      if (
+        attached.current &&
+        getSessionVersion() === session &&
+        current.isSuccess &&
+        current.data?.enabled &&
+        base &&
+        current.data.edit_epoch === base.edit_epoch &&
+        current.data.edit_version === base.edit_version
+      )
+        await inventory.refetch({ cancelRefetch: false });
+      // When settings changed, the next render loads the new conditional query.
+    } finally {
+      refreshInFlight.current = false;
+      if (attached.current) setRefreshing(false);
+    }
+  }
+
+  const settings = (
+    <Link
+      href="/settings?section=spoolman"
+      className={buttonVariants({ variant: "outline", size: "sm" })}
+    >
+      {t("materials.connectionSettings")}
+    </Link>
+  );
+  const error = status.error ?? inventory.error;
+  const problem =
+    denied || refused === 401 || refused === 403
+      ? t("materials.accessUnavailable")
+      : changed || refused === 412
+        ? t("materials.settingsChanged")
+        : error
+          ? spoolmanErrorMessage(error)
+          : null;
+
+  return (
+    <PageContainer className="space-y-4">
+      <PageHeader
+        title={t("nav.materials")}
+        actions={
+          <>
+            {settings}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-disabled={pending}
+              aria-busy={pending}
+              className="aria-disabled:opacity-50"
+              onClick={() => void refresh()}
+            >
+              <RefreshCw className="size-4" aria-hidden />
+              {t("Refresh")}
+            </Button>
+          </>
+        }
+      />
+      <Catalog
+        snapshot={snapshot}
+        scope={snapshot && base ? JSON.stringify([base.edit_epoch, base.edit_version]) : null}
+        problem={problem}
+        loading={!snapshot && !problem && (!configured || base !== null)}
+      >
+        {problem ? (
+          <ErrorState message={problem} title={t("materials.unavailable")} />
+        ) : configured && !configured.enabled ? (
+          <EmptyState title={t("Spoolman is turned off.")} />
+        ) : configured && !configured.base_url ? (
+          <ErrorState message={t("Spoolman's address isn't set.")} />
+        ) : null}
+      </Catalog>
+    </PageContainer>
+  );
+}
+
+export default function MaterialsPage() {
+  const { t } = useI18n();
+  const { verified, refresh } = useAuth();
+  const session = useSpoolmanAdministrator();
+  if (session !== null && verified === true)
+    return <InventoryPage key={session} session={session} />;
+  return (
+    <PageContainer>
+      <PageHeader title={t("nav.materials")} />
+      <ErrorState
+        message={t(
+          session === null ? "materials.accessUnavailable" : "workshop.sessionUnavailable",
+        )}
+        retryLabel={t("Retry")}
+        onRetry={session === null ? undefined : () => void refresh().catch(() => undefined)}
+      />
+    </PageContainer>
+  );
+}

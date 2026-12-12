@@ -17,7 +17,7 @@ live tracking saw start outside PrintStash.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -31,7 +31,6 @@ from printstash_core.printers import (
 from sqlalchemy import func, or_
 from sqlmodel import Session, col, select
 
-from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     SENTINEL_MODEL_HASH,
@@ -48,7 +47,6 @@ from app.db.models.production_attempts import ProductionAttempt
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
-from app.modules.administration import runtime_config
 from app.modules.administration.audit import insert_audited_rows
 from app.modules.administration.runtime_config import auto_mark_known_good_enabled
 from app.modules.analytics.jobs import nudge_projection
@@ -64,11 +62,8 @@ from app.modules.printing import (
 from app.modules.printing import filament as filament_svc
 from app.modules.printing.costing import cost_profiles
 from app.modules.printing.print_spools import ReportedSpool, SpoolSnapshot
-from app.modules.printing.spoolman import SpoolmanClient, SpoolmanError
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.schemas.models import ImportedPrintJobRead
-
-logger = get_logger(__name__)
 
 _STATES = {
     RunOutcome.COMPLETED: PrintJobState.COMPLETED,
@@ -100,74 +95,10 @@ _SAME_INSTANT = timedelta(seconds=1)
 _ID_START_TOLERANCE = timedelta(seconds=2)
 
 
-# The inventory provider whose IDs Spoolman can label.
-_SPOOLMAN_PROVIDER = "spoolman"
-
-
-def _spoolman_connection() -> tuple[str, str | None] | None:
-    with get_session_factory().session() as session:
-        if not runtime_config.spoolman_enabled(session):
-            return None
-        config = runtime_config.spoolman_config(session)
-    base_url = config.get("base_url")
-    return (str(base_url), config.get("api_key")) if base_url else None
-
-
-async def spoolman_labels(runs: Iterable[ProviderRun]) -> dict[int, SpoolSnapshot]:
-    """Inventory labels for the Spoolman spools ``runs`` report, when it can say.
-
-    Labels only make history readable. Spoolman being off or unreachable
-    leaves the IDs unlabelled; it never blocks the import.
-    """
-    spool_ids = {
-        spool_id
-        for run in runs
-        for entry in run.spools
-        if entry.provider == _SPOOLMAN_PROVIDER
-        for spool_id in entry.spool_ids
-    }
-    if not spool_ids:
-        return {}
-    connection = await asyncio.to_thread(_spoolman_connection)
-    if connection is None:
-        return {}
-    try:
-        inventory = await SpoolmanClient(*connection).list_spools(include_archived=True)
-    except SpoolmanError as exc:
-        logger.warning("Spoolman labels unavailable for imported runs: %s", exc)
-        return {}
-    snapshots: dict[int, SpoolSnapshot] = {}
-    for raw in inventory:
-        spool_id = raw.get("id")
-        if type(spool_id) is not int or spool_id not in spool_ids:
-            continue
-        filament = raw.get("filament")
-        filament = filament if isinstance(filament, dict) else {}
-        name = filament.get("name") or raw.get("name")
-        filament_id = filament.get("id")
-        snapshots[spool_id] = SpoolSnapshot(
-            spool_id,
-            name if isinstance(name, str) else None,
-            filament_id if type(filament_id) is int and filament_id > 0 else None,
-        )
-    return snapshots
-
-
-def _reported_spools(
-    run: ProviderRun, spoolman: Mapping[int, SpoolSnapshot]
-) -> tuple[ReportedSpool, ...]:
-    """A run's report, labelled from Spoolman for Spoolman's own IDs only.
-
-    Another provider's IDs live in its own inventory; matching them against
-    Spoolman's would name an unrelated spool.
-    """
+def _reported_spools(run: ProviderRun) -> tuple[ReportedSpool, ...]:
+    """History supplies provider-scoped IDs without inventory identity."""
     return tuple(
-        ReportedSpool(
-            entry.provider,
-            spoolman.get(spool_id, SpoolSnapshot(spool_id, None, None))
-            if entry.provider == _SPOOLMAN_PROVIDER
-            else SpoolSnapshot(spool_id, None, None),
-        )
+        ReportedSpool(entry.provider, SpoolSnapshot(spool_id, None, None))
         for entry in run.spools
         for spool_id in entry.spool_ids
     )
@@ -586,7 +517,6 @@ def import_runs(
     *,
     printer_id: int,
     runs: Sequence[ProviderRun],
-    spoolman: Mapping[int, SpoolSnapshot],
     model_id: int | None = None,
 ) -> list[RunImport]:
     """Record the runs a printer reported, each exactly once.
@@ -594,8 +524,7 @@ def import_runs(
     ``model_id`` limits the import to that Model's G-code files; without it
     every run is recorded, attributed by filename where one Library revision
     matches. Filenames compare case-insensitively because printers can report
-    different casing than was uploaded. ``spoolman`` labels the Spoolman
-    spools the runs report (see :func:`spoolman_labels`).
+    different casing than was uploaded.
     """
     printer = session.get(Printer, printer_id)
     if printer is None:
@@ -744,7 +673,7 @@ def import_runs(
     for run in selected:
         reported = run.run
         recorded_job = pairs.get(run.index)
-        report = _reported_spools(reported, spoolman)
+        report = _reported_spools(reported)
         if isinstance(recorded_job, ProductionAttempt):
             updated = production_attempts.reconcile_history(
                 recorded_job, reported, run.state, report
@@ -922,13 +851,11 @@ async def import_print_jobs_from_printer(
     ):
         raise HistoryUnsupported()
     runs = await read_history(client, since=None, max_pages=MODEL_IMPORT_MAX_PAGES)
-    spoolman = await spoolman_labels(runs)
     return await asyncio.to_thread(
         _import_for_model,
         runs,
         model_id=model_id,
         printer_id=printer_id,
-        spoolman=spoolman,
     )
 
 
@@ -937,7 +864,6 @@ def _import_for_model(
     *,
     model_id: int,
     printer_id: int,
-    spoolman: dict[int, SpoolSnapshot],
 ) -> list[ImportedPrintJobRead]:
     """Persist fetched history in a worker-owned synchronous session."""
     with get_session_factory().scoped_session() as session:
@@ -947,7 +873,6 @@ def _import_for_model(
                 session,
                 printer_id=printer_id,
                 runs=runs,
-                spoolman=spoolman,
                 model_id=model_id,
             )
         ]

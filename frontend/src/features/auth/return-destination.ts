@@ -6,6 +6,7 @@ const pages = new Set([
   "/search",
   "/inbox",
   "/printers",
+  "/materials",
   "/profiles",
   "/builds",
   "/statistics",

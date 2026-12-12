@@ -18,6 +18,8 @@ type OptionPickerProps<T> = {
   options: readonly Option<T>[];
   placeholder?: string;
   searchPlaceholder?: string;
+  selectedDescription?: string;
+  filterOptions?: (options: readonly Option<T>[], query: string) => readonly Option<T>[];
   disabled?: boolean;
 } & (
   | {
@@ -35,15 +37,18 @@ type OptionPickerProps<T> = {
 );
 
 export function OptionPicker<T extends string | number>(props: OptionPickerProps<T>) {
-  const { label, options, placeholder, searchPlaceholder, other, disabled } = props;
+  const { label, options, placeholder, searchPlaceholder, selectedDescription, other, disabled } =
+    props;
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const term = query.trim().toLocaleLowerCase();
-  const matches = options.filter(({ label, description }) =>
-    `${label} ${description ?? ""}`.toLocaleLowerCase().includes(term),
-  );
+  const matches = props.filterOptions
+    ? props.filterOptions(options, query)
+    : options.filter(({ label, description }) =>
+        `${label} ${description ?? ""}`.toLocaleLowerCase().includes(term),
+      );
   function isSelected(value: T) {
     return props.multiple ? props.value.includes(value) : value === props.value && !other?.selected;
   }
@@ -112,7 +117,7 @@ export function OptionPicker<T extends string | number>(props: OptionPickerProps
             variant="outline"
             aria-haspopup="dialog"
             aria-expanded={open}
-            aria-describedby={`${id}-selection`}
+            aria-describedby={`${id}-selection${selectedDescription ? ` ${id}-description` : ""}`}
             disabled={disabled}
             className="dropdown-field w-full min-w-0 justify-between font-normal"
             onClick={() => toggle(!open)}
@@ -211,6 +216,11 @@ export function OptionPicker<T extends string | number>(props: OptionPickerProps
           </div>
         )}
       </DropdownMenu>
+      {selectedDescription && (
+        <p id={`${id}-description`} className="wrap-anywhere text-xs text-muted-foreground">
+          {selectedDescription}
+        </p>
+      )}
     </div>
   );
 }

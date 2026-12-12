@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -27,44 +28,18 @@ from app.db.models import (
     PrintJobState,
 )
 from app.db.session import get_session_factory
+from app.modules.administration import runtime_config
 from app.modules.printing import printer_hub as printer_hub_module
 from app.modules.printing.printer_hub import PrinterHub
-from app.modules.printing.spoolman import SpoolmanError, SpoolmanFailure
 from app.runtime.realtime import InProcessBus
 from tests.factories import (
     a_gcode_artifact,
     build_file,
+    build_material_slot,
     build_model,
     build_print_job,
     build_printer,
 )
-
-
-@contextmanager
-def _spoolman_runtime(*, enabled: bool, config: dict | None = None):
-    """Patch the two runtime-config reads `_spoolman_config` makes.
-
-    Both, always: `spoolman_enabled` gates the lookup and `spoolman_config` supplies
-    it, so patching one and leaving the other reading the real database is how a
-    test passes for the wrong reason.
-    """
-    with ExitStack() as stack:
-        stack.enter_context(
-            patch.object(
-                printer_hub_module.runtime_config,
-                "spoolman_enabled",
-                return_value=enabled,
-            )
-        )
-        if config is not None:
-            stack.enter_context(
-                patch.object(
-                    printer_hub_module.runtime_config,
-                    "spoolman_config",
-                    return_value=config,
-                )
-            )
-        yield
 
 
 @contextmanager
@@ -254,6 +229,71 @@ class TestPrinterHubChaosReconnect:
 
 
 class TestPrinterHubMarkStatus:
+    def test_advances_last_seen_without_revising_an_unchanged_status(
+        self, printer: Printer, hub, db_session: Session, monkeypatch
+    ) -> None:
+        version = printer.updated_at
+        received = version + timedelta(seconds=30)
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: received)
+
+        hub._mark_status_db(printer.id, printer.status, printer.last_error)
+
+        db_session.refresh(printer)
+        assert printer.last_seen_at == received
+        assert printer.updated_at == version
+
+    @pytest.mark.parametrize(
+        ("initial_status", "initial_error", "status", "error"),
+        [
+            pytest.param(
+                PrinterStatus.READY, None, PrinterStatus.ERROR, "fault", id="status"
+            ),
+            pytest.param(
+                PrinterStatus.ERROR, "first", PrinterStatus.ERROR, "second", id="error"
+            ),
+            pytest.param(
+                PrinterStatus.READY,
+                "first",
+                PrinterStatus.READY,
+                None,
+                id="clear-error",
+            ),
+        ],
+    )
+    def test_advances_printer_version_when_status_or_error_changes(
+        self,
+        hub,
+        db_session: Session,
+        monkeypatch,
+        initial_status,
+        initial_error,
+        status,
+        error,
+    ) -> None:
+        printer = build_printer(
+            db_session, status=initial_status, last_error=initial_error
+        )
+        received = printer.updated_at + timedelta(seconds=30)
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: received)
+
+        hub._mark_status_db(printer.id, status, error)
+
+        db_session.refresh(printer)
+        assert (printer.status, printer.last_error) == (status, error)
+        assert printer.last_seen_at == received
+        assert printer.updated_at == received
+
+    def test_ignores_status_for_a_retired_printer(
+        self, hub, db_session: Session
+    ) -> None:
+        printer = build_printer(db_session, trashed=True)
+        original = (printer.updated_at, printer.last_seen_at, printer.status)
+
+        hub._mark_status_db(printer.id, PrinterStatus.ERROR, "retired")
+
+        db_session.refresh(printer)
+        assert (printer.updated_at, printer.last_seen_at, printer.status) == original
+
     def test_mark_status_updates_db(self, hub, db_session):
         p = build_printer(db_session, name="Test", moonraker_url="http://10.0.0.1:7125")
         pid = p.id
@@ -366,29 +406,6 @@ class TestPrinterHubHandleStatus:
         self, value: object
     ) -> None:
         assert printer_hub_module._reported_float(value) is None
-
-    def test_spoolman_config_is_none_while_the_integration_is_off(
-        self, hub: PrinterHub
-    ) -> None:
-        with _spoolman_runtime(enabled=False):
-            assert hub._spoolman_config() is None
-
-    def test_spoolman_config_is_none_when_the_stored_config_is_blank(
-        self, hub: PrinterHub
-    ) -> None:
-        # Enabled but never filled in. Returning a `("", None)` pair here would have
-        # the hub build requests against an empty base URL on every poll.
-        with _spoolman_runtime(enabled=True, config={"base_url": "", "api_key": None}):
-            assert hub._spoolman_config() is None
-
-    def test_spoolman_config_returns_the_configured_endpoint(
-        self, hub: PrinterHub
-    ) -> None:
-        with _spoolman_runtime(
-            enabled=True,
-            config={"base_url": "http://spoolman", "api_key": "secret"},
-        ):
-            assert hub._spoolman_config() == ("http://spoolman", "secret")
 
     def test_attach_sends_the_current_snapshot_to_a_new_client(
         self, hub: PrinterHub
@@ -1393,63 +1410,201 @@ class TestPrinterHubSyncActiveJob:
         hub._sync_material_state_db(printer.id, [{"slot_key": "ignored"}])
         hub._sync_material_state_db(999_999, [{"slot_key": "ignored"}])
 
-    def test_slot_enrichment_survives_an_unresolvable_spool(
-        self,
-        hub: PrinterHub,
-        printer: Printer,
+    def test_refreshes_an_equivalent_provider_observation_without_revising_the_printer(
+        self, printer: Printer, hub: PrinterHub, db_session: Session, monkeypatch
     ) -> None:
-        slots = [
-            {"slot_key": "tool0", "external_spool_id": 7},
-            {"slot_key": "tool1", "external_spool_id": 8},
-            {"slot_key": "manual"},
-        ]
-        resolved = {
-            "name": "Red PLA",
-            "filament": {
-                "id": 70,
-                "material": "PLA",
-                "color_hex": "FF0000",
-                "vendor": {"name": "Example"},
-            },
-        }
-
-        async def run() -> list[dict[str, object]]:
-            async def get_spool(spool_id: int) -> dict[str, object]:
-                if spool_id == 7:
-                    return resolved
-                raise SpoolmanError(
-                    "missing", code=SpoolmanFailure.HTTP, http_status=404
-                )
-
-            with (
-                patch.object(
-                    hub, "_spoolman_config", return_value=("http://spoolman", None)
-                ),
-                patch(
-                    "app.modules.printing.printer_hub.SpoolmanClient.get_spool",
-                    new=AsyncMock(side_effect=get_spool),
-                ),
-            ):
-                return await hub._enrich_material_slots(printer.id, slots)
-
-        enriched = asyncio.run(run())
-        assert enriched[0] == {
-            "slot_key": "tool0",
+        first = printer.updated_at + timedelta(seconds=1)
+        next_report = first + timedelta(seconds=1)
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: first)
+        slot = {
+            "slot_key": "feed",
+            "state": "loaded",
             "external_spool_id": 7,
-            "material_type": "PLA",
-            "material_brand": "Example",
-            "color_hex": "FF0000",
-            "spool_id": 7,
-            "spool_name": "Red PLA",
-            "spool_filament_id": 70,
         }
-        assert "material_type" not in enriched[1]
+        tool = {"tool_key": "tool0", "nozzle_diameter_mm": 0.6}
+        hub._sync_material_state_db(printer.id, [slot], [tool])
+        db_session.refresh(printer)
+        version = printer.updated_at
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: next_report)
 
-        with patch.object(hub, "_spoolman_config", return_value=None):
-            assert asyncio.run(hub._enrich_material_slots(printer.id, slots)) == slots
-        assert asyncio.run(
-            hub._enrich_material_slots(printer.id, [{"slot_key": "manual"}])
-        ) == [{"slot_key": "manual"}]
+        hub._sync_material_state_db(
+            printer.id,
+            [{**slot, "material_type": "PLA", "color_hex": "#AABBCC"}],
+            [tool],
+        )
+
+        db_session.refresh(printer)
+        assert printer.updated_at == version
+        [persisted_slot] = db_session.exec(select(PrinterMaterialSlot)).all()
+        [persisted_tool] = db_session.exec(select(PrinterTool)).all()
+        assert persisted_slot.observed_at == next_report
+        assert persisted_tool.observed_at == next_report
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            "slot-fact",
+            "tool-fact",
+            "slot-add",
+            "slot-remove",
+            "tool-remove",
+            "first-observation",
+        ],
+    )
+    def test_revises_the_printer_for_changed_provider_material_facts(
+        self,
+        printer: Printer,
+        hub: PrinterHub,
+        db_session: Session,
+        monkeypatch,
+        change,
+    ) -> None:
+        first = printer.updated_at + timedelta(seconds=1)
+        latest = first + timedelta(seconds=1)
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: first)
+        slot = {"slot_key": "feed", "state": "loaded", "external_spool_id": 7}
+        tool = {"tool_key": "tool0", "nozzle_diameter_mm": 0.4}
+        hub._sync_material_state_db(printer.id, [slot], [tool])
+        slots, tools = [slot], [tool]
+        if change == "slot-fact":
+            slots = [{**slot, "external_spool_id": 8}]
+        elif change == "tool-fact":
+            tools = [{**tool, "nozzle_diameter_mm": 0.6}]
+        elif change == "slot-add":
+            slots = [slot, {**slot, "slot_key": "added"}]
+        elif change == "slot-remove":
+            slots = []
+        elif change == "tool-remove":
+            tools = []
+        elif change == "first-observation":
+            [persisted_slot] = db_session.exec(select(PrinterMaterialSlot)).all()
+            persisted_slot.observed_at = None
+            db_session.commit()
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: latest)
+
+        hub._sync_material_state_db(printer.id, slots, tools)
+
+        db_session.refresh(printer)
+        assert printer.updated_at == latest
+
+    @pytest.mark.parametrize("retired", [False, True], ids=["disabled", "retired"])
+    def test_ignores_material_sync_when_printer_is_ineligible(
+        self, hub: PrinterHub, db_session: Session, retired
+    ) -> None:
+        printer = build_printer(
+            db_session, trashed=retired, provider_material_sync_enabled=retired
+        )
+        version = printer.updated_at
+
+        hub._sync_material_state_db(
+            printer.id, [{"slot_key": "unexpected"}], [{"tool_key": "unexpected"}]
+        )
+
+        db_session.refresh(printer)
+        assert printer.updated_at == version
+        assert db_session.exec(select(PrinterMaterialSlot)).all() == []
+        assert db_session.exec(select(PrinterTool)).all() == []
+
+    @pytest.mark.parametrize("legacy", [False, True])
+    def test_records_moonraker_number_without_resolving_inventory(
+        self, hub: PrinterHub, printer: Printer, db_session: Session, legacy: bool
+    ) -> None:
+        if legacy:
+            build_material_slot(
+                db_session,
+                printer,
+                source=MaterialSource.MOONRAKER_SPOOLMAN,
+                slot_key="tool0",
+                spool_id=7,
+                spool_name="B's old label",
+                spool_filament_id=70,
+                material_brand="B",
+                color_hex="#FF0000",
+            )
+        # A is the printer's inventory. B answers with a different spool at #7.
+        lookup = AsyncMock(
+            return_value={
+                "name": "B's red spool",
+                "filament": {
+                    "id": 70,
+                    "material": "PLA",
+                    "color_hex": "FF0000",
+                    "vendor": {"name": "B"},
+                },
+            }
+        )
+        with (
+            patch.object(runtime_config, "spoolman_enabled", return_value=True),
+            patch.object(
+                runtime_config,
+                "spoolman_config",
+                return_value={"base_url": "http://inventory-b"},
+            ),
+            patch("app.modules.printing.spoolman.SpoolmanClient.get_spool", new=lookup),
+        ):
+            asyncio.run(
+                hub._handle_status(
+                    printer.id,
+                    {
+                        "print_stats": {"state": "standby"},
+                        "material_slots": [
+                            {
+                                "slot_key": "tool0",
+                                "label": "Moonraker active spool",
+                                "tool_key": "tool0",
+                                "state": "loaded",
+                                "external_spool_id": 7,
+                            }
+                        ],
+                    },
+                    provider=PrinterProvider.MOONRAKER,
+                )
+            )
+
+        db_session.expire_all()
+        row = db_session.exec(select(PrinterMaterialSlot)).one()
+        assert (row.spool_name, row.spool_filament_id, row.material_type) == (None,) * 3
+        assert (row.material_brand, row.color_hex) == (None, None)
+        assert row.spool_id == 7
+        assert row.state == MaterialSlotState.UNKNOWN
+        assert row.source == MaterialSource.MOONRAKER_SPOOLMAN
+        assert (row.slot_key, row.tool_key, row.label) == (
+            "tool0",
+            "tool0",
+            "Moonraker active spool",
+        )
+        assert row.observed_at is not None
+        lookup.assert_not_called()
+
+    @pytest.mark.parametrize("reference", [None, True, 0, -7, 7.5, "7"])
+    def test_ignores_invalid_moonraker_reference(
+        self, hub: PrinterHub, printer: Printer, db_session: Session, reference: object
+    ) -> None:
+        hub._sync_material_state_db(
+            printer.id,
+            [
+                {
+                    "slot_key": "tool0",
+                    "state": "loaded",
+                    "external_spool_id": reference,
+                    "spool_id": 9,
+                }
+            ],
+        )
+
+        row = db_session.exec(select(PrinterMaterialSlot)).one()
+        assert (row.spool_id, row.state) == (None, MaterialSlotState.UNKNOWN)
+
+    def test_ignores_material_report_from_replaced_provider(
+        self, hub: PrinterHub, printer: Printer, db_session: Session
+    ) -> None:
+        hub._sync_material_state_db(
+            printer.id,
+            [{"slot_key": "ams:0:0", "state": "loaded", "material_type": "PLA"}],
+            provider=PrinterProvider.BAMBU_LAN,
+        )
+
+        assert db_session.exec(select(PrinterMaterialSlot)).all() == []
 
     def test_external_capture_failure_paths_are_persistent(
         self, printer: Printer, hub: PrinterHub, db_session

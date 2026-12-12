@@ -7,6 +7,7 @@ import {
   type InfiniteData,
 } from "@tanstack/react-query";
 import * as api from "@/lib/api/spoolman";
+import { publishSpoolmanSettingsReceipt, spoolmanStatusOptions } from "@/lib/queries";
 import { queryKeys } from "@/lib/query-client";
 import { useAuth } from "@/lib/auth-context";
 import { getUser, onAuthChange } from "@/lib/auth-store";
@@ -14,21 +15,13 @@ import { getSessionVersion, requireSessionVersion } from "@/lib/session-transpor
 import { parseApiError } from "@/lib/errors";
 import { captureEditingBase } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
-import type { SpoolmanStatus, SpoolmanUpdate } from "@/types";
+import type { SpoolmanUpdate } from "@/types";
 import type {
   SpoolmanConsumptionFilter,
   SpoolmanConsumptionPage,
   SpoolmanConsumptionReceipt,
   SpoolmanConsumptionResolution,
 } from "@/types/spoolman";
-
-export function spoolmanStatusOptions(read = api.getSpoolmanStatus) {
-  return queryOptions({
-    queryKey: queryKeys.spoolmanStatus,
-    queryFn: ({ signal }) => read({ signal }),
-    retry: false,
-  });
-}
 
 export function useSpoolmanAdministrator(): number | null {
   const { user } = useAuth();
@@ -188,21 +181,17 @@ export function useSpoolmanCommands(canEdit: boolean) {
         current();
         await client.cancelQueries({ queryKey: queryKeys.spoolmanStatus, exact: true });
         current();
-        client.setQueryData<SpoolmanStatus>(queryKeys.spoolmanStatus, (previous) =>
-          previous &&
-          previous.edit_epoch === row.edit_epoch &&
-          previous.edit_version <= row.edit_version
-            ? row
-            : previous,
-        );
-        void client.invalidateQueries({ queryKey: queryKeys.spools });
+        publishSpoolmanSettingsReceipt(client, row);
         return row;
       }),
     adopt: (session: number) =>
       run(session, async (_signal, current) => {
         await client.cancelQueries({ queryKey: queryKeys.spoolmanStatus, exact: true });
         current();
-        const snapshot = await client.fetchQuery({ ...spoolmanStatusOptions(), staleTime: 0 });
+        const snapshot = await client.fetchQuery({
+          ...spoolmanStatusOptions(client),
+          staleTime: 0,
+        });
         current();
         return snapshot;
       }),

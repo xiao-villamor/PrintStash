@@ -35,7 +35,16 @@ caption conflict handling remains covered by the caption API and component suite
 `account.spec.ts` verifies password confirmation, password visibility, optional email,
 account deletion across reloads, and the API key receipt.
 
-`print-spools.spec.ts` prints a revision on the Moonraker emulator with a Spoolman spool active, imports the run, checks the reported spool in Model Activity, and queues a repeat whose confirmed spool plan is stored on a new attempt.
+`materials.spec.ts` opens Materials from Spoolman settings, checks the
+conditional inventory read, searches a real proxy response, and verifies
+that a member cannot open the page or trigger an inventory request.
+
+`print-spools.spec.ts` finds a spool by number in Prepare print and checks
+the saved queue selection against its inventory. It also prints a revision
+on the Moonraker emulator with a Spoolman spool active, imports the run,
+checks the unverified number in printer details and Model Activity, and
+confirms that Queue again keeps the picker empty until the operator
+selects a spool. The test reads the saved plan back from the new attempt.
 
 `spoolman-consumption.spec.ts` starts a dedicated loopback emulator on an
 OS-assigned port. It applies the deduction once and drops the success

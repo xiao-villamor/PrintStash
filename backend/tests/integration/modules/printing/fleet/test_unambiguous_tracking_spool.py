@@ -15,6 +15,7 @@ another direction: a printer with no id has no slots to read, and must produce
 
 from __future__ import annotations
 
+import pytest
 from sqlmodel import Session
 
 from app.db.models import File, MaterialSource, Printer, PrinterStatus
@@ -83,7 +84,7 @@ class TestUnambiguousTrackingSpool:
     ) -> None:
         offline = build_printer(
             db_session,
-            name="Offline tracker",
+            name="Offline AMS",
             moonraker_url="http://offline-tracker",
             status=PrinterStatus.OFFLINE,
         )
@@ -92,7 +93,7 @@ class TestUnambiguousTrackingSpool:
             offline,
             slot_key="tracked",
             material_type="PLA",
-            source=MaterialSource.MOONRAKER_SPOOLMAN,
+            source=MaterialSource.BAMBU_AMS,
             spool_id=7,
             spool_name="Spool 7",
             spool_filament_id=70,
@@ -107,19 +108,12 @@ class TestUnambiguousTrackingSpool:
         # inventory the machine may not have touched.
         assert resolved == (None, None, None)
 
-    def test_ignores_an_operators_answer_the_provider_has_superseded(
-        self, db_session: Session, printer: Printer, pla_artifact: File
+    @pytest.mark.parametrize("manual", [False, True])
+    def test_ignores_moonraker_inventory_hint(
+        self, db_session: Session, printer: Printer, pla_artifact: File, manual: bool
     ) -> None:
-        build_material_slot(
-            db_session,
-            printer,
-            slot_key="feed",
-            material_type="PLA",
-            source=MaterialSource.MANUAL,
-            spool_id=7,
-            spool_name="Manual spool",
-            spool_filament_id=70,
-        )
+        if manual:
+            _load(db_session, printer, "feed", "PLA", 7)
         build_material_slot(
             db_session,
             printer,
@@ -135,10 +129,27 @@ class TestUnambiguousTrackingSpool:
             printer, int(pla_artifact.id), snapshot_for(db_session, pla_artifact)
         )
 
-        # Same physical slot, two answers. Counting both would look like an
-        # ambiguity and stop tracking, so the shadowed manual row drops out and
-        # the machine's own reading is the one consumed.
-        assert resolved == (8, "Reported spool", 80)
+        assert resolved == ((7, "Spool 7", 70) if manual else (None, None, None))
+
+    def test_prefers_fresh_bambu_feed_over_same_key_manual_feed(
+        self, db_session: Session, printer: Printer, pla_artifact: File
+    ) -> None:
+        _load(db_session, printer, "feed", "PLA", 7)
+        build_material_slot(
+            db_session,
+            printer,
+            slot_key="feed",
+            source=MaterialSource.BAMBU_AMS,
+            spool_id=8,
+            spool_name="AMS spool",
+            spool_filament_id=80,
+        )
+
+        resolved = fleet._unambiguous_tracking_spool(
+            printer, int(pla_artifact.id), snapshot_for(db_session, pla_artifact)
+        )
+
+        assert resolved == (8, "AMS spool", 80)
 
     def test_ignores_a_slot_that_is_not_loaded(
         self, db_session: Session, printer: Printer, pla_artifact: File
