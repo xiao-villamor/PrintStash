@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, cast
 
+from printstash_core.gcode.print_demand import read_print_demand
 from printstash_core.gcode.settings import CapturedSettings, capture_settings
 from printstash_core.mesh.measurements import (
     VolumeNotCalculated,
@@ -106,7 +107,7 @@ from app.modules.storage.storage_ownership import (
 from app.modules.work.contracts import JobExecution
 from app.runtime.native_admission import AdmissionTooLarge
 
-from . import records
+from . import gcode_demand, records
 from .kinds import group
 
 logger = get_logger(__name__)
@@ -934,6 +935,7 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
     started = time.monotonic()
     meta: dict[str, Any] = {}
     captured = CapturedSettings()
+    plain_demand = None
     plate_metadata: list[dict[str, Any]] = []
     image: bytes | None = None
     embedded_kind = PreviewImageKind.SLICER_RENDER
@@ -1008,6 +1010,12 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
                     else:
                         meta = gcode_parser.parse(source)
                         captured = capture_settings(source)
+                        if gcode_demand.plain_gcode(file_row):
+                            plain_demand = read_print_demand(
+                                source,
+                                source_sha256=file_row.sha256,
+                                checkpoint=checkpoint,
+                            )
                 except ResinFormatError, EmbeddedGcodeError:
                     _fail(
                         attempts[DerivativeKind.METADATA],
@@ -1057,6 +1065,11 @@ def _derive_gcode(file_id: int, *, execution: JobExecution | None = None) -> Out
                     "slicer": meta.get("slicer_name"),
                     "slicer_settings": asdict(captured),
                     "plate_metadata": plate_metadata,
+                    **(
+                        gcode_demand.publication(file_row, plain_demand)
+                        if plain_demand is not None
+                        else {}
+                    ),
                     **(_sliced_output(file_row, sliced) if sliced is not None else {}),
                 },
                 duration_ms=duration_ms,

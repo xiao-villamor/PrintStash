@@ -1,3 +1,5 @@
+import { ComposerReservationPreview } from "@/components/composer-reservation-preview";
+import { refreshReservations, useReservationPreview } from "@/features/printers/spool-reservations";
 import { useProjectFeeds } from "@/components/project-feed-picker";
 import { useQueueAdvice } from "@/lib/queries/insights";
 import {
@@ -8,7 +10,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { ReportedSpoolmanHint } from "@/components/print-job-spools";
 import { PrintSpoolPlanField } from "@/components/print-spool-plan";
@@ -282,6 +284,41 @@ function AddJobForm({
     plateIndex: repeatedPlate,
     sourceJobId: repeatRevision?.sourceJobId ?? null,
   });
+  const draft: QueueJobCreate | null =
+    file &&
+    plateReady &&
+    !feeds.invalid &&
+    !spoolPlan.blocked &&
+    (effectiveStrategy !== "manual" || target)
+      ? {
+          file_id: file.id,
+          plate_index: repeatedPlate ?? undefined,
+          strategy: effectiveStrategy,
+          printer_id: manualTarget?.id,
+          target_group: group || null,
+          ...(manualTarget &&
+            feeds.assignments[manualTarget.id]?.length && {
+              feed_assignment: feeds.assignments[manualTarget.id],
+            }),
+          priority,
+          compatibility_policy: policy,
+          ...spoolPlan.payload,
+        }
+      : null;
+  const reservationInput =
+    draft?.spool_selection_target && !feeds.loading && !pickerOpen
+      ? { ...draft, mode: "queue" as const }
+      : null;
+  const reservation = useReservationPreview(reservationInput);
+  const draftKey = draft && !pickerOpen ? JSON.stringify(draft) : null;
+  const latestDraft = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    latestDraft.current = draftKey === null ? null : Symbol();
+    return () => {
+      latestDraft.current = null;
+    };
+  }, [draftKey]);
+
   const enqueue = useMutation({
     retry: false,
     mutationFn: async (command: {
@@ -306,16 +343,14 @@ function AddJobForm({
   function close() {
     if (!submitting.current) onClose();
   }
-  const canSubmit =
-    file !== undefined &&
-    plateReady &&
-    !feeds.invalid &&
-    !spoolPlan.blocked &&
-    !pickerOpen &&
-    (effectiveStrategy !== "manual" || !!target);
+  const canSubmit = draftKey !== null;
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (submitting.current || !canSubmit) return;
+    const submittedDraft = latestDraft.current;
+    if (submitting.current || !draft || submittedDraft === null) return;
+    const preview = reservationInput
+      ? { input: reservationInput, refetch: reservation.refetch }
+      : undefined;
     submitting.current = true;
     setBusy(true);
     setError(null);
@@ -324,11 +359,12 @@ function AddJobForm({
       if (effectiveStrategy === "manual" && target && policy === "safe") {
         const report =
           repeatedPlate == null
-            ? await checkFleetCompatibility(file.id, [target.id])
-            : await checkFleetCompatibility(file.id, [target.id], repeatedPlate);
+            ? await checkFleetCompatibility(draft.file_id, [target.id])
+            : await checkFleetCompatibility(draft.file_id, [target.id], repeatedPlate);
         requireSessionVersion(session);
+        if (latestDraft.current !== submittedDraft) return;
         const assessment = report.printers.find((printer) => printer.printer_id === target.id);
-        if (report.file_id !== file.id || !assessment)
+        if (report.file_id !== draft.file_id || !assessment)
           throw new Error(uiText("Compatibility check failed"));
         if (assessment.verdict === "mismatch") {
           setError(
@@ -339,31 +375,27 @@ function AddJobForm({
           return;
         }
       }
-      await enqueue.mutateAsync({
+      const saved = await enqueue.mutateAsync({
         session,
         stockStillCurrent: spoolPlan.stockStillCurrent,
-        payload: {
-          file_id: file.id,
-          plate_index: repeatedPlate ?? undefined,
-          strategy: effectiveStrategy,
-          printer_id: effectiveStrategy === "manual" ? target?.id : undefined,
-          target_group: group || null,
-          ...(target &&
-            feeds.assignments[target.id]?.length && {
-              feed_assignment: feeds.assignments[target.id],
-            }),
-          priority,
-          compatibility_policy: policy,
-          ...spoolPlan.payload,
-        },
+        payload: draft,
       });
       requireSessionVersion(session);
+      const closesDraft = alive.current && latestDraft.current === submittedDraft;
+      if (draft.spool_selection_target)
+        void refreshReservations(client, session, closesDraft ? preview : undefined);
       if (alive.current) {
-        toast.success(uiText("Added to fleet queue"));
-        onClose();
+        toast.success(
+          uiText(saved.stock_held ? "reservations.queuedHeld" : "Added to fleet queue"),
+        );
+        if (closesDraft) onClose();
       }
     } catch (cause) {
-      if (session === getSessionVersion() && alive.current) {
+      if (
+        session === getSessionVersion() &&
+        alive.current &&
+        latestDraft.current === submittedDraft
+      ) {
         if (isSpoolSelectionTargetChanged(cause)) spoolPlan.reject();
         else if (cause instanceof SpoolReviewRequired) {
           // A failed read already has inline recovery controls. A different
@@ -580,7 +612,25 @@ function AddJobForm({
               retrying={spoolPlan.inventory.isFetching}
             />
           )}
-          {spoolPlan.field && <PrintSpoolPlanField {...spoolPlan.field} />}
+          {spoolPlan.field && (
+            <PrintSpoolPlanField
+              {...spoolPlan.field}
+              onChange={(key, id) => {
+                const current = spoolPlan.field;
+                current?.onChange(key, id);
+                setError(null);
+                if (reservation.isEnabled && id !== null && current?.selection[key] === id)
+                  void reservation.refetch();
+              }}
+            />
+          )}
+          {reservationInput && (
+            <ComposerReservationPreview
+              query={reservation}
+              printer={(id) => printers.find((printer) => printer.id === id)?.name}
+              group={group || null}
+            />
+          )}
           {spoolPlan.previous && <ReportedSpoolmanHint reported={spoolPlan.previous.reported} />}
           {manualTarget?.access.can_view &&
             ((requestedPrinterId !== null && manualTarget.provider === "moonraker") ||

@@ -321,7 +321,7 @@ def _reset_moonraker_measurements(
 
 
 def _requires_moonraker_admission(job: PrintJob) -> bool:
-    return job.spool_id is not None and job.spool_selection_target is not None
+    return job.spool_selection_target is not None
 
 
 def _can_match_moonraker_job(
@@ -1807,7 +1807,11 @@ class PrinterHub:
                         active_job.updated_at = now
                         production_costing.finish_job_cost(active_job)
                         production_attempts.record(
-                            session, active_job, observed=True, end_observed=False
+                            session,
+                            active_job,
+                            observed=True,
+                            end_observed=False,
+                            terminal_usage=True,
                         )
                         session.add(active_job)
                         notifications.enqueue_for_event(
@@ -2447,10 +2451,12 @@ class PrinterHub:
                     print_stats,
                     preserve_started_measurements=job.production_rates is not None,
                 )
-            consumption = None
+            staged_consumption = None
             if just_finished:
+                # Close the dispatch lease before taking the stock mutex.
+                dispatch_leases.release(session, job.id)
                 if new_state == PrintJobState.COMPLETED and printer is not None:
-                    consumption = spool_consumption.stage_completion(
+                    staged_consumption = spool_consumption.stage_completion(
                         session, job, printer, usage_start, observed=observed
                     )
                 production_costing.finish_job_cost(job)
@@ -2472,7 +2478,7 @@ class PrinterHub:
                         and printer.operator_release_required
                     ):
                         job.operator_gate_state = OperatorGateState.PENDING
-            if job.id is not None and changed and job.state != PrintJobState.UPLOADING:
+            if changed and not just_finished and job.state != PrintJobState.UPLOADING:
                 dispatch_leases.release(session, job.id)
             if changed:
                 job.updated_at = utcnow()
@@ -2480,7 +2486,14 @@ class PrinterHub:
                     job.error = _reported_text(print_stats.get("message"))
                 session.add(job)
                 production_attempts.record(
-                    session, job, observed=True, end_observed=just_finished
+                    session,
+                    job,
+                    observed=True,
+                    end_observed=just_finished,
+                    terminal_usage=just_finished,
+                    receipt_id=(
+                        staged_consumption.receipt_id if staged_consumption else None
+                    ),
                 )
                 if just_finished and printer is not None:
                     # The printer's history now holds what it measured for
@@ -2531,7 +2544,7 @@ class PrinterHub:
             return _ReconciledJob(
                 active_job_id=live_job_id,
                 capture=capture,
-                consumption=consumption,
+                consumption=staged_consumption.dispatch if staged_consumption else None,
                 pending_start=pending_start,
             )
 

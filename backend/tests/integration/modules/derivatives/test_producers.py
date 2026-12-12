@@ -1272,6 +1272,73 @@ class TestDeriveMesh:
 
 
 class TestDeriveGcode:
+    @pytest.mark.parametrize(
+        ("filename", "old_recipe"),
+        [
+            ("whole.gcode", None),
+            ("whole.g", None),
+            ("whole.gco", None),
+            ("whole.gcode", 12),
+        ],
+    )
+    def test_publishes_plain_source_demand(
+        self, db_session, stored, make_derivative, filename, old_recipe
+    ):
+        artifact = stored(
+            filename,
+            b"; estimated printing time (normal mode) = 30m 12s\n"
+            + (
+                b"; filament used [g] = 60\n"
+                if old_recipe
+                else b"; filament used [g] = 6.8\n"
+            )
+            + b"G28\nG1 Z0.2 F300",
+        )
+        if old_recipe is not None:
+            from datetime import timedelta
+
+            from app.db.models import WorkPriority
+            from app.modules.derivatives.kinds import group, subject_key
+            from app.modules.derivatives.source import DerivativeSource
+
+            artifact.uploaded_at = utcnow() - timedelta(days=30)
+            db_session.add(artifact)
+            db_session.add(Metadata(file_id=artifact.id, filament_weight_g=60))
+            db_session.commit()
+            make_derivative(
+                artifact, DerivativeKind.METADATA, recipe_version=old_recipe
+            )
+            make_derivative(artifact, DerivativeKind.THUMBNAIL)
+            source = DerivativeSource(group(JobKind.DERIVATIVES_GCODE))
+            assert subject_key(artifact.id) in {
+                item.subject_key
+                for item in source.pending(db_session, now=utcnow(), limit=20)
+                if item.priority is WorkPriority.BACKFILL
+            }
+
+        outcome = producers.derive_gcode(artifact.id)
+
+        assert outcome.kinds[DerivativeKind.METADATA] == DerivativeState.READY
+        output = json.loads(
+            _rows(db_session, artifact.id)[DerivativeKind.METADATA].output_json
+        )
+        assert output["plain_gcode_demand"] == {
+            "source_sha256": artifact.sha256,
+            "grams": "60" if old_recipe else "6.8",
+        }
+
+    def test_aggregate_only_source_has_no_roll_proof(self, db_session, stored):
+        artifact = stored(
+            "total.gcode", b"; total filament used [g] = 6.8\nG28\nM104 S210\n"
+        )
+
+        producers.derive_gcode(artifact.id)
+
+        output = json.loads(
+            _rows(db_session, artifact.id)[DerivativeKind.METADATA].output_json
+        )
+        assert "plain_gcode_demand" not in output
+
     def test_uses_sliced_archive_thumbnail(self, db_session, stored):
         package = io.BytesIO()
         with zipfile.ZipFile(package, "w") as archive:

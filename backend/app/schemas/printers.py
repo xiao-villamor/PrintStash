@@ -444,6 +444,8 @@ class PrintJobRead(BaseModel):
     queue_position: int = 0
     provider_job_id: Optional[str] = None
     hold_reason: str | None = None
+    # Fleet can explain a pause without exposing the administrator's inventory.
+    stock_held: bool = Field(default=False, exclude_if=lambda held: not held)
     feed_assignment: list[FeedAssignmentRead] = Field(default_factory=list)
     blocked_reason: Optional[str] = None
     dispatch_claimed_at: Optional[datetime] = None

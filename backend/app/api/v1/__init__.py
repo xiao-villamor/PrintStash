@@ -46,6 +46,7 @@ from app.api.v1 import (
     shipments,
     slicer_profiles,
     source_archives,
+    spool_reservations,
     spoolman,
     statistics_dashboards,
     storage,
@@ -116,5 +117,6 @@ api_router.include_router(source_archives.router)
 api_router.include_router(fleet.router)
 api_router.include_router(notifications.router)
 api_router.include_router(spoolman.router)
+api_router.include_router(spool_reservations.router)
 api_router.include_router(share.router)
 api_router.include_router(share.admin_router)

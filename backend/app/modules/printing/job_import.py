@@ -39,6 +39,7 @@ from app.db.models import (
     Metadata,
     Model,
     Printer,
+    PrinterDispatchLease,
     PrinterProvider,
     PrintJob,
     PrintJobState,
@@ -58,6 +59,8 @@ from app.modules.printing import (
     production_attempts,
     production_costing,
     spool_consumption,
+    spool_receipts,
+    spool_reservations,
 )
 from app.modules.printing import filament as filament_svc
 from app.modules.printing.costing import cost_profiles
@@ -294,7 +297,6 @@ def _pair_recorded_attempts(
         if isinstance(job, PrintJob)
         and provider is PrinterProvider.MOONRAKER
         and job.source == "vault"
-        and job.spool_id is not None
         and job.spool_selection_target is not None
     }
     observed_at = utcnow()
@@ -648,6 +650,17 @@ def import_runs(
         # For a tied match, prefer the row with its own execution identity.
         recorded = [*archived, *recorded]
     pairs = _pair_recorded_attempts(selected, recorded, printer.provider)
+    paired_jobs = [job for job in pairs.values() if isinstance(job, PrintJob)]
+    if any(job.spool_selection_target is not None for job in paired_jobs):
+        # A history page can finish several jobs. Take their lease locks
+        # before any receipt or reservation in the page is staged.
+        session.exec(
+            select(col(PrinterDispatchLease.printer_id))
+            .where(col(PrinterDispatchLease.job_id).in_(job.id for job in paired_jobs))
+            .order_by(col(PrinterDispatchLease.job_id))
+            .with_for_update()
+        ).all()
+        spool_reservations.lock_stock(session)
 
     attributed_ids = {run.file_id for run in selected if run.file_id is not None}
     metadata = (
@@ -667,6 +680,7 @@ def import_runs(
     # by their start (their IDs are known once inserted).
     recorded_reports: dict[int, tuple[ReportedSpool, ...]] = {}
     recorded_runs: dict[int, tuple[PrintJob, ProviderRun, bool]] = {}
+    terminal_receipts: dict[int, int | None] = {}
     changed_attempts: set[int] = set()
     new_reports: dict[datetime, tuple[ReportedSpool, ...]] = {}
     profiles = None
@@ -714,6 +728,15 @@ def import_runs(
                 if recorded_job.state is PrintJobState.COMPLETED:
                     newly_completed_file_ids.add(run.file_id)
             recorded_runs[recorded_job.id] = (recorded_job, reported, end_observed)
+            if (
+                recorded_job.spool_selection_target is not None
+                and recorded_job.source != "manual"
+                and recorded_job.state is run.state
+                and recorded_job.error not in _OPERATIONAL_FAILURES
+            ):
+                terminal_receipts[recorded_job.id] = (
+                    spool_receipts.current_finalized_id(session, recorded_job)
+                )
             if attach or updated:
                 recorded_job.updated_at = utcnow()
                 session.add(recorded_job)
@@ -779,7 +802,9 @@ def import_runs(
                     printer.provider, reported.status
                 ),
             )
-    production_attempts.stage_history(session, printer, recorded_runs, new_jobs)
+    production_attempts.stage_history(
+        session, printer, recorded_runs, new_jobs, terminal_receipts=terminal_receipts
+    )
     if changed_attempts:
         from app.modules.printing.expenses import jobs as settlement_jobs
 

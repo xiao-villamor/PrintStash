@@ -26,7 +26,7 @@ from app.db.models.spool_consumption import (
     SpoolConsumptionState as State,
 )
 from app.db.transactions import begin_write
-from app.modules.printing import spoolman_editing
+from app.modules.printing import spool_reservations, spoolman_editing
 from app.schemas.editing import EditingBase, EditPrecondition
 from app.schemas.spool_consumption import SpoolConsumptionPage, SpoolConsumptionRead
 
@@ -219,6 +219,15 @@ def reconcile(
         )
     assert actor.id is not None
     begin_write(session, immediate=True)
+    # The receipt's target is immutable. A bound reconciliation takes the
+    # inventory mutex before the actor and receipt to match stock review.
+    target = session.exec(
+        select(col(SpoolConsumptionReceipt.spool_selection_target)).where(
+            col(SpoolConsumptionReceipt.id) == receipt_id
+        )
+    ).one_or_none()
+    if target is not None:
+        spool_reservations.lock_stock(session)
     require_current_admin(session, actor.id, actor.auth_version, lock=True)
     receipt = _lookup(session, receipt_id, lock=True)
     edit, config = spoolman_editing.read(session)
@@ -229,6 +238,8 @@ def reconcile(
         raise OperationError(
             "spoolman_receipt_not_reconcilable", kind=ErrorKind.CONFLICT
         )
+    if target is not None:
+        spool_reservations.stage_accounting_change(session, target, receipt.spool_id)
     receipt.state = State.RECONCILED
     receipt.resolution = resolution
     receipt.resolved_at = ensure_utc(now).replace(tzinfo=None)

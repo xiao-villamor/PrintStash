@@ -3,6 +3,9 @@
 import { useProjectFeeds } from "@/components/project-feed-picker";
 import { PrinterRecordedSlots } from "@/components/printer-recorded-slots";
 import { SpoolPicker } from "@/components/spool-picker";
+import { ComposerReservationPreview } from "@/components/composer-reservation-preview";
+import { reservationReasonLabel, reservationRefusalReason } from "@/components/reservation-stock";
+import { refreshReservations, useReservationPreview } from "@/features/printers/spool-reservations";
 import { useQueueAdvice } from "@/lib/queries/insights";
 import { ReadFailure } from "@/components/read-failure";
 import { ErrorState } from "@/components/ui/error-state";
@@ -20,7 +23,7 @@ import { uiMessage } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@/lib/link";
 import { ExternalLink, Info, Loader2, Minus, Plus, Send, WifiOff, X } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
@@ -43,6 +46,7 @@ import {
   FileRead,
   JobPriority,
   ModelPrinterFileRead,
+  QueueJobCreate,
   RoutingStrategy,
 } from "@/types";
 import { formatPlateEstimate } from "./format-plate-estimate";
@@ -210,7 +214,7 @@ export function SendToButtons({
   const [queuePrinterId, setQueuePrinterId] = useState<number | null>(null);
   const deliveryModeName = useId();
   const [compatibility, setCompatibility] = useState<CompatibilityRead | null>(null);
-  const [confirmMismatch, setConfirmMismatch] = useState(false);
+  const [mismatchDraft, setMismatchDraft] = useState<symbol | null>(null);
   useEffect(() => {
     if (user && !user.is_superuser) setRoutingStrategy("manual");
   }, [user]);
@@ -223,14 +227,6 @@ export function SendToButtons({
   const spools = spoolsQuery.data ?? [];
   const [spoolChoice, setSpoolChoice] = useState<SpoolChoice | null>(null);
   const [rejectedSpoolTarget, setRejectedSpoolTarget] = useState<string>();
-  useEffect(
-    () =>
-      onAuthChange(() => {
-        setSpoolChoice(null);
-        setRejectedSpoolTarget(undefined);
-      }),
-    [],
-  );
   const spoolAccessDenied =
     !canReadSpools || statusDenied || [401, 403].includes(parseApiError(spoolsQuery.error).status);
   const canChooseSpools = spoolmanEnabled && !spoolAccessDenied && spools.length > 0;
@@ -250,9 +246,25 @@ export function SendToButtons({
   const printers = useMemo(() => printersQuery.data ?? [], [printersQuery.data]);
   const printersLoading = printersQuery.isLoading;
   const [selectedPrinterIds, setSelectedPrinterIds] = useState<number[]>([]);
+  // Keep successful or uncertain destinations out of a simple retry of the
+  // same start action. A new dialog is a separate operator intent.
+  const [retiredDirectIds, setRetiredDirectIds] = useState<number[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const submitting = useRef(false);
+  const submitting = useRef<number | null>(null);
+  useEffect(
+    () =>
+      onAuthChange(() => {
+        submitting.current = null;
+        setSending(false);
+        setError(null);
+        setMismatchDraft(null);
+        setRetiredDirectIds([]);
+        setSpoolChoice(null);
+        setRejectedSpoolTarget(undefined);
+      }),
+    [],
+  );
   // Send failures live in local `error`; surface a printers load failure too.
   const displayError = error ?? (printersQuery.error ? userMessage(printersQuery.error) : null);
 
@@ -278,9 +290,18 @@ export function SendToButtons({
     });
   }, [printers, selectedFileFormat, showSend, preselectPrinterId, preparingModel]);
 
+  const verifiedDirectStart = startPrint && !!spoolChoice?.spool_selection_target;
+  const retiredForStart = startPrint && retiredDirectIds.length > 0;
+  const directSelection = useMemo(
+    () =>
+      retiredForStart
+        ? selectedPrinterIds.filter((id) => !retiredDirectIds.includes(id))
+        : selectedPrinterIds,
+    [retiredForStart, selectedPrinterIds, retiredDirectIds],
+  );
   const selectedPrinters = useMemo(
-    () => printers.filter((printer) => selectedPrinterIds.includes(printer.id)),
-    [printers, selectedPrinterIds],
+    () => printers.filter((printer) => directSelection.includes(printer.id)),
+    [printers, directSelection],
   );
   const availablePrinters = useMemo(
     () =>
@@ -299,6 +320,7 @@ export function SendToButtons({
     if (!showSend) {
       appliedPrinterIntent.current = null;
       setQueueAllowMismatch(false);
+      setRetiredDirectIds([]);
       return;
     }
     if (
@@ -368,6 +390,79 @@ export function SendToButtons({
       : selectedPrinters.length === 1
         ? selectedPrinters[0]
         : undefined;
+  const choice = usesSpoolChoice ? spoolChoice : null;
+  const spoolPayload = choice ?? { spool_id: null, spool_name: null, spool_filament_id: null };
+  const queueDraft: QueueJobCreate | null =
+    selectedFile &&
+    plateReady &&
+    validQuantity &&
+    !missingGroup &&
+    (routingStrategy !== "manual" || queuePrinter)
+      ? {
+          file_id: selectedFile,
+          plate_index: sliced ? plateIndex : undefined,
+          strategy: routingStrategy,
+          printer_id: routingStrategy === "manual" ? queuePrinter?.id : undefined,
+          ...spoolPayload,
+          feed_assignment:
+            queuePrinter && feeds.assignments[queuePrinter.id]?.length
+              ? feeds.assignments[queuePrinter.id]
+              : undefined,
+          priority,
+          target_group: targetGroup.trim() || null,
+          compatibility_policy: queueAllowMismatch ? "allow_mismatch" : "safe",
+        }
+      : null;
+  const reservationInput =
+    showSend &&
+    selectedFile &&
+    plateReady &&
+    !feeds.invalid &&
+    !feeds.loading &&
+    selectedSpool &&
+    choice?.spool_selection_target
+      ? deliveryMode === "queue"
+        ? queueDraft && { ...queueDraft, mode: "queue" as const, quantity }
+        : startPrint &&
+            explicitPrinter?.capabilities.can_start &&
+            (!preparingModel || onlineCount === 1)
+          ? {
+              mode: "send" as const,
+              file_id: selectedFile,
+              plate_index: sliced ? plateIndex : undefined,
+              strategy: "manual" as const,
+              printer_id: explicitPrinter.id,
+              feed_assignment: feeds.assignments[explicitPrinter.id],
+              ...choice,
+            }
+          : null
+      : null;
+  const reservation = useReservationPreview(reservationInput);
+  const draftKey = !showSend
+    ? null
+    : JSON.stringify(
+        deliveryMode === "queue"
+          ? [deliveryMode, queueDraft, quantity]
+          : [
+              deliveryMode,
+              selectedFile,
+              plateIndex,
+              startPrint,
+              directSelection,
+              feeds.assignments,
+              choice,
+            ],
+      );
+  // Reopening the same selections starts a new draft for receipt handling.
+  const draftIdentity = useMemo(() => (draftKey === null ? null : Symbol()), [draftKey]);
+  const latestDraft = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    latestDraft.current = draftIdentity;
+    return () => {
+      latestDraft.current = null;
+    };
+  }, [draftIdentity]);
+
   const recordedSlotPrinter =
     preparingModel &&
     showSend &&
@@ -387,7 +482,18 @@ export function SendToButtons({
     if (id === null) setSpoolChoice(null);
     else {
       const selected = spools.find((candidate) => candidate.id === id);
-      if (selected) setSpoolChoice(chooseSpool(selected));
+      if (!selected) return;
+      const next = chooseSpool(selected);
+      setSpoolChoice(next);
+      setError(null);
+      if (
+        reservation.isEnabled &&
+        choice?.spool_id === next.spool_id &&
+        choice.spool_filament_id === next.spool_filament_id &&
+        choice.spool_selection_target === next.spool_selection_target
+      ) {
+        void reservation.refetch();
+      }
     }
   }
 
@@ -397,19 +503,31 @@ export function SendToButtons({
   }
 
   async function send(allowMismatch = false) {
-    if (submitting.current || sending || feeds.invalid || (usesSpoolChoice && spoolChanged)) return;
-    submitting.current = true;
+    const submittedDraft = latestDraft.current;
+    if (
+      submittedDraft === null ||
+      submitting.current !== null ||
+      sending ||
+      feeds.invalid ||
+      (usesSpoolChoice && spoolChanged)
+    )
+      return;
+    const session = getSessionVersion();
+    submitting.current = session;
+    setSending(true);
     try {
-      await deliver(allowMismatch);
+      await deliver(allowMismatch, submittedDraft, session);
     } finally {
-      submitting.current = false;
+      if (submitting.current === session) submitting.current = null;
+      if (session === getSessionVersion()) setSending(false);
     }
   }
 
-  async function deliver(allowMismatch: boolean) {
-    const session = getSessionVersion();
+  async function deliver(allowMismatch: boolean, submittedDraft: symbol, session: number) {
     if (!selectedFile || !plateReady || (deliveryMode === "queue" && !validQuantity)) return;
-    const choice = usesSpoolChoice ? spoolChoice : null;
+    const preview = reservationInput
+      ? { input: reservationInput, refetch: reservation.refetch }
+      : undefined;
     const targetPrinterIds =
       deliveryMode === "send"
         ? selectedPrinters.map((printer) => printer.id)
@@ -423,20 +541,22 @@ export function SendToButtons({
             ? await commands.checkFleetCompatibility(selectedFile, targetPrinterIds)
             : await commands.checkFleetCompatibility(selectedFile, targetPrinterIds, plateIndex);
         requireSessionVersion(session);
+        if (latestDraft.current !== submittedDraft) return;
         setCompatibility(report);
         if (
           report.printers.some((row) => row.verdict === "mismatch") &&
           (deliveryMode === "queue" || startPrint)
         ) {
-          setConfirmMismatch(true);
+          setMismatchDraft(submittedDraft);
           return;
         }
       } catch (e: any) {
-        if (session !== getSessionVersion()) return;
+        if (session !== getSessionVersion() || latestDraft.current !== submittedDraft) return;
         setError(userMessage(e));
         return;
       }
     }
+    if (latestDraft.current !== submittedDraft) return;
     if (choice) {
       const stock = currentPickerStock(commandClient);
       // The picker already explains why this draft is blocked. Its warning
@@ -444,46 +564,36 @@ export function SendToButtons({
       if (!stock || !currentSpool(choice, stock)) return;
     }
     if (deliveryMode === "queue") {
-      if (missingGroup || (routingStrategy === "manual" && !queuePrinter)) return;
-      setSending(true);
+      if (!queueDraft) return;
       setError(null);
       try {
-        const payload = {
-          file_id: selectedFile,
-          plate_index: sliced ? plateIndex : undefined,
-          strategy: routingStrategy,
-          printer_id: routingStrategy === "manual" ? queuePrinter?.id : undefined,
-          ...(choice ?? {
-            spool_id: null,
-            spool_name: null,
-            spool_filament_id: null,
-          }),
-          feed_assignment:
-            queuePrinter && feeds.assignments[queuePrinter.id]?.length
-              ? feeds.assignments[queuePrinter.id]
-              : undefined,
-          priority,
-          target_group: targetGroup.trim() || null,
-          compatibility_policy: allowMismatch ? ("allow_mismatch" as const) : ("safe" as const),
+        const payload: QueueJobCreate = {
+          ...queueDraft,
+          compatibility_policy: allowMismatch ? "allow_mismatch" : "safe",
         };
-        if (quantity > 1) {
-          const batch = { ...payload, quantity };
-          await commands.createFleetBatch(batch);
-        } else await commands.enqueueFleetJob(payload);
+        const rows =
+          quantity > 1
+            ? (await commands.createFleetBatch({ ...payload, quantity })).jobs
+            : [await commands.enqueueFleetJob(payload)];
         requireSessionVersion(session);
         refreshFleet(commandClient, session);
-        setShowSend(false);
-        reportDelivery(
-          quantity > 1
+        const closesDraft = latestDraft.current === submittedDraft;
+        if (choice?.spool_selection_target)
+          void refreshReservations(commandClient, session, closesDraft ? preview : undefined);
+        const message = rows.some((row) => row.stock_held)
+          ? uiText("reservations.queuedHeld")
+          : quantity > 1
             ? uiText("Created {value1}-copy batch", { value1: String(quantity) })
-            : uiText("Added to fleet queue"),
-        );
+            : uiText("Added to fleet queue");
+        if (closesDraft) {
+          setShowSend(false);
+          reportDelivery(message);
+        } else toast.success(message);
       } catch (e: any) {
-        if (session !== getSessionVersion()) return;
+        if (session !== getSessionVersion() || latestDraft.current !== submittedDraft) return;
         if (isSpoolSelectionTargetChanged(e)) rejectSpoolTarget(choice);
         else setError(userMessage(e));
-      } finally {
-        if (session === getSessionVersion()) setSending(false);
+        if (choice?.spool_selection_target) void refreshReservations(commandClient, session);
       }
       return;
     }
@@ -506,7 +616,6 @@ export function SendToButtons({
       status: "running",
       progress: 5,
     });
-    setSending(true);
     setError(null);
     try {
       let completed = 0;
@@ -519,7 +628,7 @@ export function SendToButtons({
             feed_assignment: feeds.assignments[printer.id]?.length
               ? feeds.assignments[printer.id]
               : undefined,
-            ...(choice ?? { spool_id: null, spool_name: null, spool_filament_id: null }),
+            ...spoolPayload,
             compatibility_policy: allowMismatch ? "allow_mismatch" : "safe",
           });
           requireSessionVersion(session);
@@ -551,24 +660,46 @@ export function SendToButtons({
         );
 
       if (failures.length > 0) {
+        if (verifiedDirectStart) void refreshReservations(commandClient, session);
+        let retired: number[] = [];
         const staleRecipients = failures.filter(({ result }) =>
           isSpoolSelectionTargetChanged(result.reason),
         );
-        if (staleRecipients.length) {
+        if (staleRecipients.length && latestDraft.current === submittedDraft)
           rejectSpoolTarget(choice);
+        if (verifiedDirectStart) {
+          retired = [
+            ...successes.map(({ value }) => value.printer.id),
+            ...failures.flatMap(({ printer, result }) =>
+              isSpoolSelectionTargetChanged(result.reason) ||
+              reservationRefusalReason(parseApiError(result.reason))
+                ? []
+                : [printer.id],
+            ),
+          ];
+          if (latestDraft.current === submittedDraft) {
+            setRetiredDirectIds((current) => [...current, ...retired]);
+            setSelectedPrinterIds((current) => current.filter((id) => !retired.includes(id)));
+          }
+        } else if (staleRecipients.length && latestDraft.current === submittedDraft) {
           // A stale admission refused before dispatch. Preserve only those
           // destinations for retry, never a success or an ambiguous delivery.
           setSelectedPrinterIds(staleRecipients.map(({ printer }) => printer.id));
         }
         const reasons = failures
-          .map(({ printer, result }) => `${printer.name}: ${userMessage(result.reason)}`)
+          .map(({ printer, result }) => {
+            const reason = reservationRefusalReason(parseApiError(result.reason));
+            const failure = reason ? reservationReasonLabel(reason) : userMessage(result.reason);
+            const needsReview = retired.includes(printer.id);
+            return `${printer.name}: ${failure}${needsReview ? ` ${uiText("reservations.directReviewOutcome")}` : ""}`;
+          })
           .join("; ");
         const outcome = uiMessage("{value1}/{value2} printers succeeded — {value3}", {
           value1: String(successes.length),
           value2: String(selectedPrinters.length),
           value3: String(reasons),
         });
-        setError(uiText(outcome.key, outcome.values));
+        if (latestDraft.current === submittedDraft) setError(uiText(outcome.key, outcome.values));
         updateTask(taskId, {
           detail: outcome,
           status: successes.length > 0 ? "completed" : "failed",
@@ -576,6 +707,9 @@ export function SendToButtons({
         });
         toast.warning(uiText("Some sends failed"), reasons);
       } else {
+        const closesDraft = latestDraft.current === submittedDraft;
+        if (verifiedDirectStart)
+          void refreshReservations(commandClient, session, closesDraft ? preview : undefined);
         updateTask(taskId, {
           detail: startPrint
             ? uiMessage("Print started on selected printers")
@@ -583,30 +717,24 @@ export function SendToButtons({
           status: "completed",
           progress: 100,
         });
-        setShowSend(false);
-        reportDelivery(
-          startPrint
-            ? uiText("printers.started", {
-                value1: String(successes.length),
-                count: Number(successes.length),
-              })
-            : uiText("printers.sent", {
-                value1: String(successes.length),
-                count: Number(successes.length),
-              }),
-        );
+        const message = uiText(startPrint ? "printers.started" : "printers.sent", {
+          value1: String(successes.length),
+          count: successes.length,
+        });
+        if (closesDraft) {
+          setShowSend(false);
+          reportDelivery(message);
+        } else toast.success(message);
       }
     } catch (e: any) {
       if (session !== getSessionVersion()) return;
-      setError(userMessage(e));
+      if (latestDraft.current === submittedDraft) setError(userMessage(e));
       updateTask(taskId, {
         // A failed task's detail is a code; the task list words it.
         detail: parseApiError(e).code,
         status: "failed",
         progress: 100,
       });
-    } finally {
-      if (session === getSessionVersion()) setSending(false);
     }
   }
 
@@ -646,7 +774,9 @@ export function SendToButtons({
     : 0;
   const unavailable = printers.length - ready - busy;
   const spoolCoverageWarning =
-    usesSpoolChoice && selectedSpool
+    usesSpoolChoice &&
+    selectedSpool &&
+    (!selectedSpool.selection_target || (deliveryMode === "send" && !startPrint))
       ? requiredWeightG == null
         ? uiText(
             sliced
@@ -734,11 +864,11 @@ export function SendToButtons({
     <Localized>
       <>
         <ConfirmModal
-          open={confirmMismatch}
-          onClose={() => setConfirmMismatch(false)}
+          open={mismatchDraft !== null && mismatchDraft === draftIdentity}
+          onClose={() => setMismatchDraft(null)}
           onConfirm={() => {
-            setConfirmMismatch(false);
-            void send(true);
+            setMismatchDraft(null);
+            if (mismatchDraft === latestDraft.current) void send(true);
           }}
           title={uiText("Print with a known material mismatch?")}
           description={uiText(
@@ -1170,6 +1300,21 @@ export function SendToButtons({
                     )}
                   </div>
 
+                  {reservationInput && (
+                    <ComposerReservationPreview
+                      query={reservation}
+                      printer={(id) => printers.find((printer) => printer.id === id)?.name}
+                      group={deliveryMode === "queue" ? targetGroup || null : null}
+                    />
+                  )}
+                  {deliveryMode === "send" &&
+                    verifiedDirectStart &&
+                    selectedSpool &&
+                    selectedPrinters.length > 1 && (
+                      <p className="text-xs text-muted-foreground">
+                        {uiText("reservations.multiStart")}
+                      </p>
+                    )}
                   {spoolCoverageWarning && (
                     <div className="rounded-md border border-warning/30 bg-warning/10 p-3 text-sm text-warning">
                       {spoolCoverageWarning}
@@ -1232,6 +1377,7 @@ export function SendToButtons({
                               min={1}
                               step={1}
                               value={copies}
+                              disabled={sending}
                               className="w-16 text-center"
                               aria-invalid={!validQuantity}
                               aria-describedby={!validQuantity ? copiesErrorId : undefined}
@@ -1323,7 +1469,7 @@ export function SendToButtons({
                         label={uiText("Destination")}
                         placeholder={uiText("Choose printers")}
                         searchPlaceholder={uiText("Search printers")}
-                        value={selectedPrinterIds}
+                        value={directSelection}
                         onChange={setSelectedPrinterIds}
                         disabled={sending}
                         options={printers.map((printer) => {
@@ -1353,7 +1499,9 @@ export function SendToButtons({
                             ]
                               .filter(Boolean)
                               .join(" · "),
-                            disabled: !allowed,
+                            disabled:
+                              !allowed ||
+                              (retiredForStart && retiredDirectIds.includes(printer.id)),
                           };
                         })}
                       />

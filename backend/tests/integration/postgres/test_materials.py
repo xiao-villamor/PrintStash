@@ -1,5 +1,6 @@
 """Manual-save admission against real PostgreSQL row and foreign-key locks."""
 
+import asyncio
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from threading import Barrier, Event
@@ -10,20 +11,26 @@ from sqlalchemy import Engine, event, text
 from sqlmodel import Session, create_engine
 
 from app.core.errors import OperationError
+from app.core.http_client import close_http_client
 from app.db.migrate import run_migrations
 from app.db.models import PrinterStatus, PrintJob, User
+from app.db.session import SQLiteSessionFactory, override_session_factory
 from app.db.url import normalize_database_url
-from app.modules.printing import fleet, materials, spoolman_editing
+from app.modules.printing import fleet, materials, spool_reservations, spoolman_editing
 from app.schemas.fleet import QueueJobCreate
 from app.schemas.materials import ManualMaterialStateUpdate, PrinterMaterialStateRead
 from tests.containers import fresh_postgres_database
 from tests.factories import (
     a_gcode_artifact,
+    build_metadata,
     build_printer,
     build_system_config,
     build_user,
     grant_printer_role,
 )
+from tests.factories.stock_reservations import build_plain_demand
+from tests.fakes.mock_printer import create_app
+from tests.fakes.server import start_server
 
 
 @pytest.fixture
@@ -62,19 +69,37 @@ def _wait_for_block(
     pytest.fail("manual save did not wait for the other transaction")
 
 
+@pytest.fixture
+def tracked_inventory() -> Iterator[tuple[str, int]]:
+    largest_id = 2**31 - 1
+    app, state = create_app()
+    spool = state.spools.pop(1)
+    spool["id"] = largest_id
+    spool["filament"]["id"] = largest_id
+    state.spools[largest_id] = spool
+    server = start_server(app)
+    try:
+        yield f"{server.base_url}/spoolman", largest_id
+    finally:
+        server.stop()
+
+
 class TestManualSaveAdmission:
-    def test_same_admin_can_enqueue_while_a_tracked_save_waits_on_their_user_row(
+    def test_same_admin_can_enqueue_while_a_tracked_save_waits(
         self,
         pg_materials: Engine,
+        tracked_inventory: tuple[str, int],
     ) -> None:
-        largest_id = 2**31 - 1
+        spoolman_url, largest_id = tracked_inventory
         with Session(pg_materials) as setup:
             actor = build_user(setup, superuser=True)
             printer = build_printer(setup, status=PrinterStatus.READY)
             artifact = a_gcode_artifact(setup, "Concurrent enqueue")
+            build_metadata(setup, artifact, filament_weight_g=60, material_type="PLA")
+            build_plain_demand(setup, artifact, 60)
             build_system_config(
                 setup,
-                spoolman_base_url="http://inventory.invalid",
+                spoolman_base_url=spoolman_url,
                 spoolman_enabled=True,
             )
             target = spoolman_editing.inventory_target(*spoolman_editing.read(setup))
@@ -113,7 +138,26 @@ class TestManualSaveAdmission:
         pids: dict[str, int] = {}
 
         def enqueue() -> int:
+            # The observer creates its own short sessions in this writer thread.
+            override_session_factory(SQLiteSessionFactory(pg_materials))
             with Session(pg_materials) as session:
+                actor = session.get_one(User, actor_id)
+
+                async def observe():
+                    try:
+                        return await fleet.observe_admission(
+                            session,
+                            actor,
+                            file_id=file_id,
+                            plate_index=None,
+                            plan=job_payload.requested_plan(),
+                            selection_target=target,
+                        )
+                    finally:
+                        await close_http_client()
+
+                stock = asyncio.run(observe())
+                assert stock is not None
                 pids["queue"] = _pid(session)
 
                 def before_job_insert(*_args):
@@ -121,11 +165,10 @@ class TestManualSaveAdmission:
                     assert insert_job.wait(10)
 
                 event.listen(session, "before_flush", before_job_insert, once=True)
-                job = fleet.enqueue_job(
-                    session, job_payload, session.get_one(User, actor_id)
-                )
+                job = fleet.enqueue_job(session, job_payload, actor, stock=stock)
                 assert job.printer_id == printer_id
-                return int(job.id)
+                assert job.id is not None
+                return job.id
 
         def save() -> PrinterMaterialStateRead:
             with Session(pg_materials) as session:
@@ -158,6 +201,8 @@ class TestManualSaveAdmission:
             job = reader.get_one(PrintJob, job_id)
             assert job.printer_id == printer_id
             assert (job.spool_id, job.spool_filament_id) == (largest_id, largest_id)
+            assert job.spool_selection_target == target
+            assert not spool_reservations.is_held(reader, job_id)
 
     @pytest.mark.parametrize("change", ["grant", "auth_version"])
     def test_authority_change_holding_the_row_wins_before_admission(

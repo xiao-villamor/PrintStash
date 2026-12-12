@@ -49,6 +49,9 @@ from app.modules.printing import (
     dispatch_leases,
     print_results,
     print_spools,
+    production_attempts,
+    spool_receipts,
+    spool_reservations,
     spoolman_editing,
 )
 from app.modules.printing.spoolman import (
@@ -128,7 +131,14 @@ class MeasuredRun:
 class Completion:
     receipt_id: int
     printer_id: int
+    job_id: int
     measured: MeasuredRun
+
+
+@dataclass(frozen=True)
+class StagedCompletion:
+    receipt_id: int
+    dispatch: Completion | None
 
 
 @dataclass(frozen=True)
@@ -142,6 +152,7 @@ class _Dispatch:
     settings_epoch: str
     physical_key: str
     edit_version: int
+    selection_target: str
 
 
 _OBSERVATION_REASONS = {
@@ -242,15 +253,9 @@ def start_settings(
 def lock_printer(session: Session, printer_id: int) -> Printer | None:
     begin_write(session, immediate=True)
     return session.exec(
-        select(Printer).where(col(Printer.id) == printer_id).with_for_update()
-    ).one_or_none()
-
-
-def _receipt(session: Session, job_id: int) -> SpoolConsumptionReceipt | None:
-    return session.exec(
-        select(SpoolConsumptionReceipt).where(
-            col(SpoolConsumptionReceipt.print_job_ref) == job_id
-        )
+        select(Printer)
+        .where(col(Printer.id) == printer_id)
+        .with_for_update(key_share=True)
     ).one_or_none()
 
 
@@ -277,7 +282,7 @@ def remember_start(
 ) -> bool:
     with factory.session() as session:
         printer = lock_printer(session, printer_id)
-        job = session.get(PrintJob, job_id)
+        job = production_attempts.lock_job(session, job_id)
         if printer is None or job is None or job.finished_at is not None:
             return False
         version, config = _current_version(session, printer)
@@ -294,7 +299,7 @@ def remember_start(
             or not _eligible(config)
         ):
             return False
-        receipt = _receipt(session, job_id)
+        receipt = spool_receipts.for_job(session, job_id)
         if receipt is None:
             basis = print_results.filament_mass_basis(session, job)
             if basis is None:
@@ -373,12 +378,14 @@ def stage_completion(
     measured: MeasuredRun | None,
     *,
     observed: ObservedRunMeasurement | None = None,
-) -> Completion | None:
+) -> StagedCompletion | None:
     """Stage usage evidence in the owning live completion transaction."""
     if printer.provider is not PrinterProvider.MOONRAKER:
         return None
     assert job.id is not None and printer.id is not None
-    receipt = _receipt(session, job.id)
+    if job.spool_selection_target is not None:
+        spool_reservations.lock_stock(session)
+    receipt = spool_receipts.for_job(session, job.id)
     if receipt is not None:
         if receipt.state is not State.OBSERVING:
             return None
@@ -396,6 +403,15 @@ def stage_completion(
     else:
         grams = _positive_weight(job)
     if grams is None:
+        return None
+    # Keep the measurement for history even when an operator already
+    # settled this attempt. That decision closes the receipt path.
+    if (
+        job.spool_selection_target is not None
+        and spool_reservations.accounting_resolved(session, job)
+    ):
+        if receipt is not None:
+            session.delete(receipt)
         return None
     version, config = _current_version(session, printer)
     start = measured.start if measured is not None else None
@@ -439,16 +455,22 @@ def stage_completion(
     else:
         reason = Reason.INTERRUPTED_BEFORE_DISPATCH
     _finish_receipt(session, receipt, job, grams, reason)
-    if reason is Reason.INTERRUPTED_BEFORE_DISPATCH and measured is not None:
+    if job.spool_selection_target is None:
+        return None
+    if reason is Reason.INTERRUPTED_BEFORE_DISPATCH:
         receipt.flight_until = ensure_utc(utcnow()).replace(tzinfo=None) + PROBE_WINDOW
-        session.flush()
-        assert receipt.id is not None
-        return Completion(receipt.id, printer.id, measured)
-    return None
+    session.flush()
+    assert receipt.id is not None
+    dispatch = (
+        Completion(receipt.id, printer.id, job.id, measured)
+        if reason is Reason.INTERRUPTED_BEFORE_DISPATCH and measured is not None
+        else None
+    )
+    return StagedCompletion(receipt.id, dispatch)
 
 
 def discard_start(session: Session, job_id: int) -> None:
-    receipt = _receipt(session, job_id)
+    receipt = spool_receipts.for_job(session, job_id)
     if receipt is not None and receipt.state is State.OBSERVING:
         session.delete(receipt)
 
@@ -475,10 +497,10 @@ def discard_orphaned_starts(session: Session) -> None:
 
 
 def stage_import_completion(session: Session, job: PrintJob, used_mm: float) -> bool:
-    """Settle an observed attempt using its original material, without dispatch."""
+    """Settle an observed attempt under the history writer's stock lock."""
     if job.id is None:
         return False
-    receipt = _receipt(session, job.id)
+    receipt = spool_receipts.for_job(session, job.id)
     if receipt is None or receipt.state is not State.OBSERVING:
         return False
     grams = _apply_measurement(receipt, job, used_mm)
@@ -487,7 +509,7 @@ def stage_import_completion(session: Session, job: PrintJob, used_mm: float) -> 
     # Statistics use the measured weight once it is known. The catalog
     # cost stays frozen at completion, independently of this evidence.
     job.filament_g_effective = grams
-    if grams == 0:
+    if grams == 0 or spool_reservations.accounting_resolved(session, job):
         session.delete(receipt)
     else:
         _finish_receipt(session, receipt, job, grams, Reason.ATTEMPT_UNVERIFIED)
@@ -522,11 +544,10 @@ def _claim(
 ) -> _Dispatch | None:
     with factory.session() as session:
         printer = lock_printer(session, completion.printer_id)
-        # Match the order of the completion and history transactions. The
-        # Spoolman settings token is re-read under its singleton row lock.
-        session.exec(
-            select(SystemConfig).where(col(SystemConfig.id) == 1).with_for_update()
-        ).first()
+        job = production_attempts.lock_job(session, completion.job_id)
+        # Re-read both accounting and PRI-86 authority under the same mutex
+        # used by terminal staging and operator review.
+        spool_reservations.lock_stock(session)
         receipt = session.exec(
             select(SpoolConsumptionReceipt)
             .where(col(SpoolConsumptionReceipt.id) == completion.receipt_id)
@@ -540,17 +561,13 @@ def _claim(
             or ensure_utc(utcnow()) >= ensure_utc(receipt.flight_until)
         ):
             return None
-        job = (
-            session.get(PrintJob, receipt.print_job_ref)
-            if receipt.print_job_ref
-            else None
-        )
         if (
             printer is None
             or printer.deleted_at is not None
             or job is None
             or (
-                job.deleted_at is not None
+                receipt.print_job_ref != job.id
+                or job.deleted_at is not None
                 or job.dedupe_absorbed_at is not None
                 or job.state is not PrintJobState.COMPLETED
                 or job.printer_id != completion.printer_id
@@ -591,6 +608,13 @@ def _claim(
             receipt.edit_version += 1
             session.commit()
             return None
+        if spool_reservations.accounting_resolved(session, job):
+            # An operator decision can only supersede an unsent draft.
+            # Preserve any evidence of a committed physical claim.
+            if receipt.physical_key is None and receipt.dispatch_started_at is None:
+                session.delete(receipt)
+                session.commit()
+            return None
         now = utcnow()
         reason, instance_id = _decision(
             completion.measured.start.observation, observation, receipt.spool_id
@@ -628,6 +652,9 @@ def _claim(
             return None
         assert receipt.grams is not None
         physical_key = completion.measured.start.identity.physical_key(instance_id)
+        spool_reservations.stage_accounting_change(
+            session, receipt.spool_selection_target, receipt.spool_id
+        )
         receipt.physical_key = physical_key
         receipt.dispatch_started_at = ensure_utc(now).replace(tzinfo=None)
         receipt.flight_until = receipt.dispatch_started_at + FLIGHT_DURATION
@@ -641,6 +668,7 @@ def _claim(
             version.epoch,
             physical_key,
             receipt.edit_version,
+            receipt.spool_selection_target,
         )
         try:
             # This commit is the fence: a unique violation means another
@@ -748,7 +776,7 @@ async def dispatch_once(
 
 def _record_result(factory: SessionFactory, dispatch: _Dispatch) -> None:
     with factory.session() as session:
-        begin_write(session, immediate=True)
+        spool_reservations.lock_stock(session)
         edit, _ = spoolman_editing.read(session)
         if edit.edit_epoch != dispatch.settings_epoch:
             return
@@ -764,6 +792,9 @@ def _record_result(factory: SessionFactory, dispatch: _Dispatch) -> None:
             .with_for_update()
         ).one_or_none()
         if receipt is not None:
+            spool_reservations.stage_accounting_change(
+                session, dispatch.selection_target, dispatch.spool_id
+            )
             receipt.reason = Reason.APPLIED
             receipt.state = State.APPLIED
             receipt.flight_until = None

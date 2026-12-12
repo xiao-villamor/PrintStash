@@ -19,9 +19,10 @@ one spool. Reported spools never feed it.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
+from sqlalchemy import delete
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -248,6 +249,46 @@ def stage_plan(
         )
         for entry in plan
     )
+
+
+def replace_plan(
+    session: Session,
+    job: PrintJob,
+    plan: Sequence[PlannedSpool],
+    *,
+    selection_target: VerifiedSpoolTarget,
+) -> None:
+    """Replace only the operator plan, retaining independent printer reports."""
+    assert job.id is not None
+    session.flush()
+    session.exec(
+        delete(PrintJobSpool).where(
+            col(PrintJobSpool.print_job_id) == job.id,
+            col(PrintJobSpool.role) == Role.PLANNED,
+        )
+    )
+    stage_plan(session, job, plan, selection_target=selection_target)
+
+
+def bind_verified_identity(
+    session: Session,
+    job: PrintJob,
+    plan: Sequence[PlannedSpool],
+    snapshots: Mapping[int, SpoolSnapshot],
+) -> None:
+    """Replace submitted inventory labels and filament IDs with resolved facts."""
+    assert job.spool_selection_target is not None
+    bound = tuple(
+        PlannedSpool(entry.tool_index, snapshots[entry.spool.spool_id])
+        for entry in plan
+    )
+    if tuple(plan) != bound:
+        replace_plan(
+            session,
+            job,
+            bound,
+            selection_target=VerifiedSpoolTarget(job.spool_selection_target),
+        )
 
 
 def stage_reports(

@@ -15,7 +15,13 @@ import {
   printerAccess,
   printerCapabilities,
 } from "@/test-support/factories";
-import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
+import {
+  adminSession,
+  json,
+  memberSession,
+  renderApp,
+  type RouteTable,
+} from "@/test-support/render";
 import { clearLogin } from "@/lib/auth-store";
 import { queryKeys } from "@/lib/query-client";
 import type { CompatibilityRead, PrinterRead } from "@/types";
@@ -50,7 +56,7 @@ function setup(
         fixedPrinterId={fixedPrinterId}
       />,
       {
-        auth: member ? memberSession() : undefined,
+        auth: member ? memberSession() : adminSession({ verified: true }),
         routes: {
           "GET /api/v1/models/page": json({
             items: [aModelListItem({ id: 1, name: "Bracket" })],
@@ -243,6 +249,36 @@ describe("Fleet Add to queue", () => {
     expect(
       app.requestsWithMethod("POST").filter((request) => request.url.endsWith("/fleet/queue")),
     ).toHaveLength(1);
+  });
+
+  it("closes after a verified receipt without rereading the preview", async () => {
+    const receipt = Promise.withResolvers<Response>();
+    const spool = aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` });
+    const app = setup({
+      "GET /api/v1/spoolman": json(aSpoolmanStatus()),
+      "GET /api/v1/spoolman/spools": json([spool]),
+      "POST /api/v1/spoolman/reservations/preview": json({
+        state: "no_plan",
+        observation: { state: "not_required" },
+      }),
+      "POST /api/v1/fleet/queue": () => receipt.promise,
+    });
+    const queueWrites = () =>
+      app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/fleet/queue"));
+    const previews = () =>
+      app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/reservations/preview"));
+
+    await selectRevision();
+    await userEvent.click(await screen.findByRole("button", { name: "Spool" }));
+    await userEvent.click(await screen.findByRole("option", { name: /PLA Red/ }));
+    await waitFor(() => expect(previews()).toHaveLength(1));
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    await waitFor(() => expect(queueWrites()).toHaveLength(1));
+
+    // The parent receives the close request while its controlled dialog is still mounted.
+    await act(async () => receipt.resolve(json(aPrintJob({ id: 9, file_id: 7, printer_id: 8 }))));
+    expect(app.onClose).toHaveBeenCalledOnce();
+    expect(previews()).toHaveLength(1);
   });
 
   it("holds the Fleet enqueue when picker stock fails during compatibility", async () => {

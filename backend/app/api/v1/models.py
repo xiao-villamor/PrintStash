@@ -114,6 +114,7 @@ from app.modules.library.model_views import browse as models_browse
 from app.modules.library.trash import (
     PurgeConflictError,
     SourceFileLifecycleError,
+    StockPurgeConflictError,
     StorageRiskConfirmationRequired,
     hard_delete_expired_models,
     hard_delete_model,
@@ -951,6 +952,9 @@ def purge_expired_trash(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=exc.detail
         ) from exc
+    except StockPurgeConflictError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except UnsafeStorageDeleteError as exc:
         session.rollback()
         raise HTTPException(
@@ -2057,6 +2061,9 @@ def purge_model(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=exc.detail
         ) from exc
+    except StockPurgeConflictError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except UnsafeStorageDeleteError as exc:
         session.rollback()
         raise HTTPException(

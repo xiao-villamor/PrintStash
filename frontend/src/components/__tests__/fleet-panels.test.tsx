@@ -32,8 +32,13 @@ import {
 import { defaultQueryApi, QueryApiProvider, type QueryApi } from "@/lib/queries";
 import { setEventSocketFactory, type EventSocket } from "@/lib/events";
 import { clearLogin, retirePrivateSessionScope } from "@/lib/auth-store";
-import { aMaintenanceLog, aMaintenanceWindow, aPrinter } from "@/test-support/factories";
-import { json, renderApp } from "@/test-support/render";
+import {
+  aMaintenanceLog,
+  aMaintenanceWindow,
+  aPrinter,
+  aSpoolmanStatus,
+} from "@/test-support/factories";
+import { adminSession, memberSession, json, renderApp } from "@/test-support/render";
 import { queryKeys } from "@/lib/query-client";
 import type { FleetSummary, PrinterRead, PrintJobRead } from "@/types";
 
@@ -231,6 +236,101 @@ beforeEach(() => {
 });
 
 describe("FleetQueuePanel", () => {
+  it.each([
+    { label: "member", auth: memberSession({ verified: true }) },
+    { label: "unverified administrator", auth: adminSession({ verified: false }) },
+  ])("hides stock review for a $label", async ({ auth }) => {
+    const app = renderApp(<FleetQueuePanel printers={[]} />, {
+      auth,
+      routes: {
+        "GET /api/v1/fleet/queue": json([makeJob()]),
+        "GET /api/v1/fleet/summary": json(makeSummary()),
+      },
+    });
+
+    await screen.findByText("bracket.gcode");
+    expect(screen.queryByRole("button", { name: "Review stock" })).toBeNull();
+    expect(app.requests().filter(({ url }) => url.includes("/spoolman"))).toEqual([]);
+  });
+
+  it("opens stock review from an empty queue on demand", async () => {
+    const user = userEvent.setup();
+    const app = renderApp(<FleetQueuePanel printers={[]} />, {
+      auth: adminSession({ verified: true }),
+      routes: {
+        "GET /api/v1/fleet/queue": json([]),
+        "GET /api/v1/fleet/summary": json(makeSummary()),
+        "GET /api/v1/spoolman": json(aSpoolmanStatus()),
+        "GET /api/v1/spoolman/reservations/queue": json(null, 503),
+      },
+    });
+
+    const review = await screen.findByRole("button", { name: "Review stock" });
+    expect(app.requests().filter(({ url }) => url.includes("/reservations"))).toEqual([]);
+    await user.click(review);
+    await screen.findByRole("dialog", { name: "Review stock" });
+    await waitFor(() =>
+      expect(app.requests().filter(({ url }) => url.includes("/reservations"))).toHaveLength(1),
+    );
+  });
+
+  it("hides stock review when Spoolman is disabled", async () => {
+    const app = renderApp(<FleetQueuePanel printers={[]} />, {
+      auth: adminSession({ verified: true }),
+      routes: {
+        "GET /api/v1/fleet/queue": json([makeJob()]),
+        "GET /api/v1/fleet/summary": json(makeSummary()),
+        "GET /api/v1/spoolman": json(aSpoolmanStatus({ enabled: false })),
+      },
+    });
+
+    await screen.findByText("bracket.gcode");
+    await waitFor(() =>
+      expect(app.requests().some(({ url }) => url.endsWith("/spoolman"))).toBe(true),
+    );
+    expect(screen.queryByRole("button", { name: "Review stock" })).toBeNull();
+    expect(app.requests().filter(({ url }) => url.includes("/reservations"))).toEqual([]);
+  });
+
+  it("opens the held job by exact identity", async () => {
+    const user = userEvent.setup();
+    const app = renderApp(<FleetQueuePanel printers={[]} />, {
+      auth: adminSession({ verified: true }),
+      routes: {
+        "GET /api/v1/fleet/queue": json([{ ...makeJob(), stock_held: true }]),
+        "GET /api/v1/fleet/summary": json(makeSummary()),
+        "GET /api/v1/spoolman": json(aSpoolmanStatus()),
+        "GET /api/v1/spoolman/reservations/queue": json(null, 503),
+      },
+    });
+
+    const action = await screen.findByRole("button", { name: "Review stock for bracket.gcode" });
+    await user.click(action);
+    await waitFor(() =>
+      expect(app.requests()).toContainEqual(
+        expect.objectContaining({ url: "/api/v1/spoolman/reservations/queue?job_id=1" }),
+      ),
+    );
+  });
+
+  it("returns focus to the stock review opener", async () => {
+    const user = userEvent.setup();
+    renderApp(<FleetQueuePanel printers={[]} />, {
+      auth: adminSession({ verified: true }),
+      routes: {
+        "GET /api/v1/fleet/queue": json([]),
+        "GET /api/v1/fleet/summary": json(makeSummary()),
+        "GET /api/v1/spoolman": json(aSpoolmanStatus()),
+        "GET /api/v1/spoolman/reservations/queue": json(null, 503),
+      },
+    });
+
+    const action = await screen.findByRole("button", { name: "Review stock" });
+    await user.click(action);
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(action).toHaveFocus();
+  });
+
   it("uses a German noun for the queue view group", () => {
     localStorage.setItem("printstash.locale", "de");
     renderQueuePanel();

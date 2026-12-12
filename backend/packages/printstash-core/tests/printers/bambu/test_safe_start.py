@@ -88,6 +88,26 @@ class TestStart:
         assert [payload["pushing"]["command"] for payload in published] == ["pushall"]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("filename", ["cube.gcode", "cube.3mf"])
+    async def test_refused_publication_gate_sends_only_the_idle_probe(self, filename):
+        wire = StartSession("IDLE")
+        client = make_client(mqtt_client_factory=lambda: wire)
+
+        def fence():
+            assert any(call[0] == "publish" for call in wire.calls)
+            raise ProviderError(
+                "stock_observation_stale", code="stock_observation_stale"
+            )
+
+        with pytest.raises(ProviderError, match="stock_observation_stale"):
+            if filename.endswith(".3mf"):
+                await client.start_project(filename, 2, "1742", before_publish=fence)
+            else:
+                await client.start(filename, before_publish=fence)
+        published = [call[2] for call in wire.calls if call[0] == "publish"]
+        assert [payload["pushing"]["command"] for payload in published] == ["pushall"]
+
+    @pytest.mark.asyncio
     async def test_disconnect_before_ack_publishes_start_once(self):
         wire = StartSession("IDLE", drop=True)
         client = make_client(mqtt_client_factory=lambda: wire)

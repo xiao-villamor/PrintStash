@@ -1,6 +1,109 @@
 {
   "components": {
     "schemas": {
+      "AccountingItem": {
+        "properties": {
+          "attempt_id": {
+            "title": "Attempt Id",
+            "type": "integer"
+          },
+          "can_account": {
+            "title": "Can Account",
+            "type": "boolean"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "plate_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plate Index"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "printer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Name"
+          },
+          "receipt_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt Id"
+          },
+          "spool_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Spool Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "attempt_id",
+          "job_id",
+          "printer_id",
+          "printer_name",
+          "file_id",
+          "plate_index",
+          "spool_ids",
+          "receipt_id",
+          "can_account",
+          "etag"
+        ],
+        "title": "AccountingItem",
+        "type": "object"
+      },
       "ActiveBedMesh": {
         "properties": {
           "mesh_max": {
@@ -1528,6 +1631,43 @@
           "expires_at"
         ],
         "title": "ArtifactUploadRead",
+        "type": "object"
+      },
+      "AttemptAccountingDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "spools": {
+            "items": {
+              "$ref": "#/components/schemas/RollAccountingDecision"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Spools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "spools"
+        ],
+        "title": "AttemptAccountingDecision",
+        "type": "object"
+      },
+      "AttemptAccountingReceipt": {
+        "properties": {
+          "attempt_id": {
+            "title": "Attempt Id",
+            "type": "integer"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "attempt_id",
+          "etag"
+        ],
+        "title": "AttemptAccountingReceipt",
         "type": "object"
       },
       "AttemptPage": {
@@ -14020,6 +14160,9 @@
         "title": "GenerationRead",
         "type": "object"
       },
+      "Grams": {
+        "type": "string"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -14031,6 +14174,29 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HeldPlanReceipt": {
+        "properties": {
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_id",
+          "held",
+          "etag"
+        ],
+        "title": "HeldPlanReceipt",
         "type": "object"
       },
       "HighIdleRule": {
@@ -18967,6 +19133,53 @@
         "title": "ManualExpenseSelection",
         "type": "object"
       },
+      "ManualLoadingRead": {
+        "properties": {
+          "printer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "slot_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot Key"
+          },
+          "tool_indexes": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Tool Indexes",
+            "type": "array"
+          },
+          "tool_slots": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Tool Slots",
+            "type": "object"
+          }
+        },
+        "required": [
+          "printer_id",
+          "slot_key",
+          "tool_indexes"
+        ],
+        "title": "ManualLoadingRead",
+        "type": "object"
+      },
       "ManualMaterialStateUpdate": {
         "additionalProperties": false,
         "properties": {
@@ -19270,6 +19483,23 @@
           "kwh_per_accepted_unit"
         ],
         "title": "ManufacturingTotals",
+        "type": "object"
+      },
+      "MarginRead": {
+        "properties": {
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "margin_g": {
+            "$ref": "#/components/schemas/Grams"
+          }
+        },
+        "required": [
+          "margin_g",
+          "etag"
+        ],
+        "title": "MarginRead",
         "type": "object"
       },
       "MaterialNozzleWrite": {
@@ -24206,6 +24436,54 @@
         "title": "OAuthAuthorizeRead",
         "type": "object"
       },
+      "ObservationRead": {
+        "properties": {
+          "fresh_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fresh Until"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ObservationState"
+          }
+        },
+        "required": [
+          "state",
+          "observed_at",
+          "fresh_until"
+        ],
+        "title": "ObservationRead",
+        "type": "object"
+      },
+      "ObservationState": {
+        "enum": [
+          "fresh",
+          "unavailable",
+          "disabled",
+          "not_required"
+        ],
+        "title": "ObservationState",
+        "type": "string"
+      },
       "Operation": {
         "enum": [
           "render",
@@ -26475,6 +26753,10 @@
         "title": "Point",
         "type": "object"
       },
+      "PositiveID": {
+        "exclusiveMinimum": 0.0,
+        "type": "integer"
+      },
       "PostedAllocation": {
         "properties": {
           "method": {
@@ -26552,6 +26834,43 @@
           "backup_id"
         ],
         "title": "PreflightRequest",
+        "type": "object"
+      },
+      "PreservedPlanRole": {
+        "properties": {
+          "color_hex": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Hex"
+          },
+          "material": {
+            "title": "Material",
+            "type": "string"
+          },
+          "tool_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Index"
+          }
+        },
+        "required": [
+          "tool_index",
+          "material",
+          "color_hex"
+        ],
+        "title": "PreservedPlanRole",
         "type": "object"
       },
       "PreviewActivity": {
@@ -27630,6 +27949,11 @@
           },
           "state": {
             "$ref": "#/components/schemas/PrintJobState"
+          },
+          "stock_held": {
+            "default": false,
+            "title": "Stock Held",
+            "type": "boolean"
           },
           "target_group": {
             "anyOf": [
@@ -31680,6 +32004,125 @@
         "title": "QueueJobUpdate",
         "type": "object"
       },
+      "QueuePlanRequirements": {
+        "properties": {
+          "demand_ready": {
+            "title": "Demand Ready",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "unknown",
+              "whole",
+              "per_tool"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "preserved": {
+            "items": {
+              "$ref": "#/components/schemas/PreservedPlanRole"
+            },
+            "title": "Preserved",
+            "type": "array"
+          },
+          "required_materials": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredPlanMaterial"
+            },
+            "title": "Required Materials",
+            "type": "array"
+          },
+          "tool_indexes": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Tool Indexes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "tool_indexes",
+          "demand_ready",
+          "preserved"
+        ],
+        "title": "QueuePlanRequirements",
+        "type": "object"
+      },
+      "QueueReview": {
+        "properties": {
+          "accounting": {
+            "items": {
+              "$ref": "#/components/schemas/AccountingItem"
+            },
+            "title": "Accounting",
+            "type": "array"
+          },
+          "first_shortage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueueShortage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "held_jobs": {
+            "title": "Held Jobs",
+            "type": "integer"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/QueueRow"
+            },
+            "title": "Jobs",
+            "type": "array"
+          },
+          "margin": {
+            "$ref": "#/components/schemas/MarginRead"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "observation": {
+            "$ref": "#/components/schemas/ObservationRead"
+          },
+          "spools": {
+            "items": {
+              "$ref": "#/components/schemas/StockRead"
+            },
+            "title": "Spools",
+            "type": "array"
+          },
+          "total_jobs": {
+            "title": "Total Jobs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "observation",
+          "margin",
+          "total_jobs",
+          "held_jobs",
+          "first_shortage",
+          "jobs",
+          "spools",
+          "accounting",
+          "next_offset"
+        ],
+        "title": "QueueReview",
+        "type": "object"
+      },
       "QueueRisk": {
         "properties": {
           "completed": {
@@ -31696,6 +32139,197 @@
           "completed"
         ],
         "title": "QueueRisk",
+        "type": "object"
+      },
+      "QueueRow": {
+        "properties": {
+          "actions": {
+            "items": {
+              "enum": [
+                "reselect",
+                "release"
+              ],
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "integer"
+          },
+          "plan_requirements": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueuePlanRequirements"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "planned": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedSpoolRead"
+            },
+            "title": "Planned",
+            "type": "array"
+          },
+          "plate_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plate Index"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "printer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReservationReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rolls": {
+            "items": {
+              "$ref": "#/components/schemas/RollRead"
+            },
+            "title": "Rolls",
+            "type": "array"
+          },
+          "selection_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolSelectionTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReservationState"
+          }
+        },
+        "required": [
+          "state",
+          "reason",
+          "rolls",
+          "job_id",
+          "printer_id",
+          "printer_name",
+          "file_id",
+          "plate_index",
+          "held",
+          "planned",
+          "plan_requirements",
+          "selection_target",
+          "actions",
+          "etag"
+        ],
+        "title": "QueueRow",
+        "type": "object"
+      },
+      "QueueShortage": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "integer"
+          },
+          "plate_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plate Index"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "printer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Name"
+          },
+          "rolls": {
+            "items": {
+              "$ref": "#/components/schemas/RollRead"
+            },
+            "title": "Rolls",
+            "type": "array"
+          }
+        },
+        "required": [
+          "job_id",
+          "printer_id",
+          "printer_name",
+          "file_id",
+          "plate_index",
+          "rolls"
+        ],
+        "title": "QueueShortage",
         "type": "object"
       },
       "Rate": {
@@ -32240,6 +32874,21 @@
         "title": "RelatedProfilesRead",
         "type": "object"
       },
+      "ReleaseHeldPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "release",
+            "title": "Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "ReleaseHeldPlan",
+        "type": "object"
+      },
       "ReplaceShipment": {
         "additionalProperties": false,
         "properties": {
@@ -32303,6 +32952,70 @@
           "draft"
         ],
         "title": "Replacement",
+        "type": "object"
+      },
+      "ReplacementRead": {
+        "properties": {
+          "color_hex": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Hex"
+          },
+          "free_g": {
+            "$ref": "#/components/schemas/Grams"
+          },
+          "loading": {
+            "$ref": "#/components/schemas/ManualLoadingRead"
+          },
+          "location": {
+            "title": "Location",
+            "type": "string"
+          },
+          "material": {
+            "title": "Material",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "spool_filament_id": {
+            "title": "Spool Filament Id",
+            "type": "integer"
+          },
+          "spool_id": {
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "spool_selection_target": {
+            "$ref": "#/components/schemas/SpoolSelectionTarget"
+          }
+        },
+        "required": [
+          "spool_id",
+          "spool_filament_id",
+          "spool_selection_target",
+          "name",
+          "material",
+          "color_hex",
+          "location",
+          "free_g",
+          "loading"
+        ],
+        "title": "ReplacementRead",
         "type": "object"
       },
       "ReportCut": {
@@ -32559,6 +33272,315 @@
         "title": "ReportedSpoolRead",
         "type": "object"
       },
+      "RequiredPlanMaterial": {
+        "properties": {
+          "material": {
+            "title": "Material",
+            "type": "string"
+          },
+          "tool_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Index"
+          }
+        },
+        "required": [
+          "tool_index",
+          "material"
+        ],
+        "title": "RequiredPlanMaterial",
+        "type": "object"
+      },
+      "ReselectHeldPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "reselect",
+            "title": "Action",
+            "type": "string"
+          },
+          "spool_plan": {
+            "items": {
+              "$ref": "#/components/schemas/VerifiedReplacementSpool"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Spool Plan",
+            "type": "array"
+          },
+          "spool_selection_target": {
+            "$ref": "#/components/schemas/SpoolSelectionTarget"
+          }
+        },
+        "required": [
+          "action",
+          "spool_selection_target",
+          "spool_plan"
+        ],
+        "title": "ReselectHeldPlan",
+        "type": "object"
+      },
+      "ReservationPreview": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "first_short_copy": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Short Copy"
+          },
+          "observation": {
+            "$ref": "#/components/schemas/ObservationRead"
+          },
+          "plate_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plate Index"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReservationReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rolls": {
+            "items": {
+              "$ref": "#/components/schemas/RollRead"
+            },
+            "title": "Rolls",
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReservationState"
+          }
+        },
+        "required": [
+          "state",
+          "reason",
+          "rolls",
+          "file_id",
+          "plate_index",
+          "printer_id",
+          "quantity",
+          "first_short_copy",
+          "observation"
+        ],
+        "title": "ReservationPreview",
+        "type": "object"
+      },
+      "ReservationPreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "compatibility_policy": {
+            "$ref": "#/components/schemas/CompatibilityPolicy",
+            "default": "safe"
+          },
+          "feed_assignment": {
+            "items": {
+              "$ref": "#/components/schemas/FeedSelection"
+            },
+            "maxItems": 256,
+            "title": "Feed Assignment",
+            "type": "array"
+          },
+          "file_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "File Id",
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "send",
+              "queue"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "plate_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plate Index"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "priority": {
+            "$ref": "#/components/schemas/JobPriority",
+            "default": "normal"
+          },
+          "quantity": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "spool_filament_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Filament Id"
+          },
+          "spool_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Id"
+          },
+          "spool_name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Name"
+          },
+          "spool_plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlannedSpoolWrite"
+                },
+                "maxItems": 64,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Plan"
+          },
+          "spool_selection_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolSelectionTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/RoutingStrategy",
+            "default": "manual"
+          },
+          "target_group": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Group"
+          }
+        },
+        "required": [
+          "file_id",
+          "mode"
+        ],
+        "title": "ReservationPreviewRequest",
+        "type": "object"
+      },
+      "ReservationReason": {
+        "enum": [
+          "insufficient_stock",
+          "inventory_unavailable",
+          "integration_disabled",
+          "selection_changed",
+          "plan_unverified",
+          "demand_unverified",
+          "spool_unavailable",
+          "material_changed",
+          "feed_changed",
+          "destination_unresolved",
+          "operator_review",
+          "requester_access_revoked",
+          "accounting_pending"
+        ],
+        "title": "ReservationReason",
+        "type": "string"
+      },
+      "ReservationState": {
+        "enum": [
+          "fits",
+          "shortage",
+          "needs_review",
+          "no_plan"
+        ],
+        "title": "ReservationState",
+        "type": "string"
+      },
       "RetainRequest": {
         "properties": {
           "remove_credentials": {
@@ -32812,6 +33834,77 @@
         "title": "RevisionBatchResult",
         "type": "object"
       },
+      "RollAccountingDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "resolution": {
+            "$ref": "#/components/schemas/SpoolConsumptionResolution"
+          },
+          "spool_id": {
+            "$ref": "#/components/schemas/PositiveID"
+          }
+        },
+        "required": [
+          "spool_id",
+          "resolution"
+        ],
+        "title": "RollAccountingDecision",
+        "type": "object"
+      },
+      "RollRead": {
+        "properties": {
+          "demand_g": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Grams"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "loading": {
+            "$ref": "#/components/schemas/ManualLoadingRead"
+          },
+          "replacements": {
+            "items": {
+              "$ref": "#/components/schemas/ReplacementRead"
+            },
+            "title": "Replacements",
+            "type": "array"
+          },
+          "shortage_g": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Grams"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stock": {
+            "$ref": "#/components/schemas/StockRead"
+          },
+          "tool_indexes": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Tool Indexes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "stock",
+          "tool_indexes",
+          "demand_g",
+          "shortage_g",
+          "loading",
+          "replacements"
+        ],
+        "title": "RollRead",
+        "type": "object"
+      },
       "RoutingStrategy": {
         "enum": [
           "manual",
@@ -32956,6 +34049,29 @@
         ],
         "title": "SamplingSource",
         "type": "string"
+      },
+      "SaveMargin": {
+        "additionalProperties": false,
+        "properties": {
+          "margin_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Margin G"
+          }
+        },
+        "required": [
+          "margin_g"
+        ],
+        "title": "SaveMargin",
+        "type": "object"
       },
       "SavedViewCreate": {
         "additionalProperties": false,
@@ -37151,6 +38267,109 @@
         "title": "StartPrinterFile",
         "type": "object"
       },
+      "StockRead": {
+        "properties": {
+          "color_hex": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Hex"
+          },
+          "filament_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filament Id"
+          },
+          "free_g": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Grams"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "margin_g": {
+            "$ref": "#/components/schemas/Grams"
+          },
+          "material": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "observed_g": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Grams"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pending_g": {
+            "$ref": "#/components/schemas/Grams"
+          },
+          "spool_id": {
+            "title": "Spool Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "spool_id",
+          "filament_id",
+          "name",
+          "material",
+          "color_hex",
+          "location",
+          "observed_g",
+          "pending_g",
+          "margin_g",
+          "free_g"
+        ],
+        "title": "StockRead",
+        "type": "object"
+      },
       "StorageConnectionCreate": {
         "additionalProperties": false,
         "properties": {
@@ -40758,6 +41977,51 @@
           "storage"
         ],
         "title": "VaultStatsRead",
+        "type": "object"
+      },
+      "VerifiedReplacementSpool": {
+        "additionalProperties": false,
+        "properties": {
+          "spool_filament_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Spool Filament Id",
+            "type": "integer"
+          },
+          "spool_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "spool_name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Name"
+          },
+          "tool_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Index"
+          }
+        },
+        "required": [
+          "spool_id",
+          "spool_filament_id"
+        ],
+        "title": "VerifiedReplacementSpool",
         "type": "object"
       },
       "Version": {
@@ -74611,6 +75875,438 @@
           }
         ],
         "summary": "Inspect Ownership",
+        "tags": [
+          "spoolman"
+        ]
+      }
+    },
+    "/api/v1/spoolman/reservations/attempts/{attempt_id}/accounting": {
+      "post": {
+        "operationId": "account_attempt_api_v1_spoolman_reservations_attempts__attempt_id__accounting_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647,
+              "title": "Attempt Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttemptAccountingDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttemptAccountingReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Account Attempt",
+        "tags": [
+          "spoolman"
+        ]
+      }
+    },
+    "/api/v1/spoolman/reservations/margin": {
+      "put": {
+        "operationId": "save_margin_api_v1_spoolman_reservations_margin_put",
+        "parameters": [
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveMargin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarginRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Save Margin",
+        "tags": [
+          "spoolman"
+        ]
+      }
+    },
+    "/api/v1/spoolman/reservations/preview": {
+      "post": {
+        "operationId": "preview_api_v1_spoolman_reservations_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReservationPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Preview",
+        "tags": [
+          "spoolman"
+        ]
+      }
+    },
+    "/api/v1/spoolman/reservations/queue": {
+      "get": {
+        "operationId": "queue_review_api_v1_spoolman_reservations_queue_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "job_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 2147483647,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Job Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 2147483647,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueReview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Queue Review",
+        "tags": [
+          "spoolman"
+        ]
+      }
+    },
+    "/api/v1/spoolman/reservations/queue/{job_id}/decision": {
+      "post": {
+        "operationId": "decide_held_plan_api_v1_spoolman_reservations_queue__job_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647,
+              "title": "Job Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "release": "#/components/schemas/ReleaseHeldPlan",
+                    "reselect": "#/components/schemas/ReselectHeldPlan"
+                  },
+                  "propertyName": "action"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ReselectHeldPlan"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ReleaseHeldPlan"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeldPlanReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Decide Held Plan",
         "tags": [
           "spoolman"
         ]

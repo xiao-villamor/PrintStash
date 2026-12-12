@@ -257,6 +257,7 @@ export interface FeedAssignment extends FeedSelection {
 export interface PrintJobRead {
   feed_assignment?: FeedAssignment[];
   hold_reason?: string | null;
+  stock_held?: boolean;
   id: number;
   printer_id: number | null;
   file_id: number;

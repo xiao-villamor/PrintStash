@@ -154,6 +154,12 @@ there. The saved printer feed describes where an operator loaded material.
 A filament profile describes a reusable preset. Neither owns a balance.
 Installations without Spoolman can keep using manual feeds and local profiles.
 
+[Queue reservations](provider-support.md#reserve-filament-for-the-queue)
+use the selected plate's estimated demand and a fresh inventory reading.
+PrintStash keeps the queue order, stock holds and accounting decisions.
+Only a separate, verified consumption action can change the balance in
+Spoolman.
+
 We are keeping one editable inventory. Before adding a standalone local
 inventory, we need evidence from operators who work without Spoolman that
 the shorter setup justifies maintaining a second implementation. A label

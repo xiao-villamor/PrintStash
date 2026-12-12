@@ -46,6 +46,11 @@ checks the unverified number in printer details and Model Activity, and
 confirms that Queue again keeps the picker empty until the operator
 selects a spool. The test reads the saved plan back from the new attempt.
 
+`spool-reservations.spec.ts` imports a sliced project with two 60 g plates
+and uses a loopback inventory with 100 g on the selected spool. It verifies
+the shortage, replacement, persisted hold and explicit release with the
+emulated printer in drain mode. The inventory records any unexpected write.
+
 `spoolman-consumption.spec.ts` starts a dedicated loopback emulator on an
 OS-assigned port. It applies the deduction once and drops the success
 acknowledgement. The test checks the balance before and after the operator

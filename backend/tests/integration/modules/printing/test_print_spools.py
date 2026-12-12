@@ -237,6 +237,28 @@ def selection_target(db_session: Session) -> str:
     return target
 
 
+@pytest.fixture
+def local_spool_inventory(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.modules.printing.spoolman import SpoolmanClient
+
+    async def list_spools(_client: SpoolmanClient, *, include_archived: bool = False):
+        return [
+            {
+                "id": spool["spool_id"],
+                "name": spool["spool_name"],
+                "remaining_weight": 100,
+                "filament": {
+                    "id": spool["spool_filament_id"],
+                    "material": "PLA",
+                    "color_hex": color,
+                },
+            }
+            for spool, color in ((RED, "#FF0000"), (BLUE, "#0000FF"))
+        ]
+
+    monkeypatch.setattr(SpoolmanClient, "list_spools", list_spools)
+
+
 class TestQueuedPlan:
     def test_records_the_plan_of_a_queued_attempt(
         self, client, auth_headers, two_tool_gcode, printer
@@ -263,6 +285,7 @@ class TestQueuedPlan:
             "reported": [],
         }
 
+    @pytest.mark.usefixtures("local_spool_inventory")
     def test_admin_queue_retains_verified_inventory_provenance(
         self,
         client,
@@ -288,6 +311,7 @@ class TestQueuedPlan:
         )
         assert plan.json()["selection_target"] == selection_target
 
+    @pytest.mark.usefixtures("local_spool_inventory")
     def test_distinct_spool_queue_retains_verified_inventory_provenance(
         self,
         client,
@@ -342,12 +366,11 @@ class TestQueuedPlan:
         assert queued.json()["detail"] == "spool_selection_target_changed"
         assert db_session.exec(select(PrintJob)).all() == []
 
-    def test_operator_can_queue_without_inheriting_inventory_authority(
+    def test_operator_cannot_admit_verified_inventory_plan(
         self,
         client,
         db_session,
         headers_for,
-        auth_headers,
         model,
         two_tool_gcode,
         printer,
@@ -372,13 +395,11 @@ class TestQueuedPlan:
             },
         )
 
-        assert queued.status_code == 201, queued.text
-        plan = client.get(
-            f"/api/v1/fleet/queue/{queued.json()['id']}/spools", headers=auth_headers
-        )
-        assert plan.json()["planned"][0]["spool_id"] == RED["spool_id"]
-        assert "selection_target" not in plan.json()
+        assert queued.status_code == 403, queued.text
+        assert queued.json()["detail"] == "spoolman_permission_denied"
+        assert db_session.exec(select(PrintJob)).all() == []
 
+    @pytest.mark.usefixtures("local_spool_inventory")
     def test_batch_keeps_the_verified_target_for_every_copy(
         self,
         client,
@@ -600,6 +621,7 @@ class TestAttemptSpoolsRead:
         job = build_print_job(
             db_session, two_tool_gcode, printer=printer, state=PrintJobState.COMPLETED
         )
+        assert job.id is not None
         legacy = PrintJobSpool(
             print_job_id=job.id,
             role=PrintSpoolRole.REPORTED,
@@ -640,6 +662,7 @@ class TestAttemptSpoolsRead:
             RED["spool_filament_id"],
         )
 
+    @pytest.mark.usefixtures("local_spool_inventory")
     def test_report_read_preserves_verified_plan_metadata(
         self,
         client,

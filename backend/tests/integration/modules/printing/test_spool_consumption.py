@@ -123,7 +123,7 @@ def _complete(
             session, job, printer, measured, observed=observed
         )
         session.commit()
-        return completion
+        return completion.dispatch if completion is not None else None
 
 
 def _receipt(session: Session, job_id: int) -> SpoolConsumptionReceipt | None:

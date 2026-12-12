@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
+from datetime import timedelta
 
 import pytest
 from fastapi import HTTPException
@@ -1021,3 +1022,163 @@ class TestRunGc:
             aborted.json()["id"],
             finalized.json()["id"],
         } == {run.id}
+
+
+class TestReservationDeletion:
+    @pytest.mark.parametrize(
+        ("resource", "hard"),
+        [
+            ("print_jobs", True),
+            ("print_jobs", False),
+            ("printers", True),
+            ("models", True),
+            ("files", True),
+        ],
+    )
+    def test_rejects_admin_deletion_with_open_stock(
+        self, client, db_session, resource, hard
+    ):
+        from app.db.models import PrintJob, SpoolReservationAttempt, StockAttemptState
+
+        admin = build_user(db_session, "admin-stock-purge", superuser=True)
+        model = build_model(db_session, deleted_at=utcnow())
+        artifact = build_file(db_session, model, filename="plate.gcode", external=True)
+        printer = build_printer(db_session)
+        job = build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            state=PrintJobState.STARTED,
+            spool_selection_target="stock-target",
+        )
+        db_session.add(
+            SpoolReservationAttempt(
+                job_id=job.id,
+                printer_id=printer.id,
+                plate_index=None,
+                selection_target="stock-target",
+                state=StockAttemptState.COMMAND_PENDING,
+                demands_g={"12": "60"},
+            )
+        )
+        db_session.commit()
+        row = {
+            "print_jobs": job,
+            "printers": printer,
+            "models": model,
+            "files": artifact,
+        }[resource]
+        job_id = job.id
+        printer_id = printer.id
+
+        response = client.delete(
+            f"/api/v1/admin/{resource}/{row.id}",
+            params={"hard": hard},
+            headers=_headers(admin),
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "stock_accounting_pending"
+        db_session.expire_all()
+        saved_job = db_session.get_one(PrintJob, job_id)
+        assert saved_job.deleted_at is None
+        assert saved_job.printer_id == printer_id
+
+    @pytest.mark.parametrize("expired_batch", [False, True])
+    def test_reports_stock_conflict_on_model_purge(
+        self, client, db_session, expired_batch
+    ):
+        from app.db.models import SpoolReservationAttempt, StockAttemptState
+
+        admin = build_user(db_session, "model-stock-purge", superuser=True)
+        model = build_model(db_session, deleted_at=utcnow() - timedelta(days=365))
+        artifact = build_file(db_session, model, filename="plate.gcode", external=True)
+        job = build_print_job(
+            db_session,
+            artifact,
+            state=PrintJobState.STARTED,
+            spool_selection_target="stock-target",
+        )
+        db_session.add(
+            SpoolReservationAttempt(
+                job_id=job.id,
+                printer_id=None,
+                plate_index=None,
+                selection_target="stock-target",
+                state=StockAttemptState.COMMAND_PENDING,
+                demands_g={"12": "60"},
+            )
+        )
+        db_session.commit()
+
+        path = (
+            "/api/v1/models/trash/expired"
+            if expired_batch
+            else f"/api/v1/models/{model.id}/purge"
+        )
+        response = client.delete(path, headers=_headers(admin))
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "stock_accounting_pending"
+
+    def test_reconciles_terminal_receipt_after_model_purge(self, client, db_session):
+        from app.db.models import SpoolReservationAttempt, StockAttemptState
+        from app.db.models.spool_consumption import SpoolConsumptionReceipt
+        from tests.factories.ops import build_spool_consumption_receipt
+
+        admin = build_user(db_session, "model-stock-receipt", superuser=True)
+        model = build_model(db_session, deleted_at=utcnow())
+        artifact = build_file(db_session, model, filename="plate.gcode", external=True)
+        printer = build_printer(db_session)
+        job = build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            spool_selection_target="stock-target",
+        )
+        receipt = build_spool_consumption_receipt(
+            db_session,
+            printer.id,
+            finished_at=utcnow(),
+            print_job_id=job.id,
+            print_job_ref=job.id,
+            spool_selection_target="stock-target",
+            spool_id=12,
+        )
+        receipt_id = receipt.id
+        attempt = SpoolReservationAttempt(
+            job_id=job.id,
+            printer_id=printer.id,
+            plate_index=None,
+            selection_target="stock-target",
+            state=StockAttemptState.TERMINAL,
+            demands_g={"12": "60"},
+            receipt_id=receipt_id,
+        )
+        db_session.add(attempt)
+        db_session.commit()
+        attempt_id = attempt.id
+        headers = _headers(admin)
+
+        purge = client.delete(f"/api/v1/models/{model.id}/purge", headers=headers)
+        assert purge.status_code == 200, purge.text
+        path = f"/api/v1/spoolman/consumption-receipts/{receipt_id}"
+        detail = client.get(path, headers=headers)
+        assert detail.status_code == 200, detail.text
+        reconciled = client.post(
+            f"{path}/reconcile",
+            headers={**headers, "If-Match": detail.headers["ETag"]},
+            json={"resolution": "no_adjustment_needed"},
+        )
+
+        assert reconciled.status_code == 200, reconciled.text
+        assert reconciled.json()["state"] == "reconciled"
+        db_session.expire_all()
+        saved = db_session.get_one(SpoolReservationAttempt, attempt_id)
+        assert saved.job_id is None
+        assert saved.receipt_id == receipt_id
+        assert (
+            db_session.get_one(SpoolConsumptionReceipt, receipt_id).print_job_ref
+            is None
+        )

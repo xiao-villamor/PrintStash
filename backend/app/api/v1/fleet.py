@@ -5,6 +5,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from sqlalchemy import and_
 from sqlmodel import Session, col, select
 
 from app.bootstrap.dependencies import get_hub
@@ -25,6 +26,7 @@ from app.db.models import (
     PrinterRole,
     PrintJob,
     PrintJobFeedAssignment,
+    PrintJobState,
     RoutingStrategy,
     User,
 )
@@ -38,6 +40,7 @@ from app.modules.printing import (
     materials,
     print_options,
     print_spools,
+    spool_reservations,
 )
 from app.modules.printing.jobs import wake_dispatch
 from app.modules.printing.printer_hub import PrinterHub
@@ -70,6 +73,27 @@ from app.schemas.printers import PrintJobRead
 router = APIRouter(prefix="/fleet", tags=["fleet"])
 
 
+def _stock_held_jobs(session: Session, rows: list[PrintJob]) -> set[int]:
+    bound_ids = [
+        row.id
+        for row in rows
+        if row.id is not None
+        and row.state == PrintJobState.QUEUED
+        and row.spool_selection_target is not None
+    ]
+    return {
+        job_id
+        for ids in batched(bound_ids, 500, strict=False)
+        for job_id in session.exec(
+            select(col(PrintJob.id)).where(
+                col(PrintJob.id).in_(ids),
+                col(PrintJob.id).in_(spool_reservations.held_jobs()),
+            )
+        )
+        if job_id is not None
+    }
+
+
 def _print_job_read(session: Session, job: PrintJob) -> PrintJobRead:
     artifact = session.get(File, job.file_id)
     return _job_item(
@@ -80,6 +104,7 @@ def _print_job_read(session: Session, job: PrintJob) -> PrintJobRead:
         )
         if job.plate_index is not None
         else [],
+        stock_held=job.id in _stock_held_jobs(session, [job]),
     )
 
 
@@ -87,8 +112,11 @@ def _job_item(
     job: PrintJob,
     file_type: FileType | None,
     selections: list[PrintJobFeedAssignment] | None = None,
+    *,
+    stock_held: bool = False,
 ) -> PrintJobRead:
     return PrintJobRead(
+        stock_held=stock_held,
         feed_assignment=[
             FeedAssignmentRead(**row.model_dump()) for row in selections or []
         ],
@@ -214,7 +242,16 @@ def get_queue(
     session: Session = Depends(get_session),
 ) -> list[PrintJobRead]:
     if focus_job_id is not None:
-        job = fleet_overview.focused_job(session, current_user, focus_job_id)
+        job = fleet_overview.focused_job(
+            session,
+            current_user,
+            focus_job_id,
+            stock_hold=and_(
+                col(PrintJob.state) == PrintJobState.QUEUED,
+                col(PrintJob.spool_selection_target).is_not(None),
+                col(PrintJob.id).in_(spool_reservations.held_jobs()),
+            ),
+        )
         return [] if job is None else [_print_job_read(session, job)]
     visible_ids = printer_rbac.accessible_printer_ids(session, current_user)
     rows = fleet.list_queue_page(
@@ -234,8 +271,14 @@ def get_queue(
     assignments = feed_assignments.selections_for_jobs(
         session, {int(job.id) for job in rows if job.plate_index is not None}
     )
+    held = _stock_held_jobs(session, rows)
     return [
-        _job_item(job, types.get(job.file_id), assignments.get(int(job.id)))
+        _job_item(
+            job,
+            types.get(job.file_id),
+            assignments.get(int(job.id)),
+            stock_held=job.id in held,
+        )
         for job in rows
     ]
 
@@ -275,7 +318,19 @@ async def create_queue_job(
     ):
         payload = payload.model_copy(update={"spool_selection_target": None})
     try:
-        job = fleet.enqueue_job(session, payload, current_user, request_id=request_id)
+        job = fleet.queue_replay(session, payload, current_user, request_id)
+        if job is None:
+            stock = await fleet.observe_admission(
+                session,
+                current_user,
+                file_id=payload.file_id,
+                plate_index=payload.plate_index,
+                plan=payload.requested_plan(),
+                selection_target=payload.spool_selection_target,
+            )
+            job = fleet.enqueue_job(
+                session, payload, current_user, request_id=request_id, stock=stock
+            )
     except fleet.FleetError as exc:
         raise _queue_error(exc) from exc
     if request_id is not None:
@@ -319,6 +374,7 @@ async def create_batch(
     payload: BatchCreate,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    authorization: dict | None = Depends(get_token_payload),
 ) -> PrintBatchRead:
     if not current_user.is_superuser:
         if payload.strategy != RoutingStrategy.MANUAL or payload.printer_id is None:
@@ -337,8 +393,22 @@ async def create_batch(
             rbac.require_model_collection_role(
                 session, current_user, model.collection_id, CollectionRole.EDIT
             )
+    if payload.spool_selection_target is not None and is_library_credential(
+        authorization
+    ):
+        payload = payload.model_copy(update={"spool_selection_target": None})
     try:
-        batch, jobs = fleet.create_batch(session, payload, current_user)
+        stock = await fleet.observe_admission(
+            session,
+            current_user,
+            file_id=payload.file_id,
+            plate_index=payload.plate_index,
+            plan=print_spools.plan_from_legacy(
+                payload.spool_id, payload.spool_name, payload.spool_filament_id
+            ),
+            selection_target=payload.spool_selection_target,
+        )
+        batch, jobs = fleet.create_batch(session, payload, current_user, stock=stock)
     except fleet.FleetError as exc:
         status_code = (
             404 if exc.code in {"file_not_found", "printer_not_found"} else 400
@@ -353,6 +423,7 @@ async def create_batch(
     assignments = feed_assignments.selections_for_jobs(
         session, {int(job.id) for job in jobs} if payload.feed_assignment else set()
     )
+    held = _stock_held_jobs(session, jobs)
     return PrintBatchRead(
         **batch.model_dump(),
         jobs=[
@@ -360,6 +431,7 @@ async def create_batch(
                 job,
                 artifact.file_type if artifact is not None else None,
                 assignments.get(int(job.id)),
+                stock_held=job.id in held,
             )
             for job in jobs
         ],
@@ -441,6 +513,8 @@ def patch_queue_job(
         job = fleet.update_queue_job(session, job_id, payload, current_user)
     except fleet.FleetError as exc:
         raise _queue_error(exc) from exc
+    if job.spool_selection_target is not None:
+        wake_dispatch()
     return _print_job_read(session, job)
 
 
@@ -456,6 +530,8 @@ def delete_queue_job(
         job = fleet.delete_queue_job(session, job_id, current_user)
     except fleet.FleetError as exc:
         raise _queue_error(exc) from exc
+    if job.spool_selection_target is not None:
+        wake_dispatch()
     return _print_job_read(session, job)
 
 
@@ -473,6 +549,8 @@ def resolve_active_job(
         )
     except fleet.FleetError as exc:
         raise _queue_error(exc) from exc
+    if job.spool_selection_target is not None:
+        wake_dispatch()
     return _print_job_read(session, job)
 
 

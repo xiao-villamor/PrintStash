@@ -20,6 +20,7 @@ import {
   Trash2,
   Wrench,
   RefreshCw,
+  PackageSearch,
 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
 
@@ -35,7 +36,8 @@ import { getFocusedFleetJob } from "@/lib/api/fleet";
 import { useAuth } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-client";
 import { ErrorState } from "@/components/ui/error-state";
-import { useFleetQueue, useFleetSummary } from "@/lib/queries";
+import { useFleetQueue, useFleetSummary, useSpoolmanStatus } from "@/lib/queries";
+import { useSpoolmanAdministrator } from "@/lib/queries/settings-spoolman";
 import { userMessage } from "@/lib/errors";
 import { getSessionVersion } from "@/lib/session-transport";
 import {
@@ -63,6 +65,8 @@ import { SettingsRowMenu } from "@/components/settings-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Localized } from "@/components/ui/localized";
 import { FleetRoutingCanvas } from "./fleet-routing-canvas";
+import { FleetReservationReview } from "./fleet-reservation-review";
+import { DURATION, useMountTransition } from "@printstash/ui";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { feedHoldLabel, useProjectFeeds } from "./project-feed-picker";
 import "./fleet-panels.css";
@@ -313,6 +317,66 @@ export function FleetQueuePanel({
   const commandClient = useQueryClient();
   const focusMode = focusJobId !== undefined;
   const { user, verified } = useAuth();
+  const spoolmanSession = useSpoolmanAdministrator();
+  const canCheckStock = verified === true && spoolmanSession !== null;
+  // Configuration admission is independent of the live Fleet and stock review queries.
+  const spoolman = useSpoolmanStatus({ enabled: canCheckStock });
+  const canReviewStock =
+    canCheckStock && spoolman.isSuccess && spoolman.data?.enabled && !!spoolman.data.base_url;
+  const [stockReview, setStockReview] = useState<{
+    session: number;
+    instance: number;
+    jobId?: number;
+    open: boolean;
+  } | null>(null);
+  const reviewTrigger = useRef<HTMLElement | null>(null);
+  const reviewFallback = useRef<HTMLButtonElement>(null);
+  const focusedQueue = useRef<HTMLDivElement>(null);
+  const stockReviewOpen = !!(
+    canReviewStock &&
+    stockReview?.open &&
+    stockReview.session === spoolmanSession
+  );
+  const stockDialog = useMountTransition(stockReviewOpen, DURATION.fast);
+  if (stockReview?.open && !stockReviewOpen) setStockReview(null);
+
+  function openStockReview(trigger: HTMLElement, jobId?: number) {
+    if (!canReviewStock || spoolmanSession === null) return;
+    reviewTrigger.current = trigger;
+    setStockReview((previous) => ({
+      session: spoolmanSession,
+      instance: (previous?.instance ?? 0) + 1,
+      jobId,
+      open: true,
+    }));
+  }
+
+  function closeStockReview() {
+    setStockReview((current) => current && { ...current, open: false });
+    queueMicrotask(() => {
+      if (!reviewTrigger.current?.isConnected) {
+        (reviewFallback.current ?? focusedQueue.current)?.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  function stockReviewAction(job: PrintJobRead) {
+    if (!canReviewStock || !job.stock_held) return null;
+    const label = uiText("fleet.reservations.reviewFor", {
+      name: dispatchName(job.remote_filename),
+    });
+    return (
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={label}
+        title={label}
+        onClick={(event) => openStockReview(event.currentTarget, job.id)}
+      >
+        <PackageSearch className="h-3.5 w-3.5" aria-hidden />
+      </Button>
+    );
+  }
   const normalQueue = useFleetQueue({
     refetchInterval: FLEET_LIVE_REFRESH_MS,
     historyLimit,
@@ -584,6 +648,17 @@ export function FleetQueuePanel({
   return (
     <Localized>
       <div className="fleet-panels space-y-4">
+        {canReviewStock && stockDialog.mounted && stockReview?.session === spoolmanSession && (
+          <FleetReservationReview
+            key={stockReview.instance}
+            open={stockReviewOpen}
+            session={stockReview.session}
+            jobId={stockReview.jobId}
+            onClose={closeStockReview}
+            printers={printers}
+            jobs={jobs}
+          />
+        )}
         <ConfirmModal
           open={deleteTarget !== null}
           onClose={() => setDeleteTarget(null)}
@@ -827,7 +902,7 @@ export function FleetQueuePanel({
           )}
         </Modal>
         {focusMode ? (
-          <div className="queue-register">
+          <div className="queue-register" ref={focusedQueue} tabIndex={-1}>
             {focused.isError ? (
               <ErrorState
                 message={uiText("workshop.focusUnavailable")}
@@ -849,9 +924,12 @@ export function FleetQueuePanel({
                 focusRow={focusRow}
                 actions={(job) =>
                   !canActOnFocus(job) ? null : job.state === "queued" ? (
-                    <Button variant="outline" size="sm" onClick={() => beginEdit(job)}>
-                      {uiText("Edit")}
-                    </Button>
+                    <>
+                      {stockReviewAction(job)}
+                      <Button variant="outline" size="sm" onClick={() => beginEdit(job)}>
+                        {uiText("Edit")}
+                      </Button>
+                    </>
                   ) : (
                     recentActions(job)
                   )
@@ -996,6 +1074,16 @@ export function FleetQueuePanel({
                     ))}
                   </select>
                 </label>
+                {canReviewStock && (
+                  <Button
+                    ref={reviewFallback}
+                    size="sm"
+                    variant="outline"
+                    onClick={(event) => openStockReview(event.currentTarget)}
+                  >
+                    {uiText("fleet.reservations.review")}
+                  </Button>
+                )}
               </div>
               {queueQuery.isError && (
                 <div role="alert" className="space-y-2 text-sm text-destructive">
@@ -1015,6 +1103,7 @@ export function FleetQueuePanel({
                   busy={busy}
                   actions={(job) => (
                     <>
+                      {stockReviewAction(job)}
                       {(() => {
                         const lane = queued.filter(
                           (row) => (row.priority ?? "normal") === (job.priority ?? "normal"),
@@ -1213,7 +1302,10 @@ function QueueSection({
       <div
         className="queue-register-state"
         data-state={
-          job.hold_reason || job.blocked_reason || job.operator_gate_state === "pending"
+          job.stock_held ||
+          job.hold_reason ||
+          job.blocked_reason ||
+          job.operator_gate_state === "pending"
             ? "held"
             : job.state
         }
@@ -1222,6 +1314,7 @@ function QueueSection({
           <i />
           {knownUiText(job.state)}
         </strong>
+        {job.stock_held && <small>{uiText("fleet.reservations.held")}</small>}
         {job.hold_reason && <small>{feedHoldLabel(job.hold_reason)}</small>}
         {job.blocked_reason && <small>{knownUiText(job.blocked_reason)}</small>}
         {job.error === "dispatch_outcome_unknown" && (
@@ -1238,7 +1331,10 @@ function QueueSection({
           </div>
         )}
       </div>
-      <div className="queue-register-actions" aria-busy={busy === job.id}>
+      <div
+        className={job.stock_held ? "queue-register-actions flex-wrap" : "queue-register-actions"}
+        aria-busy={busy === job.id}
+      >
         {actions?.(job, index)}
       </div>
     </div>
